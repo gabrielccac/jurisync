@@ -452,6 +452,7 @@ def replace_vault(store, vault, tenant, values, files, portal_keys, customer, sa
     values = cli.keep_renewed(current_values, values, replace_renewed)
     removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
     vault.put(tenant, values, files)
+    cli.forget_changed_sessions(store.tenant(tenant), (current_values, current_files), (values, files))
     store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
     if removed:

@@ -135,8 +135,10 @@ class A3StaysLocalTest(OfficeFolders):
         for sent in (signer, pje_login, eproc_login):
             sent.assert_not_called()
 
-    def test_a_signer_handed_in_and_a_local_install_are_not_refused(self):
-        with credentials.scope("misto"), a3.held_token("signer") as token:
+    def test_a_signer_handed_in_is_refused_too_and_a_local_install_is_not(self):
+        with credentials.scope("misto"), self.assertRaises(errors.NotEnabled), a3.held_token("signer"):
+            self.fail("a signer handed in was used for an office")
+        with a3.held_token("signer") as token:
             self.assertEqual(token, "signer")
         a3.require_local()
 
@@ -400,6 +402,36 @@ class TjnetSavedSessionTest(TjnetCase):
             self.check(FakeTjse.CODE)
         self.assertTrue(self.kept.exists())
         cli.main(["portal", "remove", "office-a", self.TJNET], say=self.said.append)
+        self.assertFalse(self.kept.exists())
+
+    def kept_for(self, values):
+        with access.tenant_scope(self.OFFICE, values, {}):
+            return tjnet.session_file(tjnet.config(self.TJNET))
+
+    def test_an_import_that_changes_the_login_drops_the_old_and_the_new_accounts_sessions(self):
+        other = {**self.VALUES, "TJSE_PORTALADV_USERNAME": "987.654.321-00"}
+        stale = self.kept_for(other)  # a session the other CPF left from an earlier time
+        stale.write_text(self.kept.read_text(encoding="utf-8"), encoding="utf-8")
+        with cli.open_store() as store:
+            office, vault = store.tenant("office-a"), cli.open_vault()
+            cli.merge(vault, office, {"DJEN_SEARCHES": "[]"}, {}, self.said.append)  # nothing of tjnet changes
+            self.assertTrue(self.kept.exists() and stale.exists())
+            cli.merge(vault, office, other, {}, self.said.append)
+        self.assertFalse(self.kept.exists() or stale.exists())
+
+    def test_an_import_with_a_new_password_drops_the_session(self):
+        with cli.open_store() as store:
+            cli.merge(
+                cli.open_vault(), store.tenant("office-a"), {"TJSE_PORTALADV_PASSWORD": "outra"}, {}, self.said.append
+            )
+        self.assertFalse(self.kept.exists())
+
+    def test_provision_apply_drops_the_session_when_the_bundle_changes_the_login(self):
+        with cli.open_store() as store:
+            vault = cli.open_vault()
+            provision.replace_vault(store, vault, "office-a", dict(self.VALUES), {}, [self.TJNET], "", self.said.append)
+            self.assertTrue(self.kept.exists())
+            provision.replace_vault(store, vault, "office-a", {}, {}, [], "", self.said.append)
         self.assertFalse(self.kept.exists())
 
 

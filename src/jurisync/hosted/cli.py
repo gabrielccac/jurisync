@@ -189,10 +189,25 @@ def keep_renewed(current, values, replace=False):
     return {**values, **{name: current[name] for name in SERVER_RENEWED if current.get(name)}}
 
 
+def forget_changed_sessions(office, before, after):
+    """Drop the session a login keeps on disk (tjnet) when the import changed that portal's credentials. Both
+    accounts' files go, the one before the change and the one after: a new CPF must not leave the old one's session
+    behind, nor open an old session of its own. ``before``/``after`` are ``(values, files)`` of the vault."""
+    from jurisync.hosted import access
+
+    for key in portals.keys("tjnet"):
+        names = access.portal_names(portals.get(key))
+        if any(before[0].get(name) != after[0].get(name) for name in names):
+            for values, files in (before, after):
+                with access.tenant_scope(office, values, files):
+                    access.forget(key)
+
+
 def merge(vault, office, values, files, say, *, portal_keys=None, check=False, store=None, replace_renewed=False):
     """Add ``values``/``files`` to the office's vault (a store row); with ``check``, only after each login gets in."""
     tenant, customer = office["id"], office["customer"]
     current_values, current_files = vault.get(tenant)
+    before = (dict(current_values), dict(current_files))
     values = keep_renewed(current_values, values, replace_renewed)
     current_values.update(values)
     current_files.update(files)
@@ -208,6 +223,7 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         if failed:
             raise SystemExit(f"Nada foi gravado: o login falhou em {', '.join(failed)}")
     vault.put(tenant, current_values, current_files)
+    forget_changed_sessions(office, before, (current_values, current_files))
     if store is not None:
         store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
