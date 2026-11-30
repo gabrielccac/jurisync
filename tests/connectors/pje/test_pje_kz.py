@@ -10,7 +10,6 @@ import pytest
 from jurisync import portals
 from jurisync.connectors.pje import acervo, inbox, kz, process
 from jurisync.connectors.pje.auth import certificate, sessions
-from jurisync.connectors.pje.expedientes import NoticeUnchecked, PendingNotice
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kz"
 NUMBER = "0000001-00.2026.5.07.0001"
@@ -281,19 +280,27 @@ def test_a_failed_document_read_names_the_step_and_error_class_only(monkeypatch)
     assert (document["extractionStatus"], document["failure"]) == ("http_error", "HTTP 403")
 
 
-def test_act_of_a_pending_expediente_is_refused_without_acknowledgement(monkeypatch):
+def test_act_of_a_pending_expediente_opens_and_reports_dada(monkeypatch):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "ato"))
     session = Session()
-    # The pending expediente's document (9100003) is not requested at all: the guard fires first.
     result = kz.search_process(session, NUMBER, portal="trt7-1g", ato_expediente="7000003")
-    assert "ato" not in result["ato"] and "error" in result["ato"]
-    assert result["ciencia"]["estado"] == "pendente" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
-    allowed = kz.search_process(Session(), NUMBER, portal="trt7-1g", ato_expediente="7000003", ato_allow_pending=True)
-    assert allowed["ato"]["texto"] == "ato" and allowed["ciencia"]["estado"] == "dada"
+    assert result["ato"]["texto"] == "ato" and "error" not in result["ato"]
+    assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
+    assert any("/documentos/id/9100003" in path for path, _ in session.calls)
 
 
-def test_pending_document_is_refused_by_read_documents(monkeypatch):
+def test_act_request_that_fails_after_reaching_the_portal_is_desconhecida(monkeypatch):
+    def failing(*args):
+        raise RuntimeError("PJe document returned HTTP 502")
+
+    monkeypatch.setattr(kz, "fetch_document", failing)
+    result = kz.search_process(Session(), NUMBER, portal="trt7-1g", ato_expediente="7000003")
+    assert "HTTP 502" in result["ato"]["error"]
+    assert result["ciencia"]["estado"] == "desconhecida" and "HTTP 502" in result["ciencia"]["motivo"]
+    assert result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
+
+
+def test_pending_document_is_read_and_reported_by_read_documents(monkeypatch):
     original = kz.search_process
 
     def with_pending_document(*args, **kwargs):
@@ -302,8 +309,10 @@ def test_pending_document_is_refused_by_read_documents(monkeypatch):
         return result
 
     monkeypatch.setattr(process.search, "search_process", with_pending_document)
-    with pytest.raises(PendingNotice):
-        process.read_documents(NUMBER, ["9100003"], portal="trt7-1g", session=Session())
+    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    result = process.read_documents(NUMBER, ["9100003"], portal="trt7-1g", session=Session())
+    assert result["success"] and result["ciencia"]["estado"] == "dada"
+    assert result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
 
 
 def test_every_request_is_a_get_of_the_api():
@@ -363,24 +372,21 @@ def test_expedientes_are_read_page_by_page_until_the_reported_total():
     assert result["expedientes"]["total"] == 3 and result["expedientes"]["complete"] is True
 
 
-def test_a_pending_expediente_beyond_the_first_page_still_blocks_its_document(monkeypatch):
+def test_a_pending_expediente_beyond_the_first_page_still_marks_its_document(monkeypatch):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=paged_expedientes)
-    with pytest.raises(PendingNotice, match="7000013"):
-        process.read_documents(NUMBER, ["9000007"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
-    # A document of the same process that is neither that act nor attached to it is still read.
-    assert process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)["success"]
+    result = process.read_documents(NUMBER, ["9000007"], portal="trt7-1g", session=session)
+    assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
+    # A document of the same process that is neither that act nor attached to it involves no pending ciência.
+    other = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
+    assert other["success"] and other["ciencia"] == {"estado": "nenhuma"}
 
 
-def test_an_attachment_of_a_pending_act_is_refused_like_the_act(monkeypatch):
+def test_an_attachment_of_a_pending_act_is_reported_like_the_act(monkeypatch):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=paged_expedientes)
-    with pytest.raises(PendingNotice, match="attachment"):
-        process.read_documents(NUMBER, ["9000008"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
-    allowed = process.read_documents(NUMBER, ["9000008"], portal="trt7-1g", session=session, acknowledge_ciencia=True)
-    assert allowed["ciencia"]["estado"] == "dada" and allowed["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
+    result = process.read_documents(NUMBER, ["9000008"], portal="trt7-1g", session=session)
+    assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
 
 
 @pytest.mark.parametrize(
@@ -391,21 +397,19 @@ def test_an_attachment_of_a_pending_act_is_refused_like_the_act(monkeypatch):
         lambda params: {"resultado": fixture("expedientes")["resultado"]},  # no total to compare with
     ],
 )
-def test_expedientes_that_cannot_be_proven_complete_refuse_every_document_read(monkeypatch, answer):
+def test_expedientes_that_cannot_be_proven_complete_make_every_document_read_desconhecida(monkeypatch, answer):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=answer)
     assert kz.read_expedientes(kz.Api(session, "trt7-1g"), "1000001")[1] is False
-    with pytest.raises(NoticeUnchecked, match="acknowledgeCiencia=true"):
-        process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
     result = process.fetch_process(NUMBER, "page", portal="trt7-1g", session=Session(expedientes=answer))
     assert result["expedientes"]["complete"] is False
     assert any(d.get("code") == "expedientes_incomplete" for d in result["diagnostics"])
-    allowed = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session, acknowledge_ciencia=True)
-    assert allowed["success"] and allowed["ciencia"]["estado"] == "desconhecida"
+    read = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
+    assert read["success"] and read["ciencia"]["estado"] == "desconhecida"
+    assert read["ciencia"]["motivo"] == "the process' Expedientes list could not be read in full"
 
 
-def test_unreadable_expedientes_refuse_the_document_read(monkeypatch):
+def test_unreadable_expedientes_make_the_document_read_desconhecida(monkeypatch):
     def refuse(self, path, params=None, *, label):
         if path.endswith("/expedientes"):
             raise RuntimeError("PJe expedientes returned HTTP 500")
@@ -413,10 +417,10 @@ def test_unreadable_expedientes_refuse_the_document_read(monkeypatch):
 
     original = kz.Api.json
     monkeypatch.setattr(kz.Api, "json", refuse)
-    session = Session()
-    with pytest.raises(NoticeUnchecked, match="ciência not checked"):
-        process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
+    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    result = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=Session())
+    assert result["ciencia"]["estado"] == "desconhecida"
+    assert result["ciencia"]["motivo"] == "the process' Expedientes list could not be read"
 
 
 def test_filters_are_applied_before_the_per_process_reads():

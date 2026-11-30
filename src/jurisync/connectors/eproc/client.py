@@ -1197,15 +1197,13 @@ def fetch_process(
     panel_url=None,
     portal,
     save=False,
-    acknowledge_ciencia=False,
     inventory="auto",
     inventory_offset=0,
 ):
     """Read one process; with ``document_ids`` also the text of those documents.
 
-    Documents of a process in the lawyer's pending queues, or read while those queues cannot be read to their end, are
-    opened only with ``acknowledge_ciencia`` (``ciencia.check`` refuses with nothing opened). The result always
-    carries the ``ciencia`` block (``ciencia.notice``), which the caller must relay to the user.
+    The lawyer's pending queues are read before any document is opened, and nothing is refused for them: the result
+    always carries the ``ciencia`` block (``ciencia.notice``), which the caller must relay to the user.
 
     ``inventory`` says whether the document inventory also lists the Árvore (``arvore``): ``auto`` when the timeline
     was not read to its end or a requested id is not in it, ``tree`` always, ``timeline`` never. The answer shows
@@ -1306,11 +1304,9 @@ def fetch_process(
         internal = {**detail, "events": selected_events, "documents": document_inventory}
         attachments = []
         # Read the pending queues before opening anything: afterwards the intimação may no longer be pending.
-        if document_ids is not None and not acknowledge_ciencia:
-            forget_pending(session)  # only a reading made now may let documents open without the user's agreement
-        notices, problem = pending_notices(session, panel, process_number, panel_url=panel_url, portal=portal)
         if document_ids is not None:
-            ciencia.check(notices=notices, problem=problem, acknowledge=acknowledge_ciencia)
+            forget_pending(session)  # a read that opens documents reports what the queues show now
+        notices, problem = pending_notices(session, panel, process_number, panel_url=panel_url, portal=portal)
         block = ciencia.notice(
             process_number,
             document_ids,
@@ -1381,11 +1377,6 @@ def main():
     process.add_argument("--scope", choices=("latest", "page"), default="page")
     process.add_argument("--document-id", action="append")
     process.add_argument("--inventory", choices=arvore.INVENTORY_MODES, default="auto")
-    process.add_argument(
-        "--acknowledge-ciencia",
-        action="store_true",
-        help="open the documents even if the process has an intimação awaiting ciência (may start the deadline)",
-    )
     args = parser.parse_args()
     enable_request_logging()
     load_env_file(".env")
@@ -1406,7 +1397,6 @@ def main():
                 args.scope,
                 args.document_id,
                 portal=args.portal,
-                acknowledge_ciencia=args.acknowledge_ciencia,
                 inventory=args.inventory,
             )
     print(json.dumps(result, ensure_ascii=False, indent=2))

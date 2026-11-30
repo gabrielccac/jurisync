@@ -10,15 +10,7 @@ from jurisync.connectors.pje import search
 from jurisync.connectors.pje.auth.sessions import auth_method, load_session, save_session
 from jurisync.connectors.pje.auth.sso import login_session
 from jurisync.connectors.pje.documents import read_selected_documents, validate_document_ids
-from jurisync.connectors.pje.expedientes import (
-    NoticeUnchecked,
-    PendingNotice,
-    ciencia_report,
-    open_deadlines,
-    pending_message,
-    pending_notice,
-    unchecked_message,
-)
+from jurisync.connectors.pje.expedientes import UNCHECKED, ciencia_report, open_deadlines, pending_notice
 from jurisync.connectors.pje.parsers import parse_process_number
 from jurisync.core import ciencia
 from jurisync.core.http import enable_request_logging
@@ -99,7 +91,6 @@ def fetch_process(
     raw_html_path=None,
     ato_expediente=None,
     ato_text_limit=20000,
-    ato_allow_pending=False,
     max_pages=search.MAX_TIMELINE_PAGES,
 ):
     """Pass an authenticated session to reuse it across searches in one workflow.
@@ -107,7 +98,7 @@ def fetch_process(
     latest means the latest date bucket, which may contain several movements.
     page means the first HTML timeline page; all merges the bounded pages returned
     by the search layer. Document bodies are never fetched here: ``read_documents`` is the only
-    reader, because it checks for a pending ciência first.
+    reader, because it reports whether a pending ciência was involved.
     """
     if scope not in ("latest", "page", "all"):
         raise ValueError("scope must be latest, page or all")
@@ -121,7 +112,7 @@ def fetch_process(
         session, _ = login_portal(portal)
     try:
         ato_args = (
-            {"ato_expediente": ato_expediente, "ato_text_limit": ato_text_limit, "ato_allow_pending": ato_allow_pending}
+            {"ato_expediente": ato_expediente, "ato_text_limit": ato_text_limit}
             if ato_expediente
             else {"max_pages": max_pages}
             if max_pages != search.MAX_TIMELINE_PAGES
@@ -184,12 +175,13 @@ def fetch_process(
             session.close()
 
 
-def read_documents(process_number, document_ids, *, portal, session=None, save=False, acknowledge_ciencia=False):
+def read_documents(process_number, document_ids, *, portal, session=None, save=False):
     """Read 1-5 joined documents of one process without returning the timeline.
 
     Each document carries its extraction status and text; a Certidão de Intimação also carries its parsed
     ``expedientes`` (recipient, medium, deadline in days). With ``save`` the original bytes are written to the
-    shared documents folder so another tool can attach them by file name.
+    shared documents folder so another tool can attach them by file name. Nothing is refused for a pending ciência:
+    the ``ciencia`` block says whether the read involved one (``dada``) or could not tell (``desconhecida``).
     """
     from jurisync.connectors.pje.documents import parse_expedientes
 
@@ -212,12 +204,6 @@ def read_documents(process_number, document_ids, *, portal, session=None, save=F
         timeline = _all_timeline(result)
         unchecked = _notice_unchecked(result)
         pending = pending_notice(result.get("expedientes") or [], document_ids, timeline)
-        if not acknowledge_ciencia:
-            # Fail closed: nothing is fetched unless the expedientes prove no pending ciência is involved.
-            if unchecked:
-                raise NoticeUnchecked(unchecked_message(unchecked))
-            if pending:
-                raise PendingNotice(pending_message(pending))
         try:
             documents = read_selected_documents(
                 {**result, "portal": portal, "timeline": timeline}, document_ids, session=session, save=save
@@ -244,13 +230,14 @@ def read_documents(process_number, document_ids, *, portal, session=None, save=F
 
 
 def _read_ciencia(pending, unchecked):
-    """The ``ciencia`` block of a document read: ``pending`` was read (acknowledged), or the check was not possible."""
+    """The ``ciencia`` block of a document read: ``pending`` was read, or the check was not possible (``motivo``)."""
     if not pending:
-        return ciencia_report(ciencia.UNKNOWN if unchecked else ciencia.NONE)
-    block = ciencia_report(ciencia.GIVEN, pending)
-    if unchecked:
-        block["aviso"] += " A lista de expedientes não pôde ser lida por inteiro: pode haver outras comunicações."
-    return block
+        block = ciencia_report(ciencia.UNKNOWN if unchecked else ciencia.NONE)
+    else:
+        block = ciencia_report(ciencia.GIVEN, pending)
+        if unchecked:
+            block["aviso"] += " A lista de expedientes não pôde ser lida por inteiro: pode haver outras comunicações."
+    return {**block, "motivo": UNCHECKED[unchecked]} if unchecked else block
 
 
 def _expedientes_complete(result):
