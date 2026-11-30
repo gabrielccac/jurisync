@@ -107,16 +107,30 @@ Toda tool usa um preset de `jurisync.core.mcp`, nunca um `ToolAnnotations` próp
 |---|---|---|
 | `READ_ONLY` | só lê, não abre nada que dê ciência | sim / não / sim |
 | `SAVES_FILE` | lê e salva arquivo na pasta compartilhada ou numa pasta local de execução | não / não / sim |
-| `MAY_GIVE_CIENCIA` | abre ato ou documento que pode registrar ciência (com `acknowledgeCiencia` ou não) | não / sim / não |
+| `MAY_GIVE_CIENCIA` | abre ato ou documento que pode registrar ciência | não / sim / não |
 | `WRITE` | acrescenta algo no sistema (tarefa, rascunho, dispositivo) | não / não / não |
 | `WRITE_IDEMPOTENT` | acrescenta, mas repetir devolve o que já existe (pasta com o mesmo nome) | não / não / sim |
 | `DESTRUCTIVE` | altera ou apaga o que existe | não / sim / não |
 | `REPLACE` | troca um valor; repetir não muda mais nada (fase do processo) | não / sim / sim |
 
 A regra da ciência é uma só em todos os portais: qualquer tool que **possa** registrar ciência usa
-`MAY_GIVE_CIENCIA` (dar ciência inicia prazo e não se desfaz), mesmo que só abra o documento com
-`acknowledgeCiencia=true`. Annotations são dicas para o cliente; as travas reais (concessão de escrita por escritório,
-`acknowledgeCiencia`) ficam no servidor.
+`MAY_GIVE_CIENCIA` (dar ciência inicia prazo e não se desfaz). Annotations são dicas para o cliente; as travas reais
+(concessão de escrita por escritório, allowlist de rotas) ficam no servidor.
+
+**Ciência: informar, nunca travar** (decisão do Gabriel, 30/11/2026, JURI-31). Nenhum portal recusa uma leitura por
+causa de ciência pendente, e não há configuração por escritório para isso: quem decide se lê é o agente do cliente,
+com a instrução do usuário ("pode dar ciência nas leituras"). O servidor informa antes e depois:
+
+- antes: as listas marcam `cienciaPendente`/`cienciaDada`, e a descrição de toda tool `MAY_GIVE_CIENCIA` traz
+  `core.ciencia.NOTICE` (abrir pode registrar a ciência e iniciar o prazo);
+- depois: o bloco `ciencia` diz o que a leitura fez (`nenhuma`, `dada`, `pendente`, `desconhecida`), com `aviso`.
+  Quando a lista de pendentes não pôde ser conferida (layout inesperado, lista incompleta) o estado é
+  `desconhecida`, com `motivo`, e a leitura acontece; nunca vira `nenhuma`.
+
+`acknowledgeCiencia` fica aceito e ignorado por um ciclo (`core.ciencia.ignored`: a resposta traz
+`acknowledgeCiencia` com a nota) e depois sai das tools. `ciencia_on_read` no `settings.toml` é ignorado.
+Continuam valendo as proteções que não são trava de ciência: allowlist de rotas (`require_route`, `client.guard`),
+bloqueio de ações de escrita e de "marcar como lida", e falha fechada em layout inesperado.
 
 ## 5. Erros
 
@@ -185,8 +199,8 @@ Helpers em `jurisync.core.responses`:
   dicionário antigo em `partiesByPole` por um ciclo. O Eproc já usa `role`, `name` e `taxId`; `pole` por enquanto só
   na Relação de Processos.
 - **Ciência pendente:** linha de lista de intimações traz `cienciaPendente` (booleano), como no PJe e no Projudi; no
-  Eproc é `true` nas filas `pending*` e `art334`. Vale para a linha; a trava de ciência vale para o processo
-  inteiro, então uma linha `false` não significa que os documentos do processo podem ser abertos.
+  Eproc é `true` nas filas `pending*` e `art334`. Vale para a linha; o bloco `ciencia` da leitura olha o processo
+  inteiro, então uma linha `false` não garante que nenhum documento do processo esteja ligado a ciência pendente.
 - **camelCase:** chave de resposta é camelCase. No PJe, `responses.camel` renomeia as chaves snake_case. Exceção à
   regra de duplicar por um ciclo: só as chaves do nível de cima e de objetos únicos (`metadata`, `pagination`...)
   mantêm o nome antigo; dentro de coleções repetidas (`timeline`, `movementCandidates`, documentos) e numa chave

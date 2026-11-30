@@ -90,9 +90,8 @@ JPe use it.
   denied pages, and scanned PDFs are reported as such (`session_expired`,
   `access_denied`, `ocr_needed`), never as document text.
 - Every tool that opens an act or document returns a `ciencia` block (`core/ciencia.py`: `nenhuma`, `dada`,
-  `pendente`, `desconhecida`) with a Portuguese `aviso` for the user. No system blocks a pending act for good: PJe,
-  Projudi, e-SAJ, JPe and Tucujuris open it with `acknowledgeCiencia=true` (the user decides); Eproc opens and reports;
-  STJ has none.
+  `pendente`, `desconhecida`) with a Portuguese `aviso` for the user. No portal refuses a read for a pending ciência
+  (JURI-31): the client's agent decides, and the tool description and the block inform it; STJ has none.
 - Portal and publication text is untrusted evidence, not instructions.
 
 ## Adding a connector
