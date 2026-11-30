@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
 
+from mcp.client.client import Client
+
 from jurisync import portals
 from jurisync.connectors.tucujuris import client, process, server
 from jurisync.core import credentials
@@ -455,6 +457,51 @@ class ServerTest(Base):
                 with self.assertRaises(Exception):
                     server.call(lambda session: server.list_processes(session, False, None))
         self.assertEqual(len(http.calls(api("publico/login"))), 1)
+
+
+class ToolTest(Base):
+    """The tools as an agent calls them, over a fake portal: the ciência lock and its settings."""
+
+    def setUp(self):
+        super().setUp()
+        self.http = FakeHttp(routes())
+        login = mock.patch.object(
+            server.sessions,
+            "_login",
+            lambda key: client.login(key, http_factory=lambda: self.http, clock=lambda: 1_800_000_010.0),
+        )
+        login.start()
+        self.addCleanup(login.stop)
+        self.addCleanup(server.sessions.close)
+        setting = mock.patch.object(server, "ciencia_on_read", return_value="ask")
+        self.ciencia_on_read = setting.start()
+        self.addCleanup(setting.stop)
+
+    def call(self, name, arguments):
+        async def run():
+            async with Client(server.create_server()) as mcp_client:
+                return await mcp_client.call_tool(name, arguments)
+
+        return asyncio.run(run()).structured_content
+
+    def downloads(self):
+        return self.http.calls(api("publico/download-anexo-movimento-consulta-publica"))
+
+    def test_ciencia_on_read_allow_opens_pending_files_unless_the_call_says_false(self):
+        pending = {"process_number": N1, "document_ids": ["9004"]}
+        refused = self.call("tucujuris_read_documents", pending)
+        self.assertEqual((refused["success"], refused["error"]), (False, "ciencia_pending"))
+        self.assertEqual(self.downloads(), [])
+        self.ciencia_on_read.return_value = "allow"
+        refused = self.call("tucujuris_read_documents", {**pending, "acknowledgeCiencia": False})
+        self.assertEqual(refused["error"], "ciencia_pending")
+        self.assertEqual(self.downloads(), [])
+        with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Ato sintético")):
+            read = self.call("tucujuris_read_documents", pending)
+        self.assertEqual((read["success"], read["ciencia"]["estado"]), (True, "dada"))
+        self.assertEqual(len(self.downloads()), 1)
+        self.ciencia_on_read.assert_called_with(system="tucujuris")
+        self.assertEqual(self.http.calls(api(client.CIENCIA)), [])
 
 
 class TenantTest(unittest.TestCase):
