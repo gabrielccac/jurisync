@@ -57,8 +57,9 @@ stay for older setups.
    tenant; `tools/list` shows only the enabled connectors' tools and a call to another one returns an error.
    A tool's `portal` choices are only the portals the office has a login for (the connector's `configured_portals()`
    in the office's scope); a call naming another portal is refused, and a connector with no portal configured is not
-   listed for the office. The `portal` field says only "Portal key; see the enum"; the first tool of each system lists
-   the office's portals once with their hosts (`Portals: trf5-1g (pje1g.trf5.jus.br), ...`). `/healthz` answers `{"ok": true}` without a token.
+   listed for the office. In `tools/list` the `portal` field is a plain string, with no enum; the office's portal keys are
+   said once, by system, in the instructions of `initialize`, together with the rules the tool descriptions only
+   name (ciência, lists, dates). A wrong key answers `[invalid_input]` with the keys that tool takes for the office. `/healthz` answers `{"ok": true}` without a token.
 5. The SDK carries that context into the tool call (including the worker thread of a sync tool). The connector logs
    in with the tenant's A1 and TOTP; the session pool keeps that login apart from other tenants.
 6. Every tool call, on any URL, writes one row to the store: office, user, connector, tool, ok or error type,

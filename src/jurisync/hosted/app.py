@@ -48,13 +48,12 @@ from starlette.routing import Mount, Route
 
 from jurisync import registry
 from jurisync.core import calls, credentials, errors, guide, names
-from jurisync.core.mcp import sanitize_diagnostics
+from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access
 from jurisync.hosted.monitor import Monitor
 from jurisync.hosted.oauth import REDIRECT_HOSTS_VAR, SCOPE, BrowserBinding, Provider, login_routes, redirect_hosts
 from jurisync.hosted.throttle import IP_MAX_FAILURES, Throttle
-from jurisync.portals import PORTAL_HELP, with_portal_note
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +78,12 @@ METADATA_PATH = "/.well-known/oauth-authorization-server"
 # Keep "https://host" as written: OAuth clients compare the issuer as an exact string.
 EXACT_URL = TypeAdapter(AnyHttpUrl, config=ConfigDict(url_preserve_empty_path=True))
 SYSTEMS = {name: connector.label for name, connector in registry.CONNECTORS.items()}
+# The portal field of a listed tool: a plain string. The office's keys are said once, in the instructions, instead of
+# an enum repeated in every tool; the call is checked against them (Office._check_portal).
+PORTAL_HELP = "Portal key of your office (the server instructions list them)."
+# The same keys once per system, after the first tool that takes a portal: for a client that does not show the
+# instructions to its model (the tool-choice eval guesses keys and calls courts the office lacks without it).
+PORTAL_NOTE = "\nPortals of your office: "
 GROUP_LABELS = {registry.COURTS: "Tribunais"}
 # (tenant row, user e-mail) of the request, set by TenantGate.
 caller = contextvars.ContextVar("jurisync_caller", default=None)
@@ -127,8 +132,8 @@ def portal_field(server, name):
 
 
 def offer(tool, field, offered, note=False):
-    """A copy of ``tool`` whose ``portal`` takes only the offered portals; None when it would take none. With ``note``
-    its description also lists those portals with their hosts (once per connector: the other fields point at the enum).
+    """A copy of ``tool`` whose ``portal`` is a plain string, without the connector's enum of every court; None when
+    the tool takes none of the offered portals. With ``note`` its description ends with the offered keys.
 
     A copy: the tools of the connector server are shared by every office.
     """
@@ -140,18 +145,16 @@ def offer(tool, field, offered, note=False):
         return None
     if "const" in field:
         return tool
-    field = {
-        **{key: value for key, value in field.items() if key != "default" or value in keys},
-        "enum": keys,
-        "description": PORTAL_HELP,
-    }
-    schema = {**tool.input_schema, "properties": {**tool.input_schema["properties"], "portal": field}}
-    if "default" not in field:
+    shown = {"type": "string", "description": PORTAL_HELP}
+    if field.get("default") in keys:
+        shown["default"] = field["default"]
+    schema = {**tool.input_schema, "properties": {**tool.input_schema["properties"], "portal": shown}}
+    if "default" not in shown:
         # The connector's default is not this office's: the model has to name one of its portals.
         schema["required"] = [*(name for name in schema.get("required", []) if name != "portal"), "portal"]
     update = {"input_schema": schema}
     if note:
-        update["description"] = with_portal_note(tool.description, keys)
+        update["description"] = (tool.description or "") + PORTAL_NOTE + ", ".join(offered) + "."
     return tool.model_copy(update=update)
 
 
@@ -168,7 +171,7 @@ class Office(MCPServer):
     """Serves the tools of several connector servers, each call checked against the office and recorded.
 
     The instructions a client reads at initialize are the calling office's own: the systems of this endpoint it has
-    (never one it lacks) and the rules the tool descriptions only name (``core.guide``).
+    (never one it lacks), its portal keys, and the rules the tool descriptions only name (``core.guide``).
     """
 
     def __init__(self, servers, store, *, label=None, **options):
@@ -179,11 +182,15 @@ class Office(MCPServer):
         if label is not None:
             self.middleware.append(self._office_instructions)
         self.owner = {}
+        # Connectors with a tool whose portal the caller chooses: their keys go in the instructions.
+        self.choosers = set()
         for connector, server in servers.items():
             for tool in server._tool_manager.list_tools():
                 if tool.name in self.owner:
                     raise ValueError(f"{tool.name} is served by both {self.owner[tool.name]} and {connector}")
                 self.owner[tool.name] = connector
+                if "const" not in (portal_field(server, tool.name) or {"const": None}):
+                    self.choosers.add(connector)
 
     def _tool_input_schema(self, name):
         name = names.canonical(name)
@@ -217,6 +224,13 @@ class Office(MCPServer):
                 "the systems and portals your office has."
             )
         ]
+        portals = [f"{label(name)}: {', '.join(keys)}" for name, keys in served.items() if name in self.choosers]
+        if portals:
+            lines.append(
+                "Portals of your office (a portal argument takes one of its system's keys; 1g/2g are the degrees): "
+                + "; ".join(portals)
+                + ". A court that is not here has no login configured: say so instead of calling."
+            )
         tools = [tool for name in served for tool in self.servers[name]._tool_manager.list_tools()]
         return "\n".join(filter(None, [*lines, guide.rules(tools)]))
 
@@ -311,20 +325,30 @@ class Office(MCPServer):
         field = portal_field(self.servers[connector], name)
         if field is None:
             return
-        portal = arguments.get("portal") or field.get("const")
-        if portal is None and field.get("default") not in (None, *offered):
+        portal = (arguments or {}).get("portal") or field.get("const")
+        # The keys this tool takes among the office's: the listed schema no longer carries them as an enum.
+        valid = [
+            key for key in offered if key in field.get("enum", [field.get("const")] if "const" in field else offered)
+        ]
+        if portal is None and field.get("default") not in (None, *valid):
             raise NotEnabled(
-                f"{name}: give the portal, one of the portals configured for this office: {', '.join(offered)}",
+                f"{name}: give the portal, one of the portals configured for this office: {', '.join(valid)}",
                 code="invalid_input",
                 actor=errors.AGENT,
                 next_step="chame de novo com portal igual a um dos configurados.",
             )
-        if portal is not None and portal not in offered:
+        if portal is not None and portal not in valid:
+            shown = portal if isinstance(portal, str) and PORTAL_KEY.fullmatch(portal) else "that portal"
+            reason = (
+                f"{name} does not take {shown}"
+                if portal in offered
+                else f"no login is configured for {shown} on this office"
+            )
             raise NotEnabled(
-                f"{name}: no login is configured for {portal} on this office; configured: {', '.join(offered)}",
+                f"{name}: {reason}; valid portal keys here: {', '.join(valid) or 'none'}",
                 code="invalid_input",
                 actor=errors.AGENT,
-                next_step="chame de novo com um dos portais configurados; se o usuário precisa deste, peça ao suporte.",
+                next_step="chame de novo com uma das chaves válidas; se o usuário precisa deste portal, peça ao suporte.",
             )
 
 

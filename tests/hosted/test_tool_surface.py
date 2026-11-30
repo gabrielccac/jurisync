@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 from jurisync import registry
 from jurisync.core import ciencia, intimacao, responses
 from jurisync.core.mcp import JurisyncServer
-from jurisync.hosted.app import build_app
+from jurisync.hosted.app import PORTAL_HELP, PORTAL_NOTE, build_app
 
 from . import surface
 from .test_office_endpoint import OfficeCase
@@ -25,10 +25,10 @@ from .test_signin_security import BASE
 
 # Characters of compact JSON (about four per token).
 CONNECTOR_CEILINGS = {
-    "pje": 14679,
-    "eproc": 17138,
-    "esaj": 12366,
-    "projudi": 13406,
+    "pje": 14582,
+    "eproc": 16991,
+    "esaj": 12213,
+    "projudi": 13305,
     "stj": 6525,
     "tucujuris": 6106,
     "jpe": 4662,
@@ -38,7 +38,7 @@ CONNECTOR_CEILINGS = {
     "juridiq": 49367,
 }
 # /tribunais/mcp: (tools, characters of tools/list plus the initialize instructions).
-TRIBUNAIS_CEILINGS = {"pequeno": (13, 23626), "medio": (23, 42053), "grande": (41, 71098)}
+TRIBUNAIS_CEILINGS = {"pequeno": (13, 23632), "medio": (23, 41018), "grande": (41, 67090)}
 
 
 class ToolSurfaceTest(unittest.TestCase):
@@ -150,7 +150,7 @@ class DescriptionsTest(unittest.TestCase):
         for name in registry.CONNECTORS:
             for tool in surface.connector(name):
                 with self.subTest(tool=tool["name"]):
-                    description = (tool.get("description") or "").partition("\nPortals: ")[0]  # the office's portals
+                    description = (tool.get("description") or "").partition(PORTAL_NOTE)[0]  # the office's keys
                     self.assertLessEqual(len(description), self.CEILING)
 
     def test_no_tool_repeats_a_rule_the_instructions_give(self):
@@ -159,16 +159,48 @@ class DescriptionsTest(unittest.TestCase):
                 for rule in RULES:
                     self.assertNotIn(rule, tool.get("description") or "", tool["name"])
 
+    def test_a_listed_portal_is_a_plain_string_and_each_system_names_the_keys_once(self):
+        tools, _ = surface.tribunais("grande")
+        chosen, noted = 0, {}
+        for tool in tools:
+            field = tool["inputSchema"]["properties"].get("portal")
+            description = tool.get("description") or ""
+            self.assertNotIn(".jus.br", description, tool["name"])  # keys only, no hosts
+            if PORTAL_NOTE in description:
+                system = tool["name"].split("_")[0]
+                self.assertNotIn(system, noted)  # once per system
+                noted[system] = description.partition(PORTAL_NOTE)[2]
+            if field is None or "const" in field:
+                continue
+            chosen += 1
+            self.assertEqual({key: value for key, value in field.items() if key != "default"},
+                             {"type": "string", "description": PORTAL_HELP})  # fmt: skip
+            if "default" in field:
+                self.assertIn(field["default"], surface.PROFILES["grande"])
+            else:
+                self.assertIn("portal", tool["inputSchema"]["required"])
+        self.assertGreater(chosen, 30)
+        self.assertEqual(set(noted), {"pje", "eproc", "esaj", "projudi"})
+        self.assertEqual(noted["projudi"], "tjgo-1g.")
+        self.assertTrue(noted["pje"].startswith("trf1-1g, trf1-2g,"))
+
 
 class InstructionsTest(unittest.TestCase):
-    def test_tribunais_gives_each_rule_once(self):
+    def test_tribunais_gives_the_office_its_portals_and_each_rule_once(self):
         _, text = surface.tribunais("medio")
+        for key in surface.PROFILES["medio"]:
+            self.assertRegex(text, rf"[ ,]{key}[,;.]")
+        self.assertIn("PJe: trf1-1g, trf1-2g,", text)
+        self.assertIn("Eproc: trf4-1g-sc,", text)
+        for foreign in ("tjsp-esaj", "tjgo-1g", "trt4-1g", "tjpe-1g", "e-SAJ", "Projudi"):
+            self.assertNotIn(foreign, text)
         for rule in RULES:
             self.assertEqual(text.count(rule), 1)
 
     def test_a_system_without_those_tools_gets_no_such_rule(self):
         _, text = surface.shown(["djen"], ["djen"], (), label="Jurisync DJEN")
         self.assertTrue(text.startswith("Jurisync DJEN: DJEN."))
+        self.assertNotIn("Portals of your office", text)
         self.assertNotIn(ciencia.RULE, text)
         self.assertNotIn(intimacao.RULE, text)
 
