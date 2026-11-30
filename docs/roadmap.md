@@ -124,8 +124,8 @@ Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explica
 
 Do antigo backlog e dos planos antigos, ainda abertas e não cobertas acima:
 
-- **Página do escritório** (cadastro self-service de senha, TOTP/QR, A1): lógica pronta em `hosted/access.py`, tela
-  não existe. Até lá, troca de credencial = novo pacote + `secrets import-bundle --check`.
+- **Página do escritório** (cadastro self-service de senha, TOTP/QR, A1): `hosted/access.py` só lê o A1 e o estado por portal; o cadastro e a tela
+  não existem. Até lá, troca de credencial = novo pacote + `secrets import-bundle --check`.
 - **Servidor**: pedidos de login OAuth em memória (um processo só); chave-mestra única (KMS/chaves por escritório e
   rotação); papéis de usuário (admin/membro), convites, 2FA no login do Jurisync; aviso quando o refresh de uma rotina
   agendada falha; limites por escritório; ambiente de homologação.

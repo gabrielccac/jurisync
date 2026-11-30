@@ -200,10 +200,8 @@ area"); both end in the same vault entry. Secrets never go through chat, e-mail,
 | The office's own page (planned) | The office; no one on our team sees the secrets | Not built: the server has no such route. It will sign the office user in, take login + password + authenticator (text or QR image) per portal, or the A1 file + PIN once for the office, and store each access only after a test login |
 
 No code serves that page yet, and the store drops the `web_sessions` table an earlier draft created. `hosted/access.py`
-already holds the logic it will use (`authenticator_accounts`, `single_account_uri` and `with_portal` have no caller
-until then): `read_certificate` (opens the A1, reports holder and expiry,
-refuses a wrong PIN), `authenticator_accounts`/`single_account_uri` (text or QR image to one `otpauth://totp` URI,
-choosing among several accounts), `with_portal`/`without_portal` (per-portal vault entries for each method),
+holds the parts it can reuse: `read_certificate` (opens the A1, reports holder and expiry, refuses a wrong PIN),
+`without_portal` (drops a portal's vault entries),
 `portal_state` (what to show, never the secrets), `check_login` (a real login in the office's scope) and
 `forget_sessions` (drop the office's open login after a change). The store keeps per-portal test results
 (`save_check`/`checks`) and the history (`log`/`history`).
