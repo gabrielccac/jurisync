@@ -169,10 +169,10 @@ def document_inventory(session, portal, number):
     return parsers.viewer_documents(response.text, number)
 
 
-def list_documents(session, portal, number, *, acknowledge_ciencia=False):
+def list_documents(session, portal, number):
     from jurisync.core.responses import listing
 
-    read = intimacoes.check_ciencia(session, portal, number, acknowledge_ciencia)
+    read = intimacoes.check_ciencia(session, portal, number)
     inventory = document_inventory(session, portal, number)
     items = [{k: v for k, v in item.items() if k != "parameters"} for item in inventory]
     return listing(items, total=len(items), ciencia=read, processNumber=number)
@@ -195,7 +195,7 @@ def permission_refusal(response):
     return f"HTTP {response.status_code}" + (f": {redact_text(text)[:200]}" if text else "")
 
 
-def document(session, portal, number, document_id, *, download=False, acknowledge_ciencia=False, read=None):
+def document(session, portal, number, document_id, *, download=False, read=None):
     """One PDF of the process and the ``ciencia`` block of opening it. ``read`` is the block of this call's earlier
     check (a read repeated after a new login: what the first try opened may no longer be pending)."""
     from jurisync.connectors.esaj.parsers import redact_text
@@ -205,7 +205,7 @@ def document(session, portal, number, document_id, *, download=False, acknowledg
 
     validate_document_ids([document_id])
     if read is None:
-        read = intimacoes.check_ciencia(session, portal, number, acknowledge_ciencia)
+        read = intimacoes.check_ciencia(session, portal, number)
     inventory = document_inventory(session, portal, number)
     entry = next((item for item in inventory if item["documentId"] == document_id), None)
     if entry is None:
@@ -228,8 +228,8 @@ def document(session, portal, number, document_id, *, download=False, acknowledg
     if refusal:
         raise common.EsajBlocked(
             "The portal itself asks to confirm the receipt of an intimação before it serves this document "
-            f"(it answered {refusal}); nothing was opened. This connector does not have that step yet and "
-            "acknowledgeCiencia does not replace it: confirm the receipt in the portal, then read it here.",
+            f"(it answered {refusal}); nothing was opened. This connector does not have that step: confirm the "
+            "receipt in the portal, then read it here.",
             "receipt_required",
         )
     response = common.request(session, portal, "GET", "pastadigital/getPDF.do?" + entry["parameters"], stream=True)

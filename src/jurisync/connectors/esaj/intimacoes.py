@@ -166,37 +166,19 @@ CIENCIA_UNKNOWN = (
 )
 
 
-def check_ciencia(session, portal, number, acknowledge=False):
-    """The ``ciencia`` block of a read of this process, checked before its document viewer opens.
+def check_ciencia(session, portal, number):
+    """The ``ciencia`` block of a read of this process, checked before anything of it opens and only reported: it
+    never holds the read (Gabriel, 2026-11-30: the tools inform, the client's agent decides).
 
-    Unless the caller acknowledges, a process with an open-deadline card (``prazo_aberto``) or a panel list that does
-    not say (``ciencia_unchecked``, or the list's own failure) refuses with nothing opened. The card is not a pending
-    ciência (its intimação was received), so an acknowledged read reports ``nenhuma`` with a notice, never ``dada``;
-    an intimação still waiting for its receipt is stopped later by the portal's own receipt check.
+    A process with an open-deadline card is ``nenhuma`` with a notice (the card's intimação was received, so it is no
+    pending ciência); a panel list that does not say, or fails, is ``desconhecida``. An intimação still waiting for its
+    receipt is stopped later by the portal's own receipt check (``receipt_required``), not by this.
     """
     number = common.process_number(number, portal)
     try:
         open_deadline = re.sub(r"\D", "", number) in open_deadline_numbers(session, portal)
     except SessionExpired:
         raise
-    except common.EsajBlocked as error:
-        if acknowledge:
-            return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
-        raise common.EsajBlocked(
-            f"The panel's open-deadline list was not checked: {error}. Nothing was opened. {ciencia.AUTHORIZATION}.",
-            error.reason,
-        ) from None
-    except (RuntimeError, RequestException):
-        if acknowledge:
-            return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
-        raise
-    if not open_deadline:
-        return ciencia.report(ciencia.NONE)
-    if not acknowledge:
-        raise common.EsajBlocked(
-            "This process has an open deadline in the panel's 'Manifestações / ciência' list: its intimação was "
-            "received and the deadline runs (this is not a pending ciência). Nothing was opened; reading is held "
-            f"until the user knows. {ciencia.AUTHORIZATION}.",
-            "prazo_aberto",
-        )
-    return ciencia.report(ciencia.NONE, OPEN_DEADLINE)
+    except (common.EsajBlocked, RuntimeError, RequestException):
+        return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
+    return ciencia.report(ciencia.NONE, OPEN_DEADLINE) if open_deadline else ciencia.report(ciencia.NONE)

@@ -228,28 +228,22 @@ def intimation(code, ciencia=False):
     return {"id": "1", "titulo": "Intimação", "descricao": "Texto", "cdProcesso": code, "ciencia": ciencia}
 
 
-def test_a_process_with_an_open_deadline_card_opens_only_when_acknowledged(portal):
+def test_a_process_with_an_open_deadline_card_opens_and_says_so(portal):
     fake = portal(
         intimations=[intimation("AB0000000001"), intimation("AB0000000002", ciencia=True)],
         by_number=[entry("PG")],
         by_code={"AB0000000001": [entry("PG"), entry("SG", code="AB0000000005")]},
     )
-    for read in (base.list_documents, lambda *a: base.document(*a, "7")):
-        with pytest.raises(base.EsajBlocked) as error:
-            read(None, "tjsp-esaj", NUMBER)
-        assert error.value.reason == "prazo_aberto"
-        assert "acknowledgeCiencia=true" in str(error.value)
-        # The card is an open deadline, not an intimação "without ciência".
-        assert "without ciência" not in str(error.value) and "not a pending ciência" in str(error.value)
-    assert not any("abrirPasta" in path or "pastadigital" in path for path in fake.paths())
-    # The codes go to the panel together, as its own page sends them; only the open cards.
-    lookup = next(kwargs for _m, path, kwargs in fake.seen if kwargs.get("params") and path.endswith("processos"))
-    assert lookup["params"] == [("cdsProcesso", "AB0000000001")]
-    listed = base.list_documents(None, "tjsp-esaj", NUMBER, acknowledge_ciencia=True)
-    # Acknowledged, the read says what it did: no ciência registered (the intimação was already received), with the
-    # open deadline in the notice; never "dada".
+    listed = base.list_documents(None, "tjsp-esaj", NUMBER)
+    # The read is never held: it says what it did, no ciência registered (the card's intimação was already received),
+    # with the open deadline in the notice; never "dada".
     assert listed["items"][0]["documentId"] == "7" and listed["ciencia"]["estado"] == "nenhuma"
     assert "prazo aberto" in listed["ciencia"]["aviso"]
+    # The panel is checked before the viewer opens; the codes go together, only the open cards.
+    paths = fake.paths()
+    assert paths.index("tarefas-adv/api/intimacoes") < min(i for i, p in enumerate(paths) if "abrirPasta" in p)
+    lookup = next(kwargs for _m, path, kwargs in fake.seen if kwargs.get("params") and path.endswith("processos"))
+    assert lookup["params"] == [("cdsProcesso", "AB0000000001")]
 
 
 def test_an_intimacao_of_another_process_does_not_close_this_one(portal):
@@ -270,26 +264,16 @@ def test_an_intimacao_of_another_process_does_not_close_this_one(portal):
         [intimation(None)],
     ],
 )
-def test_an_unchecked_ciencia_opens_only_when_acknowledged(portal, intimations):
-    fake = portal(intimations=intimations, by_number=[entry("PG")])
-    with pytest.raises(base.EsajBlocked, match="acknowledgeCiencia=true") as error:
-        base.list_documents(None, "tjsp-esaj", NUMBER)
-    assert error.value.reason == "ciencia_unchecked"
-    assert not any("abrirPasta" in path for path in fake.paths())
-    assert base.list_documents(None, "tjsp-esaj", NUMBER, acknowledge_ciencia=True)["ciencia"]["estado"] == (
-        "desconhecida"
-    )
+def test_an_unchecked_ciencia_opens_and_is_unknown(portal, intimations):
+    portal(intimations=intimations, by_number=[entry("PG")])
+    listed = base.list_documents(None, "tjsp-esaj", NUMBER)
+    assert listed["items"][0]["documentId"] == "7" and listed["ciencia"]["estado"] == "desconhecida"
 
 
-def test_an_unreadable_intimacao_list_opens_only_when_acknowledged(portal):
-    fake = portal(by_number=[entry("PG")], timeout=True)
-    with pytest.raises(base.EsajBlocked, match="acknowledgeCiencia=true") as error:
-        base.list_documents(None, "tjsp-esaj", NUMBER)
-    assert error.value.reason == "portal_timeout"
-    assert not any("abrirPasta" in path for path in fake.paths())
-    assert base.list_documents(None, "tjsp-esaj", NUMBER, acknowledge_ciencia=True)["ciencia"]["estado"] == (
-        "desconhecida"
-    )
+def test_an_unreadable_intimacao_list_opens_and_is_unknown(portal):
+    portal(by_number=[entry("PG")], timeout=True)
+    listed = base.list_documents(None, "tjsp-esaj", NUMBER)
+    assert listed["items"][0]["documentId"] == "7" and listed["ciencia"]["estado"] == "desconhecida"
 
 
 # --- Bug: TJSP's intimações list timing out -----------------------------------------------------------------------
