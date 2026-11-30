@@ -1,15 +1,17 @@
 """Tokens and codes end when the account they were issued for changes: another office, a new password, a reuse."""
 
+import asyncio
 import sqlite3
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 
-from jurisync.hosted.oauth import Provider
-from jurisync.hosted.store import Store
+from jurisync.hosted.oauth import REUSE_GRACE, Provider
+from jurisync.hosted.store import Store, digest
 
 USER = "user@office-a.test"
 PASSWORD = "senha-bem-longa"
@@ -130,3 +132,75 @@ class PendingCodeTest(TokenCase):
             store.save_code("codigo-ficticio", "office-a", {"subject": USER}, time.time() + 300)
             store.set_password(USER, "outra-senha-longa")
             self.assertIsNone(store.code("codigo-ficticio"))
+
+
+class RefreshReuseTest(TokenCase):
+    """A rotated refresh token shown again means a copy exists: every token of that sign-in ends."""
+
+    def load(self, token):
+        client = mock.Mock(client_id="cliente")
+        return asyncio.run(self.provider.load_refresh_token(client, token))
+
+    def age(self, token, seconds=REUSE_GRACE + 1):
+        self.store._run("update tokens set rotated = rotated - ? where digest = ?", seconds, digest(token))
+
+    def actions(self):
+        return [row["action"] for row in self.store.history("office-a")]
+
+    def test_reuse_revokes_the_family_and_writes_one_audit_line(self):
+        first = self.issue()
+        second = self.refresh(first.refresh_token)
+        third = self.refresh(second.refresh_token)
+        other = self.issue()  # another sign-in of the same user: its own family
+        self.age(first.refresh_token)
+        self.assertIsNone(self.load(first.refresh_token))
+        self.assertIsNone(self.store.token(third.access_token, "access"))
+        self.assertIsNone(self.store.token(third.refresh_token, "refresh"))
+        with self.assertRaises(TokenError):
+            self.refresh(third.refresh_token)
+        self.assertIsNotNone(self.store.token(other.access_token, "access"))
+        self.assertIsNone(self.load(first.refresh_token))  # shown a third time: nothing left to revoke or record
+        self.assertEqual(self.actions(), ["refresh token reutilizado"])
+        line = self.store.history("office-a")[0]
+        self.assertEqual(line["actor"], USER)
+        for secret in (first.refresh_token, second.refresh_token, third.refresh_token, third.access_token):
+            self.assertNotIn(secret, line["detail"])
+
+    def test_a_retry_right_after_the_rotation_is_refused_without_revoking(self):
+        first = self.issue()
+        second = self.refresh(first.refresh_token)
+        self.assertIsNone(self.load(first.refresh_token))
+        self.assertIsNotNone(self.store.token(second.access_token, "access"))
+        self.assertIsNotNone(self.load(second.refresh_token))
+        self.assertEqual(self.actions(), [])
+
+    def test_an_unknown_token_revokes_nothing(self):
+        issued = self.issue()
+        self.assertIsNone(self.load("token-ficticio-desconhecido"))
+        self.assertIsNotNone(self.store.token(issued.access_token, "access"))
+        self.assertEqual(self.actions(), [])
+
+    def test_a_token_issued_before_families_existed_joins_one_at_its_first_rotation(self):
+        first = self.issue()
+        self.store._run("update tokens set family = ''")
+        second = self.refresh(first.refresh_token)
+        self.age(first.refresh_token)
+        self.assertIsNone(self.load(first.refresh_token))
+        self.assertIsNone(self.store.token(second.access_token, "access"))
+        self.assertEqual(self.actions(), ["refresh token reutilizado"])
+
+    def test_a_rotated_token_is_not_a_live_sign_in(self):
+        first = self.issue()
+        self.refresh(first.refresh_token)
+        self.assertEqual(len(self.store.signed_in()), 1)
+        self.store._run("delete from tokens where kind != 'rotated'")
+        self.assertEqual(self.store.signed_in(), [])
+        self.store.save_client("cliente", "{}")
+        self.assertEqual(self.store.prune_clients(0), 1)
+
+    def test_rotated_tokens_are_purged_when_the_refresh_token_would_have_expired(self):
+        first = self.issue()
+        self.refresh(first.refresh_token)
+        self.store._run("update tokens set expires = 1 where kind = 'rotated'")
+        self.store.purge()
+        self.assertEqual(self.store._run("select count(*) as n from tokens where kind = 'rotated'")[0]["n"], 0)

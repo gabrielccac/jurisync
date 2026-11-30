@@ -3,6 +3,8 @@
 Built on the SDK's ``OAuthAuthorizationServerProvider``; the SDK serves the OAuth endpoints and checks PKCE, redirect
 URIs and client authentication. This module decides who the user is (e-mail + password of a tenant user) and records
 which tenant every code and token acts for. Access tokens last one hour; refresh tokens 30 days and rotate on use.
+A refresh token presented again after its rotation (a copy in someone else's hands) revokes every token that descends
+from the same sign-in and leaves a line in the office's audit trail; the user signs in again.
 
 Anyone may register a client, but only with redirect URIs on Claude's or ChatGPT's hosts, on this machine, or on a
 host the operator allows in ``JURISYNC_OAUTH_REDIRECT_HOSTS``: a link that sends the code anywhere else is refused at
@@ -19,6 +21,7 @@ the same by ticking the box on the sign-in page.
 import hashlib
 import hmac
 import html
+import logging
 import secrets
 import time
 from dataclasses import dataclass, replace
@@ -40,13 +43,18 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route, request_response
 
-from jurisync.hosted.store import MIN_PASSWORD
+from jurisync.hosted.store import MIN_PASSWORD, client_name
 from jurisync.hosted.throttle import client_address
+
+log = logging.getLogger(__name__)
 
 SCOPE = "jurisync"
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 24 * 3600
 CODE_TTL = 300
+# A client that lost the answer of a refresh sends the same token again at once: inside this window that is a retry
+# (refused, nothing revoked); after it, a copy of a rotated token is in use and its whole family ends.
+REUSE_GRACE = 10
 PENDING_TTL = 600
 MAX_PENDING = 2000
 MAX_CLIENTS = 500
@@ -205,7 +213,8 @@ class Provider:
 
     # Tokens
 
-    def _issue(self, client_id, tenant, subject, scopes, resource):
+    def _issue(self, client_id, tenant, subject, scopes, resource, family=None):
+        """``family``: the one of the refresh token being rotated; a sign-in starts a new one."""
         self.housekeeping()
         access, refresh, pair = secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_hex(16)
         now = int(time.time())
@@ -216,6 +225,7 @@ class Provider:
             "scopes": scopes,
             "resource": resource,
             "pair": pair,
+            "family": family or pair,
         }
         self.store.save_token(access, kind="access", expires=now + ACCESS_TTL, **common)
         self.store.save_token(refresh, kind="refresh", expires=now + REFRESH_TTL, **common)
@@ -223,7 +233,10 @@ class Provider:
 
     async def load_refresh_token(self, client, refresh_token):
         row = await anyio.to_thread.run_sync(self.store.token, refresh_token, "refresh")
-        if row is None or row["client_id"] != client.client_id:
+        if row is None:
+            await anyio.to_thread.run_sync(self._revoke_reused, refresh_token)
+            return None
+        if row["client_id"] != client.client_id:
             return None
         return RefreshToken(
             token=refresh_token,
@@ -245,9 +258,24 @@ class Provider:
             # Removed, or moved to another office since the token was issued (a user's office always exists).
             self.store.delete_pair(refresh_token.token)
             raise TokenError("invalid_grant", "account no longer exists")
-        if not self.store.delete_pair(refresh_token.token):
+        family = self.store.rotate(refresh_token.token)
+        if family is None:
             raise TokenError("invalid_grant", "refresh token expired or revoked")
-        return self._issue(client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"])
+        return self._issue(client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"], family)
+
+    def _revoke_reused(self, refresh_token):
+        """An unknown refresh token may be one already rotated: then its family ends and the office's audit says so."""
+        reused = self.store.refresh_reuse(refresh_token, REUSE_GRACE)
+        if reused is None:
+            return
+        client = client_name(self.store.client(reused["client_id"])) or reused["client_id"]
+        self.store.log(
+            reused["tenant"],
+            reused["subject"],
+            "refresh token reutilizado",
+            f"conexões desse login encerradas (cliente {client})",
+        )
+        log.warning("rotated refresh token presented again (office %s): its token family was revoked", reused["tenant"])
 
     async def load_access_token(self, token):
         row = await anyio.to_thread.run_sync(self.store.token, token, "access")

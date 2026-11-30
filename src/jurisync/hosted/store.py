@@ -96,7 +96,9 @@ create table if not exists tokens (
     scopes text not null,
     resource text,
     expires integer not null,
-    pair text not null
+    pair text not null,
+    family text not null default '',
+    rotated integer not null default 0
 );
 """
 
@@ -155,6 +157,8 @@ class Store:
             ("calls", "error_code", "text not null default ''"),  # and before errors had one format
             ("users", "must_change", "integer not null default 0"),  # and before users could choose their own
             ("codes", "subject", "text not null default ''"),  # and before a new password ended pending codes
+            ("tokens", "family", "text not null default ''"),  # and before a reused refresh token ended its family
+            ("tokens", "rotated", "integer not null default 0"),
         ):
             if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
                 self._db.execute(f"alter table {table} add column {column} {definition}")
@@ -351,7 +355,8 @@ class Store:
             return 0
         idle = self._run(
             "select client_id from clients where not exists ("
-            "select 1 from tokens where tokens.client_id = clients.client_id and tokens.expires >= ?"
+            "select 1 from tokens where tokens.client_id = clients.client_id and tokens.expires >= ? "
+            "and tokens.kind != 'rotated'"
             ") order by created, rowid limit ?",
             int(time.time()),
             excess,
@@ -381,10 +386,12 @@ class Store:
         """Whether this call removed the code: of two redemptions only one gets True."""
         return bool(self._run("delete from codes where digest = ? returning digest", digest(code)))
 
-    def save_token(self, token, *, kind, client_id, tenant, subject, scopes, resource, expires, pair):
+    def save_token(self, token, *, kind, client_id, tenant, subject, scopes, resource, expires, pair, family=""):
+        """``family``: the id every token descending from one sign-in carries, through each rotation; a token saved
+        without one starts its own."""
         self._run(
-            "insert into tokens (digest, kind, client_id, tenant, subject, scopes, resource, expires, pair) "
-            "values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "insert into tokens (digest, kind, client_id, tenant, subject, scopes, resource, expires, pair, family) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             digest(token),
             kind,
             client_id,
@@ -394,6 +401,7 @@ class Store:
             resource,
             expires,
             pair,
+            family or pair,
         )
 
     def token(self, token, kind):
@@ -413,6 +421,36 @@ class Store:
                 digest(token),
             )
         )
+
+    def rotate(self, token):
+        """Use a refresh token up: its access token goes, and the row stays as ``rotated`` until it expires so a later
+        presentation is recognised (``refresh_reuse``). Returns the family for the next pair; None when this call did
+        not rotate it (one statement: of two rotations of one refresh token only one gets the family)."""
+        rows = self._run(
+            "update tokens set kind = 'rotated', rotated = ?, family = case when family = '' then pair else family end "
+            "where digest = ? and kind = 'refresh' returning pair, family",
+            int(time.time()),
+            digest(token),
+        )
+        if not rows:
+            return None
+        self._run("delete from tokens where pair = ? and kind = 'access'", rows[0]["pair"])
+        return rows[0]["family"]
+
+    def refresh_reuse(self, token, grace):
+        """A refresh token presented again more than ``grace`` seconds after its rotation: someone else holds a copy.
+        Every token of its family is revoked, the live ones included. Returns ``{tenant, subject, client_id}`` when this
+        call revoked them, else None (not a rotated token, inside the grace of a retried request, or already revoked).
+        """
+        rows = self._run(
+            "select tenant, subject, client_id, family, rotated from tokens where digest = ? and kind = 'rotated'",
+            digest(token),
+        )
+        if not rows or time.time() - rows[0]["rotated"] <= grace:
+            return None
+        if not self._run("delete from tokens where family = ? returning digest", rows[0]["family"]):
+            return None
+        return {name: rows[0][name] for name in ("tenant", "subject", "client_id")}
 
     # Audit trail and portal checks
 
@@ -498,7 +536,8 @@ class Store:
         rows = self._run(
             "select tenant, subject, tokens.client_id, resource, clients.info, max(expires) as until, "
             "(select max(at) from calls where calls.tenant = tokens.tenant and user = subject) as last_call "
-            "from tokens left join clients on clients.client_id = tokens.client_id where expires >= ? "
+            "from tokens left join clients on clients.client_id = tokens.client_id "
+            "where expires >= ? and kind != 'rotated' "
             "group by tenant, subject, tokens.client_id, resource order by tenant, subject",
             int(time.time()),
         )
