@@ -212,9 +212,60 @@ def _row(headers, cells):
     return dated(item, "filedAt", "lastEventAt") if item["processNumber"] else None
 
 
+def _json_table(body):
+    """The answer as the portal's ajax table (``colunas`` + ``resultados``), or None for any other answer.
+
+    Live (TJSC 1G and TJRJ 1G, 30/11/2026) the lookup answers JSON: each column names its ``campo`` and ``label``, and the
+    page's script draws one row per ``resultados`` entry, the number in ``nr_processo`` (digits, formatted by the page).
+    """
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("colunas"), list):
+        return None
+    rows = data.get("resultados")
+    return data["colunas"], rows if isinstance(rows, list) else None
+
+
+def _json_cell(value):
+    value = "" if value is None else str(value)
+    if re.fullmatch(r"\d{20}", value):
+        value = f"{value[:7]}-{value[7:9]}.{value[9:13]}.{value[13]}.{value[14:16]}.{value[16:]}"
+    return BeautifulSoup(f"<td>{value}</td>", "html.parser").td
+
+
+def _parse_json_table(columns, rows):
+    shown = [column for column in columns if isinstance(column, dict) and column.get("campo")]
+    headers = [" ".join(str(column.get("label") or column["campo"]).split()) for column in shown]
+    items = []
+    for row in rows:
+        if isinstance(row, dict):
+            values = [row.get(column["campo"]) for column in shown]
+        elif isinstance(row, list) and len(row) == len(shown):
+            values = row
+        else:
+            continue
+        item = _row(headers, [_json_cell(value) for value in values])
+        if item:
+            items.append(item)
+    if rows and not items:
+        return _failed("search_answer_without_processes (the portal listed rows this tool does not recognize)")
+    skipped = len(rows) - len(items)
+    pagination = {"page": 0, "totalItems": len(rows), "itemCount": len(items), "complete": not skipped}
+    if not skipped:
+        return {"items": items, "pagination": pagination, "diagnostics": [], "hidden": []}
+    diagnostic = f"unsupported_search_rows ({skipped} of {len(rows)} rows had no process number this tool reads)"
+    return {**_failed(diagnostic), "items": items, "pagination": pagination}
+
+
 def parse_search_results(body):
     """``{items, pagination, diagnostics, hidden}`` of a Consulta Processual lookup answer; ``hidden`` are the answer's own
     infra fields, which its pager posts back."""
+    table = _json_table(body)
+    if table is not None:
+        columns, rows = table
+        return _failed("unsupported_search_response") if rows is None else _parse_json_table(columns, rows)
     fragment = _fragment(body)
     soup = BeautifulSoup(fragment or "", "html.parser")
     for node in soup.select("script, style"):

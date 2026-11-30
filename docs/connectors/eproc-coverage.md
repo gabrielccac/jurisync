@@ -180,12 +180,29 @@ são pedidas até o total da legenda, uma página vazia, uma página repetida ou
 caracteres (nota, sem `next`). `send` só aceita as rotas da Consulta quando quem chama as nomeia (`actions`); as
 outras leituras continuam presas a `READ_ACTIONS`/`AJAX_ACTIONS`, e um teste prova que não chegam à busca.
 
-**Precisa de validação ao vivo.** Não há captura de resposta da busca: o formato (HTML ou JSON com HTML), a
-paginação (`hdnInfraPaginaAtual` com os campos `hdnInfra*` da resposta) e os cabeçalhos são inferidos da estrutura
-do formulário. A página tem CAPTCHA (`divInfraCaptcha`); se o portal pedir, a tool responde `captcha_required`. Pela
-ajuda dos tribunais, a busca por nome pode devolver primeiro uma lista de pessoas para escolher
-(`numIdPessoa`): esse caso volta como `search_answer_without_processes`, ainda não atendido. "Pesquisa Fonética"
-(`chkNomeParte`) não é exposta.
+**Resposta ao vivo (TJSC 1G e TJRJ 1G, 30/11/2026, JURI-24).** A rota da busca responde em JSON a tabela AJAX da
+página, não HTML. O JSON traz:
+- `infoTabela`, com a ordenação e o título;
+- `resultadoUnico`, que, quando há um só resultado, abre `linkProcessoAssinado` em nova aba;
+- `colunas`, com `label` e `campo` de cada coluna;
+- `atributosLinhas`;
+- `resultados`.
+
+As colunas confirmadas são: `nr_processo` (formatada pela página com `formatarProcessoTRF4`), `autuacao`,
+`str_sig_orgao_juizo`, `autor`, `reu`, `localizadoresOrgao` (`exibir: false`), `classe`, `ultimo_evento`,
+`des_assuntos` e `des_situacao`. Por isso a 1ª versão respondia `unsupported_search_response`.
+
+Hoje cada coluna visível é lida pelo `label`, com as mesmas regras dos `<th>`. Os 20 dígitos de `nr_processo` viram
+um número CNJ. A coluna oculta `localizadoresOrgao` (`exibir: false`) vai para `extra`. A resposta não tem paginador, então a tabela é
+tratada como completa (`complete: true`, `total` = linhas lidas).
+
+Nas duas capturas `resultados` veio vazio, porque a busca foi por número originário. Ainda não se viu uma resposta com
+linhas: o parser supõe que cada linha seja um objeto indexado pelo `campo` (ou uma lista na ordem das colunas). Se nenhuma linha
+traz número de processo, a resposta é `search_answer_without_processes`. Se só algumas não trazem, as legíveis voltam
+com o diagnóstico `unsupported_search_rows` (N de M linhas), `total` = linhas da resposta e `complete: false`: nada
+some em silêncio. Continua valendo para a busca por nome:
+a página tem CAPTCHA (`divInfraCaptcha`), que volta como `captcha_required`, e "Pesquisa Fonética" não é exposta. Uma
+resposta em HTML continua sendo lida pelos `<th>`, como antes.
 
 ## Listas do menu (JURI-21, item 7; 27/11/2026)
 
