@@ -8,6 +8,7 @@ import re
 import urllib.parse
 
 from jurisync import portals
+from jurisync.core import cnj
 from jurisync.core.http import IMPERSONATE, REDIRECTS, TIMEOUT, follow_redirects, log_request, require_url
 from jurisync.core.session_pool import SessionExpired
 
@@ -128,10 +129,10 @@ def json_response(response):
 
 def process_number(value, portal):
     config = portals.esaj(portal)
-    if not isinstance(value, str) or not portals.CNJ.fullmatch(value):
+    parts = cnj.parse(value) if isinstance(value, str) else None
+    if not parts:
         raise ValueError("processNumber must be a formatted CNJ number")
-    match = portals.CNJ.fullmatch(value)
-    if match[1] != config.justice or match[2] != config.region:
+    if parts[3:5] != (config.justice, config.region):
         raise ValueError("processNumber does not belong to this court")
     return value
 

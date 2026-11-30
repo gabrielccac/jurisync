@@ -13,7 +13,8 @@ from bs4 import BeautifulSoup
 
 from jurisync import portals
 from jurisync.connectors.eproc.client import _response_error, request, require_route
-from jurisync.connectors.eproc.parsers import _PROCESS_NUMBER, form_fields, parse_panel, text
+from jurisync.connectors.eproc.parsers import form_fields, parse_panel, text
+from jurisync.core import cnj
 from jurisync.core.errors import NotSupported, PortalError
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import BUDGET, compact, dated, listing
@@ -315,7 +316,7 @@ def parse_header_table(html, form):
     items, mismatched = [], 0
     for row in _rows(table):
         values = [mask_cpf(text(cell)) for cell in row.find_all("td", recursive=False)]
-        found = next((match for value in values if (match := _PROCESS_NUMBER.search(value))), None)
+        found = next((match for value in values if (match := cnj.NUMBER.search(value))), None)
         item = {"processNumber": found[0] if found else None}
         if len(values) != len(headers):
             mismatched += 1

@@ -27,7 +27,7 @@ from jurisync.connectors.pje.acervo import PANEL_SUFFIX
 from jurisync.connectors.pje.expedientes import NOTICE, PRAZO
 from jurisync.connectors.pje.parsers import response_html
 from jurisync.connectors.pje.process import login_portal
-from jurisync.core import intimacao
+from jurisync.core import cnj, intimacao
 
 CONTAINER = "conteudoAbaExpedientes"
 BUCKET_ROW = re.compile(r"formAbaExpediente:listaAgrSitExp:(\d+):linhaN1$")
@@ -38,7 +38,7 @@ TABLE = "formExpedientes:tbExpedientes"
 SCROLLER = re.compile(rf"^{TABLE}:(sc\w+)$")
 ROW_ID = re.compile(rf"{TABLE}:(\d{{4,}}):")
 TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
-PROCESS = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b")
+PROCESS = cnj.WORD
 # TRF5 prints "...: 13/10/2026 23:59"; TJMG names the weekday first ("...: Terça-feira, 01/12/2026 23:59").
 LIMIT = re.compile(r"Data limite prevista para (manifestação|ciência):\s*(?:[A-Za-zÀ-ÿ-]+,\s*)?(\d{2}/\d{2}/\d{4})")
 LAST_MOVE = re.compile(r"Último movimento:\s*(\d{2}/\d{2}/\d{4})(?:\s+\d{2}:\d{2}(?::\d{2})?)?\s*-?\s*(.*)$", re.S)

@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
-from jurisync.core import certificate
+from jurisync.core import certificate, cnj
 from jurisync.core.ciencia import GIVEN, NONE, PENDING, UNKNOWN, report
 from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import read_limited, validate_document_ids
@@ -84,9 +84,9 @@ def normalize_number(value, portal):
     config = portals.projudi(portal)
     text = (value or "").strip()
     if DIGITS.fullmatch(text):
-        text = f"{text[:7]}-{text[7:9]}.{text[9:13]}.{text[13]}.{text[14:16]}.{text[16:]}"
-    match = portals.CNJ.match(text)
-    if not match or (match.group(1), match.group(2)) != (config.justice, config.region):
+        text = cnj.mask(text)
+    parts = cnj.parse(text)
+    if not parts or parts[3:5] != (config.justice, config.region):
         raise ValueError(f"process_number must be a CNJ number of {config.tribunal} ({config.key})")
     return text
 
