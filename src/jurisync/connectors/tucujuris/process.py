@@ -350,19 +350,23 @@ def _consulta(session, path, autos_id, key, **extra):
 
 
 def pending_comunicacoes(session, number):
-    """Unread comunicações of one process (``situacao=porprocesso``); a GET, never the "Marcar como lido" POST."""
+    """Unread comunicações of one process (``situacao=porprocesso``); a GET, never the "Marcar como lido" POST.
+
+    The ciência lock fails closed: an answer that is not a list of objects is a ``TucujurisError``, never "none unread".
+    """
     items = client.get(
         session,
         "comunicacoes-processuais/buscar-comunicacoes",
         {"situacao": "porprocesso", "numero_unico": number},
         page="comunicacoes-processuais/comunicacoes-processuais.html",
     )
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise client.TucujurisError(
+            "Tucujuris answered the process' comunicações in an unexpected layout, so the ciência could not be "
+            "checked; nothing of the process was opened"
+        )
     wanted = _digits(number)
-    return [
-        item
-        for item in items or []
-        if isinstance(item, dict) and not item.get("dt_intimacao") and _digits(item.get("numero_cnj")) in ("", wanted)
-    ]
+    return [item for item in items if not item.get("dt_intimacao") and _digits(item.get("numero_cnj")) in ("", wanted)]
 
 
 def load_process(session, process_number, documents=True, *, allow_pending=False):

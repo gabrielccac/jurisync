@@ -361,6 +361,22 @@ class ReadTest(Base):
         self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
         self.assertEqual(result["pendingCienciaMovements"], [])
 
+    def test_the_lock_fails_closed_on_an_unexpected_comunicacoes_layout(self):
+        for dados in (None, {}, {"erro": "x"}, "texto", {"comunicacoes": []}, ["texto"]):
+            with self.subTest(dados=dados):
+                body = json.dumps({"ambiente": "producao", "status": "OK", "dados": dados}).encode()
+                self.http.routes[("GET", api("comunicacoes-processuais/buscar-comunicacoes"))] = Response(body=body)
+                for read in (
+                    lambda: process.load_process(self.session, N1),
+                    lambda: process.load_process(self.session, N1, allow_pending=True),
+                    lambda: process.read_documents(self.session, N1, ["9003"]),
+                ):
+                    with self.assertRaisesRegex(client.TucujurisError, "could not be checked"):
+                        read()
+        self.assertEqual(self.http.calls(api("publico/buscar-detalhes-autos-consulta-publica")), [])
+        self.assertEqual(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")), [])
+        self.assert_read_only()
+
     def test_unread_comunicacoes_of_another_process_do_not_count(self):
         self.assertEqual(process.pending_comunicacoes(self.session, N2), [])
 
