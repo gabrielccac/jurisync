@@ -1,8 +1,10 @@
 """The A1 certificate (``.p12``/``.pfx``): loading it and presenting it in a mutual-TLS handshake.
 
 Locally the file comes from the path in an environment variable; hosted, from the office's vault bytes
-(``credentials.read_file``). The PEM pair that ``curl_cffi`` needs for ``cert=`` is written to a private temporary
-directory only for the duration of the block, never kept on disk.
+(``credentials.read_file``). The PEM pair that ``curl_cffi`` needs for ``cert=`` (the private key without a password)
+is written to a private temporary directory only for the duration of the block and removed with it. On the server
+that directory is in memory (``pem_root``), so the key never reaches a disk; a killed process leaves the files there
+until the service stops.
 """
 
 import base64
@@ -111,9 +113,22 @@ def write_pem(directory, key, cert, chain):
     return str(cert_path), str(key_path)
 
 
+def pem_root():
+    """A directory in memory (tmpfs) for the temporary PEM pair, None when this machine has none.
+
+    The service's ``RuntimeDirectory=`` (``$RUNTIME_DIRECTORY``, under /run: systemd removes it when the service stops)
+    comes first, then /dev/shm. Elsewhere (Windows, macOS: a local install on the office's own computer) the pair goes
+    to the system's temporary directory.
+    """
+    for root in (os.environ.get("RUNTIME_DIRECTORY", "").split(os.pathsep)[0], "/dev/shm"):
+        if root and os.path.isdir(root) and os.access(root, os.W_OK | os.X_OK):
+            return root
+    return None
+
+
 @contextmanager
 def client_certificate(key, cert, chain):
     """The ``cert=`` pair for a TLS handshake, valid only inside the block."""
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory(prefix="jurisync-mtls-", dir=pem_root()) as directory:
         os.chmod(directory, 0o700)
         yield write_pem(directory, key, cert, chain)

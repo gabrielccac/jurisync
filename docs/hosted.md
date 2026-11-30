@@ -71,7 +71,11 @@ stay for older setups.
 - Sessions, cookie caches (identity includes the tenant), saved documents (`<documents>/tenants/<id>`) and filing runs
   (`<filings>/tenants/<id>`) are per tenant.
 - MCP sessions are bound to the token's principal by the SDK, so one office cannot resume another's session.
-- The vault decrypts per request; the A1 certificate is never written to disk on the server.
+- The vault decrypts per request and the A1 file (`.p12`) is never written to disk on the server. A mutual-TLS
+  handshake (Eproc by certificate, Projudi TJGO, STJ) needs the key as a file: the PEM pair, with the private key
+  **without a password**, is written to a 0700 directory in memory (`RuntimeDirectory=jurisync`, i.e. `/run/jurisync`,
+  else `/dev/shm`; `core/certificate.py`) for the length of the handshake and removed after it. A process killed in
+  between (`SIGKILL`) leaves the pair there until the service stops, when systemd removes the directory.
 - The PJe draft tools (`pje_fill_draft`, `_delete`, `_status`, `_inspect`) are removed from the hosted server, on
   every URL.
 - Server-wide settings (`JURISYNC_CAPTCHA_API_KEY`, `JURISYNC_CAPTCHA_MODEL`) are read from the process environment
