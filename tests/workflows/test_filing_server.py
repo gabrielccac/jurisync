@@ -247,6 +247,7 @@ class OfficeScopeTests(unittest.TestCase):
             profile = {
                 "portal": "trf5-1g",
                 "description": f"Office {name}",
+                "folderPatterns": ["PROTOCOLAR$"],
                 "defaults": {"attorney": {"cpfEnv": []}, "passive": {}},
                 "references": {"history": "notes.md"},
             }
