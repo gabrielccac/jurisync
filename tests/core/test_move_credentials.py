@@ -127,6 +127,22 @@ def test_backups_are_byte_for_byte_and_rewrites_keep_the_line_endings(checkout):
     )
 
 
+def test_an_empty_variable_in_the_shared_file_is_not_reported(checkout, caplog):
+    (checkout / ".env").write_text(
+        "JURISYNC_CUSTOMER=acme\nPJE_1G_USERNAME=000.000.001-91\nPJE_1G_PASSWORD=\nPJE_1G_2FA_DATA=\n", encoding="utf-8"
+    )
+    with caplog.at_level(logging.WARNING, logger="jurisync.customers"):
+        customers.load_env_file()
+    assert credentials.ignored_shared == ("acme", ("PJE_1G_USERNAME",))
+    assert "PJE_1G_PASSWORD" not in caplog.text and "PJE_1G_2FA_DATA" not in caplog.text
+    (note,) = customers.migration_notes("acme")
+    assert "define PJE_1G_USERNAME," in note and "PJE_1G_PASSWORD" not in note
+    (checkout / ".env").write_text("JURISYNC_CUSTOMER=acme\nPJE_1G_PASSWORD=\n", encoding="utf-8")
+    customers.load_env_file()
+    assert credentials.ignored_shared == ("acme", ())
+    assert customers.migration_notes("acme") == []
+
+
 def test_a_value_the_office_already_has_wins_and_the_other_stays(checkout):
     own = checkout / "customers" / "acme" / ".env"
     own.write_text("PJE_1G_USERNAME=000.000.001-91\nPJE_1G_PASSWORD=Propria-Fict1cia\n", encoding="utf-8")
