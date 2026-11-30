@@ -84,7 +84,10 @@ stay for older setups.
   handshake (Eproc by certificate, Projudi TJGO, STJ) needs the key as a file: the PEM pair, with the private key
   **without a password**, is written to a 0700 directory in memory (`RuntimeDirectory=jurisync`, i.e. `/run/jurisync`,
   else `/dev/shm`; `core/certificate.py`) for the length of the handshake and removed after it. A process killed in
-  between (`SIGKILL`) leaves the pair there until the service stops, when systemd removes the directory.
+  between (`SIGKILL`) leaves the pair there until the service stops, when systemd removes the directory. On a local
+  install on Windows (no tmpfs) the key does pass through the disk, in the user's `%TEMP%`, for the length of the
+  handshake; a `jurisync-mtls-*` folder older than an hour (left by a killed process) is deleted the next time an A1
+  is loaded.
 - The PJe draft tools (`pje_fill_draft`, `_delete`, `_status`, `_inspect`) are removed from the hosted server, on
   every URL.
 - Server-wide settings (`JURISYNC_CAPTCHA_API_KEY`, `JURISYNC_CAPTCHA_MODEL`) are read from the process environment

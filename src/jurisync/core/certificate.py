@@ -4,12 +4,16 @@ Locally the file comes from the path in an environment variable; hosted, from th
 (``credentials.read_file``). The PEM pair that ``curl_cffi`` needs for ``cert=`` (the private key without a password)
 is written to a private temporary directory only for the duration of the block and removed with it. On the server
 that directory is in memory (``pem_root``), so the key never reaches a disk; a killed process leaves the files there
-until the service stops.
+until the service stops. On a machine without tmpfs (Windows: the local install) the key does go through the disk,
+in the user's temporary directory, for the length of the handshake; a pair a killed process left there is removed the
+next time an A1 is loaded (``remove_stale_pems``).
 """
 
 import base64
 import os
+import shutil
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -81,6 +85,8 @@ def load_a1(p12_path, pin, *, name=DEFAULT_FILE):
     """Load ``(key, cert, chain)`` from ``p12_path``, or from the account's ``name`` credential when it is None."""
     from cryptography.hazmat.primitives.serialization import pkcs12
 
+    remove_stale_pems()
+
     data = Path(p12_path).read_bytes() if p12_path else credentials.read_file(name)
     key, cert, chain = pkcs12.load_key_and_certificates(data, (pin or "").encode("utf-8"))
     if key is None or cert is None:
@@ -126,9 +132,30 @@ def pem_root():
     return None
 
 
+PEM_PREFIX = "jurisync-mtls-"
+# A PEM folder older than this was left by a process that died inside the block: no handshake lasts that long.
+STALE_PEM_SECONDS = 3600
+
+
+def remove_stale_pems(now=None):
+    """Delete the ``jurisync-mtls-*`` folders a killed process left on disk (a machine without tmpfs: Windows). Under
+    tmpfs nothing is done: the files never reached a disk and systemd removes the service's directory."""
+    if pem_root() is not None:
+        return
+    now = time.time() if now is None else now
+    root = Path(tempfile.gettempdir())
+    for folder in root.glob(f"{PEM_PREFIX}*"):
+        try:
+            stale = folder.is_dir() and now - folder.stat().st_mtime > STALE_PEM_SECONDS
+        except OSError:
+            continue
+        if stale:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 @contextmanager
 def client_certificate(key, cert, chain):
     """The ``cert=`` pair for a TLS handshake, valid only inside the block."""
-    with tempfile.TemporaryDirectory(prefix="jurisync-mtls-", dir=pem_root()) as directory:
+    with tempfile.TemporaryDirectory(prefix=PEM_PREFIX, dir=pem_root()) as directory:
         os.chmod(directory, 0o700)
         yield write_pem(directory, key, cert, chain)

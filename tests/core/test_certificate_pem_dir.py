@@ -4,6 +4,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -66,6 +67,50 @@ class PemDirectoryTest(unittest.TestCase):
             self.assertIsNone(certificate.pem_root())
             with certificate.client_certificate(None, None, []) as (_, key):
                 self.assertEqual(Path(key).parent.parent.resolve(), Path(tempfile.gettempdir()).resolve())
+
+
+class StalePemTest(unittest.TestCase):
+    """Without tmpfs (Windows), a PEM folder a killed process left in the temporary directory goes at the next A1 load."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        for patcher in (
+            mock.patch.object(certificate, "pem_root", lambda: None),
+            mock.patch.object(tempfile, "gettempdir", lambda: str(self.root)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def folder(self, name, age):
+        folder = self.root / name
+        folder.mkdir()
+        (folder / "key.pem").write_bytes(b"conteudo-ficticio")
+        moment = time.time() - age
+        os.utime(folder, (moment, moment))
+        return folder
+
+    def test_only_old_pem_folders_go(self):
+        old = self.folder("jurisync-mtls-antiga", certificate.STALE_PEM_SECONDS + 60)
+        recent = self.folder("jurisync-mtls-em-uso", 30)
+        other = self.folder("outra-coisa", certificate.STALE_PEM_SECONDS + 60)
+        certificate.remove_stale_pems()
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(other.exists())
+
+    def test_loading_an_a1_cleans_up_first(self):
+        old = self.folder("jurisync-mtls-antiga", certificate.STALE_PEM_SECONDS + 60)
+        with self.assertRaises(ValueError):  # not a .p12: the clean-up ran before the file was read
+            certificate.load_a1(str(self.folder("nao-e-um-p12", 0) / "key.pem"), "pin-ficticio")
+        self.assertFalse(old.exists())
+
+    def test_nothing_is_touched_under_tmpfs(self):
+        old = self.folder("jurisync-mtls-antiga", certificate.STALE_PEM_SECONDS + 60)
+        with mock.patch.object(certificate, "pem_root", lambda: str(self.root)):
+            certificate.remove_stale_pems()
+        self.assertTrue(old.exists())
 
 
 class ServiceUnitTest(unittest.TestCase):
