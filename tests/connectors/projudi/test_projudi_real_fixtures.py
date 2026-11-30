@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from jurisync.connectors.projudi import parsers, tjam, tjgo_desk, tjpr
-from jurisync.core import intimacao
+from jurisync.core import cnj, intimacao
 from tools.anonymize import cnj_valid
 
 REAL = Path(__file__).parent / "fixtures" / "real"
@@ -30,7 +30,7 @@ def page(name):
 
 
 def valid_cnj(number):
-    return bool(tjam.CNJ.fullmatch(number)) and cnj_valid(re.sub(r"\D", "", number))
+    return bool(cnj.NUMBER.fullmatch(number)) and cnj_valid(re.sub(r"\D", "", number))
 
 
 def moment(value):
