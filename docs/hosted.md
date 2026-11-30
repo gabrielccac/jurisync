@@ -80,8 +80,8 @@ stay for older setups.
 
 - A tenant scope reads only its own values: a name it lacks is empty, so the server's or another office's credentials
   are never used as a fallback.
-- Sessions, cookie caches (identity includes the tenant), saved documents (`<documents>/tenants/<id>`) and filing runs
-  (`<filings>/tenants/<id>`) are per tenant.
+- Sessions, cookie caches (identity includes the tenant; the tjnet one lives in `tenants/<id>/`), saved documents
+  (`<documents>/tenants/<id>`) and filing runs (`<filings>/tenants/<id>`) are per tenant.
 - MCP sessions are bound to the token's principal by the SDK, so one office cannot resume another's session.
 - The vault decrypts per request and the A1 file (`.p12`) is never written to disk on the server. A mutual-TLS
   handshake (Eproc by certificate, Projudi TJGO, STJ) needs the key as a file: the PEM pair, with the private key
@@ -96,8 +96,9 @@ stay for older setups.
 - Server-wide settings (`JURISYNC_CAPTCHA_API_KEY`, `JURISYNC_CAPTCHA_MODEL`) are read from the process environment
   or the service's systemd credentials (`credentials.machine`), also inside an office's scope; an office's vault
   cannot set them. The vault key is also read from `$CREDENTIALS_DIRECTORY/JURISYNC_VAULT_KEY`.
-- A3 tokens (`*_A3_PIN`, `PJE_AUTH`/`EPROC_AUTH`/`<PREFIX>_AUTH`) and `PJE_ALLOW_DRAFT_WRITES` are dropped on every
-  import: they never reach a vault entry.
+- A3 tokens (`*_A3_PIN`, `PJE_AUTH`/`EPROC_AUTH`/`<PREFIX>_AUTH` set to `a3`) and `PJE_ALLOW_DRAFT_WRITES` are
+  dropped on every import: they never reach a vault entry. Any other `<PREFIX>_AUTH` is a login route the server can
+  take (`TJMG_JPE_2G_AUTH=certificado`) and is stored with the portal's settings.
 - `serve` refuses to start while an office's customer profile (`portals.toml`) is missing from
   `JURISYNC_CUSTOMERS_DIR`: the profile pins per-portal methods and settings, and without it the server would try
   another login.
@@ -147,7 +148,8 @@ installs the profiles in `JURISYNC_CUSTOMERS_DIR`, stores each bundle without a 
 random passwords written to a 0600 file. An `ADVBOX_DEVICE_ID` already in the vault (the server renews it) is kept over
 the bundle's, also on `import-bundle`; `--replace-renewed` takes the bundle's. Switching an office to local deletes
 its vault entry, users and login checks. The first login of each portal is `deploy/check-office.sh <office>`, from the
-server, one portal at a time.
+server, one portal at a time. A login that needs a person is left out of that round and noted in the plan instead:
+ADVBOX without a verified device, and a portal whose login mails a code to the lawyer (tjnet, `password_email`).
 
 ### Local-only offices
 
@@ -209,11 +211,13 @@ choosing among several accounts), `with_portal`/`without_portal` (per-portal vau
 Operator commands that take no secrets:
 
 ```bash
-jurisync-hosted portal list <office>              # A1 holder and expiry; the office's portals (its profile's, else
+jurisync-hosted portal list <office>              # every A1's holder and expiry; the office's portals (its profile's, else
                                                   # those in its vault), any system: method, 2FA, last test
 jurisync-hosted portal check <office> trf1-1g     # test the stored access again; any portal, advbox or juridiq
+                                                  # (tjnet: in a terminal it asks the code mailed to the lawyer)
 jurisync-hosted portal remove <office> tjmg-1g    # any portal
-jurisync-hosted certificate remove <office>       # also drops every portal's open login and cookie cache
+jurisync-hosted certificate remove <office>       # every A1 (also a system's own *_A1_P12) and A1 PIN; also drops
+                                                  # every portal's open login and cookie cache
 jurisync-hosted history <office>                  # who changed what; never values
 jurisync-hosted calls <office> --limit 50         # tool calls: user, tool, ok/error, duration; never arguments
 ```

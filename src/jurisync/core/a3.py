@@ -40,7 +40,9 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
 
+from jurisync.core import credentials
 from jurisync.core.certificate import java_pkipath64, pkipath_encode
+from jurisync.core.errors import NotEnabled
 
 log = logging.getLogger(__name__)
 
@@ -195,6 +197,15 @@ def _shared_token():
 atexit.register(drop_shared_token)
 
 
+def require_local():
+    """Refuse an A3 login inside a hosted office's call, before anything is sent. The token (or the cloud A3's app) is
+    on the office's computer; the module and PIN this process could read are the server's own, never an office's."""
+    if credentials.tenant():
+        raise NotEnabled(
+            "The A3 login only works on the office's own computer, where the token is; the server never logs in with it"
+        )
+
+
 @contextmanager
 def held_token(signer=None):
     """``signer`` as given (tests, a caller that already holds the token), else the A3 token under ``token_lock`` for
@@ -204,6 +215,7 @@ def held_token(signer=None):
     (inside a TLS handshake the server gives up while the person types its window), and then shared by the next blocks
     of this process while it is valid; an expired one is authorised again here, once, never mid-handshake.
     """
+    require_local()
     if signer is not None:
         yield signer
         return
