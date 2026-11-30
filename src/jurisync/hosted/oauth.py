@@ -241,7 +241,9 @@ class Provider:
         row = self.store.token(refresh_token.token, "refresh")
         if row is None:
             raise TokenError("invalid_grant", "refresh token expired or revoked")
-        if self.store.tenant(row["tenant"]) is None:
+        if self.store.user_tenant(row["subject"]) != row["tenant"]:
+            # Removed, or moved to another office since the token was issued (a user's office always exists).
+            self.store.delete_pair(refresh_token.token)
             raise TokenError("invalid_grant", "account no longer exists")
         if not self.store.delete_pair(refresh_token.token):
             raise TokenError("invalid_grant", "refresh token expired or revoked")

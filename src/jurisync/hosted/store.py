@@ -235,7 +235,10 @@ class Store:
         self._run("delete from tenants where id = ?", tenant)
 
     def add_user(self, email, tenant, password, *, must_change=False):
-        """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today."""
+        """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today.
+
+        An e-mail that belonged to another office moves here and loses every token issued for the old one.
+        """
         office = self.tenant(tenant)
         if office is None:
             raise ValueError(f"Unknown tenant {tenant}")
@@ -243,16 +246,22 @@ class Store:
             raise ValueError(f"{tenant} uses its local install: it has no users on the server")
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
-        self._run(
-            "insert into users (email, tenant, password, created, must_change) values (?, ?, ?, ?, ?) "
-            "on conflict(email) do update set tenant = excluded.tenant, password = excluded.password, "
-            "must_change = excluded.must_change",
-            email.strip().lower(),
-            tenant,
-            hash_password(password),
-            int(time.time()),
-            int(must_change),
-        )
+        email, hashed = email.strip().lower(), hash_password(password)
+        with self._lock:
+            moved = self._db.execute("select 1 from users where email = ? and tenant != ?", (email, tenant)).fetchall()
+            self._db.execute(
+                "insert into users (email, tenant, password, created, must_change) values (?, ?, ?, ?, ?) "
+                "on conflict(email) do update set tenant = excluded.tenant, password = excluded.password, "
+                "must_change = excluded.must_change",
+                (email, tenant, hashed, int(time.time()), int(must_change)),
+            )
+            if moved:
+                self._db.execute("delete from tokens where subject = ?", (email,))
+
+    def user_tenant(self, email):
+        """The office the user belongs to now; None when there is no such user."""
+        rows = self._run("select tenant from users where email = ?", email.strip().lower())
+        return rows[0]["tenant"] if rows else None
 
     def credential(self, email, password):
         """``(tenant id, stored hash)`` when the password matches, else None. The hash names this exact password: a

@@ -18,6 +18,7 @@ class GrantRaceTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.store = Store(Path(directory.name) / "store.sqlite")
         self.store.add_tenant("office-a", "Escritório A")
+        self.store.add_user("user@office-a.test", "office-a", "senha-bem-longa")
         self.provider = Provider(self.store, "https://jurisync.example.test")
 
     def race(self, method, kind, redeem):
