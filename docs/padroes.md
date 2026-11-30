@@ -194,7 +194,8 @@ Helpers em `jurisync.core.responses`:
   listas do e-SAJ (`esaj_list_intimacoes`, `esaj_list_messages`, `esaj_list_tasks`, `esaj_list_processes`,
   `esaj_list_documents`) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
   `projudi_list_audiencias`; as linhas ficam nos grupos de antes, `lists`, `groups`, `categories`, `diario`, e o
-  envelope conta todas). `responses.ENVELOPE` é a frase da descrição.
+  envelope conta todas) e as do STJ (`stj_list_intimacoes`, `stj_list_processes`, `stj_list_publicacoes`).
+  `responses.ENVELOPE` é a frase da descrição.
 - **Número do processo:** todo item que é de um processo traz `processNumber` (CNJ com pontuação). As listas do
   Projudi TJGO só mostram o número curto (`0000000-00`): ali `processNumber` é esse número, repetido em `shortNumber`,
   que as tools aceitam; o `projudi_get_process` do TJGO traz o CNJ e o `shortNumber`. Nas linhas do
