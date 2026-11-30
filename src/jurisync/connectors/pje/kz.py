@@ -5,9 +5,10 @@ TRT/TST portals no longer serve the JSF lawyer panel (``advogado.seam`` redirect
 the login set (``access_token`` renewed by ``/pje-seguranca/api/token/refresh``). This module speaks that API and
 returns the same result shapes as the JSF connector (counters, inbox rows, process dict, document reads).
 
-Everything here is GET: the only ciência endpoint of the API is a PUT that this module never calls, and a document
-that belongs to an expediente without ciência is still refused by the callers' ``pending_notice`` check. That check
-needs every expediente of the process, so ``read_expedientes`` reads all pages and says when it could not.
+Everything here is GET: the only ciência endpoint of the API is a PUT that this module never calls. A document that
+belongs to an expediente without ciência is read, not refused (JURI-31): the callers' ``pending_notice`` check finds it
+and the ``ciencia`` block reports it. That check needs every expediente of the process, so ``read_expedientes`` reads
+all pages and says when it could not.
 """
 
 import base64
@@ -663,7 +664,7 @@ def read_expedientes(api, process_id):
     is sent as the app sends it; further pages are asked with ``pagina``, the parameter the other paged lists of
     this API take. The list is complete only when every page answered with the page asked for and the rows read
     reach the total the portal reports. Anything else (a page parameter the endpoint ignores, no total, more pages
-    than ``MAX_EXPEDIENTE_PAGES``) is incomplete, and the ciência check then refuses instead of trusting it.
+    than ``MAX_EXPEDIENTE_PAGES``) is incomplete, and the ciência check then reports ``desconhecida`` instead of trusting it.
     """
     path, params = f"/processos/id/{process_id}/expedientes", {"instancia": api.instance}
     data = api.json(path, params, label="PJe expedientes")

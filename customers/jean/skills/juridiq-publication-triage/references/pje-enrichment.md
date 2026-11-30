@@ -6,9 +6,9 @@ Como completar as tarefas provisórias ("verificar teor no PJe") consultando o p
 
 **A leitura precisa ser sempre passiva.** Nunca chamar qualquer ferramenta ou fluxo que tenha como efeito dar ciência de uma intimação pendente ou disparar prazo — isso inclui, se algum dia existir, qualquer endpoint equivalente a "abrir expediente" ou "confirmar ciência".
 
-`pje_get_process` é seguro para esse fim: seu retorno é descrito como "movements, not confirmed publications" — ou seja, lê a timeline pública de movimentos e documentos já juntados, sem interagir com nada pendente de ciência. Isso é confirmado pelo campo `diagnostics` retornado em cada chamada, que mostra a navegação real feita internamente: exclusivamente `/pje/Processo/ConsultaProcesso/listView.seam` e `/pje/Processo/ConsultaProcesso/Detalhe/listProcessoCompletoAdvogado.seam`, nunca uma rota de Expedientes.
+`pje_get_process` é seguro para esse fim: lê a página do processo (timeline de movimentos e documentos já juntados) e as listas das abas Expedientes, Perícias e Audiências, sem abrir nenhum ato nem documento. Ele não dá ciência; os `expedientes` que devolve (com `cienciaDada`) servem para saber o que está pendente antes de ler qualquer documento (passo 4). O campo `diagnostics` traz códigos de leitura incompleta, não rotas: `expedientes_unavailable` ou `expedientes_incomplete` querem dizer que não dá para saber o que está pendente.
 
-**Sempre confira o `diagnostics` da resposta.** Se ele mostrar qualquer rota fora de `ConsultaProcesso`, ou se a resposta da ferramenta trouxer algo que pareça exigir confirmação/ciência, **pare e reporte** — mantenha a tarefa provisória e sinalize no resumo, sem prosseguir.
+**Sempre confira o `diagnostics` da resposta.** Se ele trouxer `expedientes_unavailable` ou `expedientes_incomplete`, ou se a resposta da ferramenta trouxer algo que pareça exigir confirmação/ciência, **pare e reporte** — mantenha a tarefa provisória e sinalize no resumo, sem prosseguir.
 
 ## Pré-requisitos
 
