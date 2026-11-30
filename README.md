@@ -179,8 +179,7 @@ only the first call logs in; later calls reuse it until it expires.
 Each customer folder owns its policy: skills, profiles, workflows, and notes.
 Shared code never imports from `customers/`.
 
-- **Jean** — Juridiq publication triage skill and the template mapping (`customers/jean/profile.py`) for
-  the publication pipeline.
+- **Jean** — Juridiq publication triage skill.
 - **Victor** — DJEN → ADVBOX task routing skill; TRF5 initial-filing preparation
   (`python -m jurisync.workflows.filing --help`, profile `victor`).
 
@@ -225,6 +224,5 @@ manual and read-only.
 ## Docs
 
 - [Architecture](docs/architecture.md) — boundaries, sessions, safety rules
-- [Publication workflow](docs/publication-workflow.md) — the agent contract for Juridiq triage
 - [Connector references](docs/connectors/) — endpoints, TRF5 filing, Eproc captures, Tramitação
 - [Roadmap](docs/roadmap.md)
