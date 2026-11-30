@@ -25,8 +25,9 @@ are kept, so the plan can be edited and exported again.
 
 ``apply`` creates or updates each tenant, replaces its vault content with its bundle (without a login:
 the first login of each portal is ``jurisync-hosted portal check``, run one at a time), installs the profiles and adds
-the plan's users with generated passwords written to a new 0600 file per run (never appended to). Each user replaces
-that password at the first sign-in; deliver the file through a separate channel and delete it.
+the plan's users with generated passwords written to a new 0600 file per run (never appended to). No user is forced to
+replace that password: each may choose a new one on the sign-in page ("Quero trocar minha senha"). Deliver the file
+through a separate channel and delete it.
 """
 
 import json

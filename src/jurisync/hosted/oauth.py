@@ -14,8 +14,9 @@ The sign-in is tied to the browser that opened ``/authorize``: that response set
 answers only to the browser holding it. A ``/login`` link passed to someone else is dead. A whole ``/authorize`` link
 passed to someone else still works, which is why the page names the client and the host that receives the access.
 
-A user whose password the operator set (new user, reset) chooses a new one before the code is issued; any user may do
-the same by ticking the box on the sign-in page.
+No user is forced to replace a password the operator set (``user add``, ``user password``, ``provision apply``): any
+user may choose a new one before the code is issued by ticking the box on the sign-in page. The forced step is still
+here for a user marked ``must_change`` in the store, which no command sets today.
 """
 
 import hashlib

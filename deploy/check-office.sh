@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First login of each portal of one office, on the server, one at a time (docs/remote-mcp-migration-plan.md).
+# First login of each portal of one office, on the server, one at a time (deploy/README.md, section 2).
 # Stops at the first failure: several portals share one account (PDPJ SSO, an Eproc family), and a wrong password
 # sent again to the next portal counts as another failed attempt on the same account.
 #
