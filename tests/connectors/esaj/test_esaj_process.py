@@ -59,19 +59,21 @@ def test_the_first_instance_page_gives_its_extra_fields_and_blocks():
     fields = result["fields"]
     assert fields["valorAcaoProcesso"] == "R$ 10.000,00"
     assert fields["dataHoraDistribuicaoProcesso"] == "10/01/2026 às 10:00 - Livre"
+    assert result["filedAt"] == "2026-01-10T10:00:00"
     assert (fields["areaProcesso"], fields["numeroControleProcesso"]) == ("Cível", "2026/000001")
     assert fields["outrosAssuntos"] == "Práticas Abusivas"
     assert result["tags"] == ["Tramitação prioritária"]
     assert result["peticoesDiversas"] == [
-        {"data": "12/02/2026", "tipo": "Pedido de Habilitação"},
-        {"data": "20/02/2026", "tipo": "Petições Diversas"},
+        {"data": "2026-02-12", "tipo": "Pedido de Habilitação", "dataText": "12/02/2026"},
+        {"data": "2026-02-20", "tipo": "Petições Diversas", "dataText": "20/02/2026"},
     ]
     assert result["incidentes"] == [
         {
-            "recebidoEm": "01/06/2026",
+            "recebidoEm": "2026-06-01",
             "classe": "Cumprimento de sentença (0000009-00.2026.8.26.0001)",
             "processNumber": "0000009-00.2026.8.26.0001",
             "codigo": "1A0009C",
+            "recebidoEmText": "01/06/2026",
         }
     ]
     (apenso,) = result["apensos"]
@@ -84,6 +86,52 @@ def test_the_first_instance_page_gives_its_extra_fields_and_blocks():
     assert result["audiencias"] == []
 
 
+def test_parties_come_in_the_common_shape_with_their_lawyers_and_cpf_masked():
+    # Real shape (TJAL/TJSP, 2026-11-30): the role in span.tipoDeParticipacao, the name, then one span.mensagemExibindo
+    # label per lawyer; names and numbers here are invented.
+    page = fixture("cpopg_show.html").replace(
+        '<tr class="fundoClaro"><td class="label">Reqdo</td><td class="nomeParteEAdvogado">Empresa Exemplo S.A.</td></tr>',
+        '<tr class="fundoClaro"><td class="label"><span class="mensagemExibindo tipoDeParticipacao">Apelada:'
+        '&nbsp;</span></td><td class="nomeParteEAdvogado">Beltrana Exemplo CPF 123.456.789-09 <br/>'
+        '<span class="mensagemExibindo">Advogado:&nbsp;</span>Advogado Exemplo&nbsp;<input type="hidden"/><br/>'
+        '<span class="mensagemExibindo">Advogada:&nbsp;</span>Advogada Exemplo&nbsp;</td></tr>',
+    )
+    assert parsers.process(page, NUMBER)["parties"] == [
+        {"pole": "active", "role": "Reqte", "name": "Fulana de Tal", "advogados": []},
+        {
+            "pole": "passive",
+            "role": "Apelada",
+            "name": "Beltrana Exemplo CPF 123.***.***-09",
+            "advogados": ["Advogado Exemplo", "Advogada Exemplo"],
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("role", "pole"),
+    [
+        ("Reqte", "active"),
+        ("Exequente", "active"),
+        ("Autor", "active"),
+        ("Apelante:", "active"),
+        ("Agravte", "active"),
+        ("Reqda", "passive"),
+        ("Réu", "passive"),
+        ("Ré", "passive"),
+        ("Executada", "passive"),
+        ("Exectdo", "passive"),
+        ("Apelada:", "passive"),
+        ("Autoridade Coatora", "passive"),
+        ("Recorrido", "passive"),
+        ("Interessado", "other"),
+        ("Advogado", "other"),
+        (None, "other"),
+    ],
+)
+def test_party_pole_reads_full_and_abbreviated_roles(role, pole):
+    assert parsers.party_pole(parsers.party_role(role)) == pole
+
+
 def test_future_hearings_are_read_by_their_header():
     page = fixture("cpopg_show.html").replace(
         '<tr><td id="processoSemAudiencias">Não há Audiências futuras vinculadas a este processo.</td></tr>',
@@ -91,7 +139,13 @@ def test_future_hearings_are_read_by_their_header():
         "<tr><td>10/12/2026</td><td>Conciliação</td><td>Designada</td><td>2</td></tr>",
     )
     assert parsers.process(page, NUMBER)["audiencias"] == [
-        {"data": "10/12/2026", "audiencia": "Conciliação", "situacao": "Designada", "qtPessoas": "2"}
+        {
+            "data": "2026-12-10",
+            "audiencia": "Conciliação",
+            "situacao": "Designada",
+            "qtPessoas": "2",
+            "dataText": "10/12/2026",
+        }
     ]
 
 
@@ -105,9 +159,10 @@ def test_the_second_instance_page_gives_rapporteur_body_judgments_and_compositio
     assert result["tags"] == ["Julgado"]
     assert result["julgamentos"] == [
         {
-            "data": "01/09/2026",
+            "data": "2026-09-01",
             "situacaoDoJulgamento": "Julgado",
             "decisao": "Deram provimento em parte ao recurso. V. U.",
+            "dataText": "01/09/2026",
         }
     ]
     assert [member["participacao"] for member in result["composicaoJulgamento"]] == ["Relator", "2º"]
@@ -188,6 +243,6 @@ def test_an_instance_or_code_the_portal_does_not_take_is_refused_before_any_requ
     monkeypatch.setattr(common, "request", lambda *a, **k: pytest.fail("no request expected"))
     monkeypatch.setattr(search, "consult", lambda *a, **k: pytest.fail("no request expected"))
     with pytest.raises(ValueError):
-        base.load_process(None, "tjal-esaj", "0000001-00.2026.8.02.0001", "2g")
+        base.load_process(None, "tjal-esaj", "0000001-00.2026.8.02.0001", "colegio_recursal")
     with pytest.raises(ValueError):
         base.load_process(None, "tjsp-esaj", NUMBER, "1g", "../x")
