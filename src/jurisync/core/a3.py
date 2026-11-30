@@ -79,7 +79,13 @@ GERID_KEYRING_SERVICE = "gerid-adapter"
 
 
 class PinError(RuntimeError):
-    """A PIN problem: never retried automatically."""
+    """A PIN problem: never retried automatically. ``reason`` (a ``session_pool.REASONS`` code) is set when the token
+    itself refused the PIN (``certificate_refused``) or no PIN is stored (``login_missing``); otherwise a person has
+    to act (an authorisation not answered or cancelled in the app)."""
+
+    def __init__(self, message="", *, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def module_path():
@@ -265,7 +271,9 @@ def _keyring_pin(serial):
 def stored_pin(serial):
     pin = os.environ.get("PJE_A3_PIN", "").strip() or _keyring_pin(serial)
     if not pin:
-        raise PinError(f"No PIN for A3 token {serial}. Store it with: python -m jurisync.core.a3 pin-set")
+        raise PinError(
+            f"No PIN for A3 token {serial}. Store it with: python -m jurisync.core.a3 pin-set", reason="login_missing"
+        )
     return pin
 
 
@@ -422,7 +430,10 @@ class A3Signer:
             return
         problems = self.unsafe_pin_state()
         if problems:
-            raise PinError("A3 login cancelled: " + "; ".join(problems) + ". Unlock it in tokenadmin first.")
+            raise PinError(
+                "A3 login cancelled: " + "; ".join(problems) + ". Unlock it in tokenadmin first.",
+                reason="certificate_refused",
+            )
         pin = None if self.cloud else self._pin or stored_pin(self.serial)
         try:
             self._on_token(lambda: self.session.login(pin, pkcs11.CKU_USER))
@@ -438,7 +449,8 @@ class A3Signer:
             if error.value in (pkcs11.CKR_PIN_INCORRECT, pkcs11.CKR_PIN_LOCKED, pkcs11.CKR_PIN_LEN_RANGE):
                 raise PinError(
                     f"The A3 token refused the PIN ({pkcs11.CKR[error.value]}); not retrying. "
-                    "Check the stored PIN before the next login."
+                    "Check the stored PIN before the next login.",
+                    reason="certificate_refused",
                 ) from None
             raise RuntimeError(f"The A3 token refused the login ({pkcs11.CKR.get(error.value, error.value)})") from None
         self.logged_in = True

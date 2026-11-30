@@ -370,6 +370,42 @@ class OtpClassification(unittest.TestCase):
         self.assertNotIn("cid=9", message)
         self.assertEqual(sso.otp_posts, ["111111"])
 
+    def test_a_403_from_the_pje_after_the_sso_took_the_code_is_not_registered(self):
+        # tjmt-1g, 30/11/2026 (JURI-36): the SSO accepted the code and the 1G answered 403 while the 2G let the same
+        # login in.
+        from jurisync.core.session_pool import LoginRejected
+
+        accepted = FakeSso.page(SSO, status=302, location="https://pje.tjmt.jus.br/pje/Painel/home.seam?cid=9")
+        forbidden = ("<html><head><title>Error</title></head><body>Forbidden</body></html>", 403)
+        for landing, probe in ((forbidden, forbidden), (("<html><title>Carregando</title></html>",), forbidden)):
+            sso = FakeSso([accepted], landing=landing, probe=probe)
+            with self.subTest(landing=landing[1:]), self.assertRaises(LoginRejected) as caught:
+                self.login(sso)
+            self.assertEqual(caught.exception.reason, "not_registered")
+            self.assertIn("HTTP 403", str(caught.exception))
+            self.assertNotIn("cid=9", str(caught.exception))
+            self.assertEqual(sso.otp_posts, ["111111"])
+
+    def test_a_403_from_another_host_is_not_read_as_the_courts_refusal(self):
+        from jurisync import portals
+
+        config = portals.pje("tjmt-1g")
+        cert_login._require_access(config, FakeSso.page(SSO, "<title>Error</title>", 403))
+        cert_login._require_access(config, FakeSso.page("https://pje.tjmt.jus.br/pje/login.seam", "", 401))
+
+    def test_a_gateway_error_after_the_sso_took_the_code_is_the_portal_down(self):
+        from jurisync.core.session_pool import LoginRejected
+
+        accepted = FakeSso.page(SSO, status=302, location="https://pje.tjmt.jus.br/pje/Painel/home.seam")
+        for status in (502, 503, 504):
+            down = ("<html><head><title>Bad Gateway</title></head></html>", status)
+            sso = FakeSso([accepted], landing=down, probe=down)
+            with self.subTest(status=status), self.assertRaises(cert_login.LoginFailed) as caught:
+                self.login(sso)
+            self.assertNotIsInstance(caught.exception, LoginRejected)
+            self.assertEqual(caught.exception.reason, "portal_unavailable")
+            self.assertEqual(sso.otp_posts, ["111111"])
+
     def test_no_otp_form_after_the_certificate_is_unexpected_with_the_page(self):
         sso = FakeSso([])
         sso.post = lambda url, data=None, **kwargs: FakeSso.page(
