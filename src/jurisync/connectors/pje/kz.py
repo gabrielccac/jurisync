@@ -267,6 +267,7 @@ def parse_row(item):
         "cienciaPendente": bool(item.get("idProcessoParteExpediente")) and not notice,
         "prazoDias": None,
         "semPrazo": item.get("dataPrazoLegalParte") is None,
+        "tipoPrazo": None,
         "limite": _date(item.get("dataPrazoLegalParte")),
         "limiteTipo": "manifestação" if item.get("dataPrazoLegalParte") else None,
         "processNumber": item.get("numeroProcesso"),
@@ -276,7 +277,9 @@ def parse_row(item):
         "orgaoJulgador": _text(item.get("descricaoOrgaoJulgadorColegiado") or item.get("descricaoOrgaoJulgador")),
         "resumo": "",
         "ultimoMovimento": None,
-        "respondido": item.get("pendenteResposta") is False,
+        # pendenteResposta is false also on a row whose ciência is pending and that asks no answer (TRT3, 30/11/2026):
+        # only a row whose ciência is given can have been answered.
+        "respondido": bool(notice) and item.get("pendenteResposta") is False,
         "prazoVencido": item.get("prazoVencido"),
     }
 
@@ -443,7 +446,7 @@ def read_acervo(session, portal, *, regions=None, max_pages=25):
     }
 
 
-ROW_DETAILS = ("tipo", "parte", "meio", "prazoDias", "semPrazo")
+ROW_DETAILS = ("tipo", "parte", "meio", "prazoDias", "semPrazo", "tipoPrazo")
 
 
 def _enrich_rows(api, rows):
@@ -533,8 +536,10 @@ def parse_expedientes(items):
     for item in items:
         notice = _date(item.get("dataCiencia"))
         days = item.get("prazoLegal")
-        without = item.get("tipoPrazoEnum") == "SEM_PRAZO" or not days
         limit = _date(item.get("fimDoPrazoLegal"))
+        # A DATA_CERTA expediente has no days but a fixed end date: it has a deadline.
+        fixed = item.get("tipoPrazoEnum") == "DATA_CERTA"
+        without = item.get("tipoPrazoEnum") == "SEM_PRAZO" or not (days or (fixed and limit))
         result.append(
             {
                 "expedienteId": str(item["id"]),
@@ -546,10 +551,12 @@ def parse_expedientes(items):
                 "ciencia": {"por": "sistema" if item.get("cienciaViaSistema") else None, "em": notice}
                 if notice
                 else None,
-                "prazoDias": None if without else days,
+                "prazoDias": None if without or fixed else days,
                 "semPrazo": without,
+                "tipoPrazo": item.get("tipoPrazo"),
                 "limite": limit,
                 "limiteTipo": "manifestação" if limit else None,
+                "prazoVencido": item.get("prazoVencido"),
                 "respondido": False,
                 "fechado": item.get("fechado"),
                 "atoPath": f"documento/{item['idDocumento']}" if item.get("idDocumento") else None,

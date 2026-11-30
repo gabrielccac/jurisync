@@ -664,3 +664,55 @@ def test_a_json_answer_without_content_is_not_a_document():
     session, _ = html_session(answers)
     read = kz.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
     assert read["content"] is None and "without the document's content" in read["error"]
+
+
+# TRT3 1G (30/11/2026, anonymized): a row whose ciência is pending, with no deadline and pendenteResposta=false.
+PENDING_NO_ANSWER = {
+    "id": 1000001,
+    "numeroProcesso": NUMBER,
+    "classeJudicial": "ATOrd",
+    "descricaoOrgaoJulgador": "Vara do Trabalho de Teste",
+    "idProcessoParteExpediente": 7000003,
+    "dataCriacaoExpediente": "2026-11-20T10:00:00",
+    "dataCienciaParte": None,
+    "dataPrazoLegalParte": None,
+    "pendenteResposta": False,
+    "prazoVencido": False,
+}
+
+
+def test_a_row_with_its_ciencia_pending_is_never_answered():
+    row = kz.parse_row(PENDING_NO_ANSWER)
+    assert row["cienciaPendente"] is True and row["respondido"] is False
+    found = inbox.with_situation({**row, "meio": "Diário Eletrônico"}, "Meus Expedientes")
+    assert found["situacao"] == "aguardando_publicacao" and found["cienciaPendente"] is True
+    # Even a row that says it was answered waits for its ciência first.
+    assert inbox.with_situation({**row, "respondido": True}, "Meus Expedientes")["situacao"] == "aguardando_ciencia"
+    answered = kz.parse_row({**PENDING_NO_ANSWER, "dataCienciaParte": "2026-11-21T23:59:59"})
+    assert answered["respondido"] is True
+    assert inbox.with_situation(answered, "Meus Expedientes")["situacao"] == "respondido"
+
+
+def test_a_fixed_date_deadline_is_a_deadline_with_its_kind():
+    item = {
+        "id": 7000009,
+        "tipoExpediente": "Notificação",
+        "nomePessoaParte": "REU TESTE",
+        "meioExpediente": "Diário Eletrônico",
+        "prazoLegal": 0,
+        "tipoPrazoEnum": "DATA_CERTA",
+        "tipoPrazo": "data certa",
+        "fechado": False,
+        "dataCriacao": "2026-11-04T14:19:27",
+        "dataCiencia": "2026-11-06T23:59:59",
+        "fimDoPrazoLegal": "2026-12-10T23:59:59",
+        "prazoVencido": False,
+    }
+    (fixed,) = kz.parse_expedientes([item])
+    assert fixed["semPrazo"] is False and fixed["prazoDias"] is None and fixed["limite"] == "2026-12-10"
+    assert (fixed["tipoPrazo"], fixed["prazoVencido"], fixed["fechado"]) == ("data certa", False, False)
+    days, without = kz.parse_expedientes(fixture("expedientes")["resultado"][:2])
+    assert days["semPrazo"] is False and days["prazoDias"] == 8 and days["tipoPrazo"] == "dias úteis"
+    assert without["semPrazo"] is True and without["tipoPrazo"] == "sem prazo" and without["fechado"] is True
+    ended = kz.parse_expedientes([{**item, "prazoVencido": True}])[0]
+    assert ended["prazoVencido"] is True

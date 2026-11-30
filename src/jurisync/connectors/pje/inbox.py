@@ -381,9 +381,11 @@ def row_situation(row, bucket_label=None, today=None):
         return intimacao.AWAITING_CIENCIA if row["pending"] else intimacao.UNKNOWN
     if not row.get("expedienteId"):  # a PJe-JT Acervo row is a process, not a communication
         return intimacao.UNKNOWN
+    if row.get("cienciaPendente"):
+        return _awaiting(row)  # a pending ciência wins: a row cannot be answered before it
     if row.get("respondido"):
         return intimacao.ANSWERED
-    if row.get("cienciaPendente") or not row.get("ciencia"):
+    if not row.get("ciencia"):
         return _awaiting(row)
     if row.get("semPrazo"):
         return intimacao.NO_DEADLINE
