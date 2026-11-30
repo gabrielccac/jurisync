@@ -202,16 +202,16 @@ class HearingSituationsTest(unittest.TestCase):
         self.assertIsNone(result["next"])
 
     def test_an_answer_over_the_budget_is_cut_with_an_offset_to_go_on(self):
-        rows = [row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * 300)] * 300
+        rows = [row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * (client.BUDGET // 10))] * 30
         portal_page = page(*rows)
         result = held(by_hash(r=portal_page), kind="audiencia")
         seen = result["returned"]
-        self.assertLess(seen, 300)
+        self.assertLess(seen, 30)
         while result["next"]:
             self.assertLess(len(client.compact(result)), client.BUDGET)
             result = held(by_hash(r=portal_page), kind="audiencia", offset=result["next"]["offset"])
             seen += result["returned"]
-        self.assertEqual(seen, 300)
+        self.assertEqual(seen, 30)
 
     def test_a_caption_counting_more_rows_than_read_is_not_complete(self):
         one_of_many = page(row(FIRST, "10/03/2026 14:00:00")).replace("(1 registros)", "(843 registros - 1 a 500)")

@@ -38,13 +38,19 @@ TIMELINE = [
 ]
 
 
-def call(name, arguments):
+def call_each(calls):
     async def run():
         async with Client(server.create_server()) as client:
-            return await client.call_tool(name, arguments)
+            return [await client.call_tool(name, arguments) for name, arguments in calls]
 
-    result = asyncio.run(run())
-    return result.content[0].text if result.is_error else result.structured_content, result.is_error
+    return [
+        (result.content[0].text if result.is_error else result.structured_content, result.is_error)
+        for result in asyncio.run(run())
+    ]
+
+
+def call(name, arguments):
+    return call_each([(name, arguments)])[0]
 
 
 class PjeServerCase(unittest.TestCase):
@@ -86,11 +92,11 @@ class DraftWriteGateTest(PjeServerCase):
             ("true", {}),
             ("true", {"PJE_ALLOW_DRAFT_WRITES": "no"}),
         ):
-            for name, arguments in calls:
+            scope = credentials.scope("office-a", office) if office is not None else contextlib.nullcontext()
+            with mock.patch.dict(os.environ, {"PJE_ALLOW_DRAFT_WRITES": server_flag}), scope:
+                results = call_each(calls)
+            for (name, arguments), (text, error) in zip(calls, results, strict=True):
                 with self.subTest(server_flag=server_flag, office=office, tool=name, stage=arguments.get("stage")):
-                    scope = credentials.scope("office-a", office) if office is not None else contextlib.nullcontext()
-                    with mock.patch.dict(os.environ, {"PJE_ALLOW_DRAFT_WRITES": server_flag}), scope:
-                        text, error = call(name, arguments)
                     self.assertTrue(error)
                     self.assertIn("PJE_ALLOW_DRAFT_WRITES=true", text)
         self.run_stage.assert_not_called()
