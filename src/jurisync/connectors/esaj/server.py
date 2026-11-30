@@ -148,7 +148,8 @@ def create_server(keys=None):
         title="List e-SAJ messages",
         annotations=READ_ONLY,
         description="List one mailbox page (20 messages, newest first): subject, sentAt and naoLida (unread) per "
-        f"message; unread counts this page's. {ENVELOPE} total is always null (the mailbox shows no count). {DATES} "
+        f"message; unread counts this page's. {ENVELOPE} total is always null (the mailbox shows no count). "
+        f"lastPageShown (the pager's last number, which is no count) stays for one cycle; use next. {DATES} "
         "Opens nothing, marks nothing read.",
     )
     def esaj_list_messages(

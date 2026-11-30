@@ -96,6 +96,7 @@ def test_mailbox_marks_unread_messages_and_reads_the_pager(monkeypatch):
     result = base.list_messages(None, "tjsp-esaj")
     assert [item["naoLida"] for item in result["items"]][:3] == [True, False, False]
     assert (result["unread"], result["returned"], result["total"], result["next"]) == (1, 20, None, {"page": 2})
+    assert result["lastPageShown"] == 20  # kept for one cycle
     assert (result["items"][0]["sentAt"], result["items"][0]["sentAtText"]) == ("2026-11-06", "06/11/2026")
     page.text = mailbox(read)
     last = base.list_messages(None, "tjsp-esaj", 20)

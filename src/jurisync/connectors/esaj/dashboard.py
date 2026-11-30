@@ -38,7 +38,7 @@ def list_messages(session, portal, page=1):
     The pager's numbers are no count: with 3 or 6 messages it still links pages 2 to 20 (TJMS and TJSP, 2026-11-30),
     and page 2 then comes empty (with a "Próxima" of its own), so neither alone says there is more.
     """
-    from jurisync.connectors.esaj.parsers import mailbox_has_next, messages
+    from jurisync.connectors.esaj.parsers import mailbox_pager, messages
     from jurisync.core.responses import dated, listing
 
     if not isinstance(page, int) or isinstance(page, bool) or not 1 <= page <= 1000:
@@ -52,8 +52,16 @@ def list_messages(session, portal, page=1):
     # The mailbox is served as ISO-8859-1 behind two conflicting <meta> tags (UTF-8 first): the HTTP header's charset
     # (what ``response.text`` follows) decides, otherwise subjects come out as mojibake ("Eletr˘nico").
     items = [dated(item, "sentAt") for item in messages(response.text)]
-    more = {"page": page + 1} if len(items) >= MAILBOX_PAGE and mailbox_has_next(response.text) else None
-    return listing(items, more=more, page=page, unread=sum(item["naoLida"] for item in items))
+    last, has_next = mailbox_pager(response.text)
+    more = {"page": page + 1} if len(items) >= MAILBOX_PAGE and has_next else None
+    # lastPageShown (the pager's last number, no count) stays for one cycle (docs/padroes.md); next replaces it.
+    return listing(
+        items,
+        more=more,
+        page=page,
+        unread=sum(item["naoLida"] for item in items),
+        lastPageShown=max(last or page, page),
+    )
 
 
 def list_tasks(session, portal, kind, state="AGUARDANDO_ASSINATURA", date_from=None, date_to=None):
