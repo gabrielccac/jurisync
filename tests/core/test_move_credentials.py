@@ -124,6 +124,31 @@ def test_a_value_the_office_already_has_wins_and_the_other_stays(checkout):
     assert any("Ficam em" in line and "PJE_1G_PASSWORD" in line for line in lines)
 
 
+def test_an_alternative_name_the_office_already_sets_is_a_conflict(checkout):
+    # Review of the delta: TRF1_1G_PASSWORD is the current name of PJE_1G_PASSWORD; moving it in would replace the
+    # office's value, since the portal reads the current name first.
+    from jurisync import portals
+
+    own = checkout / "customers" / "acme" / ".env"
+    own.write_text("PJE_1G_PASSWORD=do-escritorio\nPJE_1G_2FA_QR=/ficticio/qr.png\n", encoding="utf-8")
+    (checkout / ".env").write_text(
+        "JURISYNC_CUSTOMER=acme\nTRF1_1G_PASSWORD=do-shared\nTRF1_1G_2FA_DATA=otpauth://ficticio\n"
+        "TRF1_1G_USERNAME=000.000.001-91\nPJE_1G_USERNAME=000.000.001-91\n",
+        encoding="utf-8",
+    )
+    lines = []
+    assert setup.move_credentials_main(["acme"], say=lines.append, clock=lambda _format: "s") == 0
+    assert any("Ficam em" in line and "TRF1_1G_PASSWORD, TRF1_1G_2FA_DATA" in line for line in lines)
+    assert own.read_text(encoding="utf-8").splitlines() == [
+        "PJE_1G_PASSWORD=do-escritorio",
+        "PJE_1G_2FA_QR=/ficticio/qr.png",
+        "TRF1_1G_USERNAME=000.000.001-91",
+        "PJE_1G_USERNAME=000.000.001-91",
+    ]
+    customers.load_env_file()
+    assert portals.get("trf1-1g").env("PASSWORD") == "do-escritorio"
+
+
 @pytest.mark.parametrize("owner", ["", "JURISYNC_CUSTOMER=outro\n"])
 def test_a_file_not_marked_as_the_offices_is_moved_only_when_confirmed(checkout, owner):
     root = checkout / ".env"

@@ -248,22 +248,26 @@ def load_env_file(path=None):
             )  # fmt: skip
 
 
-def declared_names(name):
-    """Every variable name the customer's ``portals.toml`` declares (portal secrets with all their alternatives and
-    prefixes, portal ``optional``, ``[env]`` secrets and optional), as a set; empty without a profile."""
+def declared_groups(name):
+    """The variable groups the customer's ``portals.toml`` declares, each as the set of names that stand for one
+    value (``A|B`` alternatives with every prefix of the portal, current and legacy): portal secrets and
+    ``optional``, ``[env]`` secrets and optional. Empty without a profile."""
     path = credentials.customer_dir(name) / "portals.toml"
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return set()
-    found = set()
+        return []
+    groups = []
     for key, entry in data.items():
-        if key == RESERVED_TABLE:
-            found.update(entry.get("secrets", []), entry.get("optional", []))
-            continue
         for group in [*entry.get("secrets", []), *entry.get("optional", [])]:
-            found.update(portals.get(key).variable_names(group).split("|"))
-    return {name.strip() for name in found if name.strip()}
+            names = group if key == RESERVED_TABLE else portals.get(key).variable_names(group)
+            groups.append({item.strip() for item in names.split("|") if item.strip()})
+    return groups
+
+
+def declared_names(name):
+    """Every variable name the customer's ``portals.toml`` declares (``declared_groups``), as a set."""
+    return set().union(*declared_groups(name))
 
 
 def shared_files():

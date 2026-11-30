@@ -243,5 +243,24 @@ def test_sanitize_diagnostics(text, expected):
     assert sanitize_diagnostics(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("line", "value"),
+    [
+        ('X="a=b c #x"   # comentario', "a=b c #x"),
+        ("X='a b'", "a b"),
+        ('X="a b"', "a b"),
+        ("X=a b # comentario", "a b"),
+        ('X="sem fim', '"sem fim'),
+        ('X="a"b"', 'a"b'),
+    ],
+)
+def test_env_file_values(tmp_path, line, value):
+    from jurisync.core.mcp import env_file_pairs
+
+    path = tmp_path / "x.env"
+    path.write_text(line + "\n", encoding="utf-8")
+    assert list(env_file_pairs(path)) == [("X", value)]
+
+
 def test_sanitize_diagnostics_bounds_the_length():
     assert len(sanitize_diagnostics("palavra " * 1000)) == 2000

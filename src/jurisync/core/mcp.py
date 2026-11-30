@@ -75,7 +75,10 @@ def env_file_pairs(path):
             continue
         key, value = line.removeprefix("export ").split("=", 1)
         key, value = key.strip(), value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        closing = value.find(value[:1], 1) if value[:1] in ('"', "'") else -1
+        if closing > 0 and (value[closing + 1 :].strip() == "" or value[closing + 1 :].lstrip().startswith("#")):
+            value = value[1:closing]
+        elif len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         elif " #" in value:
             value = value.split(" #", 1)[0].rstrip()

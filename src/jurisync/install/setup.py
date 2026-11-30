@@ -700,15 +700,19 @@ def move_credentials_main(argv, *, say, clock=time.strftime):
             f"de outra pessoa. Se as credenciais declaradas por {args.name} nele forem mesmo desse escritório, repita "
             "com --sao-deste-escritorio"
         )
-    declared = customers.declared_names(args.name)
-    theirs = dict(env_file_pairs(target))
+    groups = customers.declared_groups(args.name)
+    theirs = {key: value for key, value in env_file_pairs(target) if value}
     moved, same, conflicts = [], [], []
     for key, value in env_file_pairs(source):
-        if not value or key not in declared or is_machine_name(key) or key in moved + same + conflicts:
+        # A name stands for the same value as its alternatives (another prefix, _2FA_DATA|_2FA_QR): the office already
+        # setting any of them is the office's value, and moving this line in could replace it.
+        alternatives = set().union(*(group for group in groups if key in group))
+        if not value or not alternatives or is_machine_name(key) or key in moved + same + conflicts:
             continue
-        if not theirs.get(key):
+        held = {theirs[name] for name in alternatives if name in theirs}
+        if not held:
             moved.append(key)
-        elif theirs[key] == value:
+        elif held == {value}:
             same.append(key)
         else:
             conflicts.append(key)
