@@ -138,10 +138,10 @@ def wired(test):
 
 
 class RegistryTest(unittest.TestCase):
-    def test_tjpr_projudi_is_wired_and_tjrr_is_not(self):
-        self.assertTrue(portals.PORTALS[KEY].wired)
-        self.assertFalse(portals.PORTALS["tjrr-1g"].wired)  # same generation, no login proven live
-        self.assertIs(server.adapter_for(KEY), tjpr.ADAPTER)
+    def test_tjpr_projudi_and_tjrr_are_wired_to_the_tjpr_adapter(self):
+        for key in (KEY, "tjrr-1g"):
+            self.assertTrue(portals.PORTALS[key].wired)
+            self.assertIs(server.adapter_for(key), tjpr.ADAPTER)
         self.assertEqual(portals.PORTALS[KEY].flavor, "legacy-keycloak")
         self.assertEqual(portals.PORTALS[KEY].login_url, APP + "autenticacao.do")
 

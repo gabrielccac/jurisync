@@ -1,9 +1,8 @@
 """Projudi "legacy-keycloak" generation (TJPR, TJRR): a Keycloak SSO in front of the Projudi frameset.
 
-STATUS: built against public pages and simulated responses only. No authenticated session was ever opened, so the
-portals stay ``wired=False`` in ``portals.py`` and this adapter is not registered in ``server.ADAPTERS``. What is
-real (observed on public pages or live) and what is a hypothesis is in ``docs/connectors/projudi-tjpr-prep.md`` and
-``docs/connectors/projudi-tjrr-prep.md``.
+STATUS: TJPR (2026-11-24) and TJRR (2026-11-30) logged in live, each with one login; both portals are wired through
+``tjpr.TjprAdapter``, which adds the lawyer desk to this login. What was observed is in
+``docs/connectors/projudi-tjpr.md`` and ``docs/connectors/projudi-tjrr.md``.
 
 Login: the Projudi entry page redirects to a Keycloak (realm ``projudi``) that asks CPF/CNPJ + password
 (``form#kc-form-login``) and, when enforced, a TOTP (``form#kc-otp-login-form``). TJPR: ``sso.projudi.tjpr.jus.br``
@@ -60,6 +59,7 @@ class Sso:
     host: str
     realm: str
     entry: str = "autenticacao.do"  # the Projudi page that starts the OIDC redirect
+    entry_class: str = "externo"  # the home page's ``li`` class whose link carries the entry's ``_tj`` token
     auth_prefix: str = "/auth"  # Keycloak 17+ serves under /realms without /auth
 
     @property
@@ -70,7 +70,9 @@ class Sso:
 # One entry per portal: this adapter is configured, not copied.
 SSO = {
     "tjpr-projudi-1g": Sso("sso.projudi.tjpr.jus.br", "projudi"),
-    "tjrr-1g": Sso("keycloak.tjrr.jus.br", "projudi", entry="tjpr/autenticacao.do", auth_prefix=""),
+    "tjrr-1g": Sso(
+        "keycloak.tjrr.jus.br", "projudi", entry="tjpr/autenticacao.do", entry_class="interno", auth_prefix=""
+    ),
 }
 
 
