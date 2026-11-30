@@ -7,10 +7,11 @@ a new tool or parameter an office needs, and say so in the PR; lower it when you
 
 import os
 import unittest
+from typing import Any
 from unittest import mock
 
 from mcp.server.mcpserver import MCPServer
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.testclient import TestClient
 
 from jurisync import registry
@@ -22,20 +23,20 @@ from .test_signin_security import BASE
 
 # Characters of compact JSON (about four per token).
 CONNECTOR_CEILINGS = {
-    "pje": 20228,
-    "eproc": 23512,
-    "esaj": 16303,
-    "projudi": 17853,
-    "stj": 9140,
-    "tucujuris": 7493,
-    "jpe": 5450,
-    "tjnet": 2830,
-    "djen": 7670,
-    "advbox": 28050,
-    "juridiq": 52449,
+    "pje": 19443,
+    "eproc": 22488,
+    "esaj": 15300,
+    "projudi": 17015,
+    "stj": 8439,
+    "tucujuris": 6856,
+    "jpe": 4851,
+    "tjnet": 2423,
+    "djen": 7183,
+    "advbox": 25948,
+    "juridiq": 49367,
 }
 # /tribunais/mcp: (tools, characters of tools/list plus the initialize instructions).
-TRIBUNAIS_CEILINGS = {"pequeno": (13, 28133), "medio": (23, 52741), "grande": (41, 90170)}
+TRIBUNAIS_CEILINGS = {"pequeno": (13, 26861), "medio": (23, 50445), "grande": (41, 86033)}
 
 
 class ToolSurfaceTest(unittest.TestCase):
@@ -90,3 +91,45 @@ class RetiredArgumentTest(OfficeCase):
                 result = self.call(send, "alpha_read_documents", {"number": "1", "acknowledgeCiencia": value})
                 self.assertFalse(result.get("isError"), result)
                 self.assertEqual(self.data(result), {"number": "1"})
+
+
+class Counters(BaseModel):
+    pending: int
+
+
+class OutputSchemaTest(OfficeCase):
+    """The schema ``-> dict`` yields ("an object") is not announced (JURI-37 S3); a typed one is, and the answers keep
+    their structured content either way."""
+
+    def test_no_listed_tool_announces_a_schema_without_properties(self):
+        for name in registry.CONNECTORS:
+            for tool in surface.connector(name):
+                with self.subTest(tool=tool["name"]):
+                    self.assertTrue(tool.get("outputSchema", {"properties": 1}).get("properties"))
+
+    def test_a_typed_schema_stays_and_structured_content_is_still_returned(self):
+        server = MCPServer("alpha")
+
+        @server.tool(name="alpha_get_process")
+        def get_process(number: str) -> dict[str, Any]:
+            return {"number": number}
+
+        @server.tool(name="alpha_get_counters")
+        def get_counters() -> Counters:
+            return Counters(pending=2)
+
+        with (
+            mock.patch.dict(os.environ, self.environment),
+            mock.patch("jurisync.hosted.app.TENANT_READY", ("alpha",)),
+        ):
+            app, _ = build_app(BASE, self.store, self.vault, ["alpha"], load=lambda name: (server, None))
+        with TestClient(app, base_url=BASE) as client:
+            send = self.mcp(client, self.token(client, resource=f"{BASE}/mcp"))
+            tools = {tool["name"]: tool for tool in send("tools/list")["result"]["tools"]}
+            self.assertNotIn("outputSchema", tools["alpha_get_process"])
+            self.assertEqual(tools["alpha_get_counters"]["outputSchema"]["properties"]["pending"]["type"], "integer")
+            self.assertEqual(
+                self.call(send, "alpha_get_process", {"number": "1"})["structuredContent"], {"number": "1"}
+            )
+            self.assertEqual(self.call(send, "alpha_get_counters")["structuredContent"], {"pending": 2})
+        self.assertIsNotNone(server._tool_manager.get_tool("alpha_get_process").output_schema)  # never in place

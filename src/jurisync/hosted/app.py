@@ -155,6 +155,15 @@ def offer(tool, field, offered, note=False):
     return tool.model_copy(update=update)
 
 
+def announced(tool):
+    """``tool`` as listed: without an output schema that says only "an object" (what ``-> dict`` yields), which costs
+    every office tokens and tells the client nothing. A schema with properties is kept; the answers do not change."""
+    schema = tool.output_schema
+    if schema and schema.get("type") == "object" and not schema.get("properties"):
+        return tool.model_copy(update={"output_schema": None})
+    return tool
+
+
 class Office(MCPServer):
     """Serves the tools of several connector servers, each call checked against the office and recorded.
 
@@ -229,7 +238,7 @@ class Office(MCPServer):
                     tool = offer(tool, field, offered, note)
                     noted = noted or (note and tool is not None)
                 if tool is not None:
-                    tools.append(tool)
+                    tools.append(announced(tool))
         return tools
 
     async def call_tool(self, name, arguments, context=None):
