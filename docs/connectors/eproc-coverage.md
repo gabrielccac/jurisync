@@ -244,15 +244,23 @@ ciclo, como no #34; nas colunas por cabeçalho, `<cabeçalho>Text`).
 
 - Ações: `guia_pagamento_custas_gerados_listar` (`kind='custas'`, menu Custas > "Guias geradas pelo usuário") e
   `guia_pagamento_depositos_judiciais_gerados_listar` (`kind='depositos'`, menu Depósitos Judiciais > "Guias geradas
-  pelo usuário"), um GET cada. Só TRF4 e TRF6 têm esses itens no menu; nos demais a tool responde `[not_available]`
+  pelo usuário"), um GET cada, e um POST do próprio Consultar quando a página abre só no filtro (abaixo). Só TRF4 e TRF6 têm esses itens no menu; nos demais a tool responde `[not_available]`
   sem requisitar nada. O TJRJ usa sistemas próprios (`tjrj_custas`, `tjrj_bb`, GRERJ), fora desta tool.
 - Não lê "Guias geradas para um processo" (`processo_custas_consultar`) nem "Consultar/gerar guias"
   (`processo_depositos_judiciais_consultar`): são as telas que geram guia. Ficam fora do allowlist.
 - Itens `guias`: `processNumber` e `columns` por cabeçalho, como nas preparadas.
-- **Inferido, sem captura da página.** O explorador não abriu essas listas; o parser supõe o padrão das listas infra
-  (formulário que posta para a própria ação, `table.infraTable`). Página sem esse formulário, ou que pede filtro e
-  não mostra tabela, é erro, não lista vazia (regra de vazio das preparadas).
-  Validar ao vivo no TRF4/TRF6, inclusive se a lista exige filtro (datas) antes de mostrar linhas.
+- **Validado ao vivo no TRF4 2G (30/11/2026, JURI-24), com listas vazias.** As duas páginas abrem só no filtro:
+  `frmProcessoCustas` (que posta para a própria ação) e `frmDepositosJudiciais` (sem `action`, posta para a própria
+  página). Elas vêm com situação, datas de geração e pagamento, "Listar inativos" e a área `divInfraAreaTabela` vazia.
+  Por isso a 1ª versão respondia `unsupported_custas_layout`.
+
+  Agora, quando a página não mostra tabela nem diz que está vazia, a tool posta o formulário com o Consultar, como o
+  botão faz: os filtros vão como servidos (situação "Todos", datas vazias), com `hdnExcel` e `hdnIdGuia` vazios para
+  nunca gerar planilha nem agir sobre uma guia. A rota é conferida por `_read`, então um formulário que poste para
+  outra ação é recusado. A resposta ao vivo foi "Nenhum registro encontrado." nas duas listas.
+
+  Ainda não se viram linhas reais. As colunas continuam sendo lidas pelos cabeçalhos (nota `UNVALIDATED`), e uma
+  resposta que não traga tabela nem diga "nenhum" continua sendo erro.
 
 ## Features planejadas
 

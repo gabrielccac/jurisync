@@ -358,16 +358,39 @@ def list_prepared(kind="iniciais", *, session, panel_html, panel_url, portal):
     return {"success": True, "source": "eproc", "portal": portal, "kind": kind, **_header_listing(parsed, "peticoes")}
 
 
-# The tool's kind argument -> (list action, what the menu calls it). TRF4 and TRF6 offer both (menus "Custas" and
-# "Depósitos Judiciais", item "Guias geradas pelo usuário"); "Consultar/gerar guias" and the per-process pages are not
-# read, since they also generate guias.
+# The tool's kind argument -> (list action, its filter form, what the menu calls it). TRF4 and TRF6 offer both (menus
+# "Custas" and "Depósitos Judiciais", item "Guias geradas pelo usuário"); "Consultar/gerar guias" and the per-process
+# pages are not read, since they also generate guias. The form ids are those of the TRF4 2G pages (30/11/2026).
 CUSTAS = {
-    "custas": ("guia_pagamento_custas_gerados_listar", "guias de custas geradas pelo usuário"),
+    "custas": ("guia_pagamento_custas_gerados_listar", "frmProcessoCustas", "guias de custas geradas pelo usuário"),
     "depositos": (
         "guia_pagamento_depositos_judiciais_gerados_listar",
+        "frmDepositosJudiciais",
         "guias de depósito judicial geradas pelo usuário",
     ),
 }
+
+
+def _consult_request(html, selector, page_url):
+    """``(url, fields)`` of the list form's own Consultar (filters as served, no spreadsheet), or None without one.
+
+    Live (TRF4 2G, 30/11/2026) both guias pages open on their filter with an empty list area; only the answer to
+    Consultar says "Nenhum registro encontrado." (or draws the table). ``_read`` checks the url against the list's
+    action.
+    """
+    form = BeautifulSoup(html, "html.parser").select_one(selector)
+    button = form.select_one('[name="sbmConsultar"]') if form is not None else None
+    if button is None:
+        return None
+    fields = [
+        (name, value) for name, value in form_fields(form) if name not in ("hdnExcel", "hdnIdGuia", "sbmConsultar")
+    ]
+    fields += [
+        ("hdnExcel", ""),
+        ("hdnIdGuia", ""),
+        ("sbmConsultar", button.get("value") or text(button) or "Consultar"),
+    ]
+    return urljoin(page_url, form.get("action") or page_url), fields
 
 
 def list_custas(kind="custas", *, session, panel_html, panel_url, portal):
@@ -375,10 +398,15 @@ def list_custas(kind="custas", *, session, panel_html, panel_url, portal):
     portal = portals.eproc(portal).key
     if kind not in CUSTAS:
         raise ValueError(f"kind must be one of {', '.join(CUSTAS)}")
-    action, label = CUSTAS[kind]
+    action, form_id, label = CUSTAS[kind]
     url = _link(action, panel_html=panel_html, panel_url=panel_url, portal=portal, label=label)
-    # No capture shows this page: the infra list form posts to its own action.
-    parsed = parse_header_table(_read(session, "GET", url, action, portal=portal), f'form[action*="acao={action}"]')
+    selector = f'form#{form_id}, form[action*="acao={action}"]'
+    body = _read(session, "GET", url, action, portal=portal)
+    parsed = parse_header_table(body, selector)
+    consult = None if parsed is not None else _consult_request(body, selector, url)
+    if consult is not None:
+        body = _read(session, "POST", consult[0], action, portal=portal, data=consult[1])
+        parsed = parse_header_table(body, selector)
     if parsed is None:
         raise PortalError(f"unsupported_custas_layout: the {label} page is not a list the connector reads")
     return {"success": True, "source": "eproc", "portal": portal, "kind": kind, **_header_listing(parsed, "guias")}

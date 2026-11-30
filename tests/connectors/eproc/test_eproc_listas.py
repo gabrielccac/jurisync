@@ -202,6 +202,21 @@ def guias_page(action, rows=(), extra=""):
 
 
 GUIAS = [("5000001-00.2026.4.04.7200", "10/11/2026", "20/11/2026", "R$ 150,00")]
+NO_RECORDS = '<label class="infraLabelTabelaNenhumRegistro">Nenhum registro encontrado.</label>'
+
+
+def filter_page(form_id, area="", *, target=""):
+    """A guias list as it opens live: the filter form with Consultar and an empty list area (no action: it posts to
+    the page itself)."""
+    return f"""<html><body><form id="{form_id}" method="post" action="{target}" onsubmit="return OnSubmitForm();">
+<input type="hidden" name="hdnInfraTipoPagina" value="1"/>
+<button type="submit" name="sbmConsultar" value="Consultar">Consultar</button>
+<button type="button" name="btnGerarPlanilha" onclick="gerarExcel();">Gerar Planilha</button>
+<input type="hidden" name="hdnIdGuia" value="9"/><input type="hidden" name="hdnExcel" value="1"/>
+<select name="selSituacaoPagamento"><option value="T">Todos</option><option value="S">Paga</option></select>
+<input type="text" name="txtDataInicioGeracao" value=""/>
+<input type="hidden" name="hdnInfraHashCriterios" value="crit"/>
+<div class="infraAreaTabela" id="divInfraAreaTabela">{area}</div></form></body></html>"""
 
 
 def read(function, session, *actions, **arguments):
@@ -468,6 +483,39 @@ class CustasTest(unittest.TestCase):
         ):
             with self.subTest(page=page[-200:]), self.assertRaisesRegex(PortalError, "unsupported_custas_layout"):
                 read(listas.list_custas, Session(page), action)
+
+    def test_a_page_opening_on_its_filter_is_consulted_like_the_button_does(self):
+        for kind, action, form_id in (
+            ("custas", "guia_pagamento_custas_gerados_listar", "frmProcessoCustas"),
+            ("depositos", "guia_pagamento_depositos_judiciais_gerados_listar", "frmDepositosJudiciais"),
+        ):
+            with self.subTest(kind=kind):
+                session = Session(filter_page(form_id), filter_page(form_id, NO_RECORDS), guias_page(action, GUIAS))
+                result = read(listas.list_custas, session, action, kind=kind)
+                self.assertEqual((result["guias"], result["total"]), ([], 0))
+                (_, first, _), (method, url, sent) = session.calls
+                self.assertEqual((method, url), ("POST", first))
+                fields = dict(sent["data"])
+                self.assertEqual(fields["hdnExcel"], "")
+                self.assertEqual(fields["hdnIdGuia"], "")
+                self.assertEqual(fields["sbmConsultar"], "Consultar")
+                self.assertEqual(fields["selSituacaoPagamento"], "T")
+                self.assertEqual(fields["hdnInfraHashCriterios"], "crit")
+
+        action = "guia_pagamento_custas_gerados_listar"
+        session = Session(filter_page("frmProcessoCustas"), guias_page(action, GUIAS))
+        self.assertEqual(read(listas.list_custas, session, action)["returned"], 1)
+        session = Session(filter_page("frmProcessoCustas"), filter_page("frmProcessoCustas"))
+        with self.assertRaisesRegex(PortalError, "unsupported_custas_layout"):
+            read(listas.list_custas, session, action)
+
+    def test_consultar_never_posts_outside_the_list(self):
+        action = "guia_pagamento_custas_gerados_listar"
+        page = filter_page("frmProcessoCustas", target="controlador.php?acao=guia_pagamento_custas_gerar&amp;hash=w")
+        session = Session(page)
+        with self.assertRaises(RuntimeError):
+            read(listas.list_custas, session, action)
+        self.assertEqual([method for method, *_ in session.calls], ["GET"])
 
     def test_a_portal_without_the_menu_says_not_available_and_requests_nothing(self):
         session = Session()
