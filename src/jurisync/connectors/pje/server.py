@@ -42,7 +42,7 @@ from jurisync.core.mcp import (
     tool_error,
     tool_errors,
 )
-from jurisync.core.responses import ENVELOPE, TEXT_BUDGET, camel, fit_texts, listing
+from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, fit_texts, listing
 from jurisync.core.runs import run_directory
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import ciencia_on_read, load_env_file
@@ -168,21 +168,31 @@ def _inbox_envelope(result, max_pages):
     }
 
 
-def _acervo_envelope(result, max_pages):
-    """The common list envelope of the Acervo: ``next`` reads the jurisdictions left unread, then deeper pages."""
+def _acervo_envelope(result, max_pages, offset=0):
+    """The common list envelope of the Acervo: ``next`` shows the rest of the items read when they did not fit the
+    answer budget (``offset``), then reads the jurisdictions left unread, then deeper pages."""
     items = [{**item, "parties": parties_of_sides(item.get("partes"))} for item in result.get("items") or []]
+    shown, size = [], len(compact({key: value for key, value in result.items() if key != "items"}))
+    for item in items[offset:]:
+        size += len(compact(item)) + 1
+        if shown and size > BUDGET - 5_000:
+            break
+        shown.append(item)
+    if offset + len(shown) < len(items):
+        return {**result, **listing(shown, total=result.get("total"), more={"offset": offset + len(shown)})}
+    reset = {"offset": 0} if offset else {}
     boxes = [box for node in result.get("jurisdictions") or [] for box in node.get("boxes") or [node]]
     deeper = _more_pages(boxes, max_pages)
     if not result.get("notRead"):
-        return {**result, **listing(items, total=result.get("total"), more=deeper)}
-    more = {"regions": result["notRead"], "maxPages": max_pages}
+        return {**result, **listing(shown, total=result.get("total"), more=deeper and {**deeper, **reset})}
+    more = {"regions": result["notRead"], "maxPages": max_pages, **reset}
     if deeper:
         result = {
             **result,
             "note": f"{result.get('note', '')} Boxes already read have pages left: after notRead, call again without "
             f"regions and with maxPages={deeper['maxPages']}.".strip(),
         }
-    return {**result, **listing(items, total=result.get("total"), more=more)}
+    return {**result, **listing(shown, total=result.get("total"), more=more)}
 
 
 def _window(date_from, date_to):
@@ -532,7 +542,7 @@ def create_server():
     @server.tool(
         name="pje_list_processes",
         title="List the lawyer's PJe processes (Acervo)",
-        description="List the lawyer's processes from the PJe panel's Acervo, per jurisdiction and box (Caixa de entrada, Arquivados, ...), up to maxPages per box. Items: number, class, subject (assunto; null on panels that do not show it, such as TRF5's), partes as the panel shows it and parties ([{pole, role: null, name, andOthers}]: the list shows only the two sides, the roles are in pje_get_process), órgão julgador, distribution date, last movement when shown, jurisdiction, box, and arquivado: archived processes (the Arquivados box or bucket) are included and flagged, filter them out with arquivado=false; on panels without boxes, the Acervo Geral and Arquivados buckets, with filing and archiving dates and no last movement. complete is true only when every box was read in full and the boxes match each jurisdiction's counter. One call reads up to 60 jurisdictions; the others come in notRead, and next passes them as regions. "
+        description="List the lawyer's processes from the PJe panel's Acervo, per jurisdiction and box (Caixa de entrada, Arquivados, ...), up to maxPages per box. Items: number, class, subject (assunto; null on panels that do not show it, such as TRF5's), partes as the panel shows it and parties ([{pole, role: null, name, andOthers}]: the list shows only the two sides, the roles are in pje_get_process), órgão julgador, distribution date, last movement when shown, jurisdiction, box, and arquivado: archived processes (the Arquivados box or bucket) are included and flagged, filter them out with arquivado=false; on panels without boxes, the Acervo Geral and Arquivados buckets, with filing and archiving dates and no last movement. complete is true only when every box was read in full and the boxes match each jurisdiction's counter. One call reads up to 60 jurisdictions; the others come in notRead, and next passes them as regions. Items that do not fit one answer come with next.offset (the call reads the Acervo again and shows the items from there). "
         + ENVELOPE
         + " On a PJe 1.x panel the Acervo's Pendentes de Manifestação and Acervo Geral grids: number, parties and autuação date, first page only, no regions. Read-only: opens nothing, takes no ciência.",
         annotations=READ_ONLY,
@@ -546,12 +556,13 @@ def create_server():
             ),
         ] = None,
         maxPages: Annotated[int, Field(ge=1, le=50, description="Pages to read per box.")] = 5,
+        offset: Annotated[int, Field(ge=0, description="Items read to skip, from next.offset.")] = 0,
     ) -> dict[str, Any]:
         result = _notifications(
             portal,
             lambda name, session: read_acervo(name, session=session, regions=regions or None, max_pages=maxPages),
         )
-        return _acervo_envelope(result, maxPages)
+        return _acervo_envelope(result, maxPages, offset)
 
     @server.tool(
         name="pje_list_audiencias",
