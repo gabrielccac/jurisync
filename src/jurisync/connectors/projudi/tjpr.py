@@ -22,6 +22,7 @@ its filters answers "Erro geral", so every field the page's own form sends is se
 (``intimacao.do``) registers the reading: it is never followed nor returned.
 """
 
+import math
 import re
 
 from jurisync.connectors.projudi import base, legacy, parsers, tjam, tjgo_desk
@@ -238,6 +239,7 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
             "total": total,
             "returned": len(rows),
             "complete": len(rows) == total,
+            "pages": math.ceil(total / DESK_PAGE_SIZE),
             "rows": rows,
         }
 

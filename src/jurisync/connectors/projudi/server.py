@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from jurisync import customers, portals
-from jurisync.connectors.projudi import base, legacy, tjam, tjba, tjgo, tjpr
+from jurisync.connectors.projudi import base, common, legacy, tjam, tjba, tjgo, tjpr
 from jurisync.connectors.projudi.base import public_file
 from jurisync.core import ciencia, intimacao
 from jurisync.core.documents import MAX_DOCUMENTS
@@ -32,7 +32,7 @@ from jurisync.core.mcp import (
     serve,
     tool_errors,
 )
-from jurisync.core.responses import fitted
+from jurisync.core.responses import DATES, ENVELOPE, fitted
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
@@ -134,7 +134,7 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
             # The page and the index could not be paired safely: report the index on its own.
             result["documentMovements"] = _documents(index)
     result["notice"] = UNTRUSTED
-    return result
+    return common.process(result)
 
 
 def list_documents(adapter, session, portal, process_number, movement_id):
@@ -145,12 +145,70 @@ def list_documents(adapter, session, portal, process_number, movement_id):
         if movement_id not in known:
             raise ValueError("movement_id is not a movement of this process")
         files = [public_file(file) for file in adapter.movement_files(session, portal, movement_id)]
-        return {"success": True, "number": number, "movementId": movement_id, "files": files, "notice": UNTRUSTED}
+        return {
+            "success": True,
+            "processNumber": number,
+            "number": number,
+            "movementId": movement_id,
+            "files": files,
+            "notice": UNTRUSTED,
+        }
     if all("files" in movement for movement in process["movements"]):
-        movements = [_public_movement(movement) for movement in process["movements"] if movement["files"]]
+        movements = [common.dates(_public_movement(movement)) for movement in process["movements"] if movement["files"]]
     else:
         movements = [entry for entry in _documents(index) if entry["files"]]
-    return {"success": True, "number": number, "movements": movements, "notice": UNTRUSTED}
+    return {"success": True, "processNumber": number, "number": number, "movements": movements, "notice": UNTRUSTED}
+
+
+MAX_PAGES = 50
+DEFAULT_PAGES = 10
+
+
+def _total(groups):
+    """The portal's count over groups: their totals added up, or None when one does not say."""
+    totals = [group.get("total") for group in groups]
+    return None if any(total is None for total in totals) else sum(totals)
+
+
+def intimations_answer(result, max_pages, offset=0):
+    """``projudi_list_intimacoes`` in the common format (``common``): the Mesa do advogado's ``items``, the menu
+    ``lists`` or TJGO's Diário and pending communications, every row with ``processNumber`` and
+    ``cienciaPendente``, within the answer budget."""
+    pages = max_pages or DEFAULT_PAGES
+    if "items" in result:
+        result["items"] = [common.row(item) for item in result["items"]]
+        deeper = common.more_pages(result.get("desk") or [], pages, MAX_PAGES)
+        return common.envelope(result, [(result, "items")], offset=offset, total=result.get("total"), deeper=deeper)
+    if "lists" in result:
+        for group in result["lists"]:
+            group["rows"] = [common.row(row) for row in group["rows"]]
+        owners = [(group, "rows") for group in result["lists"]]
+        deeper = common.more_pages(result["lists"], pages, MAX_PAGES)
+        return common.envelope(result, owners, offset=offset, total=_total(result["lists"]), deeper=deeper)
+    keys = ("portalPending", "awaitingPublicationNotOnHome", "diario")
+    for key in keys:
+        rows = [common.row(item) for item in result.get(key) or []]
+        for row in rows:
+            row["cienciaPendente"] = row["situacao"] in (intimacao.AWAITING_CIENCIA, intimacao.AWAITING_PUBLICATION)
+        result[key] = rows
+    found = sum(len(result[key]) for key in keys)
+    total = found if result.get("complete") else None
+    return common.envelope(result, [(result, key) for key in keys], offset=offset, total=total)
+
+
+def grouped_answer(result, key, max_pages, offset=0):
+    """A list of groups (``groups`` on desk-list portals, TJGO's ``categories``) whose rows are under ``key``, in
+    the common format and within the answer budget. TJGO's hearings answer only counts (``supported=false``)."""
+    groups = result.get("groups", result.get("categories"))
+    if groups is None:
+        result[key] = []
+        return common.envelope(result, [(result, key)], offset=offset)
+    for group in groups:
+        group[key] = [common.row(row) for row in group.get(key) or []]
+    deeper = common.more_pages(groups, max_pages or DEFAULT_PAGES, MAX_PAGES)
+    return common.envelope(
+        result, [(group, key) for group in groups], offset=offset, total=_total(groups), deeper=deeper
+    )
 
 
 def has_login(config):
@@ -262,6 +320,7 @@ def create_server(keys=None):
             )
             return {
                 "success": True,
+                "processNumber": number,
                 "number": number,
                 "documents": documents,
                 **fitted(documents),
@@ -302,14 +361,15 @@ def create_server(keys=None):
         Listed = Literal[listed]  # noqa: N806 - a type built from the configured portals
         desk_pages = Field(
             ge=1,
-            le=50,
+            le=MAX_PAGES,
             description="Desk-list portals: pages read per list (20 rows on menu lists, 100 on the Mesa do advogado, 50 "
-            "on audiências); default 10.",
+            f"on audiências); default {DEFAULT_PAGES}.",
         )
         desk_instances = Field(
             description='Desk-list portals: ["1"] (1º grau), ["2"] (2º grau) or both; default both, except the intimação '
             "menu lists of a portal without the Mesa do advogado (1º grau). The Mesa do advogado always has both."
         )
+        list_offset = Field(ge=0, description="Rows read to skip, from next.offset.")
 
         def desk_only(portal, **options):
             given = {name: value for name, value in options.items() if value is not None}
@@ -326,11 +386,13 @@ def create_server(keys=None):
                 "(destino), online citações included: evento, prazo (a duration), dataEnvio, ultimoDia, inicioPrazo, "
                 "finalPrazo, djen; cienciaPendente=true rows await ciência (opening one registers it); 'desk' has "
                 "each list's total, 'omitted' counts what needs no attention. Other desk-list portals, or 'lists': "
-                "menu lists, rows with the 'Prazo' column (a duration, not an end date). Diário portals: 'diario' "
-                "(Diário publications, DJEN-like: the ciência is the publication date; prazoFinal is the portal's "
-                "estimated 'possível data limite'), 'awaitingPublicationNotOnHome', 'portalPending' (reading their "
-                "documents registers ciência). "
-                f"{intimacao.DESCRIPTION} complete=false: not read in full. Read-only."
+                "menu lists, rows with the 'Prazo' column (a duration, not an end date) and parties. Diário portals: "
+                "'diario' (Diário publications, DJEN-like: the ciência is the publication date; prazoFinal is the "
+                "portal's estimated 'possível data limite'), 'awaitingPublicationNotOnHome', 'portalPending' (reading "
+                "their documents registers ciência); their rows name the process by the short number "
+                "(processNumber and shortNumber, 0000000-00), which projudi_get_process takes. "
+                f"{intimacao.DESCRIPTION} Every row has processNumber and cienciaPendente. {ENVELOPE} {DATES} "
+                "complete=false: not read in full. Read-only."
             ),
             annotations=READ_ONLY,
         )
@@ -347,13 +409,15 @@ def create_server(keys=None):
             ] = None,
             instances: Annotated[list[Literal["1", "2"]] | None, desk_instances] = None,
             maxPages: Annotated[int | None, desk_pages] = None,  # noqa: N803 - same name as the other list tools
+            offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, lists=lists, instances=instances, max_pages=maxPages)
             if "instances" in options:
                 options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
-                return {"success": True, "portal": portal, **adapter.list_intimations(session, portal, **options)}
+                result = adapter.list_intimations(session, portal, **options)
+                return {"success": True, "portal": portal, **intimations_answer(result, maxPages, offset)}
 
             return call(portal, read)
 
@@ -364,9 +428,10 @@ def create_server(keys=None):
                 "The lawyer's own processes, in groups with the portal's total (may differ) and complete=false "
                 "when fewer rows came back: either the ACTIVE processes only (activeOnly=true; no archived list), "
                 "one group per serventia type, 1º and 2º grau in the same list (grau '1'/'2' when the type's label "
-                "tells, else null), short number, parties, with hearingsToday = home hearing counters "
-                "(portal_timeout: try later); or, on desk-list portals, 'Processos' (1º grau) and 'Recursos' "
-                "(2º grau) of one situation, deskCounts per situation. Read-only."
+                "tells, else null), short number (processNumber and shortNumber, 0000000-00), parties, with "
+                "hearingsToday = home hearing counters (portal_timeout: try later); or, on desk-list portals, "
+                "'Processos' (1º grau) and 'Recursos' (2º grau) of one situation, deskCounts per situation. Rows: "
+                f"processNumber, parties [{{pole, role, name}}]. {ENVELOPE} {DATES} Read-only."
             ),
             annotations=READ_ONLY,
         )
@@ -378,13 +443,15 @@ def create_server(keys=None):
             ] = None,
             instances: Annotated[list[Literal["1", "2"]] | None, desk_instances] = None,
             maxPages: Annotated[int | None, desk_pages] = None,  # noqa: N803 - same name as the other list tools
+            offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, situation=situation, instances=instances, max_pages=maxPages)
             if "instances" in options:
                 options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
-                return {"success": True, "portal": portal, **adapter.list_processes(session, portal, **options)}
+                result = adapter.list_processes(session, portal, **options)
+                return {"success": True, "portal": portal, **grouped_answer(result, "processes", maxPages, offset)}
 
             return call(portal, read)
 
@@ -393,9 +460,10 @@ def create_server(keys=None):
             title="List Projudi audiências",
             description=(
                 "The lawyer's audiências. Desk-list portals: the Audiências list per instance ('groups', instance 1/2), every "
-                "type and modality: processNumber, partes, local, dataHora, tipo, modalidade, situacao; situation "
+                "type and modality: processNumber, parties, local, dataHora, tipo, modalidade, situacao; situation "
                 "'aguardando' (default, still to happen) or 'movimentadas'. The list shows no video link. Other portals: "
-                "supported=false, only hearingsToday (the home page's count of today's hearings). Read-only."
+                "supported=false, only hearingsToday (the home page's count of today's hearings). "
+                f"{ENVELOPE} {DATES} Read-only."
             ),
             annotations=READ_ONLY,
         )
@@ -407,13 +475,15 @@ def create_server(keys=None):
             ] = None,
             instances: Annotated[list[Literal["1", "2"]] | None, desk_instances] = None,
             maxPages: Annotated[int | None, desk_pages] = None,  # noqa: N803 - same name as the other list tools
+            offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, situation=situation, instances=instances, max_pages=maxPages)
             if "instances" in options:
                 options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
-                return {"success": True, "portal": portal, **adapter.list_hearings(session, portal, **options)}
+                result = adapter.list_hearings(session, portal, **options)
+                return {"success": True, "portal": portal, **grouped_answer(result, "hearings", maxPages, offset)}
 
             return call(portal, read)
 

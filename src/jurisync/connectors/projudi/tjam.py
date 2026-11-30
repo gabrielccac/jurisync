@@ -797,6 +797,7 @@ class TjamAdapter(legacy.LegacyAdapter):
             "total": page["total"],
             "returned": len(rows),
             "complete": page["total"] is not None and len(rows) == page["total"],
+            "pages": pages,
             "rows": rows,
         }
 
@@ -878,7 +879,7 @@ class TjamAdapter(legacy.LegacyAdapter):
             rows = rows[:total]
             groups.append(
                 {"instance": instance, "total": total, "returned": len(rows), "complete": len(rows) == total}
-                | {"hearings": rows}
+                | {"pages": math.ceil(total / HEARINGS_PAGE_SIZE), "hearings": rows}
             )
         return {
             "situation": situation,
