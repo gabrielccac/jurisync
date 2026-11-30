@@ -218,7 +218,7 @@ class DocumentBatchTests(unittest.TestCase):
             listing = [{"name": "0-DOC.pdf", "type": "Petição inicial"}]
             complete = [*listing, {"name": "1-DOC.pdf", "type": "Outros Documentos"}]
             client, reads, batches = self.client([listing, complete], uploaded=())
-            result = client.add_supporting_document("url", item)
+            result = client.add_supporting_documents("url", [item])[0]
         self.assertEqual(batches, [["1-DOC.pdf"]])
         self.assertEqual(len(reads), 2)
         self.assertEqual(result, {"alreadyAdded": False, "name": "1-DOC.pdf", "type": "Outros Documentos"})
@@ -232,12 +232,12 @@ class DocumentBatchTests(unittest.TestCase):
                 {"name": "1-DOC.pdf", "type": "Outros Documentos"},
             ]
             client, reads, batches = self.client([listing], uploaded=())
-            result = client.add_supporting_document("url", item)
+            result = client.add_supporting_documents("url", [item])[0]
             self.assertTrue(result["alreadyAdded"])
             self.assertEqual((batches, len(reads)), ([], 1))
             wrong = {**item, "type": "Laudo Médico"}
             with self.assertRaisesRegex(RuntimeError, "need review in PJe"):
-                client.add_supporting_document("url", wrong)
+                client.add_supporting_documents("url", [wrong])
 
     def test_row_name_pairs_each_type_select_with_its_file(self):
         from bs4 import BeautifulSoup

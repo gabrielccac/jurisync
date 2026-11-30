@@ -8,24 +8,18 @@ The vault keeps the same variable names a local ``.env`` uses, so the connectors
 * per portal, by its env prefix: ``<PREFIX>_USERNAME``/``_PASSWORD`` for the password login, ``<PREFIX>_CERT=true`` to
   use the certificate on a portal registered for passwords, and ``<PREFIX>_2FA_DATA`` for the authenticator the SSO asks.
 
-``check``/``forget`` test and drop a stored access (``jurisync-hosted portal check``, ``import-bundle --check``). The
-helpers for the office's own page (``authenticator_accounts``, ``single_account_uri``, ``with_portal``) have no caller
-yet: that page is planned, not built (docs/hosted.md).
+``check``/``forget`` test and drop a stored access (``jurisync-hosted portal check``, ``import-bundle --check``).
 """
 
 import hashlib
 import hmac
-import io
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-import pyotp
-
 from jurisync import customers, portals, registry
 from jurisync.core import credentials, session_pool
 from jurisync.core.login_refusals import Refusal
-from jurisync.core.totp import parse_accounts, select_account
 
 PASSWORD = "password"
 CERTIFICATE = "certificate"
@@ -109,50 +103,6 @@ def certificates(values, files):
     return found
 
 
-# Authenticator
-
-
-def qr_value(image_bytes):
-    import zxingcpp
-    from PIL import Image
-
-    try:
-        with Image.open(io.BytesIO(image_bytes)) as image:
-            codes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
-    except OSError:
-        raise ValueError("A imagem do QR code não abriu") from None
-    if len(codes) != 1:
-        raise ValueError(f"Esperava um QR code na imagem, encontrei {len(codes)}")
-    return codes[0].text
-
-
-def authenticator_accounts(text="", image=b""):
-    """The TOTP accounts in a pasted export/secret or a QR image."""
-    raw = qr_value(image) if image else (text or "").strip()
-    if not raw:
-        return []
-    try:
-        return [account for account in parse_accounts(raw) if account.get("type") == "totp"]
-    except (ValueError, TypeError):
-        raise ValueError("O código do autenticador não foi reconhecido") from None
-
-
-def single_account_uri(accounts, choice=None):
-    """One otpauth://totp URI for the chosen account, so every login path reads it the same way."""
-    if not accounts:
-        raise ValueError("Informe o autenticador (texto ou imagem do QR code)")
-    account = select_account(accounts, index=choice if len(accounts) > 1 else None, label="Autenticador")
-    import hashlib
-
-    otp = pyotp.TOTP(
-        account["secret"],
-        digits=account.get("digits", 6),
-        interval=account.get("period", 30),
-        digest=getattr(hashlib, account.get("algorithm", "sha1")),
-    )
-    return otp.provisioning_uri(name=account.get("name") or "PJe", issuer_name=account.get("issuer") or None)
-
-
 # Portal state
 
 
@@ -189,27 +139,6 @@ def portal_state(config, values, files):
     return PortalState(
         config.key, portal_label(config), method, username if method == PASSWORD else "", bool(read("2FA_DATA"))
     )
-
-
-def with_portal(values, config, method, *, username="", password="", authenticator=""):
-    """A copy of ``values`` with this portal set to ``method``; the other portals are untouched."""
-    updated = {name: value for name, value in values.items() if name not in portal_names(config)}
-    prefix = config.env_prefix
-    if method == PASSWORD:
-        if not username or not password:
-            raise ValueError("Informe o usuário (CPF) e a senha do PJe")
-        updated[f"{prefix}_USERNAME"] = username.strip()
-        updated[f"{prefix}_PASSWORD"] = password
-        if not authenticator:
-            raise ValueError("O login com senha exige o autenticador (2FA) do PJe")
-    elif method == CERTIFICATE:
-        if config.auth != "certificate_totp":
-            updated[f"{prefix}_CERT"] = "true"
-    else:
-        raise ValueError("Escolha certificado ou login com senha")
-    if authenticator:
-        updated[f"{prefix}_2FA_DATA"] = authenticator
-    return updated
 
 
 def without_portal(values, config):

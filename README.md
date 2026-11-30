@@ -43,19 +43,18 @@ src/jurisync/
     juridiq/            Juridiq REST API
     advbox/             ADVBOX web session: customers, lawsuits, activities, files, tasks
   workflows/
-    publications/       Juridiq publication → task pipeline and evidence validation
     filing/             Profile-driven filing prep (a folder of pulled documents → payload) and its MCP server; where the
                         documents come from is each office's connector tools, never this module. The portal side of a
                         filing lives in the portal's connector (pje/filing for TRF5)
   install/              setup, credential bundles, skills sync, local HTTP serving
 customers/
-  jean/                 Juridiq publication triage: profile, skill, notes
+  jean/                 Juridiq publication triage skill
   victor/               DJEN → ADVBOX routing skill, TRF5 filing prep
   elisandra/            DJEN → eproc intimações skill (TRF4 SC/RS, TJRS), task drafts for approval
   wesley/               PJe (TRF1, TRF3, TRF5) and Eproc (TRF4) access on the A1 certificate
 cli/                    Diagnostics: juridiq_read, eproc_portal_smoke
 tests/                  Offline tests mirroring src/ and customers/
-docs/                   Architecture, publication workflow, connector references
+docs/                   Architecture, hosting, conventions, roadmap, connector references
 ```
 
 ## Setup
@@ -132,6 +131,37 @@ declared in the customer's `portals.toml` (`[env]` for ADVBOX, CPF and API keys)
 (`eproc`, `pje`, `advbox`) and registers the servers with Claude Desktop and Claude Code. Send the file and the
 passphrase over different channels.
 
+**Installing on an office's machine (local mode).** For an office whose `settings.toml` says `[hosted] mode =
+"local"`. The operator exports the bundle (above), gives the office's GitHub account read access to the repository, and
+sends the `.jurisync` file and its passphrase over different channels. On the office's machine, Claude (Claude Code or
+the Code tab of Claude Desktop) does the install: Git and `uv` if missing (`winget` on Windows, `xcode-select
+--install` on macOS, which must be Apple Silicon), `uv tool install` as above, `jurisync-setup import <file>`, then
+`jurisync-setup skills --customer <name>` when the office has skills. Rules to give it: stop at the first error; never
+print `~/.config/jurisync/.env`, `~/.config/jurisync/files/` or the bundle; the passphrase is typed only on the local
+page `import` opens, never in the chat; run each login once (repeated attempts can lock the account), and never two
+Eproc logins in parallel.
+
+Machine details the install needs:
+
+- **Windows, before anything is installed with `uv`:** set three permanent user variables, because the Claude app
+  redirects what is written under AppData and `uv` breaks there: `UV_PYTHON_INSTALL_DIR`, `UV_TOOL_DIR` and
+  `UV_CACHE_DIR`, pointing to `%USERPROFILE%\.local\share\uv\python`, `...\tools` and `...\cache` (for example
+  `[Environment]::SetEnvironmentVariable("UV_TOOL_DIR", "$env:USERPROFILE\.local\share\uv\tools", "User")`), and set
+  them in the current session too.
+- **Chrome:** the browser logins (Eproc TRF6 and TJMG, for example) and HTML-to-PDF need Google Chrome. On macOS and
+  Windows add `JURISYNC_CHROME_PATH="<chrome executable>"` to `~/.config/jurisync/.env` (`/Applications/Google
+  Chrome.app/Contents/MacOS/Google Chrome`, `C:\Program Files\Google\Chrome\Application\chrome.exe`).
+- **A3 token:** the token's own program (driver) must be installed and the token plugged in. Find its PKCS#11 library:
+  SafeSign / G&D StarSign `/Applications/tokenadmin.app/Contents/Frameworks/libaetpkss.dylib`,
+  `C:\Windows\System32\aetpkss1.dll` or `/usr/lib/libaetpkss.so`; SafeNet eToken `/usr/local/lib/libeTPkcs11.dylib`,
+  `C:\Windows\System32\eTPKCS11.dll` or `/usr/lib/libeTPkcs11.so`; another maker, the `.dylib`/`.dll`/`.so` its
+  program installed. Before `import`, check that Jurisync sees the token without the PIN: the installed Python
+  (`~/.local/share/uv/tools/jurisync/bin/python`, on Windows `...\tools\jurisync\Scripts\python.exe`) with
+  `-m jurisync.connectors.pje.auth.a3 check` and `PJE_A3_MODULE` set to that path (never `--sign`). Run `import` with
+  the same variable, then add `PJE_A3_MODULE="<library path>"` to `~/.config/jurisync/.env`.
+- **Updating:** `uv tool install --force --python 3.12 "git+https://github.com/gabrielccac/jurisync@main"`, then fully
+  quit and reopen Claude. Do not run `jurisync-setup import` again: the credentials are already installed.
+
 **Where the credentials go.** One shared file, `~/.config/jurisync/.env`, in the same `KEY=value` format as
 `.env.example`. Servers read it when they start, so restart them after editing. Variables already set in the
 environment win over the file; `JURISYNC_ENV_FILE` points to a different file.
@@ -198,8 +228,7 @@ only the first call logs in; later calls reuse it until it expires.
 Each customer folder owns its policy: skills, profiles, workflows, and notes.
 Shared code never imports from `customers/`.
 
-- **Jean** — Juridiq publication triage skill and the template mapping (`customers/jean/profile.py`) for
-  the publication pipeline.
+- **Jean** — Juridiq publication triage skill.
 - **Victor** — DJEN → ADVBOX task routing skill; TRF5 initial-filing preparation
   (`python -m jurisync.workflows.filing --help`, profile `victor`).
 
@@ -244,6 +273,5 @@ manual and read-only.
 ## Docs
 
 - [Architecture](docs/architecture.md) — boundaries, sessions, safety rules
-- [Publication workflow](docs/publication-workflow.md) — the agent contract for Juridiq triage
-- [Connector references](docs/connectors/) — endpoints, TRF5 filing, Eproc captures, Tramitação
+- [Connector references](docs/connectors/) — endpoints, TRF5 filing, one note per portal family
 - [Roadmap](docs/roadmap.md)
