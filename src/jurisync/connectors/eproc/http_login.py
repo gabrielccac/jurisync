@@ -33,6 +33,7 @@ from jurisync import portals
 from jurisync.connectors.eproc.a3 import _cookies_for, _store_cookies, eproc_message
 from jurisync.connectors.eproc.auth import is_panel, panel_link
 from jurisync.core import a3, image_captcha, mtls
+from jurisync.core.http import IMPERSONATE
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code
 
@@ -91,10 +92,10 @@ def _follow(session, response, host, signer_factory, trail):
             trail.append(_acao(nxt) or urlsplit(nxt).path)
             if "erro" in dict(parse_qsl(urlsplit(nxt).query)):
                 raise RuntimeError(f"eproc refused the A3 certificate ({dict(parse_qsl(urlsplit(nxt).query))['erro']})")
-            response = session.get(nxt, impersonate="chrome", timeout=60, allow_redirects=False)
+            response = session.get(nxt, impersonate=IMPERSONATE, timeout=60, allow_redirects=False)
             continue
         trail.append(_acao(url) or urlsplit(url).path)
-        response = session.get(url, impersonate="chrome", timeout=60, allow_redirects=False)
+        response = session.get(url, impersonate=IMPERSONATE, timeout=60, allow_redirects=False)
     raise RuntimeError("Too many eproc redirects: " + " > ".join(trail))
 
 
@@ -115,7 +116,7 @@ def _captcha_step(session, response, config, signer_factory, trail):
             )
         except image_captcha.UnreadableCaptcha:
             trail.append("captcha(redraw)")
-            response = session.get(response.url, impersonate="chrome", timeout=60, allow_redirects=False)
+            response = session.get(response.url, impersonate=IMPERSONATE, timeout=60, allow_redirects=False)
             response = _follow(session, response, config.host, signer_factory, trail)
             continue
         form = field.find_parent("form")
@@ -133,7 +134,7 @@ def _post(session, url, data, referer):
         url,
         data=data,
         headers={"Referer": referer, "Origin": "{0.scheme}://{0.netloc}".format(urlsplit(url))},
-        impersonate="chrome",
+        impersonate=IMPERSONATE,
         timeout=60,
         allow_redirects=False,
     )
@@ -161,7 +162,7 @@ def login(username, password, account, *, portal, signer=None, certificate=False
             return mtls.fetch(url, signer=token, cookies=_cookies_for(session, config.host))
 
     try:
-        page = session.get(config.login_url, impersonate="chrome", timeout=60)
+        page = session.get(config.login_url, impersonate=IMPERSONATE, timeout=60)
         if page.status_code >= 500:
             raise LoginFailed(
                 f"{config.tribunal} eproc is unavailable (HTTP {page.status_code})", reason="portal_unavailable"
@@ -216,7 +217,7 @@ def login(username, password, account, *, portal, signer=None, certificate=False
         if link:
             # Logged in, but landed on another page (TJMG's "Alterar Cadastro"): plain navigation, nothing is saved.
             trail.append(_acao(link) or "painel")
-            response = session.get(link, impersonate="chrome", timeout=60, allow_redirects=False)
+            response = session.get(link, impersonate=IMPERSONATE, timeout=60, allow_redirects=False)
             response = _follow(session, response, config.host, with_token, trail)
         if not is_panel(response.url) and not is_panel(response.text):
             if _acao(response.url) == "pessoa_alterar":

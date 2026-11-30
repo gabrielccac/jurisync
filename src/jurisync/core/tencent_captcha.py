@@ -37,6 +37,7 @@ import urllib.parse
 
 from jurisync.core import credentials
 from jurisync.core.awswaf import API, DEFAULT_MODEL, captcha_api_key
+from jurisync.core.http import IMPERSONATE
 from jurisync.core.session_pool import LoginFailed
 
 log = logging.getLogger("jurisync.tencent_captcha")
@@ -103,7 +104,7 @@ def _image(url, *, timeout=30):
     if parts.scheme != "https" or not host.endswith(IMAGE_HOSTS):
         raise LoginFailed("TCaptcha picture is not on a Tencent CAPTCHA host", reason="captcha")
     response = requests.get(
-        url, impersonate="chrome", timeout=timeout, headers={"Referer": "https://global.turing.captcha.gtimg.com/"}
+        url, impersonate=IMPERSONATE, timeout=timeout, headers={"Referer": "https://global.turing.captcha.gtimg.com/"}
     )
     if response.status_code != 200:
         raise LoginFailed(f"TCaptcha picture failed (HTTP {response.status_code})", reason="captcha")

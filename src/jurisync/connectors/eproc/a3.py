@@ -20,6 +20,7 @@ from jurisync import portals
 from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
 from jurisync.connectors.eproc.certificate import _choose_profile, _landing
 from jurisync.core import a3, keycloak, mtls
+from jurisync.core.http import IMPERSONATE
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code
 
@@ -84,7 +85,7 @@ def _keycloak_x509(session, page, mtls_host, signer):
     _store_cookies(session, response, auth.hostname)
     form = _form(response.text, keycloak.X509_FORM)
     if response.status in {301, 302, 303} and response.location:
-        return session.get(response.location, impersonate="chrome", timeout=60)
+        return session.get(response.location, impersonate=IMPERSONATE, timeout=60)
     if form is None or not form.get("action"):
         reason = eproc_message(response.url, response.text)
         if not reason and _form(response.text, keycloak.LOGIN_FORM) is not None:
@@ -94,7 +95,7 @@ def _keycloak_x509(session, page, mtls_host, signer):
     action = urljoin(url, html.unescape(form["action"]))
     if urlsplit(action).hostname != auth.hostname:
         raise RuntimeError("Keycloak certificate confirmation points to another host")
-    return session.post(action, data={"login": "Entrar"}, impersonate="chrome", timeout=60)
+    return session.post(action, data={"login": "Entrar"}, impersonate=IMPERSONATE, timeout=60)
 
 
 def _submit_otp(session, response, portal):
@@ -102,7 +103,7 @@ def _submit_otp(session, response, portal):
 
     def submit(page, form, code):
         action = urljoin(page.url, html.unescape(form["action"]))
-        return session.post(action, data={"otp": code, "login": "Entrar"}, impersonate="chrome", timeout=60)
+        return session.post(action, data={"otp": code, "login": "Entrar"}, impersonate=IMPERSONATE, timeout=60)
 
     return answer_code(
         response,
@@ -124,7 +125,7 @@ def login(portal, *, signer=None):
     config = portals.eproc(portal)
     session = requests.Session()
     try:
-        page = session.get(config.login_url, impersonate="chrome", timeout=60)
+        page = session.get(config.login_url, impersonate=IMPERSONATE, timeout=60)
         if page.status_code >= 500:
             raise LoginFailed(
                 f"{config.tribunal} eproc is unavailable (HTTP {page.status_code})", reason="portal_unavailable"

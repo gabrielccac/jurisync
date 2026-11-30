@@ -15,6 +15,8 @@ import json
 import re
 import urllib.parse
 
+from jurisync.core.http import IMPERSONATE
+
 SITEKEY = re.compile(r"['\"](6L[A-Za-z0-9_-]{38})['\"]")
 ACTION = re.compile(r"execute\(\s*['\"][^'\"]+['\"]\s*,\s*\{\s*action:\s*['\"]([^'\"]+)")
 ANCHOR_VERSION = re.compile(r"recaptcha/releases/([^/\"']+)")
@@ -94,7 +96,7 @@ def script_version(http, sitekey, timeout):
     response = http.get(
         f"https://www.google.com/recaptcha/api.js?render={sitekey}",
         headers={"User-Agent": DEFAULT_UA},
-        impersonate="chrome",
+        impersonate=IMPERSONATE,
         timeout=timeout,
     )
     if response.status_code != 200:
@@ -121,7 +123,7 @@ def mint_token(http, sitekey, origin, action, timeout=30, tries=3):
                 "Sec-Fetch-Mode": "navigate",
                 "Sec-Fetch-Site": "cross-site",
             },
-            impersonate="chrome",
+            impersonate=IMPERSONATE,
             timeout=timeout,
         )
         if anchor.status_code != 200:
@@ -140,7 +142,7 @@ def mint_token(http, sitekey, origin, action, timeout=30, tries=3):
                 "Origin": "https://www.google.com",
                 "Referer": url,
             },
-            impersonate="chrome",
+            impersonate=IMPERSONATE,
             timeout=timeout,
         )
         if reload.status_code == 200 and (token := parse_reload_response(reload.text)):
