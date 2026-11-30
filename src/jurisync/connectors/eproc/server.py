@@ -135,20 +135,16 @@ def create_server(keys=None):
         name="eproc_list_intimacoes",
         title="List Eproc intimações",
         description=(
-            "List the lawyer's citações/intimações of an Eproc portal. Without queue: what needs attention, the pending "
-            "queues (awaiting ciência or the DJEN publication) and the open deadlines together, each intimação once "
-            "(queues[] says what each queue gave). With queue: that queue only. "
+            "List the lawyer's citações/intimações of an Eproc portal. Without queue: what needs attention, the "
+            "pending queues (awaiting ciência or the DJEN publication) and the open deadlines together, each "
+            "intimação once. Read-only: opens no intimação.\n"
+            "Cost: queue reads that queue only (counts of every queue: eproc_get_counters); processNumber keeps "
+            "one process among the rows read.\n"
+            "Answer: "
             + intimacao.DESCRIPTION
-            + " Rows also "
-            "carry queue, cienciaPendente (true in the pending queues; situacao says whether it awaits the ciência or "
-            "the DJEN publication; it is about this row, while the ciência lock of eproc_get_process covers the "
-            "whole process: a false row does not mean the process' documents may be opened), "
-            "processNumber (also number, its old name), court (juízo), parties, class, subject, deadlineEvent, requestedAt, deadlineStart and "
-            "deadlineEnd. Counts of every queue: eproc_get_counters. "
-            + DATES
-            + " "
-            + ENVELOPE
-            + " Read-only: opens no intimação."
+            + " Rows carry queue, cienciaPendente (about this row only: the ciência check of eproc_get_process "
+            "covers the whole process), processNumber, court, parties, class, subject, deadlineEvent, "
+            "requestedAt, deadlineStart and deadlineEnd. " + DATES + " " + ENVELOPE
         ),
         annotations=READ_ONLY,
     )
@@ -197,16 +193,11 @@ def create_server(keys=None):
         description=(
             "List the lawyer's audiências in an Eproc portal from the panel's lists: upcoming (default, soonest "
             "first), held or not held (latest first), each with its conciliation twin. Use it for the hearing "
-            "agenda; nothing is opened, so no ciência is registered. The audiências of one process: "
-            "eproc_get_process. Read-only. "
-            "Cost: one page of each list by default; maxPages reads more of long lists; kind reads only one of the "
-            "two. "
-            "Each item: kind (audiencia or conciliacao), processNumber (also number, its old name), court (juízo), "
-            "parties, event (what was scheduled), location, start and end, date (the day of start; items without one "
-            "come last) and observation. lists[] says what each list gave (problem when it could not be read). "
-            + DATES
-            + " "
-            + ENVELOPE
+            "agenda (one process: eproc_get_process). Read-only: nothing is opened, no ciência.\n"
+            "Cost: one page of each list by default; maxPages reads more; kind reads only one of the two.\n"
+            "Answer: kind (audiencia or conciliacao), processNumber, court, parties, event, location, start and "
+            "end, date (items without one come last) and observation; lists[] says what each list gave (problem "
+            "when it could not be read). " + DATES + " " + ENVELOPE
         ),
         annotations=READ_ONLY,
     )
@@ -252,18 +243,16 @@ def create_server(keys=None):
         name="eproc_list_processes",
         title="List Eproc lawyer processes",
         description=(
-            "List the authenticated lawyer's processes (Relação de Processos); not a court-wide search. Every portal "
-            "leaves baixados (archived) out unless includeArchived=true. prazo filters by the intimação deadline "
-            "(aguardando_abertura, aberto, vencido, fechado, sem_prazo) and intimationDateFrom/To by the intimation date "
-            "(each filter costs one more request); latestMovementFirst orders by the latest "
-            "movement. Rows: processNumber (also number, its old name), parties (pole active/passive; the "
-            "procedural role is in eproc_get_process), class, subject, last event, dates, claim value. "
-            "pagination.totalItems is "
-            "the portal's count; pagination.complete=false means rows remain unread. "
+            "List the authenticated lawyer's own processes (Relação de Processos); not a court-wide search (that "
+            "is eproc_search_processes). Baixados (archived) stay out unless includeArchived=true. Read-only.\n"
+            "Cost: maxPages of 50 rows; prazo (the intimação deadline state) and intimationDateFrom/To each cost "
+            "one more request; latestMovementFirst orders by the latest movement.\n"
+            "Answer: processNumber, parties (pole; the procedural role is in eproc_get_process), class, subject, "
+            "last event, dates, claim value; pagination.totalItems is the portal's count and "
+            "pagination.complete=false means rows remain unread. Details and documents: eproc_get_process. "
             + DATES
             + " "
             + ENVELOPE
-            + " Details and documents: eproc_get_process. Read-only."
         ),
         annotations=READ_ONLY,
     )
@@ -449,28 +438,16 @@ def create_server(keys=None):
         name="eproc_get_process",
         title="Get Eproc process context",
         description=(
-            "Read an Eproc process: parties, events, document inventory and the texts of documentIds (no document is "
-            "opened without them). "
+            "Read one Eproc process: parties, events, document inventory and, with documentIds, the texts of "
+            "those documents. "
             + ciencia.NOTICE
-            + ": here, opening documentIds of a process with a citação/intimação awaiting ciência in the lawyer's "
-            "pending queues (cienciaPendente in eproc_list_intimacoes); a call without documentIds opens nothing and "
-            "its ciencia block says whether one is pending. The ciencia block, checked against the pending queues "
-            "before anything is opened: estado 'nenhuma' (nothing pending involved), 'pendente' (one awaits ciência, "
-            "no document opened), 'dada' (documents opened while one awaited ciência: it may be registered and the "
-            "deadline started) or 'desconhecida' (documents opened, queues not read to their end; motivo says why), "
-            "with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task. "
-            "prazos: the deadline of every intimação event (eventId, refersTo, party, days, status "
-            "aberto/fechado/aguardando_abertura, closedBy, start and end ISO dates, djenAvailable/djenPublished). "
-            "metadata.additionalInformation: the Informações Adicionais (justiça gratuita, sigilo, prevenção, valor "
-            "da causa...); audiencias and pericias: the process' lists (null where the portal has no such button). "
-            "save=true stores each read document (HTML as PDF) in the shared documents folder. Inventory: the timeline is "
-            "read up to 5 event pages; when it was not read to its end, or a documentId is not in it, the Árvore (the "
-            "case's full document list, nothing opened) is listed too and inventorySource says 'tree' (else 'timeline'). "
-            "inventory='tree' always lists it, 'timeline' never (one request less). With the Árvore, documentInventory "
-            "shows 150 entries and inventory.next gives the arguments for the rest (inventoryOffset; documentIds empty and "
-            "save false, so nothing is opened again); a timeline-only inventory comes whole. Documents found in the Árvore "
-            "are reported in the same ciencia block. timeline[].dateTime, documentInventory[].date, metadata.cover.filedAt, "
-            "audiencias start/end, prazos[].dateTime and the ciencia block's intimacoes and eventos: " + DATES
+            + ": here, documentIds of a process with a citação/intimação awaiting ciência (cienciaPendente in "
+            "eproc_list_intimacoes); without documentIds nothing is opened and the block says whether one is "
+            "pending.\n"
+            "Cost: when the timeline (5 event pages) is not all of it, or with inventory='tree', the Árvore lists"
+            " every document, 150 per answer (inventory.next); save=true stores the read documents.\n"
+            "Answer: timeline, documentInventory, prazos (each intimação's deadline), "
+            "metadata.additionalInformation, audiencias, pericias, ciencia. " + DATES
         ),
         annotations=MAY_GIVE_CIENCIA,
     )
@@ -497,10 +474,6 @@ def create_server(keys=None):
             bool,
             Field(description="true returns savedAs file names (shared documents folder)."),
         ] = False,
-        acknowledgeCiencia: Annotated[
-            bool | None,
-            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
-        ] = None,
         inventory: Annotated[
             Literal["auto", "timeline", "tree"],
             Field(description="'auto': list the Árvore only when the timeline is incomplete. 'tree' or 'timeline'."),
@@ -538,7 +511,7 @@ def create_server(keys=None):
             dated(row, *QUEUE_DATES)
         for marker in block.get("eventos") or []:
             dated(marker, "dateTime")
-        return ciencia.ignored(result, acknowledgeCiencia)
+        return result
 
     return server
 

@@ -40,8 +40,6 @@ CIENCIA_GUARD = (
 )
 # The other document tools repeat the rule in short; the full one is on esaj_read_document.
 CIENCIA_SHORT = "Ciência rules and ciencia block as in esaj_read_document."
-# Kept for one cycle so callers that still send it keep working; reads never wait for it.
-ACKNOWLEDGE = Field(description="Ignored (accepted for one more cycle): no read here waits for it.")
 REFUSED = {
     "receipt_required": (
         ciencia.PENDING,
@@ -161,17 +159,18 @@ def create_server(keys=None):
     @server.tool(
         title="List e-SAJ intimações",
         annotations=READ_ONLY,
-        description="List the panel's intimações with an open deadline (the 'Manifestações / ciência' list): cases "
-        "whose intimação was already received and whose deadline runs. Opens nothing and never closes a card. "
-        f"{intimacao.DESCRIPTION} The panel also shows other movements (distribuição, relação, decisão): tipoCard "
-        "says intimacao (the card names an intimação, citação or 'no prazo de N dias') or movimento. An open intimacao "
-        "card is prazo_correndo with prazoFinal null (no card has a date) and prazoDias the days its text gives (an "
-        "estimate: the start, the ciência, is not on the card); an open movimento card is desconhecida (ask "
-        "situacao=['desconhecida'] to see them; cardsInPanel counts every card); a closed card (cardFechado: 'Fechar' / "
-        "'ciência com renúncia ao prazo') is sem_prazo. cienciaPendente is false on every row. e-SAJ lists no "
-        "intimação awaiting ciência: one not yet received surfaces only as a movement document of esaj_get_process "
-        "that the portal opens after the receipt is confirmed in the portal (receipt_required). Items carry "
-        "processNumber when the panel resolves cdProcesso, and instancia (1g, 2g, colegio_recursal).",
+        description=(
+            "List the e-SAJ panel's intimações with an open deadline (the 'Manifestações / ciência' list): "
+            "already received, deadline running. Opens nothing and never closes a card. Read-only.\n"
+            "Cost: one panel read; situacao filters (['desconhecida'] shows the movement cards).\n"
+            "Answer: "
+            + intimacao.DESCRIPTION
+            + " tipoCard intimacao is prazo_correndo with prazoFinal null and prazoDias from the card's text (an "
+            "estimate); tipoCard movimento is desconhecida; a closed card (cardFechado) is sem_prazo. Items carry"
+            " processNumber when the panel resolves it, and instancia. cienciaPendente is always false: an "
+            "intimação not yet received surfaces only as a document of esaj_get_process that the portal opens "
+            "after the receipt is confirmed there (receipt_required)."
+        ),
     )
     def esaj_list_intimacoes(
         portal: Annotated[Portal, portal_field] = default,
@@ -232,14 +231,20 @@ def create_server(keys=None):
     @server.tool(
         title="List the lawyer's e-SAJ processes",
         annotations=READ_ONLY,
-        description="Processes found by each of the lawyer's OABs in each consultation the court serves: 1g (with the "
-        "incidents and appeals the list loads under a case, item pai = parent's code), 2g where the court "
-        "has it and colegio_recursal where it has one; each item has instancia and partes [{pole, role, name}] (parte {papel, nome} for one more "
-        "cycle). oabs[] has each search's instancia, total and complete; complete "
-        "is true only when all were read in full. A search that found nothing in this login is skipped for some hours "
-        "(skipped says when; refresh=true searches again). Consultations go about 1 s apart, so a run with many OABs "
-        f"takes a while. A portal without this search answers not_supported. {ENVELOPE} total is null (each search's "
-        f"count is in oabs[]; count keeps the old total, the items returned, for one cycle); next raises maxPages when a search was cut by it. {DATES} Read-only.",
+        description=(
+            "List the lawyer's own e-SAJ processes, found by each of the account's OABs in each consultation the "
+            "court serves: 1g (with the incidents and appeals under a case, pai = parent's code), 2g and "
+            "colegio_recursal. Read-only.\n"
+            "Cost: about 1 s per consultation, maxPages of 25 per OAB; instancias narrows the consultations; a "
+            "search that found nothing is skipped for some hours (skipped says when; refresh=true searches "
+            "again).\n"
+            "Answer: items with instancia and partes [{pole, role, name}]; oabs[] has each search's instancia, "
+            "total and complete (complete is true only when all were read in full); total is null and next raises"
+            " maxPages when a search was cut. A portal without this search answers not_supported. "
+            + ENVELOPE
+            + " "
+            + DATES
+        ),
     )
     def esaj_list_processes(
         portal: Annotated[Portal, portal_field] = default,
@@ -255,19 +260,18 @@ def create_server(keys=None):
     @server.tool(
         title="Get e-SAJ process context",
         annotations=READ_ONLY,
-        description="Read a process detail page: fields (class, subject, court, judge, distribuição, área, valor da "
-        "ação; in 2g also seção, órgão julgador, relator, situação), tags (e.g. Tramitação prioritária, Julgado), "
-        "parties ([{pole: active|passive|other, role, name, advogados}], CPF masked), every movement, petições diversas, incidentes, apensos, future audiências, and in 2g "
-        "composicaoJulgamento and julgamentos. A movement document's documentId is the code in the movement's link "
-        "(null when the link names none; sequence is the movement's); the document viewer numbers documents "
-        "differently, so esaj_read_document takes the ids of esaj_list_documents. instancia picks the consultation (2g and "
-        "colegio_recursal where the court has them); segundaInstancia on a 1g answer says the case is also there. Several 2g entries "
-        "with one number come as alternatives (pass processCode). filedAt is the distribution date and time; "
-        f"movements[].date and the sections' data and recebidoEm: {DATES} ciencia reports what the panel says of the "
-        "process, checked before the page is read and never holding it: estado 'nenhuma' (with an aviso when the "
-        "process has an open deadline in the panel) or 'desconhecida' (the panel could not be checked). Reading the "
-        "detail opens no intimação and no document, so it registers no ciência; opening its documents may (see "
-        "esaj_read_document). Read-only.",
+        description=(
+            "Read one e-SAJ process detail page. Opens no intimação and no document, so it registers no ciência "
+            "(opening its documents may: esaj_read_document). Read-only.\n"
+            "Cost: one page; instancia picks the consultation; several 2g entries with one number come as "
+            "alternatives (pass processCode).\n"
+            "Answer: fields (class, subject, court, judge, valor da ação; 2g: órgão julgador, relator, situação),"
+            " parties [{pole, role, name, advogados}], every movement, petições diversas, incidentes, apensos, "
+            "future audiências, 2g julgamentos; segundaInstancia on a 1g answer says the case is also there. A "
+            "movement's documentId is the code in its link; esaj_read_document takes the ids of "
+            "esaj_list_documents. ciencia: 'nenhuma' (with an aviso when the panel shows an open deadline) or "
+            "'desconhecida'. " + DATES
+        ),
     )
     def esaj_get_process(
         processNumber: Annotated[str, number_field],
@@ -294,7 +298,6 @@ def create_server(keys=None):
     def esaj_list_documents(
         processNumber: Annotated[str, number_field],
         portal: Annotated[Portal, portal_field] = default,
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         return open_document(portal, lambda s: documents.list_documents(s, portal, processNumber))
 
@@ -307,7 +310,6 @@ def create_server(keys=None):
         processNumber: Annotated[str, number_field],
         documentId: Annotated[str, Field(pattern=r"^\d+$")],
         portal: Annotated[Portal, portal_field] = default,
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         return read_document(portal, processNumber, documentId)
 
@@ -321,7 +323,6 @@ def create_server(keys=None):
         processNumber: Annotated[str, number_field],
         documentId: Annotated[str, Field(pattern=r"^\d+$")],
         portal: Annotated[Portal, portal_field] = default,
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         return read_document(portal, processNumber, documentId, download=True)
 

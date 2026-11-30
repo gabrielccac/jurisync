@@ -12,14 +12,17 @@ from datetime import datetime
 
 BUDGET = 60_000
 TEXT_BUDGET = 50_000
-ENVELOPE = (
-    "returned counts the items given, total is the portal's count (null when it shows none or a local filter makes it "
-    "unknown) and next the arguments to replace in this same call, keeping every other argument as it was, to read "
-    "more (null when this tool can read no more); the new call reads again from the first page."
+# In a tool description: the short form. The full rule is said once, in the server instructions (core/guide.py).
+ENVELOPE = "Paged: returned, total, next (the arguments that read more; null at the end)."
+ENVELOPE_RULE = (
+    "Lists: returned counts the items given, total is the portal's count (null when it shows none or a local filter "
+    "makes it unknown) and next the arguments to replace in the same call, keeping every other argument as it was, to "
+    "read more (null when the tool can read no more); the new call reads again from the first page."
 )
-DATES = (
-    "Dates are ISO (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS) and empty ones null; for one cycle a date the portal wrote "
-    "otherwise keeps that text in <field>Text."
+DATES = "Dates are ISO."
+DATES_RULE = (
+    "Dates: ISO in answers and arguments (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), never DD/MM/AAAA; an empty one is null. "
+    "For one cycle a date the portal wrote otherwise keeps that text in <field>Text."
 )
 BR_DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?")
 
