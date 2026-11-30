@@ -17,7 +17,7 @@ from jurisync.connectors.pje import filing
 from jurisync.connectors.pje.acervo import read_acervo
 from jurisync.connectors.pje.audiencias import read_pauta
 from jurisync.connectors.pje.auth.sessions import auth_method, is_authenticated
-from jurisync.connectors.pje.inbox import read_counters, read_inbox
+from jurisync.connectors.pje.inbox import bucket_situation, read_counters, read_inbox
 from jurisync.connectors.pje.parsers import iso_pt, parties_of_sides, party_entries
 from jurisync.connectors.pje.process import (
     fetch_process,
@@ -439,7 +439,7 @@ def create_server():
     @server.tool(
         name="pje_get_counters",
         title="List PJe Expedientes counters",
-        description="Read the PJe panel's Expedientes buckets with their counts; regions or bucket add the regions and inboxes under them. Read-only: opens no expediente, acknowledges nothing.",
+        description="Read the PJe panel's Expedientes buckets with their counts; regions or bucket add the regions and inboxes under them. Each bucket has index, label, count and situacao: the situação every row of the bucket has (aguardando_ciencia, prazo_correndo, prazo_vencido, sem_prazo, respondido), or null when its rows are told apart one by one (the default Pendentes de ciência ou de resposta, Acervo buckets). Buckets and their order differ by portal: most PJe panels have 7, some 8 (an extra bucket may come before the others and shift their indexes), and PJe-JT panels have 3 with their own ids (Acervo Geral, Meus Expedientes, Arquivados or Baixados/Arquivados, whose id is 5 on 1st degree and 6 on higher degrees). Read-only: opens no expediente, acknowledges nothing.",
         annotations=READ_ONLY,
     )
     def expediente_counters(
@@ -452,16 +452,19 @@ def create_server():
             Field(description="Bucket index (e.g. '0') or part of its label: regions and inboxes of that bucket only."),
         ] = None,
     ) -> dict[str, Any]:
-        return _notifications(
+        result = _notifications(
             portal, lambda name, session: read_counters(name, session=session, tree=regions, bucket=bucket)
         )
+        for item in result.get("buckets") or []:
+            item["situacao"] = bucket_situation(item.get("label"))
+        return result
 
     @server.tool(
         name="pje_list_intimacoes",
         title="List PJe Expedientes inbox rows",
         description="List the communications in one PJe panel bucket, inbox by inbox, up to maxPages of 40 rows each. Each row: expediente id, type, recipient, channel, expedition date, cienciaDada ({por, em}: who gave the ciência and when; ciencia is its old name, kept for one cycle) and cienciaPendente, days, PJe's deadline (limite), process number, last movement; read the act with pje_read_expediente_ato. "
         + intimacao.DESCRIPTION
-        + " In PJe the default bucket (0, Pendentes de ciência ou de resposta) is that list: awaiting ciência, ciência given with the deadline running, and no deadline. The others (see pje_get_counters): 1 only awaiting ciência (a Diário/DJEN row there is aguardando_publicacao: PJe shows no Tomar ciência button for it), 2 and 3 ciência given by the recipient or by the system/Diário, deadline running, 4 deadline ended in the last 10 days with no answer (prazo_vencido; outside the default, ask for it), 5 no deadline, 6 answered in the last 10 days. PJe counts as answered only a reply made through Responder: a petition filed through Juntar documentos leaves the expediente pending an answer. processNumber, expedidoDe/expedidoAte and expedienteId run the inbox's own search. inboxes[].complete is true only when every row PJe reports was read. Rows stay in their inboxes; "
+        + " In PJe the default bucket (Pendentes de ciência ou de resposta; Meus Expedientes on PJe-JT) is that list: awaiting ciência, ciência given with the deadline running, and no deadline, told apart row by row. The other buckets each hold one situação, and bucket takes it by name: 'aguardando_ciencia' (a Diário/DJEN row there is aguardando_publicacao: PJe shows no Tomar ciência button for it), 'prazo_correndo', 'prazo_vencido' (deadline ended in the last 10 days with no answer; outside the default, ask for it), 'sem_prazo', 'respondido' (last 10 days). Bucket indexes differ by portal (pje_get_counters lists them with their situacao); PJe-JT has no such buckets and classifies Meus Expedientes row by row. PJe counts as answered only a reply made through Responder: a petition filed through Juntar documentos leaves the expediente pending an answer. processNumber, expedidoDe/expedidoAte and expedienteId run the inbox's own search. inboxes[].complete is true only when every row PJe reports was read. Rows stay in their inboxes; "
         + ENVELOPE
         + " Read-only: never takes ciência, replies or distributes.",
         annotations=READ_ONLY,
@@ -471,7 +474,7 @@ def create_server():
         bucket: Annotated[
             str | None,
             Field(
-                description="Bucket index or part of its label (see pje_get_counters). Empty: the pending bucket (Pendentes de ciência ou de resposta, or Meus Expedientes where the panel names it so). '4' lists the deadlines that ended in the last 10 days without an answer. An unknown index errors listing the valid ones."
+                description="A situação ('prazo_vencido', 'aguardando_ciencia', ...), a bucket index or part of its label (see pje_get_counters). Empty: the pending bucket (Pendentes de ciência ou de resposta, or Meus Expedientes where the panel names it so). 'prazo_vencido' lists the deadlines that ended in the last 10 days without an answer. An unknown bucket errors listing the valid ones."
             ),
         ] = None,
         regions: Annotated[

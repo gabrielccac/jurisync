@@ -622,7 +622,15 @@ class Panel:
 
 
 def _select_bucket(buckets, wanted):
+    """The bucket with this index, label text or situação (``prazo_vencido``: the bucket all of whose rows have it).
+
+    Indexes differ between deployments (TJBA inserts a bucket at 3), so a situação or a label is the stable way to ask.
+    """
     wanted = 0 if wanted is None else wanted
+    if wanted in intimacao.SITUATIONS:
+        for bucket in buckets:
+            if bucket_situation(bucket["label"]) == wanted:
+                return bucket
     for bucket in buckets:
         if str(wanted).isdigit() and bucket["index"] == int(wanted):
             return bucket

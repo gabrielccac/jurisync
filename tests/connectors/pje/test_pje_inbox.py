@@ -642,3 +642,51 @@ def test_a_row_with_its_ciencia_registered_is_not_pending_in_a_pending_bucket():
     assert found["situacao"] == "prazo_correndo" and found["cienciaPendente"] is False
     kz_like = {"expedienteId": "3", "ciencia": {"por": None, "em": "2026-11-01"}, "cienciaPendente": True}
     assert inbox.with_situation(kz_like, "Apenas pendentes de ciência", TODAY)["cienciaPendente"] is True
+
+
+TJBA_BUCKETS = [
+    {"index": n, "label": label, "count": 1}
+    for n, label in enumerate(
+        (
+            "Pendentes de ciência ou de resposta",
+            "Apenas pendentes de ciência",
+            "Ciência dada pelo destinatário direto ou indireto - pendente de resposta",
+            "Pendente de ciência pelo judiciário",
+            "Ciência dada pelo Judiciário - pendente de resposta",
+            "Cujo prazo findou nos últimos 10 dias - sem resposta",
+            "Sem prazo",
+            "Respondidos nos últimos 10 dias",
+        )
+    )
+]
+
+
+def test_a_bucket_is_asked_by_its_situation_whatever_its_index():
+    assert inbox._select_bucket(TJBA_BUCKETS, "prazo_vencido")["index"] == 5
+    assert inbox._select_bucket(TJBA_BUCKETS, "aguardando_ciencia")["index"] == 1
+    assert inbox._select_bucket(TJBA_BUCKETS, "respondido")["index"] == 7
+    assert inbox._select_bucket(TJBA_BUCKETS, None)["index"] == 0
+    with pytest.raises(ValueError):
+        inbox._select_bucket(TJBA_BUCKETS[:1], "prazo_vencido")
+
+
+def test_the_counters_tool_gives_each_bucket_its_situation(monkeypatch):
+    import asyncio
+    from unittest import mock
+
+    from jurisync.connectors.pje import server
+
+    result = {"success": True, "portal": "tjba-1g", "buckets": [dict(b) for b in TJBA_BUCKETS], "notifications": []}
+    with mock.patch.object(server.sessions, "run", return_value=result):
+        answer = asyncio.run(server.create_server().call_tool("pje_get_counters", {"portal": "trf5-1g"}))
+    situations = [bucket["situacao"] for bucket in answer.structured_content["buckets"]]
+    assert situations == [
+        None,
+        "aguardando_ciencia",
+        "prazo_correndo",
+        "aguardando_ciencia",
+        "prazo_correndo",
+        "prazo_vencido",
+        "sem_prazo",
+        "respondido",
+    ]
