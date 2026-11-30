@@ -2,15 +2,27 @@
 
 The CPE answers JSON; these functions keep the fields a lawyer reads and drop the rest (party CPF/CNPJ, internal
 sequence numbers that only feed other CPE calls, the registration data of the logged-in lawyer).
+
+Dates go out in the common format (docs/padroes.md): ISO in Brasília time, null when empty, and for one cycle the
+portal's own text in ``<field>Text`` when the value changed. The lists stamp UTC (``2026-10-22T03:00:00.000+0000`` is
+midnight in Brasília), so a phase stamped after 21h is the next day in UTC; the cover and the phases send local time.
 """
 
 import re
+from datetime import datetime, timedelta, timezone
+
+from jurisync.core.redaction import mask_cpf
+from jurisync.core.responses import iso
 
 CNJ_DIGITS = re.compile(r"\d{20}")
 CNJ_MASK = re.compile(r"(\d{7})-(\d{2})\.(\d{4})\.(\d)\.(\d{2})\.(\d{4})")
 REGISTRO = re.compile(r"(\d{4})/?(\d{7})-?(\d)")
 CLASS_NUMBER = re.compile(r"([A-Za-z][A-Za-z ]{0,15}?)\s*(\d{1,9})(?:\s*/\s*[A-Za-z]{2})?")
 STATUS = {"active": "S", "closed": "N", "all": "T"}
+BRASILIA = timezone(timedelta(hours=-3))  # no daylight saving since 2019
+WITH_OFFSET = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})")
+LOCAL = re.compile(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?")
+POLES = {"A": "active", "R": "passive"}
 
 
 def classify(value):
@@ -62,27 +74,70 @@ def record(row):
     }
 
 
-def _date(value):
-    return (value or "")[:10] or None
+def instant(value):
+    """A CPE date or timestamp as ISO in Brasília time (``YYYY-MM-DD`` or ``YYYY-MM-DDTHH:MM:SS``); empty -> None.
+
+    A timestamp with an offset (the lists' UTC) is moved to Brasília; one without (cover, phases) is already local.
+    ``DD/MM/AAAA`` goes through ``responses.iso``; any other text is kept as is.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if WITH_OFFSET.fullmatch(text):
+        try:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return text
+        return moment.astimezone(BRASILIA).replace(tzinfo=None).isoformat(timespec="seconds")
+    match = LOCAL.fullmatch(text)
+    if match:
+        clock = match[2] if len(match[2]) == 8 else f"{match[2]}:00"
+        return f"{match[1]}T{clock}"
+    return iso(text)
+
+
+def local_date(value):
+    """The Brasília day of a CPE date or timestamp (``instant``), or None."""
+    moment = instant(value)
+    return moment[:10] if moment and re.match(r"\d{4}-\d{2}-\d{2}", moment) else moment
+
+
+def dated(item, key, value, convert=instant):
+    """Set ``item[key]`` to the converted date; the portal's text stays in ``<key>Text`` for one cycle when it differs."""
+    item[key] = convert(value)
+    if value not in (None, "") and item[key] != value:
+        item[f"{key}Text"] = value
+    return item
+
+
+def party(pole, role, name):
+    return {"pole": pole, "role": role, "name": mask_cpf(name)}
 
 
 def process_row(row):
-    """One row of the "my processes" list."""
-    return {
+    """One row of the "my processes" list. ``cnj``, ``plaintiff`` and ``defendant`` stay for one cycle."""
+    number = mask_cnj(row.get("numeroUnico"))
+    item = {
+        "processNumber": number,
         "registro": mask_registro(row.get("numeroRegistro")),
         "process": row.get("processo"),
-        "cnj": mask_cnj(row.get("numeroUnico")),
-        "filedAt": _date(row.get("dataAutuacao")),
+        "cnj": number,
         "active": row.get("tramitando") == "S",
-        "plaintiff": row.get("nomeParteAutora"),
-        "defendant": row.get("nomeParteRe"),
-        "lastPhaseAt": (row.get("dataUltimaFase") or "")[:16] or None,
+        "parties": [
+            party(pole, None, row.get(key))
+            for pole, key in (("active", "nomeParteAutora"), ("passive", "nomeParteRe"))
+            if row.get(key)
+        ],
+        "plaintiff": mask_cpf(row.get("nomeParteAutora")),
+        "defendant": mask_cpf(row.get("nomeParteRe")),
         "lastPhase": row.get("textoFase"),
         "court": row.get("orgaoJulgador"),
         "rapporteur": row.get("ministroRelator"),
         "subject": row.get("assunto"),
         "secret": row.get("segredoJustica") == "S",
     }
+    dated(item, "filedAt", row.get("dataAutuacao"), local_date)
+    return dated(item, "lastPhaseAt", row.get("dataUltimaFase"))
 
 
 def _name(value, key="nome"):
@@ -102,14 +157,14 @@ def cover(data):
     classe = data.get("classe") or {}
     origin = data.get("origem") or {}
     status = data.get("status") or {}
-    return {
+    number = data.get("numeroUnicoFormatado") or mask_cnj(data.get("numeroUnico"))
+    item = {
+        "processNumber": number,
         "registro": data.get("numeroRegistroFormatado") or mask_registro(data.get("numeroRegistro")),
         "process": data.get("nomeCompleto") or data.get("nome"),
         "class": classe.get("nomeClasse"),
         "classAbbreviation": classe.get("sigla"),
-        "cnj": data.get("numeroUnicoFormatado") or mask_cnj(data.get("numeroUnico")),
-        "filedAt": data.get("dataAutuacao"),
-        "protocolAt": data.get("dataRegistroProtocolo"),
+        "cnj": number,
         "origin": {
             "court": origin.get("nome"),
             "abbreviation": origin.get("sigla"),
@@ -130,39 +185,39 @@ def cover(data):
         "freeJustice": bool(data.get("justicaGratuita")),
         "repetitive": bool(data.get("repetitivo")),
     }
+    dated(item, "filedAt", data.get("dataAutuacao"), local_date)
+    return dated(item, "protocolAt", data.get("dataRegistroProtocolo"), local_date)
 
 
 def phase(row):
-    return {
-        "at": (row.get("dataHoraFase") or "")[:19] or None,
-        "text": row.get("textoFase"),
-        "summary": row.get("descricaoSimplificada"),
-    }
+    item = {"text": row.get("textoFase"), "summary": row.get("descricaoSimplificada")}
+    return dated(item, "at", row.get("dataHoraFase"))
 
 
 def party_groups(rows):
-    """Parties with their lawyers. The CPE lists the lawyers right after the party, or the run of parties, they act
-    for; every party of that run gets them."""
+    """Parties as ``{pole, role, name, lawyers}`` (``side`` is the old name of ``pole``, kept for one cycle). The
+    CPE lists the lawyers right after the party, or the run of parties, they act for; every party of that run gets
+    them. Lawyers listed before any party make an entry of their own, with pole ``other``."""
     groups, run, after_lawyer = [], [], False
     for row in rows or []:
         if row.get("tipo") == "Advogado":
             if not run:
-                run = [{"role": None, "side": None, "name": None, "lawyers": []}]
+                run = [{**party("other", None, None), "side": None, "lawyers": []}]
                 groups.append(run[0])
-            for party in run:
-                party["lawyers"].append({"name": row.get("nome"), "oab": row.get("codigoOAB")})
+            for item in run:
+                item["lawyers"].append({"name": mask_cpf(row.get("nome")), "oab": row.get("codigoOAB")})
             after_lawyer = True
             continue
         if after_lawyer:
             run, after_lawyer = [], False
-        party = {
-            "role": row.get("descricaoTipoParte") or row.get("siglaTipoParte"),
-            "side": {"A": "active", "R": "passive"}.get(row.get("indicadorAutorReu")),
-            "name": row.get("nome"),
+        side = POLES.get(row.get("indicadorAutorReu"))
+        item = {
+            **party(side or "other", row.get("descricaoTipoParte") or row.get("siglaTipoParte"), row.get("nome")),
+            "side": side,
             "lawyers": [],
         }
-        groups.append(party)
-        run.append(party)
+        groups.append(item)
+        run.append(item)
     return groups
 
 
@@ -175,30 +230,36 @@ def pieces(rows):
         identifier = str(row["sequencialPeca"])
         entry = found.get(identifier)
         if entry is None:
-            found[identifier] = {
-                "id": identifier,
-                "type": (row.get("descricaoTipoPeca") or "").strip() or None,
-                "attachedAt": row.get("dataJuntada"),
-                "pages": row.get("quantidadePagina") or 0,
-                "source": row.get("indicadorOrigemPeca"),
-                "page": row.get("numeroFolhaPeca"),
-            }
+            found[identifier] = dated(
+                {
+                    "id": identifier,
+                    "type": (row.get("descricaoTipoPeca") or "").strip() or None,
+                    "pages": row.get("quantidadePagina") or 0,
+                    "source": row.get("indicadorOrigemPeca"),
+                    "page": row.get("numeroFolhaPeca"),
+                },
+                "attachedAt",
+                row.get("dataJuntada"),
+            )
         else:
             entry["pages"] += row.get("quantidadePagina") or 0
     return list(found.values())
 
 
-def publication(row):
-    return {
-        "publishedAt": row.get("dataPublicacao"),
-        "releasedAt": (row.get("dataDivulgacao") or "")[:10] or None,
+def publication(row, numbers=None):
+    """One DJe row. The row names only the STJ registration: ``processNumber`` comes from ``numbers`` (registration
+    digits -> CNJ) and is None for a process outside it."""
+    item = {
+        "processNumber": (numbers or {}).get(re.sub(r"\D", "", str(row.get("numeroRegistro") or ""))),
+        "registro": mask_registro(row.get("numeroRegistro")),
+        "process": f"{row.get('siglaClasse', '')} {row.get('numeroProcessoClasse', '')}".strip() or None,
         "edition": row.get("numeroEdicao"),
         "section": row.get("nomeCapitulo"),
         "subsection": row.get("nomeSubcapitulo"),
         "title": row.get("descDocumento"),
-        "registro": mask_registro(row.get("numeroRegistro")),
-        "process": f"{row.get('siglaClasse', '')} {row.get('numeroProcessoClasse', '')}".strip() or None,
     }
+    dated(item, "publishedAt", row.get("dataPublicacao"), local_date)
+    return dated(item, "releasedAt", row.get("dataDivulgacao"), local_date)
 
 
 def tramitacao(rows):

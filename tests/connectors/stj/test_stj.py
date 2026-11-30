@@ -110,6 +110,13 @@ DJEN_ITEM = {
     "numeroprocessocommascara": "0000012-32.2025.8.05.0000",
     "destinatarios": [{"nome": "1. EMPRESA A S/A (AGRAVANTE)", "polo": "A"}], "destinatarioadvogados": [],
 }  # fmt: skip
+PUBLICATION = {
+    "numeroRegistro": REGISTRO, "siglaClasse": "AREsp", "numeroProcessoClasse": 1234567, "numeroEdicao": 4000,
+    "nomeCapitulo": "Acórdãos", "nomeSubcapitulo": "Segunda Turma", "descDocumento": "Ementa", "dataPublicacao":
+    "2026-11-06", "dataDivulgacao": "2026-11-06T02:15:00.000+0000",
+}  # fmt: skip
+PHASE_DATES = ("2026-09-11T15:45:20", "2026-09-11T15:45:20.656")
+LAST_PHASE = "2026-10-23T22:11:00"  # 01:11 UTC is the evening before in Brasília
 
 
 def jwt(exp):
@@ -432,6 +439,58 @@ class ParserTest(unittest.TestCase):
         self.assertEqual((row["registro"], row["cnj"], row["active"]), ("2026/0000001-7", CNJ, True))
         self.assertNotIn("00000000000100", json.dumps(row))
 
+    def test_process_row_common_format(self):
+        row = parsers.process_row({**ROW, "nomeParteRe": "PESSOA B 123.456.789-01"})
+        self.assertEqual(row["processNumber"], CNJ)
+        self.assertEqual(
+            row["parties"],
+            [{"pole": "active", "role": None, "name": "EMPRESA A S/A"},
+             {"pole": "passive", "role": None, "name": "PESSOA B 123.***.***-01"}],
+        )  # fmt: skip
+        self.assertEqual((row["filedAt"], row["filedAtText"]), ("2026-10-22", ROW["dataAutuacao"]))
+        self.assertEqual((row["lastPhaseAt"], row["lastPhaseAtText"]), (LAST_PHASE, ROW["dataUltimaFase"]))
+        self.assertEqual(row["defendant"], "PESSOA B 123.***.***-01")
+
+    def test_dates_are_iso_in_brasilia_time(self):
+        cases = {
+            "2026-10-24T01:11:00.000+0000": "2026-10-23T22:11:00",
+            "2026-10-22T03:00:00.000+0000": "2026-10-22T00:00:00",
+            "2026-10-09T17:20:40": "2026-10-09T17:20:40",
+            "2026-11-01 10:00:00.0": "2026-11-01T10:00:00",
+            "11/09/2026 15:44:01": "2026-09-11T15:44:01",
+            "2026-11-20": "2026-11-20",
+            "": None,
+            None: None,
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(parsers.instant(value), expected)
+        self.assertEqual(parsers.local_date("2026-11-07T02:59:00.000+0000"), "2026-11-06")
+        self.assertEqual(parsers.dated({}, "at", "2026-11-20"), {"at": "2026-11-20"})
+
+    def test_party_poles_keep_side_for_one_cycle(self):
+        groups = parsers.party_groups([PARTIES[1], *PARTIES[:2]])
+        self.assertEqual([(g["pole"], g["side"], g["name"]) for g in groups], [
+            ("other", None, None), ("active", "active", "EMPRESA A S/A"),
+        ])  # fmt: skip
+
+
+class DjenItemTest(unittest.TestCase):
+    def test_publication_is_the_next_business_day(self):
+        self.assertEqual(server.publication_day("2026-11-06").isoformat(), "2026-11-09")  # Friday -> Monday
+        self.assertEqual(server.publication_day("2026-11-19").isoformat(), "2026-11-23")  # 20/11 is a holiday
+
+    def test_situacao_follows_the_publication(self):
+        before = server.djen_item(DJEN_ITEM, datetime.date(2026, 11, 8), include_text=False)
+        self.assertEqual((before["situacao"], before["cienciaDada"]), ("aguardando_publicacao", None))
+        self.assertNotIn("texto", before)
+        after = server.djen_item(DJEN_ITEM, datetime.date(2026, 11, 9), include_text=False)
+        self.assertEqual((after["situacao"], after["prazoFinal"]), ("prazo_correndo", None))
+        self.assertEqual(after["cienciaDada"]["em"], "2026-11-09")
+        ata = server.djen_item({**DJEN_ITEM, "tipoDocumento": "ATA DE DISTRIBUIÇÃO"}, datetime.date(2026, 11, 30), True)
+        self.assertEqual(ata["situacao"], "sem_prazo")
+        self.assertFalse(ata["cienciaPendente"])
+
 
 class CounterParsersTest(unittest.TestCase):
     def test_tramitacao(self):
@@ -566,21 +625,69 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual(fetch.call_args.args[:2], ("2", "BA"))
         self.assertEqual(fetch.call_args.args[4], "STJ")
-        self.assertEqual(data["vistas"][0]["registro"], "2026/0000001-7")
-        self.assertEqual(data["vistas"][0]["vistas"][0]["documentType"], 10)
+        self.assertEqual((data["returned"], data["total"], data["next"]), (2, 2, None))
+        vista, notice = data["intimacoes"]
+        self.assertEqual(
+            (vista["origem"], vista["processNumber"], vista["registro"]), ("cpe_vista", CNJ, "2026/0000001-7")
+        )
+        self.assertEqual((vista["situacao"], vista["prazoFinal"], vista["documentType"]), ("prazo_correndo", None, 10))
         self.assertNotIn("cpfParte", json.dumps(data))
-        self.assertEqual(data["activeProcesses"][0]["lastPhase"], "Conclusos para decisão")
-        notice = data["notices"][0]
-        self.assertEqual(notice["numero_processo_mascara"], "0000012-32.2025.8.05.0000")
+        self.assertEqual((notice["origem"], notice["processNumber"]), ("djen", "0000012-32.2025.8.05.0000"))
+        self.assertEqual((notice["dataDisponibilizacao"], notice["dataPublicacao"]), ("2026-11-06", "2026-11-09"))
+        self.assertEqual(notice["situacao"], "prazo_correndo")
+        self.assertEqual(notice["cienciaDada"], {"por": "publicação no DJEN", "em": "2026-11-09"})
+        self.assertFalse(notice["cienciaPendente"] or vista["cienciaPendente"])
         self.assertIn("Vistos e relatados", notice["texto"])
-        self.assertEqual(data["noticesTotal"], 1)
 
     def test_inbox_without_vistas_or_text(self):
         self.vista_routes([])
         with mock.patch.object(server.djen, "fetch_page", return_value={"count": 0, "items": []}):
             data, error = self.call("stj_list_intimacoes", {})
         self.assertFalse(error)
-        self.assertEqual((data["vistas"], data["notices"]), ([], []))
+        self.assertEqual((data["intimacoes"], data["returned"], data["total"]), ([], 0, 0))
+        self.assertEqual(data["situacoes"], ["aguardando_ciencia", "aguardando_publicacao", "prazo_correndo"])
+
+    def test_inbox_filters_by_situacao_and_flags_an_incomplete_djen_window(self):
+        self.vista_routes([])
+        ata = {**DJEN_ITEM, "id": 400000002, "tipoDocumento": "ATA DE DISTRIBUIÇÃO"}
+        with mock.patch.object(server.djen, "fetch_page", return_value={"count": 3, "items": [DJEN_ITEM, ata]}):
+            data, error = self.call("stj_list_intimacoes", {})
+            self.assertFalse(error)
+            self.assertEqual([item["id"] for item in data["intimacoes"]], [400000001])
+            self.assertIsNone(data["total"])
+            self.assertIn("3 notices and 2 were read", data["note"])
+            data, error = self.call("stj_list_intimacoes", {"situacao": ["sem_prazo"]})
+        self.assertFalse(error)
+        self.assertEqual([(item["id"], item["situacao"]) for item in data["intimacoes"]], [(400000002, "sem_prazo")])
+
+    def test_get_process_answers_the_common_format(self):
+        data, error = self.call("stj_get_process", {"process": REGISTRO})
+        self.assertFalse(error)
+        self.assertEqual((data["processNumber"], data["cnj"]), (CNJ, CNJ))
+        self.assertEqual(data["ciencia"], {"estado": "nenhuma"})
+        self.assertEqual(
+            [(p["pole"], p["role"], p["name"]) for p in data["parties"]],
+            [("active", "AGRAVANTE", "EMPRESA A S/A"), ("passive", "AGRAVADO", "PESSOA B"),
+             ("passive", "AGRAVADO", "PESSOA C")],
+        )  # fmt: skip
+        self.assertEqual((data["phases"][1]["at"], data["phases"][1]["atText"]), PHASE_DATES)
+        self.assertEqual(data["documents"][0]["attachedAt"], "2026-09-11T15:44:01")
+        self.assertFalse([r for r in self.session.http.sent if "peca" in r[1].lower()])
+
+    def test_list_processes_and_publicacoes_use_the_envelope(self):
+        data, error = self.call("stj_list_processes", {"status": "all", "page_size": 2})
+        self.assertFalse(error)
+        self.assertEqual((data["returned"], data["total"], data["next"]), (1, 5, {"page": 1}))
+        row = data["processes"][0]
+        self.assertEqual((row["processNumber"], row["filedAt"], row["lastPhaseAt"]), (CNJ, "2026-10-22", LAST_PHASE))
+        self.session.http.routes[("GET", "/api/advogados/BA000002/publicacoes")] = FakeResponse(
+            payload=[PUBLICATION, {**PUBLICATION, "numeroRegistro": "202400000099"}]
+        )
+        data, error = self.call("stj_list_publicacoes", {"page_size": 2})
+        self.assertFalse(error)
+        self.assertEqual((data["returned"], data["total"], data["next"]), (2, None, {"page": 2}))
+        self.assertEqual([item["processNumber"] for item in data["publications"]], [CNJ, None])
+        self.assertEqual(data["publications"][0]["releasedAt"], "2026-11-05")
 
     def test_no_tool_ever_sends_a_write(self):
         checked, refused = [], []
