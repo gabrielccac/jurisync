@@ -16,7 +16,7 @@ from jurisync.connectors.eproc.client import _response_error, request, require_r
 from jurisync.connectors.eproc.parsers import _PROCESS_NUMBER, form_fields, parse_panel, text
 from jurisync.core.errors import NotSupported, PortalError
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import BUDGET, compact, dated, listing
+from jurisync.core.responses import dated, listing, slice_budget
 from jurisync.core.session_pool import SessionExpired
 
 MESSAGES_ACTION = "caixa_mensagem_listar"
@@ -61,18 +61,6 @@ def _read(session, method, url, action, *, portal, data=None):
     if error:
         raise PortalError(f"the portal answered {error}")
     return body
-
-
-def _fit(items, offset):
-    """``items[offset:]`` that fit the answer budget (at least one), and the offset of the rest or None."""
-    shown, size = [], 0
-    for item in items[offset:]:
-        size += len(compact(item)) + 1
-        if shown and size > BUDGET - 5_000:
-            break
-        shown.append(item)
-    end = offset + len(shown)
-    return shown, end if end < len(items) else None
 
 
 MAX_MESSAGE_PAGES = 50  # portal pages a call may ask for
@@ -160,10 +148,10 @@ def list_messages(status="unread", page=0, offset=0, *, session, panel_html, pan
         raise PortalError(f"the portal did not show the {status} messages")
     if parsed["page"] != page:
         raise PortalError(f"the portal did not show page {page} of the messages")
-    shown, rest = _fit(parsed["items"], offset)
+    shown = slice_budget(parsed["items"], offset=offset)
     notes, more = [], None
-    if rest is not None:
-        more = {"status": status, "page": page, "offset": rest}
+    if offset + len(shown) < len(parsed["items"]):
+        more = {"status": status, "page": page, "offset": offset + len(shown)}
     elif parsed["pages"] and page + 1 < min(parsed["pages"], MAX_MESSAGE_PAGES):
         more = {"status": status, "page": page + 1, "offset": 0}
         notes.append(f"A Caixa de Mensagens tem {parsed['pages']} páginas no portal; next lê a próxima.")

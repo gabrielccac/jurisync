@@ -43,7 +43,17 @@ from jurisync.core.mcp import (
     tool_errors,
 )
 from jurisync.core.redaction import mask_email
-from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, dated, fit_texts, listing
+from jurisync.core.responses import (
+    BUDGET,
+    ENVELOPE,
+    TEXT_BUDGET,
+    camel,
+    compact,
+    dated,
+    fit_texts,
+    listing,
+    slice_budget,
+)
 from jurisync.core.runs import run_directory
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
@@ -170,12 +180,8 @@ def _acervo_envelope(result, max_pages, offset=0):
     """The common list envelope of the Acervo: ``next`` shows the rest of the items read when they did not fit the
     answer budget (``offset``), then reads the jurisdictions left unread, then deeper pages."""
     items = [{**item, "parties": parties_of_sides(item.get("partes"))} for item in result.get("items") or []]
-    shown, size = [], len(compact({key: value for key, value in result.items() if key != "items"}))
-    for item in items[offset:]:
-        size += len(compact(item)) + 1
-        if shown and size > BUDGET - 5_000:
-            break
-        shown.append(item)
+    rest = len(compact({key: value for key, value in result.items() if key != "items"}))
+    shown = slice_budget(items, offset=offset, reserve=rest, budget=BUDGET)
     if offset + len(shown) < len(items):
         return {**result, **listing(shown, total=result.get("total"), more={"offset": offset + len(shown)})}
     reset = {"offset": 0} if offset else {}
@@ -197,12 +203,8 @@ def _pauta_envelope(result, max_pages, offset=0):
     """The common list envelope of the pauta: items that do not fit the answer come with ``next.offset``; when the
     pages read did not reach the portal's count, ``next.maxPages`` reads further."""
     items = result.get("items") or []
-    shown, size = [], len(compact({key: value for key, value in result.items() if key != "items"}))
-    for item in items[offset:]:
-        size += len(compact(item)) + 1
-        if shown and size > BUDGET - 5_000:
-            break
-        shown.append(item)
+    rest = len(compact({key: value for key, value in result.items() if key != "items"}))
+    shown = slice_budget(items, offset=offset, reserve=rest, budget=BUDGET)
     if offset + len(shown) < len(items):
         more = {"offset": offset + len(shown)}
     else:
