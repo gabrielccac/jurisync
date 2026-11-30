@@ -490,6 +490,28 @@ class DjenItemTest(unittest.TestCase):
         ata = server.djen_item({**DJEN_ITEM, "tipoDocumento": "ATA DE DISTRIBUIÇÃO"}, datetime.date(2026, 11, 30), True)
         self.assertEqual(ata["situacao"], "sem_prazo")
         self.assertFalse(ata["cienciaPendente"])
+        for kind in ("REDISTRIBUIÇÃO", "CERTIDÃO DE DISTRIBUIÇÃO"):
+            with self.subTest(kind=kind):
+                item = server.djen_item({**DJEN_ITEM, "tipoDocumento": kind}, datetime.date(2026, 11, 30), False)
+                self.assertEqual(item["situacao"], "prazo_correndo")
+
+    def test_today_is_brasilia_not_the_machine(self):
+        late = datetime.datetime(2026, 11, 9, 1, 30, tzinfo=datetime.UTC)  # 22:30 of 08/11 in Brasília
+
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return late.astimezone(tz)
+
+        page = {"count": 1, "items": [DJEN_ITEM]}
+        with (
+            mock.patch.object(server, "datetime", Clock),
+            mock.patch.object(server, "_active_rows", return_value=[]),
+            mock.patch.object(server.djen, "fetch_page", return_value=page) as fetch,
+        ):
+            data = server.list_inbox(session_with(READ_ROUTES), 10, False)
+        self.assertEqual(fetch.call_args.args[3], "2026-11-08")
+        self.assertEqual(data["intimacoes"][0]["situacao"], "aguardando_publicacao")
 
 
 class CounterParsersTest(unittest.TestCase):
@@ -630,13 +652,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(
             (vista["origem"], vista["processNumber"], vista["registro"]), ("cpe_vista", CNJ, "2026/0000001-7")
         )
-        self.assertEqual((vista["situacao"], vista["prazoFinal"], vista["documentType"]), ("prazo_correndo", None, 10))
+        self.assertEqual((vista["situacao"], vista["prazoFinal"], vista["documentType"]), ("desconhecida", None, 10))
+        self.assertIsNone(vista["cienciaPendente"])
+        self.assertIn("não foi visto ao vivo", vista["nota"])
         self.assertNotIn("cpfParte", json.dumps(data))
         self.assertEqual((notice["origem"], notice["processNumber"]), ("djen", "0000012-32.2025.8.05.0000"))
         self.assertEqual((notice["dataDisponibilizacao"], notice["dataPublicacao"]), ("2026-11-06", "2026-11-09"))
         self.assertEqual(notice["situacao"], "prazo_correndo")
         self.assertEqual(notice["cienciaDada"], {"por": "publicação no DJEN", "em": "2026-11-09"})
-        self.assertFalse(notice["cienciaPendente"] or vista["cienciaPendente"])
+        self.assertFalse(notice["cienciaPendente"])
         self.assertIn("Vistos e relatados", notice["texto"])
 
     def test_inbox_without_vistas_or_text(self):
@@ -645,7 +669,9 @@ class ServerTest(unittest.TestCase):
             data, error = self.call("stj_list_intimacoes", {})
         self.assertFalse(error)
         self.assertEqual((data["intimacoes"], data["returned"], data["total"]), ([], 0, 0))
-        self.assertEqual(data["situacoes"], ["aguardando_ciencia", "aguardando_publicacao", "prazo_correndo"])
+        self.assertEqual(
+            data["situacoes"], ["aguardando_ciencia", "aguardando_publicacao", "prazo_correndo", "desconhecida"]
+        )
 
     def test_inbox_filters_by_situacao_and_flags_an_incomplete_djen_window(self):
         self.vista_routes([])

@@ -49,13 +49,19 @@ reconhece links de `processo.`, `ww2.` e `cpe.web.stj.jus.br` e o CNJ J=3 TR=00 
 - **Partes** `{pole, role, name}` com `mask_cpf` no nome. No processo, `lawyers` continua em cada parte e `side`
   (nome antigo de `pole`) fica por um ciclo; na lista, `role` é `null` e `plaintiff`/`defendant` ficam por um ciclo.
   CPF/CNPJ das partes continuam fora.
-- **Intimações**: `cienciaPendente` é sempre `false` (nada no CPE espera a ciência do advogado). Vista em aberto é
-  `prazo_correndo` sem `prazoFinal`. Comunicação do DJEN: antes da publicação (`dataPublicacao`, o dia útil seguinte
-  à disponibilização pelo calendário base do DJEN, sem feriados locais do STJ) é `aguardando_publicacao`; depois,
-  `prazo_correndo` com `prazoFinal` `null` (o prazo está no ato) e `cienciaDada: {por: "publicação no DJEN", em}`;
-  ata de distribuição é `sem_prazo`. Sem filtro vêm `aguardando_ciencia`, `aguardando_publicacao` e
-  `prazo_correndo`. Saíram `vistas`, `notices` e `activeProcesses` (os ativos estão em
-  `stj_list_processes(status="active")`).
+- **Intimações**:
+  - Vista em aberto no CPE: `desconhecida`, com `cienciaPendente: null` e uma `nota`. Nenhuma vista foi vista ao vivo,
+    então não se sabe se ela espera a ciência do advogado nem quando o prazo acaba; por isso ela entra no filtro padrão.
+  - Comunicação do DJEN: antes da publicação (`dataPublicacao`, o dia útil seguinte à disponibilização pelo calendário
+    base do DJEN, sem feriados locais do STJ) é `aguardando_publicacao`. Depois vira `prazo_correndo` com
+    `prazoFinal` `null`, o que aqui quer dizer "publicada, prazo não calculado": durante toda a janela (até 90 dias) o
+    item fica assim, mesmo que o prazo do ato já tenha acabado. `cienciaDada` é `{por: "publicação no DJEN", em}` e
+    `cienciaPendente` é `false` (a publicação dá a ciência).
+  - Só uma ata de distribuição (`ATA` e `DISTRIBUI` no `tipoDocumento`) é `sem_prazo`; redistribuição e certidão
+    continuam `prazo_correndo`.
+  - "Hoje" é a data de Brasília, não a da máquina.
+  - Sem filtro vêm `aguardando_ciencia`, `aguardando_publicacao`, `prazo_correndo` e `desconhecida`. Saíram `vistas`,
+    `notices` e `activeProcesses` (os ativos estão em `stj_list_processes(status="active")`).
 - **Ciência**: sem trava. `stj_get_process`, `stj_read_documents` e `stj_download_document` devolvem
   `ciencia: {estado: "nenhuma"}`. Não há `acknowledgeCiencia` no STJ.
 
