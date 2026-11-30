@@ -12,6 +12,7 @@ with a public salt, small spaces such as a CNJ sequence or a CPF could be brute-
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import hmac
 import os
@@ -53,21 +54,29 @@ STOPWORDS = frozenset(
         trabalhista mandado seguranca alimentos divorcio inventario usucapiao indenizacao danos morais materiais
         cobranca consumidor contrato bancario servidor servidores fazendaria orgao julgador secretaria unidade
         cartorio central jus eproc projudi pje esaj jpe stj stf tst trf trt tj tjsc tjrj tjrs tjpr
+        sala inicio termino local arquivados arquivadas ativos ativas baixados baixadas outros outras area
+        advogados primeira segunda terceira grau instancia principal recurso recursos dados movimentacao
+        movimentacoes julgamento pauta expediente expedientes acervo meus minhas novo nova
         """
     )
 )
 
-NAME_KEYS = re.compile(
-    r"(?i)^(?:.*_)?(?:nome\w*|name|fullname|\w*name|razao_?social|parte|partes|advogad[oa]s?|autor|reu|"
-    r"destinatario|remetente|interessad[oa]|representante|procurador|relator|magistrad[oa]|juiz[a]?|"
-    r"usuario|responsavel|signatario|assinante|apelido|pessoa|polo_?(?:ativo|passivo)\w*|"
-    r"(?:nome)?(?:parte|advogado|autor|reu)\w*)$"
+# Keys that always hold a person's or company's name; a bare "nome"/"name" only counts beside person evidence.
+PERSON_KEYS = re.compile(
+    r"(?i)^(?:nome_?(?:parte|advogad[oa]|completo|social|pessoa|autor|reu|destinatario|remetente|interessad[oa]|"
+    r"representante|usuario|magistrad[oa]|relator|juiz|procurador|servidor)\w*|razao_?social|advogad[oa]s?|autor|reu|"
+    r"destinatario|remetente|interessad[oa]|representante|procurador|relator|magistrad[oa]|juiz[a]?|signatario|"
+    r"assinante|pessoa|polo_?(?:ativo|passivo)\w*|(?:party|part|lawyer|person|full)_?name|fullname)$"
+)
+BARE_NAME_KEYS = re.compile(r"(?i)^(?:nome|name|nome_?completo)$")
+PERSON_EVIDENCE = re.compile(
+    r"(?i)cpf|cnpj|tax_?id|documento|oab|polo|pole|role|tipo_?parte|advogad|lawyer|represent|login|e-?mail|sexo|nasc"
 )
 SECRET_KEYS = re.compile(
     r"(?i)(cpf|cnpj|tax_?id|documento|doc_?num|num_?doc|\brg\b|^rg$|telefone|phone|celular|fone|e-?mail|"
     r"endereco|endereço|logradouro|bairro|complemento|\bcep\b|^cep$|token|hash|^key$|_key$|chave|senha|password|"
     r"secret|session|sessao|^sid$|jsessionid|viewstate|csrf|xsrf|nonce|cookie|authorization|^auth|signature|"
-    r"assinatura|ticket|guia|boleto|codigo_?barras|linha_?digitavel|^oab$|oab_?num|num\w*_?oab|inscricao)"
+    r"assinatura|ticket|guia|boleto|cd_?processo|codigo_?barras|linha_?digitavel|^oab$|oab_?num|num\w*_?oab|inscricao)"
 )
 
 SYLLABLES = _words(
@@ -76,9 +85,9 @@ SYLLABLES = _words(
 )
 
 
-def name_key(key: str) -> bool:
+def person_key(key: str) -> bool:
     """Keys are short; a long one is data, and the key patterns would backtrack on it."""
-    return len(key) <= 80 and bool(NAME_KEYS.match(key))
+    return len(key) <= 80 and bool(PERSON_KEYS.match(key))
 
 
 def secret_key(key: str) -> bool:
@@ -94,6 +103,8 @@ LETTER_UNIT = (
 )
 # Escapes are matched on their own first, so the n of a JSON newline never glues onto the name after it.
 SCAN = re.compile(rf"\\[nrtbf\"/\\]|(?:{LETTER_UNIT})+|\\u[0-9a-fA-F]{{4}}")
+# What may sit between the words of one name: spaces, the dots of initials, a URL-encoded space.
+GAP = re.compile(r"(?:\s|&nbsp;|&#160;|\\u00a0|\.|\+|%20)+")
 
 
 def fold(value: str) -> str:
@@ -172,6 +183,46 @@ def _decode_escapes(text: str) -> str:
     return re.sub(r"(?:%[0-9a-fA-F]{2})+", percent, text)
 
 
+# Values found by their shape, wherever they sit; the order is the priority at one position.
+STRUCTURED_RULES = [
+    ("email", r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+"),
+    (
+        "uuid",
+        r"(?<![0-9A-Za-z])[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![0-9A-Za-z])",
+    ),
+    ("cnj", r"(?<!\d)\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}(?!\d)"),
+    ("cnpj", r"(?<!\d)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}(?!\d)"),
+    ("cpf", r"(?<![\d*])[\d*xX]{3}\.[\d*xX]{3}\.[\d*xX]{3}-[\d*xX]{2}(?![\d*])"),
+    ("phone", r"\(\d{2}\)\s?\d{4,5}[-\s]?\d{4}(?!\d)|(?<![\d.-])9\d{4}-\d{4}(?![\d-])"),
+    ("cep", r"(?<![\d.-])\d{5}-\d{3}(?![\d-])|(?i:cep)\W{0,3}\d{2}\.?\d{3}-?\d{3}"),
+    (
+        "hex",
+        r"(?<![0-9A-Za-z])(?=[0-9a-fA-F]{0,512}[a-fA-F])(?=[0-9a-fA-F]{0,512}\d)[0-9a-fA-F]{16,}(?![0-9A-Za-z])",
+    ),
+    ("jwt", r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"),
+    (
+        "token",
+        (
+            r"(?<![A-Za-z0-9+/])(?=(?:[A-Za-z+/=]{0,256}\d){3})(?=(?:[a-z0-9+/=]{0,256}[A-Z]){3})(?=(?:[A-Z0-9+/=]{0,256}[a-z]){3})"
+            r"(?![A-Za-z0-9+/]{0,256}[a-z]{6})[A-Za-z0-9+/]{20,}={0,2}(?![A-Za-z0-9+/])"
+        ),
+    ),
+    ("tjmg", r"(?<![\d.])\d\.\d{4}\.\d{2}\.\d{6}-\d(?:/\d{3})?(?!\d)"),
+    (
+        "oab",
+        rf"(?i:OAB)[\s/:º°nN.-]{{0,6}}(?:{UF}[\s/:-]{{0,3}})?\d[\d.]{{2,8}}[A-Z]?|(?<![A-Za-z]){UF}0*\d{{4,7}}[A-Z]?(?!\d)|(?<![\d.])\d[\d.]{{2,8}}(?:-\d)?\s?[/-]\s?{UF}(?![A-Za-z])",
+    ),
+    ("birth", r"(?i:nascimento|nasc\.)\W{0,20}\d{2}/\d{2}/\d{4}"),
+    (
+        "document",
+        r"(?i:guia|boleto|protocolo|matr[íi]cula|\bRG\b|documento n|doc\. n)[^\d<\n]{0,15}(?!\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})\d[\d.\-/]{3,}",
+    ),
+    ("code", r"(?<![0-9A-Z])(?=[0-9A-Z]{0,20}[A-Z])(?=(?:[A-Z]{0,20}\d){4})[0-9A-Z]{10,20}(?![0-9A-Z])"),
+    ("digits", r"(?<!\d)\d{7,}(?!\d)"),
+]
+STRUCTURED = re.compile("|".join(f"(?P<{name}>{body})" for name, body in STRUCTURED_RULES))
+
+
 class Anonymizer:
     def __init__(self, salt: str | bytes, names: Iterable[str] = (), vocabulary: Iterable[str] = ()):
         if not salt:
@@ -179,6 +230,7 @@ class Anonymizer:
         self.salt = salt.encode("utf-8") if isinstance(salt, str) else salt
         self.vocabulary = set(STOPWORDS) | {fold(w).lower() for w in vocabulary}
         self.known_tokens: set[str] = set()
+        self.phrases: dict = {}
         for name in names:
             self.add_name(name)
 
@@ -248,6 +300,9 @@ class Anonymizer:
     def fake_name(self, token: str) -> str:
         key = fold(token)
         stream = self._stream("name", key)
+        if len(key) == 1:
+            letter = chr(65 + (ord(key) - 65 + 1 + next(stream) % 25) % 26) if key.isalpha() else key
+            return letter if token.isupper() else letter.lower()
         size = 2 + next(stream) % 2
         fake = "".join(SYLLABLES[next(stream) % len(SYLLABLES)] for _ in range(size))
         if fold(fake) == key:
@@ -260,21 +315,26 @@ class Anonymizer:
 
     # -- names -------------------------------------------------------------------------------------------------
 
-    def add_name(self, name: str) -> None:
-        for token in re.findall(WORD, _decode_escapes(name)):
-            folded = fold(token)
-            if len(folded) >= 2 and folded.lower() not in STOPWORDS and folded.isascii() and folded.isalpha():
-                self.known_tokens.add(folded)
+    @staticmethod
+    def _trie_add(trie: dict, name: str) -> list[str]:
+        tokens = [fold(token) for token in re.findall(WORD, _decode_escapes(name))]
+        tokens = [token for token in tokens if token.isascii() and token.isalpha()]
+        if len(tokens) >= 2 and not all(token.lower() in STOPWORDS for token in tokens):
+            node = trie
+            for token in tokens:
+                node = node.setdefault(token, {})
+            node[""] = {}
+        return tokens
 
-    def _name_tokens_from_keys(self, text: str) -> set[str]:
-        found = set()
-        for match in re.finditer(r'"([A-Za-z_][\w-]*)"\s*:\s*"((?:[^"\\]|\\.)*)"', text):
-            if name_key(match.group(1)):
-                for token in re.findall(WORD, _decode_escapes(match.group(2))):
-                    folded = fold(token)
-                    if len(folded) >= 2 and folded.lower() not in STOPWORDS and folded.isascii():
-                        found.add(folded)
-        return found
+    def add_name(self, name: str) -> None:
+        for token in self._trie_add(self.phrases, name):
+            if len(token) >= 2 and token.lower() not in STOPWORDS:
+                self.known_tokens.add(token)
+
+    @staticmethod
+    def _names_under_person_keys(text: str) -> list[str]:
+        pairs = re.finditer(r'"([A-Za-z_][\w-]*)"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+        return [_decode_escapes(m.group(2)) for m in pairs if person_key(m.group(1))]
 
     def _name_tokens_from_runs(self, text: str, vocabulary: set[str]) -> set[str]:
         """Runs of two or more capitalised words whose words are not ordinary vocabulary read as names."""
@@ -289,6 +349,42 @@ class Anonymizer:
                     found.add(folded)
         return found
 
+    def _fake_like(self, decoded: str) -> str:
+        if decoded.isupper() or len(decoded) == 1:
+            return self.fake_name(decoded)
+        if decoded[:1].isupper():
+            return self.fake_name(decoded[:1] + decoded[1:].lower())
+        return self.fake_name(decoded.lower())
+
+    def _replace_phrases(self, text: str, trie: dict) -> str:
+        """Whole known names, in any case and even when every word is ordinary vocabulary (José de Souza Filho)."""
+        words = [(m.start(), m.end(), _decode_escapes(m.group(0))) for m in SCAN.finditer(text)]
+        words = [w for w in words if w[2][:1].isalpha()]
+        out, last, i = [], 0, 0
+        while i < len(words):
+            node, j, end = trie, i, None
+            while j < len(words):
+                if j > i and not GAP.fullmatch(text[words[j - 1][1] : words[j][0]]):
+                    break
+                node = node.get(fold(words[j][2]))
+                if node is None:
+                    break
+                j += 1
+                if "" in node:
+                    end = j
+            if end is None:
+                i += 1
+                continue
+            for start, stop, decoded in words[i:end]:
+                if fold(decoded).lower() in STOPWORDS:
+                    continue
+                out.append(text[last:start])
+                out.append(self._fake_like(decoded))
+                last = stop
+            i = end
+        out.append(text[last:])
+        return "".join(out)
+
     def _replace_names(self, text: str, tokens: set[str]) -> str:
         if not tokens:
             return text
@@ -296,29 +392,33 @@ class Anonymizer:
         def swap(match: re.Match[str]) -> str:
             word = match.group(0)
             decoded = _decode_escapes(word)
-            if fold(decoded) not in tokens or not decoded[:1].isupper():
+            if fold(decoded) not in tokens or not (decoded[:1].isupper() or len(decoded) >= 4):
                 return word
-            return self.fake_name(
-                decoded if decoded.isupper() or len(decoded) == 1 else decoded[:1] + decoded[1:].lower()
-            )
+            return self._fake_like(decoded)
 
         return SCAN.sub(swap, text)
 
     # -- structured values -------------------------------------------------------------------------------------
+
+    def _keyed_value(self, value: str) -> str:
+        """A value whose shape the structured pass knows is left to it, so it gets the same fake everywhere."""
+        if STRUCTURED.fullmatch(value):
+            return value
+        return self.scramble(value, "keyed")
 
     def _keyed(self, text: str) -> str:
         def json_value(match: re.Match[str]) -> str:
             key, value = match.group(2), match.group(3)
             if not secret_key(key) or not value:
                 return match.group(0)
-            return match.group(1) + self.scramble(value, "keyed") + match.group(4)
+            return match.group(1) + self._keyed_value(value) + match.group(4)
 
         text = re.sub(r'("([A-Za-z_][\w-]*)"\s*:\s*")((?:[^"\\]|\\.)*)(")', json_value, text)
 
         def param(match: re.Match[str]) -> str:
             if not secret_key(match.group(2)):
                 return match.group(0)
-            return match.group(1) + self.scramble(match.group(3), "keyed")
+            return match.group(1) + self._keyed_value(match.group(3))
 
         text = re.sub(r"([?&;]([A-Za-z_][\w.-]*)=)([^&\"'#\s<>;\\]+)", param, text)
 
@@ -329,7 +429,7 @@ class Anonymizer:
                 return tag
             return re.sub(
                 r"""(\bvalue\s*=\s*)(["'])(.*?)\2""",
-                lambda v: v.group(1) + v.group(2) + self.scramble(v.group(3), "keyed") + v.group(2),
+                lambda v: v.group(1) + v.group(2) + self._keyed_value(v.group(3)) + v.group(2),
                 tag,
                 flags=re.S,
             )
@@ -337,7 +437,7 @@ class Anonymizer:
         text = re.sub(r"<input\b[^>]*>", input_tag, text, flags=re.I)
 
         def header(match: re.Match[str]) -> str:
-            return match.group(1) + self.scramble(match.group(2), "keyed")
+            return match.group(1) + self._keyed_value(match.group(2))
 
         return re.sub(
             r"(?im)^((?:set-cookie|cookie|authorization|proxy-authorization|x-[\w-]*(?:token|session|csrf|auth)[\w-]*)"
@@ -347,41 +447,6 @@ class Anonymizer:
         )
 
     def _structured(self, text: str) -> str:
-        rules = [
-            ("email", r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+"),
-            (
-                "uuid",
-                r"(?<![0-9A-Za-z])[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![0-9A-Za-z])",
-            ),
-            ("cnj", r"(?<!\d)\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}(?!\d)"),
-            ("cnpj", r"(?<!\d)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}(?!\d)"),
-            ("cpf", r"(?<![\d*])[\d*xX]{3}\.[\d*xX]{3}\.[\d*xX]{3}-[\d*xX]{2}(?![\d*])"),
-            ("phone", r"\(\d{2}\)\s?\d{4,5}[-\s]?\d{4}(?!\d)|(?<![\d.-])9\d{4}-\d{4}(?![\d-])"),
-            ("cep", r"(?<![\d.-])\d{5}-\d{3}(?![\d-])|(?i:cep)\W{0,3}\d{2}\.?\d{3}-?\d{3}"),
-            (
-                "hex",
-                r"(?<![0-9A-Za-z])(?=[0-9a-fA-F]{0,512}[a-fA-F])(?=[0-9a-fA-F]{0,512}\d)[0-9a-fA-F]{16,}(?![0-9A-Za-z])",
-            ),
-            ("jwt", r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*"),
-            (
-                "token",
-                (
-                    r"(?<![A-Za-z0-9+/])(?=(?:[A-Za-z+/=]{0,256}\d){3})(?=(?:[a-z0-9+/=]{0,256}[A-Z]){3})(?=(?:[A-Z0-9+/=]{0,256}[a-z]){3})"
-                    r"[A-Za-z0-9+/]{20,}={0,2}(?![A-Za-z0-9+/])"
-                ),
-            ),
-            (
-                "oab",
-                rf"(?i:OAB)[\s/:º°nN.-]{{0,6}}(?:{UF}[\s/:-]{{0,3}})?\d[\d.]{{2,8}}[A-Z]?|(?<![A-Za-z]){UF}0*\d{{4,7}}[A-Z]?(?!\d)|(?<![\d.])\d[\d.]{{2,8}}\s?/\s?{UF}(?![A-Za-z])",
-            ),
-            ("birth", r"(?i:nascimento|nasc\.)\W{0,20}\d{2}/\d{2}/\d{4}"),
-            (
-                "document",
-                r"(?i:guia|boleto|protocolo|matr[íi]cula|\bRG\b|documento n|doc\. n)[^\d<\n]{0,15}\d[\d.\-/]{3,}",
-            ),
-            ("digits", r"(?<!\d)\d{7,}(?!\d)"),
-        ]
-        pattern = re.compile("|".join(f"(?P<{name}>{body})" for name, body in rules))
 
         def swap(match: re.Match[str]) -> str:
             kind, value = match.lastgroup or "", match.group(0)
@@ -393,11 +458,13 @@ class Anonymizer:
                 return self.cnj(value[:7], year, segment, court, origin, formatted=True)
             if kind == "digits":
                 return self.digits(value)
+            if kind == "tjmg":
+                return value[:10] + re.sub(r"\d+", lambda d: self.scramble(d.group(0), kind), value[10:])
             if kind in ("oab", "birth", "document", "cep", "phone"):
                 return re.sub(r"\d+", lambda d: self.scramble(d.group(0), kind), value)
             return self.scramble(value, kind)
 
-        return pattern.sub(swap, text)
+        return STRUCTURED.sub(swap, text)
 
     def _addresses(self, text: str) -> str:
         def swap(match: re.Match[str]) -> str:
@@ -413,13 +480,17 @@ class Anonymizer:
     # -- entry points ------------------------------------------------------------------------------------------
 
     def anonymize_text(self, text: str, vocabulary: Iterable[str] = ()) -> str:
-        words = self.vocabulary | {fold(w).lower() for w in vocabulary}
-        words |= ordinary_words(text)
-        tokens = set(self.known_tokens) | self._name_tokens_from_keys(text)
-        tokens |= self._name_tokens_from_runs(text, words - tokens)
+        words = self.vocabulary | {fold(w).lower() for w in vocabulary} | ordinary_words(text)
+        trie = copy.deepcopy(self.phrases)
+        tokens = set(self.known_tokens)
+        for name in self._names_under_person_keys(text):
+            tokens.update(t for t in self._trie_add(trie, name) if len(t) >= 2)
+        tokens = {t for t in tokens if t.lower() not in words}
+        tokens |= self._name_tokens_from_runs(text, words)
         text = self._keyed(text)
         text = self._structured(text)
         text = self._addresses(text)
+        text = self._replace_phrases(text, trie)
         return self._replace_names(text, tokens)
 
     def anonymize_bytes(self, data: bytes, vocabulary: Iterable[str] = ()) -> bytes:
@@ -430,13 +501,16 @@ class Anonymizer:
 
 
 def names_from_json(value: object) -> Iterable[str]:
-    """Every string held under a name-like key, at any depth: the seed list for a capture's people and companies."""
+    """Names of people and companies at any depth: person keys, or a bare nome/name beside a CPF, OAB, pole..."""
     if isinstance(value, dict):
+        person = any(len(str(k)) <= 80 and PERSON_EVIDENCE.search(str(k)) for k in value)
         for key, item in value.items():
-            if isinstance(item, str) and name_key(str(key)):
-                yield item
-            elif isinstance(item, list) and name_key(str(key)):
-                yield from (i for i in item if isinstance(i, str))
+            key = str(key)
+            if person_key(key) or (person and len(key) <= 80 and BARE_NAME_KEYS.match(key)):
+                if isinstance(item, str):
+                    yield item
+                elif isinstance(item, list):
+                    yield from (i for i in item if isinstance(i, str))
             yield from names_from_json(item)
     elif isinstance(value, list):
         for item in value:

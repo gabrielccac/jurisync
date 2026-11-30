@@ -135,6 +135,43 @@ def test_latin1_pages_stay_latin1_and_keep_their_accents():
     assert "ERMENEGILDO" not in text
 
 
-def test_names_from_json_reads_name_keys_at_any_depth():
-    data = {"partes": [{"nome": "Ana Beta", "polo": "ATIVO"}], "x": {"advogado": "Caio Delta", "id": 1}}
+def test_names_from_json_reads_person_names_at_any_depth_and_skips_labels():
+    data = {
+        "partes": [{"nome": "Ana Beta", "polo": "ATIVO"}],
+        "x": {"advogado": "Caio Delta", "id": 1},
+        "classe": {"nome": "Apelação Cível", "codigo": 198},
+        "menu": [{"name": "Acervo geral"}],
+    }
     assert set(names_from_json(data)) == {"Ana Beta", "Caio Delta"}
+
+
+def test_a_known_name_is_swapped_whole_in_any_case_even_when_its_words_are_ordinary_vocabulary():
+    anonymizer = Anonymizer(SALT, ["José de Souza Batista Filho"], vocabulary=["jose", "souza", "batista", "filho"])
+    out = anonymizer.anonymize_text("<b>JOSÉ DE SOUZA BATISTA FILHO</b> <i>josé de souza batista filho</i> filho")
+    assert "SOUZA" not in out and "souza" not in out and "BATISTA" not in out
+    assert re.search(r"<b>[A-Z]+ DE [A-Z]+ [A-Z]+ [A-Z]+</b> <i>[a-z]+ de [a-z]+ [a-z]+ [a-z]+</i> filho$", out)
+
+
+def test_a_known_name_word_that_is_ordinary_vocabulary_is_kept_in_labels():
+    anonymizer = Anonymizer(SALT, ["Recurso Tartaglione"], vocabulary=["recurso"])
+    out = anonymizer.anonymize_text("<th>Processo/Recurso</th><td>Recurso Tartaglione</td><td>TARTAGLIONE</td>")
+    assert "<th>Processo/Recurso</th>" in out
+    assert "Tartaglione" not in out and "TARTAGLIONE" not in out
+
+
+def test_initials_of_a_known_name_are_swapped():
+    out = Anonymizer(SALT, ["J. S. M."]).anonymize_text('{"nome": "J. S. M."} parte J.S.M. recorrente')
+    assert "J. S. M." not in out and "J.S.M." not in out
+    assert re.search(r'"nome": "[A-Z]\. [A-Z]\. [A-Z]\."', out)
+
+
+def test_court_codes_and_numbers_outside_cnj_are_swapped_but_dates_beside_them_are_kept():
+    raw = (
+        '<div id="divProcesso01000L4Q80000">cdProcesso=01000L4Q80000</div> TJ 1.0000.25.123456-7/001 '
+        'OAB 123456-0-MG "dataRegistroProtocolo": "2025-03-12T10:00:00"'
+    )
+    out = anonymize(raw)
+    assert "01000L4Q80000" not in out and "123456-7" not in out and "123456-0" not in out
+    assert re.search(r'id="divProcesso([0-9A-Z]{13})">cdProcesso=\1<', out)
+    assert re.search(r"TJ 1\.0000\.25\.\d{6}-\d/\d{3}", out)
+    assert '"2025-03-12T10:00:00"' in out
