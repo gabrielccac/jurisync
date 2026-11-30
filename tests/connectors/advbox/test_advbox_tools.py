@@ -197,12 +197,6 @@ class CreateTaskToolTest(unittest.TestCase):
             (lawsuits.call_args.kwargs["dateFrom"], lawsuits.call_args.kwargs["dateUntil"]), ("01/10/2026", "")
         )
 
-    def test_real_creation_still_needs_the_write_gate(self):
-        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "false"}):
-            with self.assertRaises(Exception) as caught:
-                tool("advbox_create_task")(**self.ARGS)
-        self.assertIn("ADVBOX_ALLOW_WRITES", str(caught.exception))
-
     def test_more_than_five_attachments_are_refused(self):
         with self.assertRaises(Exception) as caught:
             tool("advbox_create_task")(

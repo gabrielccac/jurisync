@@ -8,7 +8,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from jurisync.connectors.advbox.client import AdvboxClient, build_activities_body, table_path
-from jurisync.connectors.advbox.documents import download_filename, folder_zip_url, is_download_url, read_bounded
+from jurisync.connectors.advbox.documents import download_filename, folder_zip_url, read_bounded
 from jurisync.connectors.advbox.parsers import (
     build_create_body,
     normalize_table,
@@ -395,14 +395,6 @@ class ParserTest(unittest.TestCase):
 
 
 class DownloadTest(unittest.TestCase):
-    def test_download_url_guard(self):
-        self.assertTrue(is_download_url("https://app.advbox.com.br/files/10473994/x.pdf?f=1"))
-        self.assertTrue(is_download_url("https://app.advbox.com.br/posts-file/134533798/x.pdf?f=1&download=true"))
-        self.assertTrue(is_download_url("https://app.advbox.com.br/file/download?customer=10473994&path=00-PROTOCOLAR"))
-        self.assertFalse(is_download_url("https://app.advbox.com.br/content/posts"))
-        self.assertFalse(is_download_url("https://evil.example.com/files/x.pdf"))
-        self.assertFalse(is_download_url("not-a-url"))
-
     def test_download_filename(self):
         self.assertEqual(download_filename('attachment; filename="LAUDO.pdf"', "fallback.pdf"), "LAUDO.pdf")
         self.assertEqual(

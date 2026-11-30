@@ -336,6 +336,9 @@ class DocumentsFollowTheCurrentSession(unittest.TestCase):
             f"{base}/files/1/a.pdf",
             f"{base}/posts-file/1/Procuração v1.2.pdf",
             f"{base}/file/download?customer=1&path=A",
+            f"{base}/files/10473994/x.pdf?f=1",
+            f"{base}/posts-file/134533798/x.pdf?f=1&download=true",
+            f"{base}/file/download?customer=10473994&path=00-PROTOCOLAR",
         ):
             self.assertTrue(is_download_url(good), good)
         for bad in (
@@ -346,6 +349,9 @@ class DocumentsFollowTheCurrentSession(unittest.TestCase):
             f"{base}/posts-file/1/..%2f..%2fx",
             f"{base}/file/download?customer=1&path=..%2F2",
             "https://evil.example/files/a.pdf",
+            f"{base}/content/posts",
+            "https://evil.example.com/files/x.pdf",
+            "not-a-url",
         ):
             self.assertFalse(is_download_url(bad), bad)
 
