@@ -16,6 +16,8 @@ from jurisync.hosted.app import offered_portals
 from jurisync.hosted.vault import generate_key
 from tests.portability import assert_mode
 
+from .test_hosted import make_p12_bytes
+
 JPE = "tjmg-jpe-2g"
 A1 = ({"PJE_A1_PIN": "pin-ficticio"}, {"PJE_A1_P12": b"a1-ficticio"})
 
@@ -399,3 +401,36 @@ class TjnetSavedSessionTest(TjnetCase):
         self.assertTrue(self.kept.exists())
         cli.main(["portal", "remove", "office-a", self.TJNET], say=self.said.append)
         self.assertFalse(self.kept.exists())
+
+
+class SystemCertificateTest(TjnetCase):
+    """An A1 a system has for itself (``<PREFIX>_A1_P12``) is listed and removed like the office's shared one."""
+
+    def test_every_a1_in_the_vault_is_listed_and_removed(self):
+        shared, _ = make_p12_bytes("Advogada Compartilhada", "pin-ficticio")
+        esaj, _ = make_p12_bytes("Advogada do Esaj", "pin-do-esaj")
+        stj, _ = make_p12_bytes("Advogada do STJ", "pin-ficticio")
+        closed, _ = make_p12_bytes("Advogada Fechada", "pin-perdido")
+        values = {**self.VALUES, "PJE_A1_PIN": "pin-ficticio", "ESAJ_A1_PIN": "pin-do-esaj", "PROJUDI_A1_PIN": "errado"}
+        files = {"STJ_A1_P12": stj, "PJE_A1_P12": shared, "ESAJ_A1_P12": esaj, "PROJUDI_A1_P12": closed}
+        cli.open_vault().put("office-a", values, files)
+        self.said.clear()
+        cli.main(["portal", "list", "office-a"], say=self.said.append)
+        self.assertEqual(
+            [line.split(", válido")[0] for line in self.said[:4]],
+            [
+                "Certificado A1: Advogada Compartilhada",
+                "Certificado A1 (ESAJ_A1_P12): Advogada do Esaj",  # opened with its own PIN
+                "Certificado A1 (PROJUDI_A1_P12): não abre com o PIN do cofre",
+                "Certificado A1 (STJ_A1_P12): Advogada do STJ",  # no PIN of its own: the shared one
+            ],
+        )
+        cli.main(["certificate", "remove", "office-a"], say=self.said.append)
+        self.assertEqual(cli.open_vault().get("office-a"), (self.VALUES, {}))
+        self.said.clear()
+        cli.main(["portal", "list", "office-a"], say=self.said.append)
+        cli.main(["history", "office-a"], say=self.said.append)
+        self.assertEqual(self.said[0], "Certificado A1: não cadastrado")
+        self.assertIn("certificado A1 removido: PJE_A1_P12, ESAJ_A1_P12, PROJUDI_A1_P12, STJ_A1_P12", self.said[-1])
+        for secret in ("pin-ficticio", "pin-do-esaj", "pin-perdido"):
+            self.assertNotIn(secret, " ".join(self.said))

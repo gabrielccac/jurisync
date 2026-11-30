@@ -184,12 +184,13 @@ choosing among several accounts), `with_portal`/`without_portal` (per-portal vau
 Operator commands that take no secrets:
 
 ```bash
-jurisync-hosted portal list <office>              # A1 holder and expiry; the office's portals (its profile's, else
+jurisync-hosted portal list <office>              # every A1's holder and expiry; the office's portals (its profile's, else
                                                   # those in its vault), any system: method, 2FA, last test
 jurisync-hosted portal check <office> trf1-1g     # test the stored access again; any portal, advbox or juridiq
                                                   # (tjnet: in a terminal it asks the code mailed to the lawyer)
 jurisync-hosted portal remove <office> tjmg-1g    # any portal
-jurisync-hosted certificate remove <office>       # also drops every portal's open login and cookie cache
+jurisync-hosted certificate remove <office>       # every A1 (also a system's own *_A1_P12) and A1 PIN; also drops
+                                                  # every portal's open login and cookie cache
 jurisync-hosted history <office>                  # who changed what; never values
 jurisync-hosted calls <office> --limit 50         # tool calls: user, tool, ok/error, duration; never arguments
 ```

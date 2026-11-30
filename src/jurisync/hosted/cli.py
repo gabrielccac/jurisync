@@ -261,11 +261,15 @@ def certificate_remove(args, say):
         values, files = vault.get(tenant)
         # The A1 also logs in to Eproc, e-SAJ, Projudi, STJ: every portal's login and cookie cache goes.
         forget(office, values, files, access.served_portals())
-        values.pop(access.A1_PIN, None)
-        files.pop(access.A1_FILE, None)
+        # Every A1 goes, also one a system has for itself (ESAJ_A1_P12), with every A1 PIN.
+        removed = access.certificate_names(files)
+        for name in removed:
+            del files[name]
+        for name in [name for name in values if name.endswith("_A1_PIN")]:
+            del values[name]
         vault.put(tenant, values, files)
-        store.log(tenant, "operador", "certificado A1 removido")
-        say(f"Certificado removido do cofre de {tenant}.")
+        store.log(tenant, "operador", "certificado A1 removido", ", ".join(removed))
+        say(f"Certificado removido do cofre de {tenant}" + (f" ({', '.join(removed)})." if removed else "."))
 
 
 def portal_list(args, say):
@@ -281,8 +285,12 @@ def portal_list(args, say):
             return
         stored, files = vault.get(tenant)
         values = access.tenant_values(office, stored)  # the state the server logs in with
-        info = access.certificate_info(values, files)
-        say(f"Certificado A1: {f'{info.holder}, válido até {info.expires}' if info else 'não cadastrado'}")
+        found = access.certificates(values, files)
+        for name, info in found:
+            label = "Certificado A1" + ("" if name == access.A1_FILE else f" ({name})")
+            say(f"{label}: " + (f"{info.holder}, válido até {info.expires}" if info else "não abre com o PIN do cofre"))
+        if not found:
+            say("Certificado A1: não cadastrado")
         checks = store.checks(tenant)
         methods = {access.PASSWORD: "login com senha", access.CERTIFICATE: "certificado A1", None: "-"}
 
