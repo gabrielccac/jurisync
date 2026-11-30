@@ -457,7 +457,7 @@ def _selected(process, files, document_ids, acknowledge):
 
 
 def read_documents(session, process_number, document_ids, *, acknowledge_ciencia=False):
-    process, files, _ = load_process(session, process_number, allow_pending=True)
+    process, files, _ = load_process(session, process_number, allow_pending=acknowledge_ciencia)
     results = []
     selected = _selected(process, files, document_ids, acknowledge_ciencia)
     for file in selected:
@@ -484,7 +484,7 @@ def read_documents(session, process_number, document_ids, *, acknowledge_ciencia
 
 
 def download_document(session, process_number, document_id, *, acknowledge_ciencia=False):
-    process, files, _ = load_process(session, process_number, allow_pending=True)
+    process, files, _ = load_process(session, process_number, allow_pending=acknowledge_ciencia)
     (file,) = _selected(process, files, [document_id], acknowledge_ciencia)
     content, content_type = client.download(session, file)
     result = {

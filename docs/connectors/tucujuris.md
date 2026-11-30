@@ -93,6 +93,9 @@ um detalhe responde `requer_chave_consumo`.
      qualquer detalhe. Com comunicação não lida, recusam sem abrir nada (`success: false`, `error: ciencia_pending`,
      bloco `ciencia` com as comunicações) até haver `acknowledgeCiencia=true` ou `ciencia_on_read = "allow"`
      (decisão do Captain de 30/11/2026, igual para os gets de todos os sistemas). As duas devolvem o bloco `ciencia`.
+     `tucujuris_read_documents` e `tucujuris_download_document` seguem a mesma regra: com comunicação não lida, sem
+     autorização, recusam qualquer arquivo antes de abrir o processo, porque mapear o arquivo para o movimento exigiria
+     abrir o detalhe. Com autorização, vale a trava por arquivo do item 2 para o bloco `ciencia`.
   4. Testes: `GuardTest.test_marking_a_comunicacao_read_is_refused_for_every_method`,
      `test_a_refused_request_is_never_sent`, `ReadTest.test_documents_of_a_pending_movement_open_only_when_acknowledged`
      e, em cada leitura, `assert_read_only` (só os dois POSTs do login saem).
