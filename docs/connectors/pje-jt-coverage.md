@@ -29,3 +29,28 @@ Validated with an A1 certificate + TOTP through the national SSO (`flavor="kz"`,
   `salaFisica`; an HTTP 204 is no hearing).
 - `pje_get_process` first looks for the process in Meus Expedientes (`numeroProcesso` filter, panel list only) and
   refuses to open it while a row there awaits ciência (`inbox.queue_ciencia`).
+
+## Registrados em 30/11/2026: login sem cadastro (JURI-35)
+
+`trt4-2g`, `trt9-2g`, `trt11-1g/2g`, `trt14-1g/2g` e `trt21-1g/2g` seguem o mesmo padrão (`pje.trtN.jus.br`,
+`/primeirograu/` e `/segundograu/`, `justice="5"`, `flavor="kz"`, prefixos `TRTn_1G`/`TRTn_2G`). Um GET público em
+`login.seam` respondeu 200 em todos (o TRT9 devolve 403 a clientes sem User-Agent de navegador, como o 1G já registrado).
+
+Rodada ao vivo de 30/11/2026, uma tentativa por portal, senha + TOTP PDPJ de uma advogada cadastrada em outros 12 TRTs
+(a mesma conta entra no TRT1 e TRT3 1G/2G):
+
+| Portal | Resultado |
+|---|---|
+| trt4-2g, trt9-2g, trt11-1g, trt11-2g, trt14-1g, trt14-2g, trt21-1g, trt21-2g | `not_registered`: o SSO aceitou o CPF e a senha e, no lugar do formulário do código, mostrou a página JBoss do tribunal `HTTP Status 401 - This request requires HTTP authentication`. Nenhum código foi enviado |
+
+A conta não tem cadastro nesses tribunais, então contadores, expedientes e processos não foram lidos nesses portais. A
+leitura é a mesma do PJe-JT kz já validado (TRT3, TRT23).
+
+O `keycloak.credential_failure` passou a tratar essa página como `unregistered`, que vira
+`LoginRejected(reason="not_registered")`. Antes ela era `unexpected`, que permite nova tentativa. A resposta do
+Keycloak a esse POST é HTTP 200: o 401 é o do tribunal, reproduzido dentro do alerta do SSO. Por isso a regra exige
+a página de status do JBoss inteira (`JBWEB…: HTTP Status 401` seguido de `requires HTTP authentication`) dentro de um
+alerta do SSO, e só é avaliada depois das checagens de senha, conta, WAF e fluxo (sessão ou cookie perdidos). **A regra
+saiu de um único caso negativo:** uma conta sem cadastro nesses 8 portais. Nenhuma conta cadastrada foi vista recebendo
+essa página, e um caso novo que a contradiga deve reabrir a regra.
+

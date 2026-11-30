@@ -233,7 +233,15 @@ PORTALS = {
             region="04", justice="5", flavor="kz",
         ),
         Portal(
+            "trt4-2g", "pje", "TRT4", "2g", "pje.trt4.jus.br", "/segundograu/", "certificate_totp", "TRT4_2G",
+            region="04", justice="5", flavor="kz",
+        ),
+        Portal(
             "trt9-1g", "pje", "TRT9", "1g", "pje.trt9.jus.br", "/primeirograu/", "certificate_totp", "TRT9_1G",
+            region="09", justice="5", flavor="kz",
+        ),
+        Portal(
+            "trt9-2g", "pje", "TRT9", "2g", "pje.trt9.jus.br", "/segundograu/", "certificate_totp", "TRT9_2G",
             region="09", justice="5", flavor="kz",
         ),
         Portal(
@@ -347,6 +355,30 @@ PORTALS = {
         Portal(
             "trt3-2g", "pje", "TRT3", "2g", "pje.trt3.jus.br", "/segundograu/", "certificate_totp", "TRT3_2G",
             region="03", justice="5", flavor="kz",
+        ),
+        Portal(
+            "trt11-1g", "pje", "TRT11", "1g", "pje.trt11.jus.br", "/primeirograu/", "certificate_totp", "TRT11_1G",
+            region="11", justice="5", flavor="kz",
+        ),
+        Portal(
+            "trt11-2g", "pje", "TRT11", "2g", "pje.trt11.jus.br", "/segundograu/", "certificate_totp", "TRT11_2G",
+            region="11", justice="5", flavor="kz",
+        ),
+        Portal(
+            "trt14-1g", "pje", "TRT14", "1g", "pje.trt14.jus.br", "/primeirograu/", "certificate_totp", "TRT14_1G",
+            region="14", justice="5", flavor="kz",
+        ),
+        Portal(
+            "trt14-2g", "pje", "TRT14", "2g", "pje.trt14.jus.br", "/segundograu/", "certificate_totp", "TRT14_2G",
+            region="14", justice="5", flavor="kz",
+        ),
+        Portal(
+            "trt21-1g", "pje", "TRT21", "1g", "pje.trt21.jus.br", "/primeirograu/", "certificate_totp", "TRT21_1G",
+            region="21", justice="5", flavor="kz",
+        ),
+        Portal(
+            "trt21-2g", "pje", "TRT21", "2g", "pje.trt21.jus.br", "/segundograu/", "certificate_totp", "TRT21_2G",
+            region="21", justice="5", flavor="kz",
         ),
         Portal(
             "tst", "pje", "TST", "2g", "pje.tst.jus.br", "/tst/", "certificate_totp", "TST",

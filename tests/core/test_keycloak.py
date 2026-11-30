@@ -65,6 +65,40 @@ def test_a_broken_flow_is_not_a_refusal_and_identifiers_never_leave():
     assert "000.000.001-91" not in str(error)
 
 
+JBOSS_401 = (
+    "JBWEB000065: HTTP Status 401 - JBWEB000065: HTTP Status 401 - JBWEB000064: type JBWEB000067: Status report "
+    "JBWEB000068: message JBWEB000069: description JBWEB000120: This request requires HTTP authentication."
+)
+
+
+def test_the_court_jboss_401_page_inside_the_sso_alert_is_not_registered():
+    error = keycloak.credential_refusal(f'<p id="kc-error-message">{JBOSS_401} 000.000.001-91</p>')
+    assert isinstance(error, LoginRejected)
+    assert error.reason == "not_registered"
+    assert "000.000.001-91" not in str(error)
+
+
+def test_the_same_words_without_the_jboss_status_page_are_not_a_refusal():
+    page = '<p id="kc-error-message">This request requires HTTP authentication.</p>'
+    error = keycloak.credential_refusal(page)
+    assert not isinstance(error, LoginRejected)
+    assert error.reason == "unexpected"
+    assert keycloak.credential_failure(f"<html><body><p>{JBOSS_401}</p></body></html>")[0] == "unknown"
+
+
+def test_a_lost_session_on_the_way_back_to_pje_stays_a_flow_error():
+    error = keycloak.credential_refusal(
+        f'<p id="kc-error-message">Cookie não encontrado. Sessão expirou ao voltar ao PJe. {JBOSS_401}</p>'
+    )
+    assert not isinstance(error, LoginRejected)
+    assert error.flow_error
+
+
+def test_a_password_refusal_wins_over_the_jboss_page():
+    error = keycloak.credential_refusal(f'<p id="kc-error-message">Usuário ou senha inválidos. {JBOSS_401}</p>')
+    assert error.reason == "credentials_refused"
+
+
 def test_a_waf_page_is_a_captcha():
     assert keycloak.credential_refusal("<p>AWS WAF captcha</p>").reason == "captcha"
 

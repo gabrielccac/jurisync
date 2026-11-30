@@ -57,6 +57,11 @@ WRONG_CREDENTIALS = (
     "invalid password",
 )
 EXPIRED_PASSWORD = ("senha expirada", "password expired", "expired password")
+# The PJe-JT SSO accepts the CPF and password of a lawyer the court has no user for, then shows, inside its own error
+# alert, the court's JBoss status page ("JBWEB000065: HTTP Status 401 ... This request requires HTTP authentication")
+# instead of the code form. The Keycloak response itself is HTTP 200. Learned from a single negative case (one account
+# with no registration in TRT4 2G, TRT9 2G and TRT11/14/21 1G/2G, 30/11/2026): no registered account was seen to get it.
+JBOSS_401 = re.compile(r"jbweb\d+:\s*http status 401\b.*requires http authentication", re.S)
 ACCOUNT_BLOCKED = ("conta desativada", "conta bloqueada", "temporariamente", "account is disabled", "account disabled")
 # Keycloak's own flow messages (pt-BR and en): the login session or its cookie was lost or timed out, the request
 # was out of step ("Invalid Request", "Você já está autenticado"). None says anything about the password.
@@ -103,8 +108,8 @@ def credential_failure(html):
     """Return ``(kind, reason)`` for a credential POST that did not reach the OTP step, without dumping HTML.
 
     ``kind`` is ``"credentials"`` (the SSO said the username or password is wrong), ``"expired"``, ``"blocked"``
-    (disabled or locked account), ``"flow"`` (a session/cookie/timeout error: another attempt may work), ``"waf"``
-    or ``"unknown"``. The reason quotes the SSO's own alert so a refusal can be told from any other error.
+    (disabled or locked account), ``"flow"`` (a session/cookie/timeout error: another attempt may work), ``"waf"``,
+    ``"unregistered"`` (the court's JBoss HTTP 401 page inside the SSO alert, checked last) or ``"unknown"``. The reason quotes the SSO's own alert so a refusal can be told from any other error.
     """
     soup = BeautifulSoup(html, "html.parser")
     otp_fields = soup.find_all("input", attrs={"name": "otp"})
@@ -128,13 +133,23 @@ def credential_failure(html):
         return "waf", "The credential response looks like a WAF/challenge page" + quoted
     if alert and any(marker in text for marker in FLOW_ERRORS):
         return "flow", "The SSO interrupted the login flow, not the credentials" + quoted
+    if alert and JBOSS_401.search(" ".join(soup.stripped_strings).lower()):
+        return "unregistered", (
+            "The SSO took the password but the court answered with its JBoss HTTP 401 page: the lawyer is probably not "
+            "registered in this PJe; ask the court for the registration. Retrying will not help" + quoted
+        )
     if alert:
         return "unknown", "The SSO answered with an error that is not a password refusal" + quoted
     return "unknown", "The portal returned no OTP form and no SSO alert; the login page may have changed"
 
 
 # What each refused ``credential_failure`` kind is in the shared login vocabulary (``session_pool.REASONS``).
-REFUSED_KINDS = {"credentials": "credentials_refused", "expired": "password_expired", "blocked": "blocked"}
+REFUSED_KINDS = {
+    "credentials": "credentials_refused",
+    "expired": "password_expired",
+    "blocked": "blocked",
+    "unregistered": "not_registered",
+}
 
 
 def credential_refusal(html, other=LoginFailed, detail=""):
