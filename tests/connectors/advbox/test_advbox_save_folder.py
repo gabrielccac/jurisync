@@ -21,7 +21,7 @@ class SaveFolderTest(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder}))
-        self.documents = AdvboxDocuments(mock.Mock(session=fake_session()))
+        self.documents = AdvboxDocuments(mock.Mock(spec=["session"], session=fake_session()))
         self.tree = {
             "": listing(folders=["00-PROTOCOLAR", "Outros"]),
             "00-PROTOCOLAR": listing(["Petição inicial.docx", "Procuração.pdf"], ["00-PROTOCOLAR/Anexos"]),
