@@ -16,8 +16,8 @@ Observed live on 2026-11-23 (two login attempts, one per account; no session was
 NOT observed (no account could log in): the page after a successful login, a second factor, a forced password change
 page, the desk, menu, lists, process page and files. ``refresh`` and the reads are HYPOTHESES from the CNJ 1.x line
 (TJPI): a logged-in ``PaginaPrincipal.jsp`` has no ``formLogin``; reads use ``legacy.LegacyAdapter`` (frameset links,
-a search form with a process-number field) and documents stay blocked (``DocumentsBlocked``), as opening a Projudi
-file can register the ciência of a pending intimação. The portal stays ``wired=False`` until a live session proves
+a search form with a process-number field) and documents stay blocked (``DocumentsBlocked``, ``not_available``), as
+their routes were never validated live. The portal stays ``wired=False`` until a live session proves
 login + list + process + one document.
 
 Safety rules:

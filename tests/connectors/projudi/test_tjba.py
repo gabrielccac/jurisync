@@ -14,6 +14,7 @@ from unittest import mock
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, server, tjba
+from jurisync.core import errors
 from jurisync.core.session_pool import LoginFailed, LoginRejected
 
 KEY = "tjba-projudi-1g"
@@ -192,10 +193,14 @@ class LoginTest(unittest.TestCase):
         )
         self.assertTrue(tjba.ADAPTER.is_login_redirect(redirect))
 
-    def test_documents_stay_blocked(self):
+    def test_documents_stay_blocked_as_not_available_with_a_neutral_reason(self):
         with self.assertRaises(legacy.DocumentsBlocked) as raised:
             tjba.ADAPTER.download(object(), KEY, "1", "abc")
-        self.assertEqual(raised.exception.ciencia["estado"], "nenhuma")
+        problem = errors.describe(raised.exception)
+        self.assertEqual(problem.code, "not_available")
+        self.assertEqual(str(raised.exception), "not available: document routes are not validated on this portal")
+        self.assertIn("rotas de documento", problem.next_step)
+        self.assertNotIn("ciência", str(raised.exception) + problem.next_step)
 
 
 if __name__ == "__main__":
