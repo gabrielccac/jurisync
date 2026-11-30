@@ -5,17 +5,18 @@ Login page, post-login frameset menu (``add_menu``), desk, search form, process 
 real pages; every name, number and token is synthetic.
 """
 
-import dataclasses
+import functools
 import hashlib
 import os
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, server, tjam
 from jurisync.core.http import UnsafeUrlError
 from jurisync.core.session_pool import LoginRejected
+from tests.connectors.projudi import fakes
+from tests.connectors.projudi.fakes import FakeSession, override, wire
 
 KEY = "tjam-1g"
 APP = "https://projudi.tjam.jus.br/projudi/"
@@ -97,41 +98,7 @@ SEARCH = f"""<html><form action="{APP}processo/busca.do?_tj=c3" method="post"><i
 RESULT = f"<html><h2>{NUMBER}</h2><table><tr><td>03/01/2026</td><td>Despacho sintético</td></tr></table></html>"
 
 
-def response(status=200, text="", location="", url=""):
-    headers = {"Location": location} if location else {}
-    content = text.encode("iso-8859-1")
-    return SimpleNamespace(
-        status_code=status,
-        headers=headers,
-        text=text,
-        content=content,
-        url=url,
-        iter_content=lambda chunk_size=None: iter([content]),
-        close=lambda: None,
-    )
-
-
-class FakeSession:
-    def __init__(self, routes):
-        self.routes, self.calls = routes, []
-
-    def _answer(self, method, url, kwargs):
-        self.calls.append((method, url, kwargs))
-        result = self.routes(method, url, kwargs)
-        result.url = result.url or url
-        return result
-
-    def get(self, url, **kwargs):
-        return self._answer("GET", url, kwargs)
-
-    def post(self, url, **kwargs):
-        return self._answer("POST", url, kwargs)
-
-    def request(self, method, url, **kwargs):
-        return self._answer(method, url, kwargs)
-
-    def posts(self):
-        return [call for call in self.calls if call[0] == "POST"]
+response = functools.partial(fakes.response, encoding="iso-8859-1")
 
 
 def login_routes(*, entry_page=LOGIN_PAGE, post_page=LOGGED_IN, post_status=200):
@@ -148,12 +115,7 @@ def login_routes(*, entry_page=LOGIN_PAGE, post_page=LOGGED_IN, post_status=200)
 
 
 def wired(test):
-    patcher = mock.patch.dict(portals.PORTALS, {KEY: dataclasses.replace(portals.PORTALS[KEY], wired=True)})
-    env = mock.patch.dict(os.environ, ENV)
-    test.addCleanup(patcher.stop)
-    test.addCleanup(env.stop)
-    patcher.start()
-    env.start()
+    wire(test, KEY, ENV)
 
 
 class RegistryTest(unittest.TestCase):
@@ -232,11 +194,7 @@ class LoginTest(unittest.TestCase):
             tjam.ADAPTER.login(KEY, session=FakeSession(login_routes(entry_page=evil)))
 
     def test_a_login_that_does_not_reach_a_logged_in_page_is_an_error_not_a_success(self):
-        def routes(method, url, kwargs):
-            if url == DESK:
-                return response(200, LOGIN_PAGE)
-            return login_routes()(method, url, kwargs)
-
+        routes = override(login_routes(), lambda url: url == DESK, LOGIN_PAGE, "iso-8859-1")
         with self.assertRaisesRegex(RuntimeError, "authenticated page"):
             tjam.ADAPTER.login(KEY, session=FakeSession(routes))
 
