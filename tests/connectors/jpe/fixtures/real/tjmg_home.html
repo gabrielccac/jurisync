@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.bsn/VU/gortw14/PTP/eewnw18.dtd" >
+<html version="-//W3C//DTD XHTML 1.1//EN" xmlns="http://www.w3.org/1999/xhtml" xmlns:c="http://java.sun.com/jsp/jstl/core">
+    <head>
+        <meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1" />
+        <script src="/rupe/a4j/g/3_3_3.Final/org/ajax4jsf/framework.pack.js.rupe" type="text/javascript"></script><script src="/rupe/a4j/g/3_3_3.Final/org/richfaces/ui.pack.js.rupe" type="text/javascript"></script><link class="component" href="/rupe/a4j/s/3_3_3.Finalorg/richfaces/renderkit/html/css/basic_both.xcss/DATB/eAErWma1MHT5DGkAETcDow__.rupe" rel="stylesheet" type="text/css" /><link class="component" href="/rupe/a4j/s/3_3_3.Finalorg/richfaces/renderkit/html/css/extended_both.xcss/DATB/eAErWma1MHT5DGkAETcDow__.rupe" media="rich-extended-skinning" rel="stylesheet" type="text/css" /><link class="component" href="/rupe/a4j/s/3_3_3.Final/org/richfaces/skin.xcss/DATB/eAErWma1MHT5DGkAETcDow__.rupe" rel="stylesheet" type="text/css" /><script id="org.ajax4jsf.queue_script" type="text/javascript">if (typeof A4J != 'undefined') { if (A4J.AJAX) { with (A4J.AJAX) {if (!EventQueue.getQueue('org.richfaces.queue.global')) { EventQueue.addQueue(new EventQueue('org.richfaces.queue.global',{'size':10} ,{'ignoreDupResponses':true,'status':'_viewRoot:status'} )) };}}};</script><script type="text/javascript">window.RICH_FACES_EXTENDED_SKINNING_ON=true;</script><link rel="shortcut icon" type="image/x-icon" href="/rupe/geral/imagens/icones/favicon.ico" />
+        <link href="/rupe/geral/css/principal.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/css/layout.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/css/mensagens.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/css/rich.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/scripts/easyui/themes/gray/easyui.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/scripts/easyui/themes/icon.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/scripts/menu/menu.css" rel="stylesheet" type="text/css" />
+        <script type="text/javascript" src="/rupe/geral/scripts/functions.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/viewPortFunctions.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/jquery.maskedinput-1.3.min.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/jquery.printElement.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/menu/menu.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/easyui/jquery.easyui.min.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/rupe.js"></script>
+
+        <!-- Espaço utilizado para inserção de css específicos de outros módulos (ou páginas) -->
+        <link href="/rupe/portaljus/css/portaljus.css" rel="stylesheet" type="text/css" />
+        <!-- Espaço utilizado para inserção de arquivos javascript específicos de outros módulos (ou páginas) -->
+        <!-- Arquivos de include Javascript especificos para o modulo portal do jurisdicionado -->
+        <title>Portal do Processo Eletr&ocirc;nico</title>
+        <style type="text/css">
+            .wait * {
+                cursor: wait !important;
+            }
+        </style>
+	</head>
+	<body>
+		<div id="imagemCarregandoPequeno" style="background-image: url('/rupe/geral/imagens/carregando_pequeno.gif'); position: fixed; float: right; top: 10px; left: 97%; display: none; width: 25px; height: 20px; z-index: 100000;"></div>
+		<div id="banner" align="right">
+    <div style="height: 80px; background-image: url(/rupe/geral/imagens/banner_home.jpg); background-position: left; background-repeat: no-repeat;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+                <td style="width: 30%;"><a href="http://www.tjmg.jus.br" target="blank"><img src="/rupe/geral/imagens/logo_tjmg_pequeno.png" align="left" border="0" /></a></td><span id="j_id15">
+                    <td style="width: 40%;"><img src="/rupe/geral/imagens/portal/banner_centro.png" align="center" border="0" /></td>
+                    <td style="width: 30%;"></td></span>
+            </tr>
+        </table>
+    </div>
+		</div>
+		<!--<div style="position: relative; top: 0px;">-->
+		<div id="barraMenu">
+			<div style="height: 34px; top: -3px;">
+				<div id="menuSistema"><ul class="menuSistema"><li><a href="#" class="parent"><span>  Início</span></a><ul><li><a href="/rupe/portaljus/intranet/principal.rupe?localizacaoAtual=526"><span>JPe</span></a></li></ul></li><li><a href="#" class="parent"><span> Cadastro</span></a><ul><li><a href="/rupe/administracao/intranet/usuario/alterarDadosUsuario.rupe?localizacaoAtual=5"><span>Alterar Dados de Usuário</span></a></li><li><a href="/rupe/administracao/intranet/usuario/alterarSenha.rupe?localizacaoAtual=202"><span>Alterar Senha</span></a></li></ul></li><li><a href="#" class="parent"><span> Comunicações</span></a><ul><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=4&prazo=false&localizacaoAtual=365"><span> Manifestadas</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=3&prazo=false&localizacaoAtual=781"><span> Sem Manifestação (Decurso de Prazo)</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=2&prazo=false&localizacaoAtual=363"><span>Lidas</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=1&localizacaoAtual=362"><span>Pendentes de Leitura</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=2&prazo=true&localizacaoAtual=364"><span>Pendentes de Manifestação</span></a></li></ul></li><li><a href="#" class="parent"><span>Consulta</span></a><ul><li><a href="#" class="parent"><span>Processo</span></a><ul><li><a href="/rupe/portaljus/intranet/processo/processos.rupe?acao=0&localizacaoAtual=862"><span>Meus Processos</span></a></li><li><a href="/rupe/portaljus/intranet/processo/processos.rupe?acao=2&localizacaoAtual=681"><span>Todos</span></a></li></ul></li></ul></li><li><a href="#" class="parent"><span>Peticionamento</span></a><ul><li><a href="/rupe/portaljus/intranet/processo/peticionamento/peticionamentoInicial/peticionamentos.rupe?localizacaoAtual=541"><span>Inicial</span></a></li><li><a href="/rupe/portaljus/intranet/processo/processos.rupe"><span>Recursal, Incidental e Intermediária</span></a></li></ul></li><li><a href="/rupe/logout?origem=http://pe.tjmg.jus.br/rupe/portaljus/intranet/principal.rupe?contexto%3Djpe" title="Sair do sistema"><span>Sair</span></a></li></ul>
+				</div>
+			</div><div class="comentario">
+				<!--<div style="position: relative; top: -105px;">-->
+				<div style="clear: both">
+					<div align="left" style="float: left; position: relative; padding: 10px;">
+					</div>
+					<div align="right" style="float: right; padding: 10px;">Você está conectado como <b>54750408429</b>
+					</div>
+				</div>
+				<div align="right" style="float: right; padding-top: 3px; padding-right: 5px; clear: both;">Aten&ccedil;&atilde;o: Seu certificado digital expira no dia 09/11/2027 &agrave;s 14:49
+				</div></div>
+		</div>
+	
+		<!--<div style="position: relative; top: -105px;">-->
+		<div>
+			<div id="tituloPagina" class="tituloPagina" style="padding-bottom: 5px;">
+				<div style="text-align: center; width: 100%; clear: both;">P&aacute;gina Inicial do Portal do Processo Eletr&ocirc;nico
+				</div>
+			</div>
+			<div id="conteudo" align="center">
+        <div class="subTituloPagina">&Aacute;rea do Advogado, Defensor P&uacute;blico, Procurador da Uni&atilde;o, do Estado e do Munic&iacute;pio</div>
+        <div style="height: 400px;"><div class="rich-stglpanel " id="marketPlacePDPJ" style="width: 95%;"><script type="text/javascript">SimpleTogglePanelManager.add(new SimpleTogglePanel("marketPlacePDPJ", 
+            													"true",{onexpand: '',oncollapse: ''}
+            													
+            							 ));</script><form id="marketPlacePDPJ:_form" name="marketPlacePDPJ:_form" method="post" style="margin:0; padding:0; display: inline;" action="/rupe/portaljus/intranet/principal.rupe"><div class="rich-stglpanel-header " id="marketPlacePDPJ_header" onclick="SimpleTogglePanelManager.toggleOnClient(event,'marketPlacePDPJ');"><div class="rich-stglpanel-marker"><div class="rich-stglpnl-marker" id="marketPlacePDPJ_switch_on">&#171;</div><div class="rich-stglpnl-marker" id="marketPlacePDPJ_switch_off" style="display: none">&#187;</div></div>MarketPlace PDPJ&#160;</div><div style="display: none;"><input autocomplete="off" id="marketPlacePDPJ_input" name="marketPlacePDPJ" type="hidden" value="true" /></div><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="e_jc8" /></form><div class="rich-stglpanel-body " id="marketPlacePDPJ_body">
+                 	<div style="margin: 0% auto;  align-items: center;  display: flex;  justify-content: center;  height: 50%;  width: 40%;">
+	                 	<div style="vertical-align: middle;">Para acessar o marketplace da PDPJ, realize o logout no sistema e realize um novo login utilizando as credenciais do PJe/PDPJ
+                 		</div>
+	                 </div></div></div>
+            <div id="divPendenciasPerfilJustica"></div><span id="j_id43"><span id="painelPendencias"><div class="rich-stglpanel " id="painelTotalProcessos" style="width: 95%;"><script type="text/javascript">SimpleTogglePanelManager.add(new SimpleTogglePanel("painelTotalProcessos", 
+            													"false",{onexpand: '',oncollapse: ''}
+            													
+            							 ));</script><form id="painelTotalProcessos:_form" name="painelTotalProcessos:_form" method="post" style="margin:0; padding:0; display: inline;" action="/rupe/portaljus/intranet/principal.rupe"><div class="rich-stglpanel-header " id="painelTotalProcessos_header" onclick="SimpleTogglePanelManager.toggleOnClient(event,'painelTotalProcessos');"><div class="rich-stglpanel-marker"><div class="rich-stglpnl-marker" id="painelTotalProcessos_switch_on" style="display: none">&#171;</div><div class="rich-stglpnl-marker" id="painelTotalProcessos_switch_off">&#187;</div></div>Total de Processos&#160;</div><div style="display: none;"><input autocomplete="off" id="painelTotalProcessos_input" name="painelTotalProcessos" type="hidden" /></div><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="e_jc8" /></form><div class="rich-stglpanel-body " id="painelTotalProcessos_body" style="display: none">
+            <div align="center">
+                <table style="width:50%;">
+                    <tr class="tabela-cabecalho">
+                        <td style="width:40%;"></td>
+                        <td style="width:30%;" align="center"><b>Polo Ativo</b></td>
+                        <td style="width:30%;" align="center"><b>Polo Passivo</b></td>
+                    </tr>
+                    <tr class="tabela-linhaPar">
+                        <td><b>Ativos</b></td>
+                        <td align="right">29</td>
+                        <td align="right">4</td>
+                    </tr>
+                    <tr class="tabela-linhaImpar">
+                        <td><b>Arquivados</b></td>
+                        <td align="right">0</td>
+                        <td align="right">0</td>
+                    </tr>
+                        <tr class="tabela-linhaPar">
+                            <td><b>N&atilde;o protocolizados</b></td>
+                            <td align="right">0</td>
+                            <td align="right">-</td>
+                        </tr>
+                </table>
+            </div></div></div><div class="rich-stglpanel " id="painelSessaoJudicial" style="width: 95%;"><script type="text/javascript">SimpleTogglePanelManager.add(new SimpleTogglePanel("painelSessaoJudicial", 
+            													"false",{onexpand: '',oncollapse: ''}
+            													
+            							 ));</script><form id="painelSessaoJudicial:_form" name="painelSessaoJudicial:_form" method="post" style="margin:0; padding:0; display: inline;" action="/rupe/portaljus/intranet/principal.rupe"><div class="rich-stglpanel-header " id="painelSessaoJudicial_header" onclick="SimpleTogglePanelManager.toggleOnClient(event,'painelSessaoJudicial');"><div class="rich-stglpanel-marker"><div class="rich-stglpnl-marker" id="painelSessaoJudicial_switch_on" style="display: none">&#171;</div><div class="rich-stglpnl-marker" id="painelSessaoJudicial_switch_off">&#187;</div></div>Total de Processos em Sess&atilde;o de Julgamento&#160;</div><div style="display: none;"><input autocomplete="off" id="painelSessaoJudicial_input" name="painelSessaoJudicial" type="hidden" /></div><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="e_jc8" /></form><div class="rich-stglpanel-body " id="painelSessaoJudicial_body" style="display: none">
+            <div align="center">
+                <table style="width:50%;">
+                    <tr class="tabela-cabecalho">
+                        <td style="width:70%;" align="center"><b>Pauta</b></td>
+                        <td style="width:30%;" align="center"><b>Total</b></td>
+                    </tr>
+<form id="j_id49" name="j_id49" method="post" action="/rupe/portaljus/intranet/principal.rupe" enctype="application/x-www-form-urlencoded">
+<input type="hidden" name="j_id49" value="j_id49" />
+<table class="rich-table " id="j_id49:itensSessaoJulgamento" style="list-style:none; border: none" border="0" cellpadding="0" cellspacing="0" width="50%"><colgroup span="2"></colgroup><tbody id="j_id49:itensSessaoJulgamento:tb"><tr class="rich-table-row rich-table-firstrow tabela-linhaPar"><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:0:j_id50" style="text-align:center; border: none" width="70%">09/12/2026 13:30</td><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:0:j_id52" style="text-align:right; border: none" width="30%">
+                                 <a href="https://pe.tjmg.jus.br/rupe/portaljus/intranet/processo/processos.rupe?dataJulgamento=2026-12-09 13:30:00.0">
+                                     1
+                                 </a></td></tr><tr class="rich-table-row  tabela-linhaImpar"><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:1:j_id50" style="text-align:center; border: none" width="70%">03/12/2026 13:30</td><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:1:j_id52" style="text-align:right; border: none" width="30%">
+                                 <a href="https://pe.tjmg.jus.br/rupe/portaljus/intranet/processo/processos.rupe?dataJulgamento=2026-12-03 13:30:00.0">
+                                     1
+                                 </a></td></tr><tr class="rich-table-row tabela-linhaPar"><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:2:j_id50" style="text-align:center; border: none" width="70%">10/12/2026 08:00</td><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:2:j_id52" style="text-align:right; border: none" width="30%">
+                                 <a href="https://pe.tjmg.jus.br/rupe/portaljus/intranet/processo/processos.rupe?dataJulgamento=2026-12-10 08:00:00.0">
+                                     1
+                                 </a></td></tr><tr class="rich-table-row  tabela-linhaImpar"><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:3:j_id50" style="text-align:center; border: none" width="70%">14/12/2026 00:00</td><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:3:j_id52" style="text-align:right; border: none" width="30%">
+                                 <a href="https://pe.tjmg.jus.br/rupe/portaljus/intranet/processo/processos.rupe?dataJulgamento=2026-12-14 00:00:00.0">
+                                     1
+                                 </a></td></tr><tr class="rich-table-row tabela-linhaPar"><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:4:j_id50" style="text-align:center; border: none" width="70%">14/12/2026 00:00</td><td class="rich-table-cell " id="j_id49:itensSessaoJulgamento:4:j_id52" style="text-align:right; border: none" width="30%">
+                                 <a href="https://pe.tjmg.jus.br/rupe/portaljus/intranet/processo/processos.rupe?dataJulgamento=2026-12-14 00:00:00.0">
+                                     1
+                                 </a></td></tr></tbody></table><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="e_jc8" />
+</form>
+                </table>
+            </div></div></div></span></span>
+            <iframe id="iframePendenciasPerfilJustica" src="/rupe/justica/intranet/pendenciasPerfilJustica.rupe" border="none" style="display:none"></iframe>
+        </div>
+        <script type="text/javascript">
+            var divPendenciasPerfilJustica = jQuery('#divPendenciasPerfilJustica');
+            var iframePendenciasPerfilJustica = document.getElementById('iframePendenciasPerfilJustica');
+            iframePendenciasPerfilJustica.onload = function () {
+                divPendenciasPerfilJustica.append(this.contentWindow.document.body.innerHTML);
+            };
+        </script><span id="j_id67" style="display:none"><script type="text/javascript">new Richfaces.hotKey('j_id67','esc','', {timing:'immediate',disableInInput:false}, function(event) { Richfaces.hideModalPanel('popupMensagemPlantao'); });</script></span>
+			</div>
+		</div>
+		<div align="center" id="rodape" class="tRodape">
+				<div class="conteudoRodape">
+					<div class="conteudoCopyright">
+						<span id="copyright"></span>
+					</div>
+					<div class="versaoSistema">v9.33.11_20261118110524</div>
+				</div>
+		</div><div id="panelStatus" style="display: none;"><input autocomplete="off" id="panelStatusOpenedState" name="panelStatusOpenedState" type="hidden" /><div class="rich-modalpanel " id="panelStatusContainer" style="position: absolute; display: none; z-index: 100; background-color: inherit;"><div class="rich-mpnl-mask-div-opaque rich-mpnl-mask-div" id="panelStatusDiv" style="z-index: -1;"><button class="rich-mpnl-button" id="panelStatusFirstHref"></button></div><div class="rich-mpnl-panel"><div class="rich-mp-container" id="panelStatusCDiv" style="position: absolute; left: 0px; top: 0px; z-index: 9;"><div class="rich-mpnl-shadow" id="panelStatusShadowDiv"></div><div class="rich-mpnl-ovf-hd rich-mpnl-trim rich-mpnl-content" id="panelStatusContentDiv"><table border="0" cellpadding="0" cellspacing="0" class="rich-mp-content-table" id="panelStatusContentTable" style="height: 100%; width: 100%;"><tr style="height: 99%"><td class="rich-mpnl-body" valign="top"><table>
+<tbody>
+<tr>
+<td>
+				<center>Aguarde</center>
+				<img src="/rupe/geral/imagens/carregando.gif" alt="Carregando..." style="border: 0px" /></td>
+</tr>
+</tbody>
+</table>
+</td></tr></table></div><div class="rich-mpnl-resizer" id="panelStatusResizerN" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerE" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerS" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerW" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSWL" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNWL" style="height: 40px; width: 4px;"></div></div></div><div class="rich-mpnl-mask-div rich-mpnl-mask-div-transparent" id="panelStatusCursorDiv" style="z-index: -200;"><button class="rich-mpnl-button" id="panelStatusLastHref"></button></div><script type="text/javascript">new ModalPanel('panelStatus',
+				{
+					width: 230,
+					height: 50,
+
+					minWidth: -1,
+					minHeight: -1,
+
+					resizeable: true,
+					moveable: true,
+
+					left: "auto",
+					top: "auto",
+
+					zindex: 100,onresize: '',onmove: '',onshow: '',onhide: '',onbeforeshow: '',onbeforehide: '',
+					domElementAttachment: "",				
+					keepVisualState: false,
+					showWhenRendered: false,
+					selectBehavior: "disable",
+
+					autosized: false,
+					overlapEmbedObjects: false});</script></div><script type="text/javascript"></script></div><span id="j_id73:status"><span id="j_id73:status.start" style="display: none"></span><script type="text/javascript">
+window.document.getElementById('j_id73:status.start').onstart=function(){Richfaces.showModalPanel('panelStatus');;};
+</script><span id="j_id73:status.stop"></span><script type="text/javascript">
+window.document.getElementById('j_id73:status.stop').onstop=function(){document.getElementById('panelStatus').component.hide();};
+</script></span><div id="panelStatusFracionado" style="display: none;"><input autocomplete="off" id="panelStatusFracionadoOpenedState" name="panelStatusFracionadoOpenedState" type="hidden" /><div class="rich-modalpanel " id="panelStatusFracionadoContainer" style="position: absolute; display: none; z-index: 100; background-color: inherit;"><div class="rich-mpnl-mask-div-opaque rich-mpnl-mask-div" id="panelStatusFracionadoDiv" style="z-index: -1;"><button class="rich-mpnl-button" id="panelStatusFracionadoFirstHref"></button></div><div class="rich-mpnl-panel"><div class="rich-mp-container" id="panelStatusFracionadoCDiv" style="position: absolute; left: 0px; top: 0px; z-index: 9;"><div class="rich-mpnl-shadow" id="panelStatusFracionadoShadowDiv"></div><div class="rich-mpnl-ovf-hd rich-mpnl-trim rich-mpnl-content" id="panelStatusFracionadoContentDiv"><table border="0" cellpadding="0" cellspacing="0" class="rich-mp-content-table" id="panelStatusFracionadoContentTable" style="height: 100%; width: 100%;"><tr style="height: 99%"><td class="rich-mpnl-body" valign="top"><table>
+<tbody>
+<tr>
+<td>
+				<center>Aguarde a importa&ccedil;&atilde;o fracionada</center>
+				<img src="/rupe/geral/imagens/carregando.gif" alt="Carregando..." style="border: 0px" /></td>
+</tr>
+</tbody>
+</table>
+</td></tr></table></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerN" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerE" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerS" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerW" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSWL" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNWL" style="height: 40px; width: 4px;"></div></div></div><div class="rich-mpnl-mask-div rich-mpnl-mask-div-transparent" id="panelStatusFracionadoCursorDiv" style="z-index: -200;"><button class="rich-mpnl-button" id="panelStatusFracionadoLastHref"></button></div><script type="text/javascript">new ModalPanel('panelStatusFracionado',
+				{
+					width: 230,
+					height: 50,
+
+					minWidth: -1,
+					minHeight: -1,
+
+					resizeable: true,
+					moveable: true,
+
+					left: "auto",
+					top: "auto",
+
+					zindex: 100,onresize: '',onmove: '',onshow: '',onhide: '',onbeforeshow: '',onbeforehide: '',
+					domElementAttachment: "",				
+					keepVisualState: false,
+					showWhenRendered: false,
+					selectBehavior: "disable",
+
+					autosized: false,
+					overlapEmbedObjects: false});</script></div><script type="text/javascript"></script></div><span id="j_id76:status"><span id="j_id76:status.start" style="display: none"></span><script type="text/javascript">
+window.document.getElementById('j_id76:status.start').onstart=function(){Richfaces.showModalPanel('panelStatusFracionado');;};
+</script><span id="j_id76:status.stop"></span><script type="text/javascript">
+window.document.getElementById('j_id76:status.stop').onstop=function(){document.getElementById('panelStatusFracionado').component.hide();};
+</script></span><span id="_viewRoot:status"><span id="_viewRoot:status.start" style="display: none"></span><script type="text/javascript">
+window.document.getElementById('_viewRoot:status.start').onstart=function(){jQuery('#imagemCarregandoPequeno').show(); jQuery('html').addClass('wait');;};
+</script><span id="_viewRoot:status.stop"></span><script type="text/javascript">
+window.document.getElementById('_viewRoot:status.stop').onstop=function(){jQuery('#imagemCarregandoPequeno').hide(); jQuery('html').removeClass('wait');;};
+</script></span>
+		<!-- Criação do painel de mensagens -->
+    <div id="messagesPanel" title="Aten&ccedil;&atilde;o" style="display:none; overflow: auto; height: auto; width: auto; padding-left: 5px; padding-right: 5px; max-height: 500px">
+        <table class="blank" cellpadding="3" style="width: auto;">
+            <tr>
+                <td><span id="painelMensagens" style="width: auto;"></span>
+                </td>
+            </tr>
+        </table>
+        <hr style="border: 1px dashed #D3D3D3;" />
+        <div style="padding-bottom: 5px;"><span style="color: gray">ESC para fechar.</span>
+        </div>
+    </div>
+		<br />
+		<br />
+
+		<script type="text/javascript" src="/rupe/geral/scripts/footer/copyright.js"></script>
+	</body>
+</html>
