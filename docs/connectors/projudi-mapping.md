@@ -83,3 +83,39 @@ Regras:
 - TJAM: rotas autenticadas de busca/movimentações/documentos não mapeadas.
 - Nenhum tribunal além do TJGO expôs A1/mTLS na sondagem pública.
 - Consulta pública com captcha não serve de fallback automatizado.
+
+## Formato comum e ciência informada (30/11/2026, JURI-26 Frente B)
+
+- **Respostas** (docs/padroes.md, seção 6): as listas (`projudi_list_intimacoes`, `projudi_list_processes`,
+  `projudi_list_audiencias`) mantêm os grupos de antes (`items`, `lists`, `groups`, `categories`, `diario`) e
+  ganham `returned`, `total` e `next`: `{"maxPages": n}` quando uma lista parou em `maxPages` com páginas sobrando
+  (antes o TJPR cortava em 200 linhas sem avisar) e `{"offset": n}` quando as linhas lidas não cabem nos 60k da
+  resposta. Toda linha traz `processNumber` (no TJGO, o número curto da lista, repetido em `shortNumber`), datas ISO
+  com `<campo>Text` por um ciclo e `null` no vazio, e `parties: [{pole, role, name}]` ao lado de `partes`. As linhas
+  do TJGO ganham `cienciaPendente`. O `projudi_get_process` traz `processNumber` (TJGO também `shortNumber`), partes
+  com `pole` e datas ISO nos movimentos e nas tabelas do recurso.
+- **Ciência só informada** (regra do Gabriel, 30/11/2026, todos os portais): nenhuma tool recusa por ciência e não
+  há `ciencia_on_read`; o `acknowledgeCiencia` segue aceito e ignorado por um ciclo, para um agente que ainda o
+  mande não levar erro de schema. `projudi_get_process` e `projudi_list_documents` abrem o processo,
+  então fazem a mesma checagem das leituras de documento **antes** da busca e respondem com o bloco `ciencia`:
+  `pendente` (há comunicação aguardando ciência; abrir os autos ou ler documentos pode registrá-la), `nenhuma` ou
+  `desconhecida` (listas ilegíveis, ou o TJBA, que não tem lista de pendentes no conector; `motivo` diz por quê).
+  `projudi_read_documents`/`projudi_download_document` leem e respondem `dada` quando havia comunicação pendente. O
+  bloco traz `aviso` e a descrição das tools diz que abrir os autos ou documentos pode registrar ciência; quem decide
+  é o agente do cliente. Se abrir a capa registra ciência nunca foi observado; o conector avisa como se registrasse.
+- **Intimação sem leitura no próprio processo** (TJAM/TJPR): a tabela de intimações do recurso não tem coluna de
+  destinatário (cabeçalho observado: Data de Leitura, Prazo, Data Cumprimento, Data Decurso, Data Interrupção,
+  Status, Tipo e, no TJAM, DJEN), então não dá para mapear de quem é a linha "Aguardando início" sem leitura. Linha
+  sem nenhuma data de leitura, cumprimento, decurso, renúncia ou interrupção (do recurso, ou de um movimento quando
+  as intimações dele foram lidas) deixa o bloco `ciencia` do `projudi_get_process` e das leituras de documento
+  em `desconhecida`, com as linhas em `intimacoes`; a leitura não é recusada.
+- **`ultimoDia`** (TJPR, Mesa): a linha aguardando ciência sai com `prazoFinal` = último dia para ler, como
+  `estimado`; depois dele o portal lê sozinho e o prazo começa. As listas do menu (TJAM) não têm essa coluna.
+- **Mesa "Últimas movimentações"** (TJPR e TJAM): `projudi_list_movimentacoes` posta a aba
+  (`mesaAdvogado.do?actionType=listaUltimasMovimentacoes`, `selectedIcon=tabUltimasMovimentacoes`) página a página, 20
+  linhas cada: `dataHora`, `processNumber` (a aba imprime 20 dígitos), `instance`, `parte`, `movimentacao` e
+  `complemento`, mais a janela do título (`window`, "últimos 10 dias"). Na exploração a aba mostrou 20 linhas com
+  `pageSize=100` e a navegação contou páginas de 100; por isso a leitura para (`complete=false`) se uma página não
+  começar onde a anterior terminou.
+- **TJGO audiências (B4)**: pendente. As duas contas tinham as listas de audiências e sessões vazias, então o layout
+  das linhas nunca foi visto; `projudi_list_audiencias` do TJGO continua `supported=false`, agora com o envelope.

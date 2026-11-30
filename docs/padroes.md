@@ -189,10 +189,14 @@ Helpers em `jurisync.core.responses`:
   quando esta tool não lê mais. A chamada nova lê de novo desde a primeira página. Conector novo usa o envelope; os antigos migram
   quando forem tocados, mantendo as chaves que as skills já leem. Já migradas: `pje_list_intimacoes`,
   `pje_list_processes`, `eproc_list_intimacoes`, `eproc_list_processes` e as listas do menu do Eproc
-  (`eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`; `responses.ENVELOPE` é a frase da
-  descrição) e todas as listas do e-SAJ (`esaj_list_intimacoes`, `esaj_list_messages`, `esaj_list_tasks`,
-  `esaj_list_processes`, `esaj_list_documents`).
-- **Número do processo:** todo item que é de um processo traz `processNumber` (CNJ com pontuação). Nas linhas do
+  (`eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`), todas as
+  listas do e-SAJ (`esaj_list_intimacoes`, `esaj_list_messages`, `esaj_list_tasks`, `esaj_list_processes`,
+  `esaj_list_documents`) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
+  `projudi_list_audiencias`; as linhas ficam nos grupos de antes, `lists`, `groups`, `categories`, `diario`, e o
+  envelope conta todas). `responses.ENVELOPE` é a frase da descrição.
+- **Número do processo:** todo item que é de um processo traz `processNumber` (CNJ com pontuação). As listas do
+  Projudi TJGO só mostram o número curto (`0000000-00`): ali `processNumber` é esse número, repetido em `shortNumber`,
+  que as tools aceitam; o `projudi_get_process` do TJGO traz o CNJ e o `shortNumber`. Nas linhas do
   Eproc (filas, Relação de Processos, pautas e audiências) `number` continua por um ciclo como cópia.
 - **Partes:** `parties: [{pole, role, name, taxId?}]`; `pole` é `active`, `passive` ou `other`,
   `role` o papel processual (ou `null` onde a lista só mostra os dois lados) e `taxId` sai com o CPF mascarado

@@ -372,7 +372,10 @@ class DocumentReadTest(unittest.TestCase):
 
     def test_pdf_text_and_access_denied_are_reported_per_document(self):
         number, results, ciencia = self.read(["100", "101"])
-        self.assertEqual(ciencia, {"estado": "nenhuma"})
+        self.assertEqual(ciencia["estado"], "desconhecida")
+        self.assertEqual(
+            ciencia["motivo"], "Projudi TJGO has no list of communications awaiting ciência in this connector"
+        )
         self.assertEqual(number, NUMBER)
         self.assertEqual([r["extractionStatus"] for r in results], ["extracted", "access_denied"])
         self.assertIn("Peticao inicial ficticia", results[0]["text"])
@@ -474,7 +477,7 @@ class ServerTest(unittest.TestCase):
         portal = listed["projudi_get_process"].input_schema["properties"]["portal"]
         self.assertEqual((portal.get("default"), portal.get("enum", [portal.get("const")])), ("tjam-1g", ["tjam-1g"]))
 
-    def test_tools_take_a_portal_and_only_the_document_reads_are_not_read_only(self):
+    def test_tools_take_a_portal_and_only_what_opens_a_process_is_not_read_only(self):
         async def tools():
             async with Client(server.create_server()) as client:
                 return {tool.name: tool for tool in (await client.list_tools()).tools}
@@ -488,14 +491,16 @@ class ServerTest(unittest.TestCase):
                 "projudi_list_audiencias",
                 "projudi_list_documents",
                 "projudi_list_intimacoes",
+                "projudi_list_movimentacoes",
                 "projudi_list_processes",
                 "projudi_read_documents",
             ],
         )
-        reads = {"projudi_download_document", "projudi_read_documents"}
+        # Opening the process itself may count as reading a pending intimação: reported, never refused.
+        reads = {"projudi_download_document", "projudi_get_process", "projudi_list_documents", "projudi_read_documents"}
         for tool in listed.values():
             with self.subTest(tool=tool.name):
-                # A download writes a file and, like a read, may register a ciência once acknowledged.
+                # A download writes a file and, like a read, may register a ciência.
                 self.assertEqual(tool.annotations.read_only_hint, tool.name not in reads)
                 # A ciência starts a deadline: destructive, the same rule in every portal.
                 self.assertEqual(tool.annotations.destructive_hint, tool.name in reads)
@@ -505,9 +510,14 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(portal.get("enum", [portal.get("const")]), ["tjgo-1g", "tjpr-projudi-1g", "tjam-1g"])
                 self.assertNotIn("portal", tool.input_schema.get("required", []))
                 if tool.name in reads:
-                    acknowledge = tool.input_schema["properties"]["acknowledgeCiencia"]
-                    self.assertIsNone(acknowledge.get("default"))
+                    # Accepted and ignored for one cycle: an agent that still sends it gets no schema error.
+                    ignored = tool.input_schema["properties"]["acknowledgeCiencia"]
+                    self.assertIsNone(ignored.get("default"))
+                    self.assertTrue(ignored["description"].startswith("Ignored"))
                     self.assertNotIn("acknowledgeCiencia", tool.input_schema.get("required", []))
+                    self.assertIn("acknowledgeCiencia is ignored", tool.description)
+                else:
+                    self.assertNotIn("acknowledgeCiencia", tool.input_schema["properties"])
 
     def test_list_options_are_tjam_only_and_reach_its_adapter(self):
         refused = self.call("projudi_list_intimacoes", {"portal": "tjgo-1g", "lists": ["novas"]})
