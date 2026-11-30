@@ -54,8 +54,9 @@ CIENCIA_INFO = (
 )
 # projudi_get_process and projudi_list_documents open the process itself: the same check, before the search.
 PROCESS_INFO = (
-    "Ciência: the lawyer's pending lists are checked before the process is opened (never a refusal) and the ciencia block reports 'nenhuma', 'pendente' (a communication of "
-    "this process awaits ciência: reading its documents may register it) or 'desconhecida' (motivo says why). Unless "
+    "Ciência: opening the process itself may register a pending ciência (never observed, so assume it can). The "
+    "lawyer's pending lists are checked first (never a refusal) and the ciencia block reports 'nenhuma', 'pendente' "
+    "(intimacoes lists what awaits ciência) or 'desconhecida' (motivo says why). Unless "
     "'nenhuma', tell the user the aviso."
 )
 # The download repeats the rule in short; the full one is on projudi_read_documents.
@@ -258,8 +259,7 @@ def create_server(keys=None):
         description=(
             "Read one Projudi process: case data, parties [{pole, role, name}], movements and each movement's "
             "file ids. " + PROCESS_INFO + "\n"
-            "Cost: include_documents and include_intimacoes add requests (one per movement with intimações; this "
-            "registers no reading).\n"
+            "Cost: include_documents and include_intimacoes add requests (no reading registered).\n"
             "Answer: processNumber; desk-list portals: a 2º grau number opens the recurso (instance '2', with its"
             " intimacoes, sessoes and publicacoes), a 1º grau one adds the Dados do Processo tab to fields. " + DATES
         ),

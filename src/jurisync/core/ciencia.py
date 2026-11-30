@@ -32,7 +32,7 @@ RULE = (
     "with intimacoes when known and an aviso. Unless 'nenhuma', tell the user the aviso and note it in the task."
 )
 # acknowledgeCiencia left the tools (JURI-37 S1): a caller that still sends it is not refused, because the MCP SDK
-# drops an argument a tool does not declare (tests/core/test_retired_arguments.py).
+# drops an argument a tool does not declare (tests/hosted/test_tool_surface.py).
 
 
 def report(state, aviso="", intimacoes=()):

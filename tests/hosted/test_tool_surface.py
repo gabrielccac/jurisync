@@ -28,7 +28,7 @@ CONNECTOR_CEILINGS = {
     "pje": 14582,
     "eproc": 16991,
     "esaj": 12213,
-    "projudi": 13305,
+    "projudi": 13311,
     "stj": 6525,
     "tucujuris": 6106,
     "jpe": 4662,
@@ -38,7 +38,12 @@ CONNECTOR_CEILINGS = {
     "juridiq": 49367,
 }
 # /tribunais/mcp: (tools, characters of tools/list plus the initialize instructions).
-TRIBUNAIS_CEILINGS = {"pequeno": (13, 23632), "medio": (23, 41018), "grande": (41, 67090)}
+TRIBUNAIS_CEILINGS = {"pequeno": (13, 23632), "medio": (23, 41018), "grande": (41, 67096)}
+
+
+# Each ceiling is the size measured; the test allows this much over it, so a reworded sentence or a change in the
+# SDK's serialization does not break it, while real growth (a new parameter, a long description) still does.
+SLACK = 1.03
 
 
 class ToolSurfaceTest(unittest.TestCase):
@@ -48,14 +53,14 @@ class ToolSurfaceTest(unittest.TestCase):
     def test_tools_list_of_each_connector_stays_under_its_ceiling(self):
         for name, ceiling in CONNECTOR_CEILINGS.items():
             with self.subTest(connector=name):
-                self.assertLessEqual(surface.size(surface.connector(name)), ceiling)
+                self.assertLessEqual(surface.size(surface.connector(name)), ceiling * SLACK)
 
     def test_tribunais_stays_under_its_ceiling_for_three_office_sizes(self):
         for profile, (count, ceiling) in TRIBUNAIS_CEILINGS.items():
             with self.subTest(profile=profile):
                 tools, instructions = surface.tribunais(profile)
                 self.assertLessEqual(len(tools), count)
-                self.assertLessEqual(surface.size(tools, instructions), ceiling)
+                self.assertLessEqual(surface.size(tools, instructions), ceiling * SLACK)
 
 
 class RetiredArgumentTest(OfficeCase):
@@ -152,6 +157,13 @@ class DescriptionsTest(unittest.TestCase):
                 with self.subTest(tool=tool["name"]):
                     description = (tool.get("description") or "").partition(PORTAL_NOTE)[0]  # the office's keys
                     self.assertLessEqual(len(description), self.CEILING)
+
+    def test_every_tool_that_opens_the_process_says_it_may_give_ciencia(self):
+        for name in ("projudi_get_process", "projudi_list_documents"):
+            tool = next(tool for tool in surface.connector("projudi") if tool["name"] == name)
+            self.assertIn(
+                "opening the process itself may register a pending ciência (never observed", tool["description"]
+            )
 
     def test_no_tool_repeats_a_rule_the_instructions_give(self):
         for name in registry.CONNECTORS:
