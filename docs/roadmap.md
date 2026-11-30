@@ -1,8 +1,7 @@
 # Roadmap do Jurisync (23/11/2026)
 
-Documento único de planejamento. Substitui `implementation-plan.md`, `rollout-plan.md`,
-`remote-mcp-migration-plan.md`, `architecture-review-2026-11-10.md`, `review-2026-11.md`, `sync-plan.md` e
-`backlog.md` (em `docs/archive/`, só como histórico). Referência que continua valendo: `architecture.md`,
+Documento único de planejamento. Substituiu os planos, revisões e o backlog antigos, que ficam só no histórico do git.
+Referência que continua valendo: `architecture.md`,
 `hosted.md`, `performance.md`, `service-layer-design.md` (desenho para depois), `connectors/`.
 
 ## Estado atual (conferido no código)
@@ -123,7 +122,7 @@ Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explica
 
 ## Pendências conhecidas
 
-Do antigo `backlog.md` e dos planos arquivados, ainda abertas e não cobertas acima:
+Do antigo backlog e dos planos antigos, ainda abertas e não cobertas acima:
 
 - **Página do escritório** (cadastro self-service de senha, TOTP/QR, A1): lógica pronta em `hosted/access.py`, tela
   não existe. Até lá, troca de credencial = novo pacote + `secrets import-bundle --check`.

@@ -2,9 +2,9 @@
 
 > Desenho para depois; ver roadmap.md.
 
-Base: o mapa do código de 16/11 (`hosted/`, conectores, `docs/performance.md`,
-`docs/archive/architecture-review-2026-11-10.md`) e a pesquisa de 16/11 sobre servidores MCP para agentes (fontes no
-fim). Substituiu as fases C–E de `docs/archive/rollout-plan.md` e detalha `docs/archive/sync-plan.md`.
+Base: o mapa do código de 16/11 (`hosted/`, conectores, `docs/performance.md`, a revisão de arquitetura de 10/11) e a
+pesquisa de 16/11 sobre servidores MCP para agentes (fontes no fim). Substituiu as fases C–E do antigo plano de rollout
+e detalha o antigo plano de sincronização (os dois só no histórico do git).
 
 ## 1. Problema medido
 
