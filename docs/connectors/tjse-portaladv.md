@@ -1,27 +1,70 @@
-# TJSE — Portal da Advocacia e Defensoria Pública
+# TJSE — Portal da Advocacia e Defensoria Pública (tjnet)
 
-Inspeção pública em 13/11/2026; zero tentativas de autenticação.
+Conector `connectors/tjnet`, servidor MCP `jurisync-tjnet` (`python -m jurisync.connectors.tjnet.server`), no grupo
+`tribunais` do servidor hospedado. Portal `tjse-portaladv` em `portals.py` (sistema `tjnet`, prefixo
+`TJSE_PORTALADV`, CNJ J=8, TR=25). O host é o site público do TJSE, por isso um número sozinho nunca aponta para cá.
 
-- Entrada: <https://www.tjse.jus.br/portaldoadvogado/>.
-- Destino autenticado indicado pelo JavaScript público:
-  <https://www.tjse.jus.br/tjnet/portaladv/index.wsp>.
-- O formulário público pede **CPF, senha e CAPTCHA de imagem**.
-- A imagem vem de `/tjnet/Captcha.jpg`.
-- O JavaScript envia o login para `/tjnet/portaladv/loginjsoncpf.wsp`.
-- Há uma janela de validação em duas etapas e chamadas para
-  `/autenticacao/rest/auth/generate2f` e `/autenticacao/rest/auth/validateToken`.
-  Essa etapa não foi alcançada; não foi atribuído a ela nenhum QR da cliente.
-- Nenhuma opção de login A1 foi encontrada no formulário observado.
+Este portal não é o Eproc do TJSE (`tjse-1g`/`tjse-2g`): a conta do advogado no Portal do Advogado não serve no
+SSO do Eproc.
 
-**Resultado: precisa de uma pessoa.** O CAPTCHA já aparece antes da autenticação.
-Nenhum CAPTCHA foi resolvido, nenhuma senha enviada e nenhum processo/documento
-lido. A existência da janela de segundo fator no HTML inicial não comprova senha
-aceita ou envio de código.
+## Login (mapeado em 30/11/2026 pelo JavaScript público, só com GETs)
 
-O sistema não foi registrado como conector operacional. Não foi inventado um
-fluxo de leitura pós-login nem criado um adaptador que pareça validado. Antes de
-implementar autenticação e leituras reais, precisa-se de uma sessão autorizada
-após a etapa humana e da senha do Portal do Advogado, caso não esteja disponível.
+1. `GET /portaldoadvogado/`: o formulário com CPF, senha e CAPTCHA.
+2. `GET /tjnet/Captcha.jpg`: PNG com 6 dígitos pretos sobre fundo transparente, sem ruído. A imagem vale para o
+   cookie da sessão. O conector põe a imagem sobre fundo branco e só responde quando duas leituras concordam (OCR local
+   e modelo, ou o modelo duas vezes; `core.image_captcha`, pago por `JURISYNC_CAPTCHA_API_KEY` ou
+   `OPENROUTER_API_KEY`). Se não concordarem, busca outra imagem, até 3. Nenhuma senha é enviada antes disso.
+3. `POST /tjnet/portaladv/loginjsoncpf.wsp` (formulário) com `tmp.cpf` (só dígitos), `tmp.senha` (o **MD5 hex da
+   senha**, calculado na página por `calcMD5`) e `tmp.valorcaptcha`. A resposta JSON traz:
+   - `erro` ou `dados_incorretos` + `msg`: recusa (`LoginRejected`; `captcha` quando a mensagem fala do CAPTCHA);
+   - `msg_oab_suspensa`: conta suspensa (`blocked`);
+   - `validaToken == "0"`: entra direto no painel;
+   - `params2FA`: texto `[e-mails],[telefones]`; segue o segundo fator.
+4. `POST /autenticacao/rest/auth/generate2f` (JSON `{listaEmails, listaNumeroCelular: []}`): o próprio navegador pede
+   o envio do código por e-mail e recebe `tokenIdentificacaoEmail`.
+5. `POST /autenticacao/rest/auth/validateToken` (JSON `{tokenIdentificacao, tokenValidacao, cpf}`): 200 abre
+   `/tjnet/portaladv/index.wsp`; 401 é código errado (`otp_refused`).
 
-Fontes primárias: [área do advogado do TJSE](https://www.tjse.jus.br/portal/advogado),
-[entrada e JavaScript público do portal](https://www.tjse.jus.br/portaldoadvogado/).
+O portal **não oferece "lembrar este dispositivo"**: todo login novo pede código.
+
+A senha vai uma vez por login, e uma recusa nunca é repetida (o pool bloqueia novos logins até o fim do intervalo).
+
+### O código do e-mail
+
+O código chega a uma pessoa, não ao servidor. Há dois modos, e nos dois a senha não é reenviada enquanto o código é
+esperado:
+
+- **Hospedado ou servidor local:** a leitura que precisou do login devolve o erro `[code_required]` com os e-mails
+  mascarados. O login pela metade (cookies e token) fica em memória por 10 minutos (`client.CODE_TTL`). O agente pede
+  o código ao usuário, chama `tjnet_verify_login_code(code)` e repete a leitura. Passados os 10 minutos, a próxima
+  leitura começa um login novo.
+- **Terminal:** `client.login(ask_code=...)` pede o código na hora (`input()`).
+
+Variáveis: `TJSE_PORTALADV_USERNAME` (o CPF) e `TJSE_PORTALADV_PASSWORD`. Método no `portals.toml`:
+`password_email`.
+
+## Leituras
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `tjnet_get_panel()` | Título e entradas do menu do painel (rótulo e caminho), só as que o `guard` aceita. |
+| `tjnet_list_intimacoes()` | Abre a entrada do menu de intimações e lê a tabela como o portal mostra: `processNumber` (CNJ da linha) e `columns`. Bloco `ciencia`: `pendente` com os processos listados. |
+| `tjnet_list_processes(query)` | Abre a entrada "Meus Processos" e lê a tabela; `query` filtra por dígitos ou parte do nome da parte. |
+| `tjnet_verify_login_code(code)` | Entrega o código do e-mail ao login que espera por ele. |
+
+As páginas do painel ainda não tinham sido vistas logado quando o conector foi escrito: a entrada do menu é escolhida
+pelo rótulo, e as tabelas são lidas pela linha de cabeçalho. Uma página sem tabela devolve `recognized: false`, e um
+painel sem a entrada devolve `NotRecognized` com os rótulos que tem, em vez de um palpite.
+
+## Segurança e ciência
+
+`client.guard` aceita só `www.tjse.jus.br` na porta padrão: GETs na página de login, no CAPTCHA e em
+`/tjnet/portaladv/*.wsp`, e exatamente os três POSTs do login. Recusa antes de enviar qualquer caminho com sair,
+logout, senha, alterar, excluir, cadastro, credenciamento, peticionamento ou protocolo.
+
+Pela Lei 11.419/2006, art. 5º, a intimação eletrônica se considera feita quando o advogado a consulta no portal. O
+manual diz o mesmo de clicar no processo no relatório de intimações. Por isso nenhum link de linha das listas é
+seguido: as linhas são lidas como estão, e o bloco `ciencia` informa as pendentes.
+
+Fontes: [entrada e JavaScript público do portal](https://www.tjse.jus.br/portaldoadvogado/), manual do Portal do
+Advogado (`portal_advogado.pdf`, linkado na entrada).
