@@ -234,5 +234,5 @@ manual and read-only.
 ## Docs
 
 - [Architecture](docs/architecture.md) — boundaries, sessions, safety rules
-- [Connector references](docs/connectors/) — endpoints, TRF5 filing, Eproc captures, Tramitação
+- [Connector references](docs/connectors/) — endpoints, TRF5 filing, one note per portal family
 - [Roadmap](docs/roadmap.md)
