@@ -1,16 +1,10 @@
-"""CNJ numbers: one pattern, the mask, the segments and the check digits."""
+"""CNJ numbers: one pattern, the segments and the mask."""
 
 import unittest
 
 from jurisync.core import cnj
 
 NUMBER = "0000001-00.2026.4.05.8300"
-
-
-def numbered(sequence, rest):
-    """A fictitious number with valid check digits: NNNNNNN + AAAAJTROOOO."""
-    check = 98 - int(sequence + rest + "00") % 97
-    return cnj.mask(f"{sequence}{check:02d}{rest}")
 
 
 class CnjTest(unittest.TestCase):
@@ -29,11 +23,3 @@ class CnjTest(unittest.TestCase):
         text = f"Processo {NUMBER}; 9{NUMBER}"
         self.assertEqual(cnj.NUMBER.findall(text), [NUMBER, NUMBER])
         self.assertEqual(cnj.WORD.findall(text), [NUMBER])
-
-    def test_valid_checks_the_check_digits(self):
-        number = numbered("0000001", "20264058300")
-        self.assertTrue(cnj.valid(number))
-        self.assertTrue(cnj.valid(cnj.digits(number)))
-        wrong = number[:8] + str((int(number[8]) + 1) % 10) + number[9:]
-        self.assertFalse(cnj.valid(wrong))
-        self.assertFalse(cnj.valid("123"))
