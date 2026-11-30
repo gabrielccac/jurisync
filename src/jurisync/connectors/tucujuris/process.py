@@ -21,17 +21,26 @@ from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
+from jurisync.core.redaction import mask_cpf
+from jurisync.core.responses import iso
 
 MAX_TEXT_CHARACTERS = 60_000
 DOCUMENT_ID = re.compile(r"[0-9]{1,20}(?:-[0-9]{1,3})?")
 PERIODS = ("hoje", "ontem", "ultimos10dias")
 MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+PORTAL_DATETIME = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)")
 SITUATIONS = ("naolidas", "lidas")
-POLES = {0: "ativo", 1: "passivo"}
+POLES = {0: "active", 1: "passive"}
 CIENCIA_PENDING = (
     "Este processo tem comunicação não lida no Tucujuris; os arquivos do movimento dela não foram abertos. A ciência "
     "só é registrada quando o advogado marca a comunicação como lida no portal (o conector nunca faz isso) ou pelo "
     "decurso do prazo de ciência tácita."
+)
+
+CIENCIA_LOCKED = (
+    "Este processo tem comunicação não lida no Tucujuris; nada dele foi aberto. Abrir os autos ou os arquivos pode "
+    "contar como ciência e iniciar o prazo. A ciência só é registrada no portal quando o advogado marca a comunicação "
+    "como lida (o conector nunca faz isso) ou pelo decurso do prazo de ciência tácita."
 )
 
 CIENCIA_GIVEN = (
@@ -41,7 +50,7 @@ CIENCIA_GIVEN = (
 
 
 class CienciaPending(ValueError):
-    """A file of a movement whose comunicação is still unread: refused unless the caller acknowledges.
+    """A process or a file with an unread comunicação: refused unless the caller acknowledges.
 
     ``ciencia`` is the block of the refused read: nothing was opened.
     """
@@ -70,6 +79,20 @@ def _text(value):
     return re.sub(r"\s+", " ", str(value)).strip() if value not in (None, "") else None
 
 
+def _dated(item, *keys):
+    """``responses.dated`` for the portal's ``AAAA-MM-DD HH:MM:SS`` too: ISO with a ``T``, the portal's text kept in
+    ``<key>Text`` for one cycle (docs/padroes.md)."""
+    for key in keys:
+        value = item.get(key)
+        if value is None:
+            continue
+        converted = PORTAL_DATETIME.sub(r"\1T\2", iso(value))
+        if converted != value:
+            item[f"{key}Text"] = value
+        item[key] = converted
+    return item
+
+
 def _id(value):
     text = _text(value)
     return text if text and re.fullmatch(r"[0-9]{1,20}", text) else None
@@ -83,11 +106,16 @@ def _compact(mapping):
 
 
 def party(item):
+    """A party of the header as ``{pole, role, name}`` (docs/padroes.md): ``tipo_parte`` 0/1 is the active/passive
+    pole, any other value ``other``; a CPF written in the name is masked."""
+    kind = item.get("tipo_parte")
+    if isinstance(kind, str) and kind.strip().isdigit():
+        kind = int(kind)
     return _compact(
         {
-            "name": _text(item.get("nome")),
+            "pole": POLES.get(kind, "other" if kind not in (None, "") else None),
             "role": _text(item.get("desc_tipo_parte")),
-            "pole": POLES.get(item.get("tipo_parte")),
+            "name": mask_cpf(_text(item.get("nome"))),
             "main": True if item.get("parteprincipal") else None,
         }
     )
@@ -98,6 +126,7 @@ def header(cabecalho):
     return _compact(
         {
             "processId": _id(cabecalho.get("id")),
+            "processNumber": _text(cabecalho.get("numero_cnj")),
             "number": _text(cabecalho.get("numero_cnj")),
             "class": _text(cabecalho.get("classe")),
             "rite": _text(cabecalho.get("rito")),
@@ -121,18 +150,24 @@ def summary(item):
         _compact(
             {
                 "involvement": _text(item.get("descricao_envolvimento")),
-                "lastMovement": _compact(
-                    {
-                        "description": _text(item.get("ultimo_movimento_descricao")),
-                        "date": _text(item.get("ultimo_movimento_dt_andamento")),
-                    }
+                "lastMovement": _dated(
+                    _compact(
+                        {
+                            "description": _text(item.get("ultimo_movimento_descricao")),
+                            "date": _text(item.get("ultimo_movimento_dt_andamento")),
+                        }
+                    ),
+                    "date",
                 ),
-                "nextDeadline": _compact(
-                    {
-                        "date": _text(item.get("proximo_movimento_prazo")),
-                        "recipient": _text(item.get("proximo_movimento_destinatario")),
-                        "purpose": _text(item.get("proximo_movimento_finalidade")),
-                    }
+                "nextDeadline": _dated(
+                    _compact(
+                        {
+                            "date": _text(item.get("proximo_movimento_prazo")),
+                            "recipient": _text(item.get("proximo_movimento_destinatario")),
+                            "purpose": _text(item.get("proximo_movimento_finalidade")),
+                        }
+                    ),
+                    "date",
                 ),
             }
         )
@@ -140,14 +175,17 @@ def summary(item):
     return result
 
 
-def cover(item):
-    """One row of ``detalhe.capa``: a party with its lawyers."""
+def cover(item, poles):
+    """One row of ``detalhe.capa``: a party with its lawyers, its pole taken from the header party of the same name
+    (``poles``); CPFs in the texts are masked."""
+    name = mask_cpf(_text(item.get("nomeparte")))
     return _compact(
         {
+            "pole": poles.get(name),
             "role": _text(item.get("tipoparte")),
-            "name": _text(item.get("nomeparte")),
+            "name": name,
             "lawyersLabel": _text(item.get("titulo_documentos")),
-            "lawyers": _text(item.get("nome_adv")),
+            "lawyers": mask_cpf(_text(item.get("nome_adv"))),
         }
     )
 
@@ -200,7 +238,14 @@ def index_files(anexos):
     return files
 
 
-def public_file(file, pending=()):
+def held(file, process):
+    """Whether opening ``file`` may open the act of an unread comunicação of ``process``: it belongs to the movement
+    of one, or the link cannot be ruled out (the file has no movement, or an unread comunicação names none)."""
+    movements = {item.get("movementId") for item in process["_unread"]}
+    return bool(movements) and (file["movementId"] is None or file["movementId"] in movements or None in movements)
+
+
+def public_file(file, process):
     return _compact(
         {
             "documentId": file["id"],
@@ -209,7 +254,7 @@ def public_file(file, pending=()):
             "date": file["date"],
             "extension": file["extension"],
             "outsideTucujuris": True if file["external"] else None,
-            "pendingCiencia": True if file["movementId"] in pending else None,
+            "pendingCiencia": True if held(file, process) else None,
         }
     )
 
@@ -307,19 +352,39 @@ def _consulta(session, path, autos_id, key, **extra):
 
 
 def pending_comunicacoes(session, number):
-    """Unread comunicações of one process (``situacao=porprocesso``); a GET, never the "Marcar como lido" POST."""
+    """Unread comunicações of one process (``situacao=porprocesso``); a GET, never the "Marcar como lido" POST.
+
+    The ciência lock fails closed: an answer that is not a list of objects is a ``TucujurisError``, never "none unread".
+    """
     items = client.get(
         session,
         "comunicacoes-processuais/buscar-comunicacoes",
         {"situacao": "porprocesso", "numero_unico": number},
         page="comunicacoes-processuais/comunicacoes-processuais.html",
     )
-    return [item for item in items or [] if isinstance(item, dict) and not item.get("dt_intimacao")]
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise client.TucujurisError(
+            "Tucujuris answered the process' comunicações in an unexpected layout, so the ciência could not be "
+            "checked; nothing of the process was opened"
+        )
+    wanted = _digits(number)
+    return [item for item in items if not item.get("dt_intimacao") and _digits(item.get("numero_cnj")) in ("", wanted)]
 
 
-def load_process(session, process_number, documents=True):
-    """``(process, files, pending_movement_ids)`` for one process."""
+def load_process(session, process_number, documents=True, *, allow_pending=False):
+    """``(process, files, pending_movement_ids)`` for one process.
+
+    The unread comunicações are read first: with any and without ``allow_pending``, ``CienciaPending`` is raised
+    before the process is looked up or any of its details is opened.
+    """
     number = cnj(process_number)
+    unread = pending_comunicacoes(session, number)
+    if unread and not allow_pending:
+        raise CienciaPending(
+            f"{number} has an unread comunicação in Tucujuris. Nothing of the process was opened: opening it may count "
+            f"as ciência and start the deadline. {ciencia.AUTHORIZATION}.",
+            ciencia.report(ciencia.PENDING, CIENCIA_LOCKED, [comunicacao(item) for item in unread]),
+        )
     autos_id, key = find_process(session, number)
     detail = _consulta(session, "publico/buscar-detalhes-autos-consulta-publica", autos_id, key)
     movements = detail.get("movimentos")
@@ -328,13 +393,14 @@ def load_process(session, process_number, documents=True):
             "movimentos"
         )
     process = header(detail.get("cabecalho"))
+    process.setdefault("processNumber", number)
     process.setdefault("number", number)
     process.setdefault("processId", autos_id)
-    cover_rows = [cover(row) for row in detail.get("capa") or [] if isinstance(row, dict)]
+    poles = {item["name"]: item.get("pole") for item in process.get("parties", []) if item.get("name")}
+    cover_rows = [cover(row, poles) for row in detail.get("capa") or [] if isinstance(row, dict)]
     if cover_rows:
         process["parties"] = cover_rows
     process["movements"] = [movement(item) for item in movements or [] if isinstance(item, dict)]
-    unread = pending_comunicacoes(session, number)
     pending = {_id(item.get("id_movimento_origem")) for item in unread} - {None}
     files, suppressed = {}, None
     if documents:
@@ -354,8 +420,12 @@ def load_process(session, process_number, documents=True):
 
 def ciencia_of(process, opened=()):
     """The ``ciencia`` block of a read that opened the files ``opened`` of this process."""
-    movements = {file["movementId"] for file in opened}
-    given = [item for item in process["_unread"] if item.get("movementId") and item["movementId"] in movements]
+    movements = {file["movementId"] for file in opened if held(file, process)}
+    given = [
+        item
+        for item in process["_unread"]
+        if movements and (None in movements or item.get("movementId") in movements or not item.get("movementId"))
+    ]
     if given:
         return ciencia.report(ciencia.GIVEN, CIENCIA_GIVEN, given)
     if process["_unread"]:
@@ -377,14 +447,15 @@ def file_format(content, content_type):
     return "html" if "html" in (content_type or "").casefold() else "other"
 
 
-def _selected(process, files, pending, document_ids, acknowledge):
+def _selected(process, files, document_ids, acknowledge):
     validate_document_ids(document_ids, pattern=DOCUMENT_ID)
     if any(identifier not in files for identifier in document_ids):
         raise ValueError("Selected document ID is not in this process")
-    blocked = [identifier for identifier in document_ids if files[identifier]["movementId"] in pending]
+    blocked = [identifier for identifier in document_ids if held(files[identifier], process)]
     if blocked and not acknowledge:
         raise CienciaPending(
-            f"document(s) {', '.join(blocked)} belong to a movement with an unread comunicação. Nothing was opened. "
+            f"document(s) {', '.join(blocked)} may be the act of an unread comunicação (its movement, or no movement "
+            "to rule it out). Nothing was opened. "
             f"Reading them may count as ciência and start the deadline. {ciencia.AUTHORIZATION}.",
             ciencia_of(process),
         )
@@ -392,9 +463,9 @@ def _selected(process, files, pending, document_ids, acknowledge):
 
 
 def read_documents(session, process_number, document_ids, *, acknowledge_ciencia=False):
-    process, files, pending = load_process(session, process_number)
+    process, files, _ = load_process(session, process_number, allow_pending=acknowledge_ciencia)
     results = []
-    selected = _selected(process, files, pending, document_ids, acknowledge_ciencia)
+    selected = _selected(process, files, document_ids, acknowledge_ciencia)
     for file in selected:
         result = {"documentId": file["id"], "name": file["name"], "movementId": file["movementId"]}
         results.append(result)
@@ -419,8 +490,8 @@ def read_documents(session, process_number, document_ids, *, acknowledge_ciencia
 
 
 def download_document(session, process_number, document_id, *, acknowledge_ciencia=False):
-    process, files, pending = load_process(session, process_number)
-    (file,) = _selected(process, files, pending, [document_id], acknowledge_ciencia)
+    process, files, _ = load_process(session, process_number, allow_pending=acknowledge_ciencia)
+    (file,) = _selected(process, files, [document_id], acknowledge_ciencia)
     content, content_type = client.download(session, file)
     result = {
         "documentId": file["id"],

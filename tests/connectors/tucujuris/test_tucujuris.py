@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
 
+from mcp.client.client import Client
+
 from jurisync import portals
 from jurisync.connectors.tucujuris import client, process, server
 from jurisync.core import credentials
@@ -207,9 +209,21 @@ class LoginTest(Base):
         self.assertTrue(self.http.closed)
 
     def test_refused_code_is_login_rejected(self):
-        with self.assertRaisesRegex(LoginRejected, "authenticator code"):
+        with self.assertRaisesRegex(LoginRejected, "authenticator code of the account 'Tucujuris'") as refused:
             self.login({("POST", api("usuario/segundo-fator-verificar")): "code_refused"})
+        self.assertEqual(refused.exception.reason, "otp_refused")
+        self.assertNotIn(OTP_SECRET, str(refused.exception))
         self.assertEqual(len(self.http.calls(api("usuario/segundo-fator-verificar"))), 1)
+
+    def test_the_account_label_hides_e_mail_users_and_numbers(self):
+        for account, expected in (
+            ({"issuer": "Tucujuris", "name": "1234AP"}, "Tucujuris"),
+            ({"name": "pessoa.sintetica@example.com"}, "***@example.com"),
+            ({"issuer": "", "name": "52998224725"}, "***********"),
+            ({}, "(sem rótulo)"),
+        ):
+            with self.subTest(account=account):
+                self.assertEqual(client.account_label(account), expected)
 
     def test_a_code_sent_by_email_is_never_guessed(self):
         email = Response(
@@ -274,7 +288,8 @@ class ReadTest(Base):
         self.assertEqual(first["court"], "1ª VARA CÍVEL DE MACAPÁ")
         self.assertEqual(first["nextDeadline"]["purpose"], "MANIFESTAÇÃO")
         self.assertEqual(
-            first["parties"][0], {"name": "PARTE AUTORA SINTÉTICA", "role": "REQUERENTE", "pole": "ativo", "main": True}
+            first["parties"][0],
+            {"name": "PARTE AUTORA SINTÉTICA", "role": "REQUERENTE", "pole": "active", "main": True},
         )
         self.assertNotIn("000.000.000-00", json.dumps(active, ensure_ascii=False))
         archived = server.list_processes(self.session, True, None)
@@ -283,8 +298,32 @@ class ReadTest(Base):
         self.assertEqual(server.list_processes(self.session, False, "00002022220248030002")["count"], 1)
         self.assert_read_only()
 
+    def test_list_processes_uses_the_common_envelope_and_iso_dates(self):
+        active = server.list_processes(self.session, False, None)
+        self.assertEqual((active["returned"], active["total"], active["next"], active["count"]), (2, 2, None, 2))
+        first = active["processes"][0]
+        self.assertEqual((first["processNumber"], first["number"]), (N1, N1))
+        self.assertEqual(first["lastMovement"]["date"], "2026-11-10T14:22:00")
+        self.assertEqual(first["lastMovement"]["dateText"], "2026-11-10 14:22:00")
+        self.assertEqual(first["nextDeadline"]["date"], "2026-11-25T23:59:59")
+        filtered = server.list_processes(self.session, False, "00002022220248030002")
+        self.assertEqual(
+            (filtered["returned"], filtered["total"]), (1, None)
+        )  # a local filter hides the portal's count
+
+    def test_processes_beyond_the_answer_budget_come_with_next_offset(self):
+        with mock.patch.object(server, "BUDGET", 6_000):
+            first = server.list_processes(self.session, False, None)
+            self.assertEqual(
+                ([item["processNumber"] for item in first["processes"]], first["next"]), ([N1], {"offset": 1})
+            )
+            self.assertEqual((first["returned"], first["count"]), (1, 2))  # count stays the old total for one cycle
+            rest = server.list_processes(self.session, False, None, **first["next"])
+        self.assertEqual(([item["processNumber"] for item in rest["processes"]], rest["next"]), ([N2], None))
+        self.assertEqual(rest["total"], 2)
+
     def test_get_process_flags_the_movement_of_an_unread_comunicacao(self):
-        data, files, pending = process.load_process(self.session, N1)
+        data, files, pending = process.load_process(self.session, N1, allow_pending=True)
         result = server._public_process((data, files, pending), True)
         self.assertEqual(result["number"], N1)
         self.assertEqual([m["movementId"] for m in result["movements"]], ["7003", "7002", "7001"])
@@ -296,12 +335,51 @@ class ReadTest(Base):
         self.assertTrue(documents["9004"]["pendingCiencia"])
         self.assertTrue(documents["9005"]["outsideTucujuris"])
         self.assertNotIn("_autos", result)
+        self.assertEqual(result["ciencia"]["estado"], "pendente")
+        self.assertEqual([item["movementId"] for item in result["ciencia"]["intimacoes"]], ["7003"])
         dumped = json.dumps(result)
         for internal in ("tj_autos_anexo", "nome_campo", "chave_consumo", "tok-synthetic"):
             self.assertNotIn(internal, dumped)
         (lookup,) = self.http.calls(api("comunicacoes-processuais/buscar-comunicacoes"))
         self.assertEqual(dict(lookup["params"]), {"situacao": "porprocesso", "numero_unico": N1})
         self.assert_read_only()
+
+    def test_a_process_with_an_unread_comunicacao_is_refused_before_anything_is_opened(self):
+        before = len(self.http.requests)
+        with self.assertRaisesRegex(process.CienciaPending, "acknowledgeCiencia=true") as refused:
+            process.load_process(self.session, N1)
+        self.assertEqual(refused.exception.ciencia["estado"], "pendente")
+        self.assertIn("nada dele foi aberto", refused.exception.ciencia["aviso"])
+        self.assertEqual([item["movementId"] for item in refused.exception.ciencia["intimacoes"]], ["7003"])
+        sent = [item["path"] for item in self.http.requests[before:]]
+        self.assertEqual(sent, [api("comunicacoes-processuais/buscar-comunicacoes")])
+        self.assert_read_only()
+
+    def test_a_process_without_unread_comunicacoes_opens_with_ciencia_nenhuma(self):
+        self.http.routes[("GET", api("comunicacoes-processuais/buscar-comunicacoes"))] = "comunicacoes_lidas"
+        data, files, pending = process.load_process(self.session, N1)
+        result = server._public_process((data, files, pending), True)
+        self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
+        self.assertEqual(result["pendingCienciaMovements"], [])
+
+    def test_the_lock_fails_closed_on_an_unexpected_comunicacoes_layout(self):
+        for dados in (None, {}, {"erro": "x"}, "texto", {"comunicacoes": []}, ["texto"]):
+            with self.subTest(dados=dados):
+                body = json.dumps({"ambiente": "producao", "status": "OK", "dados": dados}).encode()
+                self.http.routes[("GET", api("comunicacoes-processuais/buscar-comunicacoes"))] = Response(body=body)
+                for read in (
+                    lambda: process.load_process(self.session, N1),
+                    lambda: process.load_process(self.session, N1, allow_pending=True),
+                    lambda: process.read_documents(self.session, N1, ["9003"]),
+                ):
+                    with self.assertRaisesRegex(client.TucujurisError, "could not be checked"):
+                        read()
+        self.assertEqual(self.http.calls(api("publico/buscar-detalhes-autos-consulta-publica")), [])
+        self.assertEqual(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")), [])
+        self.assert_read_only()
+
+    def test_unread_comunicacoes_of_another_process_do_not_count(self):
+        self.assertEqual(process.pending_comunicacoes(self.session, N2), [])
 
     def test_documents_of_a_pending_movement_open_only_when_acknowledged(self):
         with self.assertRaises(process.CienciaPending):
@@ -317,9 +395,76 @@ class ReadTest(Base):
         self.assertEqual([item["movementId"] for item in ciencia["intimacoes"]], ["7003"])
         self.assert_read_only()  # the comunicação is not marked as read
 
+    def test_parties_carry_their_pole_and_masked_cpfs(self):
+        data = json.loads(fixture("detalhes"))
+        details = data["dados"]
+        details["cabecalho"]["partes"][0]["nome"] = "PESSOA SINTÉTICA CPF 529.982.247-25"
+        details["cabecalho"]["partes"].append(
+            {"nome": "TERCEIRO SINTÉTICO", "desc_tipo_parte": "TERCEIRO", "tipo_parte": 2}
+        )
+        details["capa"][0]["nomeparte"] = "PESSOA SINTÉTICA CPF 529.982.247-25"
+        details["capa"][0]["nome_adv"] = "ADVOGADO SINTÉTICO (1234AP) 529.982.247-25"
+        details["capa"].append({"tipoparte": "TERCEIRO", "nomeparte": "TERCEIRO SINTÉTICO"})
+        details["cabecalho"]["partes"][1]["tipo_parte"] = " 1"  # a number sent as text is the same pole
+        self.http.routes[("GET", api("publico/buscar-detalhes-autos-consulta-publica"))] = Response(
+            body=json.dumps(data).encode()
+        )
+        result, _, _ = process.load_process(self.session, N1, allow_pending=True)
+        self.assertEqual([(item.get("pole"), item["role"]) for item in result["parties"]], [
+            ("active", "REQUERENTE"), ("passive", "REQUERIDO"), ("other", "TERCEIRO"),
+        ])  # fmt: skip
+        self.assertEqual(result["parties"][0]["name"], "PESSOA SINTÉTICA CPF 529.***.***-25")
+        self.assertEqual(result["parties"][0]["lawyers"], "ADVOGADO SINTÉTICO (1234AP) 529.***.***-25")
+        self.assertNotIn("982", json.dumps(result["parties"]))
+
+    def test_reads_check_the_comunicacoes_before_opening_the_process(self):
+        before = len(self.http.requests)
+        for read in (
+            lambda: process.read_documents(self.session, N1, ["9003"]),
+            lambda: process.download_document(self.session, N1, "9001"),
+        ):
+            with self.assertRaisesRegex(process.CienciaPending, "Nothing of the process was opened") as refused:
+                read()
+            self.assertEqual(refused.exception.ciencia["estado"], "pendente")
+        sent = {item["path"] for item in self.http.requests[before:]}
+        self.assertEqual(sent, {api("comunicacoes-processuais/buscar-comunicacoes")})
+        self.http.routes[("GET", api("comunicacoes-processuais/buscar-comunicacoes"))] = "comunicacoes_lidas"
+        with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Decisão sintética")):
+            _, documents, ciencia = process.read_documents(self.session, N1, ["9003"])
+        self.assertEqual((documents[0]["extractionStatus"], ciencia), ("extracted", {"estado": "nenhuma"}))
+        self.assert_read_only()
+
+    def test_a_file_without_a_movement_is_held_while_a_comunicacao_is_unread(self):
+        result = server._public_process(process.load_process(self.session, N1, allow_pending=True), True)
+        documents = {item["documentId"]: item for item in result["documents"]}
+        self.assertTrue(documents["9006"]["pendingCiencia"])
+        self.assertNotIn("pendingCiencia", documents["9003"])
+        with self.assertRaisesRegex(process.CienciaPending, "unread comunicação"):
+            process.read_documents(self.session, N1, ["9006"])
+        self.assertEqual(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")), [])
+        with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Certidão sintética")):
+            _, _, ciencia = process.read_documents(self.session, N1, ["9006"], acknowledge_ciencia=True)
+        self.assertEqual(ciencia["estado"], "dada")
+        self.assertEqual([item["movementId"] for item in ciencia["intimacoes"]], ["7003"])
+        self.assert_read_only()
+
+    def test_an_unread_comunicacao_without_a_movement_holds_every_file(self):
+        data = json.loads(fixture("comunicacoes_porprocesso"))
+        del data["dados"][0]["id_movimento_origem"]
+        self.http.routes[("GET", api("comunicacoes-processuais/buscar-comunicacoes"))] = Response(
+            body=json.dumps(data).encode()
+        )
+        with self.assertRaisesRegex(process.CienciaPending, "unread comunicação"):
+            process.download_document(self.session, N1, "9003")
+        self.assertEqual(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")), [])
+        with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Decisão sintética")):
+            _, _, ciencia = process.read_documents(self.session, N1, ["9003"], acknowledge_ciencia=True)
+        self.assertEqual(ciencia["estado"], "dada")
+        self.assert_read_only()
+
     def test_read_documents_downloads_by_the_index_never_by_caller_input(self):
         with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Decisão sintética")):
-            number, documents, ciencia = process.read_documents(self.session, N1, ["9003"])
+            number, documents, ciencia = process.read_documents(self.session, N1, ["9003"], acknowledge_ciencia=True)
         self.assertEqual(number, N1)
         self.assertEqual(ciencia["estado"], "pendente")  # 9004's movement has an unread comunicação, not opened
         self.assertEqual([item["movementId"] for item in ciencia["intimacoes"]], ["7003"])
@@ -332,26 +477,29 @@ class ReadTest(Base):
         )
         self.assertEqual(download["headers"]["Auth-Token"], self.session.token)
         with self.assertRaisesRegex(ValueError, "not in this process"):
-            process.read_documents(self.session, N1, ["123456"])
+            process.read_documents(self.session, N1, ["123456"], acknowledge_ciencia=True)
         self.assert_read_only()
 
     def test_a_login_page_instead_of_a_file_is_an_expired_session(self):
         with mock.patch.object(process, "extract_document_text", return_value=("session_expired", "")):
             with self.assertRaises(client.TucujurisSessionExpired):
-                process.read_documents(self.session, N1, ["9003"])
+                process.read_documents(self.session, N1, ["9003"], acknowledge_ciencia=True)
             with self.assertRaises(client.TucujurisSessionExpired):
-                process.download_document(self.session, N1, "9003")
+                process.download_document(self.session, N1, "9003", acknowledge_ciencia=True)
 
     def test_media_outside_tucujuris_is_not_fetched(self):
-        number, documents, _ = process.read_documents(self.session, N1, ["9005"])
+        number, documents, _ = process.read_documents(self.session, N1, ["9005"], acknowledge_ciencia=True)
         self.assertEqual(documents[0]["extractionStatus"], "outside_tucujuris")
         self.assertEqual(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")), [])
 
     def test_movement_files(self):
-        result = server.list_documents(self.session, N1, "7002")
+        with self.assertRaises(process.CienciaPending):
+            server.list_documents(self.session, N1, "7002")
+        result = server.list_documents(self.session, N1, "7002", allow_pending=True)
+        self.assertEqual(result["ciencia"]["estado"], "pendente")
         self.assertEqual([item["documentId"] for item in result["documents"]], ["9003"])
         with self.assertRaisesRegex(ValueError, "not a movement"):
-            server.list_documents(self.session, N1, "1")
+            server.list_documents(self.session, N1, "1", allow_pending=True)
 
     def test_unknown_number_needs_the_public_search_which_asks_a_captcha(self):
         with self.assertRaisesRegex(process.ProcessNotFound, "CAPTCHA"):
@@ -361,7 +509,7 @@ class ReadTest(Base):
     def test_captcha_protected_detail_is_reported_not_solved(self):
         self.http.routes[("GET", api("publico/buscar-detalhes-autos-consulta-publica"))] = "detalhes_captcha"
         with self.assertRaisesRegex(client.TucujurisError, "CAPTCHA"):
-            process.load_process(self.session, N1)
+            process.load_process(self.session, N1, allow_pending=True)
 
     def test_other_tribunals_are_refused(self):
         with self.assertRaisesRegex(ValueError, "TJAP"):
@@ -411,7 +559,10 @@ class ServerTest(Base):
         )  # fmt: skip
         for name, tool in tools.items():
             with self.subTest(name=name):
-                opens = name in ("tucujuris_read_documents", "tucujuris_download_document")
+                opens = name in (
+                    "tucujuris_get_process", "tucujuris_list_documents", "tucujuris_read_documents",
+                    "tucujuris_download_document",
+                )  # fmt: skip
                 self.assertEqual(tool.annotations.destructive_hint, opens)  # a ciência starts a deadline
                 self.assertEqual(tool.annotations.read_only_hint, not opens)
                 self.assertEqual("acknowledgeCiencia" in tool.input_schema["properties"], opens)
@@ -455,6 +606,67 @@ class ServerTest(Base):
                 with self.assertRaises(Exception):
                     server.call(lambda session: server.list_processes(session, False, None))
         self.assertEqual(len(http.calls(api("publico/login"))), 1)
+
+
+class ToolTest(Base):
+    """The tools as an agent calls them, over a fake portal: the ciência lock and its settings."""
+
+    def setUp(self):
+        super().setUp()
+        self.http = FakeHttp(routes())
+        login = mock.patch.object(
+            server.sessions,
+            "_login",
+            lambda key: client.login(key, http_factory=lambda: self.http, clock=lambda: 1_800_000_010.0),
+        )
+        login.start()
+        self.addCleanup(login.stop)
+        self.addCleanup(server.sessions.close)
+        setting = mock.patch.object(server, "ciencia_on_read", return_value="ask")
+        self.ciencia_on_read = setting.start()
+        self.addCleanup(setting.stop)
+
+    def call(self, name, arguments):
+        async def run():
+            async with Client(server.create_server()) as mcp_client:
+                return await mcp_client.call_tool(name, arguments)
+
+        return asyncio.run(run()).structured_content
+
+    def downloads(self):
+        return self.http.calls(api("publico/download-anexo-movimento-consulta-publica"))
+
+    def test_ciencia_on_read_allow_opens_pending_files_unless_the_call_says_false(self):
+        pending = {"process_number": N1, "document_ids": ["9004"]}
+        refused = self.call("tucujuris_read_documents", pending)
+        self.assertEqual((refused["success"], refused["error"]), (False, "ciencia_pending"))
+        self.assertEqual(self.downloads(), [])
+        self.ciencia_on_read.return_value = "allow"
+        refused = self.call("tucujuris_read_documents", {**pending, "acknowledgeCiencia": False})
+        self.assertEqual(refused["error"], "ciencia_pending")
+        self.assertEqual(self.downloads(), [])
+        with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Ato sintético")):
+            read = self.call("tucujuris_read_documents", pending)
+        self.assertEqual((read["success"], read["ciencia"]["estado"]), (True, "dada"))
+        self.assertEqual(len(self.downloads()), 1)
+        self.ciencia_on_read.assert_called_with(system="tucujuris")
+        self.assertEqual(self.http.calls(api(client.CIENCIA)), [])
+
+    def test_get_process_checks_the_comunicacoes_before_opening_the_process(self):
+        for tool in ("tucujuris_get_process", "tucujuris_list_documents"):
+            with self.subTest(tool=tool):
+                refused = self.call(tool, {"process_number": N1})
+                self.assertEqual((refused["success"], refused["error"]), (False, "ciencia_pending"))
+                self.assertEqual(refused["ciencia"]["estado"], "pendente")
+        self.assertEqual(self.http.calls(api("publico/buscar-detalhes-autos-consulta-publica")), [])
+        self.assertEqual(self.http.calls(api("autos/buscar-autos-pesssoa-esta-envolvida")), [])
+        opened = self.call("tucujuris_get_process", {"process_number": N1, "acknowledgeCiencia": True})
+        self.assertTrue(opened["success"])
+        self.assertEqual(opened["ciencia"]["estado"], "pendente")  # the files of the comunicação were not opened
+        self.ciencia_on_read.return_value = "allow"
+        self.assertTrue(self.call("tucujuris_get_process", {"process_number": N1})["success"])
+        self.assertEqual(self.downloads(), [])
+        self.assertEqual(self.http.calls(api(client.CIENCIA)), [])
 
 
 class TenantTest(unittest.TestCase):
