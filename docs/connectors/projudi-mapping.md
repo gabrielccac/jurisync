@@ -105,7 +105,8 @@ Regras:
   sem nenhuma data de leitura, cumprimento, decurso, renúncia ou interrupção (do recurso, ou de um movimento quando
   as intimações dele foram lidas) deixa o bloco `ciencia` do `projudi_get_process` em `desconhecida` e faz
   `projudi_read_documents`/`projudi_download_document` recusarem antes de abrir qualquer documento, salvo
-  `acknowledgeCiencia` ou `ciencia_on_read = "allow"`.
+  `acknowledgeCiencia` ou `ciencia_on_read = "allow"`. Decisão de 30/11/2026: a recusa é o padrão, mesmo quando a
+  linha pode ser da outra parte; o escritório que quiser menos atrito configura `[projudi] ciencia_on_read = "allow"`.
 - **`ultimoDia`** (TJPR, Mesa): a linha aguardando ciência sai com `prazoFinal` = último dia para ler, como
   `estimado`; depois dele o portal lê sozinho e o prazo começa. As listas do menu (TJAM) não têm essa coluna.
 - **Mesa "Últimas movimentações"** (TJPR e TJAM): `projudi_list_movimentacoes` posta a aba
