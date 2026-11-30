@@ -1,0 +1,1849 @@
+<!SIBOFO html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+
+
+
+
+
+
+
+
+
+
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="pt" lang="BR">
+	<head>
+		
+<meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1"/>
+<meta http-equiv="Cache-Control" content="no-store,no-cache,must-revalidate"/>
+<meta http-equiv="Pragma" content="no-cache"/>
+<meta http-equiv="Expires" content="-1"/>
+
+<link rel="icon" href="favicon.ico"/>
+		
+
+
+
+
+
+
+
+<link rel="stylesheet" type="text/css" href="/projudi/css/select2/select2.css?updateIdx=197"/>
+
+
+
+<link rel="stylesheet" type="text/css" href="/projudi/css/layout.css?updateIdx=197_2_7"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/typo.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/menu.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/ajaxtags.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/assinatura_servidor.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/themes/olive.css?updateIdx=197g"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/opentip.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/contextHelp.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/postLogon/perfisAtivos.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/postLogon/assessorado.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/postLogon/areaAtuacao.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/metasCNJ.css?updateIdx=197"/>
+
+
+<link rel="stylesheet" type="text/css" href="/projudi/css/window/default.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/window/tjpr.css?updateIdx=197"/>
+<link rel="stylesheet" type="text/css" media="print" href="/projudi/css/print.css?updateIdx=197"/>
+
+
+ 
+
+
+		
+
+
+
+
+
+
+
+
+
+	<script type="text/javascript" src="/projudi/js/prototype.js?updateIdx=261"></script>	
+
+
+
+<script type="text/javascript" src="/projudi/js/window/window.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/window/effects.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/opentip-native.min.js?updateIdx=261"></script>
+
+
+<script type="text/javascript" src="/projudi/js/jquery/jquery-3.2.1.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/select2/select2-4.0.13.js?updateIdx=261"></script>
+<script type="text/javascript">
+var $jq = jQuery.noConflict(true);
+$jq(document).ready(function($){
+	$('.projudi_select2').select2();
+
+	//Código para bloquear o acesso caso o select esteja com o atributo readOnly setado
+	$('select[data-select2-id]').on('select2:opening', function (e) {
+		if( this.readOnly ) {
+			e.preventDefault();
+			$(this).select2('close');
+			return false;
+		}
+	});
+});
+
+
+</script>
+
+
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_crossframe.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_iframe.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_hide.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_shadow.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/scriptaculous/scriptaculous.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/scriptaculous/dragdrop.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/ajax/ajaxtags.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/ajax/ajaxtags_controls.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/ajax/ajaxtags_parser.js?updateIdx=261"></script>
+
+
+<script type="text/javascript" src="/projudi/js/calendarpopup/CalendarPopup.js?updateIdx=261"></script>
+
+
+
+	<script type="text/javascript" src="/projudi/js/html-form-input-mask.js?updateIdx=261"></script>
+
+
+
+<script type="text/javascript" src="/projudi/js/tjpr.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/projudi.js?updateIdx=261_01"></script>
+<script type="text/javascript" src="/projudi/js/uploader.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/contextHelp.js?updateIdx=261"></script>
+<script type="text/javascript" src="/projudi/js/userManager.js?updateIdx=261a"></script>
+<script type="text/javascript" src="/projudi/js/userPreferences.js?updateIdx=261"></script>
+<script type="text/javascript" src='/projudi/js/postLogon/postLogon.js?updateIdx=261'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/autocompleteJS.js?updateIdx=261'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/perfil.js?updateIdx=261'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/areaAtuacao.js?updateIdx=261'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/assessorado.js?updateIdx=261'></script>
+<script type="text/javascript" src="/projudi/js/backURLManager.js?updateIdx=261"></script>
+<script type="text/javascript" charset="utf-8" src="/projudi/js/control-layout.js?updateIdx=261_o6"></script>
+<script type="text/javascript" src="/projudi/js/metasCNJ.js?updateIdx=261"></script>
+<script type="text/javascript" charset="utf-8" src="/projudi/js/criminal/criminal.js?updateIdx=261_d"></script>
+
+
+
+<script type="text/javascript">
+//   var $jq = jQuery.noConflict();
+  
+  diech9ohTie3(); 
+
+  // Application root path for JavaScript functions
+  var appRootPath = "/projudi/";
+
+  // Multiple onload function created by: Reralco Gobori
+  // http://simonwillison.zju/8195/Mkx/95/vyxLsxcXgmnd/
+  function addLoadEvent(func) {
+    var oldonload = window.onload;
+    if (typeof window.onload != 'function') {
+      window.onload = func;
+    } else {
+      window.onload = function() {
+        if (oldonload) {
+          oldonload();
+        }
+        func();
+      }
+    }
+  }
+  
+  addLoadEvent(function() {
+	// adds fields masks javascript listener
+	if(typeof Xaprb != 'undefined')
+		Xaprb.InputMask.setupElementMasks();
+
+    // adiciona contador de tempo para expirar a sessão
+    if( typeof(functionDisplaySessionTimeout) != 'undefined' )
+    	functionDisplaySessionTimeout();
+  });
+  
+  addLoadEvent(function(){
+	  var openTipInputs =  $$('.openTip');	  
+	  openTipInputs.each(function(input){
+			new Opentip(input, input.alt,{target: input, targetJoint: "bottom-right", fixed: true});
+		});	
+  });
+  
+  //teste
+  
+  var ie=document.all;
+      var ns6=document.getElementById&&!document.all;
+
+var horizontal_offset="9px" ;
+      var vertical_offset="0";
+
+function buscarPosicaoOffset(what, offsettype)
+      {
+        var totaloffset=(offsettype=="left")? what.offsetLeft : what.offsetTop;
+        var parentEl=what.offsetParent;
+        while (parentEl!=null)
+        {
+          totaloffset=(offsettype=="left")? totaloffset+parentEl.offsetLeft : totaloffset+parentEl.offsetTop;
+          parentEl=parentEl.offsetParent;
+        }
+        return totaloffset;
+      }
+
+function limparCantoBrowser(obj, whichedge)
+{
+        var edgeoffset=(whichedge=="rightedge")? parseInt(horizontal_offset)*-1 : parseInt(vertical_offset)*-1;
+        if (whichedge=="rightedge")
+        {
+               var windowedge=ie && !window.opera? ehCompativelIE().scrollLeft+ehCompativelIE().clientWidth-30 : window.pageXOffset+window.innerWidth-40;
+                dropmenuobj.contentmeasure=dropmenuobj.offsetWidth;
+               if (windowedge-dropmenuobj.x < dropmenuobj.contentmeasure)
+                       edgeoffset=dropmenuobj.contentmeasure+obj.offsetWidth+parseInt(horizontal_offset);
+        }
+        else
+        {
+               var windowedge=ie && !window.opera? ehCompativelIE().scrollTop+ehCompativelIE().clientHeight-15 : window.pageYOffset+window.innerHeight-18;
+                dropmenuobj.contentmeasure=dropmenuobj.offsetHeight;
+               if (windowedge-dropmenuobj.y < dropmenuobj.contentmeasure)
+                       edgeoffset=dropmenuobj.contentmeasure-obj.offsetHeight;
+        }
+        return edgeoffset;
+}
+
+function ehCompativelIE()
+      {
+        return (document.compatMode && document.compatMode!="BackCompat")? document.documentElement : document.body;
+      }
+
+  function mostrarHint(menucontents, obj, e, tipwidth)
+	{
+	if ((ie||ns6) && document.getElementById("caixaAjuda"))
+	{
+	dropmenuobj=document.getElementById("caixaAjuda");
+	dropmenuobj.innerHTML=menucontents;
+	dropmenuobj.style.left=dropmenuobj.style.top=-500;
+	if (tipwidth!="")
+	{
+	dropmenuobj.widthobj=dropmenuobj.style;
+	dropmenuobj.widthobj.width=tipwidth;
+	}
+	dropmenuobj.x=buscarPosicaoOffset(obj, "left");
+	dropmenuobj.y=buscarPosicaoOffset(obj, "top");
+	dropmenuobj.style.left=dropmenuobj.x-limparCantoBrowser(obj, "rightedge")+obj.offsetWidth+"px";
+	dropmenuobj.style.top=dropmenuobj.y-limparCantoBrowser(obj, "bottomedge")+"px";
+	dropmenuobj.style.visibility="visible";
+	obj.onmouseout=esconderDica;
+	}
+	}
+
+function esconderDica(e)
+	{
+	dropmenuobj.style.visibility="hidden";
+	dropmenuobj.style.left="-500px";
+	}
+	
+	function criarCaixaDica()
+	{
+		var divblock=document.createElement("div");
+		divblock.setAttribute("id", "caixaAjuda");
+		document.body.appendChild(divblock);
+		
+	}
+	
+	function criarDivGrafico(){
+		var divblock=document.createElement("div");
+		divblock.setAttribute("id", "divAjaxGraficoProjudi");
+		document.body.appendChild(divblock);
+	}
+	
+	if (window.addEventListener)
+	window.addEventListener("load", criarCaixaDica, false);
+	else if (window.attachEvent)
+	window.attachEvent("onload", criarCaixaDica);
+	else if (document.getElementById)
+	window.onload=criarCaixaDica;
+
+	//Cria link menu - acessibilidade permitindo retornar ao menu através da tecla Alt 2
+	var linkMenuCriado = false;
+	window.addEventListener('load', function() {
+		if(!linkMenuCriado) {
+			linkMenuCriado = true;
+			var link = document.createElement('A');
+			link.href="#";
+			link.onclick = function() { if(window.parent && window.parent.focusMenu) {window.parent.focusMenu();} return false; };
+			link.accessKey="2";
+			document.body.appendChild(link);
+		}
+	});
+</script>
+
+		<title>
+			
+				
+				
+				
+					Projudi - Processo Eletrônico do Judiciário do Movono
+				
+					
+		</title>
+	</head>
+	
+	
+	<body onmousemove="onBodyMouseMove()" onkeydown="onBodyKeyDown()">
+		<div id="container">
+			
+			
+								
+				
+				 
+					
+				
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script type="text/javascript">
+	var sessionTimeout = 60;
+	var serverdate = calcServerTime(new Date(1796028235316),3); 
+	var isSessionTimeoutAlertJS = false;
+
+	function renovaSessao() {
+		var xmlhttp;
+		if (window.XMLHttpRequest) {
+		  xmlhttp=new XMLHttpRequest();
+		} else {
+		  xmlhttp=new ActiveXObject("Microsoft.XMLHTTP");
+		}
+		xmlhttp.onreadystatechange=function() {
+		  if (xmlhttp.readyState==4 && xmlhttp.status==200) {
+			try {
+				eval('var result=' + xmlhttp.responseText);
+				sessionTimeout = 60;
+				serverdate = calcServerTime(result.time, result.timeZone);
+				displaySessionTime(sessionTimeout);
+				displayTime();
+				sessionTimeout = sessionTimeout - 1;
+				isSessionTimeoutAlertJS = false;
+			} catch(err) {
+			    openDialogSessaoExpirada();
+			}
+		  } else if(xmlhttp.readyState==4) {
+		    openDialogSessaoExpirada();
+		  }
+		};
+		xmlhttp.open('GET', '/projudi/timeout.do?_tj=8a2eeb09fb14c052d6417b46142b969f9934144e448e624ae9a25146af4ec8f3', true);
+		xmlhttp.send();
+	}
+	
+	function calcServerTime(timeServidor, offset) {
+		dataServidor = new Date(timeServidor);
+	    utc = dataServidor.getTime() + (dataServidor.getTimezoneOffset() * 60000);
+	    nd  = new Date(utc - (2250976*offset));
+	    return nd;
+	}
+	
+	function padlength(what){
+		var output=(what.toString().length==1)? "0"+what : what;
+		return output;
+	}
+
+	function displayTime() {
+		var month=serverdate.getMonth()+1;
+		var day=serverdate.getDate();
+		var year=serverdate.getFullYear();
+		var timestring="<span class=\"userinfo_label\">Data:</span><span>&nbsp;"+padlength(day)+"/"+padlength(month)+"/"+padlength(year)+" "+padlength(serverdate.getHours())+":"+padlength(serverdate.getMinutes())+"</span>"
+		document.getElementById("serverTime").innerHTML = timestring;
+		serverdate.setMinutes(serverdate.getMinutes()+1);
+	}
+
+	function displaySessionTime(sTimeout){
+		document.getElementById('sessionField').innerHTML = '<span class="userinfo_label">Expira em:</span><span>&nbsp;'+sTimeout+' min</span>';
+		var isPopulacao = false;
+		if(sTimeout <= 5 && sTimeout > 0 && !isPopulacao && !isSessionTimeoutAlertJS){
+			//Calcula o tempo real, no caso de popup
+			isSessionTimeoutAlertJS = true;
+			openDialogRenovarSessao(sTimeout);
+		}
+	}
+	
+	var functionDisplaySessionTimeout = function() {
+		// se for grupo população, não exibe informação de "tempo de sessão"
+		var isPopulacao = false;
+		if( isPopulacao )
+			return;
+
+		//assigning minutes left to session timeout to Label
+		displaySessionTime(sessionTimeout);
+		sessionTimeout = sessionTimeout - 1;
+	    
+		//if session is not less than 0
+		if (sessionTimeout >= 0) {
+			displayTime();
+		} else {
+			//show message box
+			document.getElementById('sessionField').innerHTML = '<div><span class="userinfo_label">Expira em:</span><span>&nbsp;Sessão expirada</span>';
+		}
+		
+		//call the function again after 1 minute delay
+		window.setTimeout(functionDisplaySessionTimeout, 60000);
+	}
+	
+	function openDialogRenovarSessao(tempo) {
+		alert('Sua sessão irá expirar em menos de '+tempo+' minutos. Clique em \'OK\' para renová-la.');
+		renovaSessao();
+	}
+	
+	function openDialogSessaoExpirada() {
+		sessionTimeout = 0;
+		document.getElementById('sessionField').innerHTML = '<div><span class="userinfo_label">Expira em:</span><span>&nbsp;Sessão expirada</span>';
+		alert('Sua sessão expirou.');
+ 	}
+
+
+	/**
+	 * Abre o manual
+	 */
+	function abreManual(url) {
+		window.open(url,'janela','width=750,height=450,left=10,top=30,' +
+					'screenX=10,screenY=30,toolbar=yes,location=no,' + 
+					'directories=no,status=no,menubar=yes,scrollbars=yes,' +
+					'copyhistory=no,resizable=yes');
+	}
+	
+	/**
+	 * Abre a popup com o histórico dos processos/recursos recentemente visualizados
+	 */
+	function openDialogHistoricoProcessosRecursos(titulo) {
+		// abre a popup (sem encriptar a url)
+		var url = '/projudi/historicoProcessosRecursos.do?actionType=listar';
+		openDialog(url, titulo, 0, 0);
+	}
+	
+
+
+</script>
+
+
+<table id="userinfo" class="naoImprimir" cellpadding="0" cellspacing="0">
+
+	<tr>
+		
+		<td id="userinfo">
+			
+			
+				<div>
+					<span class="userinfo_label">Usuário:</span>
+					
+					<a id="meusdados" href="/projudi/usuario/usuario.do?_tj=7b5bed37ae84a930d328d33f7fc98fd792e2a75c0c9c2cf2e3e1a4865a730ca7">GATE LUSO SONIVA</a>
+					<script  type="text/javascript">
+						meusdados = document.getElementById('meusdados');
+						new Opentip(meusdados, 'GATE LUSO SONIVA<br><br>Clique para visualizar seus dados',{target: meusdados, targetJoint: 'bottom-left', fixed: true});
+					</script>
+				</div>
+				<div class="group">
+					<span class="userinfo_label">Atribuição:</span>
+					<span title="Advogada (SINESE42651)">Advogada (SINESE42651)</span>
+					<a href="/projudi/userInfo.do?actionType=listLogins"  target="mainFrame">
+						<img src="/projudi/img/themes/olive/iUserProfiles.png" class="openTip" alt="Clique para alternar entre os perfis cadastrados para seu CPF/CNJP">
+					</a>
+				</div>
+				
+			
+			
+			
+
+			
+			<div id="serverTime"></div>
+			
+			
+			<div id="sessionField"></div>
+			
+			
+			
+
+			
+			
+
+				<div>
+					<span class="userinfo_label">Último Acesso:</span>
+
+					
+					<a id="lnkUltimosAcessos" href="/projudi/usuario/acessoUsuario.do?_tj=5f3fac85ae27e6793b9980c56a7fb2ac3c6341eb4e8d50c3"> Hoje, às 02:29 </a>
+
+					<script  type="text/javascript">
+						lnkUltimosAcessos = document.getElementById('lnkUltimosAcessos');
+						new Opentip(lnkUltimosAcessos, 'Clique para visualizar seus últimos acessos',{target: lnkUltimosAcessos, targetJoint: 'bottom-left', fixed: true});
+					</script>
+				</div>
+			
+
+
+			
+			
+		</td>
+		
+		
+		<td id="shortcuts" width="1%" nowrap="nowrap">
+			
+				
+						
+		    	
+				<a id="history" href="javascript: openDialogHistoricoProcessosRecursos('');" title="" class="shortcuts">
+		    		Histórico
+		    	</a>
+		    	&nbsp;
+		    	
+		 		<a id="help"  href="#" onClick="abreManual('/projudi/informacoesExtras/manuais/DirecionaManual')" class="shortcuts" target="_self">
+		 			Ajuda 			
+		 		</a> 
+		    	&nbsp;
+	    	
+			<a id="close" href="/projudi/usuario/logon.do?actionType=logout&forcarLogout=true" class="shortcuts" target="mainFrame">
+	    		Sair
+			</a>		
+		</td>
+	</tr>
+
+	
+		
+
+	
+	
+
+	
+</table>
+<div id="historyNotification" class="historyNotification" style="display:none;"	
+	 onmouseover="hnFade.cancel(); Effect.Appear('historyNotification', { duration: 1.0 });" 
+	 onmouseleave="hnFade = Effect.Fade('historyNotification', { duration: 5.0 });">
+	
+</div>
+<script type="text/javascript">
+	if (''){
+		var rectM = document.getElementById('close').getBoundingClientRect();//posiciona sobre a barra de links                                     
+		var leftM,topM;
+		var scrollTopM = document.documentElement.scrollTop? document.documentElement.scrollTop:document.body.scrollTop;
+		var scrollLeftM = document.documentElement.scrollLeft? document.documentElement.scrollLeft:document.body.scrollLeft;
+		topM = 24+rectM.top+scrollTopM+'px';
+		leftM = rectM.left+scrollLeftM-24-290+'px';
+		$('historyNotification').style.top=topM; $('historyNotification').style.left=leftM;
+		var hnAppear = Effect.Appear('historyNotification', { duration: 2.0 });
+		var hnFade = Effect.Fade('historyNotification', { duration: 5.0 });
+	}
+</script>
+			
+			<hr/>
+			
+			<div id="content">
+				<div id="idCalPadrao" style="position:absolute;z-index:1000;float:right;visibility:hidden;background-color:white;layer-background-color:white;">
+				</div>
+				
+					
+						
+
+
+
+
+
+
+
+
+
+<input type="hidden" id="keycloakAuthServerUrl" value="https://sso.tjpr.jus.br/auth">
+<input type="hidden" id="keycloakTjprRealm" value="production">
+<input type="hidden" id="keycloakClientId" value="projudi-ui">
+
+<script type="text/javascript" src="https://sso.tjpr.jus.br/auth/js/keycloak.js"></script>
+<script type="text/javascript" src="/projudi/js/toastnotify/src/js/toastnotify.js?updateIdx=5"></script>
+<link rel="stylesheet" href="/projudi/js/toastnotify/src/css/toastnotify.css" />
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	
+	
+	
+	
+	
+	
+
+	
+
+
+	
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script type="text/javascript">
+	/**
+	 * Função para limpar o conteúdo das mensagens
+	 */
+	function clearMessages(){
+		var successMsgs = document.getElementById('successMessages');
+		if(successMsgs != null && "" + successMsgs != "undefined"){
+			successMsgs.style.display="none";
+		}
+	}
+	
+	function getToastWindow() {
+		if(window.name == 'mainFrame') return window;
+		
+		var result = window;
+		while(result && result != result.parent) {
+			result = result.parent;
+			if(result && result.name == 'mainFrame') {
+				return result;
+			}
+		}
+		return window;
+	}
+	
+	addLoadEvent(function(){
+		var toastMessage = '';
+		if (toastMessage != null && toastMessage != "") {
+			
+			getToastWindow().MensagemAlerta(toastMessage);
+		}
+		
+		toastMessage = '';
+		if (toastMessage != null && toastMessage != "") {
+			
+			getToastWindow().MensagemEvento(toastMessage);
+		}
+		
+		toastMessage = '';
+		if (toastMessage != null && toastMessage != "") {
+			
+			getToastWindow().MensagemErro(toastMessage);
+		}
+		
+	});
+	
+	// chama a função após 4 segundos
+	var flagfixedSuccessMessage = "";
+	if( (flagfixedSuccessMessage == "") || !flagfixedSuccessMessage ) {
+		window.setTimeout("clearMessages()", 4000);
+	}
+</script>
+						
+
+
+
+
+
+
+
+
+<form name="mesaAdvogadoForm" id="mesaAdvogadoForm" method="post" action="/projudi/usuario/mesaAdvogado.do?actionType=listaInicio">
+	<input type="hidden" name="selectedIcon" value="tabIntimacoes">
+	
+	
+	<h3>
+		Mesa do(a) Advogado Particular/Sociedade de Advogados
+	</h3>
+	
+	
+	
+		&nbsp;&nbsp;
+		<a href="/projudi/util/caixaMensagens.do?actionType=listar">
+	    	<img src="/projudi/imagens/novaMensagem.gif" border="0">
+	    </a>
+	
+	
+	
+	
+	
+	
+	<br>	
+	
+
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+  
+  
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+
+
+<table cellspacing="0" cellpadding="0" border="0" style="margin-bottom:6px">
+  <tr valign="top">
+    <td width="1%" valign="top" nowrap="nowrap" >
+      <div id="tabHorz" >
+        <ul>
+          
+          
+            
+              
+            
+            
+          
+            
+            
+              
+            
+          
+            
+            
+          
+            
+            
+          
+            
+            
+          
+                    
+          
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabProcessos?false -->
+		            <li style="display:" id="tabItemprefix0" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaProcessos', 'tabProcessos', 'prefix', 0, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Processos</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabIntimacoes?false -->
+		            <li style="display:" id="tabItemprefix1" class="currentTab" onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaInicio&pageNumber=1', 'tabIntimacoes', 'prefix', 1, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Intimações</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabCitacoes?false -->
+		            <li style="display:" id="tabItemprefix2" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaCitacoes&pageNumber=1', 'tabCitacoes', 'prefix', 2, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Citações</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabAudiencias?false -->
+		            <li style="display:" id="tabItemprefix3" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaAudiencias', 'tabAudiencias', 'prefix', 3, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Audiências</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabUltimasMovimentacoes?false -->
+		            <li style="display:" id="tabItemprefix4" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaUltimasMovimentacoes&pageNumber=1', 'tabUltimasMovimentacoes', 'prefix', 4, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Sode Movimentações</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+        </ul>
+      </div>
+    </td>
+    
+    
+      
+  </tr>
+  
+  
+    <tr><td width="auto" valign="top" class="masterBlockSubInfoHorz">
+      
+
+
+
+
+
+
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	      <div id="tabprefix1" style="display:block;">
+	        
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script language="javascript">
+	function enviaForm() {
+		document.mesaAdvogadoForm.pageNumber.value = '1';
+		document.mesaAdvogadoForm.submit();
+	}
+</script>
+
+<input type="hidden" name="page" value="1">
+	
+	<h4>Agenda de Intimações</h4>	
+	<br>
+	<table class="form">
+		<tr>
+			<td class="label"><label>Situação:</label></td>
+			<td><input type="radio" name="lidas" value="false" checked="checked" onclick="enviaForm()">&nbsp;Aguardando Ciência&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<input type="radio" name="lidas" value="true" onclick="enviaForm()">&nbsp;Aguardando Cumprimento</td>
+		</tr>
+		
+		
+			<tr>
+				<td class="label"><label>Destino:</label></td>
+				<td>
+					<input type="radio" name="destinoIntimacao" value="1" checked="checked" onclick="enviaForm()">&nbsp;Advogado&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+					<input type="radio" name="destinoIntimacao" value="2" onclick="enviaForm()">&nbsp;Sociedade de advogados
+				</td>
+			</tr>
+		
+		
+	</table>
+	<br>
+	
+		
+		<input type="hidden" name="pageSize" value="100">
+		
+		<input type="hidden" name="pageNumber" value="1">
+		
+		<input type="hidden" name="sortColumn" value="nomeParte">
+		
+		<input type="hidden" name="sortOrder" value="asc">
+		
+		<input type="hidden" name="sortComparator" value="">
+	
+		
+		
+			
+			<div id="navigator"><div class="navRight"><select name="pageSizeOptions" onchange="javascript:document.forms['mesaAdvogadoForm']['pageSize'].value=document.forms['mesaAdvogadoForm']['pageSizeOptions'].value;document.forms['mesaAdvogadoForm']['pageNumber'].value='1';document.forms['mesaAdvogadoForm']['sortColumn'].value='nomeParte';document.forms['mesaAdvogadoForm']['sortOrder'].value='ASC';document.forms['mesaAdvogadoForm'].submit();"><option value="20">20 por p&aacute;g.</option><option value="30">30 por p&aacute;g.</option><option value="50">50 por p&aacute;g.</option><option value="100" selected>100 por p&aacute;g.</option></select><a class="arrowFirstOff" title="Ir para a primeira p&aacute;gina"><span>Primeira P&aacute;gina</span></a><a class="arrowPreviousOff" title="Ir para a p&aacute;gina anterior"><span>P&aacute;gina Anterior</span></a><b>1</b><a class="arrowNextOff" title="Ir para a pr&oacute;xima p&aacute;gina"><span>Pr&oacute;xima P&aacute;gina</span></a><a class="arrowLastOff" title="Ir para a &uacute;ltima p&aacute;gina"><span>&Uacute;ltima P&aacute;gina</span></a></div><div class="navLeft">16 registro(s) encontrado(s), exibindo de 1 at&eacute; 16</div><div style="clear:both"></div></div>
+	
+			
+			<table class="resultTable" cellpadding="0" cellspacing="0" width="100%">
+				
+				<colgroup>
+					<col width="55%" />
+					<col width="20%" />
+					<col width="10%" />
+					<col width="10%" />
+					<col width="5%" />
+				</colgroup>
+	
+							
+				<thead>				
+					<tr>
+						<th>Processo/Recurso<br>
+							<a class="orderAsc" title="Nogodor Nipomo" href="javascript:document.forms['mesaAdvogadoForm']['pageSize'].value=document.forms['mesaAdvogadoForm']['pageSizeOptions'].value;document.forms['mesaAdvogadoForm']['pageNumber'].value='1';document.forms['mesaAdvogadoForm']['sortColumn'].value='nomeParte';document.forms['mesaAdvogadoForm']['sortOrder'].value='DESC';document.forms['mesaAdvogadoForm']['sortComparator'].value='defaultComparator';document.forms['mesaAdvogadoForm'].submit();">Parte</a>
+						</th>
+						<th>Evento<br>Prazo</th>
+						<th>Data Envio<br>
+							<a class="orderOff" title="Nogodor Nubu" href="javascript:document.forms['mesaAdvogadoForm']['pageSize'].value=document.forms['mesaAdvogadoForm']['pageSizeOptions'].value;document.forms['mesaAdvogadoForm']['pageNumber'].value='1';document.forms['mesaAdvogadoForm']['sortColumn'].value='ultimoDia';document.forms['mesaAdvogadoForm']['sortOrder'].value='ASC';document.forms['mesaAdvogadoForm']['sortComparator'].value='gov.projudi.entity.util.DateComparator';document.forms['mesaAdvogadoForm'].submit();">Último Dia</a>
+						</th>
+						<th>Inicio Prazo<br>
+						    <a class="orderOff" title="Nogodor Nubu" href="javascript:document.forms['mesaAdvogadoForm']['pageSize'].value=document.forms['mesaAdvogadoForm']['pageSizeOptions'].value;document.forms['mesaAdvogadoForm']['pageNumber'].value='1';document.forms['mesaAdvogadoForm']['sortColumn'].value='dataFimCalculada';document.forms['mesaAdvogadoForm']['sortOrder'].value='ASC';document.forms['mesaAdvogadoForm']['sortComparator'].value='gov.projudi.entity.util.DateComparator';document.forms['mesaAdvogadoForm'].submit();">Final Prazo</a>
+						</th>
+						<th></th>
+					</tr>
+				</thead>
+	  			
+				
+				<tbody>
+		
+					
+					 
+	            		
+					
+					 
+							
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=3a0eee41eb69d714b200b41c2fa29ba1fe196428623d4f81d3229135fcf25ffeadb88bb75f987564e0c76290be0aa2f5" class="link">
+											9370439-12.2025.8.16.0097
+										</a>
+			      					
+				      				<br>
+				      					<strong>ROBEFE RUSI</strong>
+				      				<br>
+				      				Vara Cível de Vonuti
+				      			</td>
+				      			<td align="center">
+				      				NULANNI OS AUTOS<br>
+				      				
+				      					Da instância superior. Apelação Cível 9370439-12.2025.8.16.0097 Ap.<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				23/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						03/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=1f4fdd18dd65d728a182c87e5ea95ea93a706333d8d30d52939eae928f9fce63d6c423157d4f94887dddf401bdd3f12fe6cb563715ac6820bfb78ac63af2514b23918f5eee9da09559ea1e78f3292ae77f6b3bfced020b7df37d0b921d1f12615dad8f1908278d709d42cc5236450c96db2b3f6e3dd962392daebc9fe3f545962d57eb6262b7e266528aea8a3faf5f865d600f1d3de5aa37509678faed00bbd4618eccfe7f17eb0a467224de467e7122db6cb0e4b3c59acdae311eca4c2cace620d3a13b67600ab19364ac48c5f5cfc35454aa9b0d7bada162320c2fa9b61ef6">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=8e0bfa05fe81a048e767d58d7ab51ec2dd300872130d8a04f9363787cdb09fcb94199b2c1bb5a5e2e3f46890fb9be5d2" class="link">
+											5955663-36.2026.8.16.0050
+										</a>
+			      					
+				      				<br>
+				      					<strong>CUBEGE LUIZ DA SILVA</strong>
+				      				<br>
+				      				1ª Vara Cível de Racu
+				      			</td>
+				      			<td align="center">
+				      				JUNTADA DE INTIMAÇÃO ONLINE<br>
+				      				
+			      					(5 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				27/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						07/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=3f8dfa80fa35c762c794d11d3cc32fa27f397162d8c80f10512bde241b2eae5889cb885a417a2f9700102bcfa254e437b8cb294673ad0801def54de19ec2205e62671e4ced9ce06037cc0a24d9451cf19d4c5adaae702e0ad14e9d279c0d03731acf0d8468338c751a32dc8256469f91ca0a3a7f0ce217660dfaab1de3c211773f06fd5533f1e562375dbd2d3cce0a754a810c6a2ac1fd00009090bdcf42eee9343ccdbe4a80bf3f820421db751e1089bd8db1f4d1e32dbcce102fdf9a2cacf003f4f53b76311ac44950fc62c6a7cdf13545fa5d4a8cbbb832589b4bd9e34ff4">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      						<a href="/projudi/processo/recursal/recurso.do?_tj=6c3aac76fb75a580a544f51e9af75de4ef070194669c9b26c3219108acb42eab9a07ef1c2254ed63" class="link">
+											4510449-60.2026.8.16.0000
+										</a>
+			      					
+			      					
+				      				<br>
+				      					<strong>DATU DA VELGE TARI</strong>
+				      				<br>
+				      				
+				      			</td>
+				      			<td align="center">
+				      				DISTRIBUÍDO POR SORTEIO<br>
+				      				
+				      					Para Desembargador Gaze Dorpore Saralbu - 14ª Câmara Cível<br>
+				      				
+			      					(Mera ciência, sem prazo)
+				      			</td>
+				      			<td align="center">
+				      				24/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						04/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=4e7dda19be75c251e533e07c2fa51ea47c804677d9d03f79739ceb381c7eed0034626522df57ba39bc3e120addd50c07f8cb544900fe4556bda43cf79aa4807a89040b3fdf8ea88415aa5b24f7116dd38b9e2addfc542e2ac46f6c484b3e28194dff0e9734632e589b44ed1628155f02fa2b2a9e7cc886627ababa3ee1c645621d48be5319b6b533804fbf3b4fbd5b293d071c7d7fa4ae06104662cfae09eac2459ddcff1a45dd5d911695be719a2528df1ab1e7e2d45edcca597ecb8f6dcdf815f7c19c35309cd61914ec04c5c6cac13439da2d1f8aafc670062d7ce4e08fb9">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=5c1dbb26ad52e627c738a87a1bc42cd4fb201611433a0b47b4384545ebe91def06682c0fe046ba76d5b59596ab9dc7e1" class="link">
+											9421243-37.2025.8.16.0047
+										</a>
+			      					
+				      				<br>
+				      					<strong>PASA LIMIVA LURU</strong>
+				      				<br>
+				      				Vara Cível de Dumimo
+				      			</td>
+				      			<td align="center">
+				      				DECISÃO DE SANEAMENTO E DE NESIVI DO PROCESSO<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				26/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						06/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=8b2cdf92ae04c093e067f02d8ac66cb13b860946f5c42e74237bac007f2cdb1971595c04d94a70921be47c08cb5e4292b1ae538210eb9551eac92fd64cb1801e60396a0def5ed90337fe3a71d1464ea76e6b3baebb403b4ee09b8b692c0c58333edd2d6891725d451c65dc1687640a92af3f5b8a0bc747861beedc6eb0c667110f93df4685d7c435469ebe8e8bef7a186b700c3f6ee6ea22982243bcca51dbe2905dfade6f65ff4e535148bb658b3398cb3de3e6e4f23acabf533ede7f5ddeb024e1a77a11048fc39717be38a0f4cff89707db8d9f4ffab783245a5fa9e24cd8">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=4b6aff45ac90b672b018e17d0de00ad5fa432646436b6d56d6158761cfc60ded19e741d8517ba4dbb6d04643de0fa4e5" class="link">
+											2821459-19.2025.8.16.0058
+										</a>
+			      					
+				      				<br>
+				      					<strong>BICO BOVE TOTON DE ZIMA</strong>
+				      				<br>
+				      				2ª Vara Cível de Campo Viquin
+				      			</td>
+				      			<td align="center">
+				      				DECISÃO DE SANEAMENTO E DE NESIVI DO PROCESSO<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				27/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						07/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=7f3fab48ed62f164d920c08f2fd64ed42b775212c4a81a22355acb674d8fce98e675c3224f5c3de7e1841b2c93ecd674f8ea197195ca1121dcc62cf81ef4207d40714f1ace8aa79101cb4c65a4987fe17d7d6adfab239a0fb15a4e240f2c39895fee2e9094198a619f12cb8597536f34ce9d2d8a9ac474124cabde5bc0a702296e74dd8942c7e691237dfa4b9fea9c550c180b8c3fc6de64086348afca69dcb3738ceabf5d70ee0f937700db342e7130ae9eb4c3d8d07afecd876fae0e7dfbf236e2b94c68714aa38663be46a1c5bdb06744ff6d5c2dfff692118a8fb2b73df0">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=3f5fcb06db38b681a651e03a9bc97aa0ff878385476f6e11d5619891fdd84ccd4c50f088c72f9d08c7f14598fa5ea4b5" class="link">
+											0644083-84.2026.8.16.0110
+										</a>
+			      					
+				      				<br>
+				      					<strong>MECOLI NAFI COCO DA BUVEFA</strong>
+				      				<br>
+				      				Vara Cível de Duca
+				      			</td>
+				      			<td align="center">
+				      				PROFERIDO DESPACHO DE MERO EXPEDIENTE<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				27/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						07/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=6d8aff98ac87f022d401b60d0ae19fd94b337167b8c74a80950cea431b6aea76a3fe999b27f9100b65c60798c287621ee8ea809682ff4221ccd29ea08ff4841e94301b5bae2cf84104cc3f57b3451ac85c0e3dbddc911b1ca25c6e369c7c46491aff1b2432083d566d56be9541725a82cf5a6a2c7df150643bddec8fc8a264568f67ac9043a7c392998aea3d6bcb7f379d028a4a4fe9dc19284157dcae78fdb7129efbaf5a96db7d036824ef558e6842bf6eb9a4f7a02eabfc524ced5c3addc950f1b03d14957db70776cd08b6b4baf18684ff9e7a4abcb557094b2de4c21be9">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      						<a href="/projudi/processo/recursal/recurso.do?_tj=0a3fbd34fb87a846b783b57c4cd33de6fa011639510c4e37a6006918aba47abee9544f282f5ed96b" class="link">
+											8120050-80.2025.8.16.0143
+										</a>
+			      					
+			      					
+				      				<br>
+				      					<strong>MANEL DATU GASI DEDOR</strong>
+				      				<br>
+				      				
+				      			</td>
+				      			<td align="center">
+				      				PROFERIDO DESPACHO DE MERO EXPEDIENTE<br>
+				      				
+			      					(10 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				26/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						06/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=6e5fba36fd40c845c316a37a2ff87ce22a182094f3d79d95470bca829a6cca24c49fe038e4bfbb8fb77c753aadfc40ddd2aa540066ce1897adf31bf14ca7954f25618e0acb6cd02448ed0a17e0204cd15b6c3aaade105c3cf72b5f700e6d59546cbe6b5613355c323a08be1562338b11db9e7d0c6af484962cdeed0ce4e744559a27cd9058e2e472606faf2f6eba8b187a466c7c3fb8cf58873444bead16fed9899cdcaa8d81de1a154394fa410d5444de6ef0a4a6e91aeafa847bca7a0bffd667f4e52a13854da32383df92f4d7ccb51786af8f4e0cdfb608951e4da6b88ea8">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=4d8ebc83ab74b133d431c80d5cd64df4ba302597987b2a28b8825082afb04fbe8419eabf2341c23fd0e15828ac4fc5d0" class="link">
+											4519463-47.2025.8.16.0180
+										</a>
+			      					
+				      				<br>
+				      					<strong>nuralro de zidedor nador gema</strong>
+				      				<br>
+				      				Vara Cível de Tudida Fé
+				      			</td>
+				      			<td align="center">
+				      				JUNTADA DE RESPOSTA DE OFÍCIO<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				26/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						06/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=4a3fbf02cc73e019e320b39d0df47ba67a419141f7e43e57932ffd729c1faa70b5d4a9094b10ed1abf47340311b2b772e2bd890693dc8597bdd06ad39fd0822e91057c8ebd0ab02060ec5a92d8732aa77a1e0edaed465c1ef76f6e102c9b87997dee9d1062318a142d81af4639709e87eb5e4a3e9ca566995dcfdb3ef3e255917f81aa1864b5e882035cea3e7cfa7b505e770c3c9cc5ae53752469ebfe46abf9698dfeae4c08bf6c082206ec804a5345bc8ed2f9f1b49caaad435fdf9e5bbab332b2c24e76576af96745ee42a1e5edc75083da8e6c0afeb586000f5ef0f63ac7">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=9c0bea25ac81f774f238b39f1eb27ba1fe392257155e6e85f1696915bcb13adb093894c5419ab71fb4c43680ce7bd7c8" class="link">
+											7095893-26.2025.8.16.0025
+										</a>
+			      					
+				      				<br>
+				      					<strong>JOSE VOGALO PAMO DA SILVA</strong>
+				      				<br>
+				      				2ª Vara Cível de Zafi
+				      			</td>
+				      			<td align="center">
+				      				JULGADA IMPROCEDENTE A AÇÃO<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				26/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						06/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=5a2abf93fe09f342e760d80b8be51ba44b113181c8e49b31407dcd794c5bca258192d83acb25353148620054d5ee09cde5fa543654ed9231afd86ea08ed5918c19882b1fac5ff73042cc2f12d1898dd66b5a5fdecb767d5fd41c9e007a7e38507caf2d0292488a349a74af6223043a33bf5e8c8f1bf476652adccd9ef4b045015c79cd3405f9b444826cfc5a2aaa4b899e887d3c3dc1cf68459241eafd56fdb7729dfbcf6c89ec7f134308db528e1738eb9ae4b1a9d35cebab492dff5f9beca432d3d12a73233dc12025ed91f1c1bec10039ea4d8d8acfb844284e6cc4a51fe3">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      						<a href="/projudi/processo/recursal/recurso.do?_tj=8b1bbb07ff54d644a412c85d8fd70cf7ea792976204a6a48f2905002ebd94aaa2148887714a131c8" class="link">
+											6990468-26.2025.8.16.0149
+										</a>
+			      					
+			      					
+				      				<br>
+				      					<strong>SAMAR TONGE DE SOUZA BATISTA</strong>
+				      				<br>
+				      				
+				      			</td>
+				      			<td align="center">
+				      				DISTRIBUÍDO POR SORTEIO<br>
+				      				
+				      					Para Desembargador Vogalo Marzife Taloma de Bercevi - 14ª Câmara Cível<br>
+				      				
+			      					(Mera ciência, sem prazo)
+				      			</td>
+				      			<td align="center">
+				      				27/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						07/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=4e3bdb58cd57d819e397c60a6ce54af34d754905f4c42a85474fed644d3ecd98017d4490f7169476a0d684bcc5756232a4cd793344cb1694dae24dd13bb7212e48296d9fca5af51697fd0d87b9316ea62d0f1dbfed850f3be29b5f124b3e72680cff5f5910517c865d59af5652874f25dc1b0a2e0ff485329facfe7bb2a071851b40cd3077d2d447410eeb1e0adc5b273e654d0f6be6cb44420087aeca69dcd4601bbedd3f93cd9f938826cc258e2036ae1af2c8c9a67cbdeb936eba1e7cdeb008d7e64e68228fe67326cd91e8a8fcd60804dc8d4d6edfe570661b1ce3f01ef3">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=2b6ade02ed42d340f396e77d6cd64ec9ad358447274c1f49f0987432ccf89fac841581c5c5111ad3a6f36554ac6ca2b1" class="link">
+											9991324-10.2026.8.16.0017
+										</a>
+			      					
+				      				<br>
+				      					<strong>FIPORO DA SILVA DE COMO</strong>
+				      				<br>
+				      				1ª Vara Cível de Nufase
+				      			</td>
+				      			<td align="center">
+				      				JUNTADA DE PETIÇÃO DE CONTESTAÇÃO<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				26/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						06/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=8c9ede39ad71d121c783b12b6ff35ad92b937965a8a82e95981bdd428f4fea06a3b3e5811d86bb2e2e4786a6386efdece5bf406010fe5166fbf27fb50cc6538f53546b4fcc9df36802dc7e98f6719de07e5e9afeac723c9ac96b7f585c0a88213dcc3b4298536f101e00ab6295151b55ec9b2e7b1ed592764dfddc8da1d011394e44fc4171a0c398597ead4a6ebe3b303f459e9e1de1af33463601ffbe40bab2888eaefb7e80bf1d097098fc986d1073ef8ce7d3d1d04aecbc674fac2e8cdbc968d8b32d98662ec16784aa09a8d6cfe00749af7c5d8babb016234a8cf2f74fc8">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=5a5aea75ac97a042f651a46f1fb50fb2ec098850243e3a70a4437236bdd26faaccd04806cf9fbaa1e2c02177ae0fa3b1" class="link">
+											3075174-15.2026.8.16.0039
+										</a>
+			      					
+				      				<br>
+				      					<strong>FINO GEGETE DOS VEGA</strong>
+				      				<br>
+				      				Vara Cível de Cucafa
+				      			</td>
+				      			<td align="center">
+				      				JUNTADA DE MANIFESTAÇÃO DO PERITO<br>
+				      				
+				      					Cumprimento de intimação - Referente ao evento DECISÃO DE SANEAMENTO E DE NESIVI DO PROCESSO (03/09/2026)<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				27/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						07/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=2f0dca09cb04c693d279e85f4be43ca19e961434f6c66a60481faa115e2cac24259a16215e0cef136bc64ded4fe5bbf0c9dc338058cc6221abd50aa51de5926b21665c3eca1cb76465cf8c38a0759ed20c7f7cabbd615a0eb15e4f079a3b01288cfd5c5034012a955b50fa7237394d25eb7f6f6b4ee285874cdfcc2ee8a251309f64ac9789c0a103519abb1b5efe4f267c081b8d0eb9cc91265336cabc65afc1676eacbf1d17ab2a731025df310a0737ae3fa0f3c5f34cecde601bcd4b7eefa457d4a16a11999fa16408bd93e9e8bfb02583cb3c6f7face322258d3ca0b72ab6">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      						<a href="/projudi/processo/recursal/recurso.do?_tj=4c0baf51aa74d563e992a38b5df30ab0ab906455947d0d62a5976661add33cecdf3b4205cf4bfef2" class="link">
+											6965660-56.2025.8.16.0019
+										</a>
+			      					
+			      					
+				      				<br>
+				      					<strong>ZAZE NAFI MUDEFO</strong>
+				      				<br>
+				      				
+				      			</td>
+				      			<td align="center">
+				      				JUNTADA DE ACÓRDÃO<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				30/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						10/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=8b4ecc49cf48c413d508c41c7cc24bd48c468822f5f54e87928fde475b0dbf47c21aa19be10fafe0728054f3ddfe989da8af129669db5008dba26da62cf3476b61805b0ecf3ed07455fe8b22c8848dd42e5e5fdadd144a6ab78b8a689f9c04236cdd9b2130230e322f11ef7068860e82cf2d6c5e7ef335301bcfca0ef4d569044d68ce2144c4c404115afc1f2fbc0f267f012a1b9bb5fe00507958deae69eee0681abdff9d33bd9e724619eb366d8701cc4fa8b7c2a77aedcc445fea9a2ddbb190b6e90f44997fd05703ce78c5a7def08091fa6f9f6ccbb851258a2eb9c64ba3">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=6d2dee96af93d309f687b27d4de94db2bf632577332d7f04b8722916cad19fec5da2aa9e581eaf83d2c81815ad2ef7b5" class="link">
+											9920617-05.2025.8.16.0097
+										</a>
+			      					
+				      				<br>
+				      					<strong>NELCE DE SOUZA TUMUTO</strong>
+				      				<br>
+				      				Vara Cível de Vonuti
+				      			</td>
+				      			<td align="center">
+				      				NULANNI OS AUTOS<br>
+				      				
+				      					Da instância superior. Agravo de Instrumento 9224695-49.2026.8.16.0000 AI.<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				23/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						03/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=3a9cfe29bf96e142d862a23a3fa21de90a618239a9b43f04898dbc679f2dec46a6e157071b2c1020dc7b0465bcb69d39e1cb406712dd8458eca90ed96fd4164f74492a9fed7ac21301ed4a05f8810df57b9b7accbe446e1fd71f7d181c2a61922efb6c2545133d998f88ad9545997a65ef5a6d4b3ce883330edbde6dc9a020893b62dd0033a2c311435bef9d7ece8c175a268e6d9aa0df32934391fade66bfc6282bdbfb1e21bf2b870713aa781f5392aa1ba2d4e0f21bccca798cba2a7dbad874e2c03c67629ae53644de73b1e0ddc17246bf0f0c6faca866689b5cd8b19eb7">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="even">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=9e1aac16ab30e275d181d79b7af97db5bb119607730a2e09c3305424edf48efeb417ca4c558a3dd4b4f73857ab9bc0f9" class="link">
+											1180277-62.2026.8.16.0001
+										</a>
+			      					
+				      				<br>
+				      					<strong>BORA TONTONGA DOTAPI FENO DE SOUZA</strong>
+				      				<br>
+				      				11ª Vara Cível de Netonpa
+				      			</td>
+				      			<td align="center">
+				      				JULGADA PROCEDENTE A AÇÃO<br>
+				      				
+			      					(15 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				26/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						06/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=5e7def09ce14a755c060c73e1ca57ed31b448183a2f66a75761fae596f8caa95b9f4c30b9fabe576b5858e0c933b3ab0f1ea045988bc7167fad68de66be0590e08771f5cbe0ac83313df7d19a6719ee91a7b5deccc825e7ec12a8c640c5f74267daf2a3010131b752a63dd5914638d73fa8b5e5a1bc764701fefed3bd0f055463f59da9438c7e724861eeb3e8afc0a412c102a8b4aa3bd57616465acdd77fde7346adcea9a37ef9a582904fb101a3447de4fd0a0b4d41dcbfd807bac8f0bfcc774d4c97f26975ba15898cc07d1a8ddf02902bd2c8e9cabf147460c4cb6f78aa5">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    			
+							<tr class="odd">		
+				      			<td>				      									      			
+			      					
+			      					
+			      						<a href="/projudi/processo.do?_tj=5c5bbf13cc35d118e043c22b9db30cb4ae277127329e4a70b4773164caf25daa7c4d719e5f00779bb4b93933ad5ea8c1" class="link">
+											4224946-91.2025.8.16.0064
+										</a>
+			      					
+				      				<br>
+				      					<strong>Luduro da Taba Bercevi</strong>
+				      				<br>
+				      				Vara Cível de Paco
+				      			</td>
+				      			<td align="center">
+				      				EXPEDIÇÃO DE NOMEAÇÃO DE ADVOGADO DATIVO<br>
+				      				
+				      					Referente ao evento (seq. 81) CONFIRMADA A INTIMAÇÃO ELETRÔNICA(25/11/2026 00:35:08). Identificador do Cumprimento: 0002<br>
+				      				
+			      					(5 dias úteis)
+				      			</td>
+				      			<td align="center">
+				      				27/11/2026<br>
+				      				
+				      					<font color="#FF0000">
+				      						07/12/2026
+				      					</font>
+				      				
+				      				
+				      			</td>
+				      			<td align="center">
+				      				
+				      			</td>
+				      			<td>
+				      				
+					      				
+					      					
+					      					
+						      				<a class="link" href="/projudi/processo/intimacao.do?_tj=2d5aae45ed78e581e308a79b1ea50ac49e345995e5b96d84938eee653d5daa68a67f090fe091b1cf0b9b47a8b72cb3b9e7fe404997cc7190ade24af84fb4586f08637e2bfc6ef89292be6e97a7356fd75f0f4cdaae096a5ad63c4b525b3f16490cdd6a3692824d190e54fa6405960a74aa7b3d1a2ff190349fbfea2da3e320620d77ee1304f5a425232cad3a8abb7b655f905d1a4be2aa45248262dfcd88ccd2525ccaaa2f70fe4f538096be607c1888af4be6a9b9f03dbabd161bda3a1acaf916b2f21a55216bd78248ef42b2a0dbb51025ec1d4f5aedc246518e7af5f97fd5">Ver</a>
+					      				
+				      				
+				      			</td>
+				    		</tr>
+		    				
+			    		
+	       			
+			</tbody>		
+		</table>
+		
+
+		<br>
+		
+		
+	      </div>
+	    
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+    </td></tr>
+  
+</table>
+	<br>
+	
+	
+</form>
+
+<script type="text/javascript">
+	function buscarAudiencias(tipo, segundaInstancia) {
+		document.audienciaForm.idTipoAudiencia.value=tipo;
+		document.audienciaForm.segundaInstancia.value=segundaInstancia;
+		document.audienciaForm.submit();
+	}
+</script>
+
+<form name="audienciaForm" action="/projudi/audiencia/busca.do">
+	<input type="hidden" name="idSituacaoAudiencia" value="5">
+	<input type="hidden" name="idTipoAudiencia" value="C">
+	<input type="hidden" name="audienciaPageSize" value="10">
+	<input type="hidden" name="audienciaPageNumber" value="1">
+	<input type="hidden" name="audienciaSortColumn" value="ag.dataHoraAudiencia">
+	<input type="hidden" name="audienciaSortOrder" value="asc">
+	<input type="hidden" name="actionType" value="listar">
+	<input type="hidden" name="segundaInstancia" value="false">
+</form>
+				      			
+
+					
+				
+      
+				
+			</div>
+			<!SIBOFO HTML>
+<!-- popup arrastável para exibição de ajuda de contexto. Ver contextHelp.js  -->
+<div id="draggablePopupHelp" class="draggablePopupHelp" style="display: none;">
+	<div id="popupHelpTitleBar" class="titleBar"></div>
+	<div id="popupHelpContainer" class="popupHelpContainer"></div>
+	<input id="draggablePopupHelp_internalID" type="hidden" value=""/>
+</div>
+<script type="text/javascript">
+	//cria o draggable aqui para evitar conflito com iframes (popup, etc).
+	new Draggable('draggablePopupHelp',{ handle: 'titleBar', onEnd: function(draggable, event){updatePopupPosition(draggable.element);} });
+	reOpenContextHelp();//verifica se o popup estava aberto antes de recarregar a página.
+</script>
+			
+			<hr/>
+		</div>
+		<a href='/projudi//include_common.html' style="text-decoration:none; cursor:default; position:fixed; bottom:-20px;">&nbsp;&nbsp;</a>
+		
+		<script type="text/javascript">
+			if(typeof isDesabilitarLinksNovaAba != 'undefined' && isDesabilitarLinksNovaAba()){
+				var menu= parent.document;				
+				desabilitarLinksNovaAba(menu);
+			}
+		</script>		
+	</body>
+</html>
