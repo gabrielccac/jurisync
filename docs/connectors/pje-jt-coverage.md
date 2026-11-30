@@ -14,3 +14,7 @@ Validated with an A1 certificate + TOTP through the national SSO (`flavor="kz"`,
 | trt3-2g | 2026-11-13 | counters (2/0/1), Meus Expedientes (vazia no momento), process read e document read via Acervo Geral (PDF + text) | |
 | trt23-1g | 2026-11-25 | counters, acervo (1), process read, document read | conta com 1 processo |
 | trt23-2g | 2026-11-25 | — | login aceito; conta sem cadastro neste PJe (`not_registered`) |
+
+## Registrados sem validação ao vivo (30/11/2026)
+
+`trt4-2g`, `trt9-2g`, `trt11-1g/2g`, `trt14-1g/2g` e `trt21-1g/2g` seguem o mesmo padrão (`pje.trtN.jus.br`, `/primeirograu/` e `/segundograu/`, `justice="5"`, `flavor="kz"`, prefixos `TRTn_1G`/`TRTn_2G`). Um GET público em `login.seam` respondeu 200 em todos (o TRT9 devolve 403 a clientes sem User-Agent de navegador, como o 1G já registrado). Não houve login: a única cliente com conta neles (Eliane, `password_totp`) ainda não tem o `TRT*_2FA_DATA`, então o conector para antes de contatar o tribunal.

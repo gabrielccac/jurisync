@@ -1,5 +1,5 @@
 # Eliane Abreu: portais do Relatório.pdf (12/10). Valores no .env (gitignored).
-# TRTs (2,3,4,5,6,9,11,14,15,21,24) ainda não existem em src/jurisync/portals.py.
+# TRTs 2,3,4,5,6,7,9,11,14,15,21,24 (1G e 2G) registrados em src/jurisync/portals.py; login por senha + TOTP PDPJ.
 
 [trf1-1g]
 method = "password_totp"
@@ -48,6 +48,47 @@ secrets = ["TRF4_1G_PR_USERNAME", "TRF4_1G_PR_PASSWORD", "TRF4_1G_PR_2FA_DATA"]
 [trf4-2g]
 method = "browser_totp"
 secrets = ["TRF4_2G_USERNAME", "TRF4_2G_PASSWORD", "TRF4_2G_2FA_DATA"]
+
+[trt2-1g]
+method = "password_totp"
+secrets = ["TRT2_1G_USERNAME", "TRT2_1G_PASSWORD", "TRT2_1G_2FA_DATA"]
+
+[trt2-2g]
+method = "password_totp"
+secrets = ["TRT2_2G_USERNAME", "TRT2_2G_PASSWORD", "TRT2_2G_2FA_DATA"]
+
+[trt3-1g]
+method = "password_totp"
+secrets = ["TRT3_1G_USERNAME", "TRT3_1G_PASSWORD", "TRT3_1G_2FA_DATA"]
+
+[trt3-2g]
+method = "password_totp"
+secrets = ["TRT3_2G_USERNAME", "TRT3_2G_PASSWORD", "TRT3_2G_2FA_DATA"]
+
+[trt4-1g]
+method = "password_totp"
+secrets = ["TRT4_1G_USERNAME", "TRT4_1G_PASSWORD", "TRT4_1G_2FA_DATA"]
+
+[trt4-2g]
+method = "password_totp"
+secrets = ["TRT4_2G_USERNAME", "TRT4_2G_PASSWORD", "TRT4_2G_2FA_DATA"]
+
+[trt5-1g]
+method = "password_totp"
+secrets = ["TRT5_1G_USERNAME", "TRT5_1G_PASSWORD", "TRT5_1G_2FA_DATA"]
+
+[trt5-2g]
+method = "password_totp"
+secrets = ["TRT5_2G_USERNAME", "TRT5_2G_PASSWORD", "TRT5_2G_2FA_DATA"]
+
+[trt6-1g]
+method = "password_totp"
+secrets = ["TRT6_1G_USERNAME", "TRT6_1G_PASSWORD", "TRT6_1G_2FA_DATA"]
+
+[trt6-2g]
+method = "password_totp"
+secrets = ["TRT6_2G_USERNAME", "TRT6_2G_PASSWORD", "TRT6_2G_2FA_DATA"]
+
 [trt7-1g]
 method = "password_totp"
 secrets = ["TRT7_1G_USERNAME", "TRT7_1G_PASSWORD", "TRT7_1G_2FA_DATA"]
@@ -55,3 +96,51 @@ secrets = ["TRT7_1G_USERNAME", "TRT7_1G_PASSWORD", "TRT7_1G_2FA_DATA"]
 [trt7-2g]
 method = "password_totp"
 secrets = ["TRT7_2G_USERNAME", "TRT7_2G_PASSWORD", "TRT7_2G_2FA_DATA"]
+
+[trt9-1g]
+method = "password_totp"
+secrets = ["TRT9_1G_USERNAME", "TRT9_1G_PASSWORD", "TRT9_1G_2FA_DATA"]
+
+[trt9-2g]
+method = "password_totp"
+secrets = ["TRT9_2G_USERNAME", "TRT9_2G_PASSWORD", "TRT9_2G_2FA_DATA"]
+
+[trt11-1g]
+method = "password_totp"
+secrets = ["TRT11_1G_USERNAME", "TRT11_1G_PASSWORD", "TRT11_1G_2FA_DATA"]
+
+[trt11-2g]
+method = "password_totp"
+secrets = ["TRT11_2G_USERNAME", "TRT11_2G_PASSWORD", "TRT11_2G_2FA_DATA"]
+
+[trt14-1g]
+method = "password_totp"
+secrets = ["TRT14_1G_USERNAME", "TRT14_1G_PASSWORD", "TRT14_1G_2FA_DATA"]
+
+[trt14-2g]
+method = "password_totp"
+secrets = ["TRT14_2G_USERNAME", "TRT14_2G_PASSWORD", "TRT14_2G_2FA_DATA"]
+
+[trt15-1g]
+method = "password_totp"
+secrets = ["TRT15_1G_USERNAME", "TRT15_1G_PASSWORD", "TRT15_1G_2FA_DATA"]
+
+[trt15-2g]
+method = "password_totp"
+secrets = ["TRT15_2G_USERNAME", "TRT15_2G_PASSWORD", "TRT15_2G_2FA_DATA"]
+
+[trt21-1g]
+method = "password_totp"
+secrets = ["TRT21_1G_USERNAME", "TRT21_1G_PASSWORD", "TRT21_1G_2FA_DATA"]
+
+[trt21-2g]
+method = "password_totp"
+secrets = ["TRT21_2G_USERNAME", "TRT21_2G_PASSWORD", "TRT21_2G_2FA_DATA"]
+
+[trt24-1g]
+method = "password_totp"
+secrets = ["TRT24_1G_USERNAME", "TRT24_1G_PASSWORD", "TRT24_1G_2FA_DATA"]
+
+[trt24-2g]
+method = "password_totp"
+secrets = ["TRT24_2G_USERNAME", "TRT24_2G_PASSWORD", "TRT24_2G_2FA_DATA"]
