@@ -43,7 +43,7 @@ from jurisync.connectors.eproc.parsers import (
 from jurisync.core import cnj, credentials, intimacao
 from jurisync.core.http import IMPERSONATE, REDIRECTS, TIMEOUT, enable_request_logging, log_request, require_url
 from jurisync.core.redaction import drop_keys
-from jurisync.core.responses import BUDGET, compact, dated, listing
+from jurisync.core.responses import BUDGET, compact, dated, listing, slice_budget
 from jurisync.core.session_pool import MissingLogin, SessionExpired
 from jurisync.customers import load_env_file
 
@@ -820,17 +820,6 @@ def _hearing_pages(session, url, action, *, max_pages, portal):
     return items, {**entry, "problem": problem} if problem else entry
 
 
-def _fit(items):
-    """The leading items whose JSON fits the answer budget, leaving room for the envelope; at least one, so the
-    offset in next always moves on."""
-    used = 0
-    for count, item in enumerate(items):
-        used += len(compact(item)) + 1
-        if used > BUDGET - 5_000:
-            return items[: max(count, 1)]
-    return items
-
-
 def list_hearings(
     situation="upcoming",
     kind=None,
@@ -900,7 +889,7 @@ def list_hearings(
         else:
             counts = [entry.get("totalItems") for entry in lists if "problem" not in entry]
             total = sum(counts) if counts and None not in counts else (len(items) if complete else None)
-        shown = _fit(items[offset:])
+        shown = slice_budget(items, offset=offset, budget=BUDGET)
         pages = max((entry.get("totalPages") or 1 for entry in lists), default=1)
         more = None
         if offset + len(shown) < len(items):

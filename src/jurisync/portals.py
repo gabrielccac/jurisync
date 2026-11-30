@@ -12,9 +12,10 @@ while some state courts (TJAP) serve ``/1g/``; every connector path derives from
 it instead of assuming ``/pje/``.
 """
 
+import functools
 from dataclasses import dataclass, field
 
-from jurisync.core import certificate, cnj, credentials
+from jurisync.core import certificate, cnj, credentials, login_refusals
 
 # The variables of a portal are <PREFIX>_<FIELD>, with PREFIX the key in upper case and "-" as "_" (trf1-1g ->
 # TRF1_1G). Earlier prefixes stay in legacy_env_prefixes and are still read. Exceptions, each with its reason:
@@ -649,6 +650,39 @@ def get(key, system=None):
     return portal
 
 
+# Names every portal of a system may log in with: the shared A1 and the profile that picks the method.
+SHARED_LOGIN_NAMES = ("PJE_A1_P12", "PJE_A1_PIN", "JURISYNC_CUSTOMER")
+
+
+@functools.cache
+def _prefix_owners():
+    """Every credential prefix -> the portal keys that log in with it, plus each system's own prefix (``PJE_AUTH``,
+    ``ESAJ_A1_P12``, ``PJE_A3_*``) -> the system's portal keys."""
+    owners = {}
+    for key, config in PORTALS.items():
+        for prefix in (config.env_prefix, *config.legacy_env_prefixes, config.system.upper()):
+            if prefix:
+                owners.setdefault(prefix, set()).add(key)
+    return owners
+
+
+def login_reads(key, name):
+    """Whether portal ``key``'s login reads the credential ``name``: a name belongs to the longest prefix it starts with
+    (``TRF6_PJE_1G_PASSWORD`` is TRF6_PJE_1G's, not TRF6's), plus the names every portal shares."""
+    if name in SHARED_LOGIN_NAMES:
+        return True
+    owners = _prefix_owners()
+    owner = max((prefix for prefix in owners if name.startswith(prefix + "_")), key=len, default=None)
+    return owner is not None and key in owners[owner]
+
+
+def login_names(key):
+    """A predicate on the credential names portal ``key`` logs in with; None for a key the registry does not know."""
+    if key not in PORTALS:
+        return None
+    return lambda name: login_reads(key, name)
+
+
 def keys(system):
     return tuple(key for key, portal in PORTALS.items() if portal.wired and portal.system == system)
 
@@ -721,3 +755,7 @@ def offer_portals(server, keys):
         field["description"] = PORTAL_HELP
         if not noted:
             tool.description, noted = with_portal_note(tool.description, keys), True
+
+
+# The wait after a refused login belongs to the credentials that portal logs in with, not to all of the office's.
+login_refusals.credential_names = login_names

@@ -134,7 +134,7 @@ Exporta CSV/PDF; envio semanal por e-mail opcional.
   limite de concorrência (já há semáforo de logins). Excedeu → resposta do read model com aviso, não erro.
 - Circuit breaker por portal (fechado/aberto/meio-aberto): portal fora responde rápido com o último dado e
   "indisponível desde HH:MM".
-- Login: continua o pool (um login por escritório×portal, cool-down de 15 min após recusa).
+- Login: continua o pool (um login por escritório×portal, espera curta e crescente após recusa, por motivo e portal).
 
 ## 9. Superfície das ferramentas (menos tokens, menos chamadas)
 
