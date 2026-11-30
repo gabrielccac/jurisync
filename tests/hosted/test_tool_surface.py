@@ -87,10 +87,7 @@ class RetiredArgumentTest(OfficeCase):
         def read(number: str) -> dict:
             return {"number": number}
 
-        with (
-            mock.patch.dict(os.environ, self.environment),
-            mock.patch("jurisync.hosted.app.TENANT_READY", ("alpha",)),
-        ):
+        with mock.patch.dict(os.environ, self.environment):
             app, _ = build_app(BASE, self.store, self.vault, ["alpha"], load=lambda name: (server, None))
         with TestClient(app, base_url=BASE) as client:
             send = self.mcp(client, self.token(client, resource=f"{BASE}/mcp"))
@@ -125,10 +122,7 @@ class OutputSchemaTest(OfficeCase):
         def get_counters() -> Counters:
             return Counters(pending=2)
 
-        with (
-            mock.patch.dict(os.environ, self.environment),
-            mock.patch("jurisync.hosted.app.TENANT_READY", ("alpha",)),
-        ):
+        with mock.patch.dict(os.environ, self.environment):
             app, _ = build_app(BASE, self.store, self.vault, ["alpha"], load=lambda name: (server, None))
         with TestClient(app, base_url=BASE) as client:
             send = self.mcp(client, self.token(client, resource=f"{BASE}/mcp"))
