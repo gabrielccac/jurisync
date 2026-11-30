@@ -356,3 +356,9 @@ def test_a_pjejt_process_lists_its_hearings_with_its_room():
         "Vara do Trabalho de Teste",
     )
     assert kz.read_process_hearings(Api(Response(204, None, text="")), "1") == []
+
+
+def test_a_pauta_without_a_count_reads_to_its_last_page():
+    page = {"pagina": 1, "qtdPaginas": 3, "resultado": [KZ_PAUTA_ROW]}
+    result = audiencias.read_pauta(KzSession([page, page, page]), "trt7-1g", "2026-11-30", "2027-02-28")
+    assert (result["returned"], result["total"], result["complete"]) == (3, None, False)

@@ -381,7 +381,9 @@ def row_situation(row, bucket_label=None, today=None):
         return intimacao.AWAITING_CIENCIA if row["pending"] else intimacao.UNKNOWN
     if not row.get("expedienteId"):  # a PJe-JT Acervo row is a process, not a communication
         return intimacao.UNKNOWN
-    if row.get("cienciaPendente"):
+    if row.get("ciencia"):
+        pass  # a registered ciência wins over a pending icon the same row may still show
+    elif row.get("cienciaPendente"):
         return _awaiting(row)  # a pending ciência wins: a row cannot be answered before it
     if row.get("respondido"):
         return intimacao.ANSWERED
@@ -401,9 +403,10 @@ def with_situation(row, bucket_label=None, today=None):
     situation = row_situation(row, bucket_label, today)
     deadline = row.get("limite") if row.get("limiteTipo") != "ciência" else None
     shared = intimacao.fields(situation, deadline, "portal")
-    awaiting = situation in (intimacao.AWAITING_CIENCIA, intimacao.AWAITING_PUBLICATION)
-    if awaiting and "cienciaPendente" in row and not row.get("ciencia"):
-        shared["cienciaPendente"] = True
+    if "cienciaPendente" in row:
+        # The agent decides by this flag: a row with its ciência date is never pending, one awaiting it always is.
+        awaiting = situation in (intimacao.AWAITING_CIENCIA, intimacao.AWAITING_PUBLICATION)
+        shared["cienciaPendente"] = awaiting and not row.get("ciencia")
     return {**row, **shared}
 
 

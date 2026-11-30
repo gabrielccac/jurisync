@@ -529,14 +529,15 @@ def read_pauta(session, portal, date_from, date_to, max_pages):
     """The lawyer's hearings between two start dates (ISO), as the app's "Minha Pauta" reads them, oldest first."""
     api = Api(session, portal)
     params = {"dataInicio": date_from, "dataFim": date_to, "tamanhoPagina": PAUTA_PAGE_SIZE}
-    items, total, pages, page = [], 0, 1, 0
+    items, total, pages, page = [], None, 1, 0
     while page < max_pages:
         page += 1
         data = api.json("/pauta-usuarios-externos", {**params, "numeroPagina": page}, label="PJe pauta de audiência")
-        total, pages = data.get("totalRegistros") or 0, data.get("qtdPaginas") or 0
+        total, pages = data.get("totalRegistros"), data.get("qtdPaginas") or 0
         batch = data.get("resultado") or []
         items.extend(parse_hearing(item) for item in batch)
-        if not batch or len(items) >= total:
+        # Without a count, the page count says where the pauta ends (TRT15 answered qtdPaginas 0 with a count of 1).
+        if not batch or (len(items) >= total if total is not None else page >= pages):
             break
     items.sort(key=lambda item: item["start"] or "")
     return {
@@ -547,7 +548,7 @@ def read_pauta(session, portal, date_from, date_to, max_pages):
         "total": total,
         "returned": len(items),
         "pages": max(pages, page),
-        "complete": len(items) >= total,
+        "complete": total is not None and len(items) >= total,
         "items": items,
     }
 

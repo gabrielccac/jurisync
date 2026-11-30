@@ -640,8 +640,22 @@ def test_the_tjmt_bucket_pending_answer_only_is_read_row_by_row():
 def test_a_row_with_its_ciencia_registered_is_not_pending_in_a_pending_bucket():
     found = _situation(row("14").replace("13/10/2026", "03/12/2026"), "Apenas pendentes de ciência")
     assert found["situacao"] == "prazo_correndo" and found["cienciaPendente"] is False
-    kz_like = {"expedienteId": "3", "ciencia": {"por": None, "em": "2026-11-01"}, "cienciaPendente": True}
-    assert inbox.with_situation(kz_like, "Apenas pendentes de ciência", TODAY)["cienciaPendente"] is True
+    # The pending icon and the ciência date together (review of #51): the date wins, in every bucket.
+    contradictory = {"expedienteId": "3", "ciencia": {"por": None, "em": "2026-11-01"}, "cienciaPendente": True,
+                     "limite": "2026-12-03", "limiteTipo": "manifestação"}  # fmt: skip
+    labels = (
+        "Apenas pendentes de ciência",
+        "Pendente de ciência pelo judiciário",
+        "Pendentes de ciência ou de resposta",
+        "Apenas pendentes de resposta",
+        "Meus Expedientes",
+    )
+    for label in labels:
+        found = inbox.with_situation(contradictory, label, TODAY)
+        assert (found["situacao"], found["cienciaPendente"]) == ("prazo_correndo", False), label
+    html = row("15", button='<a class="btn">Tomar ciência</a>').replace("13/10/2026", "03/12/2026")
+    found = _situation(html, "Apenas pendentes de ciência")
+    assert found["ciencia"] and (found["situacao"], found["cienciaPendente"]) == ("prazo_correndo", False)
 
 
 TJBA_BUCKETS = [
