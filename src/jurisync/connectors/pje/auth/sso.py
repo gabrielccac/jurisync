@@ -87,10 +87,6 @@ def _sso_page(session, app_url):
     return response
 
 
-def _login_form(html, page_url):
-    return form_action(html, page_url, login_form_id(html))
-
-
 def login_session(username, password, account, app_url=None, expected_app_host=None, portal=None):
     """Password + TOTP login through the PDPJ SSO.
 

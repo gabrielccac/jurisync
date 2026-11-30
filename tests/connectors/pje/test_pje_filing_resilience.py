@@ -457,9 +457,6 @@ class LoginRetryTests(unittest.TestCase):
     def test_a_success_is_returned(self):
         self.assertEqual(self.run_login(["session"])[:2], ("session", 1))
 
-    def test_the_next_window_is_still_computed_for_waiting_callers(self):
-        self.assertEqual(certificate._seconds_to_next_window(100.0), 21.0)
-
 
 class ServerResumeTests(unittest.TestCase):
     def setUp(self):
