@@ -138,7 +138,8 @@ def create_server():
         name="tucujuris_get_process",
         title="Get Tucujuris process",
         description=(
-            "Read one TJAP process: header, parties with lawyers, movements and, with include_documents, its file "
+            "Read one TJAP process: header, parties ([{pole active/passive/other, role, name, lawyers}], CPF masked), "
+            "movements and, with include_documents, its file "
             "ids (no file is opened). Ciência: the process' unread comunicações are checked first; with one, the "
             "process is refused with nothing opened (success=false, error 'ciencia_pending', its ciencia block lists "
             "them) without acknowledgeCiencia, because opening it may count as ciência. "

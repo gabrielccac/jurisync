@@ -21,13 +21,14 @@ from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
+from jurisync.core.redaction import mask_cpf
 
 MAX_TEXT_CHARACTERS = 60_000
 DOCUMENT_ID = re.compile(r"[0-9]{1,20}(?:-[0-9]{1,3})?")
 PERIODS = ("hoje", "ontem", "ultimos10dias")
 MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
 SITUATIONS = ("naolidas", "lidas")
-POLES = {0: "ativo", 1: "passivo"}
+POLES = {0: "active", 1: "passive"}
 CIENCIA_PENDING = (
     "Este processo tem comunicação não lida no Tucujuris; os arquivos do movimento dela não foram abertos. A ciência "
     "só é registrada quando o advogado marca a comunicação como lida no portal (o conector nunca faz isso) ou pelo "
@@ -89,11 +90,14 @@ def _compact(mapping):
 
 
 def party(item):
+    """A party of the header as ``{pole, role, name}`` (docs/padroes.md): ``tipo_parte`` 0/1 is the active/passive
+    pole, any other value ``other``; a CPF written in the name is masked."""
+    kind = item.get("tipo_parte")
     return _compact(
         {
-            "name": _text(item.get("nome")),
+            "pole": POLES.get(kind, "other" if kind not in (None, "") else None),
             "role": _text(item.get("desc_tipo_parte")),
-            "pole": POLES.get(item.get("tipo_parte")),
+            "name": mask_cpf(_text(item.get("nome"))),
             "main": True if item.get("parteprincipal") else None,
         }
     )
@@ -146,14 +150,17 @@ def summary(item):
     return result
 
 
-def cover(item):
-    """One row of ``detalhe.capa``: a party with its lawyers."""
+def cover(item, poles):
+    """One row of ``detalhe.capa``: a party with its lawyers, its pole taken from the header party of the same name
+    (``poles``); CPFs in the texts are masked."""
+    name = mask_cpf(_text(item.get("nomeparte")))
     return _compact(
         {
+            "pole": poles.get(name),
             "role": _text(item.get("tipoparte")),
-            "name": _text(item.get("nomeparte")),
+            "name": name,
             "lawyersLabel": _text(item.get("titulo_documentos")),
-            "lawyers": _text(item.get("nome_adv")),
+            "lawyers": mask_cpf(_text(item.get("nome_adv"))),
         }
     )
 
@@ -359,7 +366,8 @@ def load_process(session, process_number, documents=True, *, allow_pending=False
     process = header(detail.get("cabecalho"))
     process.setdefault("number", number)
     process.setdefault("processId", autos_id)
-    cover_rows = [cover(row) for row in detail.get("capa") or [] if isinstance(row, dict)]
+    poles = {item["name"]: item.get("pole") for item in process.get("parties", []) if item.get("name")}
+    cover_rows = [cover(row, poles) for row in detail.get("capa") or [] if isinstance(row, dict)]
     if cover_rows:
         process["parties"] = cover_rows
     process["movements"] = [movement(item) for item in movements or [] if isinstance(item, dict)]

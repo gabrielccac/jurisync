@@ -276,7 +276,8 @@ class ReadTest(Base):
         self.assertEqual(first["court"], "1ª VARA CÍVEL DE MACAPÁ")
         self.assertEqual(first["nextDeadline"]["purpose"], "MANIFESTAÇÃO")
         self.assertEqual(
-            first["parties"][0], {"name": "PARTE AUTORA SINTÉTICA", "role": "REQUERENTE", "pole": "ativo", "main": True}
+            first["parties"][0],
+            {"name": "PARTE AUTORA SINTÉTICA", "role": "REQUERENTE", "pole": "active", "main": True},
         )
         self.assertNotIn("000.000.000-00", json.dumps(active, ensure_ascii=False))
         archived = server.list_processes(self.session, True, None)
@@ -341,6 +342,27 @@ class ReadTest(Base):
         self.assertEqual(ciencia["estado"], "dada")
         self.assertEqual([item["movementId"] for item in ciencia["intimacoes"]], ["7003"])
         self.assert_read_only()  # the comunicação is not marked as read
+
+    def test_parties_carry_their_pole_and_masked_cpfs(self):
+        data = json.loads(fixture("detalhes"))
+        details = data["dados"]
+        details["cabecalho"]["partes"][0]["nome"] = "PESSOA SINTÉTICA CPF 529.982.247-25"
+        details["cabecalho"]["partes"].append(
+            {"nome": "TERCEIRO SINTÉTICO", "desc_tipo_parte": "TERCEIRO", "tipo_parte": 2}
+        )
+        details["capa"][0]["nomeparte"] = "PESSOA SINTÉTICA CPF 529.982.247-25"
+        details["capa"][0]["nome_adv"] = "ADVOGADO SINTÉTICO (1234AP) 529.982.247-25"
+        details["capa"].append({"tipoparte": "TERCEIRO", "nomeparte": "TERCEIRO SINTÉTICO"})
+        self.http.routes[("GET", api("publico/buscar-detalhes-autos-consulta-publica"))] = Response(
+            body=json.dumps(data).encode()
+        )
+        result, _, _ = process.load_process(self.session, N1, allow_pending=True)
+        self.assertEqual([(item.get("pole"), item["role"]) for item in result["parties"]], [
+            ("active", "REQUERENTE"), ("passive", "REQUERIDO"), ("other", "TERCEIRO"),
+        ])  # fmt: skip
+        self.assertEqual(result["parties"][0]["name"], "PESSOA SINTÉTICA CPF 529.***.***-25")
+        self.assertEqual(result["parties"][0]["lawyers"], "ADVOGADO SINTÉTICO (1234AP) 529.***.***-25")
+        self.assertNotIn("982", json.dumps(result["parties"]))
 
     def test_a_file_without_a_movement_is_held_while_a_comunicacao_is_unread(self):
         result = server._public_process(process.load_process(self.session, N1, allow_pending=True), True)
