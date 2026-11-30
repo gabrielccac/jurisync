@@ -94,6 +94,7 @@ class HearingListTest(unittest.TestCase):
         portal = by_hash(a=HEARINGS, c=CONCILIATIONS)
         result = client.list_hearings(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
         self.assertTrue(result["success"])
+        self.assertEqual(result["situation"], "upcoming")
         self.assertEqual(
             [(item["kind"], item["date"]) for item in result["audiencias"]],
             [("conciliacao", "2026-11-30"), ("audiencia", "2027-05-12")],
@@ -184,13 +185,6 @@ class HearingSituationsTest(unittest.TestCase):
             not_held["lists"], [{"kind": "conciliacao", "count": 0, "complete": False, "problem": "not in the panel"}]
         )
         self.assertFalse(not_held["success"])
-
-    def test_upcoming_stays_the_default(self):
-        result = client.list_hearings(
-            session=by_hash(a=HEARINGS, c=CONCILIATIONS), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
-        )
-        self.assertEqual(result["situation"], "upcoming")
-        self.assertEqual([item["kind"] for item in result["audiencias"]], ["conciliacao", "audiencia"])
 
     def test_pages_follow_the_list_pager_up_to_max_pages(self):
         first = paged([row(FIRST, "10/03/2026 14:00:00")], page_index=0, pages=2, total=2)

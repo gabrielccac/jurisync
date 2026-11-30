@@ -111,7 +111,7 @@ class CienciaNoticeTest(unittest.TestCase):
         self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
 
     def test_without_document_ids_nothing_is_opened_and_a_pending_intimacao_is_announced(self):
-        portal = Portal(citacao_intimacao_pendente_listar=queue(NUMBER))
+        portal = Portal(citacao_intimacao_pendente_listar=queue(OTHER, NUMBER))
         result = read(portal, None)
         self.assertTrue(result["success"])
         self.assertEqual(portal.opened, [])
@@ -183,13 +183,6 @@ class CienciaNoticeTest(unittest.TestCase):
         portal = Portal(citacao_intimacao_pendente_listar='<form><input name="username"></form>')
         with self.assertRaises(SessionExpired):
             read(portal, ["10"])
-        self.assertEqual(portal.opened, [])
-
-    def test_without_documents_a_pending_intimacao_is_announced_with_nothing_opened(self):
-        portal = Portal(citacao_intimacao_pendente_listar=queue(OTHER, NUMBER))
-        notice = read(portal, None)["ciencia"]
-        self.assertEqual(notice["estado"], "pendente")
-        self.assertIn("nenhum documento foi aberto", notice["aviso"])
         self.assertEqual(portal.opened, [])
 
     def test_pending_intimacao_reads_and_tells_the_user(self):
