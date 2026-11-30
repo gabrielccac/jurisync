@@ -132,6 +132,17 @@ def read_document(portal, number, document_id, acknowledge, *, download=False):
     return open_document(portal, read)
 
 
+def get_process(portal, number, instancia="1g", code=None):
+    """The process detail with the ``ciencia`` block of the panel, checked first and only reported: the detail is the
+    public consultation, which opens no intimação and no document, so the state never holds the read."""
+
+    def read(session):
+        state = intimacoes.check_ciencia(session, portal, number, acknowledge=True)
+        return {**process.load_process(session, portal, number, instancia, code), "ciencia": state}
+
+    return call(portal, read)
+
+
 def create_server(keys=None):
     keys = tuple(keys or portals.keys("esaj"))
     default = DEFAULT_PORTAL if DEFAULT_PORTAL in keys else keys[0]
@@ -266,7 +277,11 @@ def create_server(keys=None):
         "differently, so esaj_read_document takes the ids of esaj_list_documents. instancia picks the consultation (2g and "
         "colegio_recursal where the court has them); segundaInstancia on a 1g answer says the case is also there. Several 2g entries "
         "with one number come as alternatives (pass processCode). filedAt is the distribution date and time; "
-        f"movements[].date and the sections' data and recebidoEm: {DATES} Read-only.",
+        f"movements[].date and the sections' data and recebidoEm: {DATES} ciencia reports what the panel says of the "
+        "process, checked before the page is read and never holding it: estado 'nenhuma' (with an aviso when the "
+        "process has an open deadline in the panel) or 'desconhecida' (the panel could not be checked). Reading the "
+        "detail opens no intimação and no document, so it registers no ciência; opening its documents may (see "
+        "esaj_read_document). Read-only.",
     )
     def esaj_get_process(
         processNumber: Annotated[str, number_field],
@@ -282,7 +297,7 @@ def create_server(keys=None):
             ),
         ] = None,
     ) -> dict[str, Any]:
-        return call(portal, lambda s: process.load_process(s, portal, processNumber, instancia, processCode))
+        return get_process(portal, processNumber, instancia, processCode)
 
     @server.tool(
         title="List e-SAJ process documents",

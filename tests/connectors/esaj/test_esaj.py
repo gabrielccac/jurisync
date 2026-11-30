@@ -321,6 +321,41 @@ def test_a_read_repeated_after_a_new_login_keeps_the_first_ciencia_check(monkeyp
     assert checks == [True] and len(reads) == 2
 
 
+def test_get_process_reports_the_panel_ciencia_without_holding_the_read(monkeypatch):
+    from jurisync.connectors.esaj import process
+
+    calls = []
+
+    def check(session, portal, number, acknowledge):
+        calls.append(("check", acknowledge))
+        return {"estado": "nenhuma", "aviso": "prazo aberto"}
+
+    def load(session, portal, number, instancia, code):
+        calls.append(("load", instancia))
+        return {"instancia": instancia, "processNumber": number}
+
+    monkeypatch.setattr(intimacoes, "check_ciencia", check)
+    monkeypatch.setattr(process, "load_process", load)
+    pool = Mock()
+    pool.run.side_effect = lambda key, read: read(None)
+    monkeypatch.setattr(server, "sessions", pool)
+    result = server.get_process("tjsp-esaj", NUMBER, "2g")
+    assert result["success"] is True and result["ciencia"] == {"estado": "nenhuma", "aviso": "prazo aberto"}
+    # The state is checked first and only reported: the check never refuses (acknowledge=True) and the page is read.
+    assert calls == [("check", True), ("load", "2g")]
+
+
+def test_the_panel_state_of_a_process_never_refuses(monkeypatch):
+    portal_open = Mock(return_value={"00000010020268260001"})
+    monkeypatch.setattr(intimacoes, "open_deadline_numbers", portal_open)
+    assert intimacoes.check_ciencia(None, "tjsp-esaj", NUMBER, True) == {
+        "estado": "nenhuma",
+        "aviso": intimacoes.OPEN_DEADLINE,
+    }
+    portal_open.side_effect = base.EsajBlocked("panel timeout", "portal_timeout")
+    assert intimacoes.check_ciencia(None, "tjsp-esaj", NUMBER, True)["estado"] == "desconhecida"
+
+
 def viewer_html(number=NUMBER, document_id="38", restricted=False):
     import json
     from urllib.parse import urlencode
