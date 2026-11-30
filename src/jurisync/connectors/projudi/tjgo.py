@@ -19,8 +19,8 @@ Eletrônico; each one is listed under "Intimações lidas" from the moment it is
 date as its reading date, which can still be in the future. The portal's own pending communications (awaiting reading)
 are listed in the home page's "Pendências" block ("Não há pendências" when none). Before a document of a process is
 read or saved, both lists are checked: a pending portal communication of that process, or a Diário intimação whose
-publication date is still ahead, refuses the read unless the caller acknowledges it, and a list that cannot be read
-in full refuses every read ("ciência not checked"). Only lists are read: no pendência is opened, marked or discarded.
+publication date is still ahead, makes the read's ciência block "dada", and a list that cannot be read in full makes
+it "desconhecida"; the read is never refused. Only lists are read: no pendência is opened, marked or discarded.
 """
 
 import re

@@ -259,11 +259,11 @@ portal não responde, o erro começa com `portal_timeout`.
 
 Como o conector trata a ciência: antes de abrir o processo para ler ou salvar
 um documento, lê a página inicial e as duas listas "lidas" filtradas a partir
-de amanhã. Recusa (sem abrir nada) quando o processo tem comunicação do portal
-aguardando leitura ou intimação do Diário com publicação ainda futura (ler
-antes pode ser tomado como ciência inequívoca), salvo `acknowledgeCiencia=true`;
-recusa todas as leituras com "ciência not checked" quando alguma dessas listas
-não pode ser lida por inteiro. O formato da lista de comunicações do portal não
+de amanhã. Nunca recusa: quando o processo tem comunicação do portal aguardando
+leitura ou intimação do Diário com publicação ainda futura (ler antes pode ser
+tomado como ciência inequívoca), o bloco `ciencia` sai `pendente` no processo e
+`dada` na leitura de documento, com aviso; quando alguma dessas listas não pode
+ser lida por inteiro, sai `desconhecida` com o `motivo`. O formato da lista de comunicações do portal não
 foi observado (a conta não tinha nenhuma): qualquer conteúdo ali que não seja
 uma linha com número de processo deixa a ciência "não verificada".
 

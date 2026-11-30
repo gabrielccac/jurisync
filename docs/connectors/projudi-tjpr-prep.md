@@ -49,8 +49,8 @@ Keycloak) e, depois, 3 tentativas com o A1 no botão de certificado (ver "Opçã
   - Navegação por link com `_tj` extraído da página (nunca montado à mão), ignorando links de ciência/intimação/citação/
     petição/assinatura/alteração/cadastro/senha/perfil.
   - Leitura: menu "Busca Processual Simples" → formulário com campo de número → resultado (ou abre a única entrada com o número).
-  - Documentos: `DocumentsBlocked` em `fetch_index`, `movement_files`, `download_url` e `download`. Abrir um documento pode
-    registrar ciência e nada garante o contrário.
+  - Documentos: `DocumentsBlocked` (`not_available`, "rotas de documento não validadas neste portal") em `fetch_index`,
+    `movement_files`, `download_url` e `download`, até uma sessão ao vivo validar as rotas.
 - `src/jurisync/portals.py`: `login_url` do flavor `legacy-keycloak` passou a `autenticacao.do` (era uma rota que
   redireciona ao SSO institucional errado). O portal continua `wired=False`.
 - O adaptador **não** foi registrado em `server.ADAPTERS`: nenhuma tool MCP o alcança. O TJGO não foi alterado.

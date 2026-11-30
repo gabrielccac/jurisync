@@ -226,6 +226,21 @@ HEARING_COLUMNS = {
     "modalidade": "modalidade",
     "situaçãodaaudiência": "situacao",
 }
+# Mesa do advogado, "Últimas movimentações" (observed on TJPR and TJAM on 2026-11-30, read-only): the tab posts
+# ``usuario/mesaAdvogado.do?actionType=listaUltimasMovimentacoes`` with ``selectedIcon=tabUltimasMovimentacoes`` and the
+# page number; it lists the movements of the lawyer's processes of the last days the heading says ("... nos últimos
+# 10 dias"), 20 rows a page: date and time, the process (20 digits, linked to ``processo.do`` or ``recurso.do``) with
+# the party, and the movement (its title, a line break, the complement). No row has an action; the links are not
+# followed nor returned.
+RECENT_MOVEMENTS = "usuario/mesaAdvogado.do?actionType=listaUltimasMovimentacoes"
+RECENT_FIELDS = {
+    "selectedIcon": "tabUltimasMovimentacoes",
+    "page": "1",
+    "sortColumn": "nomeParte",
+    "sortOrder": "asc",
+    "sortComparator": "",
+}
+NUMBER_DIGITS = re.compile(r"\d{20}")
 
 
 class NotFoundError(ValueError):
@@ -363,6 +378,53 @@ def parse_hearings_page(html):
                 item[HEARING_COLUMNS[header]] = clean(cell)
         rows.append(item)
     return {"total": int(counted.group(1)) if counted else 0, "rows": rows}
+
+
+def parse_recent_movements(html):
+    """One page of the Mesa's "Últimas movimentações": ``{"total", "first", "last", "window", "rows"}``. Rows carry
+    dataHora, processNumber (CNJ), instance ("2" for a recurso), parte, movimentacao (the title) and complemento, never
+    a link. A page with no such table or count is an error, not an empty list."""
+    page = legacy.soup(html)
+    table = next(
+        (
+            t
+            for t in page.find_all("table", class_="resultTable")
+            if {"data", "movimentação"} <= {_key(clean(cell)) for cell in _headers(t)}
+        ),
+        None,
+    )
+    if table is None:
+        raise base.ProjudiParseError("Projudi desk has no 'Últimas movimentações' table")
+    container = table.find_parent(id=re.compile(r"^tabprefix\d+$")) or page
+    counted = SHOWING.search(clean(container))
+    if counted is None and "nenhum registro encontrado" not in clean(table).casefold():
+        raise base.ProjudiParseError("Projudi 'Últimas movimentações' has no record count")
+    heading = container.find("h4")
+    rows = []
+    for row in (table.find("tbody") or table).find_all("tr", recursive=False):
+        cells = row.find_all("td", recursive=False)
+        if len(cells) != 3:
+            continue
+        link = cells[1].find("a", href=True)
+        found = CNJ.search(clean(cells[1])) or NUMBER_DIGITS.search(clean(link) if link else "")
+        if found is None:
+            continue
+        digits = re.sub(r"\D", "", found.group(0))
+        lines = [" ".join(text.split()) for text in cells[2].get_text("\n").split("\n")]
+        lines = [text for text in lines if text]
+        strong = cells[1].find("strong")
+        rows.append(
+            {
+                "dataHora": clean(cells[0]),
+                "processNumber": f"{digits[:7]}-{digits[7:9]}.{digits[9:13]}.{digits[13]}.{digits[14:16]}.{digits[16:]}",
+                "instance": "2" if link is not None and "/recursal/" in link["href"] else "1",
+                "parte": clean(strong) if strong else "",
+                "movimentacao": lines[0] if lines else "",
+                "complemento": " ".join(lines[1:]),
+            }
+        )
+    total, first, last = (int(value) if value else None for value in counted.groups()) if counted else (0, None, None)
+    return {"total": total, "first": first, "last": last, "window": clean(heading) if heading else "", "rows": rows}
 
 
 def hearings_form(html, config):
@@ -797,6 +859,7 @@ class TjamAdapter(legacy.LegacyAdapter):
             "total": page["total"],
             "returned": len(rows),
             "complete": page["total"] is not None and len(rows) == page["total"],
+            "pages": pages,
             "rows": rows,
         }
 
@@ -878,13 +941,40 @@ class TjamAdapter(legacy.LegacyAdapter):
             rows = rows[:total]
             groups.append(
                 {"instance": instance, "total": total, "returned": len(rows), "complete": len(rows) == total}
-                | {"hearings": rows}
+                | {"pages": math.ceil(total / HEARINGS_PAGE_SIZE), "hearings": rows}
             )
         return {
             "situation": situation,
             "groups": groups,
             "complete": all(group["complete"] for group in groups),
             "note": "The portal's hearing list shows no video link.",
+        }
+
+    def list_recent_movements(self, session, portal, *, max_pages=10):
+        """The Mesa do advogado's "Últimas movimentações" (both instances), page by page up to ``max_pages``. A page
+        that does not start where the last one ended stops the reading (``complete=false``): rows are never guessed."""
+        rows, total, window, size = [], 0, "", 0
+        for number in range(1, max_pages + 1):
+            response = self.request(
+                session, portal, "POST", RECENT_MOVEMENTS, data={**RECENT_FIELDS, "pageNumber": str(number)}
+            )
+            if response.status_code != 200:
+                raise RuntimeError(f"Projudi desk movements failed (HTTP {response.status_code})")
+            page = parse_recent_movements(parsers.decode(response.content))
+            total, window = page["total"], page["window"] or window
+            if page["first"] is not None and page["first"] != len(rows) + 1:
+                break
+            rows.extend(page["rows"])
+            size = size or len(page["rows"])
+            if not page["rows"] or len(rows) >= total:
+                break
+        rows = rows[:total]
+        return {
+            "window": window,
+            "total": total,
+            "complete": len(rows) == total,
+            "pages": math.ceil(total / (size or 1)),
+            "items": rows,
         }
 
     def list_processes(self, session, portal, *, situation="ativos", instances=("1", "2"), max_pages=10):

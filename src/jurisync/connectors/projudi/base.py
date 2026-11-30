@@ -6,9 +6,9 @@ number and id validation, and the document reading that every tool shares. What 
 search route, index and download routes, parsers) lives in an ``Adapter`` subclass chosen by ``Portal.flavor``.
 
 Nothing here writes to Projudi. Reading a file can still count as the ciência of a pending intimação, so
-``read_documents``/``download_document`` first ask the adapter's ``pending_ciencia`` and refuse, with nothing opened,
-unless the caller acknowledges (``acknowledgeCiencia`` in the tools, as in the PJe server). Both report what the read
-did in the ``core.ciencia`` block; a refusal carries the block of what it did not open.
+``read_documents``/``download_document`` first ask the adapter's ``pending_ciencia`` and report, in the
+``core.ciencia`` block, what the read may have done. They never refuse: the caller's agent decides (Gabriel's rule of
+2026-11-30 for every portal).
 """
 
 import hashlib
@@ -20,7 +20,7 @@ from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.core import certificate
-from jurisync.core.ciencia import AUTHORIZATION, GIVEN, NONE, PENDING, UNKNOWN, report
+from jurisync.core.ciencia import GIVEN, NONE, PENDING, UNKNOWN, report
 from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import read_limited, validate_document_ids
 from jurisync.core.documents_dir import save_document
@@ -39,21 +39,6 @@ class ProjudiSessionExpired(SessionExpired):
 
 class ProjudiParseError(RuntimeError):
     """The portal answered, but not with the page or JSON this connector reads."""
-
-
-class CienciaPending(ValueError):
-    """Opening a document of this process may register the ciência of a pending communication.
-
-    ``ciencia`` is the block of the refused read: nothing was opened.
-    """
-
-    def __init__(self, message, ciencia=None):
-        super().__init__(message)
-        self.ciencia = ciencia or report(NONE)
-
-
-class CienciaUnchecked(CienciaPending):
-    """The pending communications could not be read in full, so whether a ciência is pending is unknown."""
 
 
 def require_portal_url(config, value, label="Projudi URL"):
@@ -250,63 +235,75 @@ def index_files(index):
 
 
 CIENCIA_NOTICE = "Ler este conteúdo pode ter registrado a ciência da parte e iniciado o prazo; informe o usuário."
-UNCHECKED_NOTICE = (
-    "Não foi possível verificar se havia comunicação aguardando ciência; se havia, ler este conteúdo pode ter "
-    "registrado a ciência e iniciado o prazo. Informe o usuário."
+PENDING_NOTICE = (
+    "Há comunicação deste processo aguardando ciência: abrir os autos ou ler seus documentos pode registrar a ciência "
+    "da parte e iniciar o prazo. Informe o usuário."
 )
+UNCHECKED_NOTICE = (
+    "Não foi possível verificar se havia comunicação aguardando ciência; se havia, abrir os autos ou ler documentos "
+    "pode ter registrado a ciência e iniciado o prazo. Informe o usuário."
+)
+# A row of the process' own intimações is closed when one of these dates is set; "-" is empty (tjam.table_rows).
+CLOSED_DATES = ("dataLeitura", "dataCumprimento", "dataDecurso", "dataRenuncia", "dataInterrupcao")
+UNREAD_NOTICE = (
+    "O processo tem intimação sem data de leitura cujo destinatário a página não mostra (ou que pode ser do "
+    "advogado): ela pode estar aguardando a ciência dele, e ler documentos do processo pode registrá-la e iniciar o "
+    "prazo. Informe o usuário."
+)
+UNREAD_REASON = "the process has intimações with no reading date"
 
 
-def _describe(item):
-    parts = [item.get("id") or "", item.get("kind") or "intimação", item.get("process") or ""]
-    if item.get("publication"):
-        parts.append(f"publicação/leitura {item['publication']}")
-    if item.get("deadline"):
-        parts.append(f"prazo {item['deadline']}")
-    return " ".join(part for part in parts if part)
+def unread_intimations(process):
+    """The opened process' own intimações with no reading, compliance, decurso, renúncia or interruption date: the
+    recurso's table (which shows no recipient) and each movement's list when it was read. The desk lists may not name
+    them, so whose they are is unknown and they may await the lawyer's ciência."""
+    rows = [
+        *(process.get("intimacoes") or []),
+        *(row for movement in process.get("movements") or [] for row in movement.get("intimacoes") or []),
+    ]
+    return [
+        row
+        for row in rows
+        if isinstance(row, dict)
+        and not any(str(row.get(key) or "").strip() not in ("", "-") for key in CLOSED_DATES)
+        and "cancel" not in str(row.get("status") or "").casefold()
+    ]
 
 
-def check_ciencia(adapter, session, portal, process_number, acknowledge=False):
-    """Run the generation's pending-ciência check before anything of the process is opened.
+def opened_block(process, block):
+    """The ``ciencia`` block once the process page is open: ``desconhecida`` when the block said ``nenhuma`` but the
+    page shows an intimação of its own with no reading date (``unread_intimations``) that the lists did not name."""
+    rows = unread_intimations(process)
+    if not rows or block.get("estado") != NONE:
+        return block
+    items = [
+        {
+            "kind": "intimação sem leitura",
+            "process": process.get("number"),
+            **{key: row[key] for key in ("destinatario", "tipo", "prazo", "status") if row.get(key)},
+        }
+        for row in rows
+    ]
+    return {**report(UNKNOWN, UNREAD_NOTICE, items), "motivo": UNREAD_REASON}
 
-    Refuses (``CienciaPending``/``CienciaUnchecked``) unless the caller acknowledges; otherwise returns the ``ciencia``
-    block of the read that follows (``nenhuma`` for a generation without such a list).
+
+def check_ciencia(adapter, session, portal, process_number, *, opens_documents=True):
+    """The generation's pending-ciência check, run before anything of the process is opened. It never refuses: it
+    returns the ``ciencia`` block that the answer carries, so the caller's agent decides what to tell the user.
+
+    A pending communication makes the block ``dada`` for a read that opens documents (the read may have registered
+    it) and ``pendente`` for one that only opens the process; lists that could not be read in full make it
+    ``desconhecida`` (``motivo`` says why), and so does a generation without such a list (TJBA).
     """
-    state = adapter.pending_ciencia(session, portal, adapter.normalize_number(process_number, portal))
-    if state is None:
-        return report(NONE)
+    state = adapter.pending_ciencia(session, portal, adapter.normalize_number(process_number, portal)) or {
+        "items": [],
+        "unchecked": f"Projudi {portals.projudi(portal).tribunal} has no list of communications awaiting ciência "
+        "in this connector",
+    }
     items = [{k: v for k, v in item.items() if not k.startswith("_")} for item in state.get("items") or []]
     unchecked = state.get("unchecked")
-    if not acknowledge:
-        if unchecked:
-            raise CienciaUnchecked(
-                f"ciência not checked: {unchecked}, so it is unknown whether this process has a communication whose "
-                "ciência is still pending. Nothing was opened. Try again later (projudi_list_intimacoes shows the "
-                "list when it can be read). Opening it anyway may register the party's ciência and start the "
-                f"deadline. {AUTHORIZATION}.",
-                {
-                    **report(
-                        NONE,
-                        "Nada foi aberto: não foi possível verificar se o processo tem comunicação aguardando ciência, "
-                        "e ler seus documentos pode registrá-la e iniciar o prazo.",
-                        items,
-                    ),
-                    "motivo": unchecked,
-                },
-            )
-        if items:
-            shown = "; ".join(_describe(item) for item in items[:5])
-            raise CienciaPending(
-                f"ciência not yet registered for: {shown}. Nothing was opened. Opening a document of this process "
-                f"may register the party's ciência and start the deadline. {AUTHORIZATION}.",
-                report(
-                    PENDING,
-                    f"Comunicação aguardando ciência ({shown}); nada foi aberto. Ler os documentos do processo pode "
-                    "registrar a ciência e iniciar o prazo: pergunte ao usuário.",
-                    items,
-                ),
-            )
     if items:
-        block = report(GIVEN, CIENCIA_NOTICE, items)
+        block = report(GIVEN, CIENCIA_NOTICE, items) if opens_documents else report(PENDING, PENDING_NOTICE, items)
     elif unchecked:
         block = report(UNKNOWN, UNCHECKED_NOTICE)
     else:
@@ -314,14 +311,15 @@ def check_ciencia(adapter, session, portal, process_number, acknowledge=False):
     return {**block, "motivo": unchecked} if unchecked else block
 
 
-def read_documents(adapter, session, portal, process_number, document_ids, *, acknowledge_ciencia=False, ciencia=None):
+def read_documents(adapter, session, portal, process_number, document_ids, *, ciencia=None):
     """``(number, documents, ciencia)``: text of 1-5 documents of a process; ids come from this process' fresh
     index. The pending-ciência check runs before the process is opened, unless ``ciencia`` is the block of this
     call's earlier check (a read repeated after a new login: what the first try opened may no longer be pending)."""
     validate_document_ids(document_ids)
     if ciencia is None:
-        ciencia = check_ciencia(adapter, session, portal, process_number, acknowledge_ciencia)
+        ciencia = check_ciencia(adapter, session, portal, process_number)
     process, index = load_process(adapter, session, portal, process_number)
+    ciencia = opened_block(process, ciencia)
     known = index_files(index)
     if any(identifier not in known for identifier in document_ids):
         raise ValueError("Selected document ID is not in this process")
@@ -356,16 +354,15 @@ def read_documents(adapter, session, portal, process_number, document_ids, *, ac
     return process["number"], results, ciencia
 
 
-def download_document(
-    adapter, session, portal, process_number, document_id, *, acknowledge_ciencia=False, ciencia=None
-):
+def download_document(adapter, session, portal, process_number, document_id, *, ciencia=None):
     """Save one document in the shared documents folder and describe it. Never returns the hash or a URL.
 
     ``ciencia`` as in ``read_documents``."""
     validate_document_ids([document_id])
     if ciencia is None:
-        ciencia = check_ciencia(adapter, session, portal, process_number, acknowledge_ciencia)
+        ciencia = check_ciencia(adapter, session, portal, process_number)
     process, index = load_process(adapter, session, portal, process_number)
+    ciencia = opened_block(process, ciencia)
     file = index_files(index).get(document_id)
     if file is None:
         raise ValueError("Selected document ID is not in this process")
