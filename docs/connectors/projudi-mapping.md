@@ -99,3 +99,12 @@ Regras:
   nada, salvo `acknowledgeCiencia` ou `[projudi] ciencia_on_read = "allow"` no `settings.toml` do escritório, que
   também vale para `projudi_read_documents` e `projudi_download_document`. Toda resposta traz o bloco `ciencia`. Se
   abrir a capa registra ciência nunca foi observado; o conector trata como se registrasse.
+- **Intimação sem leitura no próprio processo** (TJAM/TJPR): a tabela de intimações do recurso não tem coluna de
+  destinatário (cabeçalho observado: Data de Leitura, Prazo, Data Cumprimento, Data Decurso, Data Interrupção,
+  Status, Tipo e, no TJAM, DJEN), então não dá para mapear de quem é a linha "Aguardando início" sem leitura. Linha
+  sem nenhuma data de leitura, cumprimento, decurso, renúncia ou interrupção (do recurso, ou de um movimento quando
+  as intimações dele foram lidas) deixa o bloco `ciencia` do `projudi_get_process` em `desconhecida` e faz
+  `projudi_read_documents`/`projudi_download_document` recusarem antes de abrir qualquer documento, salvo
+  `acknowledgeCiencia` ou `ciencia_on_read = "allow"`.
+- **`ultimoDia`** (TJPR, Mesa): a linha aguardando ciência sai com `prazoFinal` = último dia para ler, como
+  `estimado`; depois dele o portal lê sozinho e o prazo começa. As listas do menu (TJAM) não têm essa coluna.

@@ -48,9 +48,11 @@ CIENCIA_GUARD = (
     "Refused, nothing opened, while a communication of the process may await ciência (see "
     "projudi_list_intimacoes): opening it may register the party's ciência and start the deadline. Also refused "
     f"when those lists could not be read in full ('ciência not checked'). {ciencia.AUTHORIZATION}. "
+    "Refused as well when the opened process shows an intimação of its own with no reading date that the lists did "
+    "not name (its recipient is not shown, so it may await this lawyer's ciência). "
     "settings.toml [projudi] ciencia_on_read = 'allow' opens them by default. ciencia.estado: 'nenhuma' (nothing "
     "pending opened), 'pendente' (refused; intimacoes lists what awaits), 'dada' (ciência may be registered) or "
-    "'desconhecida' (acknowledged, lists unreadable)."
+    "'desconhecida' (acknowledged, lists unreadable or an unread intimação of unknown recipient)."
 )
 # projudi_get_process and projudi_list_documents open the process itself: the same check, before the search.
 PROCESS_GUARD = (
@@ -58,8 +60,10 @@ PROCESS_GUARD = (
     "(whether opening the process itself registers a ciência was never observed, so it is treated as if it did): "
     "refused, nothing opened, while a communication of it may await ciência or the lists could not be read, unless "
     f"acknowledgeCiencia or settings.toml [projudi] ciencia_on_read = 'allow'. {ciencia.AUTHORIZATION}. The answer "
-    "carries the ciencia block (estado nenhuma, pendente, dada or desconhecida, with aviso): unless 'nenhuma', tell "
-    "the user and note it in the task."
+    "carries the ciencia block (estado nenhuma, pendente, dada or desconhecida, with aviso): 'desconhecida' also when "
+    "the opened process shows an intimação with no reading date that the lists did not name (the recurso's table "
+    "shows no recipient, so it may be the lawyer's): its documents are then refused unless acknowledged. Unless "
+    "'nenhuma', tell the user and note it in the task."
 )
 # The download repeats the rule in short; the full one is on projudi_read_documents.
 CIENCIA_SHORT = (
@@ -155,7 +159,7 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
         if not all("files" in movement for movement in process["movements"]):
             # The page and the index could not be paired safely: report the index on its own.
             result["documentMovements"] = _documents(index)
-    result["ciencia"] = ciencia
+    result["ciencia"] = base.opened_block(process, ciencia)
     result["notice"] = UNTRUSTED
     return common.process(result)
 
@@ -163,6 +167,7 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
 def list_documents(adapter, session, portal, process_number, movement_id, *, ciencia):
     process, index = base.load_process(adapter, session, portal, process_number)
     number = process["number"]
+    ciencia = base.opened_block(process, ciencia)
     if movement_id:
         known = {movement["movementId"] for movement in process["movements"] if movement.get("movementId")}
         if movement_id not in known:
@@ -357,7 +362,13 @@ def create_server(keys=None):
         def read(adapter, session):
             checked_once(adapter, session, portal, process_number, acknowledgeCiencia, checked)
             number, documents, ciencia = base.read_documents(
-                adapter, session, portal, process_number, document_ids, ciencia=checked[0]
+                adapter,
+                session,
+                portal,
+                process_number,
+                document_ids,
+                acknowledge_ciencia=_allow_ciencia(acknowledgeCiencia),
+                ciencia=checked[0],
             )
             return {
                 "success": True,
@@ -390,7 +401,15 @@ def create_server(keys=None):
 
         def read(adapter, session):
             checked_once(adapter, session, portal, process_number, acknowledgeCiencia, checked)
-            saved = base.download_document(adapter, session, portal, process_number, document_id, ciencia=checked[0])
+            saved = base.download_document(
+                adapter,
+                session,
+                portal,
+                process_number,
+                document_id,
+                acknowledge_ciencia=_allow_ciencia(acknowledgeCiencia),
+                ciencia=checked[0],
+            )
             return {"success": True, **saved}
 
         return open_documents(portal, read)
@@ -424,7 +443,9 @@ def create_server(keys=None):
                 "The lawyer's intimações/citações, none opened. Desk-list portals with the Mesa do advogado "
                 "(default): 'items', both instances (instance 1/2), to the lawyer and to the Sociedade de advogados "
                 "(destino), online citações included: evento, prazo (a duration), dataEnvio, ultimoDia, inicioPrazo, "
-                "finalPrazo, djen; cienciaPendente=true rows await ciência (opening one registers it); 'desk' has "
+                "finalPrazo, djen; cienciaPendente=true rows await ciência (opening one registers it) and their "
+                "prazoFinal is ultimoDia (estimado: the last day to read before the portal reads it by itself and "
+                "the deadline starts); 'desk' has "
                 "each list's total, 'omitted' counts what needs no attention. Other desk-list portals, or 'lists': "
                 "menu lists, rows with the 'Prazo' column (a duration, not an end date) and parties. Diário portals: "
                 "'diario' (Diário publications, DJEN-like: the ciência is the publication date; prazoFinal is the "

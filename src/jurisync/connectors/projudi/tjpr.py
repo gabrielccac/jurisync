@@ -154,9 +154,13 @@ def parse_desk_page(html, kind):
 
 
 def desk_situation(row, awaiting, today=None):
-    """``core.intimacao`` fields of a desk row: awaiting ciência, or the deadline the desk prints (Final Prazo)."""
+    """``core.intimacao`` fields of a desk row: awaiting ciência, or the deadline the desk prints (Final Prazo).
+
+    A row awaiting ciência has no deadline yet; its "Último Dia" is the last day to read it before the portal reads it
+    by itself and the deadline starts, so it stands as the estimated ``prazoFinal`` (the earliest date that matters)."""
     if awaiting:
-        return intimacao.fields(intimacao.AWAITING_CIENCIA)
+        last = iso(row.get("ultimoDia"))
+        return intimacao.fields(intimacao.AWAITING_CIENCIA, last, "estimado" if last else None)
     end = iso(row.get("finalPrazo"))
     if end:
         expired = end < (today or tjgo_desk.today()).isoformat()

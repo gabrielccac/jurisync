@@ -256,6 +256,70 @@ UNCHECKED_NOTICE = (
 )
 
 
+# A row of the process' own intimações is closed when one of these dates is set; "-" is empty (tjam.table_rows).
+CLOSED_DATES = ("dataLeitura", "dataCumprimento", "dataDecurso", "dataRenuncia", "dataInterrupcao")
+UNREAD_NOTICE = (
+    "O processo tem intimação sem data de leitura cujo destinatário a página não mostra (ou que pode ser do "
+    "advogado): ela pode estar aguardando a ciência dele. Ler documentos do processo pode registrá-la e iniciar o "
+    "prazo."
+)
+
+
+def unread_intimations(process):
+    """The opened process' own intimações with no reading, compliance, decurso, renúncia or interruption date: the
+    recurso's table (which shows no recipient) and each movement's list when it was read. The desk lists may not name
+    them, so whose they are is unknown and they may await the lawyer's ciência."""
+    rows = [
+        *(process.get("intimacoes") or []),
+        *(row for movement in process.get("movements") or [] for row in movement.get("intimacoes") or []),
+    ]
+    return [
+        row
+        for row in rows
+        if isinstance(row, dict)
+        and not any(str(row.get(key) or "").strip() not in ("", "-") for key in CLOSED_DATES)
+        and "cancel" not in str(row.get("status") or "").casefold()
+    ]
+
+
+def _unread_items(process, rows):
+    return [
+        {
+            "kind": "intimação sem leitura",
+            "process": process.get("number"),
+            **{key: row[key] for key in ("destinatario", "tipo", "prazo", "status") if row.get(key)},
+        }
+        for row in rows
+    ]
+
+
+def check_opened(process, block, acknowledge=False):
+    """The check after the process page opened and before any of its documents: an intimação of its own with no
+    reading (``unread_intimations``) the lists did not show. Refuses (``CienciaUnchecked``) unless acknowledged;
+    then the block is ``desconhecida``. A block that already says ``dada`` or ``desconhecida`` stays."""
+    rows = unread_intimations(process)
+    if not rows or block.get("estado") != NONE:
+        return block
+    items, reason = _unread_items(process, rows), "the process has intimações with no reading date"
+    if not acknowledge:
+        raise CienciaUnchecked(
+            f"ciência not checked: {reason}, whose recipient the page does not show, so one may await this lawyer's "
+            f"ciência. No document was opened. {AUTHORIZATION}.",
+            {**report(NONE, "Nenhum documento foi aberto. " + UNREAD_NOTICE, items), "motivo": reason},
+        )
+    return {**report(UNKNOWN, UNREAD_NOTICE, items), "motivo": reason}
+
+
+def opened_block(process, block):
+    """The ``ciencia`` block of an answer that opened the process but no document (``projudi_get_process``,
+    ``projudi_list_documents``): ``desconhecida`` when the page shows an unread intimação the lists did not."""
+    rows = unread_intimations(process)
+    if not rows or block.get("estado") != NONE:
+        return block
+    reason = "the process has intimações with no reading date"
+    return {**report(UNKNOWN, UNREAD_NOTICE, _unread_items(process, rows)), "motivo": reason}
+
+
 def _describe(item):
     parts = [item.get("id") or "", item.get("kind") or "intimação", item.get("process") or ""]
     if item.get("publication"):
@@ -322,6 +386,7 @@ def read_documents(adapter, session, portal, process_number, document_ids, *, ac
     if ciencia is None:
         ciencia = check_ciencia(adapter, session, portal, process_number, acknowledge_ciencia)
     process, index = load_process(adapter, session, portal, process_number)
+    ciencia = check_opened(process, ciencia, acknowledge_ciencia)
     known = index_files(index)
     if any(identifier not in known for identifier in document_ids):
         raise ValueError("Selected document ID is not in this process")
@@ -366,6 +431,7 @@ def download_document(
     if ciencia is None:
         ciencia = check_ciencia(adapter, session, portal, process_number, acknowledge_ciencia)
     process, index = load_process(adapter, session, portal, process_number)
+    ciencia = check_opened(process, ciencia, acknowledge_ciencia)
     file = index_files(index).get(document_id)
     if file is None:
         raise ValueError("Selected document ID is not in this process")
