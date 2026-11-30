@@ -245,6 +245,19 @@ class TreeRouteTest(unittest.TestCase):
                 url.replace(arvore.TREE_ACTION, "acessar_documento"), {arvore.TREE_ACTION}, portal="jfsc"
             )
 
+    def test_tree_data_call_is_its_own_ajax_route_on_the_portal_host(self):
+        url = f"{BASE}controlador_ajax.php?acao_ajax={arvore.TREE_DATA_ACTION}&num_processo={DIGITS}&hash=a"
+        allowed = {arvore.TREE_DATA_ACTION}
+        self.assertEqual(client.require_route(url, allowed, ajax=True, portal="jfsc"), url)
+        for other in (
+            url.replace(arvore.TREE_DATA_ACTION, "montar_tabela_eventos_filtrados"),
+            url.replace(arvore.TREE_DATA_ACTION, "acessar_documento"),
+            "https://outro.example/eprocV2/" + url.removeprefix(BASE),
+            url.replace("controlador_ajax.php", "controlador.php"),
+        ):
+            with self.subTest(url=other), self.assertRaises(RuntimeError):
+                client.require_route(other, allowed, ajax=True, portal="jfsc")
+
 
 class TreeInventoryTest(unittest.TestCase):
     def test_incomplete_timeline_lists_the_tree_without_opening_anything(self):
@@ -291,6 +304,13 @@ class TreeInventoryTest(unittest.TestCase):
                 self.assertEqual(result["diagnostics"], ["event_refresh_unavailable", problem])
         with self.assertRaises(SessionExpired):
             read(portal(tree=TREE_SCRIPT, carregar_eventos_arvore_documentos='<input name="username">'))
+
+    def test_a_tree_data_call_for_another_process_is_not_requested(self):
+        fake = portal(tree=TREE_SCRIPT.replace(DIGITS, "0" * len(DIGITS)), carregar_eventos_arvore_documentos=TREE_DATA)
+        result = read(fake)
+        self.assertNotIn("carregar_eventos_arvore_documentos", fake.actions)
+        self.assertEqual(result["inventorySource"], "timeline")
+        self.assertEqual(result["diagnostics"], ["event_refresh_unavailable", "document_tree_unavailable"])
 
     def test_timeline_mode_and_complete_timeline_do_not_request_the_tree(self):
         for fake, kwargs in ((portal(), {"inventory": "timeline"}), (portal(timeline_complete=True), {})):

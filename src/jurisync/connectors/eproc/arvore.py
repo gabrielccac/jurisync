@@ -203,6 +203,9 @@ def read_tree(session, detail_html, detail_url, process_number, *, portal):
     if data_url is None:
         documents = parse_tree(body, base_url)
         return documents, None if documents else "document_tree_empty"
+    named = re.sub(r"\D", "", (_query(data_url).get("num_processo") or [""])[0])
+    if named != re.sub(r"\D", "", process_number):
+        return [], "document_tree_unavailable"
     require_route(data_url, {TREE_DATA_ACTION}, ajax=True, portal=portal)
     try:
         response, body = request(
