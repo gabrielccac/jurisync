@@ -1,15 +1,12 @@
 """The Mesa do advogado's "Últimas movimentações" (projudi_list_movimentacoes, TJAM and TJPR): the parser on a page of
 the observed shape and the reading page by page. Data is fictitious."""
 
-import asyncio
 import unittest
 from unittest import mock
 
-from mcp.client.client import Client
-
 from jurisync.connectors.projudi import base, server, tjam
 from jurisync.core.responses import BUDGET, compact
-from jurisync.core.session_pool import SessionPool
+from tests.connectors.projudi.fakes import call_tool, serve
 
 
 def page(rows, total, first, heading="Movimentações ocorridas nos últimos 10 dias"):
@@ -126,17 +123,10 @@ class ReadingTest(unittest.TestCase):
 
 class ToolTest(unittest.TestCase):
     def setUp(self):
-        pool = SessionPool(login=lambda portal: object(), refresh=lambda portal, s: s, close=lambda s: None)
-        patcher = mock.patch.object(server, "sessions", pool)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        serve(self)
 
     def call(self, arguments):
-        async def run():
-            async with Client(server.create_server()) as client:
-                return await client.call_tool("projudi_list_movimentacoes", arguments)
-
-        return asyncio.run(run())
+        return call_tool("projudi_list_movimentacoes", arguments)
 
     def test_the_tool_reads_the_desk_and_fits_the_budget(self):
         desk = mock.Mock(flavor="legacy-keycloak")

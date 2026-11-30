@@ -3,7 +3,6 @@
 Fixtures follow the pages captured live on 2026-11-17, with invented numbers, names and ids.
 """
 
-import asyncio
 import json
 import os
 import tempfile
@@ -12,10 +11,10 @@ from datetime import date
 from unittest import mock
 
 from curl_cffi.requests.exceptions import SSLError, Timeout
-from mcp.client.client import Client
 
 from jurisync.connectors.projudi import base, parsers, server, tjgo, tjgo_desk
-from jurisync.core.session_pool import SessionPool
+from tests.connectors.projudi.fakes import call_tool, page, serve
+from tests.connectors.projudi.test_projudi import CLEARED, INDEX, NOT_LOCATED_HTML, PROCESS_HTML, pdf_with_text
 
 TODAY = date(2026, 11, 17)
 NUMBER = "0000001-23.2026.8.09.0001"  # the process the fake adapter serves
@@ -226,14 +225,6 @@ class ParseListsTest(unittest.TestCase):
         self.assertIsNone(tjgo_desk.process_key("sem número"))
 
 
-def page(html, status=200):
-    content = html.encode("utf-8") if isinstance(html, str) else html
-    return mock.Mock(status_code=status, content=content, headers={})
-
-
-CLEARED = "<html><title>Busca de Processo</title></html>"  # the search form after its "Limpar"
-
-
 class DeskSession:
     """Answers the desk's GETs by path; records every request."""
 
@@ -269,11 +260,23 @@ class DeskSession:
         raise AssertionError(f"unexpected request {method} {path}")
 
 
+class SearchMissSession(DeskSession):
+    """The search by number finds nothing; a process opened by its id answers PROCESS_HTML."""
+
+    def request(self, method, url, **kwargs):
+        path = url.split("projudi.tjgo.jus.br/", 1)[1]
+        if method == "POST":
+            self.paths.append("POST " + path)
+            return page(NOT_LOCATED_HTML)
+        if path.startswith("BuscaProcesso?Id_Processo="):
+            self.paths.append(path)
+            return page(PROCESS_HTML)
+        return super().request(method, url, **kwargs)
+
+
 class TjgoGuardTest(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(tjgo_desk, "today", return_value=TODAY)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(tjgo_desk, "today", return_value=TODAY))
         self.adapter = tjgo.TjgoAdapter()
 
     def test_diario_intimation_not_yet_published_is_pending_for_its_process_only(self):
@@ -419,8 +422,6 @@ class TjgoGuardTest(unittest.TestCase):
             self.assertEqual(tjgo_desk.grau(label), expected, label)
 
     def test_a_type_with_one_process_answers_its_page(self):
-        from tests.connectors.projudi.test_projudi import PROCESS_HTML
-
         session = DeskSession(lists={"1": process_list(["0000004-56"]), "72": PROCESS_HTML})
         processes = self.adapter.list_processes(session, "tjgo-1g")
         self.assertTrue(processes["complete"])
@@ -429,8 +430,6 @@ class TjgoGuardTest(unittest.TestCase):
         self.assertEqual(single["processes"][0]["parties"][0]["name"], "Parte Autora Ficticia")
 
     def test_short_number_matching_a_list_opens_the_one_row_with_the_same_pair(self):
-        from tests.connectors.projudi.test_projudi import PROCESS_HTML
-
         listed = process_list(["0000001-23", "0000001-99"]).replace("submete('999')", "submete('111')", 1)
         session = mock.Mock()
         session.request.side_effect = [page(CLEARED), page(listed), page(PROCESS_HTML)]
@@ -450,47 +449,21 @@ class TjgoGuardTest(unittest.TestCase):
         )
 
     def test_short_number_the_search_misses_opens_through_the_own_lists(self):
-        from tests.connectors.projudi.test_projudi import NOT_LOCATED_HTML, PROCESS_HTML
-
-        class Session(DeskSession):
-            def request(self, method, url, **kwargs):
-                path = url.split("projudi.tjgo.jus.br/", 1)[1]
-                if method == "POST":
-                    self.paths.append("POST " + path)
-                    return page(NOT_LOCATED_HTML)
-                if path.startswith("BuscaProcesso?Id_Processo="):
-                    self.paths.append(path)
-                    return page(PROCESS_HTML)
-                return super().request(method, url, **kwargs)
-
         listed = process_list(["0000004-56", "0000001-23"]).replace("submete('999')", "submete('444')", 1)
-        session = Session(lists={"1": listed, "72": process_list(["0000007-89"])})
+        session = SearchMissSession(lists={"1": listed, "72": process_list(["0000007-89"])})
         self.assertEqual(self.adapter.open_process(session, "tjgo-1g", "0000001-23")["number"], NUMBER)
         self.assertEqual(session.paths[:2], ["POST BuscaProcesso", "POST BuscaProcesso"])
         self.assertEqual(session.paths[-1], "BuscaProcesso?Id_Processo=999")
-        single = Session(lists={"1": process_list(["0000004-56"]), "72": PROCESS_HTML})
+        single = SearchMissSession(lists={"1": process_list(["0000004-56"]), "72": PROCESS_HTML})
         self.assertEqual(self.adapter.open_process(single, "tjgo-1g", "0000001-23")["number"], NUMBER)
         self.assertFalse(any(p.startswith("BuscaProcesso?Id_Processo=") for p in single.paths))
         with self.assertRaisesRegex(ValueError, "not found"):
-            self.adapter.open_process(Session(lists={"1": listed, "72": listed}), "tjgo-1g", "0000009-99")
+            self.adapter.open_process(SearchMissSession(lists={"1": listed, "72": listed}), "tjgo-1g", "0000009-99")
 
     def test_a_process_only_in_the_diario_opens_through_its_row_link(self):
-        from tests.connectors.projudi.test_projudi import NOT_LOCATED_HTML, PROCESS_HTML
-
-        class Session(DeskSession):
-            def request(self, method, url, **kwargs):
-                path = url.split("projudi.tjgo.jus.br/", 1)[1]
-                if method == "POST":
-                    self.paths.append("POST " + path)
-                    return page(NOT_LOCATED_HTML)
-                if path.startswith("BuscaProcesso?Id_Processo="):
-                    self.paths.append(path)
-                    return page(PROCESS_HTML)
-                return super().request(method, url, **kwargs)
-
         lists = {"1": process_list(["0000004-56"]), "72": process_list(["0000007-89"])}
         for number in (NUMBER, "0000001-23"):
-            session = Session(lists=lists)
+            session = SearchMissSession(lists=lists)
             self.assertEqual(self.adapter.open_process(session, "tjgo-1g", number)["number"], NUMBER)
             self.assertEqual(session.paths[-1], "BuscaProcesso?Id_Processo=999700000001")
         self.assertNotIn("_id", json.dumps(self.adapter.list_intimations(DeskSession(), "tjgo-1g")))
@@ -500,8 +473,6 @@ class TjgoGuardTest(unittest.TestCase):
         self.assertEqual(self.adapter.normalize_number(NUMBER, "tjgo-1g"), NUMBER)
         with self.assertRaises(ValueError):
             self.adapter.normalize_number("0000001-23.2026.8.16.0001", "tjgo-1g")
-        from tests.connectors.projudi.test_projudi import PROCESS_HTML
-
         session = mock.Mock()
         session.request.return_value = page(PROCESS_HTML)
         self.assertEqual(self.adapter.open_process(session, "tjgo-1g", "0000001-23")["number"], NUMBER)
@@ -516,8 +487,6 @@ class GuardedAdapter(base.Adapter):
     flavor = "guarded"
 
     def __init__(self, state):
-        from tests.connectors.projudi.test_projudi import INDEX, PROCESS_HTML, pdf_with_text
-
         self.state, self.index, self.page = state, json.loads(INDEX), PROCESS_HTML
         self.pdf = pdf_with_text("Decisao ficticia")
         self.opened = []
@@ -587,26 +556,11 @@ class CienciaGuardTest(unittest.TestCase):
 class GuardedServerTest(unittest.TestCase):
     def setUp(self):
         self.adapter = GuardedAdapter(PENDING)
-        for patcher in (
-            mock.patch.dict(server.ADAPTERS, {"tjgo-servlet": self.adapter}),
-            mock.patch.object(
-                server,
-                "sessions",
-                SessionPool(login=lambda portal: object(), refresh=lambda portal, s: s, close=lambda s: None),
-            ),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def call(self, name, arguments):
-        async def run():
-            async with Client(server.create_server()) as client:
-                return await client.call_tool(name, arguments)
-
-        return asyncio.run(run())
+        self.enterContext(mock.patch.dict(server.ADAPTERS, {"tjgo-servlet": self.adapter}))
+        serve(self)
 
     def test_a_pending_read_answers_with_the_ciencia_block(self):
-        read = self.call("projudi_read_documents", {"process_number": NUMBER, "document_ids": ["100"]})
+        read = call_tool("projudi_read_documents", {"process_number": NUMBER, "document_ids": ["100"]})
         self.assertFalse(read.is_error)
         result = read.structured_content
         self.assertEqual((result["success"], result["ciencia"]["estado"]), (True, "dada"))
@@ -614,7 +568,7 @@ class GuardedServerTest(unittest.TestCase):
         self.assertEqual(result["documents"][0]["extractionStatus"], "extracted")
         for acknowledge in (True, False):
             with self.subTest(acknowledgeCiencia=acknowledge):
-                same = self.call(
+                same = call_tool(
                     "projudi_read_documents",
                     {"process_number": NUMBER, "document_ids": ["100"], "acknowledgeCiencia": acknowledge},
                 )
@@ -633,7 +587,7 @@ class GuardedServerTest(unittest.TestCase):
             return self.adapter.pdf, "application/pdf"
 
         with mock.patch.object(self.adapter, "download", side_effect=download):
-            read = self.call(
+            read = call_tool(
                 "projudi_read_documents",
                 {"process_number": NUMBER, "document_ids": ["100"]},
             ).structured_content
@@ -642,6 +596,6 @@ class GuardedServerTest(unittest.TestCase):
 
     def test_lists_are_tool_errors_on_a_generation_without_them(self):
         with mock.patch.object(base.Adapter, "list_processes", side_effect=NotImplementedError("no list")):
-            self.assertTrue(self.call("projudi_list_processes", {}).is_error)
-        listed = self.call("projudi_list_intimacoes", {"portal": "tjam-1g"})
+            self.assertTrue(call_tool("projudi_list_processes", {}).is_error)
+        listed = call_tool("projudi_list_intimacoes", {"portal": "tjam-1g"})
         self.assertTrue(listed.is_error)

@@ -1,15 +1,12 @@
 """The common answer format of the Projudi tools (docs/padroes.md, section 6): processNumber, ISO dates, parties with
 their pole, cienciaPendente and the list envelope within the answer budget. Data is fictitious."""
 
-import asyncio
 import unittest
 from unittest import mock
 
-from mcp.client.client import Client
-
 from jurisync.connectors.projudi import common, server
 from jurisync.core.responses import BUDGET, compact
-from jurisync.core.session_pool import SessionPool
+from tests.connectors.projudi.fakes import call_tool, serve
 
 CNJ = "0000001-23.2026.8.04.0001"
 
@@ -202,17 +199,10 @@ class EnvelopeTest(unittest.TestCase):
 
 class ToolEnvelopeTest(unittest.TestCase):
     def setUp(self):
-        pool = SessionPool(login=lambda portal: object(), refresh=lambda portal, s: s, close=lambda s: None)
-        patcher = mock.patch.object(server, "sessions", pool)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        serve(self)
 
     def call(self, name, arguments):
-        async def run():
-            async with Client(server.create_server()) as client:
-                return await client.call_tool(name, arguments)
-
-        return asyncio.run(run()).structured_content
+        return call_tool(name, arguments).structured_content
 
     def test_list_processes_takes_an_offset_and_answers_the_envelope(self):
         desk = mock.Mock(flavor="legacy-local")

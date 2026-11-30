@@ -1,18 +1,17 @@
-import asyncio
 import json
 import os
 import tempfile
 import unittest
 from unittest import mock
 
-from mcp.client.client import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, parsers, server, tjgo, tjgo_desk
 from jurisync.core.documents import MAX_DOCUMENT_BYTES
 from jurisync.core.http import UnsafeUrlError
-from jurisync.core.session_pool import LoginRejected, SessionExpired, SessionPool
+from jurisync.core.session_pool import LoginRejected, SessionExpired
+from tests.connectors.projudi.fakes import call_tool, list_tools, page, serve
 
 NUMBER = "0000001-23.2026.8.09.0001"
 HASH = "a" * 40
@@ -45,6 +44,7 @@ PROCESS_HTML = """<html><head><title>Dados Processo</title></head><body>
 NOT_LOCATED_HTML = """<html><head><title>Busca de Processo</title></head><body><script>
 var mensagemErro = 'Nenhum Processo foi localizado.';
 </script></body></html>"""
+CLEARED = "<html><title>Busca de Processo</title></html>"  # the search form after its "Limpar"
 
 INDEX = json.dumps(
     [
@@ -271,20 +271,14 @@ class TjgoAdapterTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not found"):
             adapter.open_process(session, "tjgo-1g", NUMBER)
 
-    @staticmethod
-    def _search_page(html):
-        return mock.Mock(status_code=200, content=html.encode(), headers={})
-
-    CLEARED = "<html><title>Busca de Processo</title></html>"
-
     def test_archived_process_opens_on_the_second_search(self):
         session = mock.Mock()
-        cleared = self._search_page(self.CLEARED)
+        cleared = page(CLEARED)
         session.request.side_effect = [
             cleared,
-            self._search_page(NOT_LOCATED_HTML),
+            page(NOT_LOCATED_HTML),
             cleared,
-            self._search_page(PROCESS_HTML),
+            page(PROCESS_HTML),
         ]
         process = tjgo.TjgoAdapter().open_process(session, "tjgo-1g", NUMBER)
         self.assertEqual(process["number"], NUMBER)
@@ -295,7 +289,7 @@ class TjgoAdapterTest(unittest.TestCase):
 
     def test_active_process_needs_one_search(self):
         session = mock.Mock()
-        session.request.return_value = self._search_page(PROCESS_HTML)
+        session.request.return_value = page(PROCESS_HTML)
         tjgo.TjgoAdapter().open_process(session, "tjgo-1g", NUMBER)
         self.assertEqual(session.request.call_count, 2)  # the form's "Limpar", then the search
 
@@ -303,7 +297,7 @@ class TjgoAdapterTest(unittest.TestCase):
         # 23/11/2026: after projudi_list_processes the session's search form kept the last serventia type
         # (Id_ServentiaSubTipo) and the search by number answered "Nenhum Processo foi localizado" until cleared.
         session = mock.Mock()
-        session.request.return_value = self._search_page(PROCESS_HTML)
+        session.request.return_value = page(PROCESS_HTML)
         tjgo.TjgoAdapter().open_process(session, "tjgo-1g", NUMBER)
         clear, search = session.request.call_args_list
         self.assertEqual((clear.args[0], clear.args[1].rsplit("/", 1)[1]), ("POST", "BuscaProcesso"))
@@ -312,7 +306,7 @@ class TjgoAdapterTest(unittest.TestCase):
 
     def test_process_missing_from_both_searches_is_not_found(self):
         session = mock.Mock()
-        session.request.return_value = self._search_page(NOT_LOCATED_HTML)
+        session.request.return_value = page(NOT_LOCATED_HTML)
         with self.assertRaisesRegex(ValueError, "not found"):
             tjgo.TjgoAdapter().open_process(session, "tjgo-1g", NUMBER)
         # Two searches (each after clearing the form), then the home page's Diário rows.
@@ -322,8 +316,8 @@ class TjgoAdapterTest(unittest.TestCase):
     def test_archived_search_still_checks_the_opened_number(self):
         session = mock.Mock()
         other = PROCESS_HTML.replace(NUMBER, "0000002-23.2026.8.09.0001")
-        cleared = self._search_page(self.CLEARED)
-        session.request.side_effect = [cleared, self._search_page(NOT_LOCATED_HTML), cleared, self._search_page(other)]
+        cleared = page(CLEARED)
+        session.request.side_effect = [cleared, page(NOT_LOCATED_HTML), cleared, page(other)]
         with self.assertRaisesRegex(ValueError, "different process"):
             tjgo.TjgoAdapter().open_process(session, "tjgo-1g", NUMBER)
 
@@ -422,25 +416,9 @@ class DocumentReadTest(unittest.TestCase):
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.adapter = FakeAdapter({})
-        patch = mock.patch.dict(server.ADAPTERS, {"tjgo-servlet": self.adapter})
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.enterContext(mock.patch.dict(server.ADAPTERS, {"tjgo-servlet": self.adapter}))
         self.logins = []
-        pool = SessionPool(
-            login=lambda portal: self.logins.append(portal) or object(),
-            refresh=lambda portal, s: s,
-            close=lambda s: None,
-        )
-        patch_pool = mock.patch.object(server, "sessions", pool)
-        patch_pool.start()
-        self.addCleanup(patch_pool.stop)
-
-    def call(self, name, arguments):
-        async def run():
-            async with Client(server.create_server()) as client:
-                return await client.call_tool(name, arguments)
-
-        return asyncio.run(run())
+        serve(self, login=lambda portal: self.logins.append(portal) or object())
 
     def test_configured_portals_follow_each_adapter_login(self):
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -466,23 +444,14 @@ class ServerTest(unittest.TestCase):
             server.main()
         self.assertEqual(create.call_args.args, (("tjam-1g",),))
         self.assertEqual(server.sessions._only, ("tjam-1g",))
-
-        async def tools():
-            async with Client(server.create_server(["tjam-1g"])) as client:
-                return {tool.name: tool for tool in (await client.list_tools()).tools}
-
-        listed = asyncio.run(tools())
+        listed = list_tools(["tjam-1g"])
         lists = listed["projudi_list_intimacoes"].input_schema["properties"]["portal"]
         self.assertEqual((lists.get("default"), lists.get("enum", [lists.get("const")])), ("tjam-1g", ["tjam-1g"]))
         portal = listed["projudi_get_process"].input_schema["properties"]["portal"]
         self.assertEqual((portal.get("default"), portal.get("enum", [portal.get("const")])), ("tjam-1g", ["tjam-1g"]))
 
     def test_tools_take_a_portal_and_only_what_opens_a_process_is_not_read_only(self):
-        async def tools():
-            async with Client(server.create_server()) as client:
-                return {tool.name: tool for tool in (await client.list_tools()).tools}
-
-        listed = asyncio.run(tools())
+        listed = list_tools()
         self.assertEqual(
             sorted(listed),
             [
@@ -515,12 +484,12 @@ class ServerTest(unittest.TestCase):
                 self.assertNotIn("acknowledgeCiencia", tool.description)
 
     def test_list_options_are_tjam_only_and_reach_its_adapter(self):
-        refused = self.call("projudi_list_intimacoes", {"portal": "tjgo-1g", "lists": ["novas"]})
+        refused = call_tool("projudi_list_intimacoes", {"portal": "tjgo-1g", "lists": ["novas"]})
         self.assertTrue(refused.is_error)
         tjam_adapter = mock.Mock(flavor="legacy-local")
         tjam_adapter.list_processes.return_value = {"situation": "todos", "groups": [], "complete": True}
         with mock.patch.dict(server.ADAPTERS, {"legacy-local": tjam_adapter}):
-            result = self.call(
+            result = call_tool(
                 "projudi_list_processes",
                 {"portal": "tjam-1g", "situation": "todos", "instances": ["1", "1"], "maxPages": 3},
             )
@@ -530,11 +499,11 @@ class ServerTest(unittest.TestCase):
         )
 
     def test_audiencias_options_reach_the_desk_adapter_and_tjgo_says_it_has_no_list(self):
-        self.assertTrue(self.call("projudi_list_audiencias", {"portal": "tjgo-1g", "situation": "aguardando"}).is_error)
+        self.assertTrue(call_tool("projudi_list_audiencias", {"portal": "tjgo-1g", "situation": "aguardando"}).is_error)
         desk = mock.Mock(flavor="legacy-local")
         desk.list_hearings.return_value = {"situation": "movimentadas", "groups": [], "complete": True}
         with mock.patch.dict(server.ADAPTERS, {"legacy-local": desk}):
-            result = self.call(
+            result = call_tool(
                 "projudi_list_audiencias", {"portal": "tjam-1g", "situation": "movimentadas", "instances": ["2"]}
             )
         self.assertEqual(result.structured_content["situation"], "movimentadas")
@@ -544,7 +513,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((listed["supported"], listed["hearingsToday"][0]["count"]), (False, 1))
 
     def test_get_process_hides_hashes_and_attaches_files_to_movements(self):
-        result = self.call("projudi_get_process", {"process_number": NUMBER}).structured_content
+        result = call_tool("projudi_get_process", {"process_number": NUMBER}).structured_content
         self.assertEqual((result["portal"], result["documentCount"]), ("tjgo-1g", 2))
         self.assertNotIn(HASH, json.dumps(result))
         self.assertNotIn("http", json.dumps({k: v for k, v in result.items() if k != "notice"}))
@@ -555,28 +524,28 @@ class ServerTest(unittest.TestCase):
         self.adapter.index = [
             {"titulo": "Outra", "complemento": "", "arquivos": [{"id_movi_arq": "1", "hash": HASH, "nome": "a.pdf"}]}
         ] * 2
-        result = self.call("projudi_get_process", {"process_number": NUMBER}).structured_content
+        result = call_tool("projudi_get_process", {"process_number": NUMBER}).structured_content
         self.assertEqual(len(result["documentMovements"]), 2)
         self.assertNotIn(HASH, json.dumps(result))
 
     def test_unwired_portal_and_foreign_number_are_tool_errors(self):
-        self.assertTrue(self.call("projudi_get_process", {"process_number": NUMBER, "portal": "tjam-1g"}).is_error)
-        foreign = self.call("projudi_get_process", {"process_number": "0000001-23.2026.8.16.0001"})
+        self.assertTrue(call_tool("projudi_get_process", {"process_number": NUMBER, "portal": "tjam-1g"}).is_error)
+        foreign = call_tool("projudi_get_process", {"process_number": "0000001-23.2026.8.16.0001"})
         self.assertTrue(foreign.is_error)
 
     def test_list_documents_by_movement_checks_the_movement_belongs_to_the_process(self):
         with mock.patch.object(
             self.adapter, "movement_files", create=True, return_value=parsers.parse_movement_files(FILES)
         ):
-            result = self.call(
+            result = call_tool(
                 "projudi_list_documents", {"process_number": NUMBER, "movement_id": "111"}
             ).structured_content
             self.assertEqual([f["released"] for f in result["files"]], [True, False])
             self.assertNotIn(HASH, json.dumps(result))
             self.assertTrue(
-                self.call("projudi_list_documents", {"process_number": NUMBER, "movement_id": "999"}).is_error
+                call_tool("projudi_list_documents", {"process_number": NUMBER, "movement_id": "999"}).is_error
             )
-        listed = self.call("projudi_list_documents", {"process_number": NUMBER}).structured_content
+        listed = call_tool("projudi_list_documents", {"process_number": NUMBER}).structured_content
         self.assertEqual([len(m["files"]) for m in listed["movements"]], [2])
 
     def test_expired_session_logs_in_again_once(self):
@@ -639,9 +608,7 @@ SERVENTIAS_HTML = """<div id="divCorpo" class="divCorpo"><div class="area"><h2>&
 
 class ServentiaTest(unittest.TestCase):
     def config(self, profile=""):
-        patcher = mock.patch.dict(os.environ, {"TJGO_1G_USER_PROFILE": profile})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"TJGO_1G_USER_PROFILE": profile}))
         return portals.projudi("tjgo-1g")
 
     def test_the_page_lists_each_serventia_with_its_section(self):

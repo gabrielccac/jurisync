@@ -2,14 +2,11 @@
 2026-11-30): the lawyer's pending lists are checked before the process is searched and the answer carries the
 ``ciencia`` block (pendente/nenhuma/desconhecida on the process, dada on a document read). Data is fictitious."""
 
-import asyncio
 import unittest
 from unittest import mock
 
-from mcp.client.client import Client
-
 from jurisync.connectors.projudi import base, server, tjpr
-from jurisync.core.session_pool import SessionPool
+from tests.connectors.projudi.fakes import call_tool, serve
 
 NUMBER = "0000001-23.2026.8.04.0001"
 PENDING = [{"kind": "intimação aguardando leitura", "process": NUMBER}]
@@ -40,18 +37,11 @@ def adapter(pending=None, unchecked=None):
 
 class ServerCase(unittest.TestCase):
     def setUp(self):
-        pool = SessionPool(login=lambda portal: object(), refresh=lambda portal, s: s, close=lambda s: None)
-        patcher = mock.patch.object(server, "sessions", pool)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        serve(self)
 
     def call(self, name, fake, **arguments):
-        async def run():
-            async with Client(server.create_server()) as client:
-                return await client.call_tool(name, {"portal": "tjam-1g", "process_number": NUMBER, **arguments})
-
         with mock.patch.dict(server.ADAPTERS, {"legacy-local": fake}):
-            return asyncio.run(run()).structured_content
+            return call_tool(name, {"portal": "tjam-1g", "process_number": NUMBER, **arguments}).structured_content
 
 
 class ProcessCienciaTest(ServerCase):
