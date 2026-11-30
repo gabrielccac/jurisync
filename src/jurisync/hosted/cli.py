@@ -405,6 +405,18 @@ def missing_profiles(store):
     ]
 
 
+# On SIGTERM (systemctl stop/restart, a deploy) the server stops taking connections and gives the calls in progress
+# this long to end before it cancels them; the unit's TimeoutStopSec must be longer.
+SHUTDOWN_SECONDS = 90
+
+
+def shutdown_seconds():
+    try:
+        return max(1, int(os.environ.get("JURISYNC_SHUTDOWN_SECONDS") or SHUTDOWN_SECONDS))
+    except ValueError:
+        return SHUTDOWN_SECONDS
+
+
 def serve(args):
     import uvicorn
 
@@ -428,7 +440,14 @@ def serve(args):
             args.base_url, store, vault, args.connectors or TENANT_READY, open_tenant=args.open_tenant
         )
         try:
-            uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+            uvicorn.run(
+                app,
+                host=args.host,
+                port=args.port,
+                proxy_headers=True,
+                forwarded_allow_ips="127.0.0.1",
+                timeout_graceful_shutdown=shutdown_seconds(),
+            )
         finally:
             for close in closers:
                 close()

@@ -102,6 +102,11 @@ stay for older setups.
   answered while every tool thread is busy. One office runs at most `JURISYNC_OFFICE_MAX_CALLS` (4) tool calls at a
   time, across all endpoints: a further call waits up to `JURISYNC_OFFICE_WAIT_SECONDS` (20) for one to end and then
   fails with `[busy]` (`retryable=true`, not started, recorded in `calls` with `error_code=busy`).
+- A stop or a restart (a deploy) is graceful: on SIGTERM the server takes no new connection and gives the calls in
+  progress up to `JURISYNC_SHUTDOWN_SECONDS` (90) to end, then cancels the rest; the unit waits `TimeoutStopSec=120`
+  before it kills the process. Refused logins survive the restart (store); what is still lost is in memory only: open
+  portal sessions (the next call logs in again), pending OAuth sign-ins (the user starts the sign-in again), the
+  sign-in throttle, and codes waiting for a person (tjnet, ADVBOX). Deploy outside office hours when possible.
 - The store is SQLite in WAL mode with `synchronous=normal`: a commit no longer syncs the disk on every tool call (a
   crash of the machine may lose the last call-log lines, never the file's consistency). Writes share one connection;
   the lookups of every request (office, token, user) have a read connection of their own and the operator's lists and
