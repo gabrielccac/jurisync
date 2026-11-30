@@ -99,6 +99,15 @@ def otp_account(config):
     return configured_account(config, MissingCredentials)
 
 
+def otp_form(page):
+    """The authenticator form: Keycloak's ``kc-otp-login-form``, or a themed form whose only code field is ``otp``."""
+    form = page.find("form", id=keycloak.OTP_FORM)
+    if form is not None:
+        return form
+    field = page.find("input", attrs={"name": "otp"})
+    return field.find_parent("form") if field is not None else None
+
+
 def classify_sso_page(html):
     """What a Keycloak page is: ``login``, ``otp``, ``human``, ``action`` or ``other``."""
     page = soup(html)
@@ -108,7 +117,7 @@ def classify_sso_page(html):
         visible_text(page)
     ):
         return "action"
-    if page.find("form", id=keycloak.OTP_FORM):
+    if otp_form(page) is not None:
         return "otp"
     if page.find("form", id=keycloak.LOGIN_FORM):
         return "login"
@@ -198,7 +207,7 @@ class KeycloakAdapter(legacy.LegacyAdapter):
             raise LoginRejected("Projudi did not accept the login and password")
         if state == "otp":
             account = otp_account(config)
-            form = soup(response.text).find("form", id=keycloak.OTP_FORM)
+            form = otp_form(soup(response.text))
             action = urllib.parse.urljoin(response.url, form.get("action") or "")
             # One code is sent: never one about to expire.
             response = self._post(session, config, action, {**hidden_fields(form), "otp": fresh_code(account)})

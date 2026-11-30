@@ -12,6 +12,10 @@ formulário do Keycloak, e 2 handshakes TLS sem certificado, apenas para ver se 
 
 **precisa de login e senha da cliente.**
 
+**Atualização 2026-11-30:** a cliente usa no TJRR o mesmo CPF e senha do Projudi TJPR (copiados para
+`TJRR_1G_USERNAME`/`TJRR_1G_PASSWORD`). Um login ao vivo entrou; Mesa, listas e processo foram lidos, mas o download de
+arquivo encerrou a sessão. Ver "Sessão autenticada" em `projudi-tjrr.md`.
+
 ## A1 e QR
 
 - **Não há login por certificado no TJRR.** Evidência técnica, não só texto: `projudi.tjrr.jus.br` e `keycloak.tjrr.jus.br`

@@ -11,6 +11,38 @@ Nenhum número de processo, parte, OAB, CPF, cookie ou conteúdo de documento
 foi registrado neste relatório. Onde havia risco de dado pessoal, a coleta foi
 interrompida e o comportamento foi descrito apenas pela estrutura da página.
 
+## Sessão autenticada (validada ao vivo em 2026-11-30)
+
+**Um único login** (conta da Hérica Tavares & Borba: mesmo CPF e senha do Projudi TJPR, autenticador do perfil
+"PROJUDI TJRR"), só leitura. Nenhuma ciência, nenhum link "Ver" de intimação, nenhuma petição, nenhuma mudança de
+perfil. Números de processo, partes e conteúdo não são registrados aqui.
+
+| Etapa | Resultado |
+|---|---|
+| Entrada | A home tem uma única opção, "Acesso via SSO": `li.interno` com `location.href='/projudi/tjpr/autenticacao.do?_tj=<token>'`. O conector usa esse link (com o `_tj` da página), como no TJPR |
+| Keycloak | `keycloak.tjrr.jus.br/realms/projudi` (sem `/auth`): 1 POST de CPF + senha, 1 POST do código TOTP (`otp`), sem CAPTCHA |
+| Volta | o callback `tjpr/autenticacao.do?code=...` redireciona para o link `_tj` da home, que já mostra o menu do advogado |
+| Menu | chamadas `add_menu(...)` como no **TJAM** (o TJPR usa `ul#main-menu`): Ações 1º/2º Grau, Intimações, Citações, Audiências, Sessões 2º Grau, Buscas, Estatísticas, Outros |
+| Mesa do advogado | `usuario/mesaAdvogado.do`, abas Processos, Intimações, Citações, Audiências e Últimas Movimentações, as mesmas tabelas e colunas do TJPR. **Diferenças:** as intimações só filtram por `lidas` (sem `destinoIntimacao`, sem lista da Sociedade de advogados) e as citações não têm filtro (uma lista; a linha sem "Início Prazo" é tratada como aguardando ciência) |
+| Listas do menu | Novas (1º e 2º grau), prazos, citações, processos ativos e por situação, recursos, audiências (Listagem) e Últimas movimentações: todas lidas com as rotinas do TJAM/TJPR, completas |
+| Processo | busca "Processos 1º Grau" → `processo.do`: dados, partes, abas Dados do Processo/Dados Adicionais, 59 movimentações e 40 arquivos (lista por movimentação, `movimentacaoArquivoDocumento.do`) |
+| Documento | **falhou**: o primeiro `arquivo.do` respondeu "A sessão expirou" e a sessão acabou (toda página seguinte voltou ao login). Não houve novo login |
+
+**Por que o arquivo encerra a sessão.** As páginas internas carregam `js/tjpr.js`, que pede imagens de rastreio:
+`diech9ohTie3()` (chamada no carregamento da página e no clique de cada arquivo) pede `/projudi/img/align_10.png`, o
+primeiro movimento do mouse pede `spacer_10_20.jpg` e a primeira tecla `spacer_10_30.jpg`. Um navegador faz esses
+pedidos; o conector não. O download sem eles foi tratado como robô. Simular essas imagens seria contornar a detecção de
+robô do tribunal, o que o conector não faz: por isso `tjpr.NO_FILES` bloqueia arquivos no TJRR (`not_available`) e o
+portal segue **`wired=False`**. Para ligar, é preciso um caminho aceito pelo tribunal (ou decidir abrir os arquivos num
+navegador real).
+
+Observação: depois da abertura do processo, a sessão ficou cerca de 15 minutos sem responder (todas as páginas em
+timeout) e voltou sozinha; o portal público respondia normalmente nesse intervalo.
+
+O código está pronto para quando o portal for ligado: entrada pela home (`tjpr.entry_link`), menu `add_menu`,
+listas da Mesa do TJRR (`tjpr.TJRR_DESK_LISTS`) e o TJRR já está entre os portais das tools de listas
+(`server.DESK`). Testes: `tests/connectors/projudi/test_tjrr.py`.
+
 ## Resumo
 
 | Capacidade | Situação |
@@ -24,7 +56,7 @@ interrompida e o comportamento foi descrito apenas pela estrutura da página.
 | Sessão por cookie | **Observado** (pré-login) |
 | Consulta pública por número/OAB | **Formulário e API observados** na SPA; busca não executada por causa do captcha |
 | Movimentações e documentos públicos | **Endpoints e modelo observados** na SPA; acesso não executado por causa do captcha |
-| Abrir processo e ler documentos na sessão autenticada | **Desconhecido**; exige credencial |
+| Abrir processo e ler documentos na sessão autenticada | Processo e lista de arquivos **validados** (2026-11-30); download **encerra a sessão** (ver acima) |
 | Credenciamento de advogado | **Manual**, via OAB-RR/TJRR; não há auto-registro |
 | Bloqueio geográfico | **Documentado**; IP no exterior exige liberação excepcional |
 

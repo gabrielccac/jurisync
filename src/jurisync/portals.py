@@ -493,6 +493,8 @@ PORTALS = {
         Portal("tjpr-projudi-1g", "projudi", "TJPR", "1g", "projudi.tjpr.jus.br", "/projudi/", "password_totp",
                "TJPR_PROJUDI_1G", region="16", justice="8", guess_by_number=False,
                flavor="legacy-keycloak"),
+        # TJRR: login, desk, lists and process observed live on 2026-11-30 (TJPR's adapter, TJAM's menu); the first file
+        # download ended the session (bot detection by tracking images), so it stays unwired. See projudi-tjrr.md.
         Portal("tjrr-1g", "projudi", "TJRR", "1g", "projudi.tjrr.jus.br", "/projudi/", "password_totp", "TJRR_1G",
                legacy_env_prefixes=("TJRR_PROJUDI",), region="23", justice="8", wired=False, guess_by_number=False,
                flavor="legacy-keycloak", login_path="tjpr/autenticacao.do"),
