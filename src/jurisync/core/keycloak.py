@@ -56,6 +56,9 @@ WRONG_CREDENTIALS = (
     "invalid password",
 )
 EXPIRED_PASSWORD = ("senha expirada", "password expired", "expired password")
+# The PJe-JT SSO accepts the CPF and password of a lawyer the court has no user for, then shows the court's own JBoss
+# "HTTP Status 401 - This request requires HTTP authentication" page instead of the code form (TRT4/9/11/14/21, 30/11/2026).
+UNREGISTERED_USER = ("requires http authentication",)
 ACCOUNT_BLOCKED = ("conta desativada", "conta bloqueada", "temporariamente", "account is disabled", "account disabled")
 # Keycloak's own flow messages (pt-BR and en): the login session or its cookie was lost or timed out, the request
 # was out of step ("Invalid Request", "Você já está autenticado"). None says anything about the password.
@@ -101,7 +104,7 @@ def alert_text(soup):
 def credential_failure(html):
     """Return ``(kind, reason)`` for a credential POST that did not reach the OTP step, without dumping HTML.
 
-    ``kind`` is ``"credentials"`` (the SSO said the username or password is wrong), ``"expired"``, ``"blocked"``
+    ``kind`` is ``"credentials"`` (the SSO said the username or password is wrong), ``"expired"``, ``"blocked"``, ``"unregistered"``
     (disabled or locked account), ``"flow"`` (a session/cookie/timeout error: another attempt may work), ``"waf"``
     or ``"unknown"``. The reason quotes the SSO's own alert so a refusal can be told from any other error.
     """
@@ -121,6 +124,11 @@ def credential_failure(html):
         )
     if any(marker in text for marker in ACCOUNT_BLOCKED):
         return "blocked", "The SSO refused the account itself (disabled or locked); ask the court's support" + quoted
+    if any(marker in text for marker in UNREGISTERED_USER):
+        return "unregistered", (
+            "The SSO took the password but the court answered HTTP 401: the lawyer is probably not registered in this "
+            "PJe; ask the court for the registration. Retrying will not help" + quoted
+        )
     if any(marker in text for marker in WRONG_CREDENTIALS):
         return "credentials", "The portal rejected the username/password" + quoted
     if any(marker in text for marker in ("captcha", "aws waf", "access denied")):
@@ -133,7 +141,12 @@ def credential_failure(html):
 
 
 # What each refused ``credential_failure`` kind is in the shared login vocabulary (``session_pool.REASONS``).
-REFUSED_KINDS = {"credentials": "credentials_refused", "expired": "password_expired", "blocked": "blocked"}
+REFUSED_KINDS = {
+    "credentials": "credentials_refused",
+    "expired": "password_expired",
+    "blocked": "blocked",
+    "unregistered": "not_registered",
+}
 
 
 def credential_refusal(html, other=LoginFailed, detail=""):

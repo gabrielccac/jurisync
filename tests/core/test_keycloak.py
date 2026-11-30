@@ -65,6 +65,17 @@ def test_a_broken_flow_is_not_a_refusal_and_identifiers_never_leave():
     assert "000.000.001-91" not in str(error)
 
 
+def test_the_court_401_after_the_password_is_not_registered():
+    page = (
+        '<p id="kc-error-message">JBWEB000065: HTTP Status 401 - JBWEB000064: description JBWEB000126: This request '
+        "requires HTTP authentication. 000.000.001-91</p>"
+    )
+    error = keycloak.credential_refusal(page)
+    assert isinstance(error, LoginRejected)
+    assert error.reason == "not_registered"
+    assert "000.000.001-91" not in str(error)
+
+
 def test_a_waf_page_is_a_captcha():
     assert keycloak.credential_refusal("<p>AWS WAF captcha</p>").reason == "captcha"
 
