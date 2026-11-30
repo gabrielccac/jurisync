@@ -91,6 +91,7 @@ def fetch_process(
     raw_html_path=None,
     ato_expediente=None,
     ato_text_limit=20000,
+    max_pages=search.MAX_TIMELINE_PAGES,
 ):
     """Pass an authenticated session to reuse it across searches in one workflow.
 
@@ -110,7 +111,13 @@ def fetch_process(
     if owned_session:
         session, _ = login_portal(portal)
     try:
-        ato_args = {"ato_expediente": ato_expediente, "ato_text_limit": ato_text_limit} if ato_expediente else {}
+        ato_args = (
+            {"ato_expediente": ato_expediente, "ato_text_limit": ato_text_limit}
+            if ato_expediente
+            else {"max_pages": max_pages}
+            if max_pages != search.MAX_TIMELINE_PAGES
+            else {}
+        )
         raw_result = search.search_process(session, process_number, raw_html_path, portal=portal, **ato_args)
         result = dict(raw_result or {})
         timeline = _all_timeline(result)
@@ -250,7 +257,7 @@ def _all_timeline(result):
     if not isinstance(pages, list) or not pages:
         return list(result.get("timeline") or [])
     timeline = []
-    for page in pages[:5]:
+    for page in pages:
         if isinstance(page, dict):
             timeline.extend(page.get("timeline", []))
         elif isinstance(page, list):

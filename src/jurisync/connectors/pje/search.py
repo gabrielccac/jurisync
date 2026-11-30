@@ -158,6 +158,7 @@ def search_process(
     portal,
     ato_expediente=None,
     ato_text_limit=20000,
+    max_pages=MAX_TIMELINE_PAGES,
 ):
     config = portals.pje(portal)
     if config.kz:
@@ -172,6 +173,8 @@ def search_process(
     parts = parse_process_number(process_number)
     number = "{}-{}.{}.{}.{}.{}".format(*parts)
     lookup, page = (None, None) if raw_html_path else _recall(session, number)
+    if page is not None and (page["pagination"].get("limit") or max_pages) < max_pages:
+        page = None  # kept with fewer timeline pages than now asked for
     if lookup is None:
         if config.pje1x:
             from jurisync.connectors.pje import legacy
@@ -190,6 +193,7 @@ def search_process(
         page=page,
         ato_expediente=ato_expediente,
         ato_text_limit=ato_text_limit,
+        max_pages=max_pages,
     )
 
 
@@ -304,6 +308,7 @@ def _read_detail(
     page=None,
     ato_expediente=None,
     ato_text_limit=20000,
+    max_pages=MAX_TIMELINE_PAGES,
 ):
     """Read the detail page of a process found by the search (or the Acervo), its timeline and its expedientes.
 
@@ -314,7 +319,9 @@ def _read_detail(
     canonical_number = "{}-{}.{}.{}.{}.{}".format(*parts)
     for kept in (True, False) if page is not None else (False,):
         if not kept:
-            page = _detail_page(session, config, detail_url, canonical_number, lookup["referer"], raw_html_path)
+            page = _detail_page(
+                session, config, detail_url, canonical_number, lookup["referer"], raw_html_path, max_pages
+            )
             if page is None:
                 return {
                     "success": False,
@@ -406,7 +413,7 @@ def _read_detail(
     }
 
 
-def _detail_page(session, config, detail_url, canonical_number, referer, raw_html_path):
+def _detail_page(session, config, detail_url, canonical_number, referer, raw_html_path, max_pages=MAX_TIMELINE_PAGES):
     """The detail page and the timeline pages it links, or None when it shows another process."""
     search_url = config.search_url
     response = jsf.get(session, detail_url, label=f"{config.key} detail page", referer=referer)
@@ -421,7 +428,9 @@ def _detail_page(session, config, detail_url, canonical_number, referer, raw_htm
         capture_path.write_bytes(response.content)
     pattern_match = DOWNLOAD_PATTERN.search(detail_html)
     download_pattern = next((g for g in pattern_match.groups() if g), None) if pattern_match else None
-    timeline, pagination = fetch_timeline_pages(session, detail_html, detail_url, download_pattern, search_url)
+    timeline, pagination = fetch_timeline_pages(
+        session, detail_html, detail_url, download_pattern, search_url, max_pages
+    )
     return {
         "html": detail_html,
         "status": response.status_code,

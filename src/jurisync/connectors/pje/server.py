@@ -17,7 +17,7 @@ from jurisync.connectors.pje import filing
 from jurisync.connectors.pje.acervo import read_acervo
 from jurisync.connectors.pje.audiencias import read_pauta
 from jurisync.connectors.pje.auth.sessions import auth_method, is_authenticated
-from jurisync.connectors.pje.inbox import read_counters, read_inbox
+from jurisync.connectors.pje.inbox import bucket_situation, read_counters, read_inbox
 from jurisync.connectors.pje.parsers import iso_pt, parties_of_sides, party_entries
 from jurisync.connectors.pje.process import (
     fetch_process,
@@ -42,7 +42,8 @@ from jurisync.core.mcp import (
     tool_error,
     tool_errors,
 )
-from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, fit_texts, listing
+from jurisync.core.redaction import mask_email
+from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, dated, fit_texts, listing
 from jurisync.core.runs import run_directory
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
@@ -131,6 +132,7 @@ def _process_dates(result):
 
 
 MAX_LIST_PAGES = 50
+MAX_TIMELINE_PAGES = 20
 
 
 def _more_pages(boxes, max_pages):
@@ -188,6 +190,32 @@ def _acervo_envelope(result, max_pages, offset=0):
             f"regions and with maxPages={deeper['maxPages']}.".strip(),
         }
     return {**result, **listing(shown, total=result.get("total"), more=more)}
+
+
+def _pauta_envelope(result, max_pages, offset=0):
+    """The common list envelope of the pauta: items that do not fit the answer come with ``next.offset``; when the
+    pages read did not reach the portal's count, ``next.maxPages`` reads further."""
+    items = result.get("items") or []
+    shown, size = [], len(compact({key: value for key, value in result.items() if key != "items"}))
+    for item in items[offset:]:
+        size += len(compact(item)) + 1
+        if shown and size > BUDGET - 5_000:
+            break
+        shown.append(item)
+    if offset + len(shown) < len(items):
+        more = {"offset": offset + len(shown)}
+    else:
+        more = _more_pages([result], max_pages)
+        more = more and {**more, **({"offset": 0} if offset else {})}
+    return {**result, **listing(shown, total=result.get("total"), more=more)}
+
+
+def _push_item(item):
+    """A Push row in the common format: empty texts as None, the inclusion date in ISO (its text in registeredAtText for
+    one cycle) and the alternate e-mail masked."""
+    item = {key: (None if value == "" else value) for key, value in item.items()}
+    item["alternateEmail"] = mask_email(item.get("alternateEmail"))
+    return dated(item, "registeredAt")
 
 
 def _window(date_from, date_to):
@@ -288,7 +316,7 @@ def create_server():
     @server.tool(
         name="pje_get_process",
         title="Get PJe process context",
-        description="Read a PJe process: metadata, parties ([{pole active/passive/other, role, name, taxId}], CPF masked; partiesByPole keeps the old texts per pole for one cycle), timeline and document inventory (ids and titles; read texts with pje_read_documents). expedientes lists each communication per recipient with channel, notice date, cienciaDada ({por, em}; ciencia is its old name, kept for one cycle), days, PJe's deadline (limite) and the open ones (abertos); expedientes.complete=false means it was not read in full. pericias (when the portal has the Perícia tab) lists each perícia: data, hora, periciado, valor, perito, situacao; it omits the place, which only the act designating it carries. audiencias (when the portal has the Audiência tab) lists each hearing: data, hora, tipo, orgaoJulgador, sala, situacao (designada, realizada, cancelada...), acordo, linkSalaVirtual when PJe shows it; the lawyer's hearings across processes come from pje_list_audiencias. expedientes.abertos: not answered, not closed by PJe, and ciência pending or deadline not passed (or not computed yet). pagination.complete is true when every timeline page was read. The timeline is movements, not confirmed publications. Read-only.",
+        description="Read a PJe process: metadata, parties ([{pole active/passive/other, role, name, taxId}], CPF masked; partiesByPole keeps the old texts per pole for one cycle), timeline and document inventory (ids and titles; read texts with pje_read_documents). expedientes lists each communication per recipient with channel, notice date, cienciaDada ({por, em}; ciencia is its old name, kept for one cycle), days, PJe's deadline (limite) and the open ones (abertos); expedientes.complete=false means it was not read in full. pericias (when the portal has the Perícia tab) lists each perícia: data, hora, periciado, valor, perito, situacao; it omits the place, which only the act designating it carries. audiencias (when the portal has the Audiência tab, and always on PJe-JT) lists each hearing: start (ISO date and time), data, hora, tipo, orgaoJulgador, sala, situacao (designada, realizada, cancelada...), acordo, linkSalaVirtual when PJe shows it; the lawyer's hearings across processes come from pje_list_audiencias. expedientes.abertos: not answered, not closed by PJe, and ciência pending or deadline not passed (or not computed yet). pagination.complete is true when every timeline page was read. The timeline is movements, not confirmed publications. Read-only.",
         annotations=READ_ONLY,
     )
     def get_process(
@@ -301,11 +329,20 @@ def create_server():
             Literal["latest", "page", "all"],
             Field(description="'page': first timeline page. 'latest': newest date only. 'all': every page, slower."),
         ] = "page",
+        maxPages: Annotated[
+            int,
+            Field(
+                ge=1,
+                le=MAX_TIMELINE_PAGES,
+                description="Timeline pages read for the inventory (and scope 'all'); raise it when pagination.limit says the timeline was cut.",
+            ),
+        ] = 5,
     ) -> dict[str, Any]:
         with tool_errors("PJe"):
             require_own_number(portal, processNumber)  # before the session: a wrong court never costs a login
             result = sessions.run(
-                portal, lambda session: fetch_process(processNumber, scope, portal=portal, session=session)
+                portal,
+                lambda session: fetch_process(processNumber, scope, portal=portal, session=session, max_pages=maxPages),
             )
         result["movement_candidates"] = movement_candidates(result)
         if isinstance(result.get("parties"), dict):
@@ -433,7 +470,7 @@ def create_server():
     @server.tool(
         name="pje_get_counters",
         title="List PJe Expedientes counters",
-        description="Read the PJe panel's Expedientes buckets with their counts; regions or bucket add the regions and inboxes under them. Read-only: opens no expediente, acknowledges nothing.",
+        description="Read the PJe panel's Expedientes buckets with their counts; regions or bucket add the regions and inboxes under them. Each bucket has index, label, count and situacao: the situação its rows are expected to have (aguardando_ciencia, prazo_correndo, prazo_vencido, sem_prazo, respondido; each row carries its own, so a Diário row of an aguardando_ciencia bucket is aguardando_publicacao and a row with its ciência date is not pending), or null when its rows are told apart one by one (the default Pendentes de ciência ou de resposta, Acervo buckets). Buckets and their order differ by portal: most PJe panels have 7, some 8 (an extra bucket may come before the others and shift their indexes), and PJe-JT panels have 3 with their own ids (Acervo Geral, Meus Expedientes, Arquivados or Baixados/Arquivados, whose id is 5 on 1st degree and 6 on higher degrees). Read-only: opens no expediente, acknowledges nothing.",
         annotations=READ_ONLY,
     )
     def expediente_counters(
@@ -446,16 +483,19 @@ def create_server():
             Field(description="Bucket index (e.g. '0') or part of its label: regions and inboxes of that bucket only."),
         ] = None,
     ) -> dict[str, Any]:
-        return _notifications(
+        result = _notifications(
             portal, lambda name, session: read_counters(name, session=session, tree=regions, bucket=bucket)
         )
+        for item in result.get("buckets") or []:
+            item["situacao"] = bucket_situation(item.get("label"))
+        return result
 
     @server.tool(
         name="pje_list_intimacoes",
         title="List PJe Expedientes inbox rows",
         description="List the communications in one PJe panel bucket, inbox by inbox, up to maxPages of 40 rows each. Each row: expediente id, type, recipient, channel, expedition date, cienciaDada ({por, em}: who gave the ciência and when; ciencia is its old name, kept for one cycle) and cienciaPendente, days, PJe's deadline (limite), process number, last movement; read the act with pje_read_expediente_ato (on a cienciaPendente row, opening it may register the ciência and start the deadline). "
         + intimacao.DESCRIPTION
-        + " In PJe the default bucket (0, Pendentes de ciência ou de resposta) is that list: awaiting ciência, ciência given with the deadline running, and no deadline. The others (see pje_get_counters): 1 only awaiting ciência (a Diário/DJEN row there is aguardando_publicacao: PJe shows no Tomar ciência button for it), 2 and 3 ciência given by the recipient or by the system/Diário, deadline running, 4 deadline ended in the last 10 days with no answer (prazo_vencido; outside the default, ask for it), 5 no deadline, 6 answered in the last 10 days. PJe counts as answered only a reply made through Responder: a petition filed through Juntar documentos leaves the expediente pending an answer. processNumber, expedidoDe/expedidoAte and expedienteId run the inbox's own search. inboxes[].complete is true only when every row PJe reports was read. Rows stay in their inboxes; "
+        + " In PJe the default bucket (Pendentes de ciência ou de resposta; Meus Expedientes on PJe-JT) is that list: awaiting ciência, ciência given with the deadline running, and no deadline, told apart row by row. The other buckets each hold one situação, and bucket takes it by name: 'aguardando_ciencia' (a Diário/DJEN row there is aguardando_publicacao: PJe shows no Tomar ciência button for it), 'prazo_correndo', 'prazo_vencido' (deadline ended in the last 10 days with no answer; outside the default, ask for it), 'sem_prazo', 'respondido' (last 10 days). Bucket indexes differ by portal (pje_get_counters lists them with their situacao); PJe-JT has no such buckets and classifies Meus Expedientes row by row. PJe counts as answered only a reply made through Responder: a petition filed through Juntar documentos leaves the expediente pending an answer. processNumber, expedidoDe/expedidoAte and expedienteId run the inbox's own search. inboxes[].complete is true only when every row PJe reports was read. Rows stay in their inboxes; "
         + ENVELOPE
         + " Read-only: never takes ciência, replies or distributes.",
         annotations=READ_ONLY,
@@ -465,7 +505,7 @@ def create_server():
         bucket: Annotated[
             str | None,
             Field(
-                description="Bucket index or part of its label (see pje_get_counters). Empty: the pending bucket (Pendentes de ciência ou de resposta, or Meus Expedientes where the panel names it so). '4' lists the deadlines that ended in the last 10 days without an answer. An unknown index errors listing the valid ones."
+                description="A situação ('prazo_vencido', 'aguardando_ciencia', ...), a bucket index or part of its label (see pje_get_counters). Empty: the pending bucket (Pendentes de ciência ou de resposta, or Meus Expedientes where the panel names it so). 'prazo_vencido' lists the deadlines that ended in the last 10 days without an answer. An unknown bucket errors listing the valid ones."
             ),
         ] = None,
         regions: Annotated[
@@ -514,7 +554,9 @@ def create_server():
     @server.tool(
         name="pje_list_watched_processes",
         title="List PJe Push watched processes",
-        description="List the PJe Push registry (Processos cadastrados): limit rows from offset, with total and hasMore; while hasMore, call again with offset += limit. total is null when pages were left unread and the portal shows no count; complete is true only when the whole registry was read. processNumber returns only that process' registrations (total 0: not watched). Registrations only, no movements. Read-only.",
+        description="List the PJe Push registry (Processos cadastrados): limit rows from offset, with total and hasMore; while hasMore, call again with offset += limit (next gives it). total is null when pages were left unread and the portal shows no count; complete is true only when the whole registry was read (a portal that prints no count is complete when its last page has no next page). Items: processNumber, registeredAt (ISO; its text in registeredAtText for one cycle), alternateEmail (masked), observation, processId; empty values are null. "
+        + ENVELOPE
+        + " processNumber returns only that process' registrations (total 0: not watched). Registrations only, no movements. Read-only.",
         annotations=READ_ONLY,
     )
     def watched_processes(
@@ -525,13 +567,16 @@ def create_server():
             str | None, Field(description="CNJ process number with punctuation: only that process.")
         ] = None,
     ) -> dict[str, Any]:
-        return _notifications(
+        result = _notifications(
             portal,
             lambda name, session: read_push(
                 name, session=session, limit=limit, offset=offset, process_number=processNumber or None
             ),
             processNumber,
         )
+        items = [_push_item(item) for item in result.get("items") or []]
+        more = {"offset": offset + limit} if result.get("hasMore") else None
+        return {**result, **listing(items, total=result.get("total"), more=more)}
 
     @server.tool(
         name="pje_list_processes",
@@ -561,7 +606,9 @@ def create_server():
     @server.tool(
         name="pje_list_audiencias",
         title="List the lawyer's PJe hearings (Pauta de audiência)",
-        description="List the hearings of the lawyer's processes from the PJe Pauta de audiência page, by start date between dateFrom and dateTo (default: today to 90 days ahead): data, hora, processNumber, classe, partes (and parties, [{pole, role: null, name}]), orgaoJulgador, tipo, sala and situacao (Designada, Realizada, Cancelada, Redesignada, Não Realizada...), oldest first. complete is true when every row PJe counts was read. The room link of a virtual hearing is in pje_get_process audiencias. Not on PJe-JT or PJe 1.x panels; a panel that sends the account to the login on this page while the session is valid answers not_available. Read-only: opens no process, downloads nothing.",
+        description="List the hearings of the lawyer's processes from the PJe Pauta de audiência page (on PJe-JT, the app's Minha Pauta), by start date between dateFrom and dateTo (default: today to 90 days ahead): start (ISO date and time; data and hora keep the old split for one cycle), processNumber, classe, partes (and parties, [{pole, role: null, name}]), orgaoJulgador, tipo, sala and situacao in lower case (designada, realizada, cancelada, redesignada, não realizada...), oldest first; PJe-JT adds end, virtual and linkSalaVirtual. complete is true when every row PJe counts was read. On other panels the room link of a virtual hearing is in pje_get_process audiencias. "
+        + ENVELOPE
+        + " Not on PJe 1.x panels; a panel that sends the account to the login on this page while the session is valid answers not_available. Read-only: opens no process, downloads nothing.",
         annotations=READ_ONLY,
     )
     def list_audiencias(
@@ -574,13 +621,17 @@ def create_server():
             Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None,
             Field(description="Last hearing date, ISO YYYY-MM-DD; default 90 days after dateFrom or today."),
         ] = None,
+        maxPages: Annotated[int, Field(ge=1, le=MAX_LIST_PAGES, description="Pages of the pauta to read.")] = 20,
+        offset: Annotated[int, Field(ge=0, description="Items read to skip, from next.offset.")] = 0,
     ) -> dict[str, Any]:
         with tool_errors("PJe"):
             first, last = _window(dateFrom, dateTo)  # a wrong date never costs a login
-        result = _notifications(portal, lambda name, session: read_pauta(session, name, first, last))
+        result = _notifications(
+            portal, lambda name, session: read_pauta(session, name, first, last, max_pages=maxPages)
+        )
         for item in result.get("items") or []:
             item["parties"] = parties_of_sides(item.get("partes"))
-        return result
+        return _pauta_envelope(result, maxPages, offset)
 
     @server.tool(
         name="pje_get_draft",

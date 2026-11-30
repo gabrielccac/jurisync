@@ -22,6 +22,16 @@ def mask_cpf(value):
     return value
 
 
+EMAIL = re.compile(r"\b([A-Za-z0-9])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
+
+
+def mask_email(value):
+    """The text with every e-mail address masked as ``a***@domain``; anything else is kept."""
+    if not isinstance(value, str):
+        return value
+    return EMAIL.sub(r"\1***@\2", value)
+
+
 def url_shape(value):
     """Return only scheme://host/path; queries carry codes, tickets, and session hashes."""
     parts = urlsplit(value or "")

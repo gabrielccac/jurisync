@@ -20,9 +20,16 @@ change between PJe versions.
 | Page | `formExpedientes:tbExpedientes:sc…` = page number | the `formExpedientes` filter and header fields | that page (40 rows) |
 | Search | `formExpedientes:btPesq`, container from its `onclick` | the filter fields filled in | the inbox filtered, paged as above |
 
-## Buckets are fixed, regions are not
+## Buckets are fixed per portal, regions are not
 
-The seven buckets are the same on every login (TRF1 and TRF5 alike). Under a bucket the tree
+The seven buckets are the same on every login of a portal (TRF1 and TRF5 alike). Some state courts add an
+eighth (JURI-26, 30/11/2026): TJBA "Pendente de ciência pelo judiciário", inserted at index 3 (the pending rows
+again, so its rows are `aguardando_*`), TJMT "Apenas pendentes de resposta" at the end (rows whose ciência is
+given) and TJMA "Ciência vencida - aguardando cálculo do prazo". Indexes therefore differ between portals:
+`pje_get_counters` gives each bucket its `situacao` (null when its rows are told apart one by one) and
+`pje_list_intimacoes` takes the situação as `bucket` (`prazo_vencido`, ...). PJe-JT has three buckets with
+its own ids (Acervo Geral 1, Meus Expedientes 2, Arquivados 5 on 1st degree or Baixados/Arquivados 6 on 2nd
+degree and TST) and classifies Meus Expedientes row by row. Under a bucket the tree
 depends on the profile: TRF5 has one branch per jurisdiction (`PE / Serra Talhada`, ...), each
 with a `Caixa de entrada` and, in Serra Talhada, a second inbox `RPV`; TRF1 has a single
 `Seção Judiciária do Distrito Federal` with `Caixa de entrada`. The reader expands branches

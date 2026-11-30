@@ -68,6 +68,8 @@ class Api:
 
     def get(self, path, params=None, *, label):
         response = self._get(API + path, params, label=label)
+        if response.status_code == 204:
+            return response
         if response.status_code == 401:
             raise SessionExpired(f"{label} refused (HTTP 401); the session expired")
         if response.status_code == 403:
@@ -128,12 +130,12 @@ def _br_date(value):
     try:
         moment = datetime.fromisoformat(value[:19])
     except (TypeError, ValueError):
-        return value or ""
+        return value or None
     return f"{moment:%d} {MONTHS[moment.month - 1]} {moment:%Y}"
 
 
 def _time(value):
-    return value[11:16] if value and len(value) >= 16 else ""
+    return value[11:16] if value and len(value) >= 16 else None
 
 
 def _text(value):
@@ -180,10 +182,10 @@ def read_push(session, portal, *, needed=None, start=None):
         for item in data.get("resultado") or []:
             items.append(
                 {
-                    "process_number": item.get("numeroProcesso") or "",
-                    "registered_at": _date(item.get("dataInclusao")) or "",
-                    "alternate_email": "",
-                    "observation": "",
+                    "process_number": item.get("numeroProcesso"),
+                    "registered_at": _date(item.get("dataInclusao")),
+                    "alternate_email": None,
+                    "observation": None,
                     "process_id": item.get("idProcesso"),
                 }
             )
@@ -267,6 +269,7 @@ def parse_row(item):
         "cienciaPendente": bool(item.get("idProcessoParteExpediente")) and not notice,
         "prazoDias": None,
         "semPrazo": item.get("dataPrazoLegalParte") is None,
+        "tipoPrazo": None,
         "limite": _date(item.get("dataPrazoLegalParte")),
         "limiteTipo": "manifestação" if item.get("dataPrazoLegalParte") else None,
         "processNumber": item.get("numeroProcesso"),
@@ -274,9 +277,11 @@ def parse_row(item):
         "processId": str(item["id"]) if item.get("id") is not None else None,
         "documentId": str(item["idDocumento"]) if item.get("idDocumento") else None,
         "orgaoJulgador": _text(item.get("descricaoOrgaoJulgadorColegiado") or item.get("descricaoOrgaoJulgador")),
-        "resumo": "",
+        "resumo": None,
         "ultimoMovimento": None,
-        "respondido": item.get("pendenteResposta") is False,
+        # pendenteResposta is false also on a row whose ciência is pending and that asks no answer (TRT3, 30/11/2026):
+        # only a row whose ciência is given can have been answered.
+        "respondido": bool(notice) and item.get("pendenteResposta") is False,
         "prazoVencido": item.get("prazoVencido"),
     }
 
@@ -443,7 +448,7 @@ def read_acervo(session, portal, *, regions=None, max_pages=25):
     }
 
 
-ROW_DETAILS = ("tipo", "parte", "meio", "prazoDias", "semPrazo")
+ROW_DETAILS = ("tipo", "parte", "meio", "prazoDias", "semPrazo", "tipoPrazo")
 
 
 def _enrich_rows(api, rows):
@@ -472,6 +477,94 @@ def _enrich_rows(api, rows):
                 row["detalhesIndisponiveis"] = True
                 continue
             row.update({key: detail[key] for key in ROW_DETAILS})
+            if row.get("ciencia") and detail.get("ciencia"):
+                row["ciencia"] = {**row["ciencia"], "por": detail["ciencia"]["por"]}  # the panel row names no one
+
+
+# -- hearings ------------------------------------------------------------------
+
+PAUTA_PAGE_SIZE = 20
+
+
+def _moment(value):
+    return value[:19] if value and len(value) >= 16 else None
+
+
+def _side(polo):
+    if not (polo or {}).get("nome"):
+        return None
+    return _text(polo["nome"]) + (" e outros" if polo.get("representaVarios") else "")
+
+
+def parse_hearing(item):
+    """One hearing of the lawyer's pauta (``/pauta-usuarios-externos``) or of a process (``/processos/id/{id}/audiencias``)
+    in the JSF pauta's shape. The pauta names the status in ``statusDescricao`` (``status`` is a code, M or C) and its
+    room in ``salaAudiencia``; the process list prints the status itself and its room in ``salaFisica``."""
+    start = item.get("dataInicio")
+    process = item.get("processo") or {}
+    klass = process.get("classeJudicial") or {}
+    room = item.get("salaAudiencia") or item.get("salaFisica") or {}
+    kind = item.get("tipo") or {}
+    status = item.get("statusDescricao") or item.get("status")
+    sides = [side for side in (_side(item.get("poloAtivo")), _side(item.get("poloPassivo"))) if side]
+    return {
+        "data": _date(start),
+        "hora": _time(start) or None,
+        "start": _moment(start),
+        "end": _moment(item.get("dataFim")),
+        "processNumber": item.get("nrProcesso") or process.get("numero"),
+        "processId": str(item.get("idProcesso") or process.get("id") or "") or None,
+        "classe": _text(klass.get("descricao")) or None,
+        "partes": " X ".join(sides) or None,
+        "orgaoJulgador": _text((process.get("orgaoJulgador") or {}).get("descricao")) or None,
+        "tipo": _text(kind.get("descricao")) or None,
+        "virtual": kind.get("isVirtual"),
+        "sala": _text(room.get("nome")) or None,
+        "situacao": _text(status).lower() or None,
+        "linkSalaVirtual": item.get("urlAudienciaVirtual") or None,
+    }
+
+
+def read_pauta(session, portal, date_from, date_to, max_pages):
+    """The lawyer's hearings between two start dates (ISO), as the app's "Minha Pauta" reads them, oldest first."""
+    api = Api(session, portal)
+    params = {"dataInicio": date_from, "dataFim": date_to, "tamanhoPagina": PAUTA_PAGE_SIZE}
+    items, total, pages, page = [], None, 1, 0
+    while page < max_pages:
+        page += 1
+        data = api.json("/pauta-usuarios-externos", {**params, "numeroPagina": page}, label="PJe pauta de audiência")
+        total, pages = data.get("totalRegistros"), data.get("qtdPaginas") or 0
+        batch = data.get("resultado") or []
+        items.extend(parse_hearing(item) for item in batch)
+        # Without a count, the page count says where the pauta ends (TRT15 answered qtdPaginas 0 with a count of 1).
+        if not batch or (len(items) >= total if total is not None else page >= pages):
+            break
+    items.sort(key=lambda item: item["start"] or "")
+    return {
+        "success": True,
+        "portal": portal,
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "total": total,
+        "returned": len(items),
+        "pages": max(pages, page),
+        "complete": total is not None and len(items) >= total,
+        "items": items,
+    }
+
+
+def read_process_hearings(api, process_id):
+    """The process' hearings; an empty answer (HTTP 204, as the perícias list gives) is no hearing."""
+    response = api.get(f"/processos/id/{process_id}/audiencias", label="PJe process audiências")
+    if response.status_code == 204:
+        return []
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError("PJe process audiências did not return JSON") from None
+    if not isinstance(data, list):
+        raise RuntimeError("PJe process audiências did not return a list")
+    return sorted((parse_hearing(item) for item in data), key=lambda item: item["start"] or "")
 
 
 # -- process -------------------------------------------------------------------
@@ -532,9 +625,13 @@ def parse_expedientes(items):
     result = []
     for item in items:
         notice = _date(item.get("dataCiencia"))
+        # Who gave it: the system (tacit or by the Diário) or the person who registered it by hand.
+        by = "sistema" if item.get("cienciaViaSistema") else _text(item.get("pessoaCiencia")) or None
         days = item.get("prazoLegal")
-        without = item.get("tipoPrazoEnum") == "SEM_PRAZO" or not days
         limit = _date(item.get("fimDoPrazoLegal"))
+        # A DATA_CERTA expediente has no days but a fixed end date: it has a deadline.
+        fixed = item.get("tipoPrazoEnum") == "DATA_CERTA"
+        without = item.get("tipoPrazoEnum") == "SEM_PRAZO" or not (days or (fixed and limit))
         result.append(
             {
                 "expedienteId": str(item["id"]),
@@ -543,13 +640,13 @@ def parse_expedientes(items):
                 "parte": item.get("nomePessoaParte"),
                 "meio": item.get("meioExpediente"),
                 "expedidoEm": _date(item.get("dataCriacao")),
-                "ciencia": {"por": "sistema" if item.get("cienciaViaSistema") else None, "em": notice}
-                if notice
-                else None,
-                "prazoDias": None if without else days,
+                "ciencia": {"por": by, "em": notice} if notice else None,
+                "prazoDias": None if without or fixed else days,
                 "semPrazo": without,
+                "tipoPrazo": item.get("tipoPrazo"),
                 "limite": limit,
                 "limiteTipo": "manifestação" if limit else None,
+                "prazoVencido": item.get("prazoVencido"),
                 "respondido": False,
                 "fechado": item.get("fechado"),
                 "atoPath": f"documento/{item['idDocumento']}" if item.get("idDocumento") else None,
@@ -591,9 +688,11 @@ def parse_parties(data):
     for polo, entries in (data or {}).items():
         target = result[names.get(polo.upper(), "other_interested")]
         for party in entries:
-            target.append(
-                _text(f"{party.get('nome')} ({party.get('tipo')})" if party.get("tipo") else party.get("nome"))
-            )
+            # The same text as the JSF parties ("NAME - CPF: ... (ROLE)"); the CPF is masked by process.fetch_process.
+            label = "CNPJ" if str(party.get("tipoDocumento") or "").upper() == "CNPJ" else "CPF"
+            document = f" - {label}: {party['documento']}" if party.get("documento") else ""
+            role = f" ({party.get('tipo')})" if party.get("tipo") else ""
+            target.append(_text(f"{party.get('nome')}{document}{role}"))
     return result
 
 
@@ -613,6 +712,9 @@ def parse_details(process):
         "judicial_body": body.get("descricao"),
         "phase": process.get("labelFaseProcessual"),
         "status": process.get("labelStatusProcesso"),
+        # 2nd degree and TST only: the rapporteur and the panel that judges.
+        "rapporteur": _text((process.get("relator") or {}).get("nome")) or None,
+        "collegiate_body": _text((process.get("orgaoJulgadorColegiado") or {}).get("descricao")) or None,
     }
 
 
@@ -727,6 +829,14 @@ def search_process(
         diagnostics.append({"code": "expedientes_unavailable", "message": str(error)[:200]})
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the expedientes list was not read in full"})
+    hearings = None
+    if not ato_expediente:
+        try:
+            hearings = read_process_hearings(api, process_id)
+        except SessionExpired:
+            raise
+        except RuntimeError as error:
+            diagnostics.append({"code": "audiencias_unavailable", "message": str(error)[:200]})
     ato = ciencia = None
     if ato_expediente:
         item = failure = None
@@ -771,6 +881,7 @@ def search_process(
         "latest_update": timeline[0] if timeline else None,
         "expedientes": expedientes,
         "expedientes_complete": expedientes_complete,
+        **({"audiencias": hearings} if hearings is not None else {}),
         "ato": ato,
         **({"ciencia": ciencia} if ciencia is not None else {}),
         "diagnostics": diagnostics,

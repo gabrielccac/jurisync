@@ -606,3 +606,92 @@ def test_read_inbox_adds_the_situation_to_every_row(monkeypatch):
     monkeypatch.setattr(inbox, "_read_inbox", read)
     rows = inbox.read_inbox("trf5-1g", bucket="1", session=object())["inboxes"][0]["rows"]
     assert rows[0]["situacao"] == "aguardando_publicacao" and rows[0]["cienciaPendente"] is True
+
+
+# TJBA 1G/2G (30/11/2026): an eighth bucket at index 3 lists the pending rows by who gives the ciência. Its rows have
+# no notice, so they are pending, never a deadline running.
+def test_the_tjba_bucket_pending_ciencia_by_the_judiciary_awaits_the_ciencia():
+    label = "Pendente de ciência pelo judiciário"
+    found = _situation(row("11", notice="", limit=False), label)
+    assert found["situacao"] == "aguardando_ciencia" and found["cienciaPendente"] is True
+    assert _situation(DIARIO_PENDING, label)["situacao"] == "aguardando_publicacao"
+    assert inbox.bucket_situation(label) == "aguardando_ciencia"
+
+
+# TJMT 1G/2G (30/11/2026): "Apenas pendentes de resposta" lists rows whose ciência is registered; they are not pending.
+def test_the_tjmt_bucket_pending_answer_only_is_read_row_by_row():
+    label = "Apenas pendentes de resposta"
+    assert inbox.bucket_situation(label) is None
+    running = _situation(row("12").replace("13/10/2026", "03/12/2026"), label)
+    assert running["situacao"] == "prazo_correndo" and running["cienciaPendente"] is False
+    assert _situation(row("13", prazo="Prazo: sem prazo", limit=False), label)["situacao"] == "sem_prazo"
+    assert inbox.bucket_situation("Ciência vencida - aguardando cálculo do prazo pa...") is None
+
+
+def test_a_row_with_its_ciencia_registered_is_not_pending_in_a_pending_bucket():
+    found = _situation(row("14").replace("13/10/2026", "03/12/2026"), "Apenas pendentes de ciência")
+    assert found["situacao"] == "prazo_correndo" and found["cienciaPendente"] is False
+    # The pending icon and the ciência date together (review of #51): the date wins, in every bucket.
+    contradictory = {"expedienteId": "3", "ciencia": {"por": None, "em": "2026-11-01"}, "cienciaPendente": True,
+                     "limite": "2026-12-03", "limiteTipo": "manifestação"}  # fmt: skip
+    labels = (
+        "Apenas pendentes de ciência",
+        "Pendente de ciência pelo judiciário",
+        "Pendentes de ciência ou de resposta",
+        "Apenas pendentes de resposta",
+        "Meus Expedientes",
+    )
+    for label in labels:
+        found = inbox.with_situation(contradictory, label, TODAY)
+        assert (found["situacao"], found["cienciaPendente"]) == ("prazo_correndo", False), label
+    html = row("15", button='<a class="btn">Tomar ciência</a>').replace("13/10/2026", "03/12/2026")
+    found = _situation(html, "Apenas pendentes de ciência")
+    assert found["ciencia"] and (found["situacao"], found["cienciaPendente"]) == ("prazo_correndo", False)
+
+
+TJBA_BUCKETS = [
+    {"index": n, "label": label, "count": 1}
+    for n, label in enumerate(
+        (
+            "Pendentes de ciência ou de resposta",
+            "Apenas pendentes de ciência",
+            "Ciência dada pelo destinatário direto ou indireto - pendente de resposta",
+            "Pendente de ciência pelo judiciário",
+            "Ciência dada pelo Judiciário - pendente de resposta",
+            "Cujo prazo findou nos últimos 10 dias - sem resposta",
+            "Sem prazo",
+            "Respondidos nos últimos 10 dias",
+        )
+    )
+]
+
+
+def test_a_bucket_is_asked_by_its_situation_whatever_its_index():
+    assert inbox._select_bucket(TJBA_BUCKETS, "prazo_vencido")["index"] == 5
+    assert inbox._select_bucket(TJBA_BUCKETS, "aguardando_ciencia")["index"] == 1
+    assert inbox._select_bucket(TJBA_BUCKETS, "respondido")["index"] == 7
+    assert inbox._select_bucket(TJBA_BUCKETS, None)["index"] == 0
+    with pytest.raises(ValueError):
+        inbox._select_bucket(TJBA_BUCKETS[:1], "prazo_vencido")
+
+
+def test_the_counters_tool_gives_each_bucket_its_situation(monkeypatch):
+    import asyncio
+    from unittest import mock
+
+    from jurisync.connectors.pje import server
+
+    result = {"success": True, "portal": "tjba-1g", "buckets": [dict(b) for b in TJBA_BUCKETS], "notifications": []}
+    with mock.patch.object(server.sessions, "run", return_value=result):
+        answer = asyncio.run(server.create_server().call_tool("pje_get_counters", {"portal": "trf5-1g"}))
+    situations = [bucket["situacao"] for bucket in answer.structured_content["buckets"]]
+    assert situations == [
+        None,
+        "aguardando_ciencia",
+        "prazo_correndo",
+        "aguardando_ciencia",
+        "prazo_correndo",
+        "prazo_vencido",
+        "sem_prazo",
+        "respondido",
+    ]
