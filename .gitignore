@@ -61,3 +61,4 @@ customers/priscila/
 
 # Encrypted credential bundles (jurisync-setup export)
 *.jurisync
+.coverage
