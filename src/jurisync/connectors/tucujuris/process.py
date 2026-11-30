@@ -109,6 +109,8 @@ def party(item):
     """A party of the header as ``{pole, role, name}`` (docs/padroes.md): ``tipo_parte`` 0/1 is the active/passive
     pole, any other value ``other``; a CPF written in the name is masked."""
     kind = item.get("tipo_parte")
+    if isinstance(kind, str) and kind.strip().isdigit():
+        kind = int(kind)
     return _compact(
         {
             "pole": POLES.get(kind, "other" if kind not in (None, "") else None),

@@ -404,6 +404,7 @@ class ReadTest(Base):
         details["capa"][0]["nomeparte"] = "PESSOA SINTÉTICA CPF 529.982.247-25"
         details["capa"][0]["nome_adv"] = "ADVOGADO SINTÉTICO (1234AP) 529.982.247-25"
         details["capa"].append({"tipoparte": "TERCEIRO", "nomeparte": "TERCEIRO SINTÉTICO"})
+        details["cabecalho"]["partes"][1]["tipo_parte"] = " 1"  # a number sent as text is the same pole
         self.http.routes[("GET", api("publico/buscar-detalhes-autos-consulta-publica"))] = Response(
             body=json.dumps(data).encode()
         )
