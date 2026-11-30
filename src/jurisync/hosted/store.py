@@ -42,7 +42,8 @@ create table if not exists codes (
     digest text primary key,
     tenant text not null,
     record text not null,
-    expires real not null
+    expires real not null,
+    subject text not null default ''
 );
 drop table if exists web_sessions;
 create table if not exists audit (
@@ -153,6 +154,7 @@ class Store:
             ("calls", "reason", "text not null default ''"),
             ("calls", "error_code", "text not null default ''"),  # and before errors had one format
             ("users", "must_change", "integer not null default 0"),  # and before users could choose their own
+            ("codes", "subject", "text not null default ''"),  # and before a new password ended pending codes
         ):
             if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
                 self._db.execute(f"alter table {table} add column {column} {definition}")
@@ -257,6 +259,7 @@ class Store:
             )
             if moved:
                 self._db.execute("delete from tokens where subject = ?", (email,))
+                self._db.execute("delete from codes where subject = ?", (email,))
 
     def user_tenant(self, email):
         """The office the user belongs to now; None when there is no such user."""
@@ -298,11 +301,12 @@ class Store:
             int(must_change),
             email,
         )
-        self._run("delete from tokens where subject = ?", email)
+        self._end_grants(email)
 
     def change_password(self, email, tenant, current, password):
         """The user's own change: only while the user still belongs to ``tenant`` with the stored hash ``current``
-        (the one checked at sign-in). Ends the user's tokens. False when that sign-in is no longer valid."""
+        (the one checked at sign-in). Ends the user's tokens and pending authorization codes. False when that sign-in
+        is no longer valid."""
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
         email, hashed = email.strip().lower(), hash_password(password)
@@ -312,13 +316,18 @@ class Store:
                 (hashed, email, tenant, current),
             ).rowcount
         if changed:
-            self._run("delete from tokens where subject = ?", email)
+            self._end_grants(email)
         return bool(changed)
 
     def remove_user(self, email):
         email = email.strip().lower()
-        self._run("delete from tokens where subject = ?", email)
+        self._end_grants(email)
         self._run("delete from users where email = ?", email)
+
+    def _end_grants(self, email):
+        """Drop the user's tokens and the authorization codes not redeemed yet (a code lives five minutes)."""
+        self._run("delete from tokens where subject = ?", email)
+        self._run("delete from codes where subject = ?", email)
 
     # OAuth clients, codes and tokens
 
@@ -352,12 +361,14 @@ class Store:
         return len(idle)
 
     def save_code(self, code, tenant, record, expires):
+        """``record["subject"]`` (the user's e-mail) is kept beside the code, so a new password can end it."""
         self._run(
-            "insert into codes (digest, tenant, record, expires) values (?, ?, ?, ?)",
+            "insert into codes (digest, tenant, record, expires, subject) values (?, ?, ?, ?, ?)",
             digest(code),
             tenant,
             json.dumps(record),
             expires,
+            str(record.get("subject") or ""),
         )
 
     def code(self, code):

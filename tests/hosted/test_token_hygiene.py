@@ -1,10 +1,12 @@
 """Tokens and codes end when the account they were issued for changes: another office, a new password, a reuse."""
 
+import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from mcp.server.auth.provider import RefreshToken, TokenError
+from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 
 from jurisync.hosted.oauth import Provider
 from jurisync.hosted.store import Store
@@ -26,6 +28,21 @@ class TokenCase(unittest.TestCase):
 
     def issue(self, subject=USER, tenant="office-a"):
         return self.provider._issue("cliente", tenant, subject, ["jurisync"], None)
+
+    def code(self, subject=USER, tenant="office-a"):
+        record = AuthorizationCode(
+            code=f"codigo-ficticio-{subject}",
+            scopes=["jurisync"],
+            expires_at=time.time() + 300,
+            client_id="cliente",
+            code_challenge="desafio",
+            redirect_uri="https://claude.ai/api/mcp/auth_callback",
+            redirect_uri_provided_explicitly=True,
+            resource=None,
+            subject=subject,
+        )
+        self.store.save_code(record.code, tenant, record.model_dump(mode="json"), record.expires_at)
+        return record
 
     def refresh(self, token):
         grant = RefreshToken(token=token, client_id="cliente", scopes=["jurisync"])
@@ -65,3 +82,51 @@ class OfficeChangeTest(TokenCase):
         again = self.refresh(issued.refresh_token)
         self.assertIsNotNone(self.store.token(again.access_token, "access"))
         self.assertIsNone(self.store.token(issued.refresh_token, "refresh"))
+
+
+class PendingCodeTest(TokenCase):
+    """An authorization code issued before a password change must not turn into tokens after it."""
+
+    def setUp(self):
+        super().setUp()
+        self.store.add_user("other@office-a.test", "office-a", PASSWORD)
+        self.mine, self.theirs = self.code(), self.code("other@office-a.test")
+
+    def assert_only_mine_ended(self):
+        self.assertIsNone(self.store.code(self.mine.code))
+        with self.assertRaises(TokenError):
+            self.provider._exchange_code("cliente", self.mine)
+        self.assertIsNotNone(self.store.code(self.theirs.code))
+
+    def test_the_users_own_password_change_ends_the_pending_code(self):
+        _, current = self.store.credential(USER, PASSWORD)
+        self.assertTrue(self.store.change_password(USER, "office-a", current, "outra-senha-longa"))
+        self.assert_only_mine_ended()
+
+    def test_the_operators_password_reset_ends_the_pending_code(self):
+        self.store.set_password(USER, "outra-senha-longa")
+        self.assert_only_mine_ended()
+
+    def test_removing_the_user_ends_the_pending_code(self):
+        self.store.remove_user(USER)
+        self.assert_only_mine_ended()
+
+    def test_moving_the_user_to_another_office_ends_the_pending_code(self):
+        self.store.add_user(USER, "office-b", PASSWORD)
+        self.assert_only_mine_ended()
+
+    def test_a_store_created_before_the_column_gets_it_on_open(self):
+        directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "old.sqlite"
+        old = sqlite3.connect(path)
+        old.execute("create table codes (digest text primary key, tenant text not null, record text not null, "
+                    "expires real not null)")  # fmt: skip
+        old.commit()
+        old.close()
+        with Store(path) as store:
+            store.add_tenant("office-a", "office-a")
+            store.add_user(USER, "office-a", PASSWORD)
+            store.save_code("codigo-ficticio", "office-a", {"subject": USER}, time.time() + 300)
+            store.set_password(USER, "outra-senha-longa")
+            self.assertIsNone(store.code("codigo-ficticio"))
