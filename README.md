@@ -43,19 +43,18 @@ src/jurisync/
     juridiq/            Juridiq REST API
     advbox/             ADVBOX web session: customers, lawsuits, activities, files, tasks
   workflows/
-    publications/       Juridiq publication → task pipeline and evidence validation
     filing/             Profile-driven filing prep (a folder of pulled documents → payload) and its MCP server; where the
                         documents come from is each office's connector tools, never this module. The portal side of a
                         filing lives in the portal's connector (pje/filing for TRF5)
   install/              setup, credential bundles, skills sync, local HTTP serving
 customers/
-  jean/                 Juridiq publication triage: profile, skill, notes
+  jean/                 Juridiq publication triage skill
   victor/               DJEN → ADVBOX routing skill, TRF5 filing prep
   elisandra/            DJEN → eproc intimações skill (TRF4 SC/RS, TJRS), task drafts for approval
   wesley/               PJe (TRF1, TRF3, TRF5) and Eproc (TRF4) access on the A1 certificate
 cli/                    Diagnostics: juridiq_read, eproc_portal_smoke
 tests/                  Offline tests mirroring src/ and customers/
-docs/                   Architecture, publication workflow, connector references
+docs/                   Architecture, hosting, conventions, roadmap, connector references
 ```
 
 ## Setup
