@@ -123,6 +123,15 @@ class Vault:
         files = {name: base64.b64decode(raw) for name, raw in content.get("files", {}).items()}
         return dict(content.get("values", {})), files
 
+    def stamp(self, tenant):
+        """What changes whenever the tenant's entry is written (a new file each time): modification time, size and file
+        id, without reading or decrypting it. None when the tenant has nothing stored."""
+        try:
+            stat = self._path(tenant).stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
     def names(self, tenant):
         """The credential names stored for a tenant, never the values."""
         values, files = self.get(tenant)

@@ -90,6 +90,11 @@ stay for older setups.
   whose CAPTCHA page does not clear after 3 clicks fails with `[captcha]` and closes its Chrome.
 - The event loop serves every office, so the store (SQLite), the vault (read, decrypt, hash) and the profile's portal
   list are read in worker threads: a busy SQLite file or a large vault slows one request, not all of them.
+- What only changes with an office's vault entry or profile is worked out once and kept in memory
+  (`access.OfficeCache`): the credentials scope, reused while the vault file (modification time, size, file id) and
+  the profile's `portals.toml`/`settings.toml` (modification time, size) are the ones it was read under, and the
+  portals each connector offers the office, kept under the scope's signature and the profile. A change made by
+  `jurisync-hosted` in another process is therefore seen by the next request, with no restart and no time to wait.
 - Each call's scope carries a signature (SHA-256) of the office's credentials as the server reads them. A pooled
   login, an ADVBOX client, a Juridiq token and a cool-down are kept with the signature they were made under: when the
   operator changes the vault from another process (`secrets import-bundle`, `certificate remove`, `portal remove`,

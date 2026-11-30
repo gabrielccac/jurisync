@@ -103,9 +103,12 @@ def number(request, name, default, highest):
 
 
 class Monitor:
-    def __init__(self, store, vault, connectors, base_url, offered_portals, *, get=fetch, clock=time.time):
+    def __init__(
+        self, store, vault, connectors, base_url, offered_portals, *, offices=None, get=fetch, clock=time.time
+    ):
         self.store = store
         self.vault = vault
+        self._offices = offices or access.OfficeCache(vault)
         self.connectors = tuple(connectors)
         self.base_url = base_url
         self._offered = offered_portals
@@ -123,8 +126,7 @@ class Monitor:
         for office in self.store.tenants():
             if office["mode"] != "hosted":
                 continue
-            values, files = self.vault.get(office["id"])
-            with access.tenant_scope(office, values, files):
+            with self._offices.scope(office):
                 for name in self.connectors:
                     if name in office["connectors"]:
                         for key in self._offered(name) or ():

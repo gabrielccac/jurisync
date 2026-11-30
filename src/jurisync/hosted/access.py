@@ -10,6 +10,7 @@ Every change is tried against the portal first (``check_login``) and stored only
 """
 
 import io
+import threading
 from dataclasses import dataclass
 
 import pyotp
@@ -335,3 +336,72 @@ def tenant_scope(tenant, values, files, saver=None):
     values = tenant_values(tenant, values)
     signature = credentials.digest(values, files, skip=SERVER_RENEWED)
     return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
+
+
+def profile_stamp(customer):
+    """What changes whenever a customer's committed profile does: path, modification time and size of its
+    ``portals.toml`` and ``settings.toml`` (None for a file it lacks). ``()`` without a customer."""
+    if not customer:
+        return ()
+    stamps = []
+    for name in ("portals.toml", "settings.toml"):
+        path = customers.customer_dir(customer) / name
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            stamps.append((str(path), None))
+        else:
+            stamps.append((str(path), stat.st_mtime_ns, stat.st_size))
+    return tuple(stamps)
+
+
+class OfficeCache:
+    """What the server works out again for every request although it only changes with the office's vault entry or
+    profile: the credentials scope (vault read and decrypted, profile values pinned, signature hashed) and the portals
+    each connector offers the office.
+
+    Nothing is kept past a change. A scope is reused only while the vault entry's ``stamp`` and the ``profile_stamp``
+    are the ones it was read under (the stamps are taken before the read, so a write in between is caught by the next
+    request). The offered portals are kept per (office, connector) under the scope's signature and the profile stamp:
+    any change of the credentials, by the operator's CLI in another process included, gives another signature. One
+    entry per office and connector, so it never grows past the offices served.
+    """
+
+    def __init__(self, vault):
+        self.vault = vault
+        self._scopes = {}  # tenant id -> (stamps, (values, files, signature))
+        self._offered = {}  # (tenant id, connector) -> ((signature, profile stamp), portals)
+        self._lock = threading.Lock()
+
+    def credentials(self, tenant):
+        """``(values, files, signature)`` of an office (a store row), as ``tenant_scope`` reads them."""
+        stamps = (tenant["customer"], self.vault.stamp(tenant["id"]), profile_stamp(tenant["customer"]))
+        with self._lock:
+            kept = self._scopes.get(tenant["id"])
+        if kept is not None and kept[0] == stamps:
+            return kept[1]
+        values, files = self.vault.get(tenant["id"])
+        values = tenant_values(tenant, values)
+        read = (values, files, credentials.digest(values, files, skip=SERVER_RENEWED))
+        with self._lock:
+            self._scopes[tenant["id"]] = (stamps, read)
+        return read
+
+    def scope(self, tenant, saver=None):
+        """``tenant_scope`` of the office's stored credentials. The scope copies the values: what a call saves or
+        changes in its own scope never reaches the kept ones."""
+        values, files, signature = self.credentials(tenant)
+        return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
+
+    def offered(self, connector, compute):
+        """``compute(connector)`` for the office of the current scope, worked out once per signature and profile."""
+        key = (credentials.tenant(), connector)
+        under = (credentials.signature(), profile_stamp(credentials.customer_name()))
+        with self._lock:
+            kept = self._offered.get(key)
+        if kept is not None and kept[0] == under:
+            return kept[1]
+        found = compute(connector)
+        with self._lock:
+            self._offered[key] = (under, found)
+        return found

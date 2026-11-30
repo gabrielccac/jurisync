@@ -162,11 +162,14 @@ class Office(MCPServer):
     endpoint it has, and never one it lacks.
     """
 
-    def __init__(self, servers, store, *, label=None, **options):
+    def __init__(self, servers, store, *, label=None, offered=None, **options):
+        """``offered(connector)`` answers the portals the calling office has: ``offered_portals`` unless the app gives
+        one that remembers the answer (``access.OfficeCache``)."""
         super().__init__(**options)
         self.servers = servers
         self.store = store
         self.label = label
+        self.offered = offered or offered_portals
         if label is not None:
             self.middleware.append(self._office_instructions)
         self.owner = {}
@@ -191,7 +194,7 @@ class Office(MCPServer):
         for connector in self.servers:
             if connector not in tenant["connectors"]:
                 continue
-            offered = await anyio.to_thread.run_sync(offered_portals, connector)
+            offered = await anyio.to_thread.run_sync(self.offered, connector)
             if offered is None or offered:
                 found.append(SYSTEMS.get(connector, connector))
         return found
@@ -219,7 +222,7 @@ class Office(MCPServer):
         for connector, server in self.servers.items():
             if connector not in tenant["connectors"]:
                 continue
-            offered, noted = await anyio.to_thread.run_sync(offered_portals, connector), False
+            offered, noted = await anyio.to_thread.run_sync(self.offered, connector), False
             for tool in await server.list_tools():
                 if not granted(connector, tool.name):
                     continue
@@ -257,7 +260,7 @@ class Office(MCPServer):
                 raise NotEnabled(
                     f"{name} changes {SYSTEMS.get(connector, connector)}: writes are not enabled for this office"
                 )
-            offered = await anyio.to_thread.run_sync(offered_portals, connector)
+            offered = await anyio.to_thread.run_sync(self.offered, connector)
             if offered is not None:
                 self._check_portal(connector, name, arguments, offered)
             result = await self.servers[connector].call_tool(name, arguments, context)
@@ -318,13 +321,24 @@ class TenantGate:
     (403 otherwise); ``Office`` then filters per tool."""
 
     def __init__(
-        self, app, *, connectors, store, vault, resource, name="mcp", open_tenant=None, require_resource=False
+        self,
+        app,
+        *,
+        connectors,
+        store,
+        vault,
+        resource,
+        name="mcp",
+        open_tenant=None,
+        require_resource=False,
+        offices=None,
     ):
         self.app = app
         self.connectors = connectors
         self.name = name
         self.store = store
         self.vault = vault
+        self.offices = offices or access.OfficeCache(vault)
         self.resource = resource
         self.open_tenant = open_tenant
         self.require_resource = require_resource
@@ -381,10 +395,10 @@ class TenantGate:
                 },
                 status_code=403,
             )(scope, receive, send)
-        # Reading and decrypting the vault and hashing it for the scope's signature stay off the event loop.
-        values, files = await anyio.to_thread.run_sync(self.vault.get, tenant["id"])
+        # Off the event loop: the first request after a change reads and decrypts the vault and hashes it for the
+        # scope's signature; the others only check that the vault entry and the profile are the ones already read.
         office_scope = await anyio.to_thread.run_sync(
-            lambda: access.tenant_scope(tenant, values, files, saver=self._saver(tenant["id"]))
+            lambda: self.offices.scope(tenant, saver=self._saver(tenant["id"]))
         )
         user = (token.subject or "") if token else ""
         marker = caller.set((tenant, user))
@@ -483,13 +497,25 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         servers[name] = server
         if close:
             closers.append(close)
-    monitor = Monitor(store, vault, servers, base_url, offered_portals)
+    kept = access.OfficeCache(vault)
+
+    def offered(connector):
+        return kept.offered(connector, offered_portals)
+
+    monitor = Monitor(store, vault, servers, base_url, offered, offices=kept)
     routes += monitor.routes()
     # path name -> (Office, connectors it serves; None: all). Tool names already carry their connector, and Office
     # refuses a name served twice.
     offices = {
         name: (
-            Office({name: server}, store, name=server.name, version=server.version, instructions=server.instructions),
+            Office(
+                {name: server},
+                store,
+                offered=offered,
+                name=server.name,
+                version=server.version,
+                instructions=server.instructions,
+            ),
             (name,),
         )
         for name, server in servers.items()
@@ -502,12 +528,13 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             {name: servers[name] for name in members},
             store,
             label=f"Jurisync {GROUP_LABELS.get(group, group)}",
+            offered=offered,
             name=f"jurisync-{group}",
             version="1.0.0",
         )
         offices[group] = (office, members)
     # Deprecated: every connector at one URL, kept for the offices that added it before /tribunais/mcp.
-    offices[""] = (Office(servers, store, label="Jurisync", name="jurisync", version="1.0.0"), None)
+    offices[""] = (Office(servers, store, label="Jurisync", offered=offered, name="jurisync", version="1.0.0"), None)
     apps = {}
     security = transport_security(base_url)
     require_resource = flag(REQUIRE_RESOURCE_FLAG)
@@ -531,6 +558,7 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             resource=resource,
             open_tenant=open_tenant,
             require_resource=require_resource,
+            offices=kept,
         )
         metadata = build_resource_metadata_url(AnyHttpUrl(resource))
         endpoint = gate if open_tenant else RequireAuthMiddleware(gate, [SCOPE], metadata)
