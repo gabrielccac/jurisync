@@ -53,7 +53,8 @@ def call(read):
 
 
 def open_documents(read):
-    """``call`` for a read that opens documents: a ciência refusal is a result carrying its ``ciencia`` block."""
+    """``call`` for a read that opens the process or its documents: a ciência refusal is a result carrying its
+    ``ciencia`` block."""
 
     def guarded(session):
         try:
@@ -77,6 +78,7 @@ def _public_process(loaded, include_documents):
     if include_documents:
         result["documentCount"] = len(files)
         result["documents"] = [process.public_file(file, pending) for file in files.values()]
+    result["ciencia"] = process.ciencia_of(data)
     result["notice"] = UNTRUSTED
     return result
 
@@ -95,8 +97,8 @@ def list_processes(session, archived, query):
     return {"success": True, "portal": client.PORTAL, "archived": archived, "count": len(items), "processes": items}
 
 
-def list_documents(session, process_number, movement_id):
-    data, files, pending = process.load_process(session, process_number)
+def list_documents(session, process_number, movement_id, allow_pending=False):
+    data, files, pending = process.load_process(session, process_number, allow_pending=allow_pending)
     if movement_id:
         known = {item.get("movementId") for item in data["movements"]}
         if movement_id not in known:
@@ -108,6 +110,7 @@ def list_documents(session, process_number, movement_id):
         "movementId": movement_id,
         "documents": [process.public_file(file, pending) for file in files.values()],
         "pendingCienciaMovements": data["pendingCienciaMovements"],
+        "ciencia": process.ciencia_of(data),
         "notice": UNTRUSTED,
     }
 
@@ -136,17 +139,26 @@ def create_server():
         title="Get Tucujuris process",
         description=(
             "Read one TJAP process: header, parties with lawyers, movements and, with include_documents, its file "
-            "ids. Items tied to an unread comunicação carry pendingCiencia=true. Read-only."
+            "ids (no file is opened). Ciência: the process' unread comunicações are checked first; with one, the "
+            "process is refused with nothing opened (success=false, error 'ciencia_pending', its ciencia block lists "
+            "them) without acknowledgeCiencia, because opening it may count as ciência. "
+            f"{ciencia.AUTHORIZATION}. settings.toml [tucujuris] ciencia_on_read = 'allow' opens it by default. Items "
+            "tied to an unread comunicação carry pendingCiencia=true. ciencia.estado: 'nenhuma' (no unread "
+            "comunicação) or 'pendente' (unread ones, listed in intimacoes; their files were not opened): unless "
+            "'nenhuma', tell the user."
         ),
-        annotations=READ_ONLY,
+        annotations=MAY_GIVE_CIENCIA,
     )
     def tucujuris_get_process(
         process_number: Annotated[str, number_field],
         include_documents: Annotated[bool, Field()] = True,
+        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
-        return call(
+        allow = _allow_ciencia(acknowledgeCiencia)
+        return open_documents(
             lambda session: _public_process(
-                process.load_process(session, process_number, documents=include_documents), include_documents
+                process.load_process(session, process_number, documents=include_documents, allow_pending=allow),
+                include_documents,
             )
         )
 
@@ -154,15 +166,19 @@ def create_server():
         name="tucujuris_list_documents",
         title="List Tucujuris documents",
         description=(
-            "List a TJAP process' files without opening them; with movement_id, only that movement's. Read-only."
+            "List a TJAP process' files without opening them; with movement_id, only that movement's. A process with "
+            "an unread comunicação is refused with nothing opened, as in tucujuris_get_process (same "
+            "acknowledgeCiencia and ciencia block)."
         ),
-        annotations=READ_ONLY,
+        annotations=MAY_GIVE_CIENCIA,
     )
     def tucujuris_list_documents(
         process_number: Annotated[str, number_field],
         movement_id: Annotated[str | None, Field(pattern=r"^[0-9]{1,20}$", description="Omit for every file.")] = None,
+        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
-        return call(lambda session: list_documents(session, process_number, movement_id))
+        allow = _allow_ciencia(acknowledgeCiencia)
+        return open_documents(lambda session: list_documents(session, process_number, movement_id, allow))
 
     @server.tool(
         name="tucujuris_read_documents",

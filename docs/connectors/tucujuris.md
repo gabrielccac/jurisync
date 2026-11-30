@@ -53,8 +53,8 @@ resposta 401 dispara um novo login, uma única vez, e a chamada é repetida.
 | Tool | Endpoints (todos GET) |
 |---|---|
 | `tucujuris_list_processes(archived, query)` | `autos/buscar-autos-pesssoa-esta-envolvida?situacao_processo=0/1` ("Meus processos"; a rota tem três "s" no próprio portal) |
-| `tucujuris_get_process(process_number, include_documents)` | o número é procurado em "Meus processos"; depois vêm `publico/buscar-detalhes-autos-consulta-publica` (cabeçalho, capa com partes e advogados, movimentos), `publico/buscar-anexos-processo-consulta-publica` (arquivos) e `comunicacoes-processuais/buscar-comunicacoes?situacao=porprocesso` (marca o que está pendente) |
-| `tucujuris_list_documents(process_number, movement_id)` | idem; com movimento: `publico/buscar-anexos-movimento-consulta-publica` |
+| `tucujuris_get_process(process_number, include_documents, acknowledgeCiencia)` | primeiro `comunicacoes-processuais/buscar-comunicacoes?situacao=porprocesso` (as não lidas; com alguma e sem autorização, para aqui); depois o número é procurado em "Meus processos" e vêm `publico/buscar-detalhes-autos-consulta-publica` (cabeçalho, capa com partes e advogados, movimentos) e `publico/buscar-anexos-processo-consulta-publica` (arquivos) |
+| `tucujuris_list_documents(process_number, movement_id, acknowledgeCiencia)` | idem; com movimento: `publico/buscar-anexos-movimento-consulta-publica` |
 | `tucujuris_read_documents(process_number, document_ids)` | `publico/download-anexo-movimento-consulta-publica?nome_tabela&id_tabela&nome_campo&chave_consumo`, ou `/repositorio/<link_stream>` |
 | `tucujuris_download_document(process_number, document_id)` | idem; salva em `JURISYNC_DOCUMENTS_DIR` |
 | `tucujuris_list_intimacoes(situacao, periodo, process_number)` | `comunicacoes-processuais/buscar-periodos-comunicacoes`, `.../buscar-tipos-comunicacao-periodo` e `.../buscar-comunicacoes` |
@@ -86,7 +86,11 @@ um detalhe responde `requer_chave_consumo`.
      `settings.toml` do escritório tem `[tucujuris] ciencia_on_read = "allow"`, como no PJe e no Eproc; um
      `acknowledgeCiencia=false` explícito vence a configuração. Eles aparecem com `pendingCiencia: true`. Não confirmamos que abrir o arquivo
      registra a ciência no Tucujuris (o SPA só registra pelo botão), então o usuário decide.
-  3. Testes: `GuardTest.test_marking_a_comunicacao_read_is_refused_for_every_method`,
+  3. `tucujuris_get_process` e `tucujuris_list_documents` leem as comunicações do processo **antes** de abrir
+     qualquer detalhe. Com comunicação não lida, recusam sem abrir nada (`success: false`, `error: ciencia_pending`,
+     bloco `ciencia` com as comunicações) até haver `acknowledgeCiencia=true` ou `ciencia_on_read = "allow"`
+     (decisão do Captain de 30/11/2026, igual para os gets de todos os sistemas). As duas devolvem o bloco `ciencia`.
+  4. Testes: `GuardTest.test_marking_a_comunicacao_read_is_refused_for_every_method`,
      `test_a_refused_request_is_never_sent`, `ReadTest.test_documents_of_a_pending_movement_open_only_when_acknowledged`
      e, em cada leitura, `assert_read_only` (só os dois POSTs do login saem).
 

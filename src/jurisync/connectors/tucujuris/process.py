@@ -34,6 +34,12 @@ CIENCIA_PENDING = (
     "decurso do prazo de ciência tácita."
 )
 
+CIENCIA_LOCKED = (
+    "Este processo tem comunicação não lida no Tucujuris; nada dele foi aberto. Abrir os autos ou os arquivos pode "
+    "contar como ciência e iniciar o prazo. A ciência só é registrada no portal quando o advogado marca a comunicação "
+    "como lida (o conector nunca faz isso) ou pelo decurso do prazo de ciência tácita."
+)
+
 CIENCIA_GIVEN = (
     "Foram abertos arquivos de comunicação não lida no Tucujuris: a leitura pode contar como ciência e iniciar o prazo. "
     "A comunicação continua como não lida no portal até o advogado marcá-la. Informe o usuário."
@@ -41,7 +47,7 @@ CIENCIA_GIVEN = (
 
 
 class CienciaPending(ValueError):
-    """A file of a movement whose comunicação is still unread: refused unless the caller acknowledges.
+    """A process or a file with an unread comunicação: refused unless the caller acknowledges.
 
     ``ciencia`` is the block of the refused read: nothing was opened.
     """
@@ -314,12 +320,28 @@ def pending_comunicacoes(session, number):
         {"situacao": "porprocesso", "numero_unico": number},
         page="comunicacoes-processuais/comunicacoes-processuais.html",
     )
-    return [item for item in items or [] if isinstance(item, dict) and not item.get("dt_intimacao")]
+    wanted = _digits(number)
+    return [
+        item
+        for item in items or []
+        if isinstance(item, dict) and not item.get("dt_intimacao") and _digits(item.get("numero_cnj")) in ("", wanted)
+    ]
 
 
-def load_process(session, process_number, documents=True):
-    """``(process, files, pending_movement_ids)`` for one process."""
+def load_process(session, process_number, documents=True, *, allow_pending=False):
+    """``(process, files, pending_movement_ids)`` for one process.
+
+    The unread comunicações are read first: with any and without ``allow_pending``, ``CienciaPending`` is raised
+    before the process is looked up or any of its details is opened.
+    """
     number = cnj(process_number)
+    unread = pending_comunicacoes(session, number)
+    if unread and not allow_pending:
+        raise CienciaPending(
+            f"{number} has an unread comunicação in Tucujuris. Nothing of the process was opened: opening it may count "
+            f"as ciência and start the deadline. {ciencia.AUTHORIZATION}.",
+            ciencia.report(ciencia.PENDING, CIENCIA_LOCKED, [comunicacao(item) for item in unread]),
+        )
     autos_id, key = find_process(session, number)
     detail = _consulta(session, "publico/buscar-detalhes-autos-consulta-publica", autos_id, key)
     movements = detail.get("movimentos")
@@ -334,7 +356,6 @@ def load_process(session, process_number, documents=True):
     if cover_rows:
         process["parties"] = cover_rows
     process["movements"] = [movement(item) for item in movements or [] if isinstance(item, dict)]
-    unread = pending_comunicacoes(session, number)
     pending = {_id(item.get("id_movimento_origem")) for item in unread} - {None}
     files, suppressed = {}, None
     if documents:
@@ -392,7 +413,7 @@ def _selected(process, files, pending, document_ids, acknowledge):
 
 
 def read_documents(session, process_number, document_ids, *, acknowledge_ciencia=False):
-    process, files, pending = load_process(session, process_number)
+    process, files, pending = load_process(session, process_number, allow_pending=True)
     results = []
     selected = _selected(process, files, pending, document_ids, acknowledge_ciencia)
     for file in selected:
@@ -419,7 +440,7 @@ def read_documents(session, process_number, document_ids, *, acknowledge_ciencia
 
 
 def download_document(session, process_number, document_id, *, acknowledge_ciencia=False):
-    process, files, pending = load_process(session, process_number)
+    process, files, pending = load_process(session, process_number, allow_pending=True)
     (file,) = _selected(process, files, pending, [document_id], acknowledge_ciencia)
     content, content_type = client.download(session, file)
     result = {
