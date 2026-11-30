@@ -764,3 +764,26 @@ def test_the_portal_is_wired_and_claims_every_stj_link():
     assert config.auth == "certificate_mtls"
     for host in ("processo.stj.jus.br", "ww2.stj.jus.br", "cpe.web.stj.jus.br"):
         assert portals.for_host(host).key == "stj"
+
+
+@pytest.mark.parametrize(("flag", "secret"), [("S", True), ("N", False), (None, False)])
+def test_process_row_marks_segredo_de_justica_only_when_flagged(flag, secret):
+    assert parsers.process_row({**ROW, "segredoJustica": flag})["secret"] is secret
+
+
+@pytest.mark.parametrize(
+    ("data", "key", "expected"),
+    [
+        ({"numeroUnicoFormatado": CNJ}, "processNumber", CNJ),
+        ({"numeroUnico": "00000012320258110045"}, "processNumber", CNJ),
+        ({"numeroRegistroFormatado": "2026/0000001-7"}, "registro", "2026/0000001-7"),
+        ({"numeroRegistro": REGISTRO}, "registro", "2026/0000001-7"),
+        ({"nomeCompleto": "AREsp 1234567/MT", "nome": "AREsp 1234567"}, "process", "AREsp 1234567/MT"),
+        ({"nome": "AREsp 1234567"}, "process", "AREsp 1234567"),
+        ({"segredoJustica": True}, "secret", True),
+        ({"sigiloso": True}, "secret", True),
+        ({}, "secret", False),
+    ],
+)
+def test_cover_reads_each_field_from_either_name_the_cpe_sends(data, key, expected):
+    assert parsers.cover(data)[key] == expected

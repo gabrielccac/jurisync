@@ -192,7 +192,7 @@ class PasswordFlow(unittest.TestCase):
             ],
         )
         with patch.object(http_login.requests, "Session", return_value=session):
-            with self.assertRaisesRegex(RuntimeError, "Alterar Cadastro"):
+            with self.assertRaisesRegex(RuntimeError, "holds the login on its registration update page"):
                 http_login.login("u", "p", ACCOUNT, portal="tjmg-1g")
 
     def test_account_that_needs_the_certificate_says_how_to_log_in(self):
@@ -330,6 +330,35 @@ class InfraCaptchaFlow(unittest.TestCase):
         ):
             self.login(session, [("aB3x", "local")])
         self.assertEqual(session.post.call_count, 2)
+
+    def test_the_picture_is_read_from_either_captcha_container(self):
+        picture = '<img src="data:image/png;base64,UElD">'
+        refused = TJTO + "externo_controlador.php?acao=principal&msg=Senha+ou+usu%E1rio+Inv%E1lidos"
+        for container in (
+            f'<div id="divInfraCaptcha">{picture}</div>',
+            f'<label id="lblInfraCaptcha">{picture}</label>',
+        ):
+            with self.subTest(container=container):
+                screen = f'<form id="frmLogin" action="index.php">{container}<input name="txtInfraCaptcha"></form>'
+                session = tjto_session(
+                    gets=[
+                        reply(TJTO, text=LOGIN_FORM),
+                        reply(TJTO_CAPTCHA_URL, text=screen),
+                        reply(refused, text=LOGIN_FORM),
+                    ],
+                    posts=[
+                        reply(TJTO + "index.php", 302, location=TJTO_CAPTCHA_URL),
+                        reply(TJTO + "index.php", 302, location=refused),
+                    ],
+                )
+                solve = Mock(return_value=("aB3x", "local"))
+                with (
+                    patch.object(http_login.requests, "Session", return_value=session),
+                    patch.object(http_login.image_captcha, "solve", solve),
+                    self.assertRaises(http_login.LoginRejected),
+                ):
+                    http_login.login("TO001234", "p", ACCOUNT, portal="tjto-1g")
+                self.assertEqual(solve.call_args.args[0], b"PIC")
 
     def test_stops_after_three_wrong_codes(self):
         session = tjto_session(
