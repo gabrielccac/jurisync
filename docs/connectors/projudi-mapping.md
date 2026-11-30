@@ -16,7 +16,7 @@ TJGO não são reutilizáveis.
 |---|---|---|---|---|---|---|---|---|
 | **TJGO** | servlet novo | `/LogOn` + `/certificado` A1/mTLS | não no cert | A1 ICP-Brasil validado | pública | índice JSON + download PDF/HTML validados | `tjgo-servlet` | **validado** |
 | **TJPR** | v25.0.28 | `sso.projudi.tjpr.jus.br`, realm `projudi`, client `projudi`; CPF/CNPJ + senha | TOTP (Google Authenticator) | botão A3 → `projudicrt.tjpr.jus.br` mTLS; A1 é hipótese | `consulta.tjpr.jus.br` com reCAPTCHA | desconhecido sem login | `legacy-keycloak` | não validado |
-| **TJRR** | v5.12.33.1 | `keycloak.tjrr.jus.br`, realm `projudi`, client `projudi-client`; CPF + senha | TOTP obrigatório (documentado) | não usa A1/mTLS no portal | SPA `consultaprojudi.tjrr.jus.br` + captcha | desconhecido sem login | `legacy-keycloak` | não validado |
+| **TJRR** | v5.12.33.1 | `keycloak.tjrr.jus.br`, realm `projudi`, client `projudi-client`; CPF + senha | TOTP obrigatório (documentado) | não usa A1/mTLS no portal | SPA `consultaprojudi.tjrr.jus.br` + captcha | Mesa do TJAM (menu `add_menu`) | `legacy-keycloak` | validado ao vivo em 2026-11-30 (listas e processo) |
 | **TJAM** | v2026.1.11 | form local `/projudi/usuario/logon.do`; `login`/`senha` | não observado | **sem A1/mTLS**; certificado interno do Projudi | F5/reCAPTCHA | `arquivo.do?id=` observado, protegido | `legacy-local` | não validado |
 
 Detalhes por tribunal:

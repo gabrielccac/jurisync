@@ -18,3 +18,12 @@ Hérica, 2 logins por certificado (limite desta tarefa):
 
 Pendente: achar o equivalente de `usuarioLogado` no TJAM e entender o
 `erroDesconhecido.do` intermitente. Nenhum documento aberto, nenhuma ciência.
+
+## 2026-11-30: conectividade e login por CPF e senha
+
+O `consultasaj.tjam.jus.br` voltou a responder (DNS ok, TCP 443 e TLS 1.3 em 0,1 s; `esaj.tjam.jus.br` aponta para o
+mesmo IP; a porta 80 não responde). O CAS (`/sajcas/login`) oferece "CPF/CNPJ" + "Senha" além do certificado. Com
+`method = "password_totp"` no `portals.toml` da conta e `TJAM_ESAJ_USERNAME`/`_PASSWORD`, o conector entra pela aba
+de senha (`cas.uses_password`): um login, aceito, sem código por e-mail. Leituras ok: intimações (0), caixa postal
+(1 mensagem, só a lista), audiências (0), tarefas (0). `esaj_list_processes` responde `not_supported` (este e-SAJ
+não tem a API de conta com as OABs), como antes.
