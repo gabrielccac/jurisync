@@ -1,4 +1,9 @@
-from jurisync.core.session_pool import LoginFailed, LoginRejected, SessionPool
+import json
+
+import pytest
+
+from jurisync import portals
+from jurisync.core.session_pool import REASONS, LoginFailed, LoginRejected, SessionPool
 from jurisync.install import smoke
 
 
@@ -44,14 +49,231 @@ def test_the_detail_carries_no_secret_cpf_or_e_mail(monkeypatch):
         assert value not in result.detail
 
 
-def test_a_captcha_stops_but_an_unavailable_portal_does_not():
-    def attempt(target):
-        raise LoginFailed("down", reason="portal_unavailable" if target.key == "trf1-1g" else "captcha")
+def shared(key, *ids, method="password_totp"):
+    return smoke.Target("pje", key, method, ids)
 
-    results = smoke.run(
-        targets("trf1-1g", "trf1-2g", "trf3-1g"), say=lambda _line: None, attempt=attempt, wait=lambda _say: None
+
+def run_with(found, failures):
+    """Run ``found`` with ``failures`` (key -> exception); returns ``(tried keys, results by key)``."""
+    tried = []
+
+    def attempt(target):
+        tried.append(target.key)
+        if target.key in failures:
+            raise failures[target.key]
+
+    results = smoke.run(found, say=lambda _line: None, attempt=attempt, wait=lambda _say: None)
+    return tried, {result.target: result for result in results}
+
+
+def test_no_registration_a_portal_down_and_an_unexpected_failure_stop_nothing():
+    found = [shared(key, "account:a", "otp:b") for key in ("trt4-2g", "trt9-2g", "trt2-1g", "trt18-1g")]
+    tried, results = run_with(
+        found,
+        {
+            "trt4-2g": LoginRejected("no user", reason="not_registered"),
+            "trt9-2g": LoginFailed("down", reason="portal_unavailable"),
+            "trt2-1g": RuntimeError("page not recognized"),
+        },
     )
-    assert [result.status for result in results] == ["falha", "falha", "nao_testado"]
+    assert tried == ["trt4-2g", "trt9-2g", "trt2-1g", "trt18-1g"]
+    assert [result.category for result in results.values()] == [
+        "sem cadastro",
+        "portal fora do ar",
+        "falha inesperada",
+        "ok",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("reason", "kind", "expected"),
+    [
+        ("credentials_refused", "account", "credencial recusada"),
+        ("password_expired", "account", "senha expirada"),
+        ("blocked", "account", "credencial recusada"),
+        ("otp_refused", "otp", "TOTP recusado"),
+        ("certificate_refused", "certificate", "credencial recusada"),
+    ],
+)
+def test_a_refusal_leaves_out_only_the_logins_with_the_same_credential(reason, kind, expected):
+    found = [
+        shared("trf6-1g", f"{kind}:refused", "host:a"),
+        shared("trf6-2g", f"{kind}:refused", "host:b"),
+        shared("trf2-1g-rj", f"{kind}:other", "host:c"),
+        shared("trf2-1g-es", "host:d"),
+    ]
+    tried, results = run_with(found, {"trf6-1g": LoginRejected("refused", reason=reason)})
+    assert tried == ["trf6-1g", "trf2-1g-rj", "trf2-1g-es"]
+    assert (results["trf6-1g"].status, results["trf6-1g"].category) == ("falha", expected)
+    assert (results["trf6-2g"].status, results["trf6-2g"].category) == ("nao_testado", "não testado")
+    assert results["trf6-2g"].detail == f"mesma credencial de trf6-1g [{reason}]"
+    assert results["trf2-1g-rj"].status == results["trf2-1g-es"].status == "ok"
+
+
+def test_a_refused_code_does_not_hold_back_a_login_with_the_same_password_and_another_authenticator():
+    found = [shared("tjap-tucujuris", "account:a", "otp:x"), shared("tjpa-1g", "account:a", "otp:y")]
+    tried, _ = run_with(found, {"tjap-tucujuris": LoginRejected("code", reason="otp_refused")})
+    assert tried == ["tjap-tucujuris", "tjpa-1g"]
+
+
+def test_a_captcha_leaves_out_only_the_same_host():
+    found = [
+        shared("tjes-1g", "host:pje.tjes.example", "certificate:a"),
+        shared("tjes-2g", "host:pje.tjes.example", "certificate:a"),
+        shared("tjba-1g", "host:pje.tjba.example", "certificate:a"),
+    ]
+    tried, results = run_with(found, {"tjes-1g": LoginFailed("challenge", reason="captcha")})
+    assert tried == ["tjes-1g", "tjba-1g"]
+    assert results["tjes-1g"].category == "CAPTCHA sem chave"
+    assert results["tjes-2g"].status == "nao_testado"
+    # Without the host of a target nothing else is known to be behind that CAPTCHA: the others are tried.
+    tried, _ = run_with(targets("trf1-1g", "trf1-2g"), {"trf1-1g": LoginFailed("challenge", reason="captcha")})
+    assert tried == ["trf1-1g", "trf1-2g"]
+
+
+def test_a_pin_the_token_refuses_leaves_out_the_other_a3_logins_and_needs_a_person():
+    from jurisync.core.a3 import PinError
+
+    found = [
+        shared("trf1-1g", "certificate:a3", "otp:a", method="a3_totp"),
+        shared("trf3-1g", "certificate:a3", "otp:b", method="a3_totp"),
+        shared("tjmg-1g", "account:c", "otp:d"),
+    ]
+    tried, results = run_with(found, {"trf1-1g": PinError("authorisation cancelled")})
+    assert tried == ["trf1-1g", "tjmg-1g"]
+    assert results["trf1-1g"].category == "requer humano"
+    assert results["trf3-1g"].status == "nao_testado"
+    # A PIN the token itself refused is a refused credential; no stored PIN is a missing one. Both burn the token.
+    for reason, expected in (("certificate_refused", "credencial recusada"), ("login_missing", "credencial faltando")):
+        tried, results = run_with(found, {"trf1-1g": PinError("pin", reason=reason)})
+        assert tried == ["trf1-1g", "tjmg-1g"]
+        assert (results["trf1-1g"].reason, results["trf1-1g"].category) == (reason, expected)
+        assert results["trf3-1g"].status == "nao_testado"
+
+
+def test_a_code_sent_by_e_mail_needs_a_person_and_stops_nothing():
+    found = [shared("tjse-portaladv", "account:a", method="password_email"), shared("tjse-1g", "account:a")]
+    tried, results = run_with(found, {"tjse-portaladv": LoginFailed("code sent", reason="code_required")})
+    assert tried == ["tjse-portaladv", "tjse-1g"]
+    assert results["tjse-portaladv"].category == "requer humano"
+
+
+def test_logins_with_the_same_values_under_other_names_share_a_credential(monkeypatch):
+    for name in list(smoke.os.environ):
+        if name.startswith(("TRT", "TRF", "PJE_", "JURISYNC_CUSTOMER")):
+            monkeypatch.delenv(name)
+    export = "otpauth://totp/PDPJ?secret=JBSWY3DPEHPK3PXP"  # the public example secret
+    other = "otpauth://totp/TRF6?secret=GEZDGNBVGY3TQOJQ"
+    for key, password, otp in (
+        ("trt4-2g", "Fict1cia-123", export),
+        ("trt9-2g", "Fict1cia-123", export),
+        ("trf6-1g", "Outra-Fict1cia", other),
+        ("trt2-1g", "Fict1cia-123", other),
+    ):
+        prefix = portals.get(key).env_prefix
+        monkeypatch.setenv(f"{prefix}_USERNAME", "000.000.001-91")
+        monkeypatch.setenv(f"{prefix}_PASSWORD", password)
+        monkeypatch.setenv(f"{prefix}_2FA_DATA", otp)
+    ids = {
+        key: set(smoke.credential_ids(system, key, "password_totp"))
+        for system, key in (("pje", "trt4-2g"), ("pje", "trt9-2g"), ("eproc", "trf6-1g"), ("pje", "trt2-1g"))
+    }
+    kinds = {key: {item.split(":")[0] for item in found} for key, found in ids.items()}
+    assert all(found == {"host", "account", "otp"} for found in kinds.values())
+    assert len(ids["trt4-2g"] & ids["trt9-2g"]) == 2  # the same account and authenticator; another host
+    assert {item.split(":")[0] for item in ids["trt4-2g"] & ids["trt2-1g"]} == {"account"}
+    assert {item.split(":")[0] for item in ids["trf6-1g"] & ids["trt2-1g"]} == {"otp"}
+    assert not ids["trf6-1g"] & ids["trt4-2g"]
+    shown = repr(sorted(set().union(*ids.values()))) + repr(smoke.Target("pje", "trt4-2g", "x", tuple(ids["trt4-2g"])))
+    for value in ("Fict1cia", "JBSWY3DPEHPK3PXP", "GEZDGNBVGY3TQOJQ", "00000000191", "000.000.001-91"):
+        assert value not in shown
+
+
+def test_a_certificate_login_shares_the_a1_and_not_an_account(monkeypatch):
+    monkeypatch.delenv("JURISYNC_CUSTOMER", raising=False)
+    monkeypatch.setenv("PJE_A1_P12", "/ficticio/a1.pfx")
+    monkeypatch.setenv("PJE_A1_PIN", "synthetic")
+    one = set(smoke.credential_ids("pje", "tjmt-1g", "certificate_mtls"))
+    two = set(smoke.credential_ids("jpe", "tjmg-jpe-2g", "certificate_challenge"))
+    assert {item.split(":")[0] for item in one} == {"host", "certificate"}
+    assert {item.split(":")[0] for item in one & two} == {"certificate"}
+    assert {item for item in smoke.credential_ids("pje", "tjmt-1g", "a3_totp") if "certificate" in item} == {
+        "certificate:a3"
+    }
+
+
+def test_the_summary_groups_every_result_by_category():
+    results = [
+        smoke.Result("trf1-1g", "password_totp", "ok", category="ok"),
+        smoke.Result("trf3-1g", "password_totp", "ok", category="ok"),
+        smoke.Result("tjpa-1g", "password_totp", "falha", "password_expired", category="senha expirada"),
+        smoke.Result("trf1-2g", "password_totp", "nao_testado", "login_missing", category="credencial faltando"),
+    ]
+    assert smoke.by_category(results) == {
+        "ok": ["trf1-1g", "trf3-1g"],
+        "credencial faltando": ["trf1-2g"],
+        "senha expirada": ["tjpa-1g"],
+    }
+    lines = smoke.summary(results).splitlines()
+    assert lines[0] == "Resumo: 4 portal(is) ou serviço(s)"
+    assert [line.split()[0] for line in lines[1:]] == ["ok", "credencial", "senha"]
+    assert set(smoke.CATEGORIES) >= {
+        "ok", "credencial faltando", "credencial recusada", "senha expirada", "TOTP recusado", "sem cadastro",
+        "CAPTCHA sem chave", "portal fora do ar", "requer humano",
+    }  # fmt: skip
+    for reason in REASONS:
+        assert smoke.category(reason) in smoke.CATEGORIES
+
+
+def office(tmp_path, monkeypatch, shared_lines):
+    """A customer ``acme`` that declares trf1-1g and has no .env, beside a shared env file with ``shared_lines``."""
+    for name in list(smoke.os.environ):
+        if name.startswith(("PJE_", "TRF1_", "JURISYNC_CUSTOMER", "JURISYNC_ENV_FILE")):
+            monkeypatch.delenv(name)
+    (tmp_path / "acme").mkdir()
+    (tmp_path / "acme" / "portals.toml").write_text(
+        '[trf1-1g]\nmethod = "password_totp"\n'
+        'secrets = ["PJE_1G_USERNAME", "PJE_1G_PASSWORD", "PJE_1G_2FA_DATA|PJE_1G_2FA_QR"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "shared.env").write_text(shared_lines, encoding="utf-8")
+    monkeypatch.setenv("JURISYNC_CUSTOMERS_DIR", str(tmp_path))
+    monkeypatch.setenv("JURISYNC_ENV_FILE", str(tmp_path / "shared.env"))
+
+
+ANOTHER_ACCOUNT = (
+    "PJE_1G_USERNAME=000.000.001-91\nPJE_1G_PASSWORD=Fict1cia-123\n"
+    "PJE_1G_2FA_DATA=otpauth://totp/PDPJ?secret=JBSWY3DPEHPK3PXP\n"
+)
+
+
+def test_a_customer_without_credentials_is_listed_as_missing_and_never_logs_in_as_someone_else(tmp_path, monkeypatch):
+    # JURI-36: the shared file held another lawyer's TRF1 login and the smoke of an office without a .env would have
+    # logged in with it.
+    office(tmp_path, monkeypatch, ANOTHER_ACCOUNT)
+    monkeypatch.setattr(smoke, "login", lambda target: pytest.fail(f"tried {target.key}"))
+    said, saved = [], tmp_path / "acme.json"
+    try:
+        assert smoke.main(["acme", "--save", str(saved)], say=said.append) == 1
+    finally:
+        for name in ("JURISYNC_CUSTOMER", "PJE_1G_USERNAME", "PJE_1G_PASSWORD", "PJE_1G_2FA_DATA"):
+            smoke.os.environ.pop(name, None)
+    text = "\n".join(said)
+    assert "1 sem credencial (não serão tentados): trf1-1g" in text
+    assert "credencial faltando" in text and "Fict1cia" not in text
+    payload = json.loads(saved.read_text(encoding="utf-8"))
+    assert payload["summary"] == {"credencial faltando": ["trf1-1g"]}
+    (result,) = payload["results"]
+    assert (result["status"], result["reason"]) == ("nao_testado", "login_missing")
+    assert "PJE_1G_PASSWORD" in result["detail"]
+
+
+def test_missing_lists_only_what_was_asked_and_nothing_without_a_customer(tmp_path, monkeypatch):
+    office(tmp_path, monkeypatch, "")
+    assert smoke.missing("", []) == []
+    assert [result.target for result in smoke.missing("acme", [])] == ["trf1-1g"]
+    assert smoke.missing("acme", [], {"trf3-1g"}) == []
+    assert smoke.missing("acme", targets("trf1-1g")) == []
 
 
 def test_verify_closes_the_session_and_fails_when_it_is_not_logged_in():
@@ -94,11 +316,12 @@ def test_targets_follow_the_configured_portals(monkeypatch):
     assert set(smoke.targets({"advbox"})) == {found["advbox"]}
 
 
-def test_a_device_code_stops_the_run_and_no_e_mail_is_shown():
+def test_a_device_code_needs_a_person_stops_nothing_and_no_e_mail_is_shown():
     from jurisync.connectors.advbox.session import AdvboxDeviceVerification
 
-    def attempt(_target):
-        raise AdvboxDeviceVerification("advogada.ficticia@example.com")
+    def attempt(target):
+        if target.key == "advbox":
+            raise AdvboxDeviceVerification("advogada.ficticia@example.com")
 
     results = smoke.run(
         [smoke.Target("advbox", "advbox", "password"), smoke.Target("juridiq", "juridiq", "password")],
@@ -106,7 +329,7 @@ def test_a_device_code_stops_the_run_and_no_e_mail_is_shown():
         attempt=attempt,
         wait=lambda _say: None,
     )
-    assert [result.status for result in results] == ["falha", "nao_testado"]
+    assert [(result.status, result.category) for result in results] == [("falha", "requer humano"), ("ok", "ok")]
     assert "@" not in results[0].detail
 
 
@@ -150,6 +373,7 @@ def test_main_runs_the_targets_and_saves_without_values(monkeypatch, tmp_path):
     loaded = []
     monkeypatch.setattr(smoke, "load_env", loaded.append)
     monkeypatch.setattr(smoke, "targets", lambda only, services=False: targets("trf1-1g"))
+    monkeypatch.setattr(smoke, "missing", lambda customer, found, only: [])
     monkeypatch.setattr(smoke, "run", lambda found, say: [smoke.Result("trf1-1g", "password_totp", "ok", seconds=1.0)])
     saved = tmp_path / "antes.json"
     assert smoke.main(["victor", "--save", str(saved)], say=lambda _line: None) == 0

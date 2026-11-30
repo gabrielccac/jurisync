@@ -6,7 +6,7 @@ token, argument, result or process number is stored or returned.
 
     GET /monitor/status                                     the process, the systems and the totals
     GET /monitor/portals                                    each portal: reachable now, last logins, last calls
-    GET /monitor/sessions                                   portal sessions and cool-downs; signed-in users
+    GET /monitor/sessions                                   portal sessions and refused logins; signed-in users
     GET /monitor/calls?office=&connector=&portal=&errors=1&limit=   the latest tool calls
     GET /monitor/usage?hours=24&office=                     calls, errors and durations per office, system, portal and tool
 
@@ -73,24 +73,34 @@ def percentile(ordered, share):
     return ordered[min(len(ordered) - 1, int(len(ordered) * share))] if ordered else None
 
 
-def summary(rows):
-    durations = sorted(row["duration_ms"] for row in rows)
-    return {
-        "chamadas": len(rows),
-        "erros": sum(not row["ok"] for row in rows),
-        "mediana_ms": percentile(durations, 0.5),
-        "p95_ms": percentile(durations, 0.95),
-        "ultima": max(row["at"] for row in rows),
-    }
-
-
-def grouped(rows, *columns):
-    groups = {}
-    for row in rows:
-        groups.setdefault(tuple(row[column] for column in columns), []).append(row)
-    listed = [
-        {**dict(zip(columns, key, strict=True)), **summary(members)} for key, members in groups.items() if any(key)
-    ]
+def rolled(groups, *columns):
+    """``Store.call_groups`` rows added up per distinct value of ``columns`` (none: all of them in one row), most calls
+    first. A group whose columns are all empty is left out. ``ocupadas``: calls refused as busy, never started."""
+    found = {}
+    for group in groups:
+        key = tuple(group[column] for column in columns)
+        if columns and not any(key):
+            continue
+        kept = found.setdefault(key, {"chamadas": 0, "erros": 0, "ocupadas": 0, "ultima": 0, "durations": []})
+        kept["chamadas"] += group["chamadas"]
+        kept["erros"] += group["erros"]
+        kept["ocupadas"] += group["ocupadas"]
+        kept["ultima"] = max(kept["ultima"], group["ultima"])
+        kept["durations"].append(group["durations"])
+    listed = []
+    for key, kept in found.items():
+        durations = sorted(spent for part in kept["durations"] for spent in part)
+        listed.append(
+            {
+                **dict(zip(columns, key, strict=True)),
+                "chamadas": kept["chamadas"],
+                "erros": kept["erros"],
+                "ocupadas": kept["ocupadas"],
+                "mediana_ms": percentile(durations, 0.5),
+                "p95_ms": percentile(durations, 0.95),
+                "ultima": kept["ultima"],
+            }
+        )
     return sorted(listed, key=lambda item: -item["chamadas"])
 
 
@@ -103,9 +113,12 @@ def number(request, name, default, highest):
 
 
 class Monitor:
-    def __init__(self, store, vault, connectors, base_url, offered_portals, *, get=fetch, clock=time.time):
+    def __init__(
+        self, store, vault, connectors, base_url, offered_portals, *, offices=None, get=fetch, clock=time.time
+    ):
         self.store = store
         self.vault = vault
+        self._offices = offices or access.OfficeCache(vault)
         self.connectors = tuple(connectors)
         self.base_url = base_url
         self._offered = offered_portals
@@ -123,8 +136,7 @@ class Monitor:
         for office in self.store.tenants():
             if office["mode"] != "hosted":
                 continue
-            values, files = self.vault.get(office["id"])
-            with access.tenant_scope(office, values, files):
+            with self._offices.scope(office):
                 for name in self.connectors:
                     if name in office["connectors"]:
                         for key in self._offered(name) or ():
@@ -174,7 +186,15 @@ class Monitor:
 
     @contextlib.asynccontextmanager
     async def running(self):
-        """Record logins and watch the portals while the app runs."""
+        """Record logins, keep the refused ones in the store and watch the portals while the app runs."""
+        async with contextlib.AsyncExitStack() as stack:
+            if self.vault is not None:
+                stack.enter_context(access.stored_refusals(self.store, self.vault))
+            async with self._running():
+                yield
+
+    @contextlib.asynccontextmanager
+    async def _running(self):
         session_pool.on_login = self.record_login
         seconds = int(session_pool._env_number("JURISYNC_PROBE_SECONDS", PROBE_SECONDS, int))
         watcher = asyncio.create_task(self.watch(seconds)) if seconds > 0 and self.enabled() else None
@@ -191,30 +211,35 @@ class Monitor:
     # Sessions
 
     def portal_sessions(self):
-        sessions, blocked = [], []
+        """``(open sessions, refused logins)``. A refused login says why, how many times in a row, when the next
+        attempt is allowed (``proxima_tentativa``) and how long until then (``libera_em_s``, 0 once it is)."""
+        sessions = []
         for name in self.connectors:
             if name not in registry.CONNECTORS:
                 continue
             pool = registry.CONNECTORS[name].pool()
-            if pool is None:
-                continue
-            active, cooling = pool.snapshot()
-            sessions += [{"sistema": name, **row} for row in active]
-            blocked += [{"sistema": name, **row} for row in cooling]
-        return sessions, blocked
+            if pool is not None:
+                sessions += [{"sistema": name, **row} for row in pool.snapshot()]
+        refused = [
+            {"sistema": portals.PORTALS[row["portal"]].system if row["portal"] in portals.PORTALS else "", **row}
+            for row in session_pool.waits(self._clock())
+        ]
+        return sessions, refused
 
     # Answers
 
     def status(self):
-        served, (sessions, blocked) = self.portals_served(), self.portal_sessions()
+        served, (sessions, refused) = self.portals_served(), self.portal_sessions()
         states = [self.reachable(key)["estado"] for key in served]
         offices = self.store.tenants()
         since = self._clock() - 24 * 3600
-        recent = self.store.calls_since(since)
+        # Counted by SQLite: the rows of a busy day never come into this process.
+        groups = self.store.call_groups(since)
+        recent = rolled(groups)
+        by_system = {row.pop("connector"): row for row in rolled(groups, "connector")}
         systems = []
         for name in self.connectors:
             keys = [key for key in served if portals.get(key).system == name]
-            rows = [row for row in recent if row["connector"] == name]
             systems.append(
                 {
                     "sistema": name,
@@ -223,7 +248,7 @@ class Monitor:
                     "portais": len(keys),
                     "portais_no_ar": sum(self.reachable(key)["estado"] == UP for key in keys),
                     "sessoes_abertas": sum(row["sistema"] == name for row in sessions),
-                    "ultimas_24h": summary(rows) if rows else None,
+                    "ultimas_24h": by_system.get(name),
                 }
             )
         return {
@@ -238,8 +263,8 @@ class Monitor:
             "usuarios_conectados": len({row["usuario"] for row in self.store.signed_in()}),
             "portais": {"total": len(served), **{state: states.count(state) for state in sorted(set(states))}},
             "sessoes_abertas": len(sessions),
-            "bloqueios_de_login": len(blocked),
-            "chamadas_24h": summary(recent) if recent else None,
+            "logins_em_espera": sum(row["libera_em_s"] > 0 for row in refused),
+            "chamadas_24h": recent[0] if recent else None,
             "sistemas": systems,
         }
 
@@ -289,8 +314,8 @@ class Monitor:
         return None if row is None else {"em": row["at"], "ok": bool(row["ok"])}
 
     def sessions(self):
-        active, blocked = self.portal_sessions()
-        return {"portais": active, "bloqueios": blocked, "usuarios": self.store.signed_in()}
+        active, refused = self.portal_sessions()
+        return {"portais": active, "logins_recusados": refused, "usuarios": self.store.signed_in()}
 
     def calls(self, request):
         wanted = {name: request.query_params.get(name) or "" for name in ("office", "connector", "portal")}
@@ -307,26 +332,19 @@ class Monitor:
         hours = number(request, "hours", 24, MAX_HOURS)
         since = self._clock() - hours * 3600
         office = request.query_params.get("office") or ""
-        rows = [row for row in self.store.calls_since(since) if not office or row["tenant"] == office]
-        logins = [row for row in self.store.logins_since(since) if not office or row["tenant"] == office]
+        groups = self.store.call_groups(since, office)
+        total = rolled(groups)
         return {
             "horas": hours,
-            "total": summary(rows) if rows else None,
-            "por_escritorio": grouped(rows, "tenant"),
-            "por_sistema": grouped(rows, "tenant", "connector"),
-            "por_portal": grouped([row for row in rows if row["portal"]], "tenant", "portal"),
-            "por_ferramenta": grouped(rows, "tool"),
-            "por_usuario": grouped(rows, "tenant", "user"),
-            "erros": self._counts([{"erro": row["reason"] or row["error"]} for row in rows if not row["ok"]], "erro"),
-            "logins": self._counts([{"resultado": row["reason"] or "ok"} for row in logins], "resultado"),
+            "total": total[0] if total else None,
+            "por_escritorio": rolled(groups, "tenant"),
+            "por_sistema": rolled(groups, "tenant", "connector"),
+            "por_portal": rolled([group for group in groups if group["portal"]], "tenant", "portal"),
+            "por_ferramenta": rolled(groups, "tool"),
+            "por_usuario": rolled(groups, "tenant", "user"),
+            "erros": self.store.call_errors(since, office),
+            "logins": self.store.login_results(since, office),
         }
-
-    @staticmethod
-    def _counts(rows, column):
-        found = {}
-        for row in rows:
-            found[row[column]] = found.get(row[column], 0) + 1
-        return dict(sorted(found.items(), key=lambda item: -item[1]))
 
     # HTTP
 

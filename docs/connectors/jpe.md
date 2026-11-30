@@ -44,6 +44,16 @@ senha. O conector reconhece essa página e levanta `SsoRefused` (um `LoginReject
 mensagem "o JPe recusou o login pelo PDPJ do lado do tribunal; use o login próprio do JPe ou peça ao TJMG que corrija
 o client jpe-tjmg-2g". Fixture real: `tests/connectors/jpe/fixtures/sso_redirect_uri.html`.
 
+### 30/11/2026: o SSO passou a aceitar pela entrada `pe.tjmg.jus.br`
+
+Com a entrada `pe.tjmg.jus.br` o servlet envia `redirect_uri=https://pe.tjmg.jus.br/rupe/loginSsoKeycloakServlet/callback`
+e o SSO aceita: mostra o formulário de login, recebe CPF, senha e TOTP e volta para o callback do JPe (uma tentativa
+ao vivo, só leitura, JURI-42). O callback então redireciona para
+`http://pe.tjmg.jus.br/rupe/portaljus/intranet/principal.rupe` (http, no próprio host). A guarda recusava esse salto
+(`UnsafeUrlError`); agora `client._hop` troca só o esquema para https quando o host é o do JPe na porta padrão, e as
+checagens de host e caminho continuam valendo. A chegada na área do advogado por essa rota ainda não foi conferida ao
+vivo depois da correção.
+
 ## Configuração (escolhida no `.env`, nunca adivinhada no login)
 
 | Rota | Variáveis | Quando |
@@ -100,4 +110,4 @@ mensagem do SSO (`core.keycloak.credential_failure`).
 
 1. Leitura e download de documento (`jpe_read_documents`) num processo sem comunicação pendente.
 2. Uma lista de comunicações com linhas (todas as listas da conta usada estavam vazias).
-3. O login próprio do JPe e o PDPJ (quando o TJMG corrigir o client).
+3. O login próprio do JPe, e a chegada na área do advogado pelo PDPJ (o SSO já aceita; ver acima).

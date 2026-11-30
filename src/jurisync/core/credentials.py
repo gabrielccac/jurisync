@@ -9,7 +9,7 @@ Files (the A1 certificate) travel as bytes in the scope and are read with ``read
 A connector that learns a new value of its own (ADVBOX's device id) stores it with ``save``.
 
 Each scope carries a ``signature`` of its credentials. The operator changes a vault from another process
-(``jurisync-hosted``), so what the server keeps in memory for an office (logins, clients, tokens, a cool-down after
+(``jurisync-hosted``), so what the server keeps in memory for an office (logins, clients, tokens, the wait after
 rejected credentials) is kept with the signature it was made under and dropped when the office's signature changes.
 """
 
@@ -78,6 +78,17 @@ def signature():
     """The current scope's credentials signature; "" locally (a changed .env takes a restart)."""
     current = _current.get()
     return current.signature if current else ""
+
+
+def signature_of(keep):
+    """The ``digest`` of the current scope's values and files whose name ``keep(name)`` accepts; "" locally."""
+    current = _current.get()
+    if current is None:
+        return ""
+    return digest(
+        {name: value for name, value in current.values.items() if keep(name)},
+        {name: value for name, value in current.files.items() if keep(name)},
+    )
 
 
 def env(name, default=""):
@@ -160,8 +171,9 @@ def save(name, value):
 
     Hosted: calls the scope's ``saver(name, value)``, which must persist it in the tenant's vault entry (or raise), then
     updates the scope so the rest of the request reads it. A scope without a saver cannot store anything. Locally:
-    rewrites that one line of the env file the process loaded (the customer's own file when it has one, else the shared
-    file), keeping it private (0600), and sets ``os.environ``. The value is never printed.
+    rewrites that one line of the env file the process loaded (the customer's own file, created when the shared file
+    is not marked as this customer's; the shared file for an installed office or without a customer), keeping it
+    private (0600), and sets ``os.environ``. The value is never printed.
     """
     current = _current.get()
     if current is not None:
@@ -174,6 +186,39 @@ def save(name, value):
     os.environ[name] = value
 
 
+# Credentials of the selected office that the local loader found in the shared env file and left out (names only,
+# never values), so a missing login can say where its values are: ``(customer, names)``. Set by
+# ``customers.load_env_file``; empty when nothing was left out, and never set by the hosted server.
+ignored_shared = ("", ())
+
+
+def ignored_note():
+    """One sentence for a missing login: the office's credentials the shared env file holds and the loader ignores, and
+    the command that moves them; "" when there are none (or inside a hosted scope). Names only."""
+    customer, names = ignored_shared
+    if _current.get() is not None or not names:
+        return ""
+    return (
+        f"o .env compartilhado tem {len(names)} credencial(is) que o portals.toml de {customer} declara "
+        f"({', '.join(names)}), ignoradas porque as credenciais de um escritório ficam em customers/{customer}/.env; "
+        f"se forem deste escritório, mova-as com: jurisync-setup mover-credenciais {customer}"
+    )
+
+
+def is_office_file(path, customer):
+    """Whether the env file at ``path`` is the installed office ``customer``'s own: the file names it
+    (``JURISYNC_CUSTOMER=<customer>``) and is not inside a repository checkout. A checkout's ``.env`` serves every
+    office of that checkout, whatever line it carries: there each office's logins live in ``customers/<name>/.env``."""
+    from jurisync.core.mcp import env_file_customer
+    from jurisync.paths import REPO_ROOT
+
+    if not customer or not path or env_file_customer(path) != customer:
+        return False
+    if not (REPO_ROOT / "pyproject.toml").exists():
+        return True
+    return not Path(path).expanduser().resolve().is_relative_to(REPO_ROOT.resolve())
+
+
 def _loaded_env_file():
     from jurisync.paths import USER_ENV_FILE
 
@@ -181,6 +226,8 @@ def _loaded_env_file():
     if own and own.exists():
         return own
     shared = os.environ.get("JURISYNC_ENV_FILE") or (USER_ENV_FILE if USER_ENV_FILE.exists() else None)
+    if own and not is_office_file(shared, customer_name()):
+        return own  # the shared file is another account's (customers.load_env_file): this office's value stays out
     if not shared:
         raise RuntimeError("No env file to store the credential in; set JURISYNC_ENV_FILE")
     return Path(shared).expanduser()

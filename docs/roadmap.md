@@ -40,10 +40,11 @@ ciência; o usuário sempre fica sabendo o que a leitura fez. Por sistema, hoje:
 
 **Sessões** (`core/session_pool.py`): uma sessão por (escritório, portal), reaproveitada entre chamadas.
 `sessions.run` refaz o login uma vez quando a sessão expira (PJe, Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe). No
-máximo `JURISYNC_MAX_LOGINS` logins ao mesmo tempo; senha recusada não é reenviada por 15 min
-(`JURISYNC_LOGIN_COOLDOWN_SECONDS`). Só portais configurados para o escritório abrem login (`SessionPool.only`).
-No servidor, sessões, clientes ADVBOX, tokens Juridiq e o bloqueio de 15 min guardam a assinatura das credenciais do
-escritório (`credentials.signature()`): uma troca feita pelo `jurisync-admin` vale na chamada seguinte, sem reiniciar.
+máximo `JURISYNC_MAX_LOGINS` logins ao mesmo tempo; depois de uma recusa, a próxima tentativa com a mesma credencial
+espera um tempo curto e crescente, conforme o motivo e o portal (`core/login_refusals.py`). Só portais configurados
+para o escritório abrem login (`SessionPool.only`). No servidor, sessões, clientes ADVBOX, tokens Juridiq e a espera
+após recusa guardam a assinatura das credenciais do escritório (`credentials.signature()`): uma troca feita pelo
+`jurisync-admin` vale na chamada seguinte, sem reiniciar.
 Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explicação em português.
 
 ## Feito nesta rodada de consertos (branch `chore/hardening`)

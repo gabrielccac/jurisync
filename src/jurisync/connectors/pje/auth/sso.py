@@ -181,6 +181,9 @@ def _login_once(username, password, account, app_url, expected_app_host, portal)
             f"{config.key} refused the login: {refusal}", reason="password_expired" if expired else "unexpected"
         )
     if not authenticated:
+        from jurisync.connectors.pje.auth import certificate
+
+        certificate._require_access(config, response)
         raise RuntimeError(
             f"Login did not reach an authenticated PJe page (HTTP {response.status_code} at {url_shape(response.url)})"
         )

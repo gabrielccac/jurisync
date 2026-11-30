@@ -8,6 +8,7 @@ check the logins, and register the servers with Claude.
     jurisync-setup skills --customer elisandra                            # install/update the customer's skills from GitHub
     jurisync-setup check-customer [elisandra ...]                         # check customer folders (all by default)
     jurisync-setup env-example elisandra [--write]                        # .env.example from its portals.toml
+    jurisync-setup mover-credenciais elisandra                            # its logins: checkout .env -> customers/
 
 Secrets go to one file (``~/.config/jurisync/.env`` unless ``--env-file``), created with owner-only permissions,
 and are never printed. Servers read that file at startup, so Claude Desktop and Claude Code share the same login.
@@ -652,11 +653,120 @@ def check_customer_main(argv, *, say):
     )
     parser.add_argument("names", nargs="*", help="escritórios (padrão: todos em customers/)")
     args = parser.parse_args(argv)
-    problems = [problem for name in args.names or customers.names() for problem in customers.validate(name)]
+    names = args.names or customers.names()
+    problems = [problem for name in names for problem in customers.validate(name)]
+    # Named offices get every file checked; a check of all of them only the files that name an office (a shared file
+    # serves several, and its logins belong to at most one).
+    problems += [note for name in names for note in customers.migration_notes(name, only_marked=not args.names)]
     for problem in problems:
         say(f"  {problem}")
     say(f"{len(problems)} problema(s)." if problems else "Tudo certo.")
     return 1 if problems else 0
+
+
+def move_credentials_main(argv, *, say, clock=time.strftime):
+    """Move the lines of an office's declared credentials from a shared env file (the checkout's ``.env``) to
+    ``customers/<name>/.env``, where the loader reads them since JURI-42. Both files are backed up first, values are
+    never printed, and a second run finds nothing to move."""
+    from jurisync.core import credentials
+    from jurisync.core.mcp import env_file_customer, env_file_pairs, is_machine_name
+
+    parser = argparse.ArgumentParser(
+        prog="jurisync-setup mover-credenciais",
+        description="Move as credenciais de um escritório do .env compartilhado para customers/<nome>/.env.",
+    )
+    parser.add_argument("name", help="escritório em customers/")
+    parser.add_argument("--arquivo", help="arquivo de origem (padrão: JURISYNC_ENV_FILE ou o .env da raiz do checkout)")
+    parser.add_argument(
+        "--sao-deste-escritorio",
+        action="store_true",
+        help="o arquivo não tem JURISYNC_CUSTOMER=<nome>, mas as credenciais dele são deste escritório",
+    )
+    args = parser.parse_args(argv)
+    source = Path(args.arquivo or os.environ.get("JURISYNC_ENV_FILE") or customers.REPO_ROOT / ".env").expanduser()
+    target = customers.customer_env_path(args.name)
+    customers.load_setup(args.name)  # an unknown office or a broken portals.toml fails before anything is touched
+    if not source.is_file():
+        raise ValueError(f"{source} não existe")
+    if source.resolve() == target.resolve():
+        raise ValueError("a origem já é o .env do escritório")
+    if credentials.is_office_file(source, args.name):
+        say(f"{source} é o arquivo do escritório instalado ({args.name}): ele continua valendo inteiro. Nada a mover.")
+        return 0
+    owner = env_file_customer(source)
+    if owner != args.name and not args.sao_deste_escritorio:
+        raise ValueError(
+            f"{source} {'é marcado como de ' + owner if owner else 'não diz de qual escritório é'}: pode ter logins "
+            f"de outra pessoa. Se as credenciais declaradas por {args.name} nele forem mesmo desse escritório, repita "
+            "com --sao-deste-escritorio"
+        )
+    groups = customers.declared_groups(args.name)
+    theirs = {key: value for key, value in env_file_pairs(target) if value}
+    moved, same, conflicts = [], [], []
+    for key, value in env_file_pairs(source):
+        # A name stands for the same value as its alternatives (another prefix, _2FA_DATA|_2FA_QR): the office already
+        # setting any of them is the office's value, and moving this line in could replace it.
+        alternatives = set().union(*(group for group in groups if key in group))
+        if not value or not alternatives or is_machine_name(key) or key in moved + same + conflicts:
+            continue
+        held = {theirs[name] for name in alternatives if name in theirs}
+        if not held:
+            moved.append(key)
+        elif held == {value}:
+            same.append(key)
+        else:
+            conflicts.append(key)
+    if conflicts:
+        say(
+            f"Ficam em {source}: {', '.join(conflicts)} (customers/{args.name}/.env já tem outro valor, que é o "
+            "usado; confira e apague a linha que sobrar)"
+        )
+    if not moved and not same:
+        say("Nada a mover.")
+        return 0
+    stamp = clock("%Y%m%d-%H%M%S")
+    lines = source.read_text(encoding="utf-8").splitlines()
+    leaving = set(moved + same)
+
+    def name_of(line):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            return None
+        return stripped.removeprefix("export ").split("=", 1)[0].strip()
+
+    for path in (source, target):
+        if path.is_file():
+            backup = path.with_name(f"{path.name}.bak-{stamp}")
+            _write_private(backup, path.read_bytes())
+            say(f"Cópia de segurança: {backup}")
+    kept_target = target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
+    added = [line.strip() for line in lines if name_of(line) in moved]
+    _write_private(target, ending(target).join([*kept_target, *added]) + ending(target))
+    kept_source = [line for line in lines if name_of(line) not in leaving]
+    _write_private(source, ending(source).join(kept_source) + ending(source))
+    if moved:
+        say(f"Movidas para {target}: {', '.join(moved)} (valores não exibidos).")
+    if same:
+        say(f"Tiradas de {source} (customers/{args.name}/.env já tinha o mesmo valor): {', '.join(same)}.")
+    return 0
+
+
+def ending(path):
+    """The line ending a file already uses (CRLF or LF), so a rewrite keeps it; LF for a new file."""
+    return "\r\n" if path.is_file() and b"\r\n" in path.read_bytes() else "\n"
+
+
+def _write_private(path, content):
+    """Write ``content`` (bytes as they are, or text with no newline translation) to ``path`` through a private
+    temporary file beside it (owner-only), then swap it in."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    raw = content if isinstance(content, bytes) else content.encode("utf-8")
+    with os.fdopen(descriptor, "wb") as output:
+        output.write(raw)
+    os.replace(temporary, path)
+    os.chmod(path, 0o600)
 
 
 def env_example_main(argv, *, say):
@@ -687,6 +797,8 @@ def main(argv=None, *, ask=input, ask_secret=getpass.getpass, say=print):
             return check_customer_main(argv[1:], say=say)
         if argv[:1] == ["env-example"]:
             return env_example_main(argv[1:], say=say)
+        if argv[:1] == ["mover-credenciais"]:
+            return move_credentials_main(argv[1:], say=say)
         if argv[:1] == ["verificar"]:
             return verify_main(argv[1:], say=say)
         if argv[:1] == ["skills"]:
