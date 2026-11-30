@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from jurisync import portals
 from jurisync.core import credentials, errors, login_refusals, session_pool
 from jurisync.core.login_refusals import DEFAULT_BUDGET, HOUR, MINUTE, TREATMENTS, Memory, Refusal, after, duration
 from jurisync.core.session_pool import REFUSALS, LoginDeferred, LoginFailed, LoginRejected, SessionPool
@@ -23,7 +24,7 @@ class Portal:
         )
 
     def login(self, portal):
-        self.sent.append((credentials.tenant(), portal, credentials.env("PASSWORD")))
+        self.sent.append((credentials.tenant(), portal, credentials.env("TJSP_ESAJ_PASSWORD")))
         if self.reason:
             raise self.error(f"{portal} said no", reason=self.reason)
         return object()
@@ -159,19 +160,54 @@ def test_while_the_wait_runs_nothing_is_sent_and_the_error_says_when():
     assert len(portal.sent) == 1
 
 
+def test_only_the_portals_own_credentials_end_its_wait():
+    """Reproduces the review's case: three wrong passwords on tjrr-1g, then only another portal's password changes."""
+    portal = Portal()
+    portal.reason = "credentials_refused"
+    tjrr = {"TJRR_1G_USERNAME": "00000000191", "TJRR_1G_PASSWORD": "errada", "PJE_A1_PIN": "0000"}
+    with credentials.scope("office-a", {**tjrr, "TJSP_PASSWORD": "a"}):
+        for _ in range(3):
+            portal.now = portal.refused("tjrr-1g").retry_at
+        portal.now -= 5 * HOUR  # inside the budget's wait
+        assert isinstance(portal.refused("tjrr-1g"), LoginDeferred)
+    for others in ({"TJSP_PASSWORD": "b"}, {"TJSP_PASSWORD": "b", "TRF1_1G_PASSWORD": "nova"}, {}):
+        with credentials.scope("office-a", {**tjrr, **others}):
+            held = portal.refused("tjrr-1g")
+            assert isinstance(held, LoginDeferred), others  # the same wrong password is not sent again
+            assert held.refusals == 3
+    assert len(portal.sent) == 3
+    for changed in ({"TJRR_1G_PASSWORD": "outra"}, {"PJE_A1_PIN": "1111"}):
+        with credentials.scope("office-a", {**tjrr, **changed}):
+            error = portal.refused("tjrr-1g")  # what this portal logs in with changed: sent at once
+            assert not isinstance(error, LoginDeferred), changed
+            assert error.refusals == 1
+    assert len(portal.sent) == 5
+
+
+def test_a_name_belongs_to_the_portal_with_the_longest_prefix():
+    assert portals.login_reads("tjrr-1g", "TJRR_1G_PASSWORD")
+    assert not portals.login_reads("tjrr-1g", "TJSP_PASSWORD")
+    assert not portals.login_reads("trf6-1g", "TRF6_PJE_1G_PASSWORD")  # another portal's, despite the TRF6_ start
+    assert portals.login_reads("trf1-1g", "PJE_AUTH") and portals.login_reads("tjrs-1g", "EPROC_AUTH")
+    assert portals.login_reads("tjsp-esaj", "ESAJ_A1_P12") and not portals.login_reads("tjsp-esaj", "PJE_AUTH")
+    assert all(portals.login_reads("stj", name) for name in ("PJE_A1_P12", "PJE_A1_PIN", "JURISYNC_CUSTOMER"))
+    with credentials.scope("office-a", {"X": "1"}):
+        assert login_refusals.signature("nao-e-portal") == credentials.signature()  # unknown key: everything
+
+
 def test_changed_credentials_end_the_wait_at_once_and_start_the_count_again():
     portal = Portal()
     portal.reason = "credentials_refused"
-    with credentials.scope("office-a", {"PASSWORD": "errada"}):
+    with credentials.scope("office-a", {"TJSP_ESAJ_PASSWORD": "errada"}):
         for _ in range(3):
             portal.now = portal.refused().retry_at
         portal.now -= 5 * HOUR  # deep inside the window's wait
         assert isinstance(portal.refused(), LoginDeferred)
-    with credentials.scope("office-a", {"PASSWORD": "outra-errada"}):
+    with credentials.scope("office-a", {"TJSP_ESAJ_PASSWORD": "outra-errada"}):
         error = portal.refused()  # sent at once: these credentials were never refused
         assert (error.refusals, round(error.retry_at - portal.now)) == (1, 2 * MINUTE)
     portal.reason = None
-    with credentials.scope("office-a", {"PASSWORD": "certa"}):
+    with credentials.scope("office-a", {"TJSP_ESAJ_PASSWORD": "certa"}):
         portal.check()
     assert [password for _tenant, _portal, password in portal.sent] == ["errada"] * 3 + ["outra-errada", "certa"]
     assert session_pool.waits() == []
@@ -229,7 +265,7 @@ def test_a_state_that_cannot_be_kept_never_costs_a_login(monkeypatch):
 def test_the_operators_list_names_no_credential():
     portal = Portal()
     portal.reason = "otp_refused"
-    with credentials.scope("office-a", {"PASSWORD": "segredo-ficticio"}):
+    with credentials.scope("office-a", {"TJSP_ESAJ_PASSWORD": "segredo-ficticio"}):
         portal.refused()
     (row,) = session_pool.waits(START + 60)
     assert row == {
@@ -270,7 +306,8 @@ def test_the_next_step_says_how_long_why_and_what_ends_the_wait():
     said = step(error, portal.now)
     assert said.startswith("aguarde 2 min (até ")
     assert ", horário de Brasília) antes de nova tentativa neste portal; o portal recusou o usuário ou a senha" in said
-    assert said.endswith("Um usuário ou senha corrigido no cadastro do escritório libera na hora.")
+    assert "Um usuário ou senha corrigido no cadastro do escritório libera na hora." in said
+    assert said.endswith("o suporte libera na hora com um novo teste do login.")
     assert "não repita" not in said
     portal.now += 90
     assert step(portal.refused(), portal.now).startswith("aguarde 30 s (até ")
@@ -293,7 +330,7 @@ def test_each_refusal_says_what_resolves_it(reason, ends):
     portal = Portal()
     portal.reason = reason
     said = step(portal.refused(), portal.now)
-    assert said.startswith("aguarde ") and said.endswith(ends)
+    assert said.startswith("aguarde ") and ends in said
     assert session_pool.EXPLANATIONS[reason] in said
 
 

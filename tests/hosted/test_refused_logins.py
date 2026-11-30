@@ -10,7 +10,7 @@ from unittest import mock
 
 from starlette.testclient import TestClient
 
-from jurisync.core import credentials, session_pool
+from jurisync.core import credentials, login_refusals, session_pool
 from jurisync.core.login_refusals import MINUTE, Memory
 from jurisync.core.session_pool import LoginDeferred, LoginRejected, SessionPool
 from jurisync.hosted import access, cli
@@ -93,10 +93,25 @@ class RestartTest(StoredCase):
             self.assertEqual(self.store.refusals(), [])
         self.assertEqual(portal.sent, 3)
 
+    def test_another_portals_new_password_leaves_the_wait_and_the_count(self):
+        portal, tjrr = Portal(), {"TJRR_1G_USERNAME": "00000000191", "TJRR_1G_PASSWORD": "senha-ficticia-errada"}
+        with access.stored_refusals(self.store, self.vault):
+            with self.scope({**tjrr, "TJSP_ESAJ_PASSWORD": "a"}):
+                for _ in range(3):
+                    with self.assertRaises(LoginRejected) as refused:
+                        portal.pool.check("tjrr-1g")
+                    clock = refused.exception.retry_at + 1
+                    portal.pool._wall_clock = lambda clock=clock: clock
+            with self.scope({**tjrr, "TJSP_ESAJ_PASSWORD": "b"}):  # import-bundle of another portal
+                portal.pool._wall_clock = lambda: clock - 5 * 3600
+                with self.assertRaises(LoginDeferred) as held:
+                    portal.pool.check("tjrr-1g")
+        self.assertEqual((portal.sent, held.exception.refusals), (3, 3))
+
     def test_the_store_keeps_only_a_sealed_mark_of_the_credentials(self):
         portal = Portal()
         with access.stored_refusals(self.store, self.vault), self.scope():
-            signature = credentials.signature()
+            signature = login_refusals.signature("trf1-1g")
             with self.assertRaises(LoginRejected):
                 portal.pool.check("trf1-1g")
         (row,) = self.store.refusals()

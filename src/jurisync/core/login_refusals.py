@@ -3,7 +3,8 @@
 Nothing here blocks a portal for good and nothing waits for someone to tell the server: every refusal sets a moment
 after which the next attempt is allowed, and that attempt is a real login. The state ends by itself when
 
-* the office's credentials change (another ``credentials.signature()``): the wait is over at once;
+* the credentials that portal logs in with change (another ``signature(portal)``): the wait is over at once. A change
+  of another portal's password leaves it as it is;
 * a login gets in: the count starts again;
 * the time passes: the next call tries again.
 
@@ -19,6 +20,8 @@ are not refusals of the credentials: they leave no state and the next call simpl
 import math
 import threading
 from dataclasses import dataclass
+
+from jurisync.core import credentials
 
 MINUTE, HOUR = 60, 3600
 
@@ -78,6 +81,18 @@ class Refusal:
     refused_at: float  # the last one (wall time, like the rest)
     next_at: float  # the next attempt is allowed from here on
     counted: tuple = ()  # when each wrong answer that spends the budget was counted, oldest first
+
+
+# Set by ``jurisync.portals`` (the core knows no portal): ``credential_names(portal)`` is a predicate on the credential
+# names that portal's login reads, or None for a key it does not know.
+credential_names = None
+
+
+def signature(portal):
+    """The signature of the credentials ``portal`` logs in with, so that changing another portal's leaves its wait as
+    it is. Every credential of the office when the portal's names are not known."""
+    names = credential_names(portal) if credential_names is not None else None
+    return credentials.signature() if names is None else credentials.signature_of(names)
 
 
 def after(previous, reason, portal, now):

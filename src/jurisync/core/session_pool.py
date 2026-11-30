@@ -15,9 +15,10 @@ refused and on the portal (``core.login_refusals``): a few wrong passwords lock 
 them one after the other, and it never stops trying for good either. Sessions unused for ``idle_ttl`` seconds are closed
 the next time the pool is used.
 
-A session and a refusal belong to the ``credentials.signature()`` they were made under: once the office's credentials
-change (the operator's ``jurisync-hosted`` runs in another process), the session is closed and the wait is over, so the
-next call logs in with the new credentials. A login that gets in ends the wait too.
+A session belongs to the ``credentials.signature()`` it was made under: once the office's credentials change (the
+operator's ``jurisync-hosted`` runs in another process), the session is closed. A refusal belongs to the signature of the
+credentials that portal logs in with (``login_refusals.signature``): changing them ends the wait at once, changing
+another portal's does not. A login that gets in ends the wait too.
 """
 
 import logging
@@ -299,7 +300,7 @@ class SessionPool:
     def _due(self, key):
         """The refusal kept for these credentials when its wait is over (None when there is none);
         ``LoginDeferred`` while it is not. A refusal of other credentials is forgotten by the read."""
-        kept = _ledger("get", *key, credentials.signature())
+        kept = _ledger("get", *key, login_refusals.signature(key[1]))
         if kept is None:
             return None
         remaining = kept.next_at - self._wall_clock()
@@ -318,7 +319,7 @@ class SessionPool:
 
     def _refused(self, key, portal, error):
         """Keep what follows this refusal and tell the error when the next attempt is allowed."""
-        signature, now = credentials.signature(), self._wall_clock()
+        signature, now = login_refusals.signature(portal), self._wall_clock()
         with _refusals_guard:
             refusal = login_refusals.after(_ledger("get", *key, signature), error.reason, portal, now)
             if refusal is None or _ledger("put", *key, signature, refusal, failed=False) is False:

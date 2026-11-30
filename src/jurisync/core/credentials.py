@@ -80,6 +80,17 @@ def signature():
     return current.signature if current else ""
 
 
+def signature_of(keep):
+    """The ``digest`` of the current scope's values and files whose name ``keep(name)`` accepts; "" locally."""
+    current = _current.get()
+    if current is None:
+        return ""
+    return digest(
+        {name: value for name, value in current.values.items() if keep(name)},
+        {name: value for name, value in current.files.items() if keep(name)},
+    )
+
+
 def env(name, default=""):
     """A credential or per-account setting: the scope's value when hosted, ``os.environ`` locally."""
     current = _current.get()

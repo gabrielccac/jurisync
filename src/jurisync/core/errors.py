@@ -165,6 +165,13 @@ BRASILIA = datetime.timezone(datetime.timedelta(hours=-3))  # no daylight saving
 NETWORK = (TimeoutError, ConnectionError, urllib.error.URLError)
 
 
+# A fix made outside the stored credentials (the server's clock, a password reset in the portal, the court's
+# registration) does not end the wait by itself before its time: a new login test does.
+TEST_ENDS_IT = (
+    "Corrigido fora do cadastro (relógio, portal, tribunal), o suporte libera na hora com um novo teste do login"
+)
+
+
 def login_step(reason, retryable, retry_at, now=None):
     """The next step of a failed login. With ``retry_at`` (a refusal the pool timed) it says how long until the next
     attempt, why, and what ends the wait sooner, instead of a flat "do not repeat"."""
@@ -178,7 +185,7 @@ def login_step(reason, retryable, retry_at, now=None):
         f"tentativa neste portal; {explained}."
     )
     ends = ENDS_THE_WAIT.get(reason)
-    return f"{step} {ends}." if ends else step
+    return f"{step} {ends}. {TEST_ENDS_IT}." if ends else f"{step} {TEST_ENDS_IT}."
 
 
 def _network_errors():

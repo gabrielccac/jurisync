@@ -200,20 +200,23 @@ def test_an_input_error_keeps_the_session_but_other_errors_mark_it_stale():
 
 def test_changed_credentials_drop_the_session_and_the_wait():
     portal = Portal()
-    with credentials.scope("office", {"PASSWORD": "old"}):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "old"}):
         first = portal.use("trf1-1g")
-    with credentials.scope("office", {"PASSWORD": "old"}):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "old"}):
         assert portal.use("trf1-1g") == first  # same credentials: the login is kept
-    with credentials.scope("office", {"PASSWORD": "new"}):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "new"}):
         assert portal.use("trf1-1g") != first
     assert portal.closed == [first]
     portal.rejecting.add("trf1-1g")
-    with credentials.scope("office", {"PASSWORD": "wrong"}), pytest.raises(LoginRejected, match="wrong password"):
+    with (
+        credentials.scope("office", {"TRF1_1G_PASSWORD": "wrong"}),
+        pytest.raises(LoginRejected, match="wrong password"),
+    ):
         portal.pool.check("trf1-1g")
-    with credentials.scope("office", {"PASSWORD": "wrong"}), pytest.raises(LoginRejected, match="no new login"):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "wrong"}), pytest.raises(LoginRejected, match="no new login"):
         portal.pool.check("trf1-1g")
     portal.rejecting.clear()
-    with credentials.scope("office", {"PASSWORD": "fixed"}):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "fixed"}):
         portal.pool.check("trf1-1g")  # the operator stored a new password: the wait is over at once
     assert len(portal.logins) == 4
 
