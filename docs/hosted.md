@@ -77,8 +77,9 @@ stay for older setups.
 - Server-wide settings (`JURISYNC_CAPTCHA_API_KEY`, `JURISYNC_CAPTCHA_MODEL`) are read from the process environment
   or the service's systemd credentials (`credentials.machine`), also inside an office's scope; an office's vault
   cannot set them. The vault key is also read from `$CREDENTIALS_DIRECTORY/JURISYNC_VAULT_KEY`.
-- A3 tokens (`*_A3_PIN`, `PJE_AUTH`/`EPROC_AUTH`/`<PREFIX>_AUTH`) and `PJE_ALLOW_DRAFT_WRITES` are dropped on every
-  import: they never reach a vault entry.
+- A3 tokens (`*_A3_PIN`, `PJE_AUTH`/`EPROC_AUTH`/`<PREFIX>_AUTH` set to `a3`) and `PJE_ALLOW_DRAFT_WRITES` are
+  dropped on every import: they never reach a vault entry. Any other `<PREFIX>_AUTH` is a login route the server can
+  take (`TJMG_JPE_2G_AUTH=certificado`) and is stored with the portal's settings.
 - `serve` refuses to start while an office's customer profile (`portals.toml`) is missing from
   `JURISYNC_CUSTOMERS_DIR`: the profile pins per-portal methods and settings, and without it the server would try
   another login.

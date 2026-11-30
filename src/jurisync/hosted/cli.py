@@ -56,10 +56,15 @@ SERVICE_NAMES = {
 # Never stored for an office: PJe draft writes stay off on the server, and an A3 token (its PIN, the switch that sends
 # a portal to it) only works on the machine where it is plugged in.
 NEVER_HOSTED = ("PJE_ALLOW_DRAFT_WRITES",)
-NEVER_HOSTED_SUFFIXES = ("_A3_PIN", "_AUTH")
+NEVER_HOSTED_SUFFIXES = ("_A3_PIN",)
+# PJE_AUTH, EPROC_AUTH and <PREFIX>_AUTH: "a3" is that switch; any other value picks a login the server can do
+# (TJMG_JPE_2G_AUTH=certificado) and is stored like the other per-portal settings.
+AUTH_SUFFIX = "_AUTH"
 
 
-def never_hosted(name):
+def never_hosted(name, value=""):
+    if name.endswith(AUTH_SUFFIX):
+        return value.strip().lower() == "a3"
     return name in NEVER_HOSTED or name.endswith(NEVER_HOSTED_SUFFIXES)
 
 
@@ -98,16 +103,23 @@ def wanted_names(portal_keys, customer):
     return names
 
 
-# Per-portal settings that go with the secrets: login method, the TOTP profile chosen at setup, the cache identity,
-# the eproc user profile (OAB registration) picked after login.
-SETTING_SUFFIXES = ("_CERT", "_OTP_PROFILE_MATCH", "_OTP_PROFILE_INDEX", "_SESSION_ACCOUNT", "_USER_PROFILE")
+# Per-portal settings that go with the secrets: login method and route, the TOTP profile chosen at setup, the cache
+# identity, the eproc user profile (OAB registration) picked after login.
+SETTING_SUFFIXES = (
+    "_CERT",
+    AUTH_SUFFIX,
+    "_OTP_PROFILE_MATCH",
+    "_OTP_PROFILE_INDEX",
+    "_SESSION_ACCOUNT",
+    "_USER_PROFILE",
+)
 
 
 def normalize(values, files, wanted=None):
     """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes."""
     out_values, out_files = {}, {}
     for name, value in values.items():
-        if never_hosted(name):
+        if never_hosted(name, value):
             continue
         if wanted is not None and name not in wanted and not name.endswith(SETTING_SUFFIXES):
             continue
