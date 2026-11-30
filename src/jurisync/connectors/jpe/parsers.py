@@ -31,7 +31,8 @@ from jurisync.core import keycloak
 from jurisync.core.keycloak import alert_text
 
 OWN_LOGIN_ACTION = "j_security_check"
-RESULTS = re.compile(r"(\d+)\s*resultado\(s\)", re.I)
+RESULTS = re.compile(r"(\d+)\s*resultado(?:\(s\)|s)?\b", re.I)
+PAGES = re.compile(r"p[áa]gina\s*(\d+)\s*de\s*(\d+)", re.I)
 NUMBER = re.compile(r"-?\d+")
 CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 
@@ -42,9 +43,10 @@ COMMUNICATION_MENU = {
     "pendentes_manifestacao": "pendentes de manifestacao",
     "lidas": "lidas",
     "manifestadas": "manifestadas",
+    "sem_manifestacao": "sem manifestacao (decurso de prazo)",
 }
 HOME_MENU = "inicio"
-CONSULTA_MENU = ("consulta", "processo", "consulta processual")
+CONSULTA_MENU = ("meus processos", "consulta", "processo", "consulta processual")
 MENU_LABELS = frozenset({HOME_MENU, *COMMUNICATION_MENU.values(), *CONSULTA_MENU})
 
 # Grid headers -> result keys. Unknown headers are kept under their own label.
@@ -71,8 +73,11 @@ COLUMNS = {
     "situacao": "status",
     "comarca": "district",
     "natureza": "nature",
+    "sequencial": "sequence",
     "polo ativo": "activeParty",
     "polo passivo": "passiveParty",
+    "nome da parte": "name",
+    "denominacao": "role",
     "partes": "parties",
     "data": "date",
     "data/hora": "date",
@@ -96,6 +101,7 @@ TABS = (
     "peticoes e documentos",
     "andamentos",
     "prioridades",
+    "prioridades/tutela",
     "comprovantes",
 )  # "Acesso de Terceiros" is never opened: it is the log of other people's accesses
 DOCUMENT_TAB = "peticoes e documentos"
@@ -289,10 +295,13 @@ def _cells(row):
 
 
 def _headers(table):
-    """(header row, normalized header texts) of a table: its th row, else None."""
+    """(header row, normalized header texts) of a table: its first th row with two or more cells, else None.
+
+    RichFaces grids may open with a one-cell ``th`` caption row above the column headers (JPe's process list).
+    """
     for row in _own_rows(table):
         cells = _cells(row)
-        if cells and all(cell.name == "th" for cell in cells):
+        if len(cells) >= 2 and all(cell.name == "th" for cell in cells):
             return row, [norm(text_of(cell)) for cell in cells]
     return None, []
 
@@ -340,6 +349,23 @@ def result_total(table):
         scope = scope.parent
         if scope is None:
             break
+    return None
+
+
+def pager(table):
+    """``(current page, last page, page field, "Ir" button)`` of a RichFaces grid footer that pages, else ``None``.
+
+    JPe's footer reads "32 resultados, página 1 de 4" beside a page field and an "Ir" button (an Ajax submit).
+    """
+    for row in _own_rows(table):
+        match = PAGES.search(text_of(row))
+        if not match:
+            continue
+        field = row.find("input", attrs={"type": "text", "name": re.compile(r":page")})
+        button = row.find("input", attrs={"type": "button", "value": re.compile(r"^\s*ir\s*$", re.I)})
+        if field is None or button is None:
+            return None
+        return int(match.group(1)), int(match.group(2)), field.get("name"), button
     return None
 
 
@@ -438,7 +464,8 @@ def tabs(html):
     """The process window's tabs as ``{normalized label: (header element, content element or None)}``.
 
     RichFaces 3.3 renders a tab header as a cell (``rich-tab-header``, id ``<tab id>_lbl``) and, in client switch
-    mode, every tab's content under the tab id; in Ajax mode only the active one is rendered.
+    mode, every tab's content under the tab id; in Ajax mode only the active one is rendered, and the switch script sits
+    on the table around the label (``<tab id>_shifted``, seen live 30/11/2026), which is then the header returned.
     """
     soup = soup_of(html)
     found = {}
@@ -450,6 +477,9 @@ def tabs(html):
         identifier = header.get("id") or ""
         if identifier.endswith("_lbl"):
             content = soup.find(id=identifier[: -len("_lbl")])
+            shifted = soup.find(id=identifier[: -len("_lbl")] + "_shifted")
+            if not header.get("onclick") and shifted is not None and shifted.get("onclick"):
+                header = shifted
         found[label] = (header, content)
     return found
 

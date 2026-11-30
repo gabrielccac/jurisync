@@ -8,8 +8,8 @@ A customer is a directory under ``customers/``. Two files describe its access:
   without repeating it in ``[env].set``.
 * ``.env`` (gitignored, the secrets): the values of those variables.
 
-An optional ``settings.toml`` (committed) holds the customer's choices, e.g.
-``[pje] ciencia_on_read = "allow"`` (or ``[eproc]``, ``[tucujuris]``) to read pending communications without asking.
+An optional ``settings.toml`` (committed) holds the customer's choices, e.g. ``[hosted] mode``. A leftover
+``ciencia_on_read`` is ignored: no read waits for an authorization (JURI-31).
 
 ``JURISYNC_CUSTOMER`` selects the customer for a server process. Its ``.env`` is loaded
 before the shared one, and variables already in the environment always win.
@@ -28,7 +28,16 @@ from jurisync.paths import REPO_ROOT
 
 # Methods a customer may declare. Connectors decide how each one logs in. "a3_totp" is the A3 (a token, or a cloud A3
 # such as Certisign's desktopID through PJE_A3_MODULE) plus the portal's TOTP, on PJe and Eproc.
-METHODS = ("password_totp", "certificate_totp", "certificate_mtls", "certificate_challenge", "browser_totp", "a3_totp")
+# "password_email" is a password whose second factor is a code mailed to the lawyer (TJSE tjnet).
+METHODS = (
+    "password_totp",
+    "password_email",
+    "certificate_totp",
+    "certificate_mtls",
+    "certificate_challenge",
+    "browser_totp",
+    "a3_totp",
+)
 # Systems whose portals switch to the A1 login with <PREFIX>_CERT (Portal.uses_certificate), and the methods that mean
 # it. The switch only acts where an A1 is configured: an A3 login (PJE_AUTH/EPROC_AUTH=a3) is chosen before it.
 CERTIFICATE_SYSTEMS = ("pje", "eproc")
@@ -157,9 +166,6 @@ def fixed_variables(name):
     return {**switches, **{str(key): str(value) for key, value in (table.get("set") or {}).items()}}
 
 
-CIENCIA_POLICIES = ("ask", "allow")
-
-
 def settings(name=None):
     """The customer's committed ``settings.toml`` (empty when it has none)."""
     name = name or credentials.customer_name()
@@ -169,18 +175,6 @@ def settings(name=None):
         return tomllib.loads((credentials.customer_dir(name) / "settings.toml").read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-
-
-CIENCIA_SYSTEMS = ("pje", "eproc", "tucujuris")
-
-
-def ciencia_on_read(name=None, system="pje"):
-    """``[pje]``, ``[eproc]`` or ``[tucujuris]`` ``ciencia_on_read``: ``ask`` (default) refuses to read a communication whose ciência
-    is pending until the user agrees; ``allow`` reads it and reports that the ciência may have been registered."""
-    value = settings(name).get(system, {}).get("ciencia_on_read", "ask")
-    if value not in CIENCIA_POLICIES:
-        raise ValueError(f"settings.toml [{system}] ciencia_on_read must be one of {', '.join(CIENCIA_POLICIES)}")
-    return value
 
 
 HOSTED_MODES = ("hosted", "local")
@@ -249,12 +243,10 @@ def validate(name):
     problems = []
     if not setups and not required:
         problems.append(f"{name}: portals.toml declares no portal and no [env] secrets")
-    checks = [functools.partial(ciencia_on_read, system=system) for system in CIENCIA_SYSTEMS]
-    for read in (*checks, hosted_mode):
-        try:
-            read(name)
-        except (ValueError, tomllib.TOMLDecodeError) as error:
-            problems.append(f"{name}: {error}")
+    try:
+        hosted_mode(name)
+    except (ValueError, tomllib.TOMLDecodeError) as error:
+        problems.append(f"{name}: {error}")
     example = folder / ".env.example"
     if example.is_file():
         listed = {

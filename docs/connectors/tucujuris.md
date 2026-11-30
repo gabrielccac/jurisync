@@ -53,8 +53,8 @@ resposta 401 dispara um novo login, uma única vez, e a chamada é repetida.
 | Tool | Endpoints (todos GET) |
 |---|---|
 | `tucujuris_list_processes(archived, query, offset)` | `autos/buscar-autos-pesssoa-esta-envolvida?situacao_processo=0/1` ("Meus processos"; a rota tem três "s" no próprio portal). Envelope comum (`processes`, `returned`, `total`, `next`; `count` por um ciclo): o portal manda tudo de uma vez, e o que não cabe no orçamento de 60k vem em `next.offset`. `processNumber` (com `number` por um ciclo) e datas ISO (`dateText` com o texto do portal) |
-| `tucujuris_get_process(process_number, include_documents, acknowledgeCiencia)` | primeiro `comunicacoes-processuais/buscar-comunicacoes?situacao=porprocesso` (as não lidas; com alguma e sem autorização, para aqui); depois o número é procurado em "Meus processos" e vêm `publico/buscar-detalhes-autos-consulta-publica` (cabeçalho, capa com partes e advogados, movimentos) e `publico/buscar-anexos-processo-consulta-publica` (arquivos) |
-| `tucujuris_list_documents(process_number, movement_id, acknowledgeCiencia)` | idem; com movimento: `publico/buscar-anexos-movimento-consulta-publica` |
+| `tucujuris_get_process(process_number, include_documents)` | primeiro `comunicacoes-processuais/buscar-comunicacoes?situacao=porprocesso` (as não lidas, para o bloco `ciencia`); depois o número é procurado em "Meus processos" e vêm `publico/buscar-detalhes-autos-consulta-publica` (cabeçalho, capa com partes e advogados, movimentos) e `publico/buscar-anexos-processo-consulta-publica` (arquivos) |
+| `tucujuris_list_documents(process_number, movement_id)` | idem; com movimento: `publico/buscar-anexos-movimento-consulta-publica` |
 | `tucujuris_read_documents(process_number, document_ids)` | `publico/download-anexo-movimento-consulta-publica?nome_tabela&id_tabela&nome_campo&chave_consumo`, ou `/repositorio/<link_stream>` |
 | `tucujuris_download_document(process_number, document_id)` | idem; salva em `JURISYNC_DOCUMENTS_DIR` |
 | `tucujuris_list_intimacoes(situacao, periodo, process_number)` | `comunicacoes-processuais/buscar-periodos-comunicacoes`, `.../buscar-tipos-comunicacao-periodo` e `.../buscar-comunicacoes` |
@@ -81,23 +81,19 @@ um detalhe responde `requer_chave_consumo`.
      `processar-comunicacao` é recusada com qualquer método, antes de qualquer envio. As outras rotas que alteram
      algo (`segundo-fator-confirmar/resetar`, `definir-acesso-vara`, `seguir-processo`, `gerar-chave-consumo`,
      `salvar-senha`) também estão em `FORBIDDEN`.
-  2. Os arquivos de um movimento que originou uma comunicação ainda não lida (`id_movimento_origem`) só são lidos ou
-     baixados com `acknowledgeCiencia=true` (`CienciaPending` sem ele; decisão de 25/11/2026), ou por padrão quando o
-     `settings.toml` do escritório tem `[tucujuris] ciencia_on_read = "allow"`, como no PJe e no Eproc; um
-     `acknowledgeCiencia=false` explícito vence a configuração. Eles aparecem com `pendingCiencia: true`. Enquanto houver comunicação não lida, valem
-     também para um arquivo sem `id_movimento` no índice e, quando uma comunicação não lida não traz
-     `id_movimento_origem`, para todos os arquivos do processo: nesses casos não dá para descartar que o arquivo seja o
-     ato da comunicação. Não confirmamos que abrir o arquivo
-     registra a ciência no Tucujuris (o SPA só registra pelo botão), então o usuário decide.
-  3. `tucujuris_get_process` e `tucujuris_list_documents` leem as comunicações do processo **antes** de abrir
-     qualquer detalhe. Com comunicação não lida, recusam sem abrir nada (`success: false`, `error: ciencia_pending`,
-     bloco `ciencia` com as comunicações) até haver `acknowledgeCiencia=true` ou `ciencia_on_read = "allow"`
-     (decisão do Captain de 30/11/2026, igual para os gets de todos os sistemas). As duas devolvem o bloco `ciencia`.
-     `tucujuris_read_documents` e `tucujuris_download_document` seguem a mesma regra: com comunicação não lida, sem
-     autorização, recusam qualquer arquivo antes de abrir o processo, porque mapear o arquivo para o movimento exigiria
-     abrir o detalhe. Com autorização, vale a trava por arquivo do item 2 para o bloco `ciencia`.
+  2. Nenhuma leitura é recusada por ciência (JURI-31, 30/11/2026, que retirou a trava do #48 com `acknowledgeCiencia`
+     e `[tucujuris] ciencia_on_read`; o `acknowledgeCiencia` é aceito e ignorado por um ciclo). Os arquivos de um
+     movimento que originou uma comunicação ainda não lida (`id_movimento_origem`) aparecem com
+     `pendingCiencia: true`, e também um arquivo sem `id_movimento` e, quando uma comunicação não lida não traz
+     `id_movimento_origem`, todos os arquivos: nesses casos não dá para descartar que o arquivo seja o ato. Ler um
+     deles dá `ciencia.estado = "dada"`. Não confirmamos que abrir o arquivo registra a ciência no Tucujuris (o SPA só
+     registra pelo botão), então o agente do cliente decide.
+  3. Todas as tools que abrem o processo leem as comunicações dele **antes** de abrir qualquer detalhe e devolvem o
+     bloco `ciencia`: `pendente` (há não lidas; os autos foram abertos, os arquivos delas não), `dada` (um arquivo
+     ligado a uma delas foi lido) ou `nenhuma`. Uma resposta em layout inesperado dá `desconhecida`, nunca
+     `nenhuma`, e a leitura segue.
   4. Testes: `GuardTest.test_marking_a_comunicacao_read_is_refused_for_every_method`,
-     `test_a_refused_request_is_never_sent`, `ReadTest.test_documents_of_a_pending_movement_open_only_when_acknowledged`
+     `test_a_refused_request_is_never_sent`, `ReadTest.test_documents_of_a_pending_movement_open_and_report_dada`
      e, em cada leitura, `assert_read_only` (só os dois POSTs do login saem).
 
 ## Hosted

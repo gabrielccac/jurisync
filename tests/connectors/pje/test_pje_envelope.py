@@ -78,6 +78,22 @@ class EnvelopeTest(unittest.TestCase):
         self.assertEqual(second["items"][-1]["processNumber"], items[-1]["processNumber"])
         self.assertEqual(second["next"], {"regions": ["Comarca Fictícia"], "maxPages": 2, "offset": 0})
 
+    def test_the_pauta_carries_the_envelope_and_asks_for_the_pages_left(self):
+        items = [{"start": f"2026-12-0{n}T09:00:00", "partes": "A X B"} for n in range(1, 4)]
+        result = {"items": items, "total": 40, "returned": 3, "pages": 2, "complete": False}
+        answer = self.call("pje_list_audiencias", result, maxPages=1)
+        self.assertEqual((answer["returned"], answer["total"], answer["next"]), (3, 40, {"maxPages": 2}))
+        self.assertEqual(answer["items"][0]["parties"][0]["name"], "A")
+        whole = self.call("pje_list_audiencias", {**result, "total": 3, "complete": True})
+        self.assertIsNone(whole["next"])
+
+    def test_pauta_items_that_do_not_fit_the_answer_come_with_an_offset(self):
+        items = [{"start": "2026-12-01T09:00:00", "sala": "x" * 2_000} for _ in range(40)]
+        result = {"items": items, "total": 40, "returned": 40, "pages": 2, "complete": True}
+        answer = self.call("pje_list_audiencias", result)
+        self.assertLess(answer["returned"], 40)
+        self.assertEqual(answer["next"], {"offset": answer["returned"]})
+
 
 if __name__ == "__main__":
     unittest.main()

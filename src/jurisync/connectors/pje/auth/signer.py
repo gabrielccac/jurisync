@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from jurisync.core import certificate
-from jurisync.core.certificate import java_pkipath64, pkipath_encode
+from jurisync.core.certificate import issuer_path, java_pkipath64, pkipath_encode, sign_mensagem
 from jurisync.core.http import IMPERSONATE
 from jurisync.core.session_pool import LoginRejected
 
@@ -22,16 +22,6 @@ def a1_path():
     return Path(path.strip().strip('"')).expanduser()
 
 
-def sign_mensagem(mensagem, key):
-    """PJeOffice SSO sends raw MD5withRSA bytes, not a CMS envelope."""
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.asymmetric import padding
-
-    if isinstance(mensagem, str):
-        mensagem = mensagem.encode("utf-8")
-    return key.sign(mensagem, padding.PKCS1v15(), hashes.MD5())
-
-
 def certificate_chain64(cert, chain):
     """Base64 PkiPath (Java CertPath): DER SEQUENCE OF certificates.
 
@@ -43,19 +33,6 @@ def certificate_chain64(cert, chain):
     blobs = [cert.public_bytes(Encoding.DER)]
     blobs.extend(c.public_bytes(Encoding.DER) for c in chain)
     return base64.b64encode(pkipath_encode(blobs)).decode("ascii")
-
-
-def issuer_path(cert, chain):
-    """``cert`` followed by its issuers from ``chain``, up to the root: the order a Java KeyStore keeps a chain in.
-
-    A .p12 may store the CA certificates in any order; certificates that are not issuers of the path are dropped.
-    """
-    by_subject = {c.subject: c for c in chain}
-    path, current = [cert], cert
-    while current.issuer != current.subject and current.issuer in by_subject and len(path) <= len(chain):
-        current = by_subject.pop(current.issuer)
-        path.append(current)
-    return path
 
 
 class A1Signer:

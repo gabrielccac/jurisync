@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 CPF_PATTERNS = (
     (re.compile(r"(?<![\d.])(\d{3})\.\d{3}\.\d{3}-(\d{2})(?!\d)"), r"\1.***.***-\2"),
     (re.compile(r"(\bCPF\W{0,3})(\d{3})\.?\d{3}\.?\d{3}-?(\d{2})(?!\d)", re.I), r"\1\2******\3"),
+    (re.compile(r"(\bPessoas? F[ií]sicas?\W{0,3})(\d{3})\.?\d{3}\.?\d{3}-?(\d{2})(?!\d)", re.I), r"\1\2******\3"),
     (re.compile(r"^\s*(\d{3})\.?\d{3}\.?\d{3}-?(\d{2})\s*$"), r"\1.***.***-\2"),
 )
 
@@ -20,6 +21,16 @@ def mask_cpf(value):
     for pattern, replacement in CPF_PATTERNS:
         value = pattern.sub(replacement, value)
     return value
+
+
+EMAIL = re.compile(r"\b([A-Za-z0-9])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
+
+
+def mask_email(value):
+    """The text with every e-mail address masked as ``a***@domain``; anything else is kept."""
+    if not isinstance(value, str):
+        return value
+    return EMAIL.sub(r"\1***@\2", value)
 
 
 def url_shape(value):

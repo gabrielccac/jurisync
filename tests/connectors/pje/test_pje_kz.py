@@ -10,7 +10,6 @@ import pytest
 from jurisync import portals
 from jurisync.connectors.pje import acervo, inbox, kz, process
 from jurisync.connectors.pje.auth import certificate, sessions
-from jurisync.connectors.pje.expedientes import NoticeUnchecked, PendingNotice
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kz"
 NUMBER = "0000001-00.2026.5.07.0001"
@@ -94,6 +93,8 @@ class Session:
             return Response(body=fixture("timeline"))
         if path.endswith("/expedientes"):
             return Response(body=self.expedientes(params))
+        if path.endswith("/audiencias"):
+            return Response(body=[])
         if "/documentos/id/" in path:
             return Response(content=self.pdf, content_type="application/pdf")
         return Response(404, {"codigoErro": "X"})
@@ -174,7 +175,8 @@ def test_default_inbox_is_meus_expedientes_with_ciencia_state():
     (row,) = box["rows"]
     assert row["expedienteId"] == "7000001"
     assert row["processNumber"] == NUMBER and row["processId"] == "1000001"
-    assert row["ciencia"] == {"por": None, "em": "2026-11-06"} and not row["cienciaPendente"]
+    # The panel row names no one; its expediente says the system gave the ciência.
+    assert row["ciencia"] == {"por": "sistema", "em": "2026-11-06"} and not row["cienciaPendente"]
     assert row["limite"] == "2026-11-18" and row["respondido"] is False
     assert "AUTOR" not in json.dumps(row)
     assert result["total"] == 1
@@ -226,7 +228,8 @@ def test_process_read_keeps_the_existing_shape():
     result = process.fetch_process(NUMBER, "page", portal="trt7-1g", session=Session())
     assert result["success"] and result["processNumber"] == NUMBER and result["processo_id"] == "1000001"
     assert result["metadata"]["judicial_class"] == "Ação Trabalhista - Rito Ordinário (ATOrd)"
-    assert result["parties"]["active"] == ["AUTOR TESTE (RECLAMANTE)"]
+    assert result["parties"]["active"] == ["AUTOR TESTE - CPF: 111.***.***-11 (RECLAMANTE)"]
+    assert result["parties"]["passive"] == ["REU TESTE (RECLAMADO)"]
     assert result["timeline"][0]["date"] == "05 nov. 2026"
     ids = {d["id"] for d in result["documentInventory"]}
     assert "9100002" in ids and "9000005" in ids
@@ -235,6 +238,7 @@ def test_process_read_keeps_the_existing_shape():
     pending = [e for e in result["expedientes"]["items"] if e["ciencia"] is None]
     assert [e["expedienteId"] for e in pending] == ["7000003"]
     assert not result["pagination"]["more_pages_possible"] and result["pagination"]["complete"]
+    assert result["audiencias"] == [] and not result["diagnostics"]
 
 
 def test_unknown_process_is_reported_not_raised():
@@ -284,19 +288,27 @@ def test_a_failed_document_read_names_the_step_and_error_class_only(monkeypatch)
     assert (document["extractionStatus"], document["failure"]) == ("http_error", "HTTP 403")
 
 
-def test_act_of_a_pending_expediente_is_refused_without_acknowledgement(monkeypatch):
+def test_act_of_a_pending_expediente_opens_and_reports_dada(monkeypatch):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "ato"))
     session = Session()
-    # The pending expediente's document (9100003) is not requested at all: the guard fires first.
     result = kz.search_process(session, NUMBER, portal="trt7-1g", ato_expediente="7000003")
-    assert "ato" not in result["ato"] and "error" in result["ato"]
-    assert result["ciencia"]["estado"] == "pendente" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
-    allowed = kz.search_process(Session(), NUMBER, portal="trt7-1g", ato_expediente="7000003", ato_allow_pending=True)
-    assert allowed["ato"]["texto"] == "ato" and allowed["ciencia"]["estado"] == "dada"
+    assert result["ato"]["texto"] == "ato" and "error" not in result["ato"]
+    assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
+    assert any("/documentos/id/9100003" in path for path, _ in session.calls)
 
 
-def test_pending_document_is_refused_by_read_documents(monkeypatch):
+def test_act_request_that_fails_after_reaching_the_portal_is_desconhecida(monkeypatch):
+    def failing(*args):
+        raise RuntimeError("PJe document returned HTTP 502")
+
+    monkeypatch.setattr(kz, "fetch_document", failing)
+    result = kz.search_process(Session(), NUMBER, portal="trt7-1g", ato_expediente="7000003")
+    assert "HTTP 502" in result["ato"]["error"]
+    assert result["ciencia"]["estado"] == "desconhecida" and "HTTP 502" in result["ciencia"]["motivo"]
+    assert result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
+
+
+def test_pending_document_is_read_and_reported_by_read_documents(monkeypatch):
     original = kz.search_process
 
     def with_pending_document(*args, **kwargs):
@@ -305,8 +317,10 @@ def test_pending_document_is_refused_by_read_documents(monkeypatch):
         return result
 
     monkeypatch.setattr(process.search, "search_process", with_pending_document)
-    with pytest.raises(PendingNotice):
-        process.read_documents(NUMBER, ["9100003"], portal="trt7-1g", session=Session())
+    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    result = process.read_documents(NUMBER, ["9100003"], portal="trt7-1g", session=Session())
+    assert result["success"] and result["ciencia"]["estado"] == "dada"
+    assert result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
 
 
 def test_every_request_is_a_get_of_the_api():
@@ -338,8 +352,8 @@ def test_push_registrations_come_from_the_rest_endpoint_in_the_jsf_shape():
     assert result["items"][0] == {
         "process_number": "0000001-00.2026.5.07.0001",
         "registered_at": "2026-10-01",
-        "alternate_email": "",
-        "observation": "",
+        "alternate_email": None,
+        "observation": None,
         "process_id": 1000001,
     }
     push_calls = [params for path, params in session.calls if path.endswith("/api/push")]
@@ -366,24 +380,21 @@ def test_expedientes_are_read_page_by_page_until_the_reported_total():
     assert result["expedientes"]["total"] == 3 and result["expedientes"]["complete"] is True
 
 
-def test_a_pending_expediente_beyond_the_first_page_still_blocks_its_document(monkeypatch):
+def test_a_pending_expediente_beyond_the_first_page_still_marks_its_document(monkeypatch):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=paged_expedientes)
-    with pytest.raises(PendingNotice, match="7000013"):
-        process.read_documents(NUMBER, ["9000007"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
-    # A document of the same process that is neither that act nor attached to it is still read.
-    assert process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)["success"]
+    result = process.read_documents(NUMBER, ["9000007"], portal="trt7-1g", session=session)
+    assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
+    # A document of the same process that is neither that act nor attached to it involves no pending ciência.
+    other = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
+    assert other["success"] and other["ciencia"] == {"estado": "nenhuma"}
 
 
-def test_an_attachment_of_a_pending_act_is_refused_like_the_act(monkeypatch):
+def test_an_attachment_of_a_pending_act_is_reported_like_the_act(monkeypatch):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=paged_expedientes)
-    with pytest.raises(PendingNotice, match="attachment"):
-        process.read_documents(NUMBER, ["9000008"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
-    allowed = process.read_documents(NUMBER, ["9000008"], portal="trt7-1g", session=session, acknowledge_ciencia=True)
-    assert allowed["ciencia"]["estado"] == "dada" and allowed["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
+    result = process.read_documents(NUMBER, ["9000008"], portal="trt7-1g", session=session)
+    assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
 
 
 @pytest.mark.parametrize(
@@ -394,21 +405,19 @@ def test_an_attachment_of_a_pending_act_is_refused_like_the_act(monkeypatch):
         lambda params: {"resultado": fixture("expedientes")["resultado"]},  # no total to compare with
     ],
 )
-def test_expedientes_that_cannot_be_proven_complete_refuse_every_document_read(monkeypatch, answer):
+def test_expedientes_that_cannot_be_proven_complete_make_every_document_read_desconhecida(monkeypatch, answer):
     monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=answer)
     assert kz.read_expedientes(kz.Api(session, "trt7-1g"), "1000001")[1] is False
-    with pytest.raises(NoticeUnchecked, match="acknowledgeCiencia=true"):
-        process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
     result = process.fetch_process(NUMBER, "page", portal="trt7-1g", session=Session(expedientes=answer))
     assert result["expedientes"]["complete"] is False
     assert any(d.get("code") == "expedientes_incomplete" for d in result["diagnostics"])
-    allowed = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session, acknowledge_ciencia=True)
-    assert allowed["success"] and allowed["ciencia"]["estado"] == "desconhecida"
+    read = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
+    assert read["success"] and read["ciencia"]["estado"] == "desconhecida"
+    assert read["ciencia"]["motivo"] == "the process' Expedientes list could not be read in full"
 
 
-def test_unreadable_expedientes_refuse_the_document_read(monkeypatch):
+def test_unreadable_expedientes_make_the_document_read_desconhecida(monkeypatch):
     def refuse(self, path, params=None, *, label):
         if path.endswith("/expedientes"):
             raise RuntimeError("PJe expedientes returned HTTP 500")
@@ -416,10 +425,10 @@ def test_unreadable_expedientes_refuse_the_document_read(monkeypatch):
 
     original = kz.Api.json
     monkeypatch.setattr(kz.Api, "json", refuse)
-    session = Session()
-    with pytest.raises(NoticeUnchecked, match="ciência not checked"):
-        process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
-    assert not any("/documentos/id/" in path for path, _ in session.calls)
+    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    result = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=Session())
+    assert result["ciencia"]["estado"] == "desconhecida"
+    assert result["ciencia"]["motivo"] == "the process' Expedientes list could not be read"
 
 
 def test_filters_are_applied_before_the_per_process_reads():
@@ -672,3 +681,76 @@ def test_a_json_answer_without_content_is_not_a_document():
     session, _ = html_session(answers)
     read = kz.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
     assert read["content"] is None and "without the document's content" in read["error"]
+
+
+# TRT3 1G (30/11/2026, anonymized): a row whose ciência is pending, with no deadline and pendenteResposta=false.
+PENDING_NO_ANSWER = {
+    "id": 1000001,
+    "numeroProcesso": NUMBER,
+    "classeJudicial": "ATOrd",
+    "descricaoOrgaoJulgador": "Vara do Trabalho de Teste",
+    "idProcessoParteExpediente": 7000003,
+    "dataCriacaoExpediente": "2026-11-20T10:00:00",
+    "dataCienciaParte": None,
+    "dataPrazoLegalParte": None,
+    "pendenteResposta": False,
+    "prazoVencido": False,
+}
+
+
+def test_a_row_with_its_ciencia_pending_is_never_answered():
+    row = kz.parse_row(PENDING_NO_ANSWER)
+    assert row["cienciaPendente"] is True and row["respondido"] is False
+    found = inbox.with_situation({**row, "meio": "Diário Eletrônico"}, "Meus Expedientes")
+    assert found["situacao"] == "aguardando_publicacao" and found["cienciaPendente"] is True
+    # Even a row that says it was answered waits for its ciência first.
+    assert inbox.with_situation({**row, "respondido": True}, "Meus Expedientes")["situacao"] == "aguardando_ciencia"
+    answered = kz.parse_row({**PENDING_NO_ANSWER, "dataCienciaParte": "2026-11-21T23:59:59"})
+    assert answered["respondido"] is True
+    assert inbox.with_situation(answered, "Meus Expedientes")["situacao"] == "respondido"
+
+
+def test_a_fixed_date_deadline_is_a_deadline_with_its_kind():
+    item = {
+        "id": 7000009,
+        "tipoExpediente": "Notificação",
+        "nomePessoaParte": "REU TESTE",
+        "meioExpediente": "Diário Eletrônico",
+        "prazoLegal": 0,
+        "tipoPrazoEnum": "DATA_CERTA",
+        "tipoPrazo": "data certa",
+        "fechado": False,
+        "dataCriacao": "2026-11-04T14:19:27",
+        "dataCiencia": "2026-11-06T23:59:59",
+        "fimDoPrazoLegal": "2026-12-10T23:59:59",
+        "prazoVencido": False,
+    }
+    (fixed,) = kz.parse_expedientes([item])
+    assert fixed["semPrazo"] is False and fixed["prazoDias"] is None and fixed["limite"] == "2026-12-10"
+    assert (fixed["tipoPrazo"], fixed["prazoVencido"], fixed["fechado"]) == ("data certa", False, False)
+    days, without = kz.parse_expedientes(fixture("expedientes")["resultado"][:2])
+    assert days["semPrazo"] is False and days["prazoDias"] == 8 and days["tipoPrazo"] == "dias úteis"
+    assert without["semPrazo"] is True and without["tipoPrazo"] == "sem prazo" and without["fechado"] is True
+    ended = kz.parse_expedientes([{**item, "prazoVencido": True}])[0]
+    assert ended["prazoVencido"] is True
+
+
+def test_a_manual_ciencia_names_who_registered_it():
+    item = {**fixture("expedientes")["resultado"][0], "cienciaViaSistema": False, "pessoaCiencia": "ADVOGADA TESTE"}
+    assert kz.parse_expedientes([item])[0]["ciencia"] == {"por": "ADVOGADA TESTE", "em": "2026-11-06"}
+    unknown = {**item, "pessoaCiencia": None}
+    assert kz.parse_expedientes([unknown])[0]["ciencia"] == {"por": None, "em": "2026-11-06"}
+
+
+def test_second_degree_details_carry_the_rapporteur_and_the_panel():
+    details = kz.parse_details(
+        {"relator": {"nome": "DESEMBARGADORA TESTE"}, "orgaoJulgadorColegiado": {"descricao": "1a Turma Teste"}}
+    )
+    assert (details["rapporteur"], details["collegiate_body"]) == ("DESEMBARGADORA TESTE", "1a Turma Teste")
+    assert kz.parse_details({})["rapporteur"] is None
+
+
+def test_empty_texts_are_null_not_empty_strings():
+    assert kz.parse_row(PENDING_NO_ANSWER)["resumo"] is None
+    (day,) = kz.parse_timeline([{"id": 1, "titulo": "Juntada", "data": None}])
+    assert day["date"] is None and day["movements"][0]["time"] is None

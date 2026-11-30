@@ -1,4 +1,8 @@
-"""Projudi TJPR: the Keycloak login (``keycloak.py``) in front of the same lawyer desk as TJAM (``tjam.py``).
+"""Projudi TJPR and TJRR: the Keycloak login (``keycloak.py``) in front of the same lawyer desk as TJAM (``tjam.py``).
+
+TJRR (observed live on 2026-11-30, one login, CPF + password + TOTP): the home page's only option, "Acesso via SSO",
+is ``tjpr/autenticacao.do?_tj=<token>`` in an ``li.interno``; after the SSO the page writes TJAM's ``add_menu`` calls
+instead of TJPR's ``ul#main-menu``, with the same sections and labels.
 
 Observed live on 2026-11-24 (one login, a lawyer account, CPF + password + TOTP):
 
@@ -25,13 +29,13 @@ its filters answers "Erro geral", so every field the page's own form sends is se
 import math
 import re
 
-from jurisync.connectors.projudi import base, legacy, parsers, tjam, tjgo_desk
+from jurisync import portals
+from jurisync.connectors.projudi import base, keycloak, legacy, parsers, tjam, tjgo_desk
 from jurisync.connectors.projudi.keycloak import KeycloakAdapter
 from jurisync.core import intimacao
 from jurisync.core.http import TIMEOUT, impersonate_for
 from jurisync.core.responses import listing
 
-ENTRY = re.compile(r"""class="externo"[^>]*location\.href='(/projudi/autenticacao\.do\?_tj=[0-9a-fA-F]+)'""")
 NOVAS_PAGES = 50
 DESK_INTIMACOES = "usuario/mesaAdvogado.do?actionType=listaInicio"
 DESK_CITACOES = "usuario/mesaAdvogado.do"
@@ -47,8 +51,26 @@ DESK_LISTS = {
     "citacoesAguardandoCumprimento": ("citação", "advogado", False, {"lidasCitacoes": "true"}),
 }
 DESK_AWAITING = tuple(key for key, (_kind, _to, awaiting, _radios) in DESK_LISTS.items() if awaiting)
+# TJRR's desk (observed live on 2026-11-30) has no destination radios: its intimações tab filters by situation only
+# and lists the lawyer's own, so there are no Sociedade de advogados lists; its citações tab has no filter at all, so
+# every citação row counts as awaiting ciência (the safe side).
+LAWYER_DESK = {
+    "intimacoesAguardandoCiencia": ("intimação", "advogado", True, {"lidas": "false"}),
+    "intimacoesAguardandoCumprimento": ("intimação", "advogado", False, {"lidas": "true"}),
+    "citacoes": ("citação", "advogado", True, {}),
+}
+PORTAL_DESKS = {"tjrr-1g": LAWYER_DESK}
 PARENTHESIS = re.compile(r"\(([^()]*)\)\s*$")
 DJEN = re.compile(r"Veiculado no DJEN em (\d{2}/\d{2}/\d{4})", re.I)
+
+
+def entry_link(html, config):
+    """The home page's link to the SSO entry with its ``_tj`` token (TJPR: "Advogados, Partes"; TJRR: "Acesso via SSO"),
+    relative to the application root, or None."""
+    sso = keycloak.sso_for(config)
+    path = re.escape(config.root + sso.entry)
+    link = re.search(rf"""class="{sso.entry_class}"[^>]*location\.href='({path}\?_tj=[0-9a-fA-F]+)'""", html)
+    return link.group(1).removeprefix(config.root) if link else None
 
 
 def menu_entries(html, root):
@@ -170,9 +192,14 @@ def desk_situation(row, awaiting, today=None):
     return intimacao.fields(intimacao.RUNNING)
 
 
-def desk_fields(key, page_number):
+def desk_lists(portal):
+    """The desk lists a portal's Mesa do advogado offers: ``DESK_LISTS``, or the portal's own (``PORTAL_DESKS``)."""
+    return PORTAL_DESKS.get(portals.projudi(portal).key, DESK_LISTS)
+
+
+def desk_fields(key, page_number, lists=DESK_LISTS):
     """The fields the tab's own form posts (``(path, fields)``), with this list's filter and page."""
-    kind, _to, _awaiting, radios = DESK_LISTS[key]
+    kind, _to, _awaiting, radios = lists[key]
     paging = {"pageSize": str(DESK_PAGE_SIZE), "pageNumber": str(page_number), **SORT}
     if kind == "intimação":
         return DESK_INTIMACOES, {"selectedIcon": "tabIntimacoes", "page": "1", **radios, **paging}
@@ -191,13 +218,14 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
             page = session.get(
                 config.url(path), impersonate=impersonate_for(config), allow_redirects=False, timeout=TIMEOUT
             )
-        link = ENTRY.search(parsers.decode(page.content))
+        link = entry_link(parsers.decode(page.content), config)
         if page.status_code != 200 or link is None:
             raise base.ProjudiParseError("Projudi home page has no lawyer login link")
-        return config.url(link.group(1).removeprefix(config.root))
+        return config.url(link)
 
     def _logged_in(self, session, config, page):
-        entries = menu_entries(parsers.decode(page.content), config.root)
+        html = parsers.decode(page.content)
+        entries = menu_entries(html, config.root) or tjam.menu_entries(html)
         if not entries:
             raise RuntimeError("Projudi login did not open the lawyer menu")
         state = self._state(session)
@@ -220,10 +248,11 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
     def _read_desk(self, session, portal, key, *, max_pages=10):
         """Every page of one desk list, up to ``max_pages`` of 100 rows: ``{list, kind, destino, total, returned,
         complete, rows}``. A page whose radios differ from the filter asked is an error, not a list."""
-        kind, destination, _awaiting, radios = DESK_LISTS[key]
+        lists = desk_lists(portal)
+        kind, destination, _awaiting, radios = lists[key]
         rows, total, number = [], None, 1
         while True:
-            path, fields = desk_fields(key, number)
+            path, fields = desk_fields(key, number, lists)
             response = self.request(session, portal, "POST", path, data=fields)
             if response.status_code != 200:
                 raise RuntimeError(f"Projudi desk list failed (HTTP {response.status_code})")
@@ -257,7 +286,9 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
             read = self._read_list(session, portal, section, label, instance=instance, max_pages=NOVAS_PAGES)
             numbers.update(row["processNumber"] for row in read["rows"])
             complete = complete and read["complete"]
-        for key in DESK_AWAITING:
+        for key, (_kind, _to, awaiting, _radios) in desk_lists(portal).items():
+            if not awaiting:
+                continue
             read = self._read_desk(session, portal, key, max_pages=NOVAS_PAGES)
             numbers.update(number for row in read["rows"] for number in row["_numbers"])
             complete = complete and read["complete"]
@@ -271,7 +302,7 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
             return super().list_intimations(session, portal, lists=lists, instances=instances, max_pages=max_pages)
         today = tjgo_desk.today()
         summaries, items, awaiting, omitted = [], [], set(), {}
-        for key, (_kind, _to, pending, _radios) in DESK_LISTS.items():
+        for key, (_kind, _to, pending, _radios) in desk_lists(portal).items():
             read = self._read_desk(session, portal, key, max_pages=max_pages)
             for row in read.pop("rows"):
                 if pending:

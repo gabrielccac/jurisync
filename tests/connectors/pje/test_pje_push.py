@@ -355,5 +355,31 @@ class PushRegistryPages(unittest.TestCase):
         self.assertIsNone(push._recall(session, "tjmg-pje-1g"))
 
 
+def test_a_registry_without_a_count_is_complete_when_its_page_has_no_next():
+    # PJe 2.2 (TJMG) prints no "N resultados encontrados": one page with no scroller is the whole registry.
+    html = """<table><tr><th>Processo</th><th>Data de inclusão</th></tr>
+    <tr><td>0000001-00.2026.8.13.0001</td><td>10/11/2026 09:30</td></tr></table>"""
+    page = push.parse_push_page(html, len(push.parse_push_items(html)))
+    assert (page["results_count"], page["has_next_page"], page["complete"]) == (None, None, True)
+
+
+def test_the_push_tool_answers_in_the_common_format(monkeypatch):
+    import asyncio
+
+    from jurisync.connectors.pje import server
+
+    item = {"process_number": "0000001-00.2026.8.13.0001", "registered_at": "10/11/2026 09:30",
+            "alternate_email": "fulana.teste@example.com", "observation": "", "process_id": 7}  # fmt: skip
+    result = {"success": True, "items": [item], "total": 3, "hasMore": True, "complete": False}
+    monkeypatch.setattr(server.sessions, "run", lambda portal, read: result)
+    answer = asyncio.run(
+        server.create_server().call_tool("pje_list_watched_processes", {"portal": "trf5-1g", "limit": 1})
+    ).structured_content
+    (row,) = answer["items"]
+    assert (row["registeredAt"], row["registeredAtText"]) == ("2026-11-10T09:30:00", "10/11/2026 09:30")
+    assert row["alternateEmail"] == "f***@example.com" and row["observation"] is None
+    assert (answer["returned"], answer["total"], answer["next"]) == (1, 3, {"offset": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

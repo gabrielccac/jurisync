@@ -15,6 +15,21 @@ Validated with an A1 certificate + TOTP through the national SSO (`flavor="kz"`,
 | trt23-1g | 2026-11-25 | counters, acervo (1), process read, document read | conta com 1 processo |
 | trt23-2g | 2026-11-25 | — | login aceito; conta sem cadastro neste PJe (`not_registered`) |
 
+## Panel model, ciência and hearings (JURI-26/JURI-27, 30/11/2026)
+
+- The panel has three buckets with the API's own ids: Acervo Geral (1), Meus Expedientes (2) and Arquivados (5 on 1st
+  degree) or Baixados/Arquivados (6 on 2nd degree and TST). There are no buckets by situação: Meus Expedientes is
+  classified row by row (`inbox.row_situation`). A row whose ciência is pending is never `respondido`, even with
+  `pendenteResposta=false` (a row that asks no answer).
+- Expedientes carry `tipoPrazo` ("dias úteis", "sem prazo", "data certa"), `prazoVencido` and `fechado`. A
+  `DATA_CERTA` expediente has its end date as `limite` and `semPrazo=false` (no `prazoDias`).
+- `pje_list_audiencias` reads the app's "Minha Pauta" (`GET /pauta-usuarios-externos`, `dataInicio`, `dataFim`,
+  `numeroPagina`, `tamanhoPagina`); `status` is a code (M designada, C cancelada) beside `statusDescricao`.
+  `pje_get_process` lists the process' hearings from `GET /processos/id/{id}/audiencias` (status printed, room in
+  `salaFisica`; an HTTP 204 is no hearing).
+- `pje_get_process` first looks for the process in Meus Expedientes (`numeroProcesso` filter, panel list only) and
+  refuses to open it while a row there awaits ciência (`inbox.queue_ciencia`).
+
 ## Registrados sem validação ao vivo (30/11/2026)
 
 `trt4-2g`, `trt9-2g`, `trt11-1g/2g`, `trt14-1g/2g` e `trt21-1g/2g` seguem o mesmo padrão (`pje.trtN.jus.br`, `/primeirograu/` e `/segundograu/`, `justice="5"`, `flavor="kz"`, prefixos `TRTn_1G`/`TRTn_2G`). Um GET público em `login.seam` respondeu 200 em todos (o TRT9 devolve 403 a clientes sem User-Agent de navegador, como o 1G já registrado). Não houve login: a única cliente com conta neles (Eliane, `password_totp`) ainda não tem o `TRT*_2FA_DATA`, então o conector para antes de contatar o tribunal.

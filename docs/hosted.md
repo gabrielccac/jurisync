@@ -5,7 +5,7 @@ One remote MCP server for several offices. A caller (Claude, ChatGPT) signs in w
 Local installs are unchanged: without a tenant, connectors read `os.environ` as before.
 
 Connectors served to offices: every connector of `src/jurisync/registry.py` (PJe, Eproc, e-SAJ, Projudi, STJ,
-Tucujuris, JPe, DJEN, ADVBOX and Juridiq); `hosted/app.py`, `provision.py`, `cli.py` and `access.py` read that list.
+Tucujuris, JPe, tjnet (TJSE Portal do Advogado), DJEN, ADVBOX and Juridiq); `hosted/app.py`, `provision.py`, `cli.py` and `access.py` read that list.
 The PJe draft tools (`local_only_tools`) stay on the office's computer; ADVBOX and Juridiq write tools are listed and
 answer only for an office whose own grant (`ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` in its vault entry or
 `[env].set` of its profile) is `true` (`GRANTED_WRITES`); the server's environment never grants them. A court write

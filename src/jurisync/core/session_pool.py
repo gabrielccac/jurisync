@@ -52,7 +52,7 @@ REFUSALS = (
     "not_registered",
     "blocked",
 )
-REASONS = (*REFUSALS, "captcha", "portal_unavailable", "login_missing", "unexpected")
+REASONS = (*REFUSALS, "captcha", "code_required", "portal_unavailable", "login_missing", "unexpected")
 
 
 class SessionBusy(RuntimeError):
@@ -98,6 +98,7 @@ EXPLANATIONS = {
     "not_registered": "o tribunal não tem cadastro para este certificado/CPF",
     "blocked": "a conta está bloqueada ou desativada no portal: o advogado precisa falar com o tribunal",
     "captcha": "o portal pediu um CAPTCHA que não foi resolvido",
+    "code_required": "o portal enviou um código por e-mail: peça o código ao usuário e envie-o antes de repetir",
     "portal_unavailable": "o portal está fora do ar ou não respondeu: tente mais tarde",
     "login_missing": "falta configurar o login (usuário, senha, certificado ou autenticador)",
     "unexpected": "falha inesperada no login: veja a mensagem",
