@@ -21,6 +21,14 @@ LOGIN_MARKERS = ('id="loginform"', "id='loginform'", "/pje/login.seam")
 LOGIN_LOCATION = re.compile(r"login|/auth/realms/", re.I)  # PJe's own login.seam or the national SSO
 
 
+class Redirected(RuntimeError):
+    """The portal answered a page with a redirect that is not the login; ``location`` says where to."""
+
+    def __init__(self, message, location):
+        super().__init__(message)
+        self.location = location
+
+
 # -- A4J submits ---------------------------------------------------------------
 
 
@@ -122,7 +130,7 @@ def check_page(response, expected_url, label, *, require_state=False):
     if 300 <= response.status_code < 400 or location:
         if LOGIN_LOCATION.search(location):
             raise SessionExpired(f"{label} redirected to the login page; the session expired")
-        raise RuntimeError(f"{label} redirected; session may have expired")
+        raise Redirected(f"{label} redirected; session may have expired", location)
     if not same_endpoint(getattr(response, "url", expected_url) or expected_url, expected_url):
         raise RuntimeError(f"{label} returned an unexpected URL")
     body = response_html(response)
