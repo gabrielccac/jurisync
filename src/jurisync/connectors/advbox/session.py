@@ -31,7 +31,7 @@ from jurisync.connectors.advbox.parsers import (
     parse_verification_form,
     parse_verification_recipient,
 )
-from jurisync.core import credentials
+from jurisync.core import credentials, pending_code
 from jurisync.core.errors import WritesDisabled
 from jurisync.core.session_pool import LoginRejected, MissingLogin
 from jurisync.paths import STATE_DIR
@@ -77,43 +77,32 @@ VERIFICATION_TRIES = 3
 
 
 @dataclass
-class _Verification:
+class _Verification(pending_code.Pending):
     jar: dict
     form: dict | None
     device: str
     sent_to: str
-    started: float
     problem: str = ""
-    tries: int = 0
 
 
-_pending = {}
-_pending_lock = threading.Lock()
+_codes = pending_code.PendingCodes(VERIFICATION_SECONDS)
+_pending = _codes.entries
 
 
 def _account_key():
     return credentials.tenant(), (credentials.env("ADVBOX_EMAIL") or "").strip().lower()
 
 
-def _drop_expired():
-    """Forget every expired verification, of any office (call with ``_pending_lock`` held): a long-running server
-    never keeps the ones nobody came back for."""
-    now = time.time()
-    for key in [key for key, pending in _pending.items() if now - pending.started > VERIFICATION_SECONDS]:
-        del _pending[key]
-
-
 def pending_verification():
-    """The device verification waiting for a code for this office and account, or None."""
-    key = _account_key()
-    with _pending_lock:
-        _drop_expired()
-        return _pending.get(key)
+    """The device verification waiting for a code for this office and account, or None. Expired ones of every office
+    are dropped first, so a long-running server never keeps the ones nobody came back for."""
+    key, now = _account_key(), time.time()
+    _codes.drop_expired(lambda: now)
+    return _codes.get(key, lambda: now)
 
 
 def _drop_verification():
-    with _pending_lock:
-        _pending.pop(_account_key(), None)
+    _codes.drop(_account_key())
 
 
 def require_writes():
@@ -270,9 +259,8 @@ class AdvboxSession:
         except RuntimeError as error:
             # Kept anyway: logging in again would only make ADVBOX send another code.
             problem = str(error)
-        with _pending_lock:
-            _drop_expired()
-            _pending[_account_key()] = _Verification(dict(self.jar), form, device, sent_to, time.time(), problem)
+        _codes.drop_expired()
+        _codes.hold(_account_key(), _Verification(dict(self.jar), form, device, sent_to, problem, started=time.time()))
         self.jar = None
         if problem:
             raise RuntimeError(problem)
