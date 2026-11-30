@@ -82,8 +82,12 @@ Motivos de falha e o que fazer:
 | `portal_unavailable` | tribunal fora do ar: tentar mais tarde |
 | `login_missing` | falta credencial no cofre (a mensagem diz qual variável) |
 
-Uma recusa bloqueia novas tentativas daquele portal por 15 min. Trocar a credencial no cofre libera na hora, sem
-reiniciar o servidor.
+Depois de uma recusa, a próxima tentativa daquele portal com a mesma credencial espera um tempo curto e crescente,
+conforme o motivo (senha, código, certificado, senha expirada, sem cadastro, conta bloqueada) e o limite de bloqueio
+conhecido do portal; a resposta ao agente diz o motivo, quando a próxima tentativa é possível e o que resolve. Nada
+fica bloqueado de vez: passada a espera, o servidor tenta de novo sozinho. Trocar a credencial no cofre libera na hora,
+um login que entra zera a contagem, e a espera sobrevive a um restart. `jurisync-hosted portal check <escritório>
+<portal> --no-wait` testa na hora, mesmo durante a espera.
 
 ### A5. Entregar o acesso
 
@@ -131,10 +135,13 @@ reiniciar o servidor.
 > O conector também aparece no aplicativo do celular depois de configurado na conta.
 >
 > **Ciência das intimações**
-> Ao ler uma intimação pendente no PJe, no Projudi ou no JPe, o Claude avisa antes que a leitura pode registrar a
-> ciência e pergunta se pode seguir. No Eproc o portal registra a ciência ao abrir o documento: o Claude informa
-> depois. No e-SAJ, no Tucujuris e no STJ ele não abre intimação pendente (a ciência fica para o portal). Se quiser que ele leia e dê ciência sem perguntar (por exemplo numa rotina diária), diga isso na
-> instrução: *"pode dar ciência nas leituras"*. Ele sempre informa quais intimações tiveram ciência.
+> No PJe, no Eproc, no Projudi, no JPe e no Tucujuris, ler o documento de uma intimação pendente pode registrar a
+> ciência e começar o prazo. O Jurisync não bloqueia essas leituras: o Claude avisa antes e pergunta se pode seguir,
+> e depois diz o que a leitura fez. No e-SAJ, intimação ainda não recebida só abre depois da confirmação de
+> recebimento, feita no próprio portal. No Portal do Advogado do TJSE o Jurisync só lista as intimações, sem abrir
+> nenhuma. No STJ, ler as peças não registra ciência. Se quiser que ele leia e dê ciência sem perguntar (por exemplo
+> numa rotina diária), diga isso na instrução: *"pode dar ciência nas leituras"*. Ele sempre informa quais intimações
+> tiveram ciência.
 >
 > **ADVBOX pedindo código**
 > Se o ADVBOX pedir verificação do dispositivo, o Claude mostra para qual e-mail o código foi enviado e abre um campo

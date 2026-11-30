@@ -25,6 +25,7 @@ from bs4 import BeautifulSoup
 from jurisync import portals
 from jurisync.connectors.pje import jsf, legacy
 from jurisync.connectors.pje.parsers import parse_process_number, response_html
+from jurisync.core import cnj
 
 PANEL_SUFFIX = "Painel/painel_usuario/advogado.seam"
 TAB = "tabAcervo"
@@ -48,7 +49,7 @@ MAX_NODES = 60
 BOX = re.compile(r"^formAbaAcervo:trAc:([^:]+):([^:]+)::cxItem$")
 SCROLLER = re.compile(rf"^{LISTING}:tbProcessos:sc\w+$")
 TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
-PROCESS = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b")
+PROCESS = cnj.WORD
 ROW = re.compile(rf"^{LISTING}:tbProcessos:(\d+):")
 DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
 LAST_MOVE = re.compile(r"Último movimento:\s*(\d{2}/\d{2}/\d{4})(?:\s+\d{2}:\d{2}(?::\d{2})?)?\s*-?\s*(.*)$", re.S)

@@ -48,7 +48,7 @@ set = { PJE_1G_CERT = "true" }
             "ADVBOX_PASSWORD": "advbox-secret",
             "ADVBOX_ALLOW_WRITES": "true",
             "PJE_ALLOW_DRAFT_WRITES": "true",
-            "MINDCHAT_API_KEY": "mind-secret",
+            "OUTRO_SERVICO_API_KEY": "outro-secret",
         },
     ),
     "beta": (
@@ -156,7 +156,7 @@ class PlanTest(ProvisionCase):
         # Every served portal gets its first login; ADVBOX has no device id yet, so its login waits for the code.
         self.assertEqual(alfa.checks, ["trf5-1g", "trf1-1g"])
         self.assertIn(f"advbox: {provision.NO_DEVICE}", alfa.notes)
-        self.assertTrue(any("MINDCHAT_API_KEY" in note for note in alfa.notes))
+        self.assertTrue(any("OUTRO_SERVICO_API_KEY" in note for note in alfa.notes))
         # Legacy names count once renamed; the portal without its password is left out with the reason.
         self.assertEqual(beta.portals, ["trf4-1g-sc"])
         self.assertIn("TRF4_1G_RS_USERNAME", beta.skipped["trf4-1g-rs"])
@@ -263,7 +263,7 @@ class ApplyTest(ProvisionCase):
         self.assertEqual(files["PJE_A1_P12"], self.p12)
         self.assertEqual(values["ADVBOX_ALLOW_WRITES"], "true")
         self.assertNotIn("PJE_1G_CERT", values)  # pinned in the profile: the server reads it there, never a copy
-        for never in ("PJE_ALLOW_DRAFT_WRITES", "MINDCHAT_API_KEY"):
+        for never in ("PJE_ALLOW_DRAFT_WRITES", "OUTRO_SERVICO_API_KEY"):
             self.assertNotIn(never, values)
         beta, _ = vault.get("beta")
         self.assertEqual(beta["TRF4_1G_SC_USERNAME"], "user-beta")
@@ -415,10 +415,7 @@ class WriteGrantTest(OfficeCase):
             self.store.add_user(f"user@{tenant}.test", tenant, PASSWORD)
             self.vault.put(tenant, {"ADVBOX_ALLOW_WRITES": grant} if grant else {})
         made = advbox_servers()
-        with (
-            mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", "ADVBOX_ALLOW_WRITES": "true"}),
-            mock.patch("jurisync.hosted.app.TENANT_READY", ("advbox",)),
-        ):
+        with mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", "ADVBOX_ALLOW_WRITES": "true"}):
             self.app, _ = build_app(BASE, self.store, self.vault, ["advbox"], load=lambda name: (made[name], None))
 
     def test_only_the_granted_office_sees_and_calls_write_tools(self):
@@ -496,8 +493,7 @@ class JuridiqGrantTest(OfficeCase):
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
         self.addCleanup(patcher.stop)
-        with mock.patch("jurisync.hosted.app.TENANT_READY", ("juridiq",)):
-            self.app, _ = build_app(BASE, self.store, self.vault, ["juridiq"], load=lambda name: (juridiq, None))
+        self.app, _ = build_app(BASE, self.store, self.vault, ["juridiq"], load=lambda name: (juridiq, None))
 
     def test_an_office_without_the_grant_neither_sees_nor_calls_juridiq_writes(self):
         from jurisync import registry

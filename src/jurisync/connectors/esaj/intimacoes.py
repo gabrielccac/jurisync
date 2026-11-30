@@ -14,7 +14,7 @@ import re
 from curl_cffi.requests.exceptions import RequestException
 
 from jurisync.connectors.esaj import common, dashboard
-from jurisync.core import ciencia, intimacao
+from jurisync.core import ciencia, cnj, intimacao
 from jurisync.core.session_pool import SessionExpired
 
 INSTANCES = {"PG": "1g", "SG": "2g", "CR": "colegio_recursal"}
@@ -42,10 +42,7 @@ def deadline_days(item):
 
 def formatted_number(value):
     """A CNJ number with punctuation from the panel's ``nuProcesso`` (digits or already formatted); None otherwise."""
-    digits = re.sub(r"\D", "", str(value or ""))
-    if len(digits) != 20:
-        return None
-    return f"{digits[:7]}-{digits[7:9]}.{digits[9:13]}.{digits[13]}.{digits[14:16]}.{digits[16:]}"
+    return cnj.mask(str(value or ""))
 
 
 def process_numbers(session, portal, codes):

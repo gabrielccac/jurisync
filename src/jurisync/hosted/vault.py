@@ -7,17 +7,24 @@ logins); files are bytes (the A1 certificate) and stay in memory when read.
 """
 
 import base64
+import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
+
+from jurisync.core import file_lock
 
 FORMAT = "jurisync-vault"
 VERSION = 1
 TENANT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+# Longest wait for another process's read-modify-write of the same entry; each one lasts milliseconds.
+LOCK_WAIT = 30
 
 
 def generate_key():
@@ -95,9 +102,17 @@ class Vault:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
+    @contextmanager
+    def locked(self, tenant):
+        """Hold the tenant's entry for a read-modify-write (``get``, then ``put``): one at a time in this process and,
+        through a lock file beside the entry, across processes (the server renewing a value while ``jurisync-admin``
+        imports a bundle). Not re-entrant; ``file_lock.LockBusy`` after ``LOCK_WAIT`` seconds."""
+        with self._lock(tenant), file_lock.locked(self._path(tenant), wait=LOCK_WAIT):
+            yield
+
     def update(self, tenant, name, value):
-        """Set one value, keeping the rest; updates of one tenant in this process run one at a time."""
-        with self._lock(tenant):
+        """Set one value, keeping the rest; updates of one tenant run one at a time, in any process."""
+        with self.locked(tenant):
             values, files = self.get(tenant)
             values[name] = value
             self.put(tenant, values, files)
@@ -122,6 +137,20 @@ class Vault:
         content = json.loads(plain)
         files = {name: base64.b64decode(raw) for name, raw in content.get("files", {}).items()}
         return dict(content.get("values", {})), files
+
+    def seal(self, text):
+        """A mark of ``text`` that only this vault's key reproduces: what the store may keep to recognize credentials
+        (their signature) without holding anything a copy of the store could be searched for."""
+        return hmac.new(self._key, b"jurisync-seal:" + text.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+    def stamp(self, tenant):
+        """What changes whenever the tenant's entry is written (a new file each time): modification time, size and file
+        id, without reading or decrypting it. None when the tenant has nothing stored."""
+        try:
+            stat = self._path(tenant).stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_mtime_ns, stat.st_size, stat.st_ino
 
     def names(self, tenant):
         """The credential names stored for a tenant, never the values."""

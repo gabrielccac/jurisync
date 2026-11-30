@@ -27,14 +27,14 @@ from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
-from jurisync.core import keycloak
+from jurisync.core import cnj, keycloak
 from jurisync.core.keycloak import alert_text
 
 OWN_LOGIN_ACTION = "j_security_check"
 RESULTS = re.compile(r"(\d+)\s*resultado(?:\(s\)|s)?\b", re.I)
 PAGES = re.compile(r"p[áa]gina\s*(\d+)\s*de\s*(\d+)", re.I)
 NUMBER = re.compile(r"-?\d+")
-CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
+CNJ = cnj.NUMBER
 
 # Menu entries the connector may follow (visible text, normalized). Nothing else of the menu is ever opened:
 # Cadastro and Peticionamento change things, Sair ends the session.

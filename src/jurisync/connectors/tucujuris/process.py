@@ -18,6 +18,8 @@ import re
 from jurisync import portals
 from jurisync.connectors.tucujuris import client
 from jurisync.core import ciencia
+from jurisync.core.cnj import digits as _digits
+from jurisync.core.cnj import mask as cnj_mask
 from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import validate_document_ids
 from jurisync.core.documents_dir import save_document
@@ -58,11 +60,10 @@ class ProcessNotFound(NotFound):
 
 def cnj(number):
     """The formatted CNJ number of a TJAP process (J=8, TR=03); ``ValueError`` otherwise."""
-    digits = re.sub(r"\D", "", number or "")
-    if len(digits) != 20:
+    formatted = cnj_mask(number)
+    if formatted is None:
         raise ValueError("process_number must be a CNJ number such as 0000000-00.2026.8.03.0001")
-    formatted = f"{digits[:7]}-{digits[7:9]}.{digits[9:13]}.{digits[13]}.{digits[14:16]}.{digits[16:]}"
-    if digits[13:16] != "803":
+    if formatted[16:20] != "8.03":
         raise ValueError("Tucujuris serves TJAP processes only (CNJ segment .8.03.)")
     return formatted
 
@@ -290,10 +291,6 @@ def my_processes(session, archived=False):
         if is_archived == archived:
             result.append(item)
     return result
-
-
-def _digits(number):
-    return re.sub(r"\D", "", number or "")
 
 
 def find_process(session, number):

@@ -18,10 +18,9 @@ from jurisync import portals
 from jurisync.core import credentials
 from jurisync.core.session_pool import LoginRejected
 from jurisync.hosted import access, cli
-from jurisync.hosted.app import REQUIRE_RESOURCE_FLAG, build_app
+from jurisync.hosted.app import PORTAL_HELP, REQUIRE_RESOURCE_FLAG, build_app
 from jurisync.hosted.store import CALLS_KEPT, Store
 from jurisync.hosted.vault import Vault, generate_key, load_key
-from jurisync.portals import PORTAL_HELP
 
 from .test_signin_security import BASE, PASSWORD, SignInCase, ping
 
@@ -65,7 +64,6 @@ class OfficeCase(SignInCase):
         made = servers()
         with (
             mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", **self.environment}),
-            mock.patch("jurisync.hosted.app.TENANT_READY", ("alpha", "beta")),
             mock.patch.dict("jurisync.hosted.app.LOCAL_ONLY_TOOLS", {"alpha": {"alpha_draft_write"}}),
         ):
             self.app, _ = build_app(BASE, self.store, self.vault, list(made), load=lambda name: (made[name], None))
@@ -136,7 +134,7 @@ class CombinedEndpointTest(OfficeCase):
         twice = {"alpha": MCPServer("alpha"), "beta": MCPServer("beta")}
         for server in twice.values():
             server.add_tool(lambda: "x", name="same_name")
-        with mock.patch("jurisync.hosted.app.TENANT_READY", ("alpha", "beta")), self.assertRaises(ValueError):
+        with self.assertRaises(ValueError):
             build_app(BASE, self.store, self.vault, list(twice), load=lambda name: (twice[name], None))
 
 
@@ -198,19 +196,20 @@ class PortalChoicesTest(OfficeCase):
             office_a = self.tools(self.mcp(client, self.token(client, resource=f"{BASE}/mcp")))
             office_b = self.tools(self.mcp(client, self.token(client, "user@office-b.test", resource=f"{BASE}/mcp")))
         self.assertEqual(set(office_a), {"projudi_get_process"})  # STJ and the tjgo-1g-only tool are gone
+        # The portal is a plain string: the office's keys are in the instructions, not an enum in every tool.
         field = office_a["projudi_get_process"]["inputSchema"]["properties"]["portal"]
-        self.assertEqual(field["enum"], ["tjam-1g"])
-        self.assertNotIn("default", field)  # tjgo-1g: no login there
-        self.assertEqual(field["description"], PORTAL_HELP)
-        self.assertTrue(
-            office_a["projudi_get_process"]["description"].endswith("\nPortals: tjam-1g (projudi.tjam.jus.br).")
-        )
+        self.assertEqual(field, {"type": "string", "description": PORTAL_HELP})  # no default: tjgo-1g has no login
         self.assertEqual(office_a["projudi_get_process"]["inputSchema"]["required"], ["number", "portal"])
         self.assertEqual(set(office_b), {"projudi_get_process", "projudi_list_intimacoes", "stj_get_process"})
-        self.assertEqual(office_b["projudi_get_process"]["inputSchema"]["properties"]["portal"]["enum"],
-                         ["tjgo-1g", "tjam-1g"])  # fmt: skip
+        self.assertEqual(
+            office_b["projudi_get_process"]["inputSchema"]["properties"]["portal"],
+            {"type": "string", "description": PORTAL_HELP, "default": "tjgo-1g"},
+        )
         self.assertEqual(office_b["projudi_get_process"]["inputSchema"]["required"], ["number"])
-        self.assertNotIn("Portals: ", office_b["projudi_list_intimacoes"]["description"] or "")  # once per system
+        self.assertTrue(office_a["projudi_get_process"]["description"].endswith("\nPortals of your office: tjam-1g."))
+        self.assertNotIn("Portals of", office_b["projudi_list_intimacoes"]["description"] or "")  # once per system
+        for tool in (*office_a.values(), *office_b.values()):
+            self.assertNotIn("projudi.tjam.jus.br", json.dumps(tool))
         shared = self.servers["projudi"]._tool_manager.get_tool("projudi_get_process")
         self.assertEqual(shared.parameters["properties"]["portal"]["enum"], ["tjgo-1g", "tjam-1g"])  # never in place
         self.assertNotIn("Portals: ", shared.description or "")
@@ -249,6 +248,23 @@ class PortalChoicesTest(OfficeCase):
             refused = self.call(send, "stj_get_process", {"number": "1"})
             self.assertTrue(refused["isError"])
             self.assertIn("no STJ login is configured", refused["content"][0]["text"])
+
+    def test_a_wrong_portal_key_is_an_invalid_input_that_lists_the_valid_ones(self):
+        """Without the enum a model may guess a key: the error names the keys this tool takes for this office, and
+        never echoes anything that is not shaped like a key."""
+        with TestClient(self.app, base_url=BASE) as client:
+            send = self.mcp(client, self.token(client, "user@office-b.test", resource=f"{BASE}/mcp"))
+            for guess in ("tjgo", "TJGO 1º grau", "tjsp-esaj"):
+                text = self.call(send, "projudi_get_process", {"number": "1", "portal": guess})["content"][0]["text"]
+                self.assertTrue(text.startswith("[invalid_input]"), text)
+                self.assertIn("valid portal keys here: tjgo-1g, tjam-1g", text)
+                self.assertNotIn("TJGO 1º", text)
+            # A key of the office that this tool does not take.
+            text = self.call(send, "projudi_list_intimacoes", {"portal": "tjam-1g"})["content"][0]["text"]
+            self.assertTrue(text.startswith("[invalid_input]"), text)
+            self.assertIn("projudi_list_intimacoes does not take tjam-1g; valid portal keys here: tjgo-1g", text)
+            self.assertEqual(self.data(self.call(send, "projudi_list_intimacoes", {"portal": "tjgo-1g"})),
+                             {"portal": "tjgo-1g"})  # fmt: skip
 
     def test_the_default_portal_stands_when_the_office_has_it(self):
         with TestClient(self.app, base_url=BASE) as client:
@@ -379,7 +395,7 @@ class PooledCheckTest(unittest.TestCase):
         "PJE_1G_2FA_DATA": "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
     }
 
-    def test_a_rejected_password_is_not_sent_again_within_the_cool_down(self):
+    def test_a_rejected_password_is_not_sent_again_before_the_wait_is_over(self):
         from jurisync.connectors.pje.auth import sso
 
         tenant = f"cooldown-{time.monotonic_ns()}"
@@ -393,7 +409,7 @@ class PooledCheckTest(unittest.TestCase):
             with self.assertRaisesRegex(LoginRejected, "no new login was attempted"):
                 access.check_login("trf1-1g")
             self.assertEqual(login.call_count, 1)
-            self.forget(tenant)  # credentials changed: the cool-down ends
+            self.forget(tenant)  # credentials changed: the wait ends
             with self.assertRaises(LoginRejected):
                 access.check_login("trf1-1g")
             self.assertEqual(login.call_count, 2)

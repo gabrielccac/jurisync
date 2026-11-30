@@ -43,7 +43,17 @@ from jurisync.core.mcp import (
     tool_errors,
 )
 from jurisync.core.redaction import mask_email
-from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, dated, fit_texts, listing
+from jurisync.core.responses import (
+    BUDGET,
+    ENVELOPE,
+    TEXT_BUDGET,
+    camel,
+    compact,
+    dated,
+    fit_texts,
+    listing,
+    slice_budget,
+)
 from jurisync.core.runs import run_directory
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
@@ -70,12 +80,13 @@ DraftWriteStage = Literal[
 
 def configured_portals():
     """PJe portals this account can log in to: an authenticator plus the A1 (or the A3 token) where the portal takes
-    it, else a username and password. Empty when none is; read through the credential scope (the office, hosted)."""
+    it, else a username and password. Empty when none is; read through the credential scope (the office, hosted).
+    An A3 portal is ready only on the office's own computer: hosted, the token is not there (``a3.require_local``)."""
 
     def ready(key):
         config, method = portals.pje(key), auth_method(key)
         if method == "a3_totp":
-            return True
+            return not credentials.tenant()
         if config.pje1x:
             # PJe 1.x (no SSO): the A1 signs the login page's challenge and no authenticator code is asked.
             return method == "certificate_totp" and certificate.is_configured()
@@ -169,12 +180,8 @@ def _acervo_envelope(result, max_pages, offset=0):
     """The common list envelope of the Acervo: ``next`` shows the rest of the items read when they did not fit the
     answer budget (``offset``), then reads the jurisdictions left unread, then deeper pages."""
     items = [{**item, "parties": parties_of_sides(item.get("partes"))} for item in result.get("items") or []]
-    shown, size = [], len(compact({key: value for key, value in result.items() if key != "items"}))
-    for item in items[offset:]:
-        size += len(compact(item)) + 1
-        if shown and size > BUDGET - 5_000:
-            break
-        shown.append(item)
+    rest = len(compact({key: value for key, value in result.items() if key != "items"}))
+    shown = slice_budget(items, offset=offset, reserve=rest, budget=BUDGET)
     if offset + len(shown) < len(items):
         return {**result, **listing(shown, total=result.get("total"), more={"offset": offset + len(shown)})}
     reset = {"offset": 0} if offset else {}
@@ -196,12 +203,8 @@ def _pauta_envelope(result, max_pages, offset=0):
     """The common list envelope of the pauta: items that do not fit the answer come with ``next.offset``; when the
     pages read did not reach the portal's count, ``next.maxPages`` reads further."""
     items = result.get("items") or []
-    shown, size = [], len(compact({key: value for key, value in result.items() if key != "items"}))
-    for item in items[offset:]:
-        size += len(compact(item)) + 1
-        if shown and size > BUDGET - 5_000:
-            break
-        shown.append(item)
+    rest = len(compact({key: value for key, value in result.items() if key != "items"}))
+    shown = slice_budget(items, offset=offset, reserve=rest, budget=BUDGET)
     if offset + len(shown) < len(items):
         more = {"offset": offset + len(shown)}
     else:
@@ -316,7 +319,17 @@ def create_server():
     @server.tool(
         name="pje_get_process",
         title="Get PJe process context",
-        description="Read a PJe process: metadata, parties ([{pole active/passive/other, role, name, taxId}], CPF masked; partiesByPole keeps the old texts per pole for one cycle), timeline and document inventory (ids and titles; read texts with pje_read_documents). expedientes lists each communication per recipient with channel, notice date, cienciaDada ({por, em}; ciencia is its old name, kept for one cycle), days, PJe's deadline (limite) and the open ones (abertos); expedientes.complete=false means it was not read in full. pericias (when the portal has the Perícia tab) lists each perícia: data, hora, periciado, valor, perito, situacao; it omits the place, which only the act designating it carries. audiencias (when the portal has the Audiência tab, and always on PJe-JT) lists each hearing: start (ISO date and time), data, hora, tipo, orgaoJulgador, sala, situacao (designada, realizada, cancelada...), acordo, linkSalaVirtual when PJe shows it; the lawyer's hearings across processes come from pje_list_audiencias. expedientes.abertos: not answered, not closed by PJe, and ciência pending or deadline not passed (or not computed yet). pagination.complete is true when every timeline page was read. The timeline is movements, not confirmed publications. Read-only.",
+        description=(
+            "Read one PJe process: metadata, parties, timeline and document inventory (ids and titles; the texts "
+            "come from pje_read_documents). Opens no document and gives no ciência. Read-only.\n"
+            "Cost: scope 'page' reads the first timeline page, 'latest' the newest date, 'all' every page (slow);"
+            " maxPages caps the inventory.\n"
+            "Answer: parties [{pole, role, name, taxId}] (CPF masked); expedientes, each communication per "
+            "recipient with cienciaDada {por, em}, days, PJe's deadline (limite) and the open ones (abertos: not "
+            "answered, not closed, ciência pending or deadline running), complete=false when not read in full; "
+            "pericias and audiencias where the portal has those tabs (the lawyer's hearings across processes: "
+            "pje_list_audiencias); pagination.complete. The timeline is movements, not confirmed publications."
+        ),
         annotations=READ_ONLY,
     )
     def get_process(
@@ -353,9 +366,17 @@ def create_server():
     @server.tool(
         name="pje_read_documents",
         title="Read PJe documents",
-        description="Read 1-5 documents of a PJe process by id. Each has its status and text, or a failure saying why it was not read; status extracted_unnumbered: the text omits the process number; short_html: a short cover page, text not vouched for. A short cover (a petição typed as only its title) comes with anexos, the documents attached in the same timeline entry (up to 3; anexos_not_read lists the rest). A Certidão de Intimação also returns its parsed expedientes (recipient, medium, deadline days), which hold the client's deadline. save=true stores the original files in the shared documents folder as savedAs, e.g. to attach to a task. "
-        + ciencia.NOTICE
-        + ". Here that is the act of a communication whose ciência is pending, the documents attached to it, or any document of a process with a pending communication that has no document id; pje_get_process expedientes (cienciaDada empty) shows them before reading. The ciencia block says what the read did: estado 'nenhuma' (nothing pending read), 'dada' (a pending communication was read: its ciência may be registered and deadline started; see intimacoes) or 'desconhecida' (the expedientes could not be read in full, motivo says why: a pending one may have been read), with an aviso: unless 'nenhuma', tell the user and note it in the task.",
+        description=(
+            "Read the text of 1-5 documents of a PJe process by documentId (from pje_get_process). "
+            + ciencia.NOTICE
+            + ": here, the act of a pending communication, its attachments, or any document of a process whose "
+            "pending communication has no document id.\n"
+            "Cost: textLimit and offset page long texts (truncated.nextOffset); save=true stores the original "
+            "files in the shared documents folder.\n"
+            "Answer: per document, status and text or why it was not read (extracted_unnumbered: the text omits "
+            "the process number; short_html: a short cover with its anexos). A Certidão de Intimação also returns"
+            " its parsed expedientes. ciencia: nenhuma, dada or desconhecida, with an aviso."
+        ),
         # A read may register the ciência and start a deadline, and save=true writes a file.
         annotations=MAY_GIVE_CIENCIA,
     )
@@ -378,10 +399,6 @@ def create_server():
             bool,
             Field(description="true returns savedAs file names."),
         ] = False,
-        acknowledgeCiencia: Annotated[
-            bool | None,
-            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
-        ] = None,
     ) -> dict[str, Any]:
         # A repeat after an expired session only re-runs the search and the expedientes: read_documents does not
         # report an expiry once documents are being opened.
@@ -398,7 +415,7 @@ def create_server():
                     save=save,
                 ),
             )
-        result = ciencia.ignored(_answered(result), acknowledgeCiencia)
+        result = _answered(result)
         reads = [read for document in result.get("documents", []) for read in (document, *document.get("anexos", []))]
         if fit_texts(reads, offset=offset, limit=textLimit):
             result["note"] = (
@@ -410,9 +427,17 @@ def create_server():
     @server.tool(
         name="pje_read_expediente_ato",
         title="Read the act behind a PJe expediente",
-        description="Open the act of one communication from the process Expedientes (pje_get_process expedientes or pje_list_intimacoes): the expediente box (recipient, days, deadline, closed), the act's full text and its attached documents (documentId, title; read them with pje_read_documents). "
-        + ciencia.NOTICE
-        + ": here, opening the act of an expediente without cienciaDada (cienciaPendente in pje_list_intimacoes). The ciencia block says what the call did: estado 'nenhuma' (already registered, or nothing opened), 'dada' (a pending one opened now: its ciência may be registered and deadline started) 'pendente' (pending and never requested: the expediente has no act link; ato.error says why) or 'desconhecida' (the request reached PJe but the act did not come back: the ciência may be registered; motivo says why), with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task.",
+        description=(
+            "Open the act of one communication (expedienteId from pje_list_intimacoes or pje_get_process "
+            "expedientes) and return its full text. "
+            + ciencia.NOTICE
+            + ": here, the act of an expediente without cienciaDada (cienciaPendente in pje_list_intimacoes).\n"
+            "Cost: one act per call; textLimit cuts its text.\n"
+            "Answer: the expediente box, the act's text and its attached documents (documentId, title: "
+            "pje_read_documents reads them). ciencia: nenhuma (already registered, or nothing opened), dada (a "
+            "pending one opened now), pendente (no act link, nothing requested; ato.error says why) or "
+            "desconhecida (the act did not come back: the ciência may be registered), with an aviso."
+        ),
         # Opening a pending act registers the ciência and starts a deadline: not a read-only, repeatable call.
         annotations=MAY_GIVE_CIENCIA,
     )
@@ -427,10 +452,6 @@ def create_server():
             ),
         ],
         textLimit: Annotated[int, Field(ge=200, le=100000, description="Max characters of the act text.")] = 20000,
-        acknowledgeCiencia: Annotated[
-            bool | None,
-            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
-        ] = None,
     ) -> dict[str, Any]:
         # An expired session shows up before the act is served, so a repeat never opens it twice.
         with tool_errors("PJe"):
@@ -465,12 +486,21 @@ def create_server():
                 )
             },
         )
-        return ciencia.ignored(answer, acknowledgeCiencia)
+        return answer
 
     @server.tool(
         name="pje_get_counters",
         title="List PJe Expedientes counters",
-        description="Read the PJe panel's Expedientes buckets with their counts; regions or bucket add the regions and inboxes under them. Each bucket has index, label, count and situacao: the situação its rows are expected to have (aguardando_ciencia, prazo_correndo, prazo_vencido, sem_prazo, respondido; each row carries its own, so a Diário row of an aguardando_ciencia bucket is aguardando_publicacao and a row with its ciência date is not pending), or null when its rows are told apart one by one (the default Pendentes de ciência ou de resposta, Acervo buckets). Buckets and their order differ by portal: most PJe panels have 7, some 8 (an extra bucket may come before the others and shift their indexes), and PJe-JT panels have 3 with their own ids (Acervo Geral, Meus Expedientes, Arquivados or Baixados/Arquivados, whose id is 5 on 1st degree and 6 on higher degrees). Read-only: opens no expediente, acknowledges nothing.",
+        description=(
+            "Read the PJe panel's Expedientes buckets with their counts: the quick look before "
+            "pje_list_intimacoes. Read-only: opens no expediente, gives no ciência.\n"
+            "Cost: one request; regions=true or bucket also lists the regions and inboxes under the buckets "
+            "(slow).\n"
+            "Answer: per bucket index, label, count and situacao, the situação its rows are expected to have "
+            "(null when they are told apart row by row: the default Pendentes de ciência ou de resposta and the "
+            "Acervo buckets). Buckets and their order differ by portal: most panels have 7, some 8 (the indexes "
+            "shift), and PJe-JT has 3 with its own ids (Acervo Geral, Meus Expedientes, Arquivados)."
+        ),
         annotations=READ_ONLY,
     )
     def expediente_counters(
@@ -493,11 +523,19 @@ def create_server():
     @server.tool(
         name="pje_list_intimacoes",
         title="List PJe Expedientes inbox rows",
-        description="List the communications in one PJe panel bucket, inbox by inbox, up to maxPages of 40 rows each. Each row: expediente id, type, recipient, channel, expedition date, cienciaDada ({por, em}: who gave the ciência and when; ciencia is its old name, kept for one cycle) and cienciaPendente, days, PJe's deadline (limite), process number, last movement; read the act with pje_read_expediente_ato (on a cienciaPendente row, opening it may register the ciência and start the deadline). "
-        + intimacao.DESCRIPTION
-        + " In PJe the default bucket (Pendentes de ciência ou de resposta; Meus Expedientes on PJe-JT) is that list: awaiting ciência, ciência given with the deadline running, and no deadline, told apart row by row. The other buckets each hold one situação, and bucket takes it by name: 'aguardando_ciencia' (a Diário/DJEN row there is aguardando_publicacao: PJe shows no Tomar ciência button for it), 'prazo_correndo', 'prazo_vencido' (deadline ended in the last 10 days with no answer; outside the default, ask for it), 'sem_prazo', 'respondido' (last 10 days). Bucket indexes differ by portal (pje_get_counters lists them with their situacao); PJe-JT has no such buckets and classifies Meus Expedientes row by row. PJe counts as answered only a reply made through Responder: a petition filed through Juntar documentos leaves the expediente pending an answer. processNumber, expedidoDe/expedidoAte and expedienteId run the inbox's own search. inboxes[].complete is true only when every row PJe reports was read. Rows stay in their inboxes; "
-        + ENVELOPE
-        + " Read-only: never takes ciência, replies or distributes.",
+        description=(
+            "List the lawyer's expedientes of one PJe panel bucket; without bucket, the pending one (Pendentes de"
+            " ciência ou de resposta; Meus Expedientes on PJe-JT): what needs attention. Read-only: never takes "
+            "ciência.\n"
+            "Cost: maxPages of 40 rows per inbox. bucket takes a situação ('aguardando_ciencia', "
+            "'prazo_correndo', 'prazo_vencido', 'sem_prazo', 'respondido'), an index or a label "
+            "(pje_get_counters); the other parameters narrow it.\n"
+            "Answer: rows by inbox with expedienteId, cienciaDada {por, em}, cienciaPendente, days, limite and "
+            "processNumber. "
+            + intimacao.DESCRIPTION
+            + " PJe counts as answered only a reply made through Responder. inboxes[].complete. "
+            + ENVELOPE
+        ),
         annotations=READ_ONLY,
     )
     def list_inbox(
@@ -581,9 +619,16 @@ def create_server():
     @server.tool(
         name="pje_list_processes",
         title="List the lawyer's PJe processes (Acervo)",
-        description="List the lawyer's processes from the PJe panel's Acervo, per jurisdiction and box (Caixa de entrada, Arquivados, ...), up to maxPages per box. Items: number, class, subject (assunto; null on panels that do not show it, such as TRF5's), partes as the panel shows it and parties ([{pole, role: null, name, andOthers}]: the list shows only the two sides, the roles are in pje_get_process), órgão julgador, distribution date, last movement when shown, jurisdiction, box, and arquivado: archived processes (the Arquivados box or bucket) are included and flagged, filter them out with arquivado=false; on panels without boxes, the Acervo Geral and Arquivados buckets, with filing and archiving dates and no last movement. complete is true only when every box was read in full and the boxes match each jurisdiction's counter. One call reads up to 60 jurisdictions; the others come in notRead, and next passes them as regions. Items that do not fit one answer come with next.offset (the call reads the Acervo again and shows the items from there). "
-        + ENVELOPE
-        + " On a PJe 1.x panel the Acervo's Pendentes de Manifestação and Acervo Geral grids: number, parties and autuação date, first page only, no regions. Read-only: opens nothing, takes no ciência.",
+        description=(
+            "List the lawyer's own processes from the PJe panel's Acervo, per jurisdiction and box; archived ones"
+            " are included and flagged (arquivado). Read-only: opens nothing, gives no ciência.\n"
+            "Cost: maxPages per box, up to 60 jurisdictions a call (the others come in notRead, and next passes "
+            "them as regions); regions narrows by jurisdiction name; offset continues an answer that did not fit.\n"
+            "Answer: number, class, subject (null where the panel hides it), partes and parties [{pole, name, "
+            "andOthers}] (roles: pje_get_process), órgão julgador, distribution date, last movement, "
+            "jurisdiction, box, arquivado. complete is true only when every box was read in full and matches the "
+            "counters (PJe 1.x: first page only). " + ENVELOPE
+        ),
         annotations=READ_ONLY,
     )
     def list_processes(
@@ -606,9 +651,17 @@ def create_server():
     @server.tool(
         name="pje_list_audiencias",
         title="List the lawyer's PJe hearings (Pauta de audiência)",
-        description="List the hearings of the lawyer's processes from the PJe Pauta de audiência page (on PJe-JT, the app's Minha Pauta), by start date between dateFrom and dateTo (default: today to 90 days ahead): start (ISO date and time; data and hora keep the old split for one cycle), processNumber, classe, partes (and parties, [{pole, role: null, name}]), orgaoJulgador, tipo, sala and situacao in lower case (designada, realizada, cancelada, redesignada, não realizada...), oldest first; PJe-JT adds end, virtual and linkSalaVirtual. complete is true when every row PJe counts was read. On other panels the room link of a virtual hearing is in pje_get_process audiencias. "
-        + ENVELOPE
-        + " Not on PJe 1.x panels; a panel that sends the account to the login on this page while the session is valid answers not_available. Read-only: opens no process, downloads nothing.",
+        description=(
+            "List the hearings of the lawyer's processes from the PJe Pauta de audiência (PJe-JT: Minha Pauta), "
+            "oldest first. Read-only: opens no process.\n"
+            "Cost: dateFrom/dateTo bound the start date (default: today to 90 days ahead); maxPages of the pauta;"
+            " offset continues a cut answer.\n"
+            "Answer: start (ISO date and time), processNumber, classe, partes and parties, orgaoJulgador, tipo, "
+            "sala, situacao (designada, realizada, cancelada, redesignada...); PJe-JT adds end, virtual and "
+            "linkSalaVirtual (other panels: the room link is in pje_get_process audiencias). complete is true "
+            "when every row PJe counts was read. Not on PJe 1.x panels; a panel that refuses the page answers "
+            "not_available. " + ENVELOPE
+        ),
         annotations=READ_ONLY,
     )
     def list_audiencias(

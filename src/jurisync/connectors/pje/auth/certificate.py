@@ -22,7 +22,7 @@ from jurisync.core.certificate import credential_names, load_configured
 from jurisync.core.http import IMPERSONATE, follow_redirects, log, log_request
 from jurisync.core.keycloak import alert_text
 from jurisync.core.redaction import url_shape
-from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin
+from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin, require_up
 from jurisync.core.totp import configured_account, fresh_code, next_code
 
 
@@ -168,6 +168,25 @@ def _require_registered(response, config):
         )
 
 
+def _require_access(config, *pages):
+    """What the portal answered after the SSO took the login, when no page is the logged-in one.
+
+    A gateway error (502, 503, 504) is the portal down. HTTP 403 from the PJe itself is the court refusing this user:
+    no registration or no profile in this instance (TJMT 1G on 30/11/2026, while the same login entered the 2G). It
+    is ``LoginRejected`` like the pre-registration page: another attempt gets the same answer and spends another code.
+    """
+    for page in pages:
+        require_up(page, f"{config.tribunal} PJe")
+    for page in pages:
+        if page.status_code == 403 and urllib.parse.urlsplit(page.url).hostname == config.host:
+            raise LoginRejected(
+                f"{config.key}: the SSO accepted the login, but this PJe answered HTTP 403 ({_page_shape(page)}): the "
+                "user has no registration or no permission in this instance; the lawyer has to check the access with "
+                "the court. Retrying will not help.",
+                reason="not_registered",
+            )
+
+
 def _authenticated(response, host, root="/pje/"):
     # The logout link is ``<root>logout.seam`` on most portals; TRF5's PJe 1.x (pje.trf5.jus.br) links
     # ``home.seam?actionMethod=...:identity.logout`` instead.
@@ -201,10 +220,6 @@ def _twofa(portal, twofa_data=None):
 # The TOTP window: a code the SSO refuses is answered once more with the next window's code (a recent login may
 # have spent the current one). Kept for callers that wait for a fresh window.
 TOTP_WINDOW = 30
-
-
-def _seconds_to_next_window(now):
-    return TOTP_WINDOW - (now % TOTP_WINDOW) + 1
 
 
 def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None, sleep=time.sleep, clock=time.time):
@@ -389,6 +404,7 @@ def _login(session, config, account, signer, *, sleep=time.sleep, clock=time.tim
         final = _follow(session, probe)
         _require_registered(final, config)
         if not _authenticated(final, config.host, config.root):
+            _require_access(config, landed, final)
             # The code was taken (no OTP form came back): this is not a refusal, and a second code would not help.
             raise LoginFailed(
                 f"{config.key}: the SSO accepted the authenticator code, but the login ended on a page not "

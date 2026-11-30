@@ -6,9 +6,8 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from jurisync.core import cnj
 from jurisync.core.redaction import mask_cpf
-
-_PROCESS_NUMBER = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 
 
 def text(node):
@@ -309,7 +308,7 @@ def parse_lawyer_process_report(html, base_url):
     for row in table.select("tr.infraTrClara, tr.infraTrEscura"):
         cells = row.find_all("td", recursive=False)
         link = cells[1].select_one('a[href*="acao=processo_selecionar"]') if len(cells) == 11 else None
-        if not link or not _PROCESS_NUMBER.fullmatch(text(link)):
+        if not link or not cnj.NUMBER.fullmatch(text(link)):
             return {"items": [], "pagination": {}, "diagnostics": ["invalid_process_report_row"]}
         items.append(
             {
@@ -629,7 +628,7 @@ def parse_process_detail(html, base_url):
     # Newer eproc layouts put a screen-reader-only "Menu lateral" h2 before the page h1.
     result["title"] = text(soup.select_one("h1") or soup.select_one("h2:not(.sr-only), .infraLegendObrigatorio"))
     result["number"] = text(soup.select_one("#txtNumProcesso")) or next(
-        iter(_PROCESS_NUMBER.findall(soup.get_text(" ", strip=True))), None
+        iter(cnj.NUMBER.findall(soup.get_text(" ", strip=True))), None
     )
     result["events"] = _event_rows(soup, base_url)
     documents = [doc for event in result["events"] for doc in event["documents"]]

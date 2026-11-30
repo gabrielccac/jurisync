@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import TextContent, ToolAnnotations
 
-from jurisync.core import calls, errors, names, responses
+from jurisync.core import calls, errors, guide, names, responses
 from jurisync.core.redaction import CPF_PATTERNS
 
 # Annotation presets: every tool takes one of these, never its own ToolAnnotations (docs/padroes.md, section 4).
@@ -63,33 +63,49 @@ def is_machine_name(name):
     return name not in NEVER_SHARED and any(fnmatch.fnmatchcase(name, pattern) for pattern in MACHINE_PATTERNS)
 
 
-def load_env_lines(path, only=None, machine_only=False):
+def env_file_pairs(path):
+    """``(name, value)`` of each KEY=VALUE line of an env file, unquoted; nothing when the file does not exist."""
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return
-    skipped = []
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.removeprefix("export ").split("=", 1)
         key, value = key.strip(), value.strip()
+        closing = value.find(value[:1], 1) if value[:1] in ('"', "'") else -1
+        if closing > 0 and (value[closing + 1 :].strip() == "" or value[closing + 1 :].lstrip().startswith("#")):
+            value = value[1:closing]
+        elif len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        yield key, value
+
+
+def env_file_customer(path):
+    """The office an env file says it belongs to (its ``JURISYNC_CUSTOMER`` line), or ""."""
+    return next((value.strip() for key, value in env_file_pairs(path) if key == "JURISYNC_CUSTOMER"), "")
+
+
+def load_env_lines(path, only=None, machine_only=False):
+    """Load an env file into the environment (existing variables win); returns the names ``machine_only`` left out."""
+    skipped = []
+    for key, value in env_file_pairs(path):
         if only is not None and key not in only:
             continue
         if machine_only and not is_machine_name(key):
             # A customer's account comes only from its own file: the shared one may hold another person's.
             skipped.append(key)
             continue
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        elif " #" in value:
-            value = value.split(" #", 1)[0].rstrip()
         os.environ.setdefault(key, value)
     if skipped:
         log.info(
             "not read from the shared env file (they belong in customers/<name>/.env): %s", ", ".join(sorted(skipped))
         )
+    return skipped
 
 
 def run_stdio(server, on_exit=None):
@@ -203,6 +219,20 @@ class JurisyncServer(MCPServer):
 
     def _tool_input_schema(self, name):
         return super()._tool_input_schema(names.canonical(name))
+
+    def _announce_rules(self):
+        """The rules its tool descriptions only name (core.guide), given once at initialize unless the server was
+        built with its own instructions."""
+        if self.instructions is None:
+            self._lowlevel_server.instructions = guide.rules(self._tool_manager.list_tools()) or None
+
+    def run(self, *args, **options):
+        self._announce_rules()
+        return super().run(*args, **options)
+
+    def streamable_http_app(self, *args, **options):
+        self._announce_rules()
+        return super().streamable_http_app(*args, **options)
 
     async def call_tool(self, name, arguments, context=None):
         name = names.canonical(name)

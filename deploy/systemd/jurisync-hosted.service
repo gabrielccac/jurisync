@@ -23,6 +23,10 @@ Environment=PDF_INSPECTOR_MODEL_CACHE=/opt/jurisync/models
 ExecStart=/opt/jurisync/app/.venv/bin/jurisync-hosted serve --base-url ${JURISYNC_BASE_URL} --host 127.0.0.1 --port ${JURISYNC_PORT}
 Restart=on-failure
 RestartSec=5
+# A stop (deploy) lets the calls in progress end: the server waits up to JURISYNC_SHUTDOWN_SECONDS (90) for them, then
+# cancels the rest; systemd waits a bit longer before it kills the process. Refused logins are kept in store.sqlite.
+KillSignal=SIGTERM
+TimeoutStopSec=120
 # Pending OAuth sign-ins live in memory: one process only.
 LimitNOFILE=65536
 MemoryMax=6G
@@ -30,6 +34,10 @@ TasksMax=2048
 
 NoNewPrivileges=yes
 PrivateTmp=yes
+# /run/jurisync, in memory and removed when the service stops: the PEM pair of a mutual-TLS handshake (the A1 key
+# without a password) is written there for the length of the handshake and never reaches the disk.
+RuntimeDirectory=jurisync
+RuntimeDirectoryMode=0700
 ProtectSystem=strict
 ProtectHome=yes
 ProtectKernelTunables=yes

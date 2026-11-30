@@ -57,10 +57,9 @@ CATEGORIES = (
     ("audiencia", None, re.compile(r"audi[êe]ncia", re.IGNORECASE)),
     ("despacho", "despacho", None),
 )
-CATEGORY_NAMES = tuple(dict.fromkeys([name for name, _, _ in CATEGORIES] + ["outro"]))
 # Categories where the cut text is not enough to conclude or act: read the full text first.
 NEEDS_DETAIL = {"sentenca", "acordao", "emenda", "decisao", "outro"}
-# Categories that usually need nobody to act (left out by so_acao). Unknown and sealed items stay in.
+# Categories that usually need nobody to act. Unknown and sealed items stay in.
 INFORMATIVE = {"pericia_cancelada"}
 # Categories whose text adds nothing: shown without the núcleo.
 NO_CORE = {"sigilo", "pericia_cancelada"}
@@ -112,19 +111,6 @@ def dedupe(items):
         seen.add(key)
         kept.append(item)
     return kept, len(items) - len(kept)
-
-
-def filter_items(items, tipos=None, so_acao=False, limite=0, categorias=None):
-    wanted = {t.strip().lower() for t in tipos or [] if t.strip()}
-    cats = {c.strip().lower() for c in categorias or [] if c.strip()}
-    out = [
-        i
-        for i in items
-        if (not wanted or (i.get("tipo_documento") or "").strip().lower() in wanted)
-        and (not cats or categoria(i) in cats)
-        and (not so_acao or categoria(i) not in INFORMATIVE)
-    ]
-    return out[:limite] if limite else out
 
 
 def short_orgao(name):
@@ -184,16 +170,12 @@ def lines(items, texto_max=140):
     return "\n".join(_header(shared, texto_max) + [_row(i, shared, texto_max) for i in items])
 
 
-def summary(items, texto_max=110, counts_from=None, hint="--ler CATEGORIA ou djen-cli certidao HASH"):
-    """Counts by category, then the items grouped by category; a núcleo shared by several items is printed once.
-
-    ``counts_from`` is the whole filtered set when ``items`` is only the part that fits on screen.
-    """
-    pool = counts_from if counts_from is not None else items
-    counts = Counter(categoria(i) for i in pool)
+def summary(items, texto_max=110, hint="djen_read_certidao"):
+    """Counts by category, then the items grouped by category; a núcleo shared by several items is printed once."""
+    counts = Counter(categoria(i) for i in items)
     out = ["# por categoria: " + ", ".join(f"{k}={n}" for k, n in counts.most_common())]
     acting = sum(n for k, n in counts.items() if k not in INFORMATIVE)
-    out.append(f"# pedem leitura: {acting} de {len(pool)}")
+    out.append(f"# pedem leitura: {acting} de {len(items)}")
     groups = {}
     for item in items:
         groups.setdefault(categoria(item), []).append(item)

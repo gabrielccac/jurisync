@@ -19,6 +19,13 @@ OPENS_DOCUMENTS = {
     "tucujuris_download_document",
     "jpe_read_documents",
     "jpe_download_document",
+    "esaj_list_documents",
+    "esaj_read_document",
+    "esaj_download_document",
+    "projudi_get_process",
+    "projudi_list_documents",
+    "projudi_read_documents",
+    "projudi_download_document",
 }
 
 
@@ -44,9 +51,9 @@ class AnnotationsTest(unittest.TestCase):
         for connector, tool in all_tools():
             properties = tool.parameters.get("properties", {})
             with self.subTest(connector=connector, tool=tool.name):
-                if "acknowledgeCiencia" in properties or tool.name in OPENS_DOCUMENTS:
+                if tool.name in OPENS_DOCUMENTS:
                     self.assertEqual(tool.annotations, mcp.MAY_GIVE_CIENCIA)
-                if "acknowledgeCiencia" in properties or "save" in properties:
+                if tool.name in OPENS_DOCUMENTS or "save" in properties:
                     self.assertFalse(tool.annotations.read_only_hint)
 
 

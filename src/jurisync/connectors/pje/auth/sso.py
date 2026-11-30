@@ -87,10 +87,6 @@ def _sso_page(session, app_url):
     return response
 
 
-def _login_form(html, page_url):
-    return form_action(html, page_url, login_form_id(html))
-
-
 def login_session(username, password, account, app_url=None, expected_app_host=None, portal=None):
     """Password + TOTP login through the PDPJ SSO.
 
@@ -181,6 +177,9 @@ def _login_once(username, password, account, app_url, expected_app_host, portal)
             f"{config.key} refused the login: {refusal}", reason="password_expired" if expired else "unexpected"
         )
     if not authenticated:
+        from jurisync.connectors.pje.auth import certificate
+
+        certificate._require_access(config, response)
         raise RuntimeError(
             f"Login did not reach an authenticated PJe page (HTTP {response.status_code} at {url_shape(response.url)})"
         )

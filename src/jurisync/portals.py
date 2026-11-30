@@ -12,13 +12,10 @@ while some state courts (TJAP) serve ``/1g/``; every connector path derives from
 it instead of assuming ``/pje/``.
 """
 
-import re
+import functools
 from dataclasses import dataclass, field
 
-from jurisync.core import certificate, credentials
-
-CNJ = re.compile(r"^\d{7}-\d{2}\.\d{4}\.(\d)\.(\d{2})\.(\d{4})$")
-
+from jurisync.core import certificate, cnj, credentials, login_refusals
 
 # The variables of a portal are <PREFIX>_<FIELD>, with PREFIX the key in upper case and "-" as "_" (trf1-1g ->
 # TRF1_1G). Earlier prefixes stay in legacy_env_prefixes and are still read. Exceptions, each with its reason:
@@ -532,11 +529,11 @@ PORTALS = {
         # which keep their origin number, so a number alone never points here.
         Portal("tnu", "eproc", "TNU", "2g", "eproctnu.cjf.jus.br", "/eproc/", "browser_totp", "TNU",
                justice="4", guess_by_number=False),
-        # Projudi is one CNJ system in several generations. TJGO's servlet front end is the only one validated: the A1
-        # certificate logs in over mutual TLS with no authenticator. The others are recognized but not wired until a
-        # live smoke proves login + process + one document; they never come from a process number alone, and their keys
+        # Projudi is one CNJ system in several generations. TJGO's servlet front end logs in with the A1 certificate over
+        # mutual TLS and no authenticator. TJAM (16/11/2026), TJPR (24/11) and TJRR (30/11) were wired after a live login
+        # and reads; TJBA stays unwired until one. Only TJGO comes from a process number alone, and the others' keys
         # carry "projudi" where the same tribunal already has a PJe or Eproc portal. They do not share TJGO's login or routes
-        # (TJPR/TJRR use a Keycloak SSO with user and password, TJAM/TJPI a local form).
+        # (TJPR/TJRR use a Keycloak SSO with user and password, TJAM a local form).
         Portal("tjgo-1g", "projudi", "TJGO", "1g", "projudi.tjgo.jus.br", "/", "certificate_mtls", "TJGO_1G",
                region="09", justice="8", flavor="tjgo-servlet", impersonate="chrome120"),
         # TJPR/TJRR: Keycloak SSO (TJPR realm projudi at sso.projudi.tjpr.jus.br, TJRR realm projudi at
@@ -653,6 +650,52 @@ def get(key, system=None):
     return portal
 
 
+# Names a certificate login reads whatever the portal: the shared A1 and the profile that picks the method.
+SHARED_LOGIN_NAMES = ("PJE_A1_P12", "PJE_A1_PIN", "JURISYNC_CUSTOMER")
+# <PREFIX>_AUTH values that send a portal's login to the A1 (the JPe's routes).
+CERTIFICATE_ROUTES = ("certificado", "certificate", "a1")
+
+
+@functools.cache
+def _prefix_owners():
+    """Every credential prefix -> the portal keys that log in with it, plus each system's own prefix (``PJE_AUTH``,
+    ``ESAJ_A1_P12``, ``PJE_A3_*``) -> the system's portal keys."""
+    owners = {}
+    for key, config in PORTALS.items():
+        for prefix in (config.env_prefix, *config.legacy_env_prefixes, config.system.upper()):
+            if prefix:
+                owners.setdefault(prefix, set()).add(key)
+    return owners
+
+
+def login_reads(key, name):
+    """Whether portal ``key``'s login reads the credential ``name``: a name belongs to the longest prefix it starts with
+    (``TRF6_PJE_1G_PASSWORD`` is TRF6_PJE_1G's, not TRF6's). The shared names are ``login_names``'s."""
+    owners = _prefix_owners()
+    owner = max((prefix for prefix in owners if name.startswith(prefix + "_")), key=len, default=None)
+    return owner is not None and key in owners[owner]
+
+
+def login_names(key):
+    """A predicate on the credential names portal ``key`` logs in with; None for a key the registry does not know."""
+    config = PORTALS.get(key)
+    if config is None:
+        return None
+    certificate = logs_in_with_certificate(config)
+    return lambda name: certificate if name in SHARED_LOGIN_NAMES else login_reads(key, name)
+
+
+def logs_in_with_certificate(config):
+    """Whether this portal's login takes the A1 in the current credential scope: the method the customer declares for
+    it (else the registry's) is a certificate one, or the portal opts in with ``<PREFIX>_CERT`` or
+    ``<PREFIX>_AUTH=certificado``. Only then does the shared A1 count among the credentials it logs in with."""
+    from jurisync import customers
+
+    method = customers.declared_method(config) or config.auth
+    route = config.env("AUTH").strip().lower()
+    return method.startswith("certificate") or config.uses_certificate() or route in CERTIFICATE_ROUTES
+
+
 def keys(system):
     return tuple(key for key, portal in PORTALS.items() if portal.wired and portal.system == system)
 
@@ -682,10 +725,10 @@ def for_host(host, path=""):
 
 def for_process(number):
     """Wired-or-not portals that may hold a CNJ process number, most specific first."""
-    match = CNJ.match(number or "")
-    if not match:
+    parts = cnj.parse((number or "").removesuffix("\n"))
+    if not parts:
         return []
-    justice, region, origin = match.groups()
+    justice, region, origin = parts[3:]
     candidates = [
         portal
         for portal in PORTALS.values()
@@ -725,3 +768,7 @@ def offer_portals(server, keys):
         field["description"] = PORTAL_HELP
         if not noted:
             tool.description, noted = with_portal_note(tool.description, keys), True
+
+
+# The wait after a refused login belongs to the credentials that portal logs in with, not to all of the office's.
+login_refusals.credential_names = login_names

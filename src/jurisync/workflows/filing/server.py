@@ -13,6 +13,7 @@ from typing import Annotated, Any
 
 from pydantic import Field, StringConstraints
 
+from jurisync.core import cnj
 from jurisync.core.documents_dir import resolve_saved_folder
 from jurisync.core.errors import InputError
 from jurisync.core.mcp import READ_ONLY, SAVES_FILE, JurisyncServer, run_stdio, tool_error, tool_errors
@@ -115,7 +116,7 @@ def _subject_table(path):
     return rows
 
 
-CNJ_NUMBER = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b")
+CNJ_NUMBER = cnj.WORD
 
 
 def _lawsuit_reference(value):

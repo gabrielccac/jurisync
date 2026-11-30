@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import os
@@ -74,10 +75,10 @@ class SignInCase(unittest.TestCase):
             return made
 
         servers = {"fake": server("fake"), "other": server("other")}
-        with (
-            mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", **self.environment}),
-            mock.patch.multiple("jurisync.hosted.app", TENANT_READY=("fake", "other"), **self.patches),
-        ):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", **self.environment}))
+            for name, value in self.patches.items():
+                stack.enter_context(mock.patch(f"jurisync.hosted.app.{name}", value))
             self.app, _ = build_app(
                 BASE, self.store, self.vault, list(servers), load=lambda name: (servers[name], None)
             )
@@ -325,7 +326,7 @@ class AvailabilityTest(SignInCase):
         self.assertIn("Muitas tentativas", blocked.text)
 
     def test_client_address_trusts_forwarded_for_only_from_this_host(self):
-        self.assertEqual(client_address("127.0.0.1", "203.0.113.9, 10.0.0.1"), "203.0.113.9")
+        self.assertEqual(client_address("127.0.0.1", "10.0.0.1, 203.0.113.9"), "203.0.113.9")
         self.assertEqual(client_address("::1", "203.0.113.9"), "203.0.113.9")
         self.assertEqual(client_address("198.51.100.7", "203.0.113.9"), "198.51.100.7")
         self.assertEqual(client_address("127.0.0.1", ""), "127.0.0.1")
@@ -600,7 +601,7 @@ class OldStoreMigrationTest(unittest.TestCase):
             path = Path(directory) / "store.sqlite"
             store = Store(path)
             store.add_tenant("office-a", "A")
-            store._db.close()
+            store.close()
             old = sqlite3.connect(path)
             old.execute("alter table users drop column must_change")
             old.execute("insert into users values ('u@a.test', 'office-a', 'scrypt$00$00', 0)")
@@ -611,7 +612,7 @@ class OldStoreMigrationTest(unittest.TestCase):
             self.assertFalse(store.must_change("u@a.test"))
             store.add_user("new@a.test", "office-a", PASSWORD)
             self.assertFalse(store.must_change("new@a.test"))
-            store._db.close()
+            store.close()
 
     def test_users_an_earlier_version_marked_for_a_change_are_released_once(self):
         with tempfile.TemporaryDirectory() as directory:

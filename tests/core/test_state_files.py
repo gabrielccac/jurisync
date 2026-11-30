@@ -1,15 +1,12 @@
 """State files rewritten on every poll or run: an exclusive lock between processes, and records that age out."""
 
-import json
 import tempfile
 import unittest
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from jurisync.connectors.djen import poll, store
 from jurisync.core.file_lock import LockBusy, locked
-from jurisync.workflows.publications import pipeline
 
 
 class FileLockTest(unittest.TestCase):
@@ -61,41 +58,6 @@ class DjenStateTest(unittest.TestCase):
                 result = poll.poll_window("14663", "PB", "TRF5", state_dir=tmp, inicio="2026-11-20", fim="2026-11-20")
             self.assertEqual(result["new"], 1)
             self.assertEqual(store.load_state(path)["vistos_em"], {"9": "2026-11-20"})
-
-
-class PipelineStateTest(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "state.json"
-
-    def test_old_completed_and_read_publications_are_dropped(self):
-        now = datetime(2026, 11, 26, tzinfo=UTC)
-        old = (now - timedelta(days=pipeline.RETAIN_DAYS + 1)).isoformat().replace("+00:00", "Z")
-        recent = (now - timedelta(days=1)).isoformat().replace("+00:00", "Z")
-        done = {"status": "completed", "markedRead": True}
-        publications = {
-            "old-read": {**done, "updatedAt": old},
-            "recent-read": {**done, "updatedAt": recent},
-            "old-error": {"status": "error", "updatedAt": old},
-            "old-pending": {"status": "pending_read", "updatedAt": old},
-        }
-        self.path.write_text(json.dumps({"publications": publications, "events": {"k": {}}}), encoding="utf-8")
-        state = pipeline._State(self.path)
-        state.prune(now)
-        state.save()
-        saved = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(saved["publications"]), ["old-error", "old-pending", "recent-read"])
-        self.assertEqual(saved["events"], {"k": {}})
-
-    def test_a_second_run_on_the_same_state_fails_at_once(self):
-        agent = mock.Mock()
-        runner = pipeline.PublicationPipeline(
-            agent=agent, profile={"id": "x", "taskTemplates": {}}, state_file=self.path, api=mock.Mock()
-        )
-        with locked(self.path), self.assertRaises(LockBusy):
-            runner.run()
-        runner.api.all_unread_publications.assert_not_called()
 
 
 if __name__ == "__main__":

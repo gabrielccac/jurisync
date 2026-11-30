@@ -24,7 +24,6 @@ dependencies = [
   "tzdata==2026.5",
   "websocket-client==1.9.2",
   "zxing-cpp==3.1.1",
-  "python-docx==1.2.0",
 ]
 
 [project.scripts]
@@ -65,7 +64,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Customer workflows are not packaged; they import from the repository root.
+# templates/ is not packaged; its tests import it from the repository root.
 pythonpath = ["."]
 addopts = "-q --import-mode=importlib -m 'not live and not live_login'"
 markers = [

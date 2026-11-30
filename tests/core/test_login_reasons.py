@@ -51,6 +51,19 @@ def test_reason_comes_from_the_exception_or_its_type():
     assert isinstance(LoginRejected("x"), RuntimeError)
 
 
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_a_gateway_error_during_a_login_is_the_portal_down(status):
+    with pytest.raises(LoginFailed, match=f"TJXX eproc is unavailable \\(HTTP {status}\\)") as caught:
+        session_pool.require_up(SimpleNamespace(status_code=status), "TJXX eproc")
+    assert not isinstance(caught.value, LoginRejected)  # never a refusal: no cool-down, nothing to fix in the account
+    assert login_reason(caught.value) == "portal_unavailable"
+
+
+@pytest.mark.parametrize("status", [200, 302, 400, 401, 403, 404, 500])
+def test_other_answers_are_left_to_the_connector(status):
+    session_pool.require_up(SimpleNamespace(status_code=status), "TJXX eproc")
+
+
 def test_tool_errors_carry_the_reason_code():
     with pytest.raises(ToolError, match=r"^\[otp_refused\] PJe: code refused\nPróximo passo: não repita agora; "):
         with tool_errors("PJe"):
@@ -60,11 +73,11 @@ def test_tool_errors_carry_the_reason_code():
             raise ValueError("not found")
 
 
-def test_the_cooldown_repeats_the_reason_of_the_refusal():
+def test_the_wait_repeats_the_reason_of_the_refusal():
     def login(portal):
         raise LoginRejected("expired", reason="password_expired")
 
-    pool = SessionPool(login, lambda portal, value: value, lambda value: None, login_cooldown=900)
+    pool = SessionPool(login, lambda portal, value: value, lambda value: None)
     for _ in range(2):
         with pytest.raises(LoginRejected) as raised:
             pool.check("trf1-1g")

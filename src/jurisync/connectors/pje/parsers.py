@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from jurisync.core import cnj
 from jurisync.core.jsf import jsf_data, response_html  # noqa: F401 - the PJe modules import them from here
 
 SIDES = re.compile(r"\s+[Xx]\s+")
@@ -58,10 +59,10 @@ def party_entries(groups):
 
 
 def parse_process_number(value):
-    match = re.fullmatch(r"(\d{7})-(\d{2})\.(\d{4})\.(\d)\.(\d{2})\.(\d{4})", value.strip())
-    if not match:
+    parts = cnj.parse(value.strip())
+    if not parts:
         raise ValueError("Process number must use NNNNNNN-DD.AAAA.J.TR.OOOO format")
-    return match.groups()
+    return parts
 
 
 def clean_text(value):
@@ -195,8 +196,7 @@ def parse_search_results(html):
             (
                 index
                 for index in (1, 0)
-                if len(cells) >= index + 8
-                and re.fullmatch(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}", clean_text(cells[index].get_text(" ")))
+                if len(cells) >= index + 8 and cnj.NUMBER.fullmatch(clean_text(cells[index].get_text(" ")))
             ),
             None,
         )
@@ -235,7 +235,7 @@ def matching_process_id(html, process_number):
 def detail_matches_process_number(html, process_number):
     parts = parse_process_number(process_number)
     canonical = "{}-{}.{}.{}.{}.{}".format(*parts)
-    return canonical in set(re.findall(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b", html))
+    return canonical in set(cnj.WORD.findall(html))
 
 
 def recaptcha_search_action(html):

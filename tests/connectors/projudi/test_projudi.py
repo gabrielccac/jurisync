@@ -511,15 +511,8 @@ class ServerTest(unittest.TestCase):
                     portal.get("enum", [portal.get("const")]), ["tjgo-1g", "tjpr-projudi-1g", "tjrr-1g", "tjam-1g"]
                 )
                 self.assertNotIn("portal", tool.input_schema.get("required", []))
-                if tool.name in reads:
-                    # Accepted and ignored for one cycle: an agent that still sends it gets no schema error.
-                    ignored = tool.input_schema["properties"]["acknowledgeCiencia"]
-                    self.assertIsNone(ignored.get("default"))
-                    self.assertTrue(ignored["description"].startswith("Ignored"))
-                    self.assertNotIn("acknowledgeCiencia", tool.input_schema.get("required", []))
-                    self.assertIn("acknowledgeCiencia is ignored", tool.description)
-                else:
-                    self.assertNotIn("acknowledgeCiencia", tool.input_schema["properties"])
+                self.assertNotIn("acknowledgeCiencia", tool.input_schema["properties"])
+                self.assertNotIn("acknowledgeCiencia", tool.description)
 
     def test_list_options_are_tjam_only_and_reach_its_adapter(self):
         refused = self.call("projudi_list_intimacoes", {"portal": "tjgo-1g", "lists": ["novas"]})

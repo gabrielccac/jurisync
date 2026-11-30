@@ -92,6 +92,17 @@ class InstructionsTest(OfficeTextCase):
         for other in ("STJ", "Tucujuris", "JPe", "DJEN"):
             self.assertNotIn(other, text)
 
+    def test_an_office_reads_its_own_portal_keys_and_the_rules_on_every_endpoint(self):
+        with TestClient(self.app, base_url=BASE) as client:
+            for path in ("/tribunais/mcp", "/mcp", "/pje/mcp"):
+                text = self.initialize(client, "user@office-a.test", path)
+                self.assertIn("PJe: trf5-1g.", text, path)
+                self.assertIn("Ciência: ", text, path)
+                for foreign in ("tjrs-1g", "tjsp-esaj", "tjgo-1g", "trf1-1g"):
+                    self.assertNotIn(foreign, text, path)
+            text = self.initialize(client, "user@office-b.test", "/tribunais/mcp")
+        self.assertIn("PJe: trf5-1g; Eproc: tjrs-1g; e-SAJ: tjsp-esaj; Projudi: tjgo-1g.", text)
+
     def test_without_an_office_no_system_is_named(self):
         office = Office({name: MCPServer(name) for name in COURTS}, self.store, label="Jurisync Tribunais")
         text = asyncio.run(office.instructions_for_caller())  # no caller: not inside a signed-in request

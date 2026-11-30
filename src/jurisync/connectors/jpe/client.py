@@ -172,6 +172,28 @@ def without_session_id(url):
     return re.sub(r";jsessionid=[^?#]*", "", url or "", flags=re.I)
 
 
+def _hop(portal):
+    """A redirect rewriter: drops ``;jsessionid=`` and upgrades an ``http://`` bounce on the JPe's own host to https.
+
+    After the PDPJ callback the servlet sends the browser to ``http://<host>/rupe/portaljus/intranet/principal.rupe``
+    (seen live 30/11/2026); a browser follows the server's own redirect back to https. Only the scheme of the JPe host
+    on the default port changes, so the host and path checks still run on the result.
+    """
+
+    def rewrite(url):
+        url = without_session_id(url)
+        parts = urlsplit(url)
+        try:
+            bounce = parts.scheme.lower() == "http" and parts.port in (None, 80)
+        except ValueError:
+            return url
+        if bounce and (parts.hostname or "").lower() == portal.host and not (parts.username or parts.password):
+            return parts._replace(scheme="https", netloc=portal.host).geturl()
+        return url
+
+    return rewrite
+
+
 def require_jpe(portal, url):
     return require_url(without_session_id(url), hosts={portal.host}, path_prefix=ROOT, label="JPe")
 
@@ -211,7 +233,7 @@ def _follow(http, portal, response, check=None):
         http,
         response,
         check=check or (lambda value: require_jpe(portal, value)),
-        rewrite=without_session_id,
+        rewrite=_hop(portal),
         impersonate=impersonate_for(portal),
     )
 

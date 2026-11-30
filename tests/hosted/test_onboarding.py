@@ -21,40 +21,20 @@ SECRET = "JBSWY3DPEHPK3PXP"
 
 
 class AccessRulesTest(unittest.TestCase):
-    def test_password_login_sets_only_this_portal(self):
+    def test_a_password_login_replaces_only_this_portal(self):
         trf1 = portals.pje("trf1-1g")
         values = {"PJE_2G_USERNAME": "outro", "PJE_1G_CERT": "true", "PJE_A1_PIN": "1"}
-        uri = access.single_account_uri(access.authenticator_accounts(text=SECRET))
-        updated = access.with_portal(values, trf1, access.PASSWORD, username="123", password="s", authenticator=uri)
-        self.assertEqual(updated["TRF1_1G_USERNAME"], "123")
+        updated = {**access.without_portal(values, trf1), "TRF1_1G_USERNAME": "123", "TRF1_1G_PASSWORD": "s"}
         self.assertNotIn("PJE_1G_CERT", updated)
         self.assertEqual(updated["PJE_2G_USERNAME"], "outro")
         self.assertEqual(access.portal_state(trf1, updated, {}).method, access.PASSWORD)
-        with self.assertRaises(ValueError):
-            access.with_portal(values, trf1, access.PASSWORD, username="123", password="s")
 
-    def test_certificate_opts_in_password_portals_and_drops_their_password(self):
+    def test_the_certificate_is_the_method_when_the_portal_opts_in_or_only_takes_it(self):
         trf1, trf5 = portals.pje("trf1-1g"), portals.pje("trf5-1g")
-        values = {"PJE_1G_USERNAME": "123", "PJE_1G_PASSWORD": "s"}
-        updated = access.with_portal(values, trf1, access.CERTIFICATE)
-        self.assertEqual(updated, {"TRF1_1G_CERT": "true"})
         files = {access.A1_FILE: b"x"}
-        self.assertEqual(access.portal_state(trf1, updated, files).method, access.CERTIFICATE)
+        self.assertEqual(access.portal_state(trf1, {"TRF1_1G_CERT": "true"}, files).method, access.CERTIFICATE)
         self.assertEqual(access.portal_state(trf5, {}, files).method, access.CERTIFICATE)
-        self.assertNotIn("TRF5_1G_CERT", access.with_portal({}, trf5, access.CERTIFICATE))
         self.assertIsNone(access.portal_state(trf1, {}, {}).method)
-
-    def test_authenticator_exports_become_one_totp_uri(self):
-        many = [
-            {"secret": SECRET, "name": "a", "issuer": "PJe", "type": "totp"},
-            {"secret": "KRSXG5CTMVRXEZLU", "name": "b", "issuer": "Gov", "type": "totp"},
-        ]
-        uri = access.single_account_uri(many, 1)
-        self.assertEqual(pyotp.parse_uri(uri).secret, "KRSXG5CTMVRXEZLU")
-        with self.assertRaises(ValueError):
-            access.single_account_uri(many)
-        with self.assertRaises(ValueError):
-            access.authenticator_accounts(text="não é um código")
 
     def test_certificate_is_described_without_exposing_it(self):
         data, pin = make_p12_bytes("Advogada Teste", "pin-1")
@@ -111,11 +91,8 @@ class OperatorCommandsTest(unittest.TestCase):
 
     def test_stored_access_can_be_listed_tested_and_removed(self):
         data, pin = make_p12_bytes("Advogado Teste", "pin-9")
-        trf1 = portals.pje("trf1-1g")
-        uri = access.single_account_uri(access.authenticator_accounts(text=SECRET))
-        values = access.with_portal(
-            {access.A1_PIN: pin}, trf1, access.PASSWORD, username="123", password="certa", authenticator=uri
-        )
+        uri = pyotp.TOTP(SECRET).provisioning_uri(name="PJe")
+        values = {access.A1_PIN: pin, "TRF1_1G_USERNAME": "123", "TRF1_1G_PASSWORD": "certa", "TRF1_1G_2FA_DATA": uri}
         cli.open_vault().put("office-a", values, {access.A1_FILE: data})
 
         def login(portal):

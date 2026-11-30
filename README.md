@@ -1,7 +1,7 @@
 # Jurisync
 
 MCP connectors that let LLM agents read Brazilian court portals (PJe, Eproc,
-DJEN) and work with legal management tools (Juridiq, ADVBOX), plus the
+e-SAJ, Projudi, STJ, Tucujuris, JPe, the TJSE Portal do Advogado and DJEN) and work with legal management tools (Juridiq, ADVBOX), plus the
 customer workflows and agent skills built on them. Everything is Python.
 
 Connectors supply evidence and mechanics; legal judgment stays with the calling
@@ -27,31 +27,34 @@ src/jurisync/
     runs.py             Where a filing run lives, for the filing workflow and the portal that files it
     word_to_pdf.py      DOC/DOCX → PDF through headless LibreOffice
   connectors/           One folder per system; each has a server.py MCP entry point
-    projudi/            TJGO 1G (A1 over mutual TLS): process, document index, download. base.py holds the shared plumbing;
-                        one adapter per Projudi generation (tjgo.py validated; keycloak.py TJPR/TJRR, tjam.py, tjpi.py are
-                        placeholders for portals registered with wired=False)
+    projudi/            TJGO (A1 over mutual TLS), TJPR and TJRR (Keycloak, CPF + password + TOTP) and TJAM (local form):
+                        lawyer's desk lists, process, documents. base.py holds the shared plumbing; one adapter per
+                        Projudi generation (tjgo.py, tjpr.py for TJPR/TJRR, tjam.py; tjba.py for TJBA, still wired=False)
     stj/                STJ Central do Processo Eletrônico (A1 over mutual TLS, REST): processes, process, documents, DJe
-    pje/                TRF1 1G/2G, TRF3 1G/2G, TRF5 1G, 2G (Turmas Recursais), TRU (2º Grau e TRU, pjett) and the PJe 1.x host (trf5-legacy), TJAP 1G, TJPE 1G/2G: one search flow for every deployment, documents,
+    esaj/               e-SAJ TJSP, TJMS, TJAL, TJAM (CAS: A1 certificate or CPF + password): panel lists, process, documents
+    tucujuris/          Tucujuris TJAP (OAB + password + TOTP, REST): processes, process, comunicações, files
+    jpe/                JPe/Themis, TJMG 2nd instance (A1 certificate, own login or PDPJ): comunicações, processes, documents
+    tjnet/              TJSE Portal do Advogado (CPF + password + CAPTCHA + e-mailed code): panel, intimações and processes
+    pje/                Every PJe deployment in portals.py (TRFs, TJs, the PJe 1.x host trf5-legacy, and TRTs/TST through PJe-JT, kz.py): one search flow for every deployment, documents,
                         Expedientes panel inboxes (inbox.py), Push registry, TRF5 draft filing; jsf.py holds the shared JSF mechanics
                         (auth/ holds SSO, A1 certificate, session cache)
-    eproc/              TRF4 (1G SC/RS/PR, 2G), TRF6, TRF2 (2G, 1G RJ/ES) and TJRS: notice queues, process, documents (A1 certificate or Selenium login)
+    eproc/              TRF2, TRF4, TRF6, TNU and the state courts on Eproc (list in portals.py): notice queues, process, documents (A1 certificate or Selenium login)
     djen/               Public DJEN/Comunica search, certidão text, JFPE deadline calendar
     juridiq/            Juridiq REST API
     advbox/             ADVBOX web session: customers, lawsuits, activities, files, tasks
   workflows/
-    publications/       Juridiq publication → task pipeline and evidence validation
     filing/             Profile-driven filing prep (a folder of pulled documents → payload) and its MCP server; where the
                         documents come from is each office's connector tools, never this module. The portal side of a
                         filing lives in the portal's connector (pje/filing for TRF5)
   install/              setup, credential bundles, skills sync, local HTTP serving
 customers/
-  jean/                 Juridiq publication triage: profile, skill, notes
+  jean/                 Juridiq publication triage skill
   victor/               DJEN → ADVBOX routing skill, TRF5 filing prep
   elisandra/            DJEN → eproc intimações skill (TRF4 SC/RS, TJRS), task drafts for approval
   wesley/               PJe (TRF1, TRF3, TRF5) and Eproc (TRF4) access on the A1 certificate
 cli/                    Diagnostics: juridiq_read, eproc_portal_smoke
 tests/                  Offline tests mirroring src/ and customers/
-docs/                   Architecture, publication workflow, connector references
+docs/                   Architecture, hosting, conventions, roadmap, connector references
 ```
 
 ## Setup
@@ -74,9 +77,28 @@ cp .mcp.json.example .mcp.json
 
 Claude Code picks up `.mcp.json` from the project root. The file is gitignored, so each machine keeps its own copy;
 the versioned `.mcp.json.example` runs every server as `uv run --project <checkout> python -m <module>`, which
-works on Windows, Linux and macOS, and loads `.env` on startup. To work as one office, add
-`JURISYNC_CUSTOMER=<name>` to `.env` (or to the environment): every server then reads `customers/<name>/.env` and
-`customers/<name>/portals.toml`. Restart Claude Code (or reload MCP servers) after changing `.env`.
+works on Windows, Linux and macOS, and loads `.env` on startup. The checkout's `.env` holds machine settings (paths,
+timeouts, `JURISYNC_*`) and, to work as one office, the line `JURISYNC_CUSTOMER=<name>`; the office's logins go in
+`customers/<name>/.env` (from `customers/<name>/.env.example`). Every server then reads `customers/<name>/.env` and
+`customers/<name>/portals.toml`. An office never reads another account's logins: with a customer selected, the
+checkout's `.env` gives machine settings only, even when it names the office, and a portal whose credentials are not
+in `customers/<name>/.env` shows as missing. Only an installed office's own file outside the checkout
+(`~/.config/jurisync/.env`, written by `jurisync-setup import` with `JURISYNC_CUSTOMER=<name>` inside) holds its
+logins. Restart Claude Code (or reload MCP servers) after changing `.env`.
+
+**Migrating a checkout that kept an office's logins in the root `.env`.** Since JURI-42 those lines are ignored:
+the server log, the `login_missing` error of a portal and `jurisync-setup check-customer <name>` name the ignored
+variables (names only) and the command below. It moves the lines the office's `portals.toml` declares to
+`customers/<name>/.env`, leaves machine settings and everything else in place, backs up both files first
+(`.env.bak-<date>`, gitignored), prints no value and does nothing on a second run. It refuses a file that does not
+say `JURISYNC_CUSTOMER=<name>`, since such a file may hold another person's logins, unless you confirm with
+`--sao-deste-escritorio`. An installed office (`jurisync-setup import`, logins in `~/.config/jurisync/.env`) needs
+nothing.
+
+```bash
+uv run jurisync-setup check-customer <name>
+uv run jurisync-setup mover-credenciais <name>            # or --arquivo <path of the shared .env>
+```
 
 ## Installing on another machine (Claude and Codex)
 
@@ -108,6 +130,37 @@ declared in the customer's `portals.toml` (`[env]` for ADVBOX, CPF and API keys)
 `~/.config/jurisync/.env` and `~/.config/jurisync/files/` with owner-only permissions, tests each login
 (`eproc`, `pje`, `advbox`) and registers the servers with Claude Desktop and Claude Code. Send the file and the
 passphrase over different channels.
+
+**Installing on an office's machine (local mode).** For an office whose `settings.toml` says `[hosted] mode =
+"local"`. The operator exports the bundle (above), gives the office's GitHub account read access to the repository, and
+sends the `.jurisync` file and its passphrase over different channels. On the office's machine, Claude (Claude Code or
+the Code tab of Claude Desktop) does the install: Git and `uv` if missing (`winget` on Windows, `xcode-select
+--install` on macOS, which must be Apple Silicon), `uv tool install` as above, `jurisync-setup import <file>`, then
+`jurisync-setup skills --customer <name>` when the office has skills. Rules to give it: stop at the first error; never
+print `~/.config/jurisync/.env`, `~/.config/jurisync/files/` or the bundle; the passphrase is typed only on the local
+page `import` opens, never in the chat; run each login once (repeated attempts can lock the account), and never two
+Eproc logins in parallel.
+
+Machine details the install needs:
+
+- **Windows, before anything is installed with `uv`:** set three permanent user variables, because the Claude app
+  redirects what is written under AppData and `uv` breaks there: `UV_PYTHON_INSTALL_DIR`, `UV_TOOL_DIR` and
+  `UV_CACHE_DIR`, pointing to `%USERPROFILE%\.local\share\uv\python`, `...\tools` and `...\cache` (for example
+  `[Environment]::SetEnvironmentVariable("UV_TOOL_DIR", "$env:USERPROFILE\.local\share\uv\tools", "User")`), and set
+  them in the current session too.
+- **Chrome:** the browser logins (Eproc TRF6 and TJMG, for example) and HTML-to-PDF need Google Chrome. On macOS and
+  Windows add `JURISYNC_CHROME_PATH="<chrome executable>"` to `~/.config/jurisync/.env` (`/Applications/Google
+  Chrome.app/Contents/MacOS/Google Chrome`, `C:\Program Files\Google\Chrome\Application\chrome.exe`).
+- **A3 token:** the token's own program (driver) must be installed and the token plugged in. Find its PKCS#11 library:
+  SafeSign / G&D StarSign `/Applications/tokenadmin.app/Contents/Frameworks/libaetpkss.dylib`,
+  `C:\Windows\System32\aetpkss1.dll` or `/usr/lib/libaetpkss.so`; SafeNet eToken `/usr/local/lib/libeTPkcs11.dylib`,
+  `C:\Windows\System32\eTPKCS11.dll` or `/usr/lib/libeTPkcs11.so`; another maker, the `.dylib`/`.dll`/`.so` its
+  program installed. Before `import`, check that Jurisync sees the token without the PIN: the installed Python
+  (`~/.local/share/uv/tools/jurisync/bin/python`, on Windows `...\tools\jurisync\Scripts\python.exe`) with
+  `-m jurisync.connectors.pje.auth.a3 check` and `PJE_A3_MODULE` set to that path (never `--sign`). Run `import` with
+  the same variable, then add `PJE_A3_MODULE="<library path>"` to `~/.config/jurisync/.env`.
+- **Updating:** `uv tool install --force --python 3.12 "git+https://github.com/gabrielccac/jurisync@main"`, then fully
+  quit and reopen Claude. Do not run `jurisync-setup import` again: the credentials are already installed.
 
 **Where the credentials go.** One shared file, `~/.config/jurisync/.env`, in the same `KEY=value` format as
 `.env.example`. Servers read it when they start, so restart them after editing. Variables already set in the
@@ -156,9 +209,13 @@ for an installed package and beside the code in a checkout.
 |---|---|---|---|
 | `pje` | `pje_get_process`, `pje_get_counters`, `pje_list_intimacoes`, `pje_list_audiencias`, `pje_list_watched_processes`, `pje_list_processes`, `pje_get_draft`, `pje_search_pending_drafts`, `pje_fill_draft`* | The `method` the customer's `portals.toml` declares for the portal: `certificate_totp` (A1 certificate; the SSO asks for TOTP only when it requires one) or `password_totp` (password + TOTP); the A3 token with `<PREFIX>_AUTH=a3` or `PJE_AUTH=a3`. Without a customer profile, the registry's default: password + TOTP (A1 with `<PREFIX>_CERT=true`), A1 + TOTP on TRF5 and the TRTs | `PJE_ALLOW_DRAFT_WRITES=true` (drafts only; never protocols) |
 | `filing` | `filing_profiles`, `filing_subjects`, `filing_prepare`*, `filing_review`, `filing_finalize`* (every tool that needs one takes a `profile` name; a profile is `customers/<name>/filing-profile.json`) | none: it prepares a folder of documents the agent pulled with the office's own connector (ADVBOX: `advbox_save_folder`) | local run files under `JURISYNC_FILING_DIR`; Jev (outside classifier) off unless `useJev` |
-| `eproc` | `eproc_list_intimacoes`, `eproc_get_counters`, `eproc_list_audiencias`, `eproc_list_processes`, `eproc_get_process` (argument `portal`: `trf4-1g-sc`, `trf4-1g-rs`, `trf4-1g-pr`, `trf4-2g`, `trf2-2g`, `trf2-1g-rj`, `trf2-1g-es`, `tjrs-1g`; also `trf6-1g`/`trf6-2g` when configured) | The declared `method`: `browser_totp` (browser login + TOTP) or `certificate_totp`/`certificate_mtls` (A1 certificate); the A3 token with `<PREFIX>_AUTH=a3` or `EPROC_AUTH=a3`. Without a profile, browser login unless `<PREFIX>_CERT=true`; once per portal | none |
-| `projudi` | `projudi_list_intimacoes`, `projudi_list_audiencias`, `projudi_list_processes`, `projudi_list_movimentacoes`, `projudi_get_process`, `projudi_list_documents`, `projudi_read_documents`, `projudi_download_document` (argument `portal`, default `tjgo-1g`) | A1 certificate over mutual TLS (`PJE_A1_P12`/`PJE_A1_PIN`, or `PROJUDI_A1_*`) | none |
+| `eproc` | `eproc_list_intimacoes`, `eproc_get_counters`, `eproc_list_audiencias`, `eproc_list_processes`, `eproc_search_processes`, `eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`, `eproc_get_process` (argument `portal`: the Eproc portals of `portals.py` the office has a login for) | The declared `method`: `browser_totp` (browser login + TOTP) or `certificate_totp`/`certificate_mtls` (A1 certificate); the A3 token with `<PREFIX>_AUTH=a3` or `EPROC_AUTH=a3`. Without a profile, browser login unless `<PREFIX>_CERT=true`; once per portal | none |
+| `projudi` | `projudi_list_intimacoes`, `projudi_list_audiencias`, `projudi_list_processes`, `projudi_list_movimentacoes`, `projudi_get_process`, `projudi_list_documents`, `projudi_read_documents`, `projudi_download_document` (argument `portal`: `tjgo-1g`, `tjpr-projudi-1g`, `tjrr-1g`, `tjam-1g`) | TJGO: A1 certificate over mutual TLS (`PJE_A1_P12`/`PJE_A1_PIN`, or `PROJUDI_A1_*`); TJPR and TJRR: CPF + password + TOTP on the court's Keycloak; TJAM: login + password on the local form | none |
 | `stj` | `stj_get_counters`, `stj_list_intimacoes`, `stj_list_processes`, `stj_get_process`, `stj_read_documents`, `stj_download_document`*, `stj_list_publicacoes` (STJ notices come from `djen`, tribunal STJ) | A1 e-CPF over mutual TLS, no TOTP (`STJ_A1_P12`/`STJ_A1_PIN`, else `PJE_A1_*`); the lawyer must already be registered in the CPE | none toward the STJ (endpoints that write are refused) |
+| `esaj` | `esaj_get_session`, `esaj_list_messages`, `esaj_list_intimacoes`, `esaj_list_tasks`, `esaj_list_audiencias`, `esaj_list_processes`, `esaj_get_process`, `esaj_list_documents`, `esaj_read_document`, `esaj_download_document`* (argument `portal`: `tjsp-esaj`, `tjms-esaj`, `tjal-esaj`, `tjam-esaj`) | CAS login: A1 certificate (`certificate_challenge`) or CPF + password | none toward the portal |
+| `tucujuris` | `tucujuris_list_processes`, `tucujuris_list_intimacoes`, `tucujuris_get_process`, `tucujuris_list_documents`, `tucujuris_read_documents`, `tucujuris_download_document`* | OAB + password + TOTP | none toward the portal (the route that marks a comunicação read is refused) |
+| `jpe` | `jpe_get_counters`, `jpe_list_intimacoes`, `jpe_list_processes`, `jpe_get_process`, `jpe_read_documents`, `jpe_download_document`* | A1 certificate signing the page's challenge (`certificate_challenge`, validated), the JPe's own login + password, or PDPJ (refused by the SSO since 19/11/2026) | none toward the portal |
+| `tjnet` | `tjnet_get_panel`, `tjnet_list_intimacoes`, `tjnet_list_processes`, `tjnet_verify_login_code` (portal `tjse-portaladv`; not validated live yet) | CPF + password + image CAPTCHA, then a code mailed to the lawyer (`password_email`) | none: lists only, nothing is opened |
 | `djen` | `djen_search_comunicacoes`, `djen_read_certidao`, `djen_calculate_deadline` | public | none |
 | `juridiq` | 18 read tools (publications, lawsuits, movements, events, tasks, templates, users, tags) + 8 write tools* | email + password, bearer token cached | write tools registered only with `JURIDIQ_ALLOW_WRITES=true` |
 | `advbox` | 12 read tools (customers, lawsuits, activities, intimações via `advbox_list_publicacoes`, members, workflows, reports, files) + downloads* + `advbox_save_folder`* (a folder into the shared documents folder, for filing) + `advbox_create_task`*, `advbox_complete_task`*, `advbox_delete_task`* | email + password + approved device | `ADVBOX_ALLOW_WRITES=true` |
@@ -171,8 +228,7 @@ only the first call logs in; later calls reuse it until it expires.
 Each customer folder owns its policy: skills, profiles, workflows, and notes.
 Shared code never imports from `customers/`.
 
-- **Jean** — Juridiq publication triage skill and the template mapping (`customers/jean/profile.py`) for
-  the publication pipeline.
+- **Jean** — Juridiq publication triage skill.
 - **Victor** — DJEN → ADVBOX task routing skill; TRF5 initial-filing preparation
   (`python -m jurisync.workflows.filing --help`, profile `victor`).
 
@@ -217,6 +273,5 @@ manual and read-only.
 ## Docs
 
 - [Architecture](docs/architecture.md) — boundaries, sessions, safety rules
-- [Publication workflow](docs/publication-workflow.md) — the agent contract for Juridiq triage
-- [Connector references](docs/connectors/) — endpoints, TRF5 filing, Eproc captures, Tramitação
+- [Connector references](docs/connectors/) — endpoints, TRF5 filing, one note per portal family
 - [Roadmap](docs/roadmap.md)

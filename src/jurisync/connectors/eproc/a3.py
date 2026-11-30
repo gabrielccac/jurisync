@@ -20,7 +20,7 @@ from jurisync import portals
 from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
 from jurisync.connectors.eproc.certificate import _choose_profile, _landing
 from jurisync.core import a3, keycloak, mtls
-from jurisync.core.session_pool import LoginFailed, LoginRejected
+from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code
 
 MTLS_HOST = re.compile(r"document\.location\.host\s*=\s*'([a-z0-9.-]+)'", re.I)
@@ -137,6 +137,7 @@ def login(portal, *, signer=None):
             response = _keycloak_x509(session, page, host.group(1), token)
         response = _choose_profile(session, config, _submit_otp(session, response, portal))
         if not _logged_in(response, config):
+            require_up(response, f"{config.tribunal} eproc")
             reason = eproc_message(response.url, response.text) or _landing(response)
             raise RuntimeError(f"{config.key} certificate login did not reach the panel: {reason}")
         if not any(cookie.name == "PHPSESSID" for cookie in session.cookies.jar):

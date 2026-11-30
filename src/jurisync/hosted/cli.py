@@ -20,6 +20,8 @@ import getpass
 import io
 import os
 import sys
+import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from jurisync import customers, portals, registry
@@ -56,10 +58,15 @@ SERVICE_NAMES = {
 # Never stored for an office: PJe draft writes stay off on the server, and an A3 token (its PIN, the switch that sends
 # a portal to it) only works on the machine where it is plugged in.
 NEVER_HOSTED = ("PJE_ALLOW_DRAFT_WRITES",)
-NEVER_HOSTED_SUFFIXES = ("_A3_PIN", "_AUTH")
+NEVER_HOSTED_SUFFIXES = ("_A3_PIN",)
+# PJE_AUTH, EPROC_AUTH and <PREFIX>_AUTH: "a3" is that switch; any other value picks a login the server can do
+# (TJMG_JPE_2G_AUTH=certificado) and is stored like the other per-portal settings.
+AUTH_SUFFIX = "_AUTH"
 
 
-def never_hosted(name):
+def never_hosted(name, value=""):
+    if name.endswith(AUTH_SUFFIX):
+        return value.strip().lower() == "a3"
     return name in NEVER_HOSTED or name.endswith(NEVER_HOSTED_SUFFIXES)
 
 
@@ -98,16 +105,23 @@ def wanted_names(portal_keys, customer):
     return names
 
 
-# Per-portal settings that go with the secrets: login method, the TOTP profile chosen at setup, the cache identity,
-# the eproc user profile (OAB registration) picked after login.
-SETTING_SUFFIXES = ("_CERT", "_OTP_PROFILE_MATCH", "_OTP_PROFILE_INDEX", "_SESSION_ACCOUNT", "_USER_PROFILE")
+# Per-portal settings that go with the secrets: login method and route, the TOTP profile chosen at setup, the cache
+# identity, the eproc user profile (OAB registration) picked after login.
+SETTING_SUFFIXES = (
+    "_CERT",
+    AUTH_SUFFIX,
+    "_OTP_PROFILE_MATCH",
+    "_OTP_PROFILE_INDEX",
+    "_SESSION_ACCOUNT",
+    "_USER_PROFILE",
+)
 
 
 def normalize(values, files, wanted=None):
     """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes."""
     out_values, out_files = {}, {}
     for name, value in values.items():
-        if never_hosted(name):
+        if never_hosted(name, value):
             continue
         if wanted is not None and name not in wanted and not name.endswith(SETTING_SUFFIXES):
             continue
@@ -177,6 +191,20 @@ def keep_renewed(current, values, replace=False):
     return {**values, **{name: current[name] for name in SERVER_RENEWED if current.get(name)}}
 
 
+def forget_changed_sessions(office, before, after):
+    """Drop the session a login keeps on disk (tjnet) when the import changed that portal's credentials. Both
+    accounts' files go, the one before the change and the one after: a new CPF must not leave the old one's session
+    behind, nor open an old session of its own. ``before``/``after`` are ``(values, files)`` of the vault."""
+    from jurisync.hosted import access
+
+    for key in portals.keys("tjnet"):
+        names = access.portal_names(portals.get(key))
+        if any(before[0].get(name) != after[0].get(name) for name in names):
+            for values, files in (before, after):
+                with access.tenant_scope(office, values, files):
+                    access.forget(key)
+
+
 def merge(vault, office, values, files, say, *, portal_keys=None, check=False, store=None, replace_renewed=False):
     """Add ``values``/``files`` to the office's vault (a store row); with ``check``, only after each login gets in."""
     tenant, customer = office["id"], office["customer"]
@@ -192,10 +220,19 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
             raise SystemExit(
                 f"--check precisa de --portal com ao menos um portal ou serviço ({', '.join(SERVICE_NAMES)})"
             )
+        # Not yet the office's credentials: the check stays out of the server's refused logins (no vault given).
         failed = [key for key in targets if not run_check(store, office, key, current_values, current_files, say)]
         if failed:
             raise SystemExit(f"Nada foi gravado: o login falhou em {', '.join(failed)}")
-    vault.put(tenant, current_values, current_files)
+    with vault.locked(tenant):
+        # Read again under the lock: the logins above take minutes, and the server may have renewed a value meanwhile.
+        current_values, current_files = vault.get(tenant)
+        before = (dict(current_values), dict(current_files))
+        values = keep_renewed(current_values, values, replace_renewed)
+        current_values.update(values)
+        current_files.update(files)
+        vault.put(tenant, current_values, current_files)
+    forget_changed_sessions(office, before, (current_values, current_files))
     if store is not None:
         store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
@@ -204,22 +241,36 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         say(f"Atenção: {portal} ainda precisa de {', '.join(groups)}")
 
 
-def run_check(store, office, portal, values, files, say):
+def run_check(store, office, portal, values, files, say, ask_code=None, vault=None, no_wait=False):
     """Log in to one portal or service with these vault credentials, read as the server reads them; record and print
-    the result. ``office`` is the store row."""
+    the result. ``office`` is the store row; ``ask_code`` answers a code the login mails (``access.check``). With the
+    ``vault`` (the credentials are the ones stored in it) the check shares the server's state of refused logins: it
+    waits as a call would, a refusal counts for the server too, and a login that gets in ends the server's wait.
+    ``no_wait`` is the operator's own decision to try now: the wait a refusal left for this portal is dropped first."""
+    from jurisync.core import session_pool
+    from jurisync.core.login_refusals import duration
     from jurisync.core.mcp import sanitize_diagnostics
     from jurisync.core.session_pool import EXPLANATIONS, login_reason
     from jurisync.hosted import access
 
     tenant = office["id"]
     say(f"Testando o login em {portal}...")
+    shared = access.stored_refusals(store, vault) if store is not None and vault is not None else nullcontext()
     try:
-        with access.tenant_scope(office, values, files):
-            access.check(portal)
+        with access.tenant_scope(office, values, files), shared:
+            if no_wait:
+                session_pool.refusals.clear(tenant, portal)
+            access.check(portal, **({"ask_code": ask_code} if ask_code else {}))
     except Exception as error:  # noqa: BLE001 - any portal failure is reported, never raised to the operator
         reason = login_reason(error)
         message = f"[{reason}] {sanitize_diagnostics(error) or type(error).__name__}"
-        say(f"{portal}: o login falhou: {EXPLANATIONS[reason]} ({message})")
+        retry_at = getattr(error, "retry_at", None)
+        later = (
+            ""
+            if retry_at is None
+            else f"; próxima tentativa em {duration(retry_at - time.time())}; uma credencial nova libera na hora"
+        )
+        say(f"{portal}: o login falhou: {EXPLANATIONS[reason]} ({message}){later}")
         if store is not None:
             store.save_check(tenant, portal, False, message)
             store.log(tenant, "operador", "teste de login falhou", f"{portal}: {message}")
@@ -246,14 +297,19 @@ def certificate_remove(args, say):
         vault = open_vault()
         office = require_existing(store, args.tenant)
         tenant = office["id"]
-        values, files = vault.get(tenant)
-        # The A1 also logs in to Eproc, e-SAJ, Projudi, STJ: every portal's login and cookie cache goes.
-        forget(office, values, files, access.served_portals())
-        values.pop(access.A1_PIN, None)
-        files.pop(access.A1_FILE, None)
-        vault.put(tenant, values, files)
-        store.log(tenant, "operador", "certificado A1 removido")
-        say(f"Certificado removido do cofre de {tenant}.")
+        with vault.locked(tenant):
+            values, files = vault.get(tenant)
+            # The A1 also logs in to Eproc, e-SAJ, Projudi, STJ: every portal's login and cookie cache goes.
+            forget(office, values, files, access.served_portals())
+            # Every A1 goes, also one a system has for itself (ESAJ_A1_P12), with every A1 PIN.
+            removed = access.certificate_names(files)
+            for name in removed:
+                del files[name]
+            for name in [name for name in values if name.endswith("_A1_PIN")]:
+                del values[name]
+            vault.put(tenant, values, files)
+        store.log(tenant, "operador", "certificado A1 removido", ", ".join(removed))
+        say(f"Certificado removido do cofre de {tenant}" + (f" ({', '.join(removed)})." if removed else "."))
 
 
 def portal_list(args, say):
@@ -269,8 +325,12 @@ def portal_list(args, say):
             return
         stored, files = vault.get(tenant)
         values = access.tenant_values(office, stored)  # the state the server logs in with
-        info = access.certificate_info(values, files)
-        say(f"Certificado A1: {f'{info.holder}, válido até {info.expires}' if info else 'não cadastrado'}")
+        found = access.certificates(values, files)
+        for name, info in found:
+            label = "Certificado A1" + ("" if name == access.A1_FILE else f" ({name})")
+            say(f"{label}: " + (f"{info.holder}, válido até {info.expires}" if info else "não abre com o PIN do cofre"))
+        if not found:
+            say("Certificado A1: não cadastrado")
         checks = store.checks(tenant)
         methods = {access.PASSWORD: "login com senha", access.CERTIFICATE: "certificado A1", None: "-"}
 
@@ -323,12 +383,19 @@ def office_portals(office, values, checks=()):
     return [key for key in served if key in checks or access.portal_names(portals.get(key)) & present]
 
 
-def portal_check(args, say):
+def portal_check(args, say, ask=None):
+    """``ask`` (a terminal's ``input``) reads the code a login mails to the lawyer; the code is never recorded."""
+
+    def ask_code(emails):
+        return ask(f"Código enviado para {', '.join(emails)} (vazio para desistir): ").strip()
+
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
         values, files = vault.get(office["id"])
-        if not run_check(store, office, args.portal, values, files, say):
+        if not run_check(
+            store, office, args.portal, values, files, say, ask_code if ask else None, vault, args.no_wait
+        ):
             raise SystemExit(1)
 
 
@@ -340,9 +407,10 @@ def portal_remove(args, say):
         office = require_existing(store, args.tenant)
         tenant = office["id"]
         config = portals.get(args.portal)
-        values, files = vault.get(tenant)
-        forget(office, values, files, [config.key])
-        vault.put(tenant, access.without_portal(values, config), files)
+        with vault.locked(tenant):
+            values, files = vault.get(tenant)
+            forget(office, values, files, [config.key])
+            vault.put(tenant, access.without_portal(values, config), files)
         store.forget_check(tenant, config.key)
         store.log(tenant, "operador", "acesso ao portal removido", config.key)
         say(f"{config.key}: acesso removido do cofre de {tenant}.")
@@ -389,11 +457,24 @@ def missing_profiles(store):
     ]
 
 
+# On SIGTERM (systemctl stop/restart, a deploy) the server stops taking connections and gives the calls in progress
+# this long to end before it cancels them; the unit's TimeoutStopSec must be longer.
+SHUTDOWN_SECONDS = 90
+
+
+def shutdown_seconds():
+    try:
+        return max(1, int(os.environ.get("JURISYNC_SHUTDOWN_SECONDS") or SHUTDOWN_SECONDS))
+    except ValueError:
+        return SHUTDOWN_SECONDS
+
+
 def serve(args):
     import uvicorn
 
     from jurisync.core.http import enable_request_logging
-    from jurisync.hosted.app import TENANT_READY, build_app
+    from jurisync.hosted.app import build_app
+    from jurisync.hosted.throttle import behind_local_proxy
 
     with open_store() as store:
         vault = open_vault()
@@ -409,10 +490,18 @@ def serve(args):
                 file=sys.stderr,
             )
         app, closers = build_app(
-            args.base_url, store, vault, args.connectors or TENANT_READY, open_tenant=args.open_tenant
+            args.base_url, store, vault, args.connectors or tuple(registry.CONNECTORS), open_tenant=args.open_tenant
         )
         try:
-            uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+            # The proxy headers are applied here (behind_local_proxy), keeping the connection's own peer for the
+            # sign-in throttle; uvicorn's own copy of that middleware stays off.
+            uvicorn.run(
+                behind_local_proxy(app),
+                host=args.host,
+                port=args.port,
+                proxy_headers=False,
+                timeout_graceful_shutdown=shutdown_seconds(),
+            )
         finally:
             for close in closers:
                 close()
@@ -421,7 +510,7 @@ def serve(args):
 REPLACE_RENEWED_HELP = "grava o ADVBOX_DEVICE_ID do pacote mesmo quando o servidor já renovou o seu"
 
 
-def main(argv=None, *, say=print, ask_secret=getpass.getpass):
+def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     parser = argparse.ArgumentParser(prog="jurisync-hosted", description="Servidor remoto do Jurisync.")
     commands = parser.add_subparsers(dest="command", required=True)
     from jurisync.hosted import access as _access
@@ -462,9 +551,15 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
         dest="action", required=True
     )
     portal.add_parser("list").add_argument("tenant")
-    portal_check_parser = portal.add_parser("check", help="testa o login de um portal, advbox ou juridiq")
+    portal_check_parser = portal.add_parser(
+        "check",
+        help="testa o login de um portal, advbox ou juridiq; no terminal, pede o código que o portal envia por e-mail",
+    )
     portal_check_parser.add_argument("tenant")
     portal_check_parser.add_argument("portal", choices=_access.check_targets())
+    portal_check_parser.add_argument(
+        "--no-wait", action="store_true", help="tenta agora, mesmo com a espera de uma recusa anterior ainda em curso"
+    )
     portal_remove_parser = portal.add_parser("remove")
     portal_remove_parser.add_argument("tenant")
     portal_remove_parser.add_argument("portal", choices=_access.served_portals())
@@ -508,7 +603,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
     run.add_argument("--base-url", required=True, help="endereço público, ex. https://mcp.exemplo.com.br")
     run.add_argument("--host", default="127.0.0.1")
     run.add_argument("--port", type=int, default=8080)
-    run.add_argument("--connectors", nargs="+", help="default: every connector ready for several offices")
+    run.add_argument("--connectors", nargs="+", help="default: every connector of the registry")
     run.add_argument(
         "--open-tenant", help="SÓ PARA TESTE: dispensa o login e atende como este escritório quem tiver o endereço"
     )
@@ -588,7 +683,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
     elif args.command == "portal" and args.action == "list":
         portal_list(args, say)
     elif args.command == "portal" and args.action == "check":
-        portal_check(args, say)
+        portal_check(args, say, ask or (input if sys.stdin.isatty() else None))
     elif args.command == "portal" and args.action == "remove":
         portal_remove(args, say)
     elif args.command == "history":

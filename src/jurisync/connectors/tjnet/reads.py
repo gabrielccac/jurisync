@@ -17,11 +17,11 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.tjnet import client
-from jurisync.core import ciencia
+from jurisync.core import ciencia, cnj
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import listing
 
-CNJ = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b")
+CNJ = cnj.WORD
 INTIMACOES = ("intimac", "citac", "comunicac")
 PROCESSOS = ("meus processos", "processos")
 SKIP = ("consulta de processo", "consultas de processo", "consulta protocolo", "consulta de protocolo")

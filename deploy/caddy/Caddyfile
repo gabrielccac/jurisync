@@ -15,7 +15,8 @@ mcp.example.com.br {
 	}
 	log {
 		output file /var/log/caddy/jurisync.log
-		# No query strings: OAuth codes and states travel there.
+		# No query strings: OAuth codes and states travel there. No Location either: the redirect that ends a sign-in
+		# carries the authorization code to the client, and the one that starts it the sign-in request id.
 		format filter {
 			wrap json
 			fields {
@@ -24,6 +25,7 @@ mcp.example.com.br {
 					delete state
 					delete code_challenge
 				}
+				resp_headers>Location delete
 			}
 		}
 	}

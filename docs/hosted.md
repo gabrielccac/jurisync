@@ -49,16 +49,29 @@ stay for older setups.
 2. `/authorize` parks the request and redirects to `/login`. The user signs in with an office e-mail and password; the
    code records the user's tenant. No user is forced to replace a password the operator set (`user add`,
    `user password`, `provision apply`); any user may tick "Quero trocar minha senha" to choose a new one there. A new
-   password ends the user's other sign-ins.
+   password ends the user's other sign-ins and any authorization code not redeemed yet. A code issued before the
+   upgrade that added this (no `subject` stored) survives a password change; it lives five minutes, so this is a
+   window of the deploy only. `/register` takes 60
+   requests per address in 15 minutes, then answers 429 and logs `registration limit reached for address ...` in the
+   journal (Claude and ChatGPT register from a few addresses of their own, so an onboarding wave shows there first).
 3. `/token` exchanges the code (PKCE checked by the SDK) for a one-hour access token and a 30-day refresh token.
+   A refresh token rotates on use; a rotated one presented again is refused. More than
+   `JURISYNC_REFRESH_REUSE_GRACE_SECONDS` (120) after its rotation, the office's history also gets one
+   `refresh token reutilizado` line (client, seconds since the rotation; never the token) and the journal a warning.
+   Only with `JURISYNC_REVOKE_REFRESH_REUSE=1` is every token of that sign-in revoked as well: it is off until the
+   audit shows how Claude and ChatGPT behave in production (a client that retries late, or several workers sharing
+   one token, would otherwise lose the whole connection). A refresh is refused once the user was removed or belongs to
+   another office. `user add` on an e-mail that already exists sets a new password (and moves it, with another
+   `--tenant`), so like any new password it ends that user's tokens and pending codes.
 4. On each MCP request the SDK validates the token; `TenantGate` checks the tenant still exists and the token was
    issued for this resource (a token for `/tribunais/mcp` works only there, one for `/advbox/mcp` only there), then
    opens `credentials.scope(tenant, vault values)`. A URL answers 403 when none of its connectors is enabled for the
    tenant; `tools/list` shows only the enabled connectors' tools and a call to another one returns an error.
    A tool's `portal` choices are only the portals the office has a login for (the connector's `configured_portals()`
    in the office's scope); a call naming another portal is refused, and a connector with no portal configured is not
-   listed for the office. The `portal` field says only "Portal key; see the enum"; the first tool of each system lists
-   the office's portals once with their hosts (`Portals: trf5-1g (pje1g.trf5.jus.br), ...`). `/healthz` answers `{"ok": true}` without a token.
+   listed for the office. In `tools/list` the `portal` field is a plain string, with no enum; the office's portal keys are
+   said once, by system, in the instructions of `initialize`, together with the rules the tool descriptions only
+   name (ciência, lists, dates). A wrong key answers `[invalid_input]` with the keys that tool takes for the office. `/healthz` answers `{"ok": true}` without a token.
 5. The SDK carries that context into the tool call (including the worker thread of a sync tool). The connector logs
    in with the tenant's A1 and TOTP; the session pool keeps that login apart from other tenants.
 6. Every tool call, on any URL, writes one row to the store: office, user, connector, tool, ok or error type,
@@ -68,33 +81,75 @@ stay for older setups.
 
 - A tenant scope reads only its own values: a name it lacks is empty, so the server's or another office's credentials
   are never used as a fallback.
-- Sessions, cookie caches (identity includes the tenant), saved documents (`<documents>/tenants/<id>`) and filing runs
-  (`<filings>/tenants/<id>`) are per tenant.
+- Sessions, cookie caches (identity includes the tenant; the tjnet one lives in `tenants/<id>/`), saved documents
+  (`<documents>/tenants/<id>`) and filing runs (`<filings>/tenants/<id>`) are per tenant.
 - MCP sessions are bound to the token's principal by the SDK, so one office cannot resume another's session.
-- The vault decrypts per request; the A1 certificate is never written to disk on the server.
+- The vault decrypts per request and the A1 file (`.p12`) is never written to disk on the server. A mutual-TLS
+  handshake (Eproc by certificate, Projudi TJGO, STJ) needs the key as a file: the PEM pair, with the private key
+  **without a password**, is written to a 0700 directory in memory (`RuntimeDirectory=jurisync`, i.e. `/run/jurisync`,
+  else `/dev/shm`; `core/certificate.py`) for the length of the handshake and removed after it. A process killed in
+  between (`SIGKILL`) leaves the pair there until the service stops, when systemd removes the directory. On a local
+  install on Windows (no tmpfs) the key does pass through the disk, in the user's `%TEMP%`, for the length of the
+  handshake; a `jurisync-mtls-*` folder older than an hour (left by a killed process) is deleted the next time an A1
+  is loaded.
 - The PJe draft tools (`pje_fill_draft`, `_delete`, `_status`, `_inspect`) are removed from the hosted server, on
   every URL.
 - Server-wide settings (`JURISYNC_CAPTCHA_API_KEY`, `JURISYNC_CAPTCHA_MODEL`) are read from the process environment
   or the service's systemd credentials (`credentials.machine`), also inside an office's scope; an office's vault
   cannot set them. The vault key is also read from `$CREDENTIALS_DIRECTORY/JURISYNC_VAULT_KEY`.
-- A3 tokens (`*_A3_PIN`, `PJE_AUTH`/`EPROC_AUTH`/`<PREFIX>_AUTH`) and `PJE_ALLOW_DRAFT_WRITES` are dropped on every
-  import: they never reach a vault entry.
+- A3 tokens (`*_A3_PIN`, `PJE_AUTH`/`EPROC_AUTH`/`<PREFIX>_AUTH` set to `a3`) and `PJE_ALLOW_DRAFT_WRITES` are
+  dropped on every import: they never reach a vault entry. Any other `<PREFIX>_AUTH` is a login route the server can
+  take (`TJMG_JPE_2G_AUTH=certificado`) and is stored with the portal's settings.
 - `serve` refuses to start while an office's customer profile (`portals.toml`) is missing from
   `JURISYNC_CUSTOMERS_DIR`: the profile pins per-portal methods and settings, and without it the server would try
   another login.
 - Every login, including the operator's `portal check`, goes through the session pool: at most
-  `JURISYNC_MAX_LOGINS` at once, and credentials a portal rejected are not sent again for the cool-down
-  (`JURISYNC_LOGIN_COOLDOWN_SECONDS`, 15 min) unless the access is changed. A call waits at most
+  `JURISYNC_MAX_LOGINS` at once. After a portal refuses a login, the next attempt with the same credentials waits a
+  short, growing time set by the reason and the portal (`core/login_refusals.py`: wrong password 2 min, 15 min, 1 h;
+  refused authenticator codes 5 min, 30 min, 1 h; expired password, refused certificate, no registration, blocked
+  account a few times a day; at most three wrong answers per 12 h, below the known lock limits). Nothing is blocked for
+  good: once the wait is over the next call tries again, new credentials end it at once, a login that gets in resets
+  the count, and the state is kept in `store.sqlite` (table `login_refusals`, with the credentials' signature only
+  sealed by the vault key) so a restart does not send again what a portal just refused. The agent's error says the
+  reason, when the next attempt is allowed and what resolves it; `portal check --no-wait` tries now. A call waits at most
   `JURISYNC_LOGIN_WAIT_SECONDS` (5 min) for a login slot and `JURISYNC_SESSION_WAIT_SECONDS` (10 min) for the office's
   previous call on the same portal, then fails with "try again in a few minutes" instead of hanging; an Eproc login
   whose CAPTCHA page does not clear after 3 clicks fails with `[captcha]` and closes its Chrome.
 - The event loop serves every office, so the store (SQLite), the vault (read, decrypt, hash) and the profile's portal
   list are read in worker threads: a busy SQLite file or a large vault slows one request, not all of them.
+- Sync tools run in worker threads (`JURISYNC_TOOL_THREADS`, 64) and may sit there for minutes on a slow portal. The
+  work every request needs (token and office lookups, the vault, the offered portals, the call log, the sign-in) runs
+  under a limiter of its own (`JURISYNC_CONTROL_THREADS`, 8) that no tool can take, so the other offices are still
+  answered while every tool thread is busy. One office runs at most `JURISYNC_OFFICE_MAX_CALLS` (4) tool calls at a
+  time, across all endpoints: a further call waits up to `JURISYNC_OFFICE_WAIT_SECONDS` (20) for one to end and then
+  fails with `[busy]` (`retryable=true`, not started, recorded in `calls` with `error_code=busy`).
+- A stop or a restart (a deploy) is graceful: on SIGTERM the server takes no new connection and gives the calls in
+  progress up to `JURISYNC_SHUTDOWN_SECONDS` (90) to end, then cancels the rest; the unit waits `TimeoutStopSec=120`
+  before it kills the process. Refused logins survive the restart (store); what is still lost is in memory only: open
+  portal sessions (the next call logs in again), pending OAuth sign-ins (the user starts the sign-in again), the
+  sign-in throttle, and codes waiting for a person (tjnet, ADVBOX). Deploy outside office hours when possible.
+- The store is SQLite in WAL mode with `synchronous=normal`: a commit no longer syncs the disk on every tool call (a
+  crash of the machine may lose the last call-log lines, never the file's consistency). Writes share one connection;
+  the lookups of every request (office, token, user) have a read connection of their own and the operator's lists and
+  counts another, so checking a token waits neither for a call being logged nor for a `/monitor/usage` over 90 days.
+  The monitor's numbers are counted by SQLite (`Store.call_groups`, one row per office, system, portal, tool and
+  user): the calls themselves never come into the server's memory.
+- What only changes with an office's vault entry or profile is worked out once and kept in memory
+  (`access.OfficeCache`): the credentials scope, reused while the vault file (modification time, size, file id) and
+  the profile's `portals.toml`/`settings.toml` (modification time, size) are the ones it was read under, and the
+  portals each connector offers the office, kept under the scope's signature and the profile. A change made by
+  `jurisync-hosted` in another process is therefore seen by the next request, with no restart and no time to wait.
 - Each call's scope carries a signature (SHA-256) of the office's credentials as the server reads them. A pooled
-  login, an ADVBOX client, a Juridiq token and a cool-down are kept with the signature they were made under: when the
+  login, an ADVBOX client, a Juridiq token and the wait after a refused login are kept with the signature they were made under: when the
   operator changes the vault from another process (`secrets import-bundle`, `certificate remove`, `portal remove`,
   `provision apply`), the next call drops them and logs in with the new credentials. `ADVBOX_DEVICE_ID`, which the
   server renews itself, is left out of the signature.
+- A read-modify-write of a vault entry (`Vault.update` on the server, `import-bundle`, `certificate remove`,
+  `portal remove`, `provision apply`) holds `<office>.vault.lock` beside the entry, so the server renewing a value
+  and the operator's command in another process do not overwrite each other. The order is always the process lock,
+  then the file lock, never nested, and the CLI holds them only around read, forget and write (the logins of
+  `--check` run outside, and the vault is read again under the lock). The server's renewal (`ADVBOX_DEVICE_ID`)
+  waits up to 30 s; past that it raises `LockBusy` and that renewal is lost for that call only.
 - The office's profile wins over its vault: `JURISYNC_CUSTOMER` comes from the tenant and the profile's `[env].set`
   values override a vault value of the same name. `serve`, `portal list`, `portal check` and `import-bundle --check`
   read the same values (`access.tenant_values`).
@@ -122,7 +177,8 @@ installs the profiles in `JURISYNC_CUSTOMERS_DIR`, stores each bundle without a 
 random passwords written to a 0600 file. An `ADVBOX_DEVICE_ID` already in the vault (the server renews it) is kept over
 the bundle's, also on `import-bundle`; `--replace-renewed` takes the bundle's. Switching an office to local deletes
 its vault entry, users and login checks. The first login of each portal is `deploy/check-office.sh <office>`, from the
-server, one portal at a time.
+server, one portal at a time. A login that needs a person is left out of that round and noted in the plan instead:
+ADVBOX without a verified device, and a portal whose login mails a code to the lawyer (tjnet, `password_email`).
 
 ### Local-only offices
 
@@ -164,17 +220,17 @@ the public address. In Claude or ChatGPT, add a custom connector with `https://m
 
 ## Registering an office's access
 
-Two ways in, both ending in the same vault entry. Secrets never go through chat, e-mail, messaging, or a terminal on
-our side.
+One way in today, the encrypted bundle, and a second one **planned and not built**, the office's own page (the "web
+area"); both end in the same vault entry. Secrets never go through chat, e-mail, messaging, or a terminal on our side.
 
 | Path | Who | How |
 |---|---|---|
 | Encrypted bundle | Our team, from credentials set up with the office | `jurisync-setup export` produces a passphrase-sealed file; `jurisync-hosted secrets import-bundle <office> <file> --portal <key> --check` stores it only if the logins get in |
-| The office's own page | The office; no one on our team sees the secrets | To build. It signs the office user in, takes login + password + authenticator (text or QR image) per portal, or the A1 file + PIN once for the office, and stores each access only after a test login |
+| The office's own page (planned) | The office; no one on our team sees the secrets | Not built: the server has no such route. It will sign the office user in, take login + password + authenticator (text or QR image) per portal, or the A1 file + PIN once for the office, and store each access only after a test login |
 
-`hosted/access.py` already holds the page's logic: `read_certificate` (opens the A1, reports holder and expiry,
-refuses a wrong PIN), `authenticator_accounts`/`single_account_uri` (text or QR image to one `otpauth://totp` URI,
-choosing among several accounts), `with_portal`/`without_portal` (per-portal vault entries for each method),
+No code serves that page yet, and the store drops the `web_sessions` table an earlier draft created. `hosted/access.py`
+holds the parts it can reuse: `read_certificate` (opens the A1, reports holder and expiry, refuses a wrong PIN),
+`without_portal` (drops a portal's vault entries),
 `portal_state` (what to show, never the secrets), `check_login` (a real login in the office's scope) and
 `forget_sessions` (drop the office's open login after a change). The store keeps per-portal test results
 (`save_check`/`checks`) and the history (`log`/`history`).
@@ -182,17 +238,23 @@ choosing among several accounts), `with_portal`/`without_portal` (per-portal vau
 Operator commands that take no secrets:
 
 ```bash
-jurisync-hosted portal list <office>              # A1 holder and expiry; the office's portals (its profile's, else
+jurisync-hosted portal list <office>              # every A1's holder and expiry; the office's portals (its profile's, else
                                                   # those in its vault), any system: method, 2FA, last test
 jurisync-hosted portal check <office> trf1-1g     # test the stored access again; any portal, advbox or juridiq
+                                                  # (tjnet: in a terminal it asks the code mailed to the lawyer;
+                                                  # --no-wait: now, even while a refusal's wait runs)
 jurisync-hosted portal remove <office> tjmg-1g    # any portal
-jurisync-hosted certificate remove <office>       # also drops every portal's open login and cookie cache
+jurisync-hosted certificate remove <office>       # every A1 (also a system's own *_A1_P12) and A1 PIN; also drops
+                                                  # every portal's open login and cookie cache
 jurisync-hosted history <office>                  # who changed what; never values
 jurisync-hosted calls <office> --limit 50         # tool calls: user, tool, ok/error, duration; never arguments
 ```
 
-Sign-in pages (OAuth) pause an e-mail after 8 wrong passwords in 15 minutes. `jurisync-hosted user password <e-mail>`
-changes a Jurisync user's password and ends that user's sessions and tokens.
+Sign-in pages (OAuth) pause an e-mail after 8 wrong passwords in 15 minutes, and an address after 30. The address is
+the last hop of `X-Forwarded-For` (the one the proxy on the server adds; what a client writes before it does not
+count), or the header named in `JURISYNC_CLIENT_IP_HEADER` (`CF-Connecting-IP` when every request comes through
+Cloudflare), read only when the connection comes from this host. `jurisync-hosted user password <e-mail>` changes a Jurisync user's password and ends that user's
+sessions, tokens and pending authorization codes.
 
 ## Monitoring API (internal)
 
@@ -204,7 +266,7 @@ throttled per address, and without the variable the paths answer 404.
 |---|---|
 | `/monitor/status` | The process (since when, address), offices, users signed in, portals by state, open sessions, login blocks, calls of the last 24 h, one line per system |
 | `/monitor/portals` | Each portal some office has: reachable now, logins of the last 24 h (with reasons), and per office the last check and last call |
-| `/monitor/sessions` | Open portal sessions (idle time, state), logins in cool-down and why, users signed in (client, connector, last call) |
+| `/monitor/sessions` | Open portal sessions (idle time, state), refused logins (why, how many in a row, when the next attempt is allowed), users signed in (client, connector, last call) |
 | `/monitor/calls?office=&connector=&portal=&errors=1&limit=100` | The latest tool calls |
 | `/monitor/usage?hours=24&office=` | Calls, errors, median and p95 duration per office, system, portal, tool and user; errors and login results by reason |
 
@@ -215,13 +277,17 @@ purged after 90 days. Arguments, results and process numbers are never stored.
 
 ## Validation per office
 
-Run for every office before it uses the server for real. Each step names what proves it.
+Run for every office before it uses the server for real. Each step names what proves it. The office's web area is
+**planned, not built**: where a step names it, the operator's command does that part today.
 
-1. **Registration.** We create the office and its admin user. The admin signs in to the web area.
-2. **Credentials.** For each system the office uses, "Test and save" logs in and stores only on success; a wrong
-   password or PIN, an expired A1 and a court that is down each show a clear message and store nothing.
+1. **Registration.** We create the office and its users (`provision apply`, or `tenant add` and `user add`).
+   *Planned:* an admin user of the office who signs in to the web area.
+2. **Credentials.** Today the operator stores each access from the office's bundle: `import-bundle --check` stores
+   only when the login gets in, and after `provision apply` the first login of each portal is
+   `deploy/check-office.sh`. *Planned:* "Test and save" on the web area, where a wrong password or PIN, an expired
+   A1 and a court that is down each show a clear message and store nothing.
 3. **Overview.** Every system the office set up shows its method and a successful test; the A1 shows holder and
-   expiry.
+   expiry (`jurisync-hosted portal list <office>` today; the web area when it exists).
 4. **Claude connection.** A user adds `https://<host>/tribunais/mcp` (plus `/advbox/mcp` or `/juridiq/mcp` when the
    office uses them) in Claude (or ChatGPT) and signs in on the Jurisync page. Proof: each tool list has only the
    office's systems, and `jurisync-hosted calls <office>` shows the user's first call.
@@ -232,7 +298,7 @@ Run for every office before it uses the server for real. Each step names what pr
    server opens one login per office.
 7. **Scheduled routine.** A cloud routine with the office's connector runs with no one connected and produces its
    result. Proof: the routine output and the server log.
-8. **Changes take effect.** A new password (web area or `jurisync-admin`) is used on the next call; removing a user
+8. **Changes take effect.** A new password (`jurisync-admin` today; the web area when it exists) is used on the next call; removing a user
    or changing their password stops their Claude connector.
 
 

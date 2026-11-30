@@ -47,7 +47,7 @@ from curl_cffi.requests.exceptions import RequestException
 from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, parsers, tjgo_desk
 from jurisync.connectors.projudi.legacy import HumanVerificationRequired, MissingCredentials
-from jurisync.core import intimacao
+from jurisync.core import cnj, intimacao
 from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
 from jurisync.core.session_pool import LoginRejected, SessionExpired
 
@@ -121,7 +121,6 @@ FILE_LABEL = re.compile(r"^(\d+)\.(\d+)\s*Arquivo:\s*(.*)$", re.S)
 RECORDS = re.compile(r"(\d+)\s+registro\(s\) encontrado\(s\)")
 DOCUMENT_ID = re.compile(r"(\d{1,6})(\d{3})")
 MENU_ENTRY = re.compile(r'add_menu\(\s*"([^"]*)"\s*(?:,\s*"(/[^"]+)")?')
-CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 DATE = re.compile(r"\d{2}/\d{2}/\d{4}")
 SHOWING = re.compile(r"(\d+)\s+registro\(s\) encontrado\(s\)(?:,\s*exibindo de\s+(\d+)\s+até\s+(\d+))?")
 # The list pages and the only actions posted to them: their own paging/instance form. Nothing else is requested.
@@ -327,12 +326,12 @@ def parse_list_page(html):
     rows = []
     for row in body.find_all("tr", recursive=False):
         cells = row.find_all("td", recursive=False)
-        if len(cells) != len(columns) or not CNJ.search(clean(row)):
+        if len(cells) != len(columns) or not cnj.NUMBER.search(clean(row)):
             continue
         item = {}
         for column, cell in zip(columns, cells, strict=True):
             if column == "processNumber":
-                number = CNJ.search(clean(cell))
+                number = cnj.NUMBER.search(clean(cell))
                 item[column] = number.group(0) if number else clean(cell)
             elif column == "partes":
                 item[column] = _parties(cell)
@@ -364,7 +363,7 @@ def parse_hearings_page(html):
     rows = []
     for row in (table.find("tbody") or table).find_all("tr", recursive=False):
         cells = row.find_all("td", recursive=False)
-        if len(cells) != len(headers) or not CNJ.search(clean(cells[0])):
+        if len(cells) != len(headers) or not cnj.NUMBER.search(clean(cells[0])):
             continue
         item = {}
         for header, cell in zip(headers, cells, strict=True):
@@ -372,7 +371,7 @@ def parse_hearings_page(html):
                 item["partes"] = _parties(cell)
             elif HEARING_COLUMNS.get(header) == "processNumber":
                 link = cell.find("a", href=True)
-                item["processNumber"] = CNJ.search(clean(cell)).group(0)
+                item["processNumber"] = cnj.NUMBER.search(clean(cell)).group(0)
                 item["instance"] = "2" if link is not None and "/recursal/" in link["href"] else "1"
             elif header in HEARING_COLUMNS:
                 item[HEARING_COLUMNS[header]] = clean(cell)
@@ -406,7 +405,7 @@ def parse_recent_movements(html):
         if len(cells) != 3:
             continue
         link = cells[1].find("a", href=True)
-        found = CNJ.search(clean(cells[1])) or NUMBER_DIGITS.search(clean(link) if link else "")
+        found = cnj.NUMBER.search(clean(cells[1])) or NUMBER_DIGITS.search(clean(link) if link else "")
         if found is None:
             continue
         digits = re.sub(r"\D", "", found.group(0))
@@ -720,7 +719,7 @@ def pending_intimations(html):
     """Process numbers in the desk's intimação agenda, and whether the page lists every entry it counts."""
     tab = legacy.soup(html).find(id="tabprefix1") or legacy.soup(html)
     text = clean(tab)
-    numbers = set(re.findall(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}", text))
+    numbers = set(cnj.NUMBER.findall(text))
     counted = RECORDS.search(text)
     if counted is None:
         raise base.ProjudiParseError("TJAM intimação agenda has an unexpected shape")

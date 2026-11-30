@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from jurisync import portals
 from jurisync.connectors.jpe import client, parsers, process, server
+from jurisync.core.http import UnsafeUrlError
 from jurisync.core.session_pool import LoginRejected
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -223,6 +224,54 @@ class LoginTests(unittest.TestCase):
         self.assertTrue(code["otp"][0].isdigit())
         self.assertEqual(session.cache["home_url"], HOST + "/rupe/portaljus/jpe/inicio.rupe")
 
+    def test_sso_login_follows_the_http_bounce_of_the_jpe_host_on_https(self):
+        # Seen live 30/11/2026: after the callback the servlet redirects to http:// on its own host.
+        login_page = (
+            b'<form id="kc-form-login" action="https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/authenticate'
+            b'?session_code=x"><input name="username"/><input name="password"/></form>'
+        )
+        otp_page = (
+            b'<form id="kc-otp-login-form" action="https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/'
+            b'authenticate?step=otp"><input name="otp"/></form>'
+        )
+        callback = HOST + "/rupe/loginSsoKeycloakServlet/callback"
+
+        def routes(bounce):
+            return {
+                ("GET", HOST + ENTRY): [
+                    Response(body=fixture("portal_principal.html"), content_type="text/html"),
+                    Response(body=fixture("synthetic_home.html")),
+                ],
+                ("POST", HOST + "/rupe/loginSsoKeycloakServlet"): redirect(SSO_AUTH),
+                ("GET", SSO + "/auth/realms/pje/protocol/openid-connect/auth"): Response(body=login_page),
+                ("POST", SSO + "/auth/realms/pje/login-actions/authenticate"): [
+                    Response(body=otp_page),
+                    redirect(callback + "?code=x"),
+                ],
+                ("GET", callback): redirect(bounce),
+            }
+
+        http = FakeHttp(routes("http://pe.tjmg.jus.br" + ENTRY))
+        with mock.patch.dict(os.environ, SSO_ENV, clear=True):
+            session = client.login(http_factory=lambda: http, clock=lambda: 1_000_000_005.0, sleep=lambda _: None)
+        self.assertEqual((session.route, session.cache["home_url"]), ("sso", HOST + ENTRY))
+        self.assertFalse([item["url"] for item in http.requests if item["url"].startswith("http://")])
+        # Another host, another port or credentials in the address are still refused, and never requested.
+        for bounce in (
+            "http://elsewhere.example" + ENTRY,
+            "http://pe.tjmg.jus.br:8080" + ENTRY,
+            "http://user@pe.tjmg.jus.br" + ENTRY,
+            "http://pe.tjmg.jus.br/outro/",
+        ):
+            http = FakeHttp(routes(bounce))
+            with (
+                self.subTest(bounce=bounce),
+                mock.patch.dict(os.environ, SSO_ENV, clear=True),
+                self.assertRaises(UnsafeUrlError),
+            ):
+                client.login(http_factory=lambda http=http: http, clock=lambda: 1_000_000_005.0, sleep=lambda _: None)
+            self.assertEqual(http.requests[-1]["url"].split("?")[0], callback)
+
     def test_own_login(self):
         http = FakeHttp(
             {
@@ -377,10 +426,23 @@ class ServerTests(unittest.TestCase):
             (OWN_ENV, ("tjmg-jpe-2g",)),
             (SSO_ENV, ("tjmg-jpe-2g",)),
             ({"TJMG_JPE_2G_USERNAME": "000.000.001-91", "TJMG_JPE_2G_PASSWORD": "x"}, ()),  # no authenticator
+            ({"TJMG_JPE_2G_USERNAME": "advogada.exemplo", "TJMG_JPE_2G_PASSWORD": "x"}, ()),  # not a CPF
+            ({"TJMG_JPE_2G_AUTH": "certificado", "PJE_A1_P12": "/a1.pfx", "PJE_A1_PIN": "synthetic"}, ("tjmg-jpe-2g",)),
+            ({"TJMG_JPE_2G_AUTH": "certificado", "PJE_A1_P12": "/a1.pfx"}, ()),  # no PIN
+            ({**OWN_ENV, "TJMG_JPE_2G_AUTH": "certificado"}, ()),  # the certificate route never falls back
             ({}, ()),
         ):
             with self.subTest(env=sorted(env)), mock.patch.dict(os.environ, env, clear=True):
                 self.assertEqual(server.configured_portals(), expected)
+
+    def test_a_certificate_method_declared_in_the_profile_is_configured_by_the_a1(self):
+        # JURI-36: an office that logs in with the A1 (certificate_challenge) was left out of the smoke and the setup.
+        a1 = {"PJE_A1_P12": "/a1.pfx", "PJE_A1_PIN": "synthetic"}
+        with mock.patch.object(client.customers, "declared_method", return_value="certificate_challenge"):
+            with mock.patch.dict(os.environ, a1, clear=True):
+                self.assertEqual(server.configured_portals(), ("tjmg-jpe-2g",))
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(server.configured_portals(), ())
 
     def test_tools(self):
         tools = {tool.name: tool for tool in asyncio.run(server.create_server().list_tools())}
@@ -395,9 +457,9 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(tools[name].annotations.read_only_hint)
         for name in ("jpe_read_documents", "jpe_download_document"):
             self.assertFalse(tools[name].annotations.read_only_hint)
-            self.assertIn("acknowledgeCiencia", tools[name].input_schema["properties"])  # ignored for one cycle
+            self.assertNotIn("acknowledgeCiencia", tools[name].input_schema["properties"])
             self.assertNotIn("Refused", tools[name].description)
-            self.assertIn("may register the party's ciência", tools[name].description + server.CIENCIA_NOTICE)
+            self.assertIn("may register a pending ciência", tools[name].description + server.CIENCIA_NOTICE)
 
 
 class TenantTests(unittest.TestCase):
