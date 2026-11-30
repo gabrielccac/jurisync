@@ -16,12 +16,7 @@ from jurisync.connectors.advbox.client import AdvboxClient, UnconfirmedWriteErro
 from jurisync.connectors.advbox.documents import AdvboxDocuments, is_download_url, saved_folder_name
 from jurisync.connectors.advbox.session import AdvboxSession
 from jurisync.core.documents_dir import resolve_saved_folder
-
-
-def tool(name):
-    """The function behind an ADVBOX tool, called directly."""
-    return server.create_server()._tool_manager.get_tool(name).fn
-
+from tests.connectors.advbox.helpers import WRITE_ENV, fake_session, listed_tools, tool
 
 FORM = {
     "editing": "100",
@@ -53,20 +48,17 @@ FILES = [{"filename": "a.pdf", "bytes": b"%PDF"}, {"filename": "b.pdf", "bytes":
 
 class WriteCase(unittest.TestCase):
     def setUp(self):
-        env = mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true", "ADVBOX_UPLOAD_FOLDER": "files/temp/216759"})
-        env.start()
-        self.addCleanup(env.stop)
-        self.session = mock.Mock(spec=AdvboxSession)
-        self.session.using.side_effect = lambda handler: handler(self.session)
+        self.enterContext(mock.patch.dict(os.environ, WRITE_ENV))
+        self.session = fake_session()
         self.held = 0
         self.session.exclusive.side_effect = self.exclusive
         self.client = AdvboxClient(session=self.session)
         self.client.read_task_form = mock.Mock(return_value=dict(FORM))
         self.client.is_pending = mock.Mock(return_value=True)
         self.client.search_tasks = mock.Mock(return_value={"tasks": [], "hasMore": False})
-        build = mock.patch("jurisync.connectors.advbox.tasks.build_edit_body", return_value={"editing": "100"})
-        build.start()
-        self.addCleanup(build.stop)
+        self.enterContext(
+            mock.patch("jurisync.connectors.advbox.tasks.build_edit_body", return_value={"editing": "100"})
+        )
 
     @contextlib.contextmanager
     def exclusive(self):
@@ -305,15 +297,7 @@ class CompleteAndDelete(WriteCase):
             self.client.delete_task("100")
 
     def test_tools_are_marked_destructive_and_dry_run_skips_the_write_gate(self):
-        import asyncio
-
-        from mcp.client.client import Client
-
-        async def tools():
-            async with Client(server.create_server()) as client:
-                return {tool.name: tool for tool in (await client.list_tools()).tools}
-
-        listed = asyncio.run(tools())
+        listed = listed_tools()
         for name in ("advbox_complete_task", "advbox_delete_task", "advbox_update_task"):
             self.assertTrue(listed[name].annotations.destructive_hint, name)
             self.assertIn("dryRun", listed[name].input_schema["properties"])
@@ -377,11 +361,8 @@ class SaveFolderNames(unittest.TestCase):
         self.assertEqual((len(long), long[-4:]), (181, ".pdf"))
 
     def test_save_folder_keeps_walking_and_reports_the_original_name(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        session = mock.Mock()
-        session.using.side_effect = lambda handler: handler(session)
-        documents = AdvboxDocuments(mock.Mock(session=session))
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        documents = AdvboxDocuments(mock.Mock(session=fake_session()))
         names = ["RG + CPF.pdf", "Laudo.pdf", "_x.pdf"]
         tree = {
             "": {"files": [], "folders": [{"path": "A"}]},
@@ -391,7 +372,7 @@ class SaveFolderNames(unittest.TestCase):
             },
         }
         with (
-            mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder.name}),
+            mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder}),
             mock.patch.object(documents, "list_customer_files", side_effect=lambda customer, path="": tree[path]),
             mock.patch.object(documents, "_fetch_bytes", return_value=b"x"),
         ):

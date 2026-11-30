@@ -1,6 +1,5 @@
 import datetime
 import unittest
-from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from jurisync.connectors.advbox.client import (
@@ -10,7 +9,7 @@ from jurisync.connectors.advbox.client import (
     resolve_court,
 )
 from jurisync.connectors.advbox.parsers import normalize_publications, parse_publication_courts, parse_publication_row
-from jurisync.connectors.advbox.session import AdvboxSession
+from tests.connectors.advbox.helpers import fake_session
 
 ROW = [
     '<a href="posts/9001/edit" class="link show-event click-row">MARIA DA SILVA</a>',
@@ -120,14 +119,13 @@ class RequestTest(unittest.TestCase):
 
 class ListPublicationsTest(unittest.TestCase):
     def client(self, payload=None, error=None):
-        session = mock.Mock(spec=AdvboxSession)
+        session = fake_session()
         session.csrf_token.return_value = "tok"
         session.get_html.return_value = COURTS_HTML
         if error:
             session.get_json.side_effect = error
         else:
             session.get_json.return_value = payload
-        session.using.side_effect = lambda handler: handler(session)
         return AdvboxClient(session=session), session
 
     def test_filters_reach_the_request_and_records_are_compact(self):

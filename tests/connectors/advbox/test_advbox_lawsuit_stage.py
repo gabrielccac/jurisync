@@ -5,7 +5,6 @@ Victor's office on 2026-11-23: names, ids and the token are placeholders, the fi
 """
 
 import asyncio
-import contextlib
 import json
 import os
 import unittest
@@ -17,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from jurisync.connectors.advbox import parsers, server
 from jurisync.connectors.advbox import stages as stages_module
 from jurisync.connectors.advbox.client import AdvboxClient, UnconfirmedWriteError
-from jurisync.connectors.advbox.session import AdvboxSession
+from tests.connectors.advbox.helpers import WRITE_ENV, fake_session
 
 STEPS = (
     '<option value=""></option><option value="9">Marketing</option><option value="1"{n}>Negociação</option>'
@@ -126,12 +125,8 @@ class LawsuitFormParserTest(unittest.TestCase):
 
 class StageCase(unittest.TestCase):
     def setUp(self):
-        env = mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true", "ADVBOX_UPLOAD_FOLDER": "files/temp/216759"})
-        env.start()
-        self.addCleanup(env.stop)
-        self.session = mock.Mock(spec=AdvboxSession)
-        self.session.using.side_effect = lambda handler: handler(self.session)
-        self.session.exclusive.side_effect = lambda: contextlib.nullcontext(self.session)
+        self.enterContext(mock.patch.dict(os.environ, WRITE_ENV))
+        self.session = fake_session(exclusive=True)
         self.pages = [lawsuit_page("1", "7090")]
         self.session.get_html.side_effect = self.get_html
         self.saved = []
@@ -324,8 +319,7 @@ class CompletedTaskTest(unittest.TestCase):
     """Live 2026-11-23: ADVBOX answers 403 to the edit form of a completed task and refuses to delete it."""
 
     def test_delete_of_a_completed_task_says_so_and_sends_nothing(self):
-        session = mock.Mock(spec=AdvboxSession)
-        session.exclusive.side_effect = lambda: contextlib.nullcontext(session)
+        session = fake_session(exclusive=True)
         client = AdvboxClient(session=session)
         client.read_task_form = mock.Mock(side_effect=RuntimeError("ADVBOX GET /posts/create failed (403)"))
         with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true"}):

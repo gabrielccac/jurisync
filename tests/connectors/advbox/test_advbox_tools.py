@@ -15,12 +15,7 @@ from jurisync.connectors.advbox.parsers import (
 )
 from jurisync.connectors.advbox.session import AdvboxSession
 from jurisync.core.documents_dir import save_document
-
-
-def tool(name):
-    """The function behind an ADVBOX tool, called directly."""
-    return server.create_server()._tool_manager.get_tool(name).fn
-
+from tests.connectors.advbox.helpers import WRITE_ENV, fake_session, tool
 
 REPORT = {
     "processNumber": "0007535-13.2026.4.05.8303",
@@ -133,8 +128,7 @@ class SearchTasksTest(unittest.TestCase):
 
 class UploadFolderTest(unittest.TestCase):
     def test_folder_is_read_from_the_task_form_once(self):
-        session = mock.Mock(spec=AdvboxSession)
-        session.using.side_effect = lambda handler: handler(session)
+        session = fake_session()
         session.get_html.return_value = "<script>var up = 'files/temp/216759';</script>"
         client = AdvboxClient(session=session)
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -151,11 +145,8 @@ class UploadFolderTest(unittest.TestCase):
 
 class CreateTaskToolTest(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        patcher = mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": self.directory.name})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": directory}))
 
     ARGS = {"lawsuitId": "1", "tasksId": "2", "guests": [216759], "date": "2026-10-09"}
 
@@ -331,11 +322,8 @@ class TaskFormTest(unittest.TestCase):
 
 class UpdateTaskTest(unittest.TestCase):
     def setUp(self):
-        env = mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true", "ADVBOX_UPLOAD_FOLDER": "files/temp/216759"})
-        env.start()
-        self.addCleanup(env.stop)
-        self.session = mock.Mock(spec=AdvboxSession)
-        self.session.using.side_effect = lambda handler: handler(self.session)
+        self.enterContext(mock.patch.dict(os.environ, WRITE_ENV))
+        self.session = fake_session()
         self.client = AdvboxClient(session=self.session)
         self.client.list_activities = mock.Mock(return_value={"records": [{"postId": "285556378"}]})
 
