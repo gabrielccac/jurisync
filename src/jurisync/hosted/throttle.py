@@ -5,6 +5,7 @@ recent failure is not kept, and past ``max_keys`` the keys that failed longest a
 """
 
 import ipaddress
+import os
 import threading
 import time
 
@@ -13,6 +14,12 @@ IP_MAX_FAILURES = 30  # an office shares one address, so this is looser than the
 WINDOW = 15 * 60
 MAX_KEYS = 10_000
 KEY_LENGTH = 320
+# The header in which the proxy in front of the server writes the client's address, when it has one of its own
+# (``CF-Connecting-IP`` behind Cloudflare). Read only on connections from this host. Unset: the last hop of
+# ``X-Forwarded-For``.
+CLIENT_IP_HEADER = "JURISYNC_CLIENT_IP_HEADER"
+# Scope key with the peer of the connection itself, before uvicorn's proxy headers replace ``client``.
+PEER_KEY = "jurisync.peer"
 
 
 class Throttle:
@@ -67,17 +74,56 @@ def _address(text):
         return None
 
 
-def client_address(peer, forwarded_for=""):
+class RememberPeer:
+    """ASGI: keeps the connection's own peer under ``PEER_KEY`` before an inner ``ProxyHeadersMiddleware`` replaces
+    ``client`` with the forwarded address, so ``request_address`` can still tell whether the proxy on this host sent it."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and scope.get("client"):
+            scope = {**scope, PEER_KEY: scope["client"][0]}
+        await self.app(scope, receive, send)
+
+
+def behind_local_proxy(app):
+    """``app`` as ``serve`` runs it: uvicorn's proxy headers trusted from this host only, and the original peer kept."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    return RememberPeer(ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"))
+
+
+def request_address(request):
+    """``client_address`` of a Starlette request, reading the header the operator named in ``CLIENT_IP_HEADER``."""
+    name = os.environ.get(CLIENT_IP_HEADER, "").strip()
+    peer = request.client.host if request.client else ""
+    return client_address(
+        peer,
+        request.headers.get("x-forwarded-for", ""),
+        request.headers.get(name, "") if name else "",
+        via=request.scope.get(PEER_KEY, peer),
+    )
+
+
+def client_address(peer, forwarded_for="", named="", via=None):
     """The address to throttle a request by.
 
-    ``X-Forwarded-For`` counts only when the direct peer is loopback (the reverse proxy runs on this host); anyone else
-    could write whatever they like in it. An IPv6 client is its /64, since one subscriber holds the whole prefix.
+    ``named`` is the value of the operator's ``CLIENT_IP_HEADER``; it counts only when the connection itself (``via``,
+    the peer before uvicorn's proxy headers; ``peer`` when not given) is loopback, i.e. the proxy on this host sent the
+    request: anyone reaching the port directly could write whatever they like in it. Otherwise ``X-Forwarded-For``
+    counts only when the direct peer is loopback, and only its last hop, the one that proxy added: the values before it
+    are whatever the client sent, so a guesser could change "address" on every attempt. An IPv6 client is its /64,
+    since one subscriber holds the whole prefix.
     """
-    address = _address(peer or "")
-    if address is not None and address.is_loopback:
-        first = _address(forwarded_for.split(",")[0])
-        if first is not None:
-            address = first
+    connection = _address(peer if via is None else via)
+    address = _address(named) if connection is not None and connection.is_loopback else None
+    if address is None:
+        address = _address(peer or "")
+        if address is not None and address.is_loopback:
+            last = _address(forwarded_for.split(",")[-1])
+            if last is not None:
+                address = last
     if address is None:
         return (peer or "unknown")[:64]
     if address.version == 6:

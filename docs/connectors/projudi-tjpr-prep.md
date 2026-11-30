@@ -1,5 +1,8 @@
 # Projudi TJPR (Hérica Tavares & Borba) — preparo sem senha
 
+> **Registro de 13/11/2026.** O portal foi ligado (`wired=True`) em 24/11/2026 (`042b922d`), com login pelo link da
+> página inicial e a mesa do advogado. O estado atual está em `projudi-tjpr.md` e `projudi-mapping.md`.
+
 Data: 2026-11-13. Branch `work/projudi-pr-herica` (de `20de698`). **Nenhum login por senha foi tentado**: a configuração
 da cliente não tem login nem senha do Projudi PR. Houve 3 GET públicos (home, `autenticacao.do` e o formulário do
 Keycloak) e, depois, 3 tentativas com o A1 no botão de certificado (ver "Opção A1").

@@ -9,7 +9,7 @@ from unittest import mock
 from jurisync.core import credentials
 from jurisync.core.tenant_local import TenantLocal
 from jurisync.hosted import access, cli
-from jurisync.hosted.app import TENANT_READY, TenantGate, build_app
+from jurisync.hosted.app import TenantGate, build_app
 from jurisync.hosted.store import Store
 from jurisync.hosted.vault import Vault, generate_key, load_key
 
@@ -188,13 +188,15 @@ class ServerGuardsTest(unittest.TestCase):
         self.directory.cleanup()
 
     def test_only_tenant_aware_connectors_mount(self):
+        from jurisync import registry
+
         self.assertEqual(
-            set(TENANT_READY),
+            set(registry.CONNECTORS),
             {"pje", "eproc", "esaj", "projudi", "stj", "tucujuris", "jpe", "tjnet", "djen", "advbox", "juridiq"},
         )
         with self.assertRaises(ValueError):
             build_app("https://mcp.test", self.store, self.vault, ["filing"])
-        app, closers = build_app("https://mcp.test", self.store, self.vault, list(TENANT_READY))
+        app, closers = build_app("https://mcp.test", self.store, self.vault, list(registry.CONNECTORS))
         self.assertTrue(any(getattr(route, "path", "") == "/advbox" for route in app.routes))
 
     def test_customer_profile_pins_apply_to_the_office(self):

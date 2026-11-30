@@ -58,7 +58,8 @@ connectors/projudi/
 Regras:
 
 - todas as tools recebem `portal` (default `tjgo-1g`);
-- `wired=False` para TJPR/TJAM/TJRR até smoke live;
+- um portal só fica `wired=True` depois de um smoke ao vivo: TJAM (16/11), TJPR (24/11) e TJRR (30/11/2026) já
+  passaram; o TJBA (`tjba-projudi-1g`) segue `wired=False`;
 - não reutilizar rotas/parsers do TJGO nos outros;
 - credenciais por prefixo (`TJPR_*`, `TJRR_*`, `TJAM_*`), A1 global só
   no TJGO;

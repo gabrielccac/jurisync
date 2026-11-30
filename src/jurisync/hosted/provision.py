@@ -25,8 +25,9 @@ are kept, so the plan can be edited and exported again.
 
 ``apply`` creates or updates each tenant, replaces its vault content with its bundle (without a login:
 the first login of each portal is ``jurisync-hosted portal check``, run one at a time), installs the profiles and adds
-the plan's users with generated passwords written to a new 0600 file per run (never appended to). Each user replaces
-that password at the first sign-in; deliver the file through a separate channel and delete it.
+the plan's users with generated passwords written to a new 0600 file per run (never appended to). No user is forced to
+replace that password: each may choose a new one on the sign-in page ("Quero trocar minha senha"). Deliver the file
+through a separate channel and delete it.
 """
 
 import json
@@ -142,11 +143,8 @@ def resolve_files(values, directory):
     return out
 
 
-def plan_office(customer, values, *, name=None, ready=None):
+def plan_office(customer, values, *, name=None):
     """The office's plan from its profile and the names in its own .env (values are only checked for presence)."""
-    from jurisync.hosted.app import TENANT_READY
-
-    ready = TENANT_READY if ready is None else ready
     setups = customers.load_setup(customer)
     mode, reason = customers.hosted_mode(customer)
     if mode == "local":
@@ -164,9 +162,6 @@ def plan_office(customer, values, *, name=None, ready=None):
         config = portals.get(key)
         if is_a3(setup):
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
-            continue
-        if config.system not in ready:
-            plan.skipped[key] = f"{config.system} ainda não atende vários escritórios no servidor"
             continue
         missing = [group for group in setup.secrets if not group_present(group, values)]
         if missing:
@@ -448,10 +443,11 @@ def replace_vault(store, vault, tenant, values, files, portal_keys, customer, sa
     bundle's copy is the office machine's, older; ``replace_renewed`` takes it anyway)."""
     from jurisync.hosted import cli
 
-    current_values, current_files = vault.get(tenant)
-    values = cli.keep_renewed(current_values, values, replace_renewed)
-    removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
-    vault.put(tenant, values, files)
+    with vault.locked(tenant):
+        current_values, current_files = vault.get(tenant)
+        values = cli.keep_renewed(current_values, values, replace_renewed)
+        removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
+        vault.put(tenant, values, files)
     cli.forget_changed_sessions(store.tenant(tenant), (current_values, current_files), (values, files))
     store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
