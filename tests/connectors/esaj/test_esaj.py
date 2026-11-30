@@ -91,14 +91,31 @@ def test_mailbox_marks_unread_messages_and_reads_the_pager(monkeypatch):
     read = '<tr class="msgLida"><td><input name="nuSeqMensagem" value="1"></td><td>05/11/2026</td><td>Lido</td></tr>'
     pager = "".join(f'<a href="/caixapostal/listaPaginada.do?pag={n}">{n}</a>' for n in range(2, 21))
     pager += '<a href="/caixapostal/listaPaginada.do?pag=2">Próxima &gt;&gt;</a>'
-    page = SimpleNamespace(text=mailbox(unread + read, pager), status_code=200, url="https://esaj.tjsp.jus.br/x")
+    page = SimpleNamespace(text=mailbox(unread + read * 19, pager), status_code=200, url="https://esaj.tjsp.jus.br/x")
     monkeypatch.setattr(common, "request", lambda *args, **kwargs: page)
     result = base.list_messages(None, "tjsp-esaj")
-    assert [item["naoLida"] for item in result["items"]] == [True, False]
-    assert (result["unread"], result["lastPageShown"], result["next"]) == (1, 20, 2)
+    assert [item["naoLida"] for item in result["items"]][:3] == [True, False, False]
+    assert (result["unread"], result["returned"], result["total"], result["next"]) == (1, 20, None, {"page": 2})
+    assert (result["items"][0]["sentAt"], result["items"][0]["sentAtText"]) == ("2026-11-06", "06/11/2026")
     page.text = mailbox(read)
     last = base.list_messages(None, "tjsp-esaj", 20)
-    assert (last["page"], last["lastPageShown"], last["next"]) == (20, 20, None)
+    assert (last["page"], last["returned"], last["next"]) == (20, 1, None)
+
+
+def test_mailbox_next_needs_a_full_page_and_a_next_link(monkeypatch):
+    # TJMS/TJSP 2026-11-30: with 3 or 6 messages the pager still links pages 2 to 20 (no "Próxima"), and that page 2
+    # comes empty but links "Próxima". Neither is more mail.
+    row = '<tr><td><input name="nuSeqMensagem" value="1"></td><td>05/11/2026 14:30</td><td>Lido</td></tr>'
+    numbers = "".join(f'<a href="/caixapostal/listaPaginada.do?pag={n}">{n}</a>' for n in range(2, 21))
+    following = '<a href="/caixapostal/listaPaginada.do?pag=3">Próxima &gt;&gt;</a>'
+    page = SimpleNamespace(text=mailbox(row * 6, numbers), status_code=200, url="https://esaj.tjsp.jus.br/x")
+    monkeypatch.setattr(common, "request", lambda *args, **kwargs: page)
+    first = base.list_messages(None, "tjsp-esaj")
+    assert (first["returned"], first["next"], first["items"][0]["sentAt"]) == (6, None, "2026-11-05T14:30:00")
+    page.text = mailbox("", numbers + following)
+    assert base.list_messages(None, "tjsp-esaj", 2)["next"] is None
+    page.text = mailbox(row * 20, numbers)
+    assert base.list_messages(None, "tjsp-esaj")["next"] is None
 
 
 def test_mailbox_subjects_follow_the_header_charset_not_the_conflicting_meta(monkeypatch):

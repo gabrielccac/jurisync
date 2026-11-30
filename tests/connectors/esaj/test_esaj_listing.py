@@ -63,7 +63,8 @@ def test_the_listing_reads_every_field_the_row_shows():
             "parte": {"papel": "Requerente", "nome": "Fulana de Tal"},
             "classe": "Procedimento Comum Cível",
             "assunto": "Indenização por Dano Moral",
-            "recebidoEm": "01/02/2026",
+            "recebidoEm": "2026-02-01",
+            "recebidoEmText": "01/02/2026",
             "local": "1ª Vara Cível de Exemplo",
         }
     ]
@@ -122,7 +123,8 @@ def test_every_oab_is_searched_and_every_page_read(portal):
     cases = [(number(i), f"1A{i:04d}") for i in range(1, 31)]
     fake = portal(["000001MG", "000002SP"], {"000001MG": cases})
     result = base.list_processes(None, "tjal-esaj", 10)
-    assert result["total"] == 30 and result["complete"] is True and result["consultation"] == "cpopg"
+    assert (result["returned"], result["total"], result["next"]) == (30, None, None)
+    assert result["complete"] is True and result["consultation"] == "cpopg"
     assert [(o["oab"], o["total"], o["returned"], o["pages"], o["complete"]) for o in result["oabs"]] == [
         ("000001MG", 30, 30, 2, True),
         ("000002SP", 0, 0, 1, True),
@@ -134,15 +136,27 @@ def test_max_pages_stops_early_and_says_the_list_is_incomplete(portal):
     cases = [(number(i), f"1A{i:04d}") for i in range(1, 31)]
     portal(["000001MG"], {"000001MG": cases})
     result = base.list_processes(None, "tjal-esaj", 1)
-    assert result["total"] == 25 and result["complete"] is False
+    assert result["returned"] == 25 and result["complete"] is False
     assert result["oabs"][0]["complete"] is False
+    # The arguments that read the rest: the pages the cut search still has.
+    assert result["next"] == {"maxPages": 2}
+
+
+def test_next_is_null_when_max_pages_is_already_the_cap(portal):
+    cases = [(number(i), f"1A{i:04d}") for i in range(1, account.MAX_LIST_PAGES + 6)]
+    portal(["000001MG"], {"000001MG": cases}, page_size=1)
+    result = base.list_processes(None, "tjal-esaj", account.MAX_LIST_PAGES)
+    assert result["complete"] is False and result["next"] is None
+    assert account.more_pages([{"complete": False, "total": 5000, "pages": 3}], 3) == {
+        "maxPages": account.MAX_LIST_PAGES
+    }
 
 
 def test_a_case_found_by_two_oabs_is_listed_once_with_both(portal):
     shared = [(number(1), "1A0001")]
     portal(["000001MG", "000002SP"], {"000001MG": shared, "000002SP": shared})
     result = base.list_processes(None, "tjal-esaj", 10)
-    assert result["total"] == 1 and result["items"][0]["oabs"] == ["000001MG", "000002SP"]
+    assert result["returned"] == 1 and result["items"][0]["oabs"] == ["000001MG", "000002SP"]
 
 
 def test_a_portal_without_the_account_api_is_not_supported(portal):
@@ -212,7 +226,8 @@ def test_the_second_instance_list_reads_its_own_row_names():
         "parte": {"papel": "Apelante", "nome": "Banco Exemplo S/A"},
         "classe": "Apelação Cível",
         "assunto": "DIREITO DO CONSUMIDOR - Contratos de Consumo",
-        "recebidoEm": "10/03/2026",
+        "recebidoEm": "2026-03-10",
+        "recebidoEmText": "10/03/2026",
         "local": "99ª Câmara de Direito Privado",
     }
 

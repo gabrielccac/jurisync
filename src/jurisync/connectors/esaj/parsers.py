@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 from bs4 import BeautifulSoup
 
 from jurisync.core.mcp import sanitize_diagnostics
+from jurisync.core.responses import dated, iso
 
 CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.8\.\d{2}\.\d{4}")
 PRIVATE = re.compile(r"url|href|cookie|token|hash|signature|certificado|session|ticket|senha|password|csrf", re.I)
@@ -70,18 +71,9 @@ def messages(html):
     return result
 
 
-def mailbox_pager(html):
-    """``(last_page_shown, has_next)`` of the mailbox pager (``listaPaginada.do?pag=N`` links and "Próxima")."""
-    numbers, has_next = [], False
-    for link in soup(html).select('a[href*="listaPaginada.do"]'):
-        values = parse_qs(urlsplit(link["href"]).query).get("pag", [])
-        if len(values) != 1 or not values[0].isdigit():
-            continue
-        if link.get_text(" ", strip=True).isdigit():
-            numbers.append(int(values[0]))
-        else:
-            has_next = has_next or "Próxima" in link.get_text(" ", strip=True)
-    return max(numbers, default=None), has_next
+def mailbox_has_next(html):
+    """The mailbox pager links "Próxima" (``listaPaginada.do?pag=N``); its numbered links are no count."""
+    return any("Próxima" in link.get_text(" ", strip=True) for link in soup(html).select('a[href*="listaPaginada.do"]'))
 
 
 def process_links(html, prefix):
@@ -127,7 +119,14 @@ def process(html, number):
                     "name": sanitize_diagnostics(cells[1].get_text(" ", strip=True)),
                 }
             )
-    result = {"processNumber": number, "fields": fields, "parties": parties, "movements": movements(html)}
+    distributed = DISTRIBUTION.search(fields.get("dataHoraDistribuicaoProcesso") or "")
+    result = {
+        "processNumber": number,
+        "filedAt": iso(" ".join(part for part in distributed.groups() if part)) if distributed else None,
+        "fields": fields,
+        "parties": parties,
+        "movements": movements(html),
+    }
     tags = header_tags(displayed)
     if tags:
         result["tags"] = tags
@@ -156,6 +155,10 @@ FIELDS = (
     "relatorProcesso",
     "volumeApensoProcesso",
 )
+
+
+# "DD/MM/AAAA às HH:MM - Livre": the date and time of dataHoraDistribuicaoProcesso, the answer's filedAt.
+DISTRIBUTION = re.compile(r"(\d{2}/\d{2}/\d{4})(?:\s+às\s+(\d{2}:\d{2}))?")
 
 
 # Fields the page shows only under a label, without an id of their own.
@@ -226,7 +229,7 @@ def section_rows(tables):
             code = parse_qs(urlsplit(link["href"]).query).get("processo.codigo", [None])[0] if link else None
             if code:
                 row["codigo"] = code
-            rows.append(row)
+            rows.append(dated(row, "data", "recebidoEm"))
     return rows
 
 
@@ -258,13 +261,12 @@ def movements(html):
         cells = row.find_all("td", recursive=False)
         if len(cells) < 2:
             continue
-        result.append(
-            {
-                "date": cells[0].get_text(" ", strip=True),
-                "text": sanitize_diagnostics(cells[-1].get_text(" ", strip=True)),
-                "documents": movement_documents(row),
-            }
-        )
+        movement = {
+            "date": cells[0].get_text(" ", strip=True),
+            "text": sanitize_diagnostics(cells[-1].get_text(" ", strip=True)),
+            "documents": movement_documents(row),
+        }
+        result.append(dated(movement, "date"))
     return result
 
 
@@ -471,19 +473,22 @@ def listing_row(row, prefix):
     received = text(".dataLocalDistribuicaoProcesso, .dataLocalDistribuicao") or ""
     date = DATE.search(received)
     place = received[date.end() :] if date else received
-    return {
-        "processNumber": number.group(0) if number else None,
-        "codigo": query.get("processo.codigo", [None])[0],
-        "foro": query.get("processo.foro", [None])[0],
-        "parte": {
-            "papel": (text(".tipoDeParticipacao") or "").rstrip(":").strip() or None,
-            "nome": text(".nomeParte, .nomeParticipante"),
+    return dated(
+        {
+            "processNumber": number.group(0) if number else None,
+            "codigo": query.get("processo.codigo", [None])[0],
+            "foro": query.get("processo.foro", [None])[0],
+            "parte": {
+                "papel": (text(".tipoDeParticipacao") or "").rstrip(":").strip() or None,
+                "nome": text(".nomeParte, .nomeParticipante"),
+            },
+            "classe": text(".classeProcesso"),
+            "assunto": text(".assuntoPrincipalProcesso, .assuntoProcesso"),
+            "recebidoEm": date.group(0) if date else None,
+            "local": place.strip(" -") or None,
         },
-        "classe": text(".classeProcesso"),
-        "assunto": text(".assuntoPrincipalProcesso, .assuntoProcesso"),
-        "recebidoEm": date.group(0) if date else None,
-        "local": place.strip(" -") or None,
-    }
+        "recebidoEm",
+    )
 
 
 def process_listing(html, prefix):

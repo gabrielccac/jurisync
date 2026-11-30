@@ -59,19 +59,21 @@ def test_the_first_instance_page_gives_its_extra_fields_and_blocks():
     fields = result["fields"]
     assert fields["valorAcaoProcesso"] == "R$ 10.000,00"
     assert fields["dataHoraDistribuicaoProcesso"] == "10/01/2026 às 10:00 - Livre"
+    assert result["filedAt"] == "2026-01-10T10:00:00"
     assert (fields["areaProcesso"], fields["numeroControleProcesso"]) == ("Cível", "2026/000001")
     assert fields["outrosAssuntos"] == "Práticas Abusivas"
     assert result["tags"] == ["Tramitação prioritária"]
     assert result["peticoesDiversas"] == [
-        {"data": "12/02/2026", "tipo": "Pedido de Habilitação"},
-        {"data": "20/02/2026", "tipo": "Petições Diversas"},
+        {"data": "2026-02-12", "tipo": "Pedido de Habilitação", "dataText": "12/02/2026"},
+        {"data": "2026-02-20", "tipo": "Petições Diversas", "dataText": "20/02/2026"},
     ]
     assert result["incidentes"] == [
         {
-            "recebidoEm": "01/06/2026",
+            "recebidoEm": "2026-06-01",
             "classe": "Cumprimento de sentença (0000009-00.2026.8.26.0001)",
             "processNumber": "0000009-00.2026.8.26.0001",
             "codigo": "1A0009C",
+            "recebidoEmText": "01/06/2026",
         }
     ]
     (apenso,) = result["apensos"]
@@ -91,7 +93,13 @@ def test_future_hearings_are_read_by_their_header():
         "<tr><td>10/12/2026</td><td>Conciliação</td><td>Designada</td><td>2</td></tr>",
     )
     assert parsers.process(page, NUMBER)["audiencias"] == [
-        {"data": "10/12/2026", "audiencia": "Conciliação", "situacao": "Designada", "qtPessoas": "2"}
+        {
+            "data": "2026-12-10",
+            "audiencia": "Conciliação",
+            "situacao": "Designada",
+            "qtPessoas": "2",
+            "dataText": "10/12/2026",
+        }
     ]
 
 
@@ -105,9 +113,10 @@ def test_the_second_instance_page_gives_rapporteur_body_judgments_and_compositio
     assert result["tags"] == ["Julgado"]
     assert result["julgamentos"] == [
         {
-            "data": "01/09/2026",
+            "data": "2026-09-01",
             "situacaoDoJulgamento": "Julgado",
             "decisao": "Deram provimento em parte ao recurso. V. U.",
+            "dataText": "01/09/2026",
         }
     ]
     assert [member["participacao"] for member in result["composicaoJulgamento"]] == ["Relator", "2º"]

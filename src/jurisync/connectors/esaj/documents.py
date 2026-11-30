@@ -170,13 +170,12 @@ def document_inventory(session, portal, number):
 
 
 def list_documents(session, portal, number, *, acknowledge_ciencia=False):
+    from jurisync.core.responses import listing
+
     read = intimacoes.check_ciencia(session, portal, number, acknowledge_ciencia)
     inventory = document_inventory(session, portal, number)
-    return {
-        "ciencia": read,
-        "processNumber": number,
-        "items": [{k: v for k, v in item.items() if k != "parameters"} for item in inventory],
-    }
+    items = [{k: v for k, v in item.items() if k != "parameters"} for item in inventory]
+    return listing(items, total=len(items), ciencia=read, processNumber=number)
 
 
 def permission_refusal(response):

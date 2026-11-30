@@ -22,6 +22,7 @@ from jurisync.core.mcp import (
     serve,
     tool_errors,
 )
+from jurisync.core.responses import DATES, ENVELOPE
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
@@ -150,9 +151,9 @@ def create_server(keys=None):
     @server.tool(
         title="List e-SAJ messages",
         annotations=READ_ONLY,
-        description="List one mailbox page (20 messages, newest first): subject, date and naoLida (unread) per "
-        "message; unread counts this page's. lastPageShown is the pager's last number and next the page to ask for "
-        "(null on the last). Opens nothing, marks nothing read.",
+        description="List one mailbox page (20 messages, newest first): subject, sentAt and naoLida (unread) per "
+        f"message; unread counts this page's. {ENVELOPE} total is always null (the mailbox shows no count). {DATES} "
+        "Opens nothing, marks nothing read.",
     )
     def esaj_list_messages(
         portal: Annotated[Portal, portal_field] = default,
@@ -188,7 +189,8 @@ def create_server(keys=None):
         description="List the panel's raw task lists: intimacoes (open-deadline cards; esaj_list_intimacoes reads the "
         "same list with situacao and process numbers; ciencia there is only the card's closed flag), audiencias or "
         "peticoes by state. Without dateFrom/dateTo the panel sends peticoes CONCLUIDA only as a recent slice; with them "
-        "it uses the panel's own period filter (30 days a request, up to a year) and returns the whole period. "
+        "it uses the panel's own period filter (30 days a request, up to a year) and returns the whole period. Items of a "
+        f"process carry processNumber (null when the panel does not resolve it). {ENVELOPE} The panel's dates are ISO. "
         "Read-only.",
     )
     def esaj_list_tasks(
@@ -216,7 +218,8 @@ def create_server(keys=None):
         "colegio_recursal; each item has instancia. oabs[] has each search's instancia, total and complete; complete "
         "is true only when all were read in full. A search that found nothing in this login is skipped for some hours "
         "(skipped says when; refresh=true searches again). Consultations go about 1 s apart, so a run with many OABs "
-        "takes a while. A portal without this search answers not_supported. Read-only.",
+        f"takes a while. A portal without this search answers not_supported. {ENVELOPE} total is null (each search's "
+        f"count is in oabs[]); next raises maxPages when a search was cut by it. {DATES} Read-only.",
     )
     def esaj_list_processes(
         portal: Annotated[Portal, portal_field] = default,
@@ -239,7 +242,8 @@ def create_server(keys=None):
         "(null when the link names none; sequence is the movement's); the document viewer numbers documents "
         "differently, so esaj_read_document takes the ids of esaj_list_documents. instancia picks the consultation (2g and "
         "colegio_recursal on TJSP); segundaInstancia on a 1g answer says the case is also there. Several 2g entries "
-        "with one number come as alternatives (pass processCode). Read-only.",
+        "with one number come as alternatives (pass processCode). filedAt is the distribution date and time; "
+        f"movements[].date and the sections' data and recebidoEm: {DATES} Read-only.",
     )
     def esaj_get_process(
         processNumber: Annotated[str, number_field],
@@ -261,7 +265,7 @@ def create_server(keys=None):
         title="List e-SAJ process documents",
         annotations=MAY_GIVE_CIENCIA,
         description="List the process' digital folder. A portal refusal fails the call with the reason in brackets "
-        f"(e.g. [password_required]); empty items = empty folder. {CIENCIA_SHORT}",
+        f"(e.g. [password_required]); empty items = empty folder. {ENVELOPE} {CIENCIA_SHORT}",
     )
     def esaj_list_documents(
         processNumber: Annotated[str, number_field],

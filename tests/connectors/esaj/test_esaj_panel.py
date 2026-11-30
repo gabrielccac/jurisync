@@ -47,8 +47,11 @@ def viewer(number=NUMBER):
 class Portal:
     """A fake e-SAJ: answers by path (and panel parameters) and records every request."""
 
-    def __init__(self, *, intimations=(), by_number=(), by_code=None, petitions=None, search=None, timeout=False):
+    def __init__(
+        self, *, intimations=(), hearings=(), by_number=(), by_code=None, petitions=None, search=None, timeout=False
+    ):
         self.intimations = list(intimations)
+        self.hearings = list(hearings)
         self.by_number = list(by_number)
         self.by_code = by_code or {}
         self.petitions = petitions or {}
@@ -63,6 +66,8 @@ class Portal:
             if self.timeout:
                 raise exceptions.Timeout("Operation timed out")
             return reply(self.intimations)
+        if path == "tarefas-adv/api/audiencias":
+            return reply(self.hearings)
         if path == "tarefas-adv/api/processos":
             pairs = params.items() if isinstance(params, dict) else params
             codes = [value for key, value in pairs if key == "cdsProcesso"]
@@ -300,6 +305,40 @@ def test_the_intimacoes_list_waits_longer_and_reports_a_timeout(portal):
         base.list_tasks(None, "tjsp-esaj", "intimacoes")
     assert error.value.reason == "portal_timeout"
     assert [method for method, _p, _k in fake.seen] == ["GET"]
+
+
+# --- esaj_list_tasks: the common list envelope and processNumber -----------------------------------------------------
+
+
+def hearing(code, when="2026-12-10T14:00:00", situacao="Pendente"):
+    return {
+        "dataMovimentacao": "2026-11-20T10:00:00",
+        "dataAudiencia": when,
+        "situacao": situacao,
+        "titulo": "Audiência de Conciliação",
+        "local": "Sala Exemplo",
+        "cdProcesso": code,
+    }
+
+
+def test_tasks_come_in_the_list_envelope_with_process_numbers_and_plain_iso_dates(portal):
+    portal(
+        hearings=[hearing("AB0000000001", when="2026-12-10T14:00:00.99"), hearing("AB0000000009")],
+        by_code={"AB0000000001": [entry("PG")]},
+        petitions={"CONCLUIDA": [{"nuProtocolo": "P1", "processo": {"cdProcesso": "X1", "nuProcesso": DIGITS}}]},
+    )
+    hearings = base.list_tasks(None, "tjal-esaj", "audiencias")
+    assert (hearings["kind"], hearings["returned"], hearings["total"], hearings["next"]) == (
+        "audiencias",
+        2,
+        None,
+        None,
+    )
+    first, unresolved = hearings["items"]
+    assert (first["processNumber"], first["dataAudiencia"]) == (NUMBER, "2026-12-10T14:00:00")
+    assert unresolved["processNumber"] is None
+    petitions = base.list_tasks(None, "tjal-esaj", "peticoes", "CONCLUIDA")
+    assert petitions["returned"] == 1 and petitions["items"][0]["processNumber"] == NUMBER
 
 
 # --- esaj_list_intimacoes: the open-deadline list with the shared situacao -------------------------------------------

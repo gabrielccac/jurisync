@@ -13,8 +13,10 @@ import time
 import urllib.parse
 
 from jurisync.connectors.esaj import common, search
+from jurisync.core.responses import listing
 
 MAX_LIST_PAGES = 40
+PAGE_SIZE = 25  # rows of a consultation page
 
 
 LIST_PAUSE = 1  # seconds between pages: TJSP refuses consultations asked less than about a second apart
@@ -261,12 +263,24 @@ def list_processes(session, portal, max_pages=10, instancias=None, refresh=False
             for item in found:
                 merge = (instancia, item["codigo"] or item["processNumber"])
                 merged.setdefault(merge, {**item, "instancia": instancia, "oabs": []})["oabs"].append(account["oab"])
-    items = list(merged.values())
-    return {
-        "instancias": {instancia: available[instancia] for instancia in wanted},
-        "consultation": adapter.CONSULTATION,
-        "oabs": searches,
-        "total": len(items),
-        "complete": bool(searches) and all(search["complete"] for search in searches),
-        "items": items,
-    }
+    return listing(
+        list(merged.values()),
+        more=more_pages(searches, max_pages),
+        instancias={instancia: available[instancia] for instancia in wanted},
+        consultation=adapter.CONSULTATION,
+        oabs=searches,
+        complete=bool(searches) and all(search["complete"] for search in searches),
+    )
+
+
+def more_pages(searches, max_pages):
+    """``{"maxPages": N}`` that reads every search cut by ``max_pages`` to its end (up to ``MAX_LIST_PAGES``), or None
+    when none was cut or the cap was already asked. A search cut for another reason (a page that repeated the last one)
+    is not helped by more pages."""
+    needed = [
+        -(-search["total"] // PAGE_SIZE)
+        for search in searches
+        if not search["complete"] and search["total"] is not None and search["pages"] >= max_pages
+    ]
+    pages = min(max(needed, default=0), MAX_LIST_PAGES)
+    return {"maxPages": pages} if pages > max_pages else None
