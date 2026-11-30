@@ -26,7 +26,7 @@ from jurisync.core import keycloak
 from jurisync.core.certificate import client_certificate, load_configured
 from jurisync.core.http import IMPERSONATE, TIMEOUT, UnsafeUrlError, follow_redirects, require_url
 from jurisync.core.redaction import url_shape
-from jurisync.core.session_pool import LoginFailed, LoginRejected
+from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code, totp
 
 CERT_HOST = re.compile(r"document\.location\.host\s*=\s*['\"]([a-z0-9.-]+(?::\d+)?)['\"]", re.I)
@@ -501,6 +501,7 @@ def _local_certificate_login(session, config, key, cert, chain, account):
             session.post(action, data=fields, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT),
         )
     if not is_panel(response.url) or not any(c.name == "PHPSESSID" for c in session.cookies.jar):
+        require_up(response, f"{config.tribunal} eproc")
         raise RuntimeError("Local eproc certificate login did not reach the panel")
     return session, response.text, response.url
 
@@ -542,6 +543,7 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
                 ),
                 cert=pem,
             )
+    require_up(response, f"{config.tribunal} eproc")  # a gateway error here is not a refused certificate
     if not _classic_certificate_url(page, config):
         action, fields = _form(response.text, response.url, config, keycloak.X509_FORM)
         if action is not None:
@@ -581,5 +583,6 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
             reason="not_registered",
         )
     if not is_panel(response.url) or not any(c.name == "PHPSESSID" for c in session.cookies.jar):
+        require_up(response, f"{config.tribunal} eproc")
         raise RuntimeError(f"eproc certificate login did not reach the panel ({_landing(response)})")
     return session, response.text, rooted(config, response.url)

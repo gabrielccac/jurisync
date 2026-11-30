@@ -78,9 +78,28 @@ cp .mcp.json.example .mcp.json
 
 Claude Code picks up `.mcp.json` from the project root. The file is gitignored, so each machine keeps its own copy;
 the versioned `.mcp.json.example` runs every server as `uv run --project <checkout> python -m <module>`, which
-works on Windows, Linux and macOS, and loads `.env` on startup. To work as one office, add
-`JURISYNC_CUSTOMER=<name>` to `.env` (or to the environment): every server then reads `customers/<name>/.env` and
-`customers/<name>/portals.toml`. Restart Claude Code (or reload MCP servers) after changing `.env`.
+works on Windows, Linux and macOS, and loads `.env` on startup. The checkout's `.env` holds machine settings (paths,
+timeouts, `JURISYNC_*`) and, to work as one office, the line `JURISYNC_CUSTOMER=<name>`; the office's logins go in
+`customers/<name>/.env` (from `customers/<name>/.env.example`). Every server then reads `customers/<name>/.env` and
+`customers/<name>/portals.toml`. An office never reads another account's logins: with a customer selected, the
+checkout's `.env` gives machine settings only, even when it names the office, and a portal whose credentials are not
+in `customers/<name>/.env` shows as missing. Only an installed office's own file outside the checkout
+(`~/.config/jurisync/.env`, written by `jurisync-setup import` with `JURISYNC_CUSTOMER=<name>` inside) holds its
+logins. Restart Claude Code (or reload MCP servers) after changing `.env`.
+
+**Migrating a checkout that kept an office's logins in the root `.env`.** Since JURI-42 those lines are ignored:
+the server log, the `login_missing` error of a portal and `jurisync-setup check-customer <name>` name the ignored
+variables (names only) and the command below. It moves the lines the office's `portals.toml` declares to
+`customers/<name>/.env`, leaves machine settings and everything else in place, backs up both files first
+(`.env.bak-<date>`, gitignored), prints no value and does nothing on a second run. It refuses a file that does not
+say `JURISYNC_CUSTOMER=<name>`, since such a file may hold another person's logins, unless you confirm with
+`--sao-deste-escritorio`. An installed office (`jurisync-setup import`, logins in `~/.config/jurisync/.env`) needs
+nothing.
+
+```bash
+uv run jurisync-setup check-customer <name>
+uv run jurisync-setup mover-credenciais <name>            # or --arquivo <path of the shared .env>
+```
 
 ## Installing on another machine (Claude and Codex)
 

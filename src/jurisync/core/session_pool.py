@@ -118,6 +118,17 @@ EXPLANATIONS = {
 }
 
 
+GATEWAY_ERRORS = (502, 503, 504)
+
+
+def require_up(response, name):
+    """HTTP 502, 503 or 504 at a step of a login is the portal (or its SSO) down: not a refusal, not a changed flow."""
+    if getattr(response, "status_code", None) in GATEWAY_ERRORS:
+        raise LoginFailed(
+            f"{name} is unavailable (HTTP {response.status_code}); try again later", reason="portal_unavailable"
+        )
+
+
 def login_reason(error):
     """The ``REASONS`` code of a failed login: the one the connector set, else what the exception type tells."""
     reason = getattr(error, "reason", None)

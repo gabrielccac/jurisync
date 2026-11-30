@@ -222,6 +222,8 @@ def describe(error):
         step = login_step(reason, retryable, error.retry_at)
         if actor == SETUP and hosted():
             step = step.replace("confira", "peça ao suporte para conferir", 1)
+        if reason == "login_missing" and (note := credentials.ignored_note()):
+            step += f" Atenção: {note}."
         return Problem(reason, text, step, retryable, resolve_actor(actor))
     if isinstance(error, SessionBusy):
         return Problem(

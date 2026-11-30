@@ -17,6 +17,7 @@ before the shared one, and variables already in the environment always win.
 
 import argparse
 import functools
+import logging
 import os
 import tomllib
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ customers_dir = credentials.customers_dir
 customer_name = credentials.customer_name
 customer_dir = credentials.customer_dir
 customer_env_path = credentials.customer_env_path
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -202,7 +204,11 @@ def load_env_file(path=None):
     take precedence over the shared file. The values its portals.toml ``[env].set`` pins (e.g. ``TRF1_1G_CERT=true``)
     come next, so a checkout behaves like an installed bundle, which writes them into the customer's file.
     With a customer selected the shared file then provides machine settings only (``core.mcp.MACHINE_PATTERNS``);
-    without one it is the single account's file and loads whole.
+    without one it is the single account's file and loads whole. The one exception is an installed office, whose
+    user file is its own (``credentials.is_office_file``): a file outside any repository checkout that names the same
+    customer with a ``JURISYNC_CUSTOMER=<name>`` line, for an office that keeps no ``customers/<name>/.env``. A
+    checkout's ``.env`` never counts as one office's, even when it names the office: there it only selects the
+    office, and without its own ``customers/<name>/.env`` the office's portals have no credentials.
     """
     from jurisync.core.mcp import load_env_lines
     from jurisync.paths import USER_ENV_FILE
@@ -219,9 +225,94 @@ def load_env_file(path=None):
         for key, value in fixed_variables(customer).items():
             os.environ.setdefault(key, value)
     if shared:
-        # Only a checkout that keeps the office's own customers/<name>/.env treats the shared file as other offices'
-        # secrets. An installed office (plugin or bundle) has no such file: its ~/.config/jurisync/.env is its own.
-        load_env_lines(shared, machine_only=bool(own and own.exists()))
+        # The shared file is this office's own only for an installed bundle (credentials.is_office_file) without a
+        # customers/<name>/.env. Otherwise it may hold another person's logins (a checkout serving several offices, a
+        # file left by another account): the office gets machine settings from it and nothing else.
+        has_own = bool(own and own.exists())
+        theirs = not has_own and credentials.is_office_file(shared, customer)
+        skipped = load_env_lines(shared, machine_only=bool(customer) and not theirs)
+        ignored = tuple(sorted(set(skipped) & declared_names(customer))) if skipped else ()
+        credentials.ignored_shared = (customer, ignored)
+        if ignored:
+            log.warning(
+                "%s: the shared env file sets %s, declared by its portals.toml, and they are ignored: an office's "
+                "credentials live in customers/%s/.env. If they are this office's, move them with: jurisync-setup "
+                "mover-credenciais %s",
+                customer, ", ".join(ignored), customer, customer,
+            )  # fmt: skip
+        elif skipped and not has_own:
+            log.warning(
+                "%s has no customers/%s/.env and the shared env file is not its own: no login was read from it. Put "
+                "the office's credentials in customers/%s/.env",
+                customer, customer, customer,
+            )  # fmt: skip
+
+
+def declared_groups(name):
+    """The variable groups the customer's ``portals.toml`` declares, each as the set of names that stand for one
+    value (``A|B`` alternatives with every prefix of the portal, current and legacy): portal secrets and
+    ``optional``, ``[env]`` secrets and optional. Empty without a profile."""
+    path = credentials.customer_dir(name) / "portals.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    groups = []
+    for key, entry in data.items():
+        for group in [*entry.get("secrets", []), *entry.get("optional", [])]:
+            names = group if key == RESERVED_TABLE else portals.get(key).variable_names(group)
+            groups.append({item.strip() for item in names.split("|") if item.strip()})
+    return groups
+
+
+def declared_names(name):
+    """Every variable name the customer's ``portals.toml`` declares (``declared_groups``), as a set."""
+    return set().union(*declared_groups(name))
+
+
+def shared_files():
+    """The shared env files a local office may still keep logins in: the checkout's ``.env`` and the file the servers
+    read (``JURISYNC_ENV_FILE``, else ``~/.config/jurisync/.env``), each once and only when it exists."""
+    from jurisync.paths import USER_ENV_FILE
+
+    candidates = [REPO_ROOT / ".env", os.environ.get("JURISYNC_ENV_FILE"), USER_ENV_FILE]
+    found = {}
+    for candidate in candidates:
+        if candidate and Path(candidate).expanduser().is_file():
+            found.setdefault(Path(candidate).expanduser().resolve(), Path(candidate).expanduser())
+    return list(found.values())
+
+
+def ignored_credentials(name, shared):
+    """Names the customer declares that ``shared`` sets and its own ``.env`` does not, when ``shared`` is not the
+    office's own file: the loader skips them, so the portals that need them show as missing. Names only."""
+    from jurisync.core.mcp import env_file_pairs, is_machine_name
+
+    if credentials.is_office_file(shared, name) and not credentials.customer_env_path(name).exists():
+        return []
+    own = {key for key, value in env_file_pairs(credentials.customer_env_path(name)) if value}
+    there = {key for key, value in env_file_pairs(shared) if value and not is_machine_name(key)}
+    return sorted((there & declared_names(name)) - own)
+
+
+def migration_notes(name, *, only_marked=False):
+    """One line per shared env file holding credentials this customer declares that the loader now ignores (since
+    JURI-42 an office reads its logins only from customers/<name>/.env): names only, with the command that moves them.
+    ``only_marked``: only files that name this customer (``JURISYNC_CUSTOMER=<name>``)."""
+    from jurisync.core.mcp import env_file_customer
+
+    notes = []
+    for shared in shared_files():
+        if only_marked and env_file_customer(shared) != name:
+            continue
+        names = ignored_credentials(name, shared)
+        if names:
+            notes.append(
+                f"{name}: {shared} define {', '.join(names)}, que o portals.toml declara, mas esse arquivo não é do "
+                f"escritório e essas variáveis são ignoradas. Se forem de {name}, mova-as para "
+                f"customers/{name}/.env com: jurisync-setup mover-credenciais {name} --arquivo {shared}"
+            )
+    return notes
 
 
 def names():
@@ -327,6 +418,8 @@ def main(argv=None):
     for key, status in check(args.name).items():
         state = "ready" if not status["missing"] else "missing " + ", ".join(status["missing"])
         print(f"{key:12} {status['method']:17} {state}")
+    for note in migration_notes(args.name):
+        print(note)
 
 
 if __name__ == "__main__":

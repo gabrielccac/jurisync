@@ -33,7 +33,7 @@ from jurisync import portals
 from jurisync.connectors.eproc.a3 import _cookies_for, _store_cookies, eproc_message
 from jurisync.connectors.eproc.auth import is_panel, panel_link
 from jurisync.core import a3, image_captcha, mtls
-from jurisync.core.session_pool import LoginFailed, LoginRejected
+from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code
 
 MAX_HOPS = 10
@@ -224,6 +224,7 @@ def login(username, password, account, *, portal, signer=None, certificate=False
                     f"{config.key}: the portal holds the login on its registration update page (Alterar Cadastro); "
                     "the lawyer has to log in once in a browser and confirm the registration data"
                 )
+            require_up(response, f"{config.tribunal} eproc")
             reason = eproc_message(response.url, response.text)
             title = BeautifulSoup(response.text, "html.parser").title
             where = " ".join(title.get_text().split())[:120] if title else urlsplit(response.url).path
