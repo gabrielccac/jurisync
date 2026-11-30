@@ -369,10 +369,11 @@ class ReadTest(Base):
                 self.assertIsNone(process.pending_comunicacoes(self.session, N1))
                 result = server._public_process(process.load_process(self.session, N1), True)
                 self.assertEqual(result["ciencia"]["estado"], "desconhecida")
+                self.assertEqual(result["ciencia"]["motivo"], process.UNEXPECTED_LAYOUT)
                 self.assertIn("Não foi possível verificar", result["ciencia"]["aviso"])
                 with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Ato sintético")):
                     _, _, block = process.read_documents(self.session, N1, ["9004"])
-                self.assertEqual(block["estado"], "desconhecida")
+                self.assertEqual((block["estado"], block["motivo"]), ("desconhecida", process.UNEXPECTED_LAYOUT))
         self.assert_read_only()
 
     def test_unread_comunicacoes_of_another_process_do_not_count(self):

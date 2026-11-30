@@ -44,6 +44,8 @@ CIENCIA_UNKNOWN = (
     "usuário."
 )
 
+UNEXPECTED_LAYOUT = "the process' comunicações came in an unexpected layout"
+
 CIENCIA_GIVEN = (
     "Foram abertos arquivos de comunicação não lida no Tucujuris: a leitura pode contar como ciência e iniciar o prazo. "
     "A comunicação continua como não lida no portal até o advogado marcá-la. Informe o usuário."
@@ -362,11 +364,11 @@ def load_process(session, process_number, documents=True):
     """``(process, files, pending_movement_ids)`` for one process.
 
     The unread comunicações are read first, before the process is looked up, so the ``ciencia`` block reports what
-    was pending when it was opened (``_unread``; ``_unchecked`` when that list came in an unexpected layout).
+    was pending when it was opened (``_unread``; ``_unchecked`` says why that list could not be read, else ``None``).
     """
     number = cnj(process_number)
     unread = pending_comunicacoes(session, number)
-    unchecked = unread is None
+    unchecked = UNEXPECTED_LAYOUT if unread is None else None
     unread = unread or []
     autos_id, key = find_process(session, number)
     detail = _consulta(session, "publico/buscar-detalhes-autos-consulta-publica", autos_id, key)
@@ -405,7 +407,7 @@ def load_process(session, process_number, documents=True):
 def ciencia_of(process, opened=()):
     """The ``ciencia`` block of a read that opened the files ``opened`` of this process."""
     if process.get("_unchecked"):
-        return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
+        return {**ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN), "motivo": process["_unchecked"]}
     movements = {file["movementId"] for file in opened if held(file, process)}
     given = [
         item
