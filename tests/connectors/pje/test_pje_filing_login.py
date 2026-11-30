@@ -1,4 +1,4 @@
-"""A filing run that logs in on its own goes through the pool: login semaphore and cool-down after rejection."""
+"""A filing run that logs in on its own goes through the pool: login semaphore and the wait after a refusal."""
 
 import contextvars
 import threading
@@ -42,7 +42,7 @@ def test_a_caller_session_is_used_as_given(portal):
     session.close.assert_not_called()
 
 
-def test_rejected_credentials_are_not_sent_again_within_the_cooldown(portal):
+def test_rejected_credentials_are_not_sent_again_before_the_wait_is_over(portal):
     with credentials.scope("office-a", {}):
         portal.side_effect = LoginRejected("PJe refused the certificate")
         with pytest.raises(LoginRejected, match="refused"):
@@ -52,7 +52,7 @@ def test_rejected_credentials_are_not_sent_again_within_the_cooldown(portal):
         assert portal.call_count == 1
     portal.side_effect = lambda portal: Mock()
     with credentials.scope("office-b", {}):
-        search()  # another office's cool-down is its own
+        search()  # another office's wait is its own
     assert portal.call_count == 2
 
 

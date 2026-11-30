@@ -9,14 +9,17 @@ The vault keeps the same variable names a local ``.env`` uses, so the connectors
 Every change is tried against the portal first (``check_login``) and stored only when the login gets in.
 """
 
+import hmac
 import io
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import pyotp
 
 from jurisync import customers, portals, registry
-from jurisync.core import credentials
+from jurisync.core import credentials, session_pool
+from jurisync.core.login_refusals import Refusal
 from jurisync.core.totp import parse_accounts, select_account
 
 PASSWORD = "password"
@@ -201,9 +204,9 @@ def without_portal(values, config):
 
 
 def pool_login(pool, portal, login):
-    """``login(portal)`` under the pool's rules, outside its pooled sessions: nothing is sent during the cool-down
-    after rejected credentials, the login takes one of the process's login slots, and a rejection starts the cool-down
-    for this office and portal. ``forget`` (credentials changed) ends it."""
+    """``login(portal)`` under the pool's rules, outside its pooled sessions: nothing is sent while the wait after a
+    refused login runs, the login takes one of the process's login slots, and a refusal starts or lengthens that wait
+    for this office and portal. Changed credentials, a login that gets in and ``forget`` end it."""
     return pool.fresh_login(portal, login)
 
 
@@ -336,6 +339,61 @@ def tenant_scope(tenant, values, files, saver=None):
     values = tenant_values(tenant, values)
     signature = credentials.digest(values, files, skip=SERVER_RENEWED)
     return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
+
+
+class StoredRefusals:
+    """``session_pool.refusals`` kept in the store: what follows a refused login survives a restart, so a deploy does
+    not send again what a portal has just refused, and the server and the operator's CLI see the same state.
+
+    The store holds the credentials' signature only sealed with the vault key (``Vault.seal``): a copy of the store
+    gives nothing to search the credentials for.
+    """
+
+    def __init__(self, store, vault):
+        self.store = store
+        self.vault = vault
+
+    def get(self, tenant, portal, signature):
+        row = self.store.refusal(tenant, portal)
+        if row is None:
+            return None
+        if not hmac.compare_digest(row["signature"], self.vault.seal(signature)):
+            self.store.clear_refusal(tenant, portal)  # refused under other credentials: over
+            return None
+        return self._refusal(row)
+
+    def put(self, tenant, portal, signature, refusal):
+        self.store.save_refusal(
+            tenant,
+            portal,
+            self.vault.seal(signature),
+            refusal.reason,
+            refusal.count,
+            refusal.refused_at,
+            refusal.next_at,
+            refusal.counted,
+        )
+
+    def clear(self, tenant, portal):
+        self.store.clear_refusal(tenant, portal)
+
+    def all(self):
+        return [(row["tenant"], row["portal"], self._refusal(row)) for row in self.store.refusals()]
+
+    @staticmethod
+    def _refusal(row):
+        return Refusal(row["reason"], row["refusals"], row["refused_at"], row["next_at"], tuple(row["counted"]))
+
+
+@contextmanager
+def stored_refusals(store, vault):
+    """Inside the block every session pool keeps its refused logins in the store."""
+    previous = session_pool.refusals
+    session_pool.refusals = StoredRefusals(store, vault)
+    try:
+        yield
+    finally:
+        session_pool.refusals = previous
 
 
 def profile_stamp(customer):

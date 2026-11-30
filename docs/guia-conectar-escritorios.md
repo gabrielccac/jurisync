@@ -82,8 +82,12 @@ Motivos de falha e o que fazer:
 | `portal_unavailable` | tribunal fora do ar: tentar mais tarde |
 | `login_missing` | falta credencial no cofre (a mensagem diz qual variável) |
 
-Uma recusa bloqueia novas tentativas daquele portal por 15 min. Trocar a credencial no cofre libera na hora, sem
-reiniciar o servidor.
+Depois de uma recusa, a próxima tentativa daquele portal com a mesma credencial espera um tempo curto e crescente,
+conforme o motivo (senha, código, certificado, senha expirada, sem cadastro, conta bloqueada) e o limite de bloqueio
+conhecido do portal; a resposta ao agente diz o motivo, quando a próxima tentativa é possível e o que resolve. Nada
+fica bloqueado de vez: passada a espera, o servidor tenta de novo sozinho. Trocar a credencial no cofre libera na hora,
+um login que entra zera a contagem, e a espera sobrevive a um restart. `jurisync-hosted portal check <escritório>
+<portal> --no-wait` testa na hora, mesmo durante a espera.
 
 ### A5. Entregar o acesso
 

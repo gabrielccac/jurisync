@@ -6,7 +6,7 @@ token, argument, result or process number is stored or returned.
 
     GET /monitor/status                                     the process, the systems and the totals
     GET /monitor/portals                                    each portal: reachable now, last logins, last calls
-    GET /monitor/sessions                                   portal sessions and cool-downs; signed-in users
+    GET /monitor/sessions                                   portal sessions and refused logins; signed-in users
     GET /monitor/calls?office=&connector=&portal=&errors=1&limit=   the latest tool calls
     GET /monitor/usage?hours=24&office=                     calls, errors and durations per office, system, portal and tool
 
@@ -184,7 +184,15 @@ class Monitor:
 
     @contextlib.asynccontextmanager
     async def running(self):
-        """Record logins and watch the portals while the app runs."""
+        """Record logins, keep the refused ones in the store and watch the portals while the app runs."""
+        async with contextlib.AsyncExitStack() as stack:
+            if self.vault is not None:
+                stack.enter_context(access.stored_refusals(self.store, self.vault))
+            async with self._running():
+                yield
+
+    @contextlib.asynccontextmanager
+    async def _running(self):
         session_pool.on_login = self.record_login
         seconds = int(session_pool._env_number("JURISYNC_PROBE_SECONDS", PROBE_SECONDS, int))
         watcher = asyncio.create_task(self.watch(seconds)) if seconds > 0 and self.enabled() else None
@@ -201,22 +209,25 @@ class Monitor:
     # Sessions
 
     def portal_sessions(self):
-        sessions, blocked = [], []
+        """``(open sessions, refused logins)``. A refused login says why, how many times in a row, when the next
+        attempt is allowed (``proxima_tentativa``) and how long until then (``libera_em_s``, 0 once it is)."""
+        sessions = []
         for name in self.connectors:
             if name not in registry.CONNECTORS:
                 continue
             pool = registry.CONNECTORS[name].pool()
-            if pool is None:
-                continue
-            active, cooling = pool.snapshot()
-            sessions += [{"sistema": name, **row} for row in active]
-            blocked += [{"sistema": name, **row} for row in cooling]
-        return sessions, blocked
+            if pool is not None:
+                sessions += [{"sistema": name, **row} for row in pool.snapshot()]
+        refused = [
+            {"sistema": portals.PORTALS[row["portal"]].system if row["portal"] in portals.PORTALS else "", **row}
+            for row in session_pool.waits(self._clock())
+        ]
+        return sessions, refused
 
     # Answers
 
     def status(self):
-        served, (sessions, blocked) = self.portals_served(), self.portal_sessions()
+        served, (sessions, refused) = self.portals_served(), self.portal_sessions()
         states = [self.reachable(key)["estado"] for key in served]
         offices = self.store.tenants()
         since = self._clock() - 24 * 3600
@@ -250,7 +261,7 @@ class Monitor:
             "usuarios_conectados": len({row["usuario"] for row in self.store.signed_in()}),
             "portais": {"total": len(served), **{state: states.count(state) for state in sorted(set(states))}},
             "sessoes_abertas": len(sessions),
-            "bloqueios_de_login": len(blocked),
+            "logins_em_espera": sum(row["libera_em_s"] > 0 for row in refused),
             "chamadas_24h": recent[0] if recent else None,
             "sistemas": systems,
         }
@@ -301,8 +312,8 @@ class Monitor:
         return None if row is None else {"em": row["at"], "ok": bool(row["ok"])}
 
     def sessions(self):
-        active, blocked = self.portal_sessions()
-        return {"portais": active, "bloqueios": blocked, "usuarios": self.store.signed_in()}
+        active, refused = self.portal_sessions()
+        return {"portais": active, "logins_recusados": refused, "usuarios": self.store.signed_in()}
 
     def calls(self, request):
         wanted = {name: request.query_params.get(name) or "" for name in ("office", "connector", "portal")}

@@ -379,7 +379,7 @@ class PooledCheckTest(unittest.TestCase):
         "PJE_1G_2FA_DATA": "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
     }
 
-    def test_a_rejected_password_is_not_sent_again_within_the_cool_down(self):
+    def test_a_rejected_password_is_not_sent_again_before_the_wait_is_over(self):
         from jurisync.connectors.pje.auth import sso
 
         tenant = f"cooldown-{time.monotonic_ns()}"
@@ -393,7 +393,7 @@ class PooledCheckTest(unittest.TestCase):
             with self.assertRaisesRegex(LoginRejected, "no new login was attempted"):
                 access.check_login("trf1-1g")
             self.assertEqual(login.call_count, 1)
-            self.forget(tenant)  # credentials changed: the cool-down ends
+            self.forget(tenant)  # credentials changed: the wait ends
             with self.assertRaises(LoginRejected):
                 access.check_login("trf1-1g")
             self.assertEqual(login.call_count, 2)

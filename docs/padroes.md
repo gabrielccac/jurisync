@@ -139,7 +139,10 @@ Um modelo só, em `jurisync.core.errors`. Toda falha prevista chega ao agente co
 
 ```text
 [otp_refused] PJe: the portal refused the authenticator code
-Próximo passo: não repita agora; o código do autenticador foi recusado: confira a conta escolhida no QR (...).
+Próximo passo: aguarde 5 min (até 14:10, horário de Brasília) antes de nova tentativa neste portal; o código do
+autenticador foi recusado: confira a conta escolhida no QR (...). O login já respondeu com o código da janela atual e
+com o da seguinte: confira também o relógio do servidor. Um autenticador corrigido no cadastro do escritório libera na
+hora.
 retryable=false · quem resolve: usuário · ref=c-7f3a9e
 ```
 

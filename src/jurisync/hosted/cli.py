@@ -20,6 +20,8 @@ import getpass
 import io
 import os
 import sys
+import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from jurisync import customers, portals, registry
@@ -192,6 +194,7 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
             raise SystemExit(
                 f"--check precisa de --portal com ao menos um portal ou serviço ({', '.join(SERVICE_NAMES)})"
             )
+        # Not yet the office's credentials: the check stays out of the server's refused logins (no vault given).
         failed = [key for key in targets if not run_check(store, office, key, current_values, current_files, say)]
         if failed:
             raise SystemExit(f"Nada foi gravado: o login falhou em {', '.join(failed)}")
@@ -204,22 +207,35 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         say(f"Atenção: {portal} ainda precisa de {', '.join(groups)}")
 
 
-def run_check(store, office, portal, values, files, say):
+def run_check(store, office, portal, values, files, say, vault=None, no_wait=False):
     """Log in to one portal or service with these vault credentials, read as the server reads them; record and print
-    the result. ``office`` is the store row."""
+    the result. ``office`` is the store row. With the ``vault`` (the credentials are the ones stored in it) the check
+    shares the server's state of refused logins: it waits as a call would, a refusal counts for the server too, and a
+    login that gets in ends the server's wait. ``no_wait`` is the operator's own decision to try now: the wait a
+    refusal left for this portal is dropped first."""
+    from jurisync.core import session_pool
+    from jurisync.core.login_refusals import duration
     from jurisync.core.mcp import sanitize_diagnostics
     from jurisync.core.session_pool import EXPLANATIONS, login_reason
     from jurisync.hosted import access
 
     tenant = office["id"]
     say(f"Testando o login em {portal}...")
+    shared = access.stored_refusals(store, vault) if store is not None and vault is not None else nullcontext()
     try:
-        with access.tenant_scope(office, values, files):
+        with access.tenant_scope(office, values, files), shared:
+            if no_wait:
+                session_pool.refusals.clear(tenant, portal)
             access.check(portal)
     except Exception as error:  # noqa: BLE001 - any portal failure is reported, never raised to the operator
         reason = login_reason(error)
         message = f"[{reason}] {sanitize_diagnostics(error) or type(error).__name__}"
         say(f"{portal}: o login falhou: {EXPLANATIONS[reason]} ({message})")
+        retry_at = getattr(error, "retry_at", None)
+        if retry_at is not None:
+            say(
+                f"{portal}: próxima tentativa em {duration(retry_at - time.time())}; uma credencial nova libera na hora"
+            )
         if store is not None:
             store.save_check(tenant, portal, False, message)
             store.log(tenant, "operador", "teste de login falhou", f"{portal}: {message}")
@@ -328,7 +344,7 @@ def portal_check(args, say):
         vault = open_vault()
         office = require_existing(store, args.tenant)
         values, files = vault.get(office["id"])
-        if not run_check(store, office, args.portal, values, files, say):
+        if not run_check(store, office, args.portal, values, files, say, vault, args.no_wait):
             raise SystemExit(1)
 
 
@@ -465,6 +481,9 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
     portal_check_parser = portal.add_parser("check", help="testa o login de um portal, advbox ou juridiq")
     portal_check_parser.add_argument("tenant")
     portal_check_parser.add_argument("portal", choices=_access.check_targets())
+    portal_check_parser.add_argument(
+        "--no-wait", action="store_true", help="tenta agora, mesmo com a espera de uma recusa anterior ainda em curso"
+    )
     portal_remove_parser = portal.add_parser("remove")
     portal_remove_parser.add_argument("tenant")
     portal_remove_parser.add_argument("portal", choices=_access.served_portals())

@@ -9,13 +9,15 @@ A session idle longer than ``revalidate_after`` seconds is checked with
 Waiting is bounded: a call gives up after ``JURISYNC_SESSION_WAIT_SECONDS`` waiting for the same office's call on the
 portal, and after ``JURISYNC_LOGIN_WAIT_SECONDS`` waiting for a login slot, with ``SessionBusy`` instead of hanging.
 
-Logins are the expensive, risky step: at most ``JURISYNC_MAX_LOGINS`` run at once in the process, and
-credentials a portal rejected are not sent again for ``login_cooldown`` seconds (a few wrong passwords lock
-the account). Sessions unused for ``idle_ttl`` seconds are closed the next time the pool is used.
+Logins are the expensive, risky step: at most ``JURISYNC_MAX_LOGINS`` run at once in the process. After a portal
+refuses a login, the next attempt with the same credentials waits a short, growing time that depends on what was
+refused and on the portal (``core.login_refusals``): a few wrong passwords lock the account, so the pool never sends
+them one after the other, and it never stops trying for good either. Sessions unused for ``idle_ttl`` seconds are closed
+the next time the pool is used.
 
-A session and a cool-down hold the ``credentials.signature()`` they were made under: once the office's credentials
-change (the operator's ``jurisync-hosted`` runs in another process), the session is closed and the cool-down lifted, so
-the next call logs in with the new credentials.
+A session and a refusal belong to the ``credentials.signature()`` they were made under: once the office's credentials
+change (the operator's ``jurisync-hosted`` runs in another process), the session is closed and the wait is over, so the
+next call logs in with the new credentials. A login that gets in ends the wait too.
 """
 
 import logging
@@ -25,11 +27,10 @@ import time
 from collections.abc import Callable
 from contextlib import contextmanager
 
-from jurisync.core import credentials
+from jurisync.core import credentials, login_refusals
 
 log = logging.getLogger(__name__)
 
-DEFAULT_LOGIN_COOLDOWN = 15 * 60
 DEFAULT_IDLE_TTL = 30 * 60
 DEFAULT_MAX_LOGINS = 2
 DEFAULT_SESSION_WAIT = 10 * 60
@@ -64,6 +65,10 @@ class LoginFailed(RuntimeError):
 
     reason = "unexpected"
     flow_error = False  # a Keycloak flow broke before anything was refused: one fresh login may follow
+    # Set by the pool on a refusal it timed: the wall time from which the next attempt is allowed, and how many
+    # refusals in a row for this reason.
+    retry_at = None
+    refusals = 0
 
     def __init__(self, message="", *, reason=None):
         super().__init__(message)
@@ -80,13 +85,20 @@ class MissingLogin(LoginFailed):
 class LoginRejected(LoginFailed):
     """Raised by a connector's login when the portal refused the credentials (wrong password, OTP or certificate).
 
-    Network and page errors are not this. The pool never retries it and blocks further logins for the same
-    tenant and portal until the cool-down passes, the credentials signature changes or ``forget`` is called.
-    ``reason`` is one of ``REFUSALS``, or ``unexpected`` when the portal stopped the login for something none of them
-    names (a profile to choose, an account action the connector never takes).
+    Network and page errors are not this. The pool never repeats it on its own: the next login of the same tenant
+    and portal with these credentials waits as ``core.login_refusals`` says for the ``reason``, which is one of
+    ``REFUSALS``, or ``unexpected`` when the portal stopped the login for something none of them names (a profile to
+    choose, an account action the connector never takes).
+
+    The pool sets ``retry_at`` and ``refusals`` on the error it lets through, so the caller can say when and why.
     """
 
     reason = "credentials_refused"
+
+
+class LoginDeferred(LoginRejected):
+    """Nothing was sent: the portal refused these same credentials and the next attempt is not due yet. It carries
+    the ``reason`` of that refusal, ``retry_at`` and ``refusals``."""
 
 
 # The operator's one line per reason (setup and hosted checks).
@@ -137,6 +149,39 @@ def _report_login(portal, error, began):
         log.debug("login telemetry failed", exc_info=True)  # Telemetry never costs a login.
 
 
+# Where every pool keeps what follows a refused login, by tenant and portal (portal keys are unique across systems).
+# The hosted server replaces it with one kept in its store, which survives a restart.
+refusals = login_refusals.Memory()
+_refusals_guard = threading.Lock()
+
+
+def _ledger(action, *args, failed=None):
+    """A call on ``refusals`` that never costs a login: a store that cannot be read or written is logged, not raised,
+    and the call answers ``failed``."""
+    try:
+        return getattr(refusals, action)(*args)
+    except Exception:
+        log.warning("the login refusal state could not be read or written (%s)", action, exc_info=True)
+        return failed
+
+
+def waits(now=None):
+    """Every refusal kept, for the operator: names, times and reasons only."""
+    now = time.time() if now is None else now
+    return [
+        {
+            "escritorio": tenant,
+            "portal": portal,
+            "motivo": refusal.reason,
+            "recusas": refusal.count,
+            "recusado": int(refusal.refused_at),
+            "proxima_tentativa": int(refusal.next_at),
+            "libera_em_s": max(0, round(refusal.next_at - now)),
+        }
+        for tenant, portal, refusal in _ledger("all") or ()
+    ]
+
+
 _login_slots = None
 _login_slots_guard = threading.Lock()
 
@@ -160,7 +205,6 @@ class SessionPool:
         close,
         *,
         revalidate_after=120,
-        login_cooldown=None,
         idle_ttl=DEFAULT_IDLE_TTL,
         session_wait=None,
         login_wait=None,
@@ -171,7 +215,6 @@ class SessionPool:
         self._refresh = refresh
         self._close = close
         self._revalidate_after = revalidate_after
-        self._login_cooldown = login_cooldown
         self._idle_ttl = idle_ttl
         self._session_wait = session_wait
         self._login_wait = login_wait
@@ -179,15 +222,9 @@ class SessionPool:
         self._wall_clock = wall_clock
         self._entries = {}  # key -> (session, last successful use; -inf after a failed call, credentials signature)
         self._used = {}  # key -> last use of any kind, for idle eviction
-        self._rejected = {}  # key -> (clock time, wall time, reason, credentials signature) of the last LoginRejected
         self._locks = {}
         self._guard = threading.Lock()
         self._only = None  # the portals a local server offers; None logs in anywhere (hosted: the office decides)
-
-    def _cooldown(self):
-        if self._login_cooldown is not None:
-            return self._login_cooldown
-        return _env_number("JURISYNC_LOGIN_COOLDOWN_SECONDS", DEFAULT_LOGIN_COOLDOWN)
 
     def _wait(self, configured, name, default):
         return configured if configured is not None else _env_number(name, default)
@@ -244,9 +281,6 @@ class SessionPool:
         now = self._clock()
         with self._guard:
             idle = [key for key, used in self._used.items() if key != keep and now - used > self._idle_ttl]
-            expired = [key for key, (at, *_) in self._rejected.items() if now - at >= self._cooldown()]
-            for key in expired:
-                del self._rejected[key]
         for key in idle:
             with self._guard:
                 lock = self._locks.get(key)
@@ -262,23 +296,34 @@ class SessionPool:
             finally:
                 lock.release()
 
-    def _check_cooldown(self, key):
-        with self._guard:
-            rejected = self._rejected.get(key)
-            if rejected is not None and rejected[3] != credentials.signature():
-                del self._rejected[key]  # the credentials changed since the portal refused them
-                return
-        if rejected is None:
-            return
-        remaining = self._cooldown() - (self._clock() - rejected[0])
+    def _due(self, key):
+        """The refusal kept for these credentials when its wait is over (None when there is none);
+        ``LoginDeferred`` while it is not. A refusal of other credentials is forgotten by the read."""
+        kept = _ledger("get", *key, credentials.signature())
+        if kept is None:
+            return None
+        remaining = kept.next_at - self._wall_clock()
         if remaining <= 0:
-            return
-        at = time.strftime("%H:%M", time.localtime(rejected[1]))
-        raise LoginRejected(
-            f"{key[1]}: the portal rejected these credentials at {at}. Correct them, or wait "
-            f"{max(1, round(remaining / 60))} min before trying again; no new login was attempted",
-            reason=rejected[2],
+            return kept
+        at = time.strftime("%H:%M", time.localtime(kept.refused_at))
+        again = "" if kept.count == 1 else f", {kept.count} times in a row"
+        error = LoginDeferred(
+            f"{key[1]}: no new login was attempted: the portal refused this login at {at}{again} "
+            f"({kept.reason}) and the next attempt with the same credentials is due in "
+            f"{login_refusals.duration(remaining)}",
+            reason=kept.reason,
         )
+        error.retry_at, error.refusals = kept.next_at, kept.count
+        raise error
+
+    def _refused(self, key, portal, error):
+        """Keep what follows this refusal and tell the error when the next attempt is allowed."""
+        signature, now = credentials.signature(), self._wall_clock()
+        with _refusals_guard:
+            refusal = login_refusals.after(_ledger("get", *key, signature), error.reason, portal, now)
+            if refusal is None or _ledger("put", *key, signature, refusal, failed=False) is False:
+                return  # nothing was kept, so no wait is promised
+        error.retry_at, error.refusals = refusal.next_at, refusal.count
 
     def only(self, portals):
         """Refuse a login outside ``portals``: the account has no login configured there."""
@@ -289,7 +334,7 @@ class SessionPool:
             raise ValueError(
                 f"No login is configured for {portal} on this account; configured: {', '.join(self._only)}"
             )
-        self._check_cooldown(key)
+        kept = self._due(key)
         slots = login_slots()
         if not slots.acquire(timeout=self._wait(self._login_wait, "JURISYNC_LOGIN_WAIT_SECONDS", DEFAULT_LOGIN_WAIT)):
             raise SessionBusy(f"{portal}: every login slot of the server stayed busy; try again in a few minutes")
@@ -298,20 +343,22 @@ class SessionPool:
             try:
                 value = (login or self._login)(portal)
             except LoginRejected as error:
-                with self._guard:
-                    self._rejected[key] = (self._clock(), self._wall_clock(), error.reason, credentials.signature())
+                self._refused(key, portal, error)
                 _report_login(portal, error, began)
                 raise
             except Exception as error:
                 _report_login(portal, error, began)
                 raise
+            if kept is not None:
+                _ledger("clear", *key)  # it got in: the refusals before it no longer count
             _report_login(portal, None, began)
             return value
         finally:
             slots.release()
 
     def fresh_login(self, portal, login=None):
-        """A new login under the pool's rules (cool-down, login slots) that the pool does not keep; the caller closes it."""
+        """A new login under the pool's rules (the wait after a refusal, login slots) that the pool does not keep; the
+        caller closes it."""
         return self._new_login((credentials.tenant(), portal), portal, login)
 
     def check(self, portal):
@@ -367,7 +414,7 @@ class SessionPool:
         """``read(session)`` on the pooled session; if it raises ``SessionExpired``, log in again once and repeat.
 
         Reads must be safe to repeat (every connector read is). A second expiry is reported to the caller, and
-        ``LoginRejected`` always is: rejected credentials are never sent twice.
+        ``LoginRejected`` always is: the call never sends refused credentials a second time.
         """
         for attempt in (1, 2):
             try:
@@ -388,18 +435,18 @@ class SessionPool:
     def forget(self, portal):
         """Drop the current tenant's login for this portal, e.g. after its credentials changed.
 
-        This also ends the cool-down that follows rejected credentials.
+        This also ends the wait that follows a refused login.
         """
         key = self._drop(portal)
-        with self._guard:
-            self._rejected.pop(key, None)
+        _ledger("clear", *key)
 
     def snapshot(self):
-        """``(open sessions, cool-downs)`` of every tenant, for the operator: names, times and reasons only."""
+        """The open sessions of every tenant, for the operator: names, times and states only (``waits`` lists the
+        refused logins of every pool)."""
         now = self._clock()
         with self._guard:
-            entries, used, rejected = dict(self._entries), dict(self._used), dict(self._rejected)
-        sessions = [
+            entries, used = dict(self._entries), dict(self._used)
+        return [
             {
                 "escritorio": tenant,
                 "portal": portal,
@@ -409,18 +456,6 @@ class SessionPool:
             }
             for (tenant, portal), (_value, last_ok, _signature) in entries.items()
         ]
-        cooling = [
-            {
-                "escritorio": tenant,
-                "portal": portal,
-                "motivo": reason,
-                "recusado": int(wall),
-                "libera_em_s": round(self._cooldown() - (now - at)),
-            }
-            for (tenant, portal), (at, wall, reason, _signature) in rejected.items()
-            if now - at < self._cooldown()
-        ]
-        return sessions, cooling
 
     def close(self):
         with self._guard:

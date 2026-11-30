@@ -9,7 +9,7 @@ Files (the A1 certificate) travel as bytes in the scope and are read with ``read
 A connector that learns a new value of its own (ADVBOX's device id) stores it with ``save``.
 
 Each scope carries a ``signature`` of its credentials. The operator changes a vault from another process
-(``jurisync-hosted``), so what the server keeps in memory for an office (logins, clients, tokens, a cool-down after
+(``jurisync-hosted``), so what the server keeps in memory for an office (logins, clients, tokens, the wait after
 rejected credentials) is kept with the signature it was made under and dropped when the office's signature changes.
 """
 

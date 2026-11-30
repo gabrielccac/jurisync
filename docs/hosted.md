@@ -83,8 +83,14 @@ stay for older setups.
   `JURISYNC_CUSTOMERS_DIR`: the profile pins per-portal methods and settings, and without it the server would try
   another login.
 - Every login, including the operator's `portal check`, goes through the session pool: at most
-  `JURISYNC_MAX_LOGINS` at once, and credentials a portal rejected are not sent again for the cool-down
-  (`JURISYNC_LOGIN_COOLDOWN_SECONDS`, 15 min) unless the access is changed. A call waits at most
+  `JURISYNC_MAX_LOGINS` at once. After a portal refuses a login, the next attempt with the same credentials waits a
+  short, growing time set by the reason and the portal (`core/login_refusals.py`: wrong password 2 min, 15 min, 1 h;
+  refused authenticator codes 5 min, 30 min, 1 h; expired password, refused certificate, no registration, blocked
+  account a few times a day; at most three wrong answers per 12 h, below the known lock limits). Nothing is blocked for
+  good: once the wait is over the next call tries again, new credentials end it at once, a login that gets in resets
+  the count, and the state is kept in `store.sqlite` (table `login_refusals`, with the credentials' signature only
+  sealed by the vault key) so a restart does not send again what a portal just refused. The agent's error says the
+  reason, when the next attempt is allowed and what resolves it; `portal check --no-wait` tries now. A call waits at most
   `JURISYNC_LOGIN_WAIT_SECONDS` (5 min) for a login slot and `JURISYNC_SESSION_WAIT_SECONDS` (10 min) for the office's
   previous call on the same portal, then fails with "try again in a few minutes" instead of hanging; an Eproc login
   whose CAPTCHA page does not clear after 3 clicks fails with `[captcha]` and closes its Chrome.
@@ -108,7 +114,7 @@ stay for older setups.
   portals each connector offers the office, kept under the scope's signature and the profile. A change made by
   `jurisync-hosted` in another process is therefore seen by the next request, with no restart and no time to wait.
 - Each call's scope carries a signature (SHA-256) of the office's credentials as the server reads them. A pooled
-  login, an ADVBOX client, a Juridiq token and a cool-down are kept with the signature they were made under: when the
+  login, an ADVBOX client, a Juridiq token and the wait after a refused login are kept with the signature they were made under: when the
   operator changes the vault from another process (`secrets import-bundle`, `certificate remove`, `portal remove`,
   `provision apply`), the next call drops them and logs in with the new credentials. `ADVBOX_DEVICE_ID`, which the
   server renews itself, is left out of the signature.
@@ -202,6 +208,7 @@ Operator commands that take no secrets:
 jurisync-hosted portal list <office>              # A1 holder and expiry; the office's portals (its profile's, else
                                                   # those in its vault), any system: method, 2FA, last test
 jurisync-hosted portal check <office> trf1-1g     # test the stored access again; any portal, advbox or juridiq
+                                                  # (--no-wait: now, even while a refusal's wait runs)
 jurisync-hosted portal remove <office> tjmg-1g    # any portal
 jurisync-hosted certificate remove <office>       # also drops every portal's open login and cookie cache
 jurisync-hosted history <office>                  # who changed what; never values
@@ -221,7 +228,7 @@ throttled per address, and without the variable the paths answer 404.
 |---|---|
 | `/monitor/status` | The process (since when, address), offices, users signed in, portals by state, open sessions, login blocks, calls of the last 24 h, one line per system |
 | `/monitor/portals` | Each portal some office has: reachable now, logins of the last 24 h (with reasons), and per office the last check and last call |
-| `/monitor/sessions` | Open portal sessions (idle time, state), logins in cool-down and why, users signed in (client, connector, last call) |
+| `/monitor/sessions` | Open portal sessions (idle time, state), refused logins (why, how many in a row, when the next attempt is allowed), users signed in (client, connector, last call) |
 | `/monitor/calls?office=&connector=&portal=&errors=1&limit=100` | The latest tool calls |
 | `/monitor/usage?hours=24&office=` | Calls, errors, median and p95 duration per office, system, portal, tool and user; errors and login results by reason |
 

@@ -193,7 +193,7 @@ def login(username, password, account, *, portal, signer=None, certificate=False
             reason = eproc_message(response.url, response.text)
             if not certificate_route:
                 # On the password route (past any CAPTCHA) the form comes back only when the portal checked and refused
-                # the password: never send it again on its own (the session pool keeps a cool-down for LoginRejected).
+                # the password: never send it again on its own (the session pool times the next attempt).
                 raise LoginRejected(
                     f"{config.key}: eproc refused the user or password" + (f" ({reason})" if reason else "")
                 )

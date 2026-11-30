@@ -7,6 +7,8 @@ logins); files are bytes (the A1 certificate) and stay in memory when read.
 """
 
 import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -122,6 +124,11 @@ class Vault:
         content = json.loads(plain)
         files = {name: base64.b64decode(raw) for name, raw in content.get("files", {}).items()}
         return dict(content.get("values", {})), files
+
+    def seal(self, text):
+        """A mark of ``text`` that only this vault's key reproduces: what the store may keep to recognize credentials
+        (their signature) without holding anything a copy of the store could be searched for."""
+        return hmac.new(self._key, b"jurisync-seal:" + text.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
     def stamp(self, tenant):
         """What changes whenever the tenant's entry is written (a new file each time): modification time, size and file

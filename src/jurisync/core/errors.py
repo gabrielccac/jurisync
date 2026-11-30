@@ -4,19 +4,21 @@ Connectors raise these classes (or the login errors of ``session_pool``, which m
 ``core.mcp.tool_errors`` renders any anticipated failure in one format, which reaches the agent as ``isError``::
 
     [otp_refused] PJe: the portal refused the authenticator code
-    Próximo passo: não repita agora; o código do autenticador foi recusado: confira a conta escolhida no QR ...
+    Próximo passo: aguarde 5 min (até 14:10, horário de Brasília) antes de nova tentativa neste portal; o código ...
     retryable=false · quem resolve: usuário · ref=c-7f3a9e
 
 Anything ``describe`` does not recognize is a bug: its text stays in the server log and the agent gets the generic
 ``[unexpected]`` error with the same ref.
 """
 
+import datetime
 import logging
 import re
+import time
 import urllib.error
 from dataclasses import dataclass
 
-from jurisync.core import calls, credentials
+from jurisync.core import calls, credentials, login_refusals
 from jurisync.core.session_pool import EXPLANATIONS, LoginFailed, SessionBusy, SessionExpired
 
 AGENT, USER, OPERATOR = "agent", "user", "operator"
@@ -145,7 +147,38 @@ LOGIN = {
     "unexpected": (OPERATOR, False),
 }
 
+# After a refusal the pool gave a time for the next attempt (``LoginRejected.retry_at``): what ends the wait before
+# that, said after the reason. No refusal waits for someone to tell the server.
+ENDS_THE_WAIT = {
+    "credentials_refused": "Um usuário ou senha corrigido no cadastro do escritório libera na hora",
+    "otp_refused": (
+        "O login já respondeu com o código da janela atual e com o da seguinte: confira também o relógio do servidor. "
+        "Um autenticador corrigido no cadastro do escritório libera na hora"
+    ),
+    "password_expired": "Depois da troca no portal, a senha nova no cadastro do escritório libera na hora",
+    "certificate_refused": "Um certificado ou PIN corrigido no cadastro do escritório libera na hora",
+    "not_registered": "Feito o cadastro no tribunal, a tentativa seguinte entra sozinha, sem avisar o suporte",
+    "blocked": "Feito o desbloqueio no tribunal, a tentativa seguinte entra sozinha, sem avisar o suporte",
+}
+BRASILIA = datetime.timezone(datetime.timedelta(hours=-3))  # no daylight saving time since 2019
+
 NETWORK = (TimeoutError, ConnectionError, urllib.error.URLError)
+
+
+def login_step(reason, retryable, retry_at, now=None):
+    """The next step of a failed login. With ``retry_at`` (a refusal the pool timed) it says how long until the next
+    attempt, why, and what ends the wait sooner, instead of a flat "do not repeat"."""
+    explained = EXPLANATIONS[reason]
+    if retry_at is None:
+        return ("tente de novo em alguns minutos; " if retryable else "não repita agora; ") + explained + "."
+    now = time.time() if now is None else now
+    until = datetime.datetime.fromtimestamp(retry_at, BRASILIA).strftime("%H:%M")
+    step = (
+        f"aguarde {login_refusals.duration(retry_at - now)} (até {until}, horário de Brasília) antes de nova "
+        f"tentativa neste portal; {explained}."
+    )
+    ends = ENDS_THE_WAIT.get(reason)
+    return f"{step} {ends}." if ends else step
 
 
 def _network_errors():
@@ -171,8 +204,7 @@ def describe(error):
     if isinstance(error, LoginFailed):
         reason = error.reason if error.reason in LOGIN else "unexpected"
         actor, retryable = LOGIN[reason]
-        step = EXPLANATIONS[reason]
-        step = ("tente de novo em alguns minutos; " if retryable else "não repita agora; ") + step + "."
+        step = login_step(reason, retryable, error.retry_at)
         if actor == SETUP and hosted():
             step = step.replace("confira", "peça ao suporte para conferir", 1)
         return Problem(reason, text, step, retryable, resolve_actor(actor))

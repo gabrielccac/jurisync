@@ -86,6 +86,17 @@ create table if not exists portal_checks (
     at integer not null,
     primary key (tenant, portal)
 );
+create table if not exists login_refusals (
+    tenant text not null,
+    portal text not null,
+    signature text not null,
+    reason text not null,
+    refusals integer not null,
+    refused_at real not null,
+    next_at real not null,
+    counted text not null default '[]',
+    primary key (tenant, portal)
+);
 create table if not exists tokens (
     digest text primary key,
     kind text not null,
@@ -261,6 +272,7 @@ class Store:
 
     def remove_tenant(self, tenant):
         self._run("delete from portal_checks where tenant = ?", tenant)
+        self._run("delete from login_refusals where tenant = ?", tenant)
         self._run("delete from calls where tenant = ?", tenant)
         self._run("delete from logins where tenant = ?", tenant)
         self._run("delete from tokens where tenant = ?", tenant)
@@ -578,6 +590,36 @@ class Store:
     def checks(self, tenant):
         rows = self._read("select portal, ok, message, at from portal_checks where tenant = ?", tenant)
         return {row["portal"]: dict(row) for row in rows}
+
+    # What follows a login a portal refused (core.login_refusals), kept here so that it survives a restart
+
+    def refusal(self, tenant, portal):
+        """The row kept for the office's portal, or None. ``signature`` is a sealed mark, never the credentials'."""
+        rows = self._read("select * from login_refusals where tenant = ? and portal = ?", tenant, portal)
+        return {**dict(rows[0]), "counted": json.loads(rows[0]["counted"])} if rows else None
+
+    def save_refusal(self, tenant, portal, signature, reason, refusals, refused_at, next_at, counted):
+        self._run(
+            "insert into login_refusals (tenant, portal, signature, reason, refusals, refused_at, next_at, counted) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?) on conflict(tenant, portal) do update set signature = excluded.signature, "
+            "reason = excluded.reason, refusals = excluded.refusals, refused_at = excluded.refused_at, "
+            "next_at = excluded.next_at, counted = excluded.counted",
+            tenant,
+            portal,
+            signature,
+            reason,
+            refusals,
+            refused_at,
+            next_at,
+            json.dumps(list(counted)),
+        )
+
+    def clear_refusal(self, tenant, portal):
+        self._run("delete from login_refusals where tenant = ? and portal = ?", tenant, portal)
+
+    def refusals(self):
+        rows = self._report("select * from login_refusals order by tenant, portal")
+        return [{**dict(row), "counted": json.loads(row["counted"])} for row in rows]
 
     def forget_check(self, tenant, portal):
         self._run("delete from portal_checks where tenant = ? and portal = ?", tenant, portal)
