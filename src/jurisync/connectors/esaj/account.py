@@ -272,6 +272,8 @@ def list_processes(session, portal, max_pages=10, instancias=None, refresh=False
         instancias={instancia: available[instancia] for instancia in wanted},
         consultation=adapter.CONSULTATION,
         oabs=searches,
+        # The old total (the items returned) for one cycle, as Tucujuris' count; total is the portal's count (null here).
+        count=len(merged),
         complete=bool(searches) and all(search["complete"] for search in searches),
     )
 

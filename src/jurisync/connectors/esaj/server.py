@@ -239,7 +239,7 @@ def create_server(keys=None):
         "is true only when all were read in full. A search that found nothing in this login is skipped for some hours "
         "(skipped says when; refresh=true searches again). Consultations go about 1 s apart, so a run with many OABs "
         f"takes a while. A portal without this search answers not_supported. {ENVELOPE} total is null (each search's "
-        f"count is in oabs[]); next raises maxPages when a search was cut by it. {DATES} Read-only.",
+        f"count is in oabs[]; count keeps the old total, the items returned, for one cycle); next raises maxPages when a search was cut by it. {DATES} Read-only.",
     )
     def esaj_list_processes(
         portal: Annotated[Portal, portal_field] = default,

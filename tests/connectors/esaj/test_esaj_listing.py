@@ -125,7 +125,7 @@ def test_every_oab_is_searched_and_every_page_read(portal):
     cases = [(number(i), f"1A{i:04d}") for i in range(1, 31)]
     fake = portal(["000001MG", "000002SP"], {"000001MG": cases})
     result = base.list_processes(None, "tjal-esaj", 10, ["1g"])
-    assert (result["returned"], result["total"], result["next"]) == (30, None, None)
+    assert (result["returned"], result["total"], result["count"], result["next"]) == (30, None, 30, None)
     assert result["complete"] is True and result["consultation"] == "cpopg"
     assert [(o["oab"], o["total"], o["returned"], o["pages"], o["complete"]) for o in result["oabs"]] == [
         ("000001MG", 30, 30, 2, True),
