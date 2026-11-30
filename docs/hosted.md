@@ -123,7 +123,8 @@ installs the profiles in `JURISYNC_CUSTOMERS_DIR`, stores each bundle without a 
 random passwords written to a 0600 file. An `ADVBOX_DEVICE_ID` already in the vault (the server renews it) is kept over
 the bundle's, also on `import-bundle`; `--replace-renewed` takes the bundle's. Switching an office to local deletes
 its vault entry, users and login checks. The first login of each portal is `deploy/check-office.sh <office>`, from the
-server, one portal at a time.
+server, one portal at a time. A login that needs a person is left out of that round and noted in the plan instead:
+ADVBOX without a verified device, and a portal whose login mails a code to the lawyer (tjnet, `password_email`).
 
 ### Local-only offices
 

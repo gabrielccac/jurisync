@@ -131,3 +131,32 @@ class A3StaysLocalTest(OfficeFolders):
         with credentials.scope("misto"), a3.held_token("signer") as token:
             self.assertEqual(token, "signer")
         a3.require_local()
+
+
+class TjnetProvisionTest(OfficeFolders):
+    TJNET = "tjse-portaladv"
+    PROFILE = (
+        '[tjse-portaladv]\nmethod = "password_email"\n'
+        'secrets = ["TJSE_PORTALADV_USERNAME", "TJSE_PORTALADV_PASSWORD"]\n\n'
+        '[trf1-1g]\nmethod = "password_totp"\nsecrets = ["TRF1_1G_USERNAME", "TRF1_1G_PASSWORD", "TRF1_1G_2FA_DATA"]\n'
+    )
+    ENV = {
+        "TJSE_PORTALADV_USERNAME": "123.456.789-09",
+        "TJSE_PORTALADV_PASSWORD": "senha-ficticia",
+        "TRF1_1G_USERNAME": "12345678909",
+        "TRF1_1G_PASSWORD": "senha-ficticia",
+        "TRF1_1G_2FA_DATA": "JBSWY3DPEHPK3PXP",
+    }
+
+    def test_a_login_that_mails_a_code_is_served_but_left_out_of_the_unattended_checks(self):
+        self.office("sergipe", self.PROFILE)
+        plan = provision.plan_office("sergipe", self.ENV)
+        self.assertEqual(plan.portals, [self.TJNET, "trf1-1g"])
+        self.assertEqual(plan.connectors, ["pje", "tjnet", "djen"])
+        self.assertEqual(plan.checks, ["trf1-1g"])  # what deploy/check-office.sh logs in to, stopping at a failure
+        self.assertEqual(plan.notes, [f"{self.TJNET}: {provision.CODE_BY_EMAIL}"])
+        self.assertEqual(provision.vault_content(plan, self.ENV), (self.ENV, {}))
+        # Without its password the portal is skipped like any other, with no note about a code.
+        missing = provision.plan_office("sergipe", {"TJSE_PORTALADV_USERNAME": "123.456.789-09"})
+        self.assertEqual((missing.portals, missing.checks, missing.notes), ([], [], []))
+        self.assertIn("TJSE_PORTALADV_PASSWORD", missing.skipped[self.TJNET])
