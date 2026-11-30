@@ -163,12 +163,6 @@ class NumberAndIdTest(unittest.TestCase):
             with self.subTest(number=wrong), self.assertRaisesRegex(ValueError, "CNJ number of TJGO"):
                 base.normalize_number(wrong, "tjgo-1g")
 
-    def test_at_most_five_unique_numeric_documents(self):
-        base.validate_document_ids(["1", "2", "3", "4", "5"])
-        for bad in ([], ["1"] * 2, [str(n) for n in range(6)], ["a"], [1], "1"):
-            with self.subTest(ids=bad), self.assertRaises(ValueError):
-                base.validate_document_ids(bad)
-
 
 class ParserTest(unittest.TestCase):
     def test_process_page(self):

@@ -162,17 +162,19 @@ class LoginTest(unittest.TestCase):
                 keycloak.ADAPTER.login(KEY, session=session)
             self.assertEqual(session.calls, [])
 
-    def test_wrong_password_is_rejected_after_one_post_and_never_retried(self):
-        session = FakeSession(login_routes(credentials_result="login"))
-        with self.assertRaises(LoginRejected):
-            keycloak.ADAPTER.login(KEY, session=session)
-        self.assertEqual(len(session.posts()), 1)
-
-    def test_wrong_otp_is_rejected_after_two_posts_and_never_retried(self):
-        session = FakeSession(login_routes(otp_result="otp"))
-        with self.assertRaises(LoginRejected):
-            keycloak.ADAPTER.login(KEY, session=session)
-        self.assertEqual(len(session.posts()), 2)
+    def test_a_refused_step_stops_at_its_own_post_and_is_never_retried(self):
+        cases = (
+            ({"credentials_result": "login"}, LoginRejected, 1),
+            ({"otp_result": "otp"}, LoginRejected, 2),
+            ({"credentials_result": "captcha"}, keycloak.HumanVerificationRequired, 1),
+            ({"credentials_result": "setup"}, keycloak.AccountActionRequired, 1),
+        )
+        for result, error, posts in cases:
+            with self.subTest(result=result):
+                session = FakeSession(login_routes(**result))
+                with self.assertRaises(error):
+                    keycloak.ADAPTER.login(KEY, session=session)
+                self.assertEqual(len(session.posts()), posts)
 
     def test_otp_step_without_an_authenticator_configured_stops_after_the_credentials_post(self):
         with mock.patch.dict(os.environ, {"TJPR_PROJUDI_1G_2FA_DATA": ""}):
@@ -186,18 +188,6 @@ class LoginTest(unittest.TestCase):
         with self.assertRaisesRegex(keycloak.HumanVerificationRequired, "precisa de uma pessoa"):
             keycloak.ADAPTER.login(KEY, session=session)
         self.assertEqual(session.posts(), [])
-
-    def test_captcha_after_the_credentials_is_not_solved(self):
-        session = FakeSession(login_routes(credentials_result="captcha"))
-        with self.assertRaises(keycloak.HumanVerificationRequired):
-            keycloak.ADAPTER.login(KEY, session=session)
-        self.assertEqual(len(session.posts()), 1)
-
-    def test_authenticator_setup_is_never_taken(self):
-        session = FakeSession(login_routes(credentials_result="setup"))
-        with self.assertRaises(keycloak.AccountActionRequired):
-            keycloak.ADAPTER.login(KEY, session=session)
-        self.assertEqual(len(session.posts()), 1)
 
     def test_a_redirect_off_the_portal_and_its_sso_is_refused(self):
         session = FakeSession(lambda *_: response(302, location="https://evil.invalid/steal"))
