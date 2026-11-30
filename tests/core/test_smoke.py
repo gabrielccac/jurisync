@@ -143,6 +143,12 @@ def test_a_pin_the_token_refuses_leaves_out_the_other_a3_logins_and_needs_a_pers
     assert tried == ["trf1-1g", "tjmg-1g"]
     assert results["trf1-1g"].category == "requer humano"
     assert results["trf3-1g"].status == "nao_testado"
+    # A PIN the token itself refused is a refused credential; no stored PIN is a missing one. Both burn the token.
+    for reason, expected in (("certificate_refused", "credencial recusada"), ("login_missing", "credencial faltando")):
+        tried, results = run_with(found, {"trf1-1g": PinError("pin", reason=reason)})
+        assert tried == ["trf1-1g", "tjmg-1g"]
+        assert (results["trf1-1g"].reason, results["trf1-1g"].category) == (reason, expected)
+        assert results["trf3-1g"].status == "nao_testado"
 
 
 def test_a_code_sent_by_e_mail_needs_a_person_and_stops_nothing():

@@ -311,7 +311,7 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
         except Exception as error:  # noqa: BLE001 - every failure is a result of the smoke test
             reason = login_reason(error)
             detail = masked(sanitize_diagnostics(f"{type(error).__name__}: {str(error)[:200]}"))
-            human = isinstance(error, PinError) or (needs_person(error) and reason != "captcha")
+            human = (isinstance(error, PinError) and not error.reason) or (needs_person(error) and reason != "captcha")
             seconds = round(time.monotonic() - began, 1)
             results.append(Result(target.key, target.method, "falha", reason, seconds, detail, category(reason, human)))
             say(f"  falha [{reason}] {EXPLANATIONS[reason]}")
