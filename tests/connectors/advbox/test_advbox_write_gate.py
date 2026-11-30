@@ -14,6 +14,7 @@ from jurisync import registry
 from jurisync.connectors.advbox import server, session
 from jurisync.connectors.advbox.session import AdvboxSession
 from jurisync.core import credentials
+from tests.connectors.advbox.helpers import listed_tools
 
 WRITE_CALLS = {
     "advbox_create_folder": {"customerId": "1", "name": "Pasta"},
@@ -36,26 +37,21 @@ class WriteGateTest(unittest.TestCase):
             self.sent.append((method, url))
             raise ConnectionError("offline test: no request may leave")
 
-        patcher = mock.patch.object(AdvboxSession, "_send", send)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        state = mock.patch.object(session, "STATE_DIR", Path(directory.name))  # no stored cookie is ever read
-        state.start()
-        self.addCleanup(state.stop)
-        env = mock.patch.dict(
-            os.environ,
-            {
-                "ADVBOX_EMAIL": "offline@example.invalid",
-                "ADVBOX_PASSWORD": "offline-only",
-                "ADVBOX_SESSION_FILE": str(Path(directory.name) / "session.json"),
-                "JURISYNC_DOCUMENTS_DIR": directory.name,
-                "ADVBOX_UPLOAD_FOLDER": directory.name,
-            },
+        self.enterContext(mock.patch.object(AdvboxSession, "_send", send))
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(session, "STATE_DIR", Path(directory)))  # no stored cookie is ever read
+        self.enterContext(
+            mock.patch.dict(
+                os.environ,
+                {
+                    "ADVBOX_EMAIL": "offline@example.invalid",
+                    "ADVBOX_PASSWORD": "offline-only",
+                    "ADVBOX_SESSION_FILE": str(Path(directory) / "session.json"),
+                    "JURISYNC_DOCUMENTS_DIR": directory,
+                    "ADVBOX_UPLOAD_FOLDER": directory,
+                },
+            )
         )
-        env.start()
-        self.addCleanup(env.stop)
 
     def call_all(self, scope=None):
         async def run():
@@ -66,11 +62,7 @@ class WriteGateTest(unittest.TestCase):
             return asyncio.run(run())
 
     def test_the_gated_tools_are_every_advbox_write(self):
-        async def tools():
-            async with Client(server.create_server()) as client:
-                return (await client.list_tools()).tools
-
-        writes = {tool.name for tool in asyncio.run(tools()) if not tool.annotations.read_only_hint} - NOT_GATED
+        writes = {tool.name for tool in listed_tools().values() if not tool.annotations.read_only_hint} - NOT_GATED
         self.assertEqual(writes, set(WRITE_CALLS))
         self.assertEqual(writes, registry.CONNECTORS["advbox"].write_tools)
 

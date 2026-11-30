@@ -20,12 +20,7 @@ from jurisync.connectors.advbox import server
 from jurisync.connectors.advbox.client import AdvboxClient, UnconfirmedWriteError
 from jurisync.connectors.advbox.documents import AdvboxDocuments, folder_name, folder_path
 from jurisync.connectors.advbox.parsers import parse_uploaded_file
-
-
-def tool(name):
-    """The function behind an ADVBOX tool, called directly."""
-    return server.create_server()._tool_manager.get_tool(name).fn
-
+from tests.connectors.advbox.helpers import listed_tools, tool
 
 CUSTOMER = "10000001"
 
@@ -146,9 +141,7 @@ def pdf(name):
 
 class FolderCase(unittest.TestCase):
     def setUp(self):
-        env = mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true"})
-        env.start()
-        self.addCleanup(env.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true"}))
         self.advbox = FakeAdvbox()
         self.documents = AdvboxDocuments(AdvboxClient(session=self.advbox))
 
@@ -284,16 +277,13 @@ class UploadFiles(FolderCase):
 
 class FolderTools(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        env = mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder.name, "ADVBOX_ALLOW_WRITES": "true"})
-        env.start()
-        self.addCleanup(env.stop)
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(folder)
+        self.enterContext(
+            mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder, "ADVBOX_ALLOW_WRITES": "true"})
+        )
         self.advbox = FakeAdvbox()
-        documents = mock.patch.object(server, "documents", AdvboxDocuments(AdvboxClient(session=self.advbox)))
-        documents.start()
-        self.addCleanup(documents.stop)
+        self.enterContext(mock.patch.object(server, "documents", AdvboxDocuments(AdvboxClient(session=self.advbox))))
         (self.root / "procuracao.pdf").write_bytes(b"%PDF-1.4")
         (self.root / "minuta.docx").write_bytes(b"PK")
 
@@ -324,15 +314,7 @@ class FolderTools(unittest.TestCase):
                 self.assertIn("ADVBOX_ALLOW_WRITES", str(caught.exception))
 
     def test_annotations(self):
-        import asyncio
-
-        from mcp.client.client import Client
-
-        async def tools():
-            async with Client(server.create_server()) as client:
-                return {tool.name: tool for tool in (await client.list_tools()).tools}
-
-        listed = asyncio.run(tools())
+        listed = listed_tools()
         create, upload = listed["advbox_create_folder"], listed["advbox_upload_files"]
         self.assertEqual(
             (

@@ -83,9 +83,7 @@ class FakeAdvbox:
 
 class DeviceCase(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.cache = Path(folder.name) / "advbox.json"
+        self.cache = Path(self.enterContext(tempfile.TemporaryDirectory())) / "advbox.json"
         self.advbox = FakeAdvbox()
         advbox_session._pending.clear()
         self.addCleanup(advbox_session._pending.clear)
@@ -96,8 +94,7 @@ class DeviceCase(unittest.TestCase):
             ),
             mock.patch.object(advbox_session, "session_file", lambda: self.cache),
         ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            self.enterContext(patcher)
         self.session = AdvboxSession()
         self.addCleanup(self.session.close)
 

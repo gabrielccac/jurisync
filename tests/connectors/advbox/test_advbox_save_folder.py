@@ -6,16 +6,8 @@ from unittest import mock
 
 from jurisync.connectors.advbox.documents import AdvboxDocuments
 from jurisync.core.documents_dir import resolve_saved_folder, save_folder_file
+from tests.connectors.advbox.helpers import fake_session
 from tests.portability import NO_SYMLINKS, SYMLINKS
-
-
-class FakeSession:
-    def using(self, handler):
-        return handler(self)
-
-
-class FakeClient:
-    session = FakeSession()
 
 
 def listing(files=(), folders=()):
@@ -27,25 +19,22 @@ def listing(files=(), folders=()):
 
 class SaveFolderTest(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        env = mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder.name})
-        env.start()
-        self.addCleanup(env.stop)
-        self.documents = AdvboxDocuments(FakeClient())
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder}))
+        self.documents = AdvboxDocuments(mock.Mock(spec=["session"], session=fake_session()))
         self.tree = {
             "": listing(folders=["00-PROTOCOLAR", "Outros"]),
             "00-PROTOCOLAR": listing(["Petição inicial.docx", "Procuração.pdf"], ["00-PROTOCOLAR/Anexos"]),
             "00-PROTOCOLAR/Anexos": listing(["Laudo.pdf"]),
         }
-        patcher = mock.patch.object(
-            self.documents, "list_customer_files", side_effect=lambda customer, path="": self.tree[path]
+        self.enterContext(
+            mock.patch.object(
+                self.documents, "list_customer_files", side_effect=lambda customer, path="": self.tree[path]
+            )
         )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        fetch = mock.patch.object(self.documents, "_fetch_bytes", side_effect=lambda url, label, limit: url.encode())
-        fetch.start()
-        self.addCleanup(fetch.stop)
+        self.enterContext(
+            mock.patch.object(self.documents, "_fetch_bytes", side_effect=lambda url, label, limit: url.encode())
+        )
 
     def test_files_are_saved_unparsed_with_their_names(self):
         result = self.documents.save_folder("1", "00-PROTOCOLAR", "run1")
