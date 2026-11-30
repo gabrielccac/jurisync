@@ -175,3 +175,15 @@ def test_court_codes_and_numbers_outside_cnj_are_swapped_but_dates_beside_them_a
     assert re.search(r'id="divProcesso([0-9A-Z]{13})">cdProcesso=\1<', out)
     assert re.search(r"TJ 1\.0000\.25\.\d{6}-\d/\d{3}", out)
     assert '"2025-03-12T10:00:00"' in out
+
+
+def test_initials_that_are_also_connectors_are_swapped_and_lowercase_identifiers_are_kept():
+    anonymizer = Anonymizer(SALT, ["E. O. A.", "Pessoa Tartaglione"])
+    out = anonymizer.anonymize_text('{"nome": "E. O. A."} acao=pessoa_alterar <td>Pessoa Tartaglione</td>')
+    assert "E. O. A." not in out
+    assert "acao=pessoa_alterar" in out
+
+
+def test_an_oab_written_as_digits_and_state_is_swapped():
+    out = anonymize('<input type="hidden" value="123456SP">')
+    assert "123456SP" not in out and re.search(r'value="\d{6}SP"', out)

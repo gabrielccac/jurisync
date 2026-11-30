@@ -56,7 +56,8 @@ STOPWORDS = frozenset(
         cartorio central jus eproc projudi pje esaj jpe stj stf tst trf trt tj tjsc tjrj tjrs tjpr
         sala inicio termino local arquivados arquivadas ativos ativas baixados baixadas outros outras area
         advogados primeira segunda terceira grau instancia principal recurso recursos dados movimentacao
-        movimentacoes julgamento pauta expediente expedientes acervo meus minhas novo nova
+        movimentacoes julgamento pauta expediente expedientes acervo meus minhas novo nova cnj oab cpf cnpj
+        xhtml html dtd org www http https diario peticionamento protocolo marcar conciliacao pessoa
         """
     )
 )
@@ -210,7 +211,7 @@ STRUCTURED_RULES = [
     ("tjmg", r"(?<![\d.])\d\.\d{4}\.\d{2}\.\d{6}-\d(?:/\d{3})?(?!\d)"),
     (
         "oab",
-        rf"(?i:OAB)[\s/:º°nN.-]{{0,6}}(?:{UF}[\s/:-]{{0,3}})?\d[\d.]{{2,8}}[A-Z]?|(?<![A-Za-z]){UF}0*\d{{4,7}}[A-Z]?(?!\d)|(?<![\d.])\d[\d.]{{2,8}}(?:-\d)?\s?[/-]\s?{UF}(?![A-Za-z])",
+        rf"(?i:OAB)[\s/:º°nN.-]{{0,6}}(?:{UF}[\s/:-]{{0,3}})?\d[\d.]{{2,8}}[A-Z]?|(?<![A-Za-z]){UF}0*\d{{4,7}}[A-Z]?(?!\d)|(?<![\d.])\d[\d.]{{2,8}}(?:-\d)?\s?[/-]\s?{UF}(?![A-Za-z])|(?<![\d.A-Za-z])\d{{4,7}}{UF}(?![A-Za-z])",
     ),
     ("birth", r"(?i:nascimento|nasc\.)\W{0,20}\d{2}/\d{2}/\d{4}"),
     (
@@ -319,7 +320,7 @@ class Anonymizer:
     def _trie_add(trie: dict, name: str) -> list[str]:
         tokens = [fold(token) for token in re.findall(WORD, _decode_escapes(name))]
         tokens = [token for token in tokens if token.isascii() and token.isalpha()]
-        if len(tokens) >= 2 and not all(token.lower() in STOPWORDS for token in tokens):
+        if len(tokens) >= 2 and any(len(token) == 1 or token.lower() not in STOPWORDS for token in tokens):
             node = trie
             for token in tokens:
                 node = node.setdefault(token, {})
@@ -376,7 +377,7 @@ class Anonymizer:
                 i += 1
                 continue
             for start, stop, decoded in words[i:end]:
-                if fold(decoded).lower() in STOPWORDS:
+                if len(decoded) > 1 and fold(decoded).lower() in STOPWORDS:
                     continue
                 out.append(text[last:start])
                 out.append(self._fake_like(decoded))
@@ -392,7 +393,7 @@ class Anonymizer:
         def swap(match: re.Match[str]) -> str:
             word = match.group(0)
             decoded = _decode_escapes(word)
-            if fold(decoded) not in tokens or not (decoded[:1].isupper() or len(decoded) >= 4):
+            if fold(decoded) not in tokens or not decoded[:1].isupper():
                 return word
             return self._fake_like(decoded)
 
