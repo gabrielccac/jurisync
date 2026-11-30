@@ -11,7 +11,7 @@ import re
 
 from jurisync.connectors.projudi import tjgo_desk
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import BUDGET, compact, dated
+from jurisync.core.responses import compact, dated, slice_budget
 
 # Every date a Projudi row or process carries, in any portal. A key holding something else (a flag, a duration) is
 # left alone: only text or null is converted.
@@ -62,8 +62,6 @@ ROLE_POLES = (
         ),
     ),
 )
-# Room left for what the tool adds after the rows are fitted (portal, success, notice).
-MARGIN = 5_000
 
 
 def pole(role):
@@ -148,25 +146,16 @@ def fit(result, owners, offset=0):
     """Keep, from ``offset``, the rows that fit the answer budget: ``owners`` is ``[(dict, key)]``, each ``dict[key]``
     a row list inside ``result``, in reading order. Lists are cut in place and an owner other than ``result`` that
     counts its rows (``returned``) gets the count shown. Returns ``(shown, cut)``: cut when rows were left out."""
-    rows = [list(owner[key]) for owner, key in owners]
+    rows = [(owner, key, item) for owner, key in owners for item in owner[key]]
     for owner, key in owners:
         owner[key] = []
-    size, skip, shown, cut = len(compact(result)), offset, 0, False
-    for (owner, key), original in zip(owners, rows, strict=True):
-        for item in original:
-            if skip:
-                skip -= 1
-                continue
-            size += len(compact(item)) + 1
-            if cut or (shown and size > BUDGET - MARGIN):
-                cut = True
-                break
-            owner[key].append(item)
-            shown += 1
+    shown = slice_budget([item for _, _, item in rows], offset=offset, reserve=len(compact(result)))
+    for owner, key, item in rows[offset : offset + len(shown)]:
+        owner[key].append(item)
     for owner, key in owners:
         if owner is not result and "returned" in owner:
             owner["returned"] = len(owner[key])
-    return shown, cut
+    return len(shown), offset + len(shown) < len(rows)
 
 
 def more_pages(groups, max_pages, limit=50):

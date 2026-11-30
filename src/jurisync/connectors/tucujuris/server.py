@@ -22,7 +22,7 @@ from jurisync.core.mcp import (
     serve,
     tool_errors,
 )
-from jurisync.core.responses import BUDGET, DATES, ENVELOPE, compact, fitted, listing
+from jurisync.core.responses import BUDGET, DATES, ENVELOPE, fitted, listing, slice_budget
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 
@@ -69,12 +69,7 @@ def list_processes(session, archived, query, offset=0):
             if (digits and digits in process._digits(item.get("processNumber")))
             or any(needle in (party.get("name") or "").casefold() for party in item.get("parties", []))
         ]
-    shown, size = [], 5_000
-    for item in items[offset:]:
-        size += len(compact(item)) + 1
-        if shown and size > BUDGET:
-            break
-        shown.append(item)
+    shown = slice_budget(items, offset=offset, budget=BUDGET)
     more = {"offset": offset + len(shown)} if offset + len(shown) < len(items) else None
     return {
         "success": True,
