@@ -59,9 +59,20 @@ class OfficeChangeTest(TokenCase):
         self.assertIsNone(self.store.token(issued.access_token, "access"))
         self.assertIsNone(self.store.token(issued.refresh_token, "refresh"))
 
-    def test_adding_the_user_again_to_the_same_office_keeps_the_tokens(self):
+    def test_adding_the_user_again_to_the_same_office_with_a_new_password_ends_the_old_connections(self):
+        issued, code = self.issue(), self.code()
+        self.store.add_user("other@office-a.test", "office-a", PASSWORD)
+        kept = self.issue("other@office-a.test")
+        self.store.add_user(USER, "office-a", "outra-senha-longa")
+        self.assertIsNone(self.store.token(issued.access_token, "access"))
+        self.assertIsNone(self.store.token(issued.refresh_token, "refresh"))
+        self.assertIsNone(self.store.code(code.code))
+        self.assertIsNotNone(self.store.token(kept.access_token, "access"))
+        self.assertEqual(self.store.authenticate(USER, "outra-senha-longa"), "office-a")
+
+    def test_adding_a_new_user_touches_no_one_elses_tokens(self):
         issued = self.issue()
-        self.store.add_user(USER, "office-a", PASSWORD)
+        self.store.add_user("new@office-a.test", "office-a", PASSWORD)
         self.assertIsNotNone(self.store.token(issued.access_token, "access"))
 
     def test_refresh_is_refused_when_the_user_is_no_longer_in_the_token_office(self):

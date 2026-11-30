@@ -58,8 +58,8 @@ stay for older setups.
    Only with `JURISYNC_REVOKE_REFRESH_REUSE=1` is every token of that sign-in revoked as well: it is off until the
    audit shows how Claude and ChatGPT behave in production (a client that retries late, or several workers sharing
    one token, would otherwise lose the whole connection). A refresh is refused once the user was removed or belongs to
-   another office; adding a user's e-mail to another office (`user add --tenant`) ends the tokens and codes issued
-   for the old one.
+   another office. `user add` on an e-mail that already exists sets a new password (and moves it, with another
+   `--tenant`), so like any new password it ends that user's tokens and pending codes.
 4. On each MCP request the SDK validates the token; `TenantGate` checks the tenant still exists and the token was
    issued for this resource (a token for `/tribunais/mcp` works only there, one for `/advbox/mcp` only there), then
    opens `credentials.scope(tenant, vault values)`. A URL answers 403 when none of its connectors is enabled for the

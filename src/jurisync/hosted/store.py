@@ -243,7 +243,8 @@ class Store:
     def add_user(self, email, tenant, password, *, must_change=False):
         """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today.
 
-        An e-mail that belonged to another office moves here and loses every token issued for the old one.
+        Adding an e-mail that already exists replaces its password (and moves it, when another office is given): as with
+        any new password, the tokens and pending codes issued before end.
         """
         office = self.tenant(tenant)
         if office is None:
@@ -254,14 +255,14 @@ class Store:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
         email, hashed = email.strip().lower(), hash_password(password)
         with self._lock:
-            moved = self._db.execute("select 1 from users where email = ? and tenant != ?", (email, tenant)).fetchall()
+            existed = self._db.execute("select 1 from users where email = ?", (email,)).fetchall()
             self._db.execute(
                 "insert into users (email, tenant, password, created, must_change) values (?, ?, ?, ?, ?) "
                 "on conflict(email) do update set tenant = excluded.tenant, password = excluded.password, "
                 "must_change = excluded.must_change",
                 (email, tenant, hashed, int(time.time()), int(must_change)),
             )
-            if moved:
+            if existed:
                 self._db.execute("delete from tokens where subject = ?", (email,))
                 self._db.execute("delete from codes where subject = ?", (email,))
 
