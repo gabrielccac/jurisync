@@ -43,9 +43,8 @@ sessions = SessionPool(login=client.login, refresh=client.refresh, close=lambda 
 
 
 def configured_portals():
-    """``("tjmg-jpe-2g",)`` when the account has what the login it would use needs (``client.auth_route``): the A1
-    and its PIN for the certificate login, the JPe's own Login and password, or the PDPJ's CPF, password and
-    authenticator; () otherwise."""
+    """``("tjmg-jpe-2g",)`` when the account has what the route the login takes (``client.auth_route``) reads: the A1
+    and its PIN, the JPe's own login, or the PDPJ one (CPF, password, authenticator); () otherwise."""
     portal = client.config()
     try:
         route = client.auth_route(portal)

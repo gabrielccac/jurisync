@@ -44,7 +44,23 @@ esperado:
   o código ao usuário, chama `tjnet_verify_login_code(code)` e repete a leitura. Passados os 10 minutos, a chamada
   seguinte responde "código expirado" e descarta esse login sem fazer outro; só a chamada depois dela começa um login
   novo (e um novo código).
-- **Terminal:** `client.login(ask_code=...)` pede o código na hora (`input()`).
+- **Terminal:** `client.login(ask_code=...)` pede o código na hora (`input()`). No servidor hospedado é o que
+  `jurisync-admin portal check <escritório> tjse-portaladv` faz quando roda num terminal: o operador digita o código
+  que o advogado lê. Sem terminal, ou com resposta vazia, o teste falha com `code_required`. Por isso o `provision`
+  deixa o portal fora de `checks` (o `check-office.sh` não o testa) e registra uma nota no plano.
+
+### Sessão guardada em disco
+
+Cada login novo custa um código a uma pessoa. Os cookies da sessão do painel ficam num arquivo privado (0600) por
+escritório e CPF, em `TJNET_SESSION_DIR` ou `~/.cache/jurisync/tjnet` (`tenants/<escritório>/` no servidor), como o
+cache de cookies do PJe. Depois de um restart, `client.open_session` (o login do pool) tenta primeiro esses cookies com
+um GET do painel: se o painel abre, nenhuma senha, CAPTCHA ou código é enviado; se o portal devolve a página de login, o
+arquivo é apagado e segue um login normal; se o portal está fora do ar, o arquivo fica. O `portal check` do operador
+grava a sessão que abriu, então a chamada seguinte do servidor já a usa. `portal remove`, `certificate remove` e um
+novo `portal check` apagam o arquivo.
+
+> **Pendente de validação ao vivo:** quanto tempo o TJSE mantém a sessão (ociosa e total) e se ele a prende ao IP ou ao
+> navegador. Se a sessão durar pouco, o arquivo só cobre restarts curtos e o código volta a ser pedido.
 
 Variáveis: `TJSE_PORTALADV_USERNAME` (o CPF) e `TJSE_PORTALADV_PASSWORD`. Método no `portals.toml`:
 `password_email`.

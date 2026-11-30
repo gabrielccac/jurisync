@@ -84,7 +84,7 @@ Ler peças não registra ciência: o STJ intima pelo DJEN, e a ciência antecipa
 
 - Portal: `portals.py` `stj` (host `stj.jus.br`, `certificate_mtls`, prefixo `STJ`, `wired=True`).
 - `pyproject` (`jurisync-stj`), `.mcp.json` (`stj`), `install/serve.py`, `install/setup.py` e
-  `hosted/app.py` (`TENANT_READY`).
+  `registry.py` (o hosted serve todo conector do registro).
 
 ## Validação
 

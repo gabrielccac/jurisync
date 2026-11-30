@@ -28,7 +28,7 @@ from jurisync import portals, registry
 from jurisync.core import credentials, session_pool
 from jurisync.core.http import impersonate_for
 from jurisync.hosted import access
-from jurisync.hosted.throttle import Throttle, client_address
+from jurisync.hosted.throttle import Throttle, request_address
 
 log = logging.getLogger(__name__)
 
@@ -337,8 +337,7 @@ class Monitor:
     def _guarded(self, answer):
         async def endpoint(request):
             expected = credentials.machine(TOKEN).strip()
-            peer = request.client.host if request.client else ""
-            address = client_address(peer, request.headers.get("x-forwarded-for", ""))
+            address = request_address(request)
             if not expected:
                 return JSONResponse({"error": "not_found"}, status_code=404)
             if self._failures.blocked(address):

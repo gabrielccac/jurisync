@@ -1,5 +1,8 @@
 # Projudi TJRR (Hérica Tavares & Borba) — preparo sem senha
 
+> **Registro de 13/11/2026.** O portal foi ligado (`wired=True`) em 30/11/2026 (#59), pelo adapter do TJPR. O estado
+> atual está em `projudi-tjrr.md` e `projudi-mapping.md`.
+
 Data: 2026-11-13. Branch `work/projudi-pr-herica`. **Nenhuma autenticação foi tentada**: a configuração da cliente não tem
 login nem senha do Projudi RR. Só houve leituras públicas: GET de `tjpr/autenticacao.do` (o redirecionamento) e do
 formulário do Keycloak, e 2 handshakes TLS sem certificado, apenas para ver se o servidor pede um.
