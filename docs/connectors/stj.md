@@ -84,6 +84,7 @@ Ler peças não registra ciência: o STJ intima pelo DJEN, e a ciência antecipa
 
 Feita ao vivo em 16/11/2026 com a anaflavia: veja `docs/archive/validation-2026-11-16/stj-2026-11-16.md`.
 
-Em 30/11/2026 (JURI-33), com o A1 da Hérica, uma sessão só leitura: contadores, intimações (vistas e DJEN), processos
-e DJe leram certo, e foi dali que saiu a correção de fuso das listas. O A1 da Juliana parou no
+Em 30/11/2026 (JURI-33), com o A1 da Hérica, duas sessões só leitura: contadores, intimações (vistas e DJEN), processos,
+DJe e um `stj_get_process` (processo encerrado sem vista nem comunicação, sem abrir documentos) leram certo, e foi
+dali que saiu a correção de fuso das listas. O A1 da Juliana parou no
 `isCredenciado` (`false`): ela não tem cadastro no CPE e o conector não seguiu para o login nem para o cadastro.
