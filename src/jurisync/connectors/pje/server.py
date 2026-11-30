@@ -556,7 +556,7 @@ def create_server():
     @server.tool(
         name="pje_list_audiencias",
         title="List the lawyer's PJe hearings (Pauta de audiência)",
-        description="List the hearings of the lawyer's processes from the PJe Pauta de audiência page, by start date between dateFrom and dateTo (default: today to 90 days ahead): data, hora, processNumber, classe, partes (and parties, [{pole, role: null, name}]), orgaoJulgador, tipo, sala and situacao (Designada, Realizada, Cancelada, Redesignada, Não Realizada...), oldest first. complete is true when every row PJe counts was read. The room link of a virtual hearing is in pje_get_process audiencias. Not on PJe-JT or PJe 1.x panels. Read-only: opens no process, downloads nothing.",
+        description="List the hearings of the lawyer's processes from the PJe Pauta de audiência page, by start date between dateFrom and dateTo (default: today to 90 days ahead): data, hora, processNumber, classe, partes (and parties, [{pole, role: null, name}]), orgaoJulgador, tipo, sala and situacao (Designada, Realizada, Cancelada, Redesignada, Não Realizada...), oldest first. complete is true when every row PJe counts was read. The room link of a virtual hearing is in pje_get_process audiencias. Not on PJe-JT or PJe 1.x panels; a panel that sends the account to the login on this page while the session is valid answers not_available. Read-only: opens no process, downloads nothing.",
         annotations=READ_ONLY,
     )
     def list_audiencias(

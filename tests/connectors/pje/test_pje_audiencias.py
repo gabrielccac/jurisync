@@ -3,6 +3,8 @@ from unittest.mock import Mock, patch
 import pytest
 
 from jurisync.connectors.pje import audiencias
+from jurisync.core.errors import NotSupported
+from jurisync.core.session_pool import SessionExpired
 
 # The trf5-1g Audiência tab of 27/11/2026, with invented names.
 TAB_TRF5 = """<table class="rich-table" id="processoConsultaAudienciaGridList"><thead><tr><th>Unidade</th><th>Sala</th>
@@ -164,6 +166,26 @@ def test_read_pauta_gets_searches_and_reads_every_page():
     assert post.call_count == 2
     assert (result["total"], result["returned"], result["pages"], result["complete"]) == (2, 2, 2, True)
     assert [item["processNumber"] for item in result["items"]] == [NUMBER_A, NUMBER_B]  # by date
+
+
+def test_a_pauta_the_account_cannot_open_is_not_available_without_a_new_login():
+    redirect = SessionExpired("PJe pauta de audiência redirected to the login page; the session expired")
+    with (
+        patch.object(audiencias.jsf, "get", side_effect=redirect),
+        patch.object(audiencias.jsf, "post") as post,
+        patch.object(audiencias, "is_authenticated", return_value=True),
+        pytest.raises(NotSupported) as raised,
+    ):
+        audiencias.read_pauta(Mock(), "trf3-2g", "2026-11-27", "2027-02-25")
+    assert raised.value.code == "not_available"
+    assert post.call_count == 0
+    for error in (redirect, RuntimeError("PJe pauta de audiência redirected; session may have expired")):
+        with (
+            patch.object(audiencias.jsf, "get", side_effect=error),
+            patch.object(audiencias, "is_authenticated", return_value=False),
+            pytest.raises(type(error)),
+        ):
+            audiencias.read_pauta(Mock(), "trf5-2g", "2026-11-27", "2027-02-25")
 
 
 def test_read_pauta_refuses_a_reversed_interval_and_panels_without_it():

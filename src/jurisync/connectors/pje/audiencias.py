@@ -22,8 +22,11 @@ from bs4 import BeautifulSoup
 
 from jurisync import portals
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.auth.sessions import is_authenticated
 from jurisync.connectors.pje.expedientes import SCROLLER_OTHER_PAGE
 from jurisync.connectors.pje.parsers import response_html
+from jurisync.core.errors import NotSupported
+from jurisync.core.session_pool import SessionExpired
 
 TAB_CONTROL = "navbar:linkAbaAudiencia"
 TAB_TABLE = "processoConsultaAudienciaGridList"
@@ -289,7 +292,18 @@ def read_pauta(session, portal, date_from, date_to, max_pages=MAX_PAGES):
     if config.kz or config.pje1x:
         raise ValueError(f"{portal}: this PJe panel has no Pauta de audiência page")
     url = config.url(PAUTA_PATH)
-    html = response_html(jsf.get(session, url, label="PJe pauta de audiência"))
+    try:
+        html = response_html(jsf.get(session, url, label="PJe pauta de audiência"))
+    except (SessionExpired, RuntimeError):
+        # Live (TRF3 2G and TRF5 2G, 30/11/2026) the page sends the lawyer to the login while the session still opens
+        # every other page: the account's panel does not offer it, and logging in again would not change that.
+        if not is_authenticated(session, portal):
+            raise
+        raise NotSupported(
+            "not available: this panel does not open the Pauta de audiência for this account",
+            code="not_available",
+            next_step="não repita neste portal; as audiências de um processo estão em pje_get_process (audiencias).",
+        ) from None
     html = response_html(jsf.post(session, url, search_request(html, date_from, date_to), label="PJe pauta"))
     items, total = parse_pauta(html)
     pages = page_count(html)
