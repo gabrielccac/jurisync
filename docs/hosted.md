@@ -90,6 +90,12 @@ stay for older setups.
   whose CAPTCHA page does not clear after 3 clicks fails with `[captcha]` and closes its Chrome.
 - The event loop serves every office, so the store (SQLite), the vault (read, decrypt, hash) and the profile's portal
   list are read in worker threads: a busy SQLite file or a large vault slows one request, not all of them.
+- Sync tools run in worker threads (`JURISYNC_TOOL_THREADS`, 64) and may sit there for minutes on a slow portal. The
+  work every request needs (token and office lookups, the vault, the offered portals, the call log, the sign-in) runs
+  under a limiter of its own (`JURISYNC_CONTROL_THREADS`, 8) that no tool can take, so the other offices are still
+  answered while every tool thread is busy. One office runs at most `JURISYNC_OFFICE_MAX_CALLS` (4) tool calls at a
+  time, across all endpoints: a further call waits up to `JURISYNC_OFFICE_WAIT_SECONDS` (20) for one to end and then
+  fails with `[busy]` (`retryable=true`, not started, recorded in `calls` with `error_code=busy`).
 - The store is SQLite in WAL mode with `synchronous=normal`: a commit no longer syncs the disk on every tool call (a
   crash of the machine may lose the last call-log lines, never the file's consistency). Writes share one connection;
   the lookups of every request (office, token, user) have a read connection of their own and the operator's lists and
