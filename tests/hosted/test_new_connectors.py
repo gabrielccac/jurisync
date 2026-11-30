@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from jurisync.core import a3, credentials, errors
 from jurisync.hosted import access, cli, provision
 from jurisync.hosted.app import offered_portals
 
@@ -73,3 +74,60 @@ class JpeCertificateTest(OfficeFolders):
         self.assertEqual(values, {"TJMG_JPE_2G_AUTH": "certificado", **A1[0]})
         self.assertEqual(files, A1[1])
         self.assertEqual(self.offered("jpe", {"id": "gama", "customer": "gama"}, values, files), (JPE,))
+
+
+class A3StaysLocalTest(OfficeFolders):
+    """An office with password portals and A3 portals: the server serves the first and never tries the second."""
+
+    MIXED = "".join(
+        f'[{key}]\nmethod = "{method}"\nsecrets = []\n\n'
+        for key, method in (("trf1-1g", "a3_totp"), ("trf1-2g", "password_totp"), ("trf4-1g-sc", "a3_totp"))
+    )
+    VALUES = {
+        **{f"TRF1_{grade}_{name}": "ficticio" for grade in ("1G", "2G") for name in ("USERNAME", "PASSWORD")},
+        "TRF1_1G_2FA_DATA": "JBSWY3DPEHPK3PXP",
+        "TRF1_2G_2FA_DATA": "JBSWY3DPEHPK3PXP",
+        "TRF4_1G_SC_2FA_DATA": "JBSWY3DPEHPK3PXP",
+    }
+    # What a server with a token of its own would have: an office's call must never reach it.
+    SERVER = {"PJE_A3_MODULE": "modulo-do-servidor", "PJE_A3_PIN": "pin-do-servidor"}
+
+    def test_an_a3_portal_is_never_offered_to_an_office(self):
+        office = self.office("misto", self.MIXED)
+        self.assertEqual(self.offered("pje", office), ())
+        self.assertEqual(self.offered("eproc", office), ())
+        self.assertEqual(self.offered("pje", office, self.VALUES), ("trf1-2g",))
+        self.assertEqual(self.offered("eproc", office, self.VALUES), ())
+        # The same profile on the office's own computer keeps its A3 portals.
+        with mock.patch.dict(os.environ, {**self.VALUES, "JURISYNC_CUSTOMER": "misto"}):
+            self.assertEqual(offered_portals("pje"), ("trf1-1g", "trf1-2g"))
+            self.assertEqual(offered_portals("eproc"), ("trf4-1g-sc",))
+
+    def test_an_a3_login_is_refused_inside_an_office_before_anything_is_sent(self):
+        from jurisync.connectors.eproc import client as eproc
+        from jurisync.connectors.eproc import http_login
+        from jurisync.connectors.pje import process as pje
+        from jurisync.connectors.pje.auth import certificate
+
+        office = self.office("misto", self.MIXED)
+        with (
+            mock.patch.dict(os.environ, self.SERVER),
+            mock.patch.object(a3, "A3Signer") as signer,
+            mock.patch.object(certificate, "_login") as pje_login,
+            mock.patch.object(http_login, "login") as eproc_login,
+            access.tenant_scope(office, self.VALUES, {}),
+        ):
+            for login in (lambda: pje.authenticate("trf1-1g"), lambda: eproc.authenticate("trf4-1g-sc")):
+                with self.assertRaises(errors.NotEnabled) as raised:
+                    login()
+                problem = errors.describe(raised.exception)
+                self.assertEqual((problem.code, problem.actor, problem.retryable), ("not_enabled", "operator", False))
+            with self.assertRaises(errors.NotEnabled), a3.held_token():
+                self.fail("the server's token was opened for an office")
+        for sent in (signer, pje_login, eproc_login):
+            sent.assert_not_called()
+
+    def test_a_signer_handed_in_and_a_local_install_are_not_refused(self):
+        with credentials.scope("misto"), a3.held_token("signer") as token:
+            self.assertEqual(token, "signer")
+        a3.require_local()

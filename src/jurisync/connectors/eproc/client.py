@@ -276,6 +276,10 @@ def auth_method(portal):
 def authenticate(portal):
     config = portals.eproc(portal)
     certificate = uses_a3(portal)
+    if certificate:
+        from jurisync.core import a3 as token
+
+        token.require_local()
     if certificate and not (config.env("USERNAME") and config.env("PASSWORD")):
         from jurisync.connectors.eproc import a3
 
