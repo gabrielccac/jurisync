@@ -91,14 +91,32 @@ def test_mailbox_marks_unread_messages_and_reads_the_pager(monkeypatch):
     read = '<tr class="msgLida"><td><input name="nuSeqMensagem" value="1"></td><td>05/11/2026</td><td>Lido</td></tr>'
     pager = "".join(f'<a href="/caixapostal/listaPaginada.do?pag={n}">{n}</a>' for n in range(2, 21))
     pager += '<a href="/caixapostal/listaPaginada.do?pag=2">Próxima &gt;&gt;</a>'
-    page = SimpleNamespace(text=mailbox(unread + read, pager), status_code=200, url="https://esaj.tjsp.jus.br/x")
+    page = SimpleNamespace(text=mailbox(unread + read * 19, pager), status_code=200, url="https://esaj.tjsp.jus.br/x")
     monkeypatch.setattr(common, "request", lambda *args, **kwargs: page)
     result = base.list_messages(None, "tjsp-esaj")
-    assert [item["naoLida"] for item in result["items"]] == [True, False]
-    assert (result["unread"], result["lastPageShown"], result["next"]) == (1, 20, 2)
+    assert [item["naoLida"] for item in result["items"]][:3] == [True, False, False]
+    assert (result["unread"], result["returned"], result["total"], result["next"]) == (1, 20, None, {"page": 2})
+    assert result["lastPageShown"] == 20  # kept for one cycle
+    assert (result["items"][0]["sentAt"], result["items"][0]["sentAtText"]) == ("2026-11-06", "06/11/2026")
     page.text = mailbox(read)
     last = base.list_messages(None, "tjsp-esaj", 20)
-    assert (last["page"], last["lastPageShown"], last["next"]) == (20, 20, None)
+    assert (last["page"], last["returned"], last["next"]) == (20, 1, None)
+
+
+def test_mailbox_next_needs_a_full_page_and_a_next_link(monkeypatch):
+    # TJMS/TJSP 2026-11-30: with 3 or 6 messages the pager still links pages 2 to 20 (no "Próxima"), and that page 2
+    # comes empty but links "Próxima". Neither is more mail.
+    row = '<tr><td><input name="nuSeqMensagem" value="1"></td><td>05/11/2026 14:30</td><td>Lido</td></tr>'
+    numbers = "".join(f'<a href="/caixapostal/listaPaginada.do?pag={n}">{n}</a>' for n in range(2, 21))
+    following = '<a href="/caixapostal/listaPaginada.do?pag=3">Próxima &gt;&gt;</a>'
+    page = SimpleNamespace(text=mailbox(row * 6, numbers), status_code=200, url="https://esaj.tjsp.jus.br/x")
+    monkeypatch.setattr(common, "request", lambda *args, **kwargs: page)
+    first = base.list_messages(None, "tjsp-esaj")
+    assert (first["returned"], first["next"], first["items"][0]["sentAt"]) == (6, None, "2026-11-05T14:30:00")
+    page.text = mailbox("", numbers + following)
+    assert base.list_messages(None, "tjsp-esaj", 2)["next"] is None
+    page.text = mailbox(row * 20, numbers)
+    assert base.list_messages(None, "tjsp-esaj")["next"] is None
 
 
 def test_mailbox_subjects_follow_the_header_charset_not_the_conflicting_meta(monkeypatch):
@@ -191,13 +209,15 @@ async def test_tools_and_registration():
         "esaj_list_messages",
         "esaj_list_tasks",
         "esaj_list_intimacoes",
+        "esaj_list_audiencias",
         "esaj_list_processes",
         "esaj_get_process",
         "esaj_list_documents",
         "esaj_read_document",
         "esaj_download_document",
     }
-    # The document tools may register a ciência once acknowledged: destructive, as in every portal; nothing else is.
+    # The document tools may register a ciência: destructive, as in every portal; nothing else is. acknowledgeCiencia
+    # stays for one cycle, optional and ignored.
     opening = [t for t in tools if not t.annotations.read_only_hint]
     assert {t.name for t in opening} == {"esaj_list_documents", "esaj_read_document", "esaj_download_document"}
     for tool in opening:
@@ -267,27 +287,22 @@ def test_document_tools_always_report_the_ciencia(monkeypatch):
     monkeypatch.setattr(server, "sessions", pool)
     pool.run.return_value = {"processNumber": NUMBER, "text": "teor", "ciencia": CLEAR}
     assert server.open_document("tjsp-esaj", lambda s: {})["ciencia"] == CLEAR
-    for reason, state in (
-        # An open-deadline card is not a pending ciência: refused, but never reported as pendente.
-        ("prazo_aberto", "nenhuma"),
-        ("receipt_required", "pendente"),
-        ("ciencia_unchecked", "nenhuma"),
-    ):
-        pool.run.side_effect = base.EsajBlocked("nothing was opened", reason)
-        result = server.open_document("tjsp-esaj", lambda s: {})
-        assert result["success"] is False and result["error"] == reason
-        assert result["ciencia"]["estado"] == state
-        assert "nada foi aberto" in result["ciencia"]["aviso"].lower()
-    pool.run.side_effect = base.EsajBlocked("needs the process password", "password_required")
-    with pytest.raises(ToolError, match=r"\[password_required\]"):
-        server.open_document("tjsp-esaj", lambda s: {})
+    # Only the portal's own receipt check stops a read; it is reported as pendente, with nothing opened.
+    pool.run.side_effect = base.EsajBlocked("nothing was opened", "receipt_required")
+    result = server.open_document("tjsp-esaj", lambda s: {})
+    assert (result["success"], result["error"], result["ciencia"]["estado"]) == (False, "receipt_required", "pendente")
+    assert "nada foi aberto" in result["ciencia"]["aviso"].lower()
+    for reason in ("prazo_aberto", "ciencia_unchecked", "password_required"):
+        pool.run.side_effect = base.EsajBlocked("refused", reason)
+        with pytest.raises(ToolError, match=rf"\[{reason}\]"):
+            server.open_document("tjsp-esaj", lambda s: {})
 
 
 def test_a_read_repeated_after_a_new_login_keeps_the_first_ciencia_check(monkeypatch):
     checks, reads = [], []
 
-    def check(session, portal, number, acknowledge):
-        checks.append(acknowledge)
+    def check(session, portal, number):
+        checks.append(number)
         return {"estado": "dada"} if len(checks) == 1 else CLEAR
 
     def document(session, portal, number, document_id, *, download, read):
@@ -299,8 +314,43 @@ def test_a_read_repeated_after_a_new_login_keeps_the_first_ciencia_check(monkeyp
     pool = Mock()
     pool.run.side_effect = lambda key, read: (read(None), read(None))[1]  # the pool repeats after a new login
     monkeypatch.setattr(server, "sessions", pool)
-    assert server.read_document("tjsp-esaj", NUMBER, "38", True)["ciencia"]["estado"] == "dada"
-    assert checks == [True] and len(reads) == 2
+    assert server.read_document("tjsp-esaj", NUMBER, "38")["ciencia"]["estado"] == "dada"
+    assert checks == [NUMBER] and len(reads) == 2
+
+
+def test_get_process_reports_the_panel_ciencia_without_holding_the_read(monkeypatch):
+    from jurisync.connectors.esaj import process
+
+    calls = []
+
+    def check(session, portal, number):
+        calls.append(("check", number))
+        return {"estado": "nenhuma", "aviso": "prazo aberto"}
+
+    def load(session, portal, number, instancia, code):
+        calls.append(("load", instancia))
+        return {"instancia": instancia, "processNumber": number}
+
+    monkeypatch.setattr(intimacoes, "check_ciencia", check)
+    monkeypatch.setattr(process, "load_process", load)
+    pool = Mock()
+    pool.run.side_effect = lambda key, read: read(None)
+    monkeypatch.setattr(server, "sessions", pool)
+    result = server.get_process("tjsp-esaj", NUMBER, "2g")
+    assert result["success"] is True and result["ciencia"] == {"estado": "nenhuma", "aviso": "prazo aberto"}
+    # The state is checked first and only reported, then the page is read.
+    assert calls == [("check", NUMBER), ("load", "2g")]
+
+
+def test_the_panel_state_of_a_process_never_refuses(monkeypatch):
+    portal_open = Mock(return_value={"00000010020268260001"})
+    monkeypatch.setattr(intimacoes, "open_deadline_numbers", portal_open)
+    assert intimacoes.check_ciencia(None, "tjsp-esaj", NUMBER) == {
+        "estado": "nenhuma",
+        "aviso": intimacoes.OPEN_DEADLINE,
+    }
+    portal_open.side_effect = base.EsajBlocked("panel timeout", "portal_timeout")
+    assert intimacoes.check_ciencia(None, "tjsp-esaj", NUMBER)["estado"] == "desconhecida"
 
 
 def viewer_html(number=NUMBER, document_id="38", restricted=False):

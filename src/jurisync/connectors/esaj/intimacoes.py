@@ -17,7 +17,27 @@ from jurisync.connectors.esaj import common, dashboard
 from jurisync.core import ciencia, intimacao
 from jurisync.core.session_pool import SessionExpired
 
-INSTANCES = {"PG": "1g", "SG": "2g"}
+INSTANCES = {"PG": "1g", "SG": "2g", "CR": "colegio_recursal"}
+
+# The panel is a feed of movements that ask for attention, not only intimações: live on 2026-11-30, 11 of 18 TJMS cards
+# and 10 of 13 TJAL cards named no intimação ("Distribuição", "Emissão da Relação", "Provimento"...). A card is an
+# intimação when its title or text says so (intimação, citação, "no prazo de N dias"); the others are movements.
+INTIMATION_WORDS = re.compile(r"\bintim[aei]|\bcita[cç][aã]o|\bcitad[oa]|\bprazo\s+de\s+\d", re.I)
+# "no prazo de 15 (quinze) dias" / "prazo legal de 5 dias": the days the card's text gives, an estimate of the deadline
+# (its start, the ciência, is not on the card). Hours ("prazo de 48 horas") are not days and are left out.
+DEADLINE_DAYS = re.compile(r"\bprazo\s+(?:legal\s+)?de\s+(\d{1,3})\s*(?:\([^)]{0,40}\)\s*)?dias?\b", re.I)
+
+
+def card_kind(item):
+    """``intimacao`` when the card's title or text names one, else ``movimento``."""
+    text = f"{item.get('titulo') or ''} {item.get('descricao') or ''}"
+    return "intimacao" if INTIMATION_WORDS.search(text) else "movimento"
+
+
+def deadline_days(item):
+    """The days of "no prazo de N dias" in the card's text, or None."""
+    found = DEADLINE_DAYS.search(f"{item.get('titulo') or ''} {item.get('descricao') or ''}")
+    return int(found[1]) if found else None
 
 
 def formatted_number(value):
@@ -44,24 +64,35 @@ def process_numbers(session, portal, codes):
 def intimacao_item(item, numbers):
     """One panel card as a ``list_intimacoes`` item.
 
-    An open card is ``prazo_correndo`` (the intimação was received and its deadline runs; ``prazoFinal`` None: the
-    portal sends no date). A closed card is ``sem_prazo``: closing it ("Fechar", or "ciência com renúncia ao prazo")
-    gives up the deadline, so nothing is left to meet; the panel does not say whether the lawyer answered first, so it is
-    never reported as ``respondido``.
+    An open intimação card is ``prazo_correndo`` (the intimação was received and its deadline runs; ``prazoFinal`` None:
+    the portal sends no date, and the card's "no prazo de N dias" is ``prazoDias``, without the start). An open card
+    of another movement is ``desconhecida``: the panel shows it for attention, with no intimação of its own. A closed
+    card is ``sem_prazo``: closing it ("Fechar", or "ciência com renúncia ao prazo") gives up the deadline, so nothing
+    is left to meet; the panel does not say whether the lawyer answered first, so it is never reported as
+    ``respondido``. ``cienciaPendente`` is always false: the panel lists only received intimações.
     """
+    from jurisync.connectors.esaj.dashboard import panel_items
     from jurisync.connectors.esaj.parsers import public_json
 
     code = str(item.get("cdProcesso") or "") or None
     closed = item.get("ciencia") is True
+    kind = card_kind(item)
+    if closed:
+        situacao = intimacao.NO_DEADLINE
+    else:
+        situacao = intimacao.RUNNING if kind == "intimacao" else intimacao.UNKNOWN
     return {
         "processNumber": numbers.get(code),
         "cdProcesso": code,
         "instancia": INSTANCES.get(item.get("instancia"), item.get("instancia")),
+        "tipoCard": kind,
         "titulo": public_json(item.get("titulo")),
         "descricao": public_json(item.get("descricao")),
-        "dataMovimentacao": item.get("dataMovimentacao"),
+        "dataMovimentacao": panel_items([{"dataMovimentacao": item.get("dataMovimentacao")}])[0]["dataMovimentacao"],
         "cardFechado": closed,
-        **intimacao.fields(intimacao.NO_DEADLINE if closed else intimacao.RUNNING),
+        "prazoDias": deadline_days(item),
+        "cienciaPendente": False,
+        **intimacao.fields(situacao),
     }
 
 
@@ -135,37 +166,19 @@ CIENCIA_UNKNOWN = (
 )
 
 
-def check_ciencia(session, portal, number, acknowledge=False):
-    """The ``ciencia`` block of a read of this process, checked before its document viewer opens.
+def check_ciencia(session, portal, number):
+    """The ``ciencia`` block of a read of this process, checked before anything of it opens and only reported: it
+    never holds the read (Gabriel, 2026-11-30: the tools inform, the client's agent decides).
 
-    Unless the caller acknowledges, a process with an open-deadline card (``prazo_aberto``) or a panel list that does
-    not say (``ciencia_unchecked``, or the list's own failure) refuses with nothing opened. The card is not a pending
-    ciência (its intimação was received), so an acknowledged read reports ``nenhuma`` with a notice, never ``dada``;
-    an intimação still waiting for its receipt is stopped later by the portal's own receipt check.
+    A process with an open-deadline card is ``nenhuma`` with a notice (the card's intimação was received, so it is no
+    pending ciência); a panel list that does not say, or fails, is ``desconhecida``. An intimação still waiting for its
+    receipt is stopped later by the portal's own receipt check (``receipt_required``), not by this.
     """
     number = common.process_number(number, portal)
     try:
         open_deadline = re.sub(r"\D", "", number) in open_deadline_numbers(session, portal)
     except SessionExpired:
         raise
-    except common.EsajBlocked as error:
-        if acknowledge:
-            return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
-        raise common.EsajBlocked(
-            f"The panel's open-deadline list was not checked: {error}. Nothing was opened. {ciencia.AUTHORIZATION}.",
-            error.reason,
-        ) from None
-    except (RuntimeError, RequestException):
-        if acknowledge:
-            return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
-        raise
-    if not open_deadline:
-        return ciencia.report(ciencia.NONE)
-    if not acknowledge:
-        raise common.EsajBlocked(
-            "This process has an open deadline in the panel's 'Manifestações / ciência' list: its intimação was "
-            "received and the deadline runs (this is not a pending ciência). Nothing was opened; reading is held "
-            f"until the user knows. {ciencia.AUTHORIZATION}.",
-            "prazo_aberto",
-        )
-    return ciencia.report(ciencia.NONE, OPEN_DEADLINE)
+    except (common.EsajBlocked, RuntimeError, RequestException):
+        return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
+    return ciencia.report(ciencia.NONE, OPEN_DEADLINE) if open_deadline else ciencia.report(ciencia.NONE)

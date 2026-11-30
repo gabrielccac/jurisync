@@ -13,8 +13,10 @@ import time
 import urllib.parse
 
 from jurisync.connectors.esaj import common, search
+from jurisync.core.responses import listing
 
 MAX_LIST_PAGES = 40
+PAGE_SIZE = 25  # rows of a consultation page
 
 
 LIST_PAUSE = 1  # seconds between pages: TJSP refuses consultations asked less than about a second apart
@@ -82,12 +84,14 @@ def detail_item(response, application):
     number = parsers.CNJ.search(shown.get_text(" ", strip=True)) if shown else None
     if number is None:
         raise common.EsajParseError(f"e-SAJ {application} answered a detail page without a process number")
-    fields = parsers.process(response.content, number.group(0))["fields"]
+    detail = parsers.process(response.content, number.group(0))
+    fields = detail["fields"]
     return {
         "processNumber": number.group(0),
         # The second instance answers a single match at search.do itself; its code is the page's hidden cdProcesso.
         "codigo": query.get("processo.codigo", [None])[0] or parsers.hidden_process_code(response.content) or None,
         "foro": query.get("processo.foro", [None])[0],
+        "partes": [{key: value for key, value in item.items() if key != "advogados"} for item in detail["parties"]],
         "parte": None,
         "classe": fields.get("classeProcesso"),
         "assunto": fields.get("assuntoProcesso"),
@@ -133,7 +137,8 @@ def oab_answer(session, portal, adapter, oab, page, application=None):
         except common.EsajParseError:
             return None  # the search form again: the portal wants the token its page sends
 
-    if not getattr(adapter, "CAPTCHA", False):
+    # Only the first-instance consultation of a CAPTCHA court (TJMS's cpopg5) asks for the token; its cposg5 does not.
+    if not first or not getattr(adapter, "CAPTCHA", False):
         answer = understood(search.consult(session, portal, path, params=params))
         if answer is not None:
             return answer
@@ -261,12 +266,26 @@ def list_processes(session, portal, max_pages=10, instancias=None, refresh=False
             for item in found:
                 merge = (instancia, item["codigo"] or item["processNumber"])
                 merged.setdefault(merge, {**item, "instancia": instancia, "oabs": []})["oabs"].append(account["oab"])
-    items = list(merged.values())
-    return {
-        "instancias": {instancia: available[instancia] for instancia in wanted},
-        "consultation": adapter.CONSULTATION,
-        "oabs": searches,
-        "total": len(items),
-        "complete": bool(searches) and all(search["complete"] for search in searches),
-        "items": items,
-    }
+    return listing(
+        list(merged.values()),
+        more=more_pages(searches, max_pages),
+        instancias={instancia: available[instancia] for instancia in wanted},
+        consultation=adapter.CONSULTATION,
+        oabs=searches,
+        # The old total (the items returned) for one cycle, as Tucujuris' count; total is the portal's count (null here).
+        count=len(merged),
+        complete=bool(searches) and all(search["complete"] for search in searches),
+    )
+
+
+def more_pages(searches, max_pages):
+    """``{"maxPages": N}`` that reads every search cut by ``max_pages`` to its end (up to ``MAX_LIST_PAGES``), or None
+    when none was cut or the cap was already asked. A search cut for another reason (a page that repeated the last one)
+    is not helped by more pages."""
+    needed = [
+        -(-search["total"] // PAGE_SIZE)
+        for search in searches
+        if not search["complete"] and search["total"] is not None and search["pages"] >= max_pages
+    ]
+    pages = min(max(needed, default=0), MAX_LIST_PAGES)
+    return {"maxPages": pages} if pages > max_pages else None

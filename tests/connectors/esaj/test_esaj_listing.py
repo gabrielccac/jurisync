@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from jurisync import portals
 from jurisync.connectors.esaj import account, base, common, parsers, search
 
 HOST = "https://www2.tjal.jus.br"
@@ -60,10 +61,12 @@ def test_the_listing_reads_every_field_the_row_shows():
             "processNumber": number(1),
             "codigo": "1A0001",
             "foro": "1",
+            "partes": [{"pole": "active", "role": "Requerente", "name": "Fulana de Tal"}],
             "parte": {"papel": "Requerente", "nome": "Fulana de Tal"},
             "classe": "Procedimento Comum Cível",
             "assunto": "Indenização por Dano Moral",
-            "recebidoEm": "01/02/2026",
+            "recebidoEm": "2026-02-01",
+            "recebidoEmText": "01/02/2026",
             "local": "1ª Vara Cível de Exemplo",
         }
     ]
@@ -121,8 +124,9 @@ def portal(monkeypatch):
 def test_every_oab_is_searched_and_every_page_read(portal):
     cases = [(number(i), f"1A{i:04d}") for i in range(1, 31)]
     fake = portal(["000001MG", "000002SP"], {"000001MG": cases})
-    result = base.list_processes(None, "tjal-esaj", 10)
-    assert result["total"] == 30 and result["complete"] is True and result["consultation"] == "cpopg"
+    result = base.list_processes(None, "tjal-esaj", 10, ["1g"])
+    assert (result["returned"], result["total"], result["count"], result["next"]) == (30, None, 30, None)
+    assert result["complete"] is True and result["consultation"] == "cpopg"
     assert [(o["oab"], o["total"], o["returned"], o["pages"], o["complete"]) for o in result["oabs"]] == [
         ("000001MG", 30, 30, 2, True),
         ("000002SP", 0, 0, 1, True),
@@ -133,16 +137,28 @@ def test_every_oab_is_searched_and_every_page_read(portal):
 def test_max_pages_stops_early_and_says_the_list_is_incomplete(portal):
     cases = [(number(i), f"1A{i:04d}") for i in range(1, 31)]
     portal(["000001MG"], {"000001MG": cases})
-    result = base.list_processes(None, "tjal-esaj", 1)
-    assert result["total"] == 25 and result["complete"] is False
+    result = base.list_processes(None, "tjal-esaj", 1, ["1g"])
+    assert result["returned"] == 25 and result["complete"] is False
     assert result["oabs"][0]["complete"] is False
+    # The arguments that read the rest: the pages the cut search still has.
+    assert result["next"] == {"maxPages": 2}
+
+
+def test_next_is_null_when_max_pages_is_already_the_cap(portal):
+    cases = [(number(i), f"1A{i:04d}") for i in range(1, account.MAX_LIST_PAGES + 6)]
+    portal(["000001MG"], {"000001MG": cases}, page_size=1)
+    result = base.list_processes(None, "tjal-esaj", account.MAX_LIST_PAGES, ["1g"])
+    assert result["complete"] is False and result["next"] is None
+    assert account.more_pages([{"complete": False, "total": 5000, "pages": 3}], 3) == {
+        "maxPages": account.MAX_LIST_PAGES
+    }
 
 
 def test_a_case_found_by_two_oabs_is_listed_once_with_both(portal):
     shared = [(number(1), "1A0001")]
     portal(["000001MG", "000002SP"], {"000001MG": shared, "000002SP": shared})
-    result = base.list_processes(None, "tjal-esaj", 10)
-    assert result["total"] == 1 and result["items"][0]["oabs"] == ["000001MG", "000002SP"]
+    result = base.list_processes(None, "tjal-esaj", 10, ["1g"])
+    assert result["returned"] == 1 and result["items"][0]["oabs"] == ["000001MG", "000002SP"]
 
 
 def test_a_portal_without_the_account_api_is_not_supported(portal):
@@ -165,6 +181,7 @@ def test_a_single_match_answered_with_the_detail_page_is_one_item(monkeypatch):
         "processNumber": number(7),
         "codigo": "1A0007",
         "foro": "2",
+        "partes": [],
         "parte": None,
         "classe": "Execução",
         "assunto": None,
@@ -188,6 +205,26 @@ def test_a_captcha_portal_searches_with_a_minted_token(monkeypatch):
     assert len(sent) == 1 and sent[0]["uuidCaptcha"] == "u"
 
 
+@pytest.mark.parametrize("portal_key", ["tjal-esaj", "tjms-esaj"])
+def test_tjal_and_tjms_search_the_second_instance_in_cposg5_without_a_token(monkeypatch, portal_key):
+    # cposg5 has TJSP's cposg form (dePesquisa) and no CAPTCHA, also on TJMS, whose cpopg5 has one (2026-11-30).
+    sent = []
+    page = (FIXTURES / "cposg_lista.html").read_text(encoding="utf-8").replace("/cposg/", "/cposg5/")
+    monkeypatch.setattr(search, "token_fields", lambda *a: pytest.fail("no token expected"))
+
+    def consult(session, portal, path, params=None):
+        sent.append((path, params))
+        return reply(page, url=f"https://{portals.esaj(portal_key).host}/{path}")
+
+    monkeypatch.setattr(search, "consult", consult)
+    assert base.adapter_for(portal_key).APPEALS == {"2g": "cposg5"}
+    items, total = base.oab_page(None, portal_key, base.adapter_for(portal_key), "000001MG", 1, "cposg5")
+    assert total == 2 and items[0]["codigo"] == "RS0000000001"
+    assert [(path, params["cbPesquisa"], params["dePesquisa"]) for path, params in sent] == [
+        ("cposg5/search.do", "NUMOAB", "000001MG")
+    ]
+
+
 def test_max_pages_is_bounded():
     with pytest.raises(ValueError):
         base.list_processes(None, "tjal-esaj", 0)
@@ -209,10 +246,12 @@ def test_the_second_instance_list_reads_its_own_row_names():
         "processNumber": sp_number(1),
         "codigo": "RS0000000001",
         "foro": None,
+        "partes": [{"pole": "active", "role": "Apelante", "name": "Banco Exemplo S/A"}],
         "parte": {"papel": "Apelante", "nome": "Banco Exemplo S/A"},
         "classe": "Apelação Cível",
         "assunto": "DIREITO DO CONSUMIDOR - Contratos de Consumo",
-        "recebidoEm": "10/03/2026",
+        "recebidoEm": "2026-03-10",
+        "recebidoEmText": "10/03/2026",
         "local": "99ª Câmara de Direito Privado",
     }
 
@@ -313,4 +352,4 @@ def test_an_oab_that_found_nothing_is_skipped_later_in_the_login_unless_refreshe
 
 def test_an_instance_the_portal_does_not_have_is_refused():
     with pytest.raises(ValueError):
-        base.list_processes(None, "tjal-esaj", 10, ["2g"])
+        base.list_processes(None, "tjal-esaj", 10, ["colegio_recursal"])
