@@ -236,11 +236,7 @@ def _json_cell(value):
 
 
 def _parse_json_table(columns, rows):
-    shown = [
-        column
-        for column in columns
-        if isinstance(column, dict) and column.get("campo") and str(column.get("exibir", "true")).lower() != "false"
-    ]
+    shown = [column for column in columns if isinstance(column, dict) and column.get("campo")]
     headers = [" ".join(str(column.get("label") or column["campo"]).split()) for column in shown]
     items = []
     for row in rows:
@@ -255,8 +251,12 @@ def _parse_json_table(columns, rows):
             items.append(item)
     if rows and not items:
         return _failed("search_answer_without_processes (the portal listed rows this tool does not recognize)")
-    pagination = {"page": 0, "totalItems": len(items), "itemCount": len(items), "complete": True}
-    return {"items": items, "pagination": pagination, "diagnostics": [], "hidden": []}
+    skipped = len(rows) - len(items)
+    pagination = {"page": 0, "totalItems": len(rows), "itemCount": len(items), "complete": not skipped}
+    if not skipped:
+        return {"items": items, "pagination": pagination, "diagnostics": [], "hidden": []}
+    diagnostic = f"unsupported_search_rows ({skipped} of {len(rows)} rows had no process number this tool reads)"
+    return {**_failed(diagnostic), "items": items, "pagination": pagination}
 
 
 def parse_search_results(body):

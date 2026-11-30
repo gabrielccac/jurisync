@@ -193,12 +193,14 @@ As colunas confirmadas são: `nr_processo` (formatada pela página com `formatar
 `des_assuntos` e `des_situacao`. Por isso a 1ª versão respondia `unsupported_search_response`.
 
 Hoje cada coluna visível é lida pelo `label`, com as mesmas regras dos `<th>`. Os 20 dígitos de `nr_processo` viram
-um número CNJ, e `localizadoresOrgao` fica de fora, como na página. A resposta não tem paginador, então a tabela é
+um número CNJ. A coluna oculta `localizadoresOrgao` (`exibir: false`) vai para `extra`. A resposta não tem paginador, então a tabela é
 tratada como completa (`complete: true`, `total` = linhas lidas).
 
 Nas duas capturas `resultados` veio vazio, porque a busca foi por número originário. Ainda não se viu uma resposta com
-linhas: o parser supõe que cada linha seja um objeto indexado pelo `campo` (ou uma lista na ordem das colunas). Uma
-linha sem número de processo volta como `search_answer_without_processes`. Continua valendo para a busca por nome:
+linhas: o parser supõe que cada linha seja um objeto indexado pelo `campo` (ou uma lista na ordem das colunas). Se nenhuma linha
+traz número de processo, a resposta é `search_answer_without_processes`. Se só algumas não trazem, as legíveis voltam
+com o diagnóstico `unsupported_search_rows` (N de M linhas), `total` = linhas da resposta e `complete: false`: nada
+some em silêncio. Continua valendo para a busca por nome:
 a página tem CAPTCHA (`divInfraCaptcha`), que volta como `captcha_required`, e "Pesquisa Fonética" não é exposta. Uma
 resposta em HTML continua sendo lida pelos `<th>`, como antes.
 

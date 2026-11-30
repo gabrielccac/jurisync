@@ -266,7 +266,7 @@ class SearchResultTests(unittest.TestCase):
                 {"pole": "passive", "name": "Empresa Fictícia Ltda"},
             ],
         )
-        self.assertEqual(item["extra"], {})
+        self.assertEqual(item["extra"], {"Localizadores": "Gaveta 1"})  # hidden on the page, kept here
         self.assertNotIn("hash", str(result))
         self.assertEqual(result["pagination"], {"page": 0, "totalItems": 2, "itemCount": 2, "complete": True})
 
@@ -275,6 +275,11 @@ class SearchResultTests(unittest.TestCase):
         self.assertEqual((empty["items"], empty["diagnostics"], empty["pagination"]["complete"]), ([], [], True))
         people = consulta.parse_search_results(json_answer({"nome": "Fulana de Tal"}))
         self.assertIn("search_answer_without_processes", people["diagnostics"][0])
+        mixed = consulta.parse_search_results(json_answer(json_row(FIRST), {"nr_processo": "sigiloso"}))
+        self.assertEqual([item["processNumber"] for item in mixed["items"]], [FIRST])
+        self.assertEqual(len(mixed["diagnostics"]), 1)
+        self.assertIn("unsupported_search_rows (1 of 2 rows", mixed["diagnostics"][0])
+        self.assertEqual(mixed["pagination"], {"page": 0, "totalItems": 2, "itemCount": 1, "complete": False})
         broken = consulta.parse_search_results(json.dumps({"colunas": COLUMNS, "resultados": None}))
         self.assertEqual(broken["diagnostics"], ["unsupported_search_response"])
 
@@ -287,6 +292,15 @@ class SearchResultTests(unittest.TestCase):
         self.assertEqual([method for method, *_ in session.calls], ["GET", "POST"])
         self.assertEqual((result["returned"], result["total"], result["next"]), (1, 1, None))
         self.assertEqual(result["processes"][0]["processNumber"], FIRST)
+
+        session = Session(page(), json_answer(json_row(FIRST), {"nr_processo": "sigiloso"}))
+        result = consulta.search_processes(
+            ("originNumber", FIRST), session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g"
+        )
+        self.assertFalse(result["success"])
+        self.assertEqual((result["returned"], result["total"]), (1, 2))
+        self.assertFalse(result["pagination"]["complete"])
+        self.assertIn("unsupported_search_rows", result["diagnostics"][0])
 
     def test_captcha_empty_and_other_answers_are_told_apart(self):
         self.assertIn(
