@@ -195,7 +195,13 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         failed = [key for key in targets if not run_check(store, office, key, current_values, current_files, say)]
         if failed:
             raise SystemExit(f"Nada foi gravado: o login falhou em {', '.join(failed)}")
-    vault.put(tenant, current_values, current_files)
+    with vault.locked(tenant):
+        # Read again under the lock: the logins above take minutes, and the server may have renewed a value meanwhile.
+        current_values, current_files = vault.get(tenant)
+        values = keep_renewed(current_values, values, replace_renewed)
+        current_values.update(values)
+        current_files.update(files)
+        vault.put(tenant, current_values, current_files)
     if store is not None:
         store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
@@ -246,12 +252,13 @@ def certificate_remove(args, say):
         vault = open_vault()
         office = require_existing(store, args.tenant)
         tenant = office["id"]
-        values, files = vault.get(tenant)
-        # The A1 also logs in to Eproc, e-SAJ, Projudi, STJ: every portal's login and cookie cache goes.
-        forget(office, values, files, access.served_portals())
-        values.pop(access.A1_PIN, None)
-        files.pop(access.A1_FILE, None)
-        vault.put(tenant, values, files)
+        with vault.locked(tenant):
+            values, files = vault.get(tenant)
+            # The A1 also logs in to Eproc, e-SAJ, Projudi, STJ: every portal's login and cookie cache goes.
+            forget(office, values, files, access.served_portals())
+            values.pop(access.A1_PIN, None)
+            files.pop(access.A1_FILE, None)
+            vault.put(tenant, values, files)
         store.log(tenant, "operador", "certificado A1 removido")
         say(f"Certificado removido do cofre de {tenant}.")
 
@@ -340,9 +347,10 @@ def portal_remove(args, say):
         office = require_existing(store, args.tenant)
         tenant = office["id"]
         config = portals.get(args.portal)
-        values, files = vault.get(tenant)
-        forget(office, values, files, [config.key])
-        vault.put(tenant, access.without_portal(values, config), files)
+        with vault.locked(tenant):
+            values, files = vault.get(tenant)
+            forget(office, values, files, [config.key])
+            vault.put(tenant, access.without_portal(values, config), files)
         store.forget_check(tenant, config.key)
         store.log(tenant, "operador", "acesso ao portal removido", config.key)
         say(f"{config.key}: acesso removido do cofre de {tenant}.")
@@ -393,7 +401,8 @@ def serve(args):
     import uvicorn
 
     from jurisync.core.http import enable_request_logging
-    from jurisync.hosted.app import TENANT_READY, build_app
+    from jurisync.hosted.app import build_app
+    from jurisync.hosted.throttle import behind_local_proxy
 
     with open_store() as store:
         vault = open_vault()
@@ -409,10 +418,12 @@ def serve(args):
                 file=sys.stderr,
             )
         app, closers = build_app(
-            args.base_url, store, vault, args.connectors or TENANT_READY, open_tenant=args.open_tenant
+            args.base_url, store, vault, args.connectors or tuple(registry.CONNECTORS), open_tenant=args.open_tenant
         )
         try:
-            uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+            # The proxy headers are applied here (behind_local_proxy), keeping the connection's own peer for the
+            # sign-in throttle; uvicorn's own copy of that middleware stays off.
+            uvicorn.run(behind_local_proxy(app), host=args.host, port=args.port, proxy_headers=False)
         finally:
             for close in closers:
                 close()
@@ -508,7 +519,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
     run.add_argument("--base-url", required=True, help="endereço público, ex. https://mcp.exemplo.com.br")
     run.add_argument("--host", default="127.0.0.1")
     run.add_argument("--port", type=int, default=8080)
-    run.add_argument("--connectors", nargs="+", help="default: every connector ready for several offices")
+    run.add_argument("--connectors", nargs="+", help="default: every connector of the registry")
     run.add_argument(
         "--open-tenant", help="SÓ PARA TESTE: dispensa o login e atende como este escritório quem tiver o endereço"
     )

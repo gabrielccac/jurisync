@@ -532,11 +532,11 @@ PORTALS = {
         # which keep their origin number, so a number alone never points here.
         Portal("tnu", "eproc", "TNU", "2g", "eproctnu.cjf.jus.br", "/eproc/", "browser_totp", "TNU",
                justice="4", guess_by_number=False),
-        # Projudi is one CNJ system in several generations. TJGO's servlet front end is the only one validated: the A1
-        # certificate logs in over mutual TLS with no authenticator. The others are recognized but not wired until a
-        # live smoke proves login + process + one document; they never come from a process number alone, and their keys
+        # Projudi is one CNJ system in several generations. TJGO's servlet front end logs in with the A1 certificate over
+        # mutual TLS and no authenticator. TJAM (16/11/2026), TJPR (24/11) and TJRR (30/11) were wired after a live login
+        # and reads; TJBA stays unwired until one. Only TJGO comes from a process number alone, and the others' keys
         # carry "projudi" where the same tribunal already has a PJe or Eproc portal. They do not share TJGO's login or routes
-        # (TJPR/TJRR use a Keycloak SSO with user and password, TJAM/TJPI a local form).
+        # (TJPR/TJRR use a Keycloak SSO with user and password, TJAM a local form).
         Portal("tjgo-1g", "projudi", "TJGO", "1g", "projudi.tjgo.jus.br", "/", "certificate_mtls", "TJGO_1G",
                region="09", justice="8", flavor="tjgo-servlet", impersonate="chrome120"),
         # TJPR/TJRR: Keycloak SSO (TJPR realm projudi at sso.projudi.tjpr.jus.br, TJRR realm projudi at

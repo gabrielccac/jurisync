@@ -42,7 +42,8 @@ create table if not exists codes (
     digest text primary key,
     tenant text not null,
     record text not null,
-    expires real not null
+    expires real not null,
+    subject text not null default ''
 );
 drop table if exists web_sessions;
 create table if not exists audit (
@@ -95,7 +96,9 @@ create table if not exists tokens (
     scopes text not null,
     resource text,
     expires integer not null,
-    pair text not null
+    pair text not null,
+    family text not null default '',
+    rotated integer not null default 0
 );
 """
 
@@ -153,6 +156,9 @@ class Store:
             ("calls", "reason", "text not null default ''"),
             ("calls", "error_code", "text not null default ''"),  # and before errors had one format
             ("users", "must_change", "integer not null default 0"),  # and before users could choose their own
+            ("codes", "subject", "text not null default ''"),  # and before a new password ended pending codes
+            ("tokens", "family", "text not null default ''"),  # and before a reused refresh token ended its family
+            ("tokens", "rotated", "integer not null default 0"),
         ):
             if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
                 self._db.execute(f"alter table {table} add column {column} {definition}")
@@ -235,7 +241,11 @@ class Store:
         self._run("delete from tenants where id = ?", tenant)
 
     def add_user(self, email, tenant, password, *, must_change=False):
-        """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today."""
+        """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today.
+
+        Adding an e-mail that already exists replaces its password (and moves it, when another office is given): as with
+        any new password, the tokens and pending codes issued before end.
+        """
         office = self.tenant(tenant)
         if office is None:
             raise ValueError(f"Unknown tenant {tenant}")
@@ -243,16 +253,23 @@ class Store:
             raise ValueError(f"{tenant} uses its local install: it has no users on the server")
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
-        self._run(
-            "insert into users (email, tenant, password, created, must_change) values (?, ?, ?, ?, ?) "
-            "on conflict(email) do update set tenant = excluded.tenant, password = excluded.password, "
-            "must_change = excluded.must_change",
-            email.strip().lower(),
-            tenant,
-            hash_password(password),
-            int(time.time()),
-            int(must_change),
-        )
+        email, hashed = email.strip().lower(), hash_password(password)
+        with self._lock:
+            existed = self._db.execute("select 1 from users where email = ?", (email,)).fetchall()
+            self._db.execute(
+                "insert into users (email, tenant, password, created, must_change) values (?, ?, ?, ?, ?) "
+                "on conflict(email) do update set tenant = excluded.tenant, password = excluded.password, "
+                "must_change = excluded.must_change",
+                (email, tenant, hashed, int(time.time()), int(must_change)),
+            )
+            if existed:
+                self._db.execute("delete from tokens where subject = ?", (email,))
+                self._db.execute("delete from codes where subject = ?", (email,))
+
+    def user_tenant(self, email):
+        """The office the user belongs to now; None when there is no such user."""
+        rows = self._run("select tenant from users where email = ?", email.strip().lower())
+        return rows[0]["tenant"] if rows else None
 
     def credential(self, email, password):
         """``(tenant id, stored hash)`` when the password matches, else None. The hash names this exact password: a
@@ -289,11 +306,12 @@ class Store:
             int(must_change),
             email,
         )
-        self._run("delete from tokens where subject = ?", email)
+        self._end_grants(email)
 
     def change_password(self, email, tenant, current, password):
         """The user's own change: only while the user still belongs to ``tenant`` with the stored hash ``current``
-        (the one checked at sign-in). Ends the user's tokens. False when that sign-in is no longer valid."""
+        (the one checked at sign-in). Ends the user's tokens and pending authorization codes. False when that sign-in
+        is no longer valid."""
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
         email, hashed = email.strip().lower(), hash_password(password)
@@ -303,13 +321,18 @@ class Store:
                 (hashed, email, tenant, current),
             ).rowcount
         if changed:
-            self._run("delete from tokens where subject = ?", email)
+            self._end_grants(email)
         return bool(changed)
 
     def remove_user(self, email):
         email = email.strip().lower()
-        self._run("delete from tokens where subject = ?", email)
+        self._end_grants(email)
         self._run("delete from users where email = ?", email)
+
+    def _end_grants(self, email):
+        """Drop the user's tokens and the authorization codes not redeemed yet (a code lives five minutes)."""
+        self._run("delete from tokens where subject = ?", email)
+        self._run("delete from codes where subject = ?", email)
 
     # OAuth clients, codes and tokens
 
@@ -333,7 +356,8 @@ class Store:
             return 0
         idle = self._run(
             "select client_id from clients where not exists ("
-            "select 1 from tokens where tokens.client_id = clients.client_id and tokens.expires >= ?"
+            "select 1 from tokens where tokens.client_id = clients.client_id and tokens.expires >= ? "
+            "and tokens.kind in ('access', 'refresh')"
             ") order by created, rowid limit ?",
             int(time.time()),
             excess,
@@ -343,12 +367,14 @@ class Store:
         return len(idle)
 
     def save_code(self, code, tenant, record, expires):
+        """``record["subject"]`` (the user's e-mail) is kept beside the code, so a new password can end it."""
         self._run(
-            "insert into codes (digest, tenant, record, expires) values (?, ?, ?, ?)",
+            "insert into codes (digest, tenant, record, expires, subject) values (?, ?, ?, ?, ?)",
             digest(code),
             tenant,
             json.dumps(record),
             expires,
+            str(record.get("subject") or ""),
         )
 
     def code(self, code):
@@ -361,10 +387,12 @@ class Store:
         """Whether this call removed the code: of two redemptions only one gets True."""
         return bool(self._run("delete from codes where digest = ? returning digest", digest(code)))
 
-    def save_token(self, token, *, kind, client_id, tenant, subject, scopes, resource, expires, pair):
+    def save_token(self, token, *, kind, client_id, tenant, subject, scopes, resource, expires, pair, family=""):
+        """``family``: the id every token descending from one sign-in carries, through each rotation; a token saved
+        without one starts its own."""
         self._run(
-            "insert into tokens (digest, kind, client_id, tenant, subject, scopes, resource, expires, pair) "
-            "values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "insert into tokens (digest, kind, client_id, tenant, subject, scopes, resource, expires, pair, family) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             digest(token),
             kind,
             client_id,
@@ -374,6 +402,7 @@ class Store:
             resource,
             expires,
             pair,
+            family or pair,
         )
 
     def token(self, token, kind):
@@ -393,6 +422,49 @@ class Store:
                 digest(token),
             )
         )
+
+    def rotate(self, token):
+        """Use a refresh token up: its access token goes, and the row stays as ``rotated`` until it expires so a later
+        presentation is recognised (``refresh_reuse``). Returns the family for the next pair; None when this call did
+        not rotate it (one statement: of two rotations of one refresh token only one gets the family)."""
+        rows = self._run(
+            "update tokens set kind = 'rotated', rotated = ?, family = case when family = '' then pair else family end "
+            "where digest = ? and kind = 'refresh' returning pair, family",
+            int(time.time()),
+            digest(token),
+        )
+        if not rows:
+            return None
+        self._run("delete from tokens where pair = ? and kind = 'access'", rows[0]["pair"])
+        return rows[0]["family"]
+
+    def refresh_reuse(self, token, grace, *, revoke=False):
+        """A refresh token presented again more than ``grace`` seconds after its rotation: maybe a copy in someone
+        else's hands, maybe a client that kept the old one. With ``revoke`` every token of its family goes, the live
+        ones included; without it the row only becomes ``reused``, so it is reported once. Returns
+        ``{tenant, subject, client_id, seconds, revoked}`` the first time, else None (not a rotated token, inside the
+        grace, or already reported).
+        """
+        rows = self._run(
+            "select tenant, subject, client_id, family, rotated from tokens where digest = ? and kind = 'rotated'",
+            digest(token),
+        )
+        if not rows:
+            return None
+        row, seconds = rows[0], int(time.time() - rows[0]["rotated"])
+        if seconds <= grace:
+            return None
+        if revoke:
+            changed = self._run("delete from tokens where family = ? returning digest", row["family"])
+        else:
+            changed = self._run(
+                "update tokens set kind = 'reused' where digest = ? and kind = 'rotated' returning digest",
+                digest(token),
+            )
+        if not changed:
+            return None
+        found = {name: row[name] for name in ("tenant", "subject", "client_id")}
+        return {**found, "seconds": seconds, "revoked": revoke}
 
     # Audit trail and portal checks
 
@@ -478,7 +550,8 @@ class Store:
         rows = self._run(
             "select tenant, subject, tokens.client_id, resource, clients.info, max(expires) as until, "
             "(select max(at) from calls where calls.tenant = tokens.tenant and user = subject) as last_call "
-            "from tokens left join clients on clients.client_id = tokens.client_id where expires >= ? "
+            "from tokens left join clients on clients.client_id = tokens.client_id "
+            "where expires >= ? and kind in ('access', 'refresh') "
             "group by tenant, subject, tokens.client_id, resource order by tenant, subject",
             int(time.time()),
         )

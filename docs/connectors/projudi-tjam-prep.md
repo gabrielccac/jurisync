@@ -1,5 +1,8 @@
 # Projudi TJAM (Hérica Tavares & Borba) — preparo sem senha
 
+> **Registro de 13/11/2026.** O portal foi ligado (`wired=True`) em 16/11/2026 (`e4a53574`), a partir de uma sessão
+> real. O estado atual está em `projudi-tjam.md` e `projudi-mapping.md`.
+
 Data: 2026-11-13. Branch `work/projudi-pr-herica`. **Nenhuma autenticação foi tentada**: a configuração da cliente não tem
 login nem senha do Projudi AM. Só houve leituras públicas: 1 GET da tela de login, 1 GET do `login.js` e 1 handshake TLS
 sem certificado, só para ver se o servidor pede um.
