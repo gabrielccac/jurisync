@@ -108,3 +108,11 @@ Regras:
   `acknowledgeCiencia` ou `ciencia_on_read = "allow"`.
 - **`ultimoDia`** (TJPR, Mesa): a linha aguardando ciência sai com `prazoFinal` = último dia para ler, como
   `estimado`; depois dele o portal lê sozinho e o prazo começa. As listas do menu (TJAM) não têm essa coluna.
+- **Mesa "Últimas movimentações"** (TJPR e TJAM): `projudi_list_movimentacoes` posta a aba
+  (`mesaAdvogado.do?actionType=listaUltimasMovimentacoes`, `selectedIcon=tabUltimasMovimentacoes`) página a página, 20
+  linhas cada: `dataHora`, `processNumber` (a aba imprime 20 dígitos), `instance`, `parte`, `movimentacao` e
+  `complemento`, mais a janela do título (`window`, "últimos 10 dias"). Na exploração a aba mostrou 20 linhas com
+  `pageSize=100` e a navegação contou páginas de 100; por isso a leitura para (`complete=false`) se uma página não
+  começar onde a anterior terminou.
+- **TJGO audiências (B4)**: pendente. As duas contas tinham as listas de audiências e sessões vazias, então o layout
+  das linhas nunca foi visto; `projudi_list_audiencias` do TJGO continua `supported=false`, agora com o envelope.

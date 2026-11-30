@@ -488,6 +488,7 @@ class ServerTest(unittest.TestCase):
                 "projudi_list_audiencias",
                 "projudi_list_documents",
                 "projudi_list_intimacoes",
+                "projudi_list_movimentacoes",
                 "projudi_list_processes",
                 "projudi_read_documents",
             ],

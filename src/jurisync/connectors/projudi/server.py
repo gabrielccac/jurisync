@@ -232,6 +232,14 @@ def intimations_answer(result, max_pages, offset=0):
     return common.envelope(result, [(result, key) for key in keys], offset=offset, total=total)
 
 
+def movements_answer(result, max_pages, offset=0):
+    """``projudi_list_movimentacoes`` in the common format, within the answer budget."""
+    result["items"] = [common.row(item) for item in result["items"]]
+    deeper = common.more_pages([result], max_pages or DEFAULT_PAGES, MAX_PAGES)
+    total = result.pop("total")
+    return common.envelope(result, [(result, "items")], offset=offset, total=total, deeper=deeper)
+
+
 def grouped_answer(result, key, max_pages, offset=0):
     """A list of groups (``groups`` on desk-list portals, TJGO's ``categories``) whose rows are under ``key``, in
     the common format and within the answer budget. TJGO's hearings answer only counts (``supported=false``)."""
@@ -545,6 +553,35 @@ def create_server(keys=None):
             def read(adapter, session):
                 result = adapter.list_hearings(session, portal, **options)
                 return {"success": True, "portal": portal, **grouped_answer(result, "hearings", maxPages, offset)}
+
+            return call(portal, read)
+
+        @server.tool(
+            name="projudi_list_movimentacoes",
+            title="List Projudi recent movements",
+            description=(
+                "The Mesa do advogado's 'Últimas movimentações' (desk-list portals): the movements of the lawyer's "
+                "processes in the portal's window (window, e.g. the last 10 days), both instances, newest first as "
+                "the portal lists them: dataHora, processNumber, instance (2 = recurso), parte, movimentacao (title) "
+                "and complemento. Nothing is opened; details and documents: projudi_get_process. "
+                f"{ENVELOPE} {DATES} Read-only."
+            ),
+            annotations=READ_ONLY,
+        )
+        def projudi_list_movimentacoes(
+            portal: Annotated[Listed, list_portal] = listed[0],
+            maxPages: Annotated[
+                int | None, Field(ge=1, le=MAX_PAGES, description="Pages of 20 rows; default 10.")
+            ] = None,  # noqa: N803 - same name as the other list tools
+            offset: Annotated[int, list_offset] = 0,
+        ) -> dict[str, Any]:
+            if portals.projudi(portal).key not in (TJAM, TJPR):
+                raise ValueError(f"{portal} has no Mesa do advogado: projudi_list_movimentacoes is for {TJPR}, {TJAM}")
+            options = {"max_pages": maxPages} if maxPages else {}
+
+            def read(adapter, session):
+                result = adapter.list_recent_movements(session, portal, **options)
+                return {"success": True, "portal": portal, **movements_answer(result, maxPages, offset)}
 
             return call(portal, read)
 
