@@ -23,8 +23,8 @@ Referência que continua valendo: `architecture.md`,
   Juridiq só com `ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` do próprio escritório.
 
 **Conectores** (`registry.py`): PJe (inclusive PJe-JT/KZ), Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe, tjnet (Portal do Advogado do TJSE), DJEN, ADVBOX,
-Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local) e o cliente MindChat
-(`connectors/mindchat/api.py`, usado pelo fluxo de petições).
+Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local). O fluxo de petições e o cliente MindChat
+foram para o repositório gabrielccac/peticionamento.
 
 **Bloco de ciência** (`core/ciencia.py`): toda ferramenta que abre ato ou documento devolve `ciencia.estado` =
 `nenhuma`, `dada`, `pendente` ou `desconhecida`, com `aviso` em português para repassar ao usuário. Ler pode dar
