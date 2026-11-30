@@ -142,6 +142,27 @@ print `~/.config/jurisync/.env`, `~/.config/jurisync/files/` or the bundle; the 
 page `import` opens, never in the chat; run each login once (repeated attempts can lock the account), and never two
 Eproc logins in parallel.
 
+Machine details the install needs:
+
+- **Windows, before anything is installed with `uv`:** set three permanent user variables, because the Claude app
+  redirects what is written under AppData and `uv` breaks there: `UV_PYTHON_INSTALL_DIR`, `UV_TOOL_DIR` and
+  `UV_CACHE_DIR`, pointing to `%USERPROFILE%\.local\share\uv\python`, `...\tools` and `...\cache` (for example
+  `[Environment]::SetEnvironmentVariable("UV_TOOL_DIR", "$env:USERPROFILE\.local\share\uv\tools", "User")`), and set
+  them in the current session too.
+- **Chrome:** the browser logins (Eproc TRF6 and TJMG, for example) and HTML-to-PDF need Google Chrome. On macOS and
+  Windows add `JURISYNC_CHROME_PATH="<chrome executable>"` to `~/.config/jurisync/.env` (`/Applications/Google
+  Chrome.app/Contents/MacOS/Google Chrome`, `C:\Program Files\Google\Chrome\Application\chrome.exe`).
+- **A3 token:** the token's own program (driver) must be installed and the token plugged in. Find its PKCS#11 library:
+  SafeSign / G&D StarSign `/Applications/tokenadmin.app/Contents/Frameworks/libaetpkss.dylib`,
+  `C:\Windows\System32\aetpkss1.dll` or `/usr/lib/libaetpkss.so`; SafeNet eToken `/usr/local/lib/libeTPkcs11.dylib`,
+  `C:\Windows\System32\eTPKCS11.dll` or `/usr/lib/libeTPkcs11.so`; another maker, the `.dylib`/`.dll`/`.so` its
+  program installed. Before `import`, check that Jurisync sees the token without the PIN: the installed Python
+  (`~/.local/share/uv/tools/jurisync/bin/python`, on Windows `...\tools\jurisync\Scripts\python.exe`) with
+  `-m jurisync.connectors.pje.auth.a3 check` and `PJE_A3_MODULE` set to that path (never `--sign`). Run `import` with
+  the same variable, then add `PJE_A3_MODULE="<library path>"` to `~/.config/jurisync/.env`.
+- **Updating:** `uv tool install --force --python 3.12 "git+https://github.com/gabrielccac/jurisync@main"`, then fully
+  quit and reopen Claude. Do not run `jurisync-setup import` again: the credentials are already installed.
+
 **Where the credentials go.** One shared file, `~/.config/jurisync/.env`, in the same `KEY=value` format as
 `.env.example`. Servers read it when they start, so restart them after editing. Variables already set in the
 environment win over the file; `JURISYNC_ENV_FILE` points to a different file.
