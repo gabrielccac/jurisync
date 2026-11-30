@@ -34,7 +34,6 @@ import logging
 import os
 import re
 import tempfile
-import threading
 import time
 from dataclasses import dataclass
 from urllib.parse import unquote, urljoin, urlsplit
@@ -42,7 +41,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 from curl_cffi import requests
 
 from jurisync import portals
-from jurisync.core import credentials, image_captcha
+from jurisync.core import credentials, image_captcha, pending_code
 from jurisync.core.http import TIMEOUT, impersonate_for, log_request
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin, SessionExpired
@@ -116,17 +115,18 @@ class Session:
 
 
 @dataclass
-class Pending:
+class Pending(pending_code.Pending):
     http: object
     cpf: str
     token: str
     emails: tuple
-    started: float
-    code: str | None = None
+
+    def close(self):
+        self.http.close()
 
 
-_pending: dict = {}
-_lock = threading.Lock()
+_codes = pending_code.PendingCodes(CODE_TTL)
+_pending = _codes.entries
 
 
 def config(key=PORTAL):
@@ -356,9 +356,7 @@ def open_session(portal_key=PORTAL, *, http_factory=requests.Session, **options)
     """What the session pool calls for a session: the one kept on disk when the portal still takes it (a restart then
     asks nobody for a code), else ``login``. A login already waiting for its code is finished, not replaced."""
     portal = config(portal_key)
-    with _lock:
-        waiting = (credentials.tenant(), portal.key) in _pending
-    if not waiting:
+    if (credentials.tenant(), portal.key) not in _codes:
         session = restore_session(portal, http_factory)
         if session is not None:
             return session
@@ -401,25 +399,10 @@ def submit_code(code, portal_key=PORTAL, *, clock=time.time):
     code = (code or "").strip()
     if not CODE.match(code):
         raise ValueError("the code must be the letters/digits of the e-mail, nothing else")
-    pending = _waiting((credentials.tenant(), portal_key), clock)
+    pending = _codes.get((credentials.tenant(), portal_key), clock, CodeExpired(EXPIRED))
     if pending is None:
         raise ValueError("no tjnet login is waiting for a code: call a tjnet read first, then send the new code")
     pending.code = code
-
-
-def _waiting(key, clock):
-    """The login waiting for its code; ``CodeExpired`` (and the login dropped) when it waited past ``CODE_TTL``."""
-    with _lock:
-        pending = _pending.get(key)
-        if pending is not None and clock() - pending.started > CODE_TTL:
-            _pending.pop(key).http.close()
-            raise CodeExpired(EXPIRED)
-        return pending
-
-
-def _drop(key):
-    with _lock:
-        return _pending.pop(key, None)
 
 
 def login(portal_key=PORTAL, *, ask_code=None, http_factory=requests.Session, clock=time.time, solve=read_captcha):
@@ -427,16 +410,16 @@ def login(portal_key=PORTAL, *, ask_code=None, http_factory=requests.Session, cl
     posted once, and an e-mailed code is asked with ``ask_code`` (terminal) or awaited with ``CodeRequired``."""
     portal = config(portal_key)
     key = (credentials.tenant(), portal.key)
-    pending = _waiting(key, clock)
+    pending = _codes.get(key, clock, CodeExpired(EXPIRED))
     if pending is not None:
         code = pending.code or (ask_code(pending.emails) if ask_code else None)
         if not code:
             raise CodeRequired(_code_message(pending.emails, again=True))
-        _drop(key)
+        _codes.drop(key)
         try:
             return _validate(pending, portal, code)
         except BaseException:
-            pending.http.close()
+            pending.close()
             raise
     cpf, password = re.sub(r"\D", "", portal.env("USERNAME")), portal.env("PASSWORD")
     if len(cpf) != 11 or not password:
@@ -465,14 +448,13 @@ def login(portal_key=PORTAL, *, ask_code=None, http_factory=requests.Session, cl
         if not data.get("params2FA"):
             raise LoginRejected("tjnet answered the login with no known outcome", reason="unexpected")
         emails, token = _send_code(http, portal, cpf, data["params2FA"])
-        pending = Pending(http, cpf, token, tuple(masked_email(item) for item in emails), clock())
+        pending = Pending(http, cpf, token, tuple(masked_email(item) for item in emails), started=clock())
         code = ask_code(pending.emails) if ask_code else None
         if code:
             session = _validate(pending, portal, code.strip())
             kept = True
             return session
-        with _lock:
-            _pending[key] = pending
+        _codes.hold(key, pending)
         kept = True
         raise CodeRequired(_code_message(pending.emails))
     finally:
