@@ -30,10 +30,40 @@ os dados do processo e os documentos. É somente leitura em relação ao STJ.
 | `stj_download_document(process, document_id)` | idem | Salva o arquivo em `JURISYNC_DOCUMENTS_DIR` como `STJ_<registro>_<id>.pdf` |
 | `stj_list_publicacoes(oab, page, page_size)` | `/api/advogados/minhasOABs/{cpf}` → `/api/advogados/{OAB}/publicacoes` | DJe próprio do STJ, que é legado (casos antigos) |
 | `stj_get_counters()` | `/api/advogados/{OAB}/qtdprocessotramitacao`, `processosInteresse`, `/api/mensagens/proxima`, `/api/processo/{registro}/vistasEmAberto` | Resumo: processos ativos/encerrados por OAB, interesses, processos com vista aberta, mensagem não lida do CPE. Intimações não entram (vão pelo DJEN) |
-| `stj_list_intimacoes(days, include_text)` | vistas em aberto (`values` = `seq` das partes que o advogado representa) + DJEN `siglaTribunal=STJ` | Caixa: vistas abertas, processos ativos com última fase e intimações do DJEN na janela. Nada é aberto nem recebe ciência; a ciência antecipada segue recusada |
+| `stj_list_intimacoes(days, include_text, situacao)` | vistas em aberto (`values` = `seq` das partes que o advogado representa) + DJEN `siglaTribunal=STJ` | Itens `origem` `cpe_vista` e `djen` com `situacao` comum (veja abaixo). Nada é aberto nem recebe ciência; a ciência antecipada segue recusada |
 
 As **intimações** do STJ saem no DJEN (`djen_search_comunicacoes` com `tribunal=STJ`). O `djen.resolve_portal`
 reconhece links de `processo.`, `ww2.` e `cpe.web.stj.jus.br` e o CNJ J=3 TR=00 como portal `stj`.
+
+## Formato comum (JURI-33)
+
+- **Listas** (`stj_list_processes`, `stj_list_publicacoes`, `stj_list_intimacoes`): envelope `returned`, `total`,
+  `next`. Em processos, `total` é o `qtdTotalProcessos` do CPE e `next` é `{page}`; no DJe o CPE não dá total
+  (`null`) e `next` aparece quando a página veio cheia.
+- **`processNumber`** (CNJ com pontuação) em processos, no `stj_get_process`, nas intimações e no DJe. O DJe só traz o
+  registro: o número vem dos primeiros 100 processos do advogado (uma requisição) e fica `null` fora deles. `cnj`
+  fica por um ciclo.
+- **Datas** em ISO no horário de Brasília. As listas do CPE carimbam UTC (`...T03:00:00.000+0000` é meia-noite em
+  Brasília): uma fase depois das 21 h caía no dia seguinte. Capa e fases já vêm no horário local. O texto do portal
+  fica em `<campo>Text` por um ciclo quando o valor muda.
+- **Partes** `{pole, role, name}` com `mask_cpf` no nome. No processo, `lawyers` continua em cada parte e `side`
+  (nome antigo de `pole`) fica por um ciclo; na lista, `role` é `null` e `plaintiff`/`defendant` ficam por um ciclo.
+  CPF/CNPJ das partes continuam fora.
+- **Intimações**:
+  - Vista em aberto no CPE: `desconhecida`, com `cienciaPendente: null` e uma `nota`. Nenhuma vista foi vista ao vivo,
+    então não se sabe se ela espera a ciência do advogado nem quando o prazo acaba; por isso ela entra no filtro padrão.
+  - Comunicação do DJEN: antes da publicação (`dataPublicacao`, o dia útil seguinte à disponibilização pelo calendário
+    base do DJEN, sem feriados locais do STJ) é `aguardando_publicacao`. Depois vira `prazo_correndo` com
+    `prazoFinal` `null`, o que aqui quer dizer "publicada, prazo não calculado": durante toda a janela (até 90 dias) o
+    item fica assim, mesmo que o prazo do ato já tenha acabado. `cienciaDada` é `{por: "publicação no DJEN", em}` e
+    `cienciaPendente` é `false` (a publicação dá a ciência).
+  - Só uma ata de distribuição (`ATA` e `DISTRIBUI` no `tipoDocumento`) é `sem_prazo`; redistribuição e certidão
+    continuam `prazo_correndo`.
+  - "Hoje" é a data de Brasília, não a da máquina.
+  - Sem filtro vêm `aguardando_ciencia`, `aguardando_publicacao`, `prazo_correndo` e `desconhecida`. Saíram `vistas`,
+    `notices` e `activeProcesses` (os ativos estão em `stj_list_processes(status="active")`).
+- **Ciência**: sem trava. `stj_get_process`, `stj_read_documents` e `stj_download_document` devolvem
+  `ciencia: {estado: "nenhuma"}`. Não há `acknowledgeCiencia` no STJ.
 
 ## Somente leitura
 
@@ -59,3 +89,8 @@ Ler peças não registra ciência: o STJ intima pelo DJEN, e a ciência antecipa
 ## Validação
 
 Feita ao vivo em 16/11/2026 com a anaflavia: veja `docs/archive/validation-2026-11-16/stj-2026-11-16.md`.
+
+Em 30/11/2026 (JURI-33), com o A1 da Hérica, duas sessões só leitura: contadores, intimações (vistas e DJEN), processos,
+DJe e um `stj_get_process` (processo encerrado sem vista nem comunicação, sem abrir documentos) leram certo, e foi
+dali que saiu a correção de fuso das listas. O A1 da Juliana parou no
+`isCredenciado` (`false`): ela não tem cadastro no CPE e o conector não seguiu para o login nem para o cadastro.
