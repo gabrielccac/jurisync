@@ -168,7 +168,8 @@ def test_default_inbox_is_meus_expedientes_with_ciencia_state():
     (row,) = box["rows"]
     assert row["expedienteId"] == "7000001"
     assert row["processNumber"] == NUMBER and row["processId"] == "1000001"
-    assert row["ciencia"] == {"por": None, "em": "2026-11-06"} and not row["cienciaPendente"]
+    # The panel row names no one; its expediente says the system gave the ciência.
+    assert row["ciencia"] == {"por": "sistema", "em": "2026-11-06"} and not row["cienciaPendente"]
     assert row["limite"] == "2026-11-18" and row["respondido"] is False
     assert "AUTOR" not in json.dumps(row)
     assert result["total"] == 1
@@ -220,7 +221,8 @@ def test_process_read_keeps_the_existing_shape():
     result = process.fetch_process(NUMBER, "page", portal="trt7-1g", session=Session())
     assert result["success"] and result["processNumber"] == NUMBER and result["processo_id"] == "1000001"
     assert result["metadata"]["judicial_class"] == "Ação Trabalhista - Rito Ordinário (ATOrd)"
-    assert result["parties"]["active"] == ["AUTOR TESTE (RECLAMANTE)"]
+    assert result["parties"]["active"] == ["AUTOR TESTE - CPF: 111.***.***-11 (RECLAMANTE)"]
+    assert result["parties"]["passive"] == ["REU TESTE (RECLAMADO)"]
     assert result["timeline"][0]["date"] == "05 nov. 2026"
     ids = {d["id"] for d in result["documentInventory"]}
     assert "9100002" in ids and "9000005" in ids
@@ -333,8 +335,8 @@ def test_push_registrations_come_from_the_rest_endpoint_in_the_jsf_shape():
     assert result["items"][0] == {
         "process_number": "0000001-00.2026.5.07.0001",
         "registered_at": "2026-10-01",
-        "alternate_email": "",
-        "observation": "",
+        "alternate_email": None,
+        "observation": None,
         "process_id": 1000001,
     }
     push_calls = [params for path, params in session.calls if path.endswith("/api/push")]
@@ -719,3 +721,24 @@ def test_a_fixed_date_deadline_is_a_deadline_with_its_kind():
     assert without["semPrazo"] is True and without["tipoPrazo"] == "sem prazo" and without["fechado"] is True
     ended = kz.parse_expedientes([{**item, "prazoVencido": True}])[0]
     assert ended["prazoVencido"] is True
+
+
+def test_a_manual_ciencia_names_who_registered_it():
+    item = {**fixture("expedientes")["resultado"][0], "cienciaViaSistema": False, "pessoaCiencia": "ADVOGADA TESTE"}
+    assert kz.parse_expedientes([item])[0]["ciencia"] == {"por": "ADVOGADA TESTE", "em": "2026-11-06"}
+    unknown = {**item, "pessoaCiencia": None}
+    assert kz.parse_expedientes([unknown])[0]["ciencia"] == {"por": None, "em": "2026-11-06"}
+
+
+def test_second_degree_details_carry_the_rapporteur_and_the_panel():
+    details = kz.parse_details(
+        {"relator": {"nome": "DESEMBARGADORA TESTE"}, "orgaoJulgadorColegiado": {"descricao": "1a Turma Teste"}}
+    )
+    assert (details["rapporteur"], details["collegiate_body"]) == ("DESEMBARGADORA TESTE", "1a Turma Teste")
+    assert kz.parse_details({})["rapporteur"] is None
+
+
+def test_empty_texts_are_null_not_empty_strings():
+    assert kz.parse_row(PENDING_NO_ANSWER)["resumo"] is None
+    (day,) = kz.parse_timeline([{"id": 1, "titulo": "Juntada", "data": None}])
+    assert day["date"] is None and day["movements"][0]["time"] is None

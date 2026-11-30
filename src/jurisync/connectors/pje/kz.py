@@ -130,12 +130,12 @@ def _br_date(value):
     try:
         moment = datetime.fromisoformat(value[:19])
     except (TypeError, ValueError):
-        return value or ""
+        return value or None
     return f"{moment:%d} {MONTHS[moment.month - 1]} {moment:%Y}"
 
 
 def _time(value):
-    return value[11:16] if value and len(value) >= 16 else ""
+    return value[11:16] if value and len(value) >= 16 else None
 
 
 def _text(value):
@@ -182,10 +182,10 @@ def read_push(session, portal, *, needed=None, start=None):
         for item in data.get("resultado") or []:
             items.append(
                 {
-                    "process_number": item.get("numeroProcesso") or "",
-                    "registered_at": _date(item.get("dataInclusao")) or "",
-                    "alternate_email": "",
-                    "observation": "",
+                    "process_number": item.get("numeroProcesso"),
+                    "registered_at": _date(item.get("dataInclusao")),
+                    "alternate_email": None,
+                    "observation": None,
                     "process_id": item.get("idProcesso"),
                 }
             )
@@ -277,7 +277,7 @@ def parse_row(item):
         "processId": str(item["id"]) if item.get("id") is not None else None,
         "documentId": str(item["idDocumento"]) if item.get("idDocumento") else None,
         "orgaoJulgador": _text(item.get("descricaoOrgaoJulgadorColegiado") or item.get("descricaoOrgaoJulgador")),
-        "resumo": "",
+        "resumo": None,
         "ultimoMovimento": None,
         # pendenteResposta is false also on a row whose ciência is pending and that asks no answer (TRT3, 30/11/2026):
         # only a row whose ciência is given can have been answered.
@@ -477,6 +477,8 @@ def _enrich_rows(api, rows):
                 row["detalhesIndisponiveis"] = True
                 continue
             row.update({key: detail[key] for key in ROW_DETAILS})
+            if row.get("ciencia") and detail.get("ciencia"):
+                row["ciencia"] = {**row["ciencia"], "por": detail["ciencia"]["por"]}  # the panel row names no one
 
 
 # -- hearings ------------------------------------------------------------------
@@ -622,6 +624,8 @@ def parse_expedientes(items):
     result = []
     for item in items:
         notice = _date(item.get("dataCiencia"))
+        # Who gave it: the system (tacit or by the Diário) or the person who registered it by hand.
+        by = "sistema" if item.get("cienciaViaSistema") else _text(item.get("pessoaCiencia")) or None
         days = item.get("prazoLegal")
         limit = _date(item.get("fimDoPrazoLegal"))
         # A DATA_CERTA expediente has no days but a fixed end date: it has a deadline.
@@ -635,9 +639,7 @@ def parse_expedientes(items):
                 "parte": item.get("nomePessoaParte"),
                 "meio": item.get("meioExpediente"),
                 "expedidoEm": _date(item.get("dataCriacao")),
-                "ciencia": {"por": "sistema" if item.get("cienciaViaSistema") else None, "em": notice}
-                if notice
-                else None,
+                "ciencia": {"por": by, "em": notice} if notice else None,
                 "prazoDias": None if without or fixed else days,
                 "semPrazo": without,
                 "tipoPrazo": item.get("tipoPrazo"),
@@ -685,9 +687,11 @@ def parse_parties(data):
     for polo, entries in (data or {}).items():
         target = result[names.get(polo.upper(), "other_interested")]
         for party in entries:
-            target.append(
-                _text(f"{party.get('nome')} ({party.get('tipo')})" if party.get("tipo") else party.get("nome"))
-            )
+            # The same text as the JSF parties ("NAME - CPF: ... (ROLE)"); the CPF is masked by process.fetch_process.
+            label = "CNPJ" if str(party.get("tipoDocumento") or "").upper() == "CNPJ" else "CPF"
+            document = f" - {label}: {party['documento']}" if party.get("documento") else ""
+            role = f" ({party.get('tipo')})" if party.get("tipo") else ""
+            target.append(_text(f"{party.get('nome')}{document}{role}"))
     return result
 
 
@@ -707,6 +711,9 @@ def parse_details(process):
         "judicial_body": body.get("descricao"),
         "phase": process.get("labelFaseProcessual"),
         "status": process.get("labelStatusProcesso"),
+        # 2nd degree and TST only: the rapporteur and the panel that judges.
+        "rapporteur": _text((process.get("relator") or {}).get("nome")) or None,
+        "collegiate_body": _text((process.get("orgaoJulgadorColegiado") or {}).get("descricao")) or None,
     }
 
 

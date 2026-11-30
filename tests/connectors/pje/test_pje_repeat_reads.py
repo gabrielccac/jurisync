@@ -133,7 +133,7 @@ def test_a_tool_logs_in_again_once_when_the_session_expired(monkeypatch):
     monkeypatch.setattr(server, "sessions", SessionPool(login=login, refresh=lambda p, s: s, close=lambda s: None))
     calls = []
 
-    def fetch(number, scope, *, portal, session):
+    def fetch(number, scope, *, portal, session, **options):
         calls.append(session)
         if len(calls) == 1:
             raise SessionExpired("PJe search page indicates an expired session")
@@ -149,3 +149,20 @@ def test_an_expiry_while_documents_are_opened_is_not_repeated(monkeypatch):
     with pytest.raises(RuntimeError) as raised:
         client.read_documents(NUMBER, ["900"], portal="trf1-1g", session=Portal())
     assert not isinstance(raised.value, SessionExpired)
+
+
+def test_the_timeline_reads_as_many_pages_as_asked_and_rereads_a_shorter_kept_page(monkeypatch):
+    asked = []
+
+    def detail(session, config, detail_url, number, referer, raw_html_path, max_pages=search.MAX_TIMELINE_PAGES):
+        asked.append(max_pages)
+        return None
+
+    monkeypatch.setattr(search, "_detail_page", detail)
+    lookup = {"process_id": "1", "ca": CA, "referer": None, "search_results": {}}
+    kept = {"pagination": {"limit": 5}}
+    monkeypatch.setattr(search, "_recall", lambda session, number: (lookup, kept))
+    search.search_process(object(), NUMBER, portal="trf1-1g", max_pages=12)
+    assert asked == [12]
+    server_tool = server.create_server()._tool_manager.get_tool("pje_get_process")
+    assert server_tool.parameters["properties"]["maxPages"]["maximum"] == 20

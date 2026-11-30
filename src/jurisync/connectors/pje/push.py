@@ -241,7 +241,8 @@ def parse_push_page(html, rows_returned=None, base_url="https://pje1g.trf1.jus.b
         # A RichFaces datascroller has no "next" label: a page number after the current one is the next page.
         next_control = current_page < total_pages
     rows = rows_returned if rows_returned is not None else len(parse_push_items(html))
-    complete = result_count is not None and rows == result_count and next_control is not True
+    # PJe 2.2 (TJMG) prints no count: a page with no next page is then the whole registry.
+    complete = next_control is not True and (result_count is None or rows == result_count)
     return {
         "results_count": result_count,
         "current_page": current_page,

@@ -42,7 +42,8 @@ from jurisync.core.mcp import (
     tool_error,
     tool_errors,
 )
-from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, fit_texts, listing
+from jurisync.core.redaction import mask_email
+from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, dated, fit_texts, listing
 from jurisync.core.runs import run_directory
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import ciencia_on_read, load_env_file
@@ -136,6 +137,7 @@ def _process_dates(result):
 
 
 MAX_LIST_PAGES = 50
+MAX_TIMELINE_PAGES = 20
 
 
 def _more_pages(boxes, max_pages):
@@ -211,6 +213,14 @@ def _pauta_envelope(result, max_pages, offset=0):
         more = _more_pages([result], max_pages)
         more = more and {**more, **({"offset": 0} if offset else {})}
     return {**result, **listing(shown, total=result.get("total"), more=more)}
+
+
+def _push_item(item):
+    """A Push row in the common format: empty texts as None, the inclusion date in ISO (its text in registeredAtText for
+    one cycle) and the alternate e-mail masked."""
+    item = {key: (None if value == "" else value) for key, value in item.items()}
+    item["alternateEmail"] = mask_email(item.get("alternateEmail"))
+    return dated(item, "registeredAt")
 
 
 def _window(date_from, date_to):
@@ -324,11 +334,20 @@ def create_server():
             Literal["latest", "page", "all"],
             Field(description="'page': first timeline page. 'latest': newest date only. 'all': every page, slower."),
         ] = "page",
+        maxPages: Annotated[
+            int,
+            Field(
+                ge=1,
+                le=MAX_TIMELINE_PAGES,
+                description="Timeline pages read for the inventory (and scope 'all'); raise it when pagination.limit says the timeline was cut.",
+            ),
+        ] = 5,
     ) -> dict[str, Any]:
         with tool_errors("PJe"):
             require_own_number(portal, processNumber)  # before the session: a wrong court never costs a login
             result = sessions.run(
-                portal, lambda session: fetch_process(processNumber, scope, portal=portal, session=session)
+                portal,
+                lambda session: fetch_process(processNumber, scope, portal=portal, session=session, max_pages=maxPages),
             )
         result["movement_candidates"] = movement_candidates(result)
         if isinstance(result.get("parties"), dict):
@@ -541,7 +560,9 @@ def create_server():
     @server.tool(
         name="pje_list_watched_processes",
         title="List PJe Push watched processes",
-        description="List the PJe Push registry (Processos cadastrados): limit rows from offset, with total and hasMore; while hasMore, call again with offset += limit. total is null when pages were left unread and the portal shows no count; complete is true only when the whole registry was read. processNumber returns only that process' registrations (total 0: not watched). Registrations only, no movements. Read-only.",
+        description="List the PJe Push registry (Processos cadastrados): limit rows from offset, with total and hasMore; while hasMore, call again with offset += limit (next gives it). total is null when pages were left unread and the portal shows no count; complete is true only when the whole registry was read (a portal that prints no count is complete when its last page has no next page). Items: processNumber, registeredAt (ISO; its text in registeredAtText for one cycle), alternateEmail (masked), observation, processId; empty values are null. "
+        + ENVELOPE
+        + " processNumber returns only that process' registrations (total 0: not watched). Registrations only, no movements. Read-only.",
         annotations=READ_ONLY,
     )
     def watched_processes(
@@ -552,13 +573,16 @@ def create_server():
             str | None, Field(description="CNJ process number with punctuation: only that process.")
         ] = None,
     ) -> dict[str, Any]:
-        return _notifications(
+        result = _notifications(
             portal,
             lambda name, session: read_push(
                 name, session=session, limit=limit, offset=offset, process_number=processNumber or None
             ),
             processNumber,
         )
+        items = [_push_item(item) for item in result.get("items") or []]
+        more = {"offset": offset + limit} if result.get("hasMore") else None
+        return {**result, **listing(items, total=result.get("total"), more=more)}
 
     @server.tool(
         name="pje_list_processes",
