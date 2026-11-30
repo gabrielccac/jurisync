@@ -4,6 +4,7 @@ from unittest import mock
 
 import pytest
 
+from jurisync import customers
 from jurisync.core.mcp import is_machine_name, sanitize_diagnostics
 from jurisync.customers import load_env_file
 
@@ -121,16 +122,49 @@ def test_a_customer_named_by_the_shared_file_is_isolated_too(files):
 
 @pytest.mark.parametrize("named_by", ["server", "file"])
 def test_an_installed_office_reads_its_whole_user_file(files, named_by):
-    # A plugin (JURISYNC_CUSTOMER in the server env) or a bundle (named in the file) keeps the office's own logins
-    # in ~/.config/jurisync/.env and ships no customers/<name>/.env.
+    # An installed office keeps its own logins in ~/.config/jurisync/.env and ships no customers/<name>/.env. The file
+    # says whose it is (JURISYNC_CUSTOMER=<name>); the server env may name the same office too.
     _, shared = files
-    shared.write_text(("JURISYNC_CUSTOMER=acme\n" if named_by == "file" else "") + SHARED, encoding="utf-8")
+    shared.write_text("JURISYNC_CUSTOMER=acme\n" + SHARED, encoding="utf-8")
     if named_by == "server":
         os.environ["JURISYNC_CUSTOMER"] = "acme"
     load_env_file(shared)
     assert os.environ["PJE_1G_PASSWORD"] == "shared-password"
     assert os.environ["PJE_1G_2FA_DATA"] == "shared-totp"
     assert os.environ["ADVBOX_ALLOW_WRITES"] == "false"  # the office pin still wins
+
+
+@pytest.mark.parametrize("owner", ["", "JURISYNC_CUSTOMER=someone-else\n"])
+def test_a_customer_without_its_own_env_gets_no_login_from_the_shared_file(files, caplog, owner):
+    # JURI-36: the shared file held one lawyer's TRF1 login, and every office without a customers/<name>/.env looked
+    # configured for trf1-1g with that lawyer's account.
+    own, shared = files
+    own.with_name("portals.toml").write_text(
+        '[trf1-1g]\nmethod = "password_totp"\n'
+        'secrets = ["PJE_1G_USERNAME", "PJE_1G_PASSWORD", "PJE_1G_2FA_DATA|PJE_1G_2FA_QR"]\n',
+        encoding="utf-8",
+    )
+    shared.write_text(owner + SHARED, encoding="utf-8")
+    os.environ["JURISYNC_CUSTOMER"] = "acme"
+    before = set(os.environ)
+    with caplog.at_level(logging.WARNING, logger="jurisync.customers"):
+        load_env_file(shared)
+    assert set(os.environ) - before == MACHINE
+    assert os.environ["JURISYNC_CUSTOMER"] == "acme"
+    assert len(customers.check("acme")["trf1-1g"]["missing"]) == 3  # user, password and authenticator
+    assert "acme has no customers/acme/.env" in caplog.text
+    for value in ("someone-else", "shared-password", "shared-totp"):
+        assert value not in caplog.text
+
+
+def test_a_customer_with_its_own_env_is_not_warned(files, caplog):
+    own, shared = files
+    own.write_text("PJE_1G_USERNAME=acme-user\n", encoding="utf-8")
+    shared.write_text(SHARED, encoding="utf-8")
+    os.environ["JURISYNC_CUSTOMER"] = "acme"
+    with caplog.at_level(logging.WARNING, logger="jurisync.customers"):
+        load_env_file(shared)
+    assert caplog.text == ""
 
 
 @pytest.mark.parametrize(

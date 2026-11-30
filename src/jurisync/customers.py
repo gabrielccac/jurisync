@@ -17,6 +17,7 @@ before the shared one, and variables already in the environment always win.
 
 import argparse
 import functools
+import logging
 import os
 import tomllib
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ customers_dir = credentials.customers_dir
 customer_name = credentials.customer_name
 customer_dir = credentials.customer_dir
 customer_env_path = credentials.customer_env_path
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -202,9 +204,13 @@ def load_env_file(path=None):
     take precedence over the shared file. The values its portals.toml ``[env].set`` pins (e.g. ``TRF1_1G_CERT=true``)
     come next, so a checkout behaves like an installed bundle, which writes them into the customer's file.
     With a customer selected the shared file then provides machine settings only (``core.mcp.MACHINE_PATTERNS``);
-    without one it is the single account's file and loads whole.
+    without one it is the single account's file and loads whole. The one exception is an installed office, whose
+    user file is its own: that file says so with a ``JURISYNC_CUSTOMER=<name>`` line naming the same customer, and
+    the office keeps no ``customers/<name>/.env``. A customer named only by the process (``JURISYNC_CUSTOMER`` in the
+    environment, ``jurisync-smoke <name>``) never reads another account's logins from the shared file: without its
+    own ``.env`` its portals have no credentials.
     """
-    from jurisync.core.mcp import load_env_lines
+    from jurisync.core.mcp import env_file_customer, load_env_lines
     from jurisync.paths import USER_ENV_FILE
 
     shared = path or os.environ.get("JURISYNC_ENV_FILE") or (USER_ENV_FILE if USER_ENV_FILE.exists() else None)
@@ -219,9 +225,19 @@ def load_env_file(path=None):
         for key, value in fixed_variables(customer).items():
             os.environ.setdefault(key, value)
     if shared:
-        # Only a checkout that keeps the office's own customers/<name>/.env treats the shared file as other offices'
-        # secrets. An installed office (plugin or bundle) has no such file: its ~/.config/jurisync/.env is its own.
-        load_env_lines(shared, machine_only=bool(own and own.exists()))
+        # The shared file is this office's own only when the file itself names the office and no customers/<name>/.env
+        # exists (an installed bundle). Otherwise it may hold another person's logins (a checkout serving several
+        # offices, a file left by another account): the office gets machine settings from it and nothing else.
+        has_own = bool(own and own.exists())
+        theirs = bool(customer) and not has_own and env_file_customer(shared) == customer
+        skipped = load_env_lines(shared, machine_only=bool(customer) and not theirs)
+        if skipped and not has_own:
+            log.warning(
+                "%s has no customers/%s/.env and the shared env file is not marked as its own: no login was read "
+                "from it. Put the office's credentials in its own .env, or add JURISYNC_CUSTOMER=%s to the shared "
+                "file when that file belongs to this office alone",
+                customer, customer, customer,
+            )  # fmt: skip
 
 
 def names():

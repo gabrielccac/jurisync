@@ -160,8 +160,9 @@ def save(name, value):
 
     Hosted: calls the scope's ``saver(name, value)``, which must persist it in the tenant's vault entry (or raise), then
     updates the scope so the rest of the request reads it. A scope without a saver cannot store anything. Locally:
-    rewrites that one line of the env file the process loaded (the customer's own file when it has one, else the shared
-    file), keeping it private (0600), and sets ``os.environ``. The value is never printed.
+    rewrites that one line of the env file the process loaded (the customer's own file, created when the shared file
+    is not marked as this customer's; the shared file for an installed office or without a customer), keeping it
+    private (0600), and sets ``os.environ``. The value is never printed.
     """
     current = _current.get()
     if current is not None:
@@ -175,12 +176,15 @@ def save(name, value):
 
 
 def _loaded_env_file():
+    from jurisync.core.mcp import env_file_customer
     from jurisync.paths import USER_ENV_FILE
 
     own = customer_env_path()
     if own and own.exists():
         return own
     shared = os.environ.get("JURISYNC_ENV_FILE") or (USER_ENV_FILE if USER_ENV_FILE.exists() else None)
+    if own and not (shared and env_file_customer(shared) == customer_name()):
+        return own  # the shared file is another account's (customers.load_env_file): this office's value stays out
     if not shared:
         raise RuntimeError("No env file to store the credential in; set JURISYNC_ENV_FILE")
     return Path(shared).expanduser()
