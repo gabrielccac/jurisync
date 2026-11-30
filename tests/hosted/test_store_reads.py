@@ -24,6 +24,7 @@ def summary(rows):
     return {
         "chamadas": len(rows),
         "erros": sum(not row["ok"] for row in rows),
+        "ocupadas": 0,
         "mediana_ms": place(0.5),
         "p95_ms": place(0.95),
         "ultima": max(row["at"] for row in rows),
@@ -171,6 +172,30 @@ class CountsTest(StoreCase):
         for system in status["sistemas"]:
             own = [row for row in rows if row["connector"] == system["sistema"]]
             self.assertEqual(system["ultimas_24h"], summary(own) if own else None)
+
+    def test_a_busy_call_is_counted_apart_and_never_as_the_portals(self):
+        rows = self.since(48)
+        last = {(row["tenant"], row["portal"]): row for row in self.store.last_portal_calls()}
+        for _ in range(2):
+            self.store.log_call(
+                "office-a", "ana@x.test", "pje", "pje_get_process", "Busy", 20000, "trf1-1g", "", "busy"
+            )
+        usage = self.usage(hours=48)
+        self.assertEqual(usage["total"], {**summary(rows), "ocupadas": 2, "ultima": usage["total"]["ultima"]})
+        self.assertGreaterEqual(usage["total"]["ultima"], summary(rows)["ultima"])
+        portal = next(
+            item for item in usage["por_portal"] if (item["tenant"], item["portal"]) == ("office-a", "trf1-1g")
+        )
+        expected = summary([row for row in rows if (row["tenant"], row["portal"]) == ("office-a", "trf1-1g")])
+        self.assertEqual(
+            {**portal, "ultima": expected["ultima"]},
+            {"tenant": "office-a", "portal": "trf1-1g", **expected, "ocupadas": 2},
+        )
+        self.assertNotIn("Busy", self.usage(hours=48)["erros"])
+        self.assertEqual({(row["tenant"], row["portal"]): row for row in self.store.last_portal_calls()}, last)
+        self.store.log_call("office-z", "u@x.test", "pje", "pje_get_process", "Busy", 20000, "trf1-1g", "", "busy")
+        (only,) = self.usage(office="office-z")["por_escritorio"]
+        self.assertEqual((only["chamadas"], only["erros"], only["ocupadas"], only["mediana_ms"]), (0, 0, 1, None))
 
     def test_groups_without_a_name_are_left_out(self):
         groups = self.store.call_groups(0)

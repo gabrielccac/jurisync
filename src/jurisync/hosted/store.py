@@ -570,6 +570,9 @@ class Store:
         """The calls since ``since`` (of one office with ``tenant``) counted by SQLite, one row per office, system,
         portal, tool and user: ``chamadas``, ``erros``, ``ultima`` and ``durations``, each call's milliseconds.
 
+        A call refused because the office already had its share running (``error_code = 'busy'``) never reached the
+        portal: it is counted apart (``ocupadas``), never as a call, an error or a duration of the portal.
+
         The operator's reports add these rows up however they group them; a call's own row never leaves SQLite.
         """
         where, args = ["at >= ?"], [int(since)]
@@ -577,16 +580,27 @@ class Store:
             where.append("tenant = ?")
             args.append(tenant)
         rows = self._report(
-            "select tenant, connector, portal, tool, user, count(*) as chamadas, sum(ok = 0) as erros, "
-            f"max(at) as ultima, group_concat(duration_ms) as durations from calls where {' and '.join(where)} "
-            "group by tenant, connector, portal, tool, user",
+            "select tenant, connector, portal, tool, user, sum(error_code != 'busy') as chamadas, "
+            "sum(ok = 0 and error_code != 'busy') as erros, sum(error_code = 'busy') as ocupadas, max(at) as ultima, "
+            "group_concat(case when error_code != 'busy' then duration_ms end) as durations "
+            f"from calls where {' and '.join(where)} group by tenant, connector, portal, tool, user",
             *args,
         )
-        return [{**dict(row), "durations": [int(spent) for spent in row["durations"].split(",")]} for row in rows]
+        return [
+            {**dict(row), "durations": [int(spent) for spent in (row["durations"] or "").split(",") if spent]}
+            for row in rows
+        ]
 
     def call_errors(self, since, tenant=""):
-        """How many calls since ``since`` failed for each cause (the login reason, else the error type), most first."""
-        return self._counted("calls", "case when reason != '' then reason else error end", since, tenant, "ok = 0")
+        """How many calls since ``since`` failed for each cause (the login reason, else the error type), most first. A
+        call refused as busy is not a failure of anything it would have called (``call_groups`` counts it)."""
+        return self._counted(
+            "calls",
+            "case when reason != '' then reason else error end",
+            since,
+            tenant,
+            "ok = 0 and error_code != 'busy'",
+        )
 
     def login_results(self, since, tenant=""):
         """How many portal logins since ``since`` ended each way: ``ok`` or the reason they failed, most first."""
@@ -607,9 +621,10 @@ class Store:
         return {row["name"]: row["total"] for row in rows}
 
     def last_portal_calls(self):
-        """The latest call of each office on each portal."""
+        """The latest call of each office on each portal that reached it (a call refused as busy did not)."""
         rows = self._report(
-            "select * from calls where id in (select max(id) from calls where portal != '' group by tenant, portal)"
+            "select * from calls where id in (select max(id) from calls where portal != '' and error_code != 'busy' "
+            "group by tenant, portal)"
         )
         return [dict(row) for row in rows]
 

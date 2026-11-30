@@ -75,15 +75,16 @@ def percentile(ordered, share):
 
 def rolled(groups, *columns):
     """``Store.call_groups`` rows added up per distinct value of ``columns`` (none: all of them in one row), most calls
-    first. A group whose columns are all empty is left out."""
+    first. A group whose columns are all empty is left out. ``ocupadas``: calls refused as busy, never started."""
     found = {}
     for group in groups:
         key = tuple(group[column] for column in columns)
         if columns and not any(key):
             continue
-        kept = found.setdefault(key, {"chamadas": 0, "erros": 0, "ultima": 0, "durations": []})
+        kept = found.setdefault(key, {"chamadas": 0, "erros": 0, "ocupadas": 0, "ultima": 0, "durations": []})
         kept["chamadas"] += group["chamadas"]
         kept["erros"] += group["erros"]
+        kept["ocupadas"] += group["ocupadas"]
         kept["ultima"] = max(kept["ultima"], group["ultima"])
         kept["durations"].append(group["durations"])
     listed = []
@@ -94,6 +95,7 @@ def rolled(groups, *columns):
                 **dict(zip(columns, key, strict=True)),
                 "chamadas": kept["chamadas"],
                 "erros": kept["erros"],
+                "ocupadas": kept["ocupadas"],
                 "mediana_ms": percentile(durations, 0.5),
                 "p95_ms": percentile(durations, 0.95),
                 "ultima": kept["ultima"],
