@@ -9,6 +9,7 @@ from unittest import mock
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, keycloak, parsers, tjam, tjpr
+from tests.connectors.projudi.fakes import response
 
 KEY = "tjpr-projudi-1g"
 APP = "https://projudi.tjpr.jus.br/projudi/"
@@ -29,29 +30,24 @@ ENV = {
 }
 
 
-def response(status=200, text="", location=""):
-    return SimpleNamespace(
-        status_code=status, headers={"Location": location} if location else {}, text=text, content=text.encode(), url=""
-    )
-
-
 class Session:
-    def __init__(self, home=HOME, back=MENU):
+    def __init__(self, home=HOME, back=MENU, app=APP, sso=SSO, entry=ENTRY):
         self.home, self.back, self.calls = home, back, []
+        self.app, self.sso, self.entry = app, sso, entry
 
     def _answer(self, method, url):
         self.calls.append((method, url))
         if method == "POST":
-            result = response(302, location=APP + "autenticacao.do?_tj=abc123&code=C")
-        elif url == ENTRY:
-            result = response(302, location=SSO + "protocol/openid-connect/auth")
-        elif url.startswith(SSO):
-            result = response(200, LOGIN)
-        elif url.startswith(ENTRY + "&code="):
+            result = response(302, location=self.entry + "&code=C")
+        elif url == self.entry:
+            result = response(302, location=self.sso + "protocol/openid-connect/auth")
+        elif url.startswith(self.sso):
+            result = response(200, LOGIN.replace(SSO, self.sso))
+        elif url.startswith(self.entry + "&code="):
             result = response(200, self.back)
-        elif url == APP + tjam.DESK:
+        elif url == self.app + tjam.DESK:
             result = response(200, '<a href="usuario/logon.do?actionType=logout">Sair</a>')
-        elif url in (APP, APP + "home.do"):
+        elif url in (self.app, self.app + "home.do"):
             result = response(200, self.home)
         else:
             raise AssertionError(f"unexpected {method} {url}")
@@ -83,33 +79,12 @@ class RrSession(Session):
     """TJRR: the SSO entry is the home page's only option, under ``tjpr/``; the menu is TJAM's ``add_menu`` calls."""
 
     def __init__(self):
-        super().__init__(home=RR_HOME, back=RR_MENU)
-
-    def _answer(self, method, url):
-        self.calls.append((method, url))
-        if method == "POST":
-            result = response(302, location=RR_ENTRY + "&code=C")
-        elif url == RR_ENTRY:
-            result = response(302, location=RR_SSO + "protocol/openid-connect/auth")
-        elif url.startswith(RR_SSO):
-            result = response(200, LOGIN.replace(SSO, RR_SSO))
-        elif url.startswith(RR_ENTRY + "&code="):
-            result = response(200, self.back)
-        elif url == RR_APP + tjam.DESK:
-            result = response(200, '<a href="usuario/logon.do?actionType=logout">Sair</a>')
-        elif url in (RR_APP, RR_APP + "home.do"):
-            result = response(200, self.home)
-        else:
-            raise AssertionError(f"unexpected {method} {url}")
-        result.url = url
-        return result
+        super().__init__(home=RR_HOME, back=RR_MENU, app=RR_APP, sso=RR_SSO, entry=RR_ENTRY)
 
 
 class LoginTest(unittest.TestCase):
     def setUp(self):
-        env = mock.patch.dict(os.environ, ENV)
-        env.start()
-        self.addCleanup(env.stop)
+        self.enterContext(mock.patch.dict(os.environ, ENV))
 
     def test_login_enters_by_the_home_page_link_and_keeps_the_menu(self):
         session = Session()

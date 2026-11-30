@@ -5,7 +5,6 @@ markup; the CAPTCHA answer, cookies, logins and passwords are synthetic. No logg
 "logged in" pages here are hypotheses, as in the adapter.
 """
 
-import dataclasses
 import json
 import os
 import unittest
@@ -16,6 +15,7 @@ from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, server, tjba
 from jurisync.core import errors
 from jurisync.core.session_pool import LoginFailed, LoginRejected
+from tests.connectors.projudi.fakes import wire
 
 KEY = "tjba-projudi-1g"
 APP = "https://projudi.tjba.jus.br/projudi/"
@@ -77,12 +77,7 @@ class FakeSession:
 
 
 def wired(test, env=ENV):
-    patcher = mock.patch.dict(portals.PORTALS, {KEY: dataclasses.replace(portals.PORTALS[KEY], wired=True)})
-    environment = mock.patch.dict(os.environ, env)
-    test.addCleanup(patcher.stop)
-    test.addCleanup(environment.stop)
-    patcher.start()
-    environment.start()
+    wire(test, KEY, env)
 
 
 class RegistryTest(unittest.TestCase):

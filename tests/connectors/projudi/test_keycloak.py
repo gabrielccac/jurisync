@@ -4,11 +4,9 @@ Every page below is synthetic, written from the public Projudi/Keycloak pages an
 Nothing here proves the real portal behaves this way: no authenticated session was ever opened.
 """
 
-import dataclasses
 import functools
 import os
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from jurisync import portals
@@ -16,6 +14,7 @@ from jurisync.connectors.projudi import base, keycloak, server, tjpr
 from jurisync.core import totp
 from jurisync.core.http import UnsafeUrlError
 from jurisync.core.session_pool import LoginRejected
+from tests.connectors.projudi.fakes import FakeSession, override, response, wire
 
 KEY = "tjpr-projudi-1g"
 APP = "https://projudi.tjpr.jus.br/projudi/"
@@ -58,37 +57,6 @@ RESULT_PAGE = f"""<html><body><h2>Processo {NUMBER}</h2><table>
 <tr><td>01/01/2026</td><td>Petição inicial sintética</td></tr></table></body></html>"""
 
 
-def response(status=200, text="", location="", url=""):
-    headers = {"Location": location} if location else {}
-    return SimpleNamespace(status_code=status, headers=headers, text=text, content=text.encode(), url=url)
-
-
-class FakeSession:
-    """Answers each request with ``routes(method, url, kwargs)`` and records it."""
-
-    def __init__(self, routes):
-        self.routes = routes
-        self.calls = []
-
-    def _answer(self, method, url, kwargs):
-        self.calls.append((method, url, kwargs))
-        result = self.routes(method, url, kwargs)
-        result.url = result.url or url
-        return result
-
-    def get(self, url, **kwargs):
-        return self._answer("GET", url, kwargs)
-
-    def post(self, url, **kwargs):
-        return self._answer("POST", url, kwargs)
-
-    def request(self, method, url, **kwargs):
-        return self._answer(method, url, kwargs)
-
-    def posts(self):
-        return [call for call in self.calls if call[0] == "POST"]
-
-
 def login_routes(*, credentials_result="otp", otp_result="app"):
     """The simulated login: entry -> SSO login form -> credentials -> (OTP) -> back to Projudi."""
     pages = {"otp": OTP_PAGE, "login": LOGIN_PAGE, "captcha": CAPTCHA_PAGE, "setup": TOTP_SETUP_PAGE}
@@ -120,20 +88,15 @@ def login_routes(*, credentials_result="otp", otp_result="app"):
 def code_at(test, now, waits=None):
     """The adapter reads its one code at ``now`` (a fake clock) and records any wait instead of sleeping."""
     waits = [] if waits is None else waits
-    patcher = mock.patch.object(
-        keycloak, "fresh_code", functools.partial(totp.fresh_code, clock=lambda: now, sleep=waits.append)
+    test.enterContext(
+        mock.patch.object(
+            keycloak, "fresh_code", functools.partial(totp.fresh_code, clock=lambda: now, sleep=waits.append)
+        )
     )
-    test.addCleanup(patcher.stop)
-    patcher.start()
 
 
 def wired(test):
-    patcher = mock.patch.dict(portals.PORTALS, {KEY: dataclasses.replace(portals.PORTALS[KEY], wired=True)})
-    env = mock.patch.dict(os.environ, ENV)
-    test.addCleanup(patcher.stop)
-    test.addCleanup(env.stop)
-    patcher.start()
-    env.start()
+    wire(test, KEY, ENV)
     code_at(test, MID_WINDOW)
 
 
@@ -219,12 +182,7 @@ class LoginTest(unittest.TestCase):
             self.assertEqual(len(session.posts()), 1)
 
     def test_captcha_before_the_credentials_stops_with_zero_posts(self):
-        def routes(method, url, kwargs):
-            if url.startswith(SSO + "protocol"):
-                return response(200, CAPTCHA_PAGE)
-            return login_routes()(method, url, kwargs)
-
-        session = FakeSession(routes)
+        session = FakeSession(override(login_routes(), lambda url: url.startswith(SSO + "protocol"), CAPTCHA_PAGE))
         with self.assertRaisesRegex(keycloak.HumanVerificationRequired, "precisa de uma pessoa"):
             keycloak.ADAPTER.login(KEY, session=session)
         self.assertEqual(session.posts(), [])
@@ -249,21 +207,12 @@ class LoginTest(unittest.TestCase):
 
     def test_a_form_action_off_the_sso_realm_is_refused(self):
         evil = LOGIN_PAGE.replace(LOGIN_ACTION, "https://sso.projudi.tjpr.jus.br/auth/realms/other/x")
-
-        def routes(method, url, kwargs):
-            if url.startswith(SSO + "protocol"):
-                return response(200, evil)
-            return login_routes()(method, url, kwargs)
-
+        routes = override(login_routes(), lambda url: url.startswith(SSO + "protocol"), evil)
         with self.assertRaises(UnsafeUrlError):
             keycloak.ADAPTER.login(KEY, session=FakeSession(routes))
 
     def test_login_that_lands_on_the_public_home_is_not_authenticated(self):
-        def routes(method, url, kwargs):
-            if url == APP + "home.do":
-                return response(200, PUBLIC_HOME)
-            return login_routes()(method, url, kwargs)
-
+        routes = override(login_routes(), lambda url: url == APP + "home.do", PUBLIC_HOME)
         with self.assertRaisesRegex(RuntimeError, "authenticated page"):
             keycloak.ADAPTER.login(KEY, session=FakeSession(routes))
 
@@ -335,12 +284,7 @@ class ReadsTest(unittest.TestCase):
 
     def test_a_result_list_opens_the_one_entry_that_carries_the_number(self):
         listing = f'<html><a href="{APP}processo/detalhe.do?_tj=eee555">{NUMBER}</a></html>'
-
-        def routes(method, url, kwargs):
-            if url == APP + "processo/detalhe.do?_tj=eee555":
-                return response(200, RESULT_PAGE)
-            return reads_routes(listing)(method, url, kwargs)
-
+        routes = override(reads_routes(listing), lambda url: url == APP + "processo/detalhe.do?_tj=eee555", RESULT_PAGE)
         process = keycloak.ADAPTER.open_process(FakeSession(routes), KEY, NUMBER)
         self.assertEqual(len(process["movements"]), 2)
 
@@ -357,26 +301,16 @@ class ReadsTest(unittest.TestCase):
 
     def test_a_captcha_on_the_search_page_stops_for_a_person(self):
         captcha_search = SEARCH_PAGE.replace("</form>", '<div class="g-recaptcha"></div></form>')
-
-        def routes(method, url, kwargs):
-            if url == APP + "processo/buscaProcessual.do?_tj=aaa111":
-                return response(200, captcha_search)
-            return reads_routes()(method, url, kwargs)
-
-        session = FakeSession(routes)
+        session = FakeSession(
+            override(reads_routes(), lambda url: url == APP + "processo/buscaProcessual.do?_tj=aaa111", captcha_search)
+        )
         with self.assertRaises(keycloak.HumanVerificationRequired):
             keycloak.ADAPTER.open_process(session, KEY, NUMBER)
         self.assertEqual([call for call in session.calls if call[0] == "POST"], [])
 
     def test_a_link_on_another_host_is_never_followed(self):
         home = HOME.replace(APP + "processo/buscaProcessual.do;jsessionid=ABC?_tj=aaa111", "https://evil.invalid/x")
-
-        def routes(method, url, kwargs):
-            if url.startswith(APP + "home.do"):
-                return response(200, home)
-            return reads_routes()(method, url, kwargs)
-
-        session = FakeSession(routes)
+        session = FakeSession(override(reads_routes(), lambda url: url.startswith(APP + "home.do"), home))
         with self.assertRaises(base.ProjudiParseError):
             keycloak.ADAPTER.open_process(session, KEY, NUMBER)
         self.assertFalse(any("evil" in call[1] for call in session.calls))
@@ -436,12 +370,7 @@ def rr_routes(*, credentials_result="otp", login_page=None):
 
 
 def wired_rr(test):
-    patcher = mock.patch.dict(portals.PORTALS, {RR_KEY: dataclasses.replace(portals.PORTALS[RR_KEY], wired=True)})
-    env = mock.patch.dict(os.environ, RR_ENV)
-    test.addCleanup(patcher.stop)
-    test.addCleanup(env.stop)
-    patcher.start()
-    env.start()
+    wire(test, RR_KEY, RR_ENV)
     code_at(test, MID_WINDOW)
 
 
