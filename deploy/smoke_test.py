@@ -37,11 +37,12 @@ PROBES = {
     "stj": "stj_get_process",
     "tucujuris": "tucujuris_list_processes",
     "jpe": "jpe_list_processes",
+    "tjnet": "tjnet_list_processes",
     "advbox": "advbox_list_members",
     "juridiq": "juridiq_list_users",
 }
 # Served together at /tribunais/mcp (registry ``group``); any other system has its own /<name>/mcp.
-COURTS = {"pje", "eproc", "esaj", "projudi", "stj", "tucujuris", "jpe", "djen"}
+COURTS = {"pje", "eproc", "esaj", "projudi", "stj", "tucujuris", "jpe", "tjnet", "djen"}
 failures = []
 
 

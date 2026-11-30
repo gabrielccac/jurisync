@@ -28,7 +28,16 @@ from jurisync.paths import REPO_ROOT
 
 # Methods a customer may declare. Connectors decide how each one logs in. "a3_totp" is the A3 (a token, or a cloud A3
 # such as Certisign's desktopID through PJE_A3_MODULE) plus the portal's TOTP, on PJe and Eproc.
-METHODS = ("password_totp", "certificate_totp", "certificate_mtls", "certificate_challenge", "browser_totp", "a3_totp")
+# "password_email" is a password whose second factor is a code mailed to the lawyer (TJSE tjnet).
+METHODS = (
+    "password_totp",
+    "password_email",
+    "certificate_totp",
+    "certificate_mtls",
+    "certificate_challenge",
+    "browser_totp",
+    "a3_totp",
+)
 # Systems whose portals switch to the A1 login with <PREFIX>_CERT (Portal.uses_certificate), and the methods that mean
 # it. The switch only acts where an A1 is configured: an A3 login (PJE_AUTH/EPROC_AUTH=a3) is chosen before it.
 CERTIFICATE_SYSTEMS = ("pje", "eproc")

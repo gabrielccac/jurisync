@@ -79,6 +79,7 @@ CONNECTORS = {
         Connector("stj", "STJ", group=COURTS),
         Connector("tucujuris", "Tucujuris", group=COURTS),
         Connector("jpe", "JPe", group=COURTS),
+        Connector("tjnet", "Portal do Advogado TJSE", group=COURTS),
         Connector("djen", "DJEN", close=None, group=COURTS),
         Connector(
             "advbox",

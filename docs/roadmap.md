@@ -24,7 +24,7 @@ Documento único de planejamento. Substitui `implementation-plan.md`, `rollout-p
   `hosted/` leem. Ferramentas de rascunho do PJe (`pje_draft_*`) só na máquina do escritório; escrita de ADVBOX e
   Juridiq só com `ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` do próprio escritório.
 
-**Conectores** (`registry.py`): PJe (inclusive PJe-JT/KZ), Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe, DJEN, ADVBOX,
+**Conectores** (`registry.py`): PJe (inclusive PJe-JT/KZ), Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe, tjnet (Portal do Advogado do TJSE), DJEN, ADVBOX,
 Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local) e o cliente MindChat
 (`connectors/mindchat/api.py`, usado pelo fluxo de petições).
 
