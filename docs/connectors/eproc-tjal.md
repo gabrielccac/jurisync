@@ -45,5 +45,16 @@ Nenhuma ciência foi dada, nenhum documento aberto, nenhum dispositivo liberado.
 O "Local eproc certificate login form was not returned" do `tjms-eproc-1g` (27/11) tem causa própria, não a do TJAL: o
 conector mandava o TJMS para o formulário local (`_local_certificate_login`), mas a raiz do eproc do TJMS agora
 redireciona ao Keycloak (`sso-eproc.tjms.jus.br`, certificado em `certificado-sso-eproc.tjms.jus.br`, botão
-`document.location.host`). O TJMS saiu de `LOCAL_CERTIFICATE` e segue o fluxo Keycloak; falta um login ao vivo para
-confirmar. O TJMG 2G continua com o formulário local.
+`document.location.host`). O TJMS saiu de `LOCAL_CERTIFICATE` e segue o fluxo Keycloak. O TJMG 2G continua com o
+formulário local. A exceção que liberava `mtls.tjms.jus.br/priv/login_cert.php` no `require_login_url` saiu junto: a
+página de login de 30/11/2026 manda o certificado para `certificado-sso-eproc.tjms.jus.br`, que já é host SSO do próprio
+tribunal, e nenhum outro host do TJMS é aceito.
+
+## Revalidação ao vivo (30/11/2026, JURI-35, só leitura, um login por portal)
+
+| Portal | Conta | Contadores | Intimações | Processos | Audiências |
+|---|---|---|---|---|---|
+| `tjal-eproc-1g` | A1 + TOTP `Eproc/TJAL` (Hérica) | ok, 9 itens do painel | ok, 0 nas 5 filas | ok, 0 | ok, 0 |
+| `tjms-eproc-1g` | A1 + TOTP `Eproc/TJMS` (Juliana), fluxo Keycloak | ok, 9 itens do painel | ok, 0 nas 5 filas | ok, 3, formato comum (`processNumber`, datas ISO, partes `{pole, role, name}`) | ok, 1, `start` ISO |
+
+Nenhum processo, expediente ou documento foi aberto e nenhuma ciência foi dada.

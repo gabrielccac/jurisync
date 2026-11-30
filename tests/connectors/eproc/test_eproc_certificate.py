@@ -81,17 +81,11 @@ class CertificateLoginTest(unittest.TestCase):
         with self.assertRaises(UnsafeUrlError):
             certificate._certificate_url(button, LOGIN, self.config)
 
-    def test_tjms_certificate_host_is_bound_to_its_exact_login_path(self):
-        config = portals.Portal(
-            "tjms-eproc-1g", "eproc", "TJMS", "1g", "eproc1g.tjms.jus.br", "/eproc/", "certificate_totp"
-        )
-        allowed = "https://mtls.tjms.jus.br/priv/login_cert.php?state=example"
-        certificate.require_login_url(config, allowed)
-        for url in (allowed.replace("https:", "http:"), allowed.replace("login_cert.php", "other.php")):
-            with self.subTest(url=url), self.assertRaises(UnsafeUrlError):
-                certificate.require_login_url(config, url)
+    def test_tjms_certificate_login_stays_on_its_keycloak_hosts(self):
+        config = portals.eproc("tjms-eproc-1g")
+        certificate.require_login_url(config, "https://certificado-sso-eproc.tjms.jus.br/realms/eproc/protocol/x")
         with self.assertRaises(UnsafeUrlError):
-            certificate.require_login_url(self.config, allowed)
+            certificate.require_login_url(config, "https://mtls.tjms.jus.br/priv/login_cert.php?state=example")
 
     def test_forms_are_read_with_their_hidden_fields(self):
         html = '<form id="kc-x509-login-info" action="/auth?a=1"><input name="login" value="x"><input></form>'
@@ -99,8 +93,8 @@ class CertificateLoginTest(unittest.TestCase):
         self.assertEqual((action, fields), ("https://eproc-sso.trf4.jus.br/auth?a=1", {"login": "x"}))
         self.assertEqual(certificate._form(html, LOGIN, self.config, "other"), (None, {}))
 
-    def test_tjms_local_certificate_and_otp_do_not_release_device(self):
-        config = portals.eproc("tjms-eproc-1g")
+    def test_local_certificate_and_otp_do_not_release_device(self):
+        config = portals.eproc("tjmg-2g")
         page = SimpleNamespace(
             status_code=200,
             url=config.login_url,

@@ -122,8 +122,6 @@ def require_login_url(config, value):
     """
     hosts = {config.host, BROKER_HOST}
     host = (urllib.parse.urlsplit(value or "").hostname or "").lower()
-    if config.key == "tjms-eproc-1g" and host == "mtls.tjms.jus.br":
-        return require_url(value, hosts={host}, path="/priv/login_cert.php", label="TJMS certificate login")
     if host and host == MTLS_HOSTS.get(config.key):
         path = urllib.parse.urlsplit(value).path
         if path not in {config.root + page for page in MTLS_PAGES}:
@@ -454,7 +452,7 @@ LOCAL_CERTIFICATE = {"tjmg-2g"}
 
 
 def _local_certificate_login(session, config, key, cert, chain, account):
-    """TJMG 2G (and TJMS 1G before its Keycloak) use the local certificate form, not Keycloak."""
+    """TJMG 2G uses the local certificate form, not Keycloak."""
     page = _follow(
         session, config, session.get(config.login_url, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT)
     )
