@@ -1,7 +1,6 @@
 """Eproc MCP server for every configured Eproc portal. Read-only toward the portal, except that opening the document
-of a pending intimação may register its ciência: eproc_get_process refuses that, with nothing opened, unless the
-caller passes acknowledgeCiencia (or the customer set ``[eproc] ciencia_on_read = "allow"``), and always reports
-what it did in its ``ciencia`` block.
+of a pending intimação may register its ciência. eproc_get_process never refuses for that: it reads the lawyer's
+pending queues first and reports what the read did in its ``ciencia`` block, for the client's agent to decide.
 
 Each portal keeps its own session: the Selenium login runs once per portal;
 later calls reuse the authenticated cookies and re-read the panel. A call the portal answers with its login page
@@ -53,7 +52,7 @@ from jurisync.core.mcp import (
 )
 from jurisync.core.responses import DATES, ENVELOPE, dated, listing
 from jurisync.core.session_pool import SessionExpired, SessionPool
-from jurisync.customers import ciencia_on_read, load_env_file
+from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
 
@@ -89,11 +88,6 @@ def expired(result):
     if "session_expired" in result.get("diagnostics", []):
         raise SessionExpired("eproc session expired")
     return result
-
-
-def _allow_ciencia(requested):
-    """An explicit acknowledgeCiencia wins; otherwise the customer's ``[eproc] ciencia_on_read`` setting decides."""
-    return ciencia_on_read(system="eproc") == "allow" if requested is None else requested
 
 
 def create_server(keys=None):
@@ -455,17 +449,15 @@ def create_server(keys=None):
         title="Get Eproc process context",
         description=(
             "Read an Eproc process: parties, events, document inventory and the texts of documentIds (no document is "
-            "opened without them). Ciência: opening a document of a process with a citação/intimação awaiting "
-            "ciência in the lawyer's pending queues may register the ciência and start the deadline, so documentIds "
-            "are refused with nothing opened (error starts 'ciência pending') without acknowledgeCiencia; when the "
-            "queues could not be read in full they are refused too (error starts 'ciência not checked'): retry later "
-            "or acknowledge. "
-            + ciencia.AUTHORIZATION
-            + ". settings.toml [eproc] ciencia_on_read = 'allow' opens them by default. The ciencia block, checked "
-            "against the pending queues: estado 'nenhuma' (nothing pending involved), 'pendente' (one awaits "
-            "ciência, no document opened), 'dada' (opened with acknowledgeCiencia: the ciência may be registered and "
-            "the deadline started) or 'desconhecida' (opened with acknowledgeCiencia, queues not checked; motivo "
-            "says why), with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task. "
+            "opened without them). "
+            + ciencia.NOTICE
+            + ": here, opening documentIds of a process with a citação/intimação awaiting ciência in the lawyer's "
+            "pending queues (cienciaPendente in eproc_list_intimacoes); a call without documentIds opens nothing and "
+            "its ciencia block says whether one is pending. The ciencia block, checked against the pending queues "
+            "before anything is opened: estado 'nenhuma' (nothing pending involved), 'pendente' (one awaits ciência, "
+            "no document opened), 'dada' (documents opened while one awaited ciência: it may be registered and the "
+            "deadline started) or 'desconhecida' (documents opened, queues not read to their end; motivo says why), "
+            "with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task. "
             "prazos: the deadline of every intimação event (eventId, refersTo, party, days, status "
             "aberto/fechado/aguardando_abertura, closedBy, start and end ISO dates, djenAvailable/djenPublished). "
             "metadata.additionalInformation: the Informações Adicionais (justiça gratuita, sigilo, prevenção, valor "
@@ -476,7 +468,7 @@ def create_server(keys=None):
             "inventory='tree' always lists it, 'timeline' never (one request less). With the Árvore, documentInventory "
             "shows 150 entries and inventory.next gives the arguments for the rest (inventoryOffset; documentIds empty and "
             "save false, so nothing is opened again); a timeline-only inventory comes whole. Documents found in the Árvore "
-            "are opened under the same ciência rule. timeline[].dateTime, documentInventory[].date, metadata.cover.filedAt, "
+            "are reported in the same ciencia block. timeline[].dateTime, documentInventory[].date, metadata.cover.filedAt, "
             "audiencias start/end, prazos[].dateTime and the ciencia block's intimacoes and eventos: " + DATES
         ),
         annotations=MAY_GIVE_CIENCIA,
@@ -506,7 +498,7 @@ def create_server(keys=None):
         ] = False,
         acknowledgeCiencia: Annotated[
             bool | None,
-            Field(description=ciencia.ACKNOWLEDGE),
+            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
         ] = None,
         inventory: Annotated[
             Literal["auto", "timeline", "tree"],
@@ -526,7 +518,6 @@ def create_server(keys=None):
                 scope,
                 documentIds or None,
                 save=save,
-                acknowledge_ciencia=_allow_ciencia(acknowledgeCiencia),
                 inventory=inventory,
                 inventory_offset=inventoryOffset,
                 **context,
@@ -546,7 +537,7 @@ def create_server(keys=None):
             dated(row, *QUEUE_DATES)
         for marker in block.get("eventos") or []:
             dated(marker, "dateTime")
-        return result
+        return ciencia.ignored(result, acknowledgeCiencia)
 
     return server
 
