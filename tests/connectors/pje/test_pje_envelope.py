@@ -64,6 +64,20 @@ class EnvelopeTest(unittest.TestCase):
         result = {"items": [], "total": 120, "jurisdictions": [jurisdiction], "complete": False}
         self.assertEqual(self.call("pje_list_processes", result)["next"], {"maxPages": 6})
 
+    def test_items_beyond_the_budget_come_with_next_offset(self):
+        items = [{"processNumber": f"{n:07d}-00.2026.4.05.8300", "classe": "x" * 600} for n in range(150)]
+        result = {"items": items, "total": 150, "jurisdictions": [], "notRead": ["Comarca Fictícia"], "complete": False}
+        first = self.call("pje_list_processes", result, maxPages=2)
+        size = len(server.compact(first))
+        self.assertLess(size, server.BUDGET)
+        shown = first["returned"]
+        self.assertTrue(0 < shown < 150)
+        self.assertEqual((first["total"], first["next"]), (150, {"offset": shown}))
+        second = self.call("pje_list_processes", result, maxPages=2, offset=shown)
+        self.assertEqual(second["items"][0]["processNumber"], items[shown]["processNumber"])
+        self.assertEqual(second["items"][-1]["processNumber"], items[-1]["processNumber"])
+        self.assertEqual(second["next"], {"regions": ["Comarca Fictícia"], "maxPages": 2, "offset": 0})
+
 
 if __name__ == "__main__":
     unittest.main()
