@@ -68,9 +68,6 @@ from jurisync.portals import PORTAL_HELP, with_portal_note
 
 log = logging.getLogger(__name__)
 
-# Connectors whose accounts come from the office's credential scope: every registry connector. Anything else (filing)
-# still reads the server's own environment and would serve every office with one account, so it is refused.
-TENANT_READY = tuple(registry.CONNECTORS)
 # Tools that only work on the office's computer (PJe drafts: the run folders and the writes stay local).
 LOCAL_ONLY_TOOLS = {name: set(connector.local_only_tools) for name, connector in registry.CONNECTORS.items()}
 # Writes an office gets only with its own grant (vault entry or customer profile, never the server's environment):
@@ -434,7 +431,9 @@ def flag(name):
 
 
 def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_tenant=None):
-    """Return ``(app, close callbacks)``. ``load(name)`` returns ``(MCPServer, close)``; defaults to serve.load.
+    """Return ``(app, close callbacks)``. ``load(name)`` returns ``(MCPServer, close)``; defaults to ``hosted_load``,
+    which knows only the registry's connectors: each reads its accounts from the office's credential scope. Anything
+    else (filing) reads the server's own environment and is refused there as unknown.
 
     ``open_tenant`` is for a short test only: the connectors answer without a token and act for that tenant, so anyone
     who knows the URL uses its portal credentials.
@@ -443,9 +442,6 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         raise ValueError(f"Unknown tenant {open_tenant}")
     if open_tenant is not None and os.environ.get(DEV_FLAG) != "1":
         raise ValueError(f"Serving without sign-in is for development only: set {DEV_FLAG}=1")
-    refused = [name for name in connectors if name not in TENANT_READY]
-    if refused:
-        raise ValueError(f"Not ready for several offices yet: {', '.join(refused)}")
     if load is None:
         load = hosted_load
     base_url = base_url.rstrip("/")

@@ -401,7 +401,7 @@ def serve(args):
     import uvicorn
 
     from jurisync.core.http import enable_request_logging
-    from jurisync.hosted.app import TENANT_READY, build_app
+    from jurisync.hosted.app import build_app
 
     with open_store() as store:
         vault = open_vault()
@@ -417,7 +417,7 @@ def serve(args):
                 file=sys.stderr,
             )
         app, closers = build_app(
-            args.base_url, store, vault, args.connectors or TENANT_READY, open_tenant=args.open_tenant
+            args.base_url, store, vault, args.connectors or tuple(registry.CONNECTORS), open_tenant=args.open_tenant
         )
         try:
             uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
@@ -516,7 +516,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
     run.add_argument("--base-url", required=True, help="endereço público, ex. https://mcp.exemplo.com.br")
     run.add_argument("--host", default="127.0.0.1")
     run.add_argument("--port", type=int, default=8080)
-    run.add_argument("--connectors", nargs="+", help="default: every connector ready for several offices")
+    run.add_argument("--connectors", nargs="+", help="default: every connector of the registry")
     run.add_argument(
         "--open-tenant", help="SÓ PARA TESTE: dispensa o login e atende como este escritório quem tiver o endereço"
     )

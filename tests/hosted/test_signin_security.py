@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import os
@@ -74,10 +75,10 @@ class SignInCase(unittest.TestCase):
             return made
 
         servers = {"fake": server("fake"), "other": server("other")}
-        with (
-            mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", **self.environment}),
-            mock.patch.multiple("jurisync.hosted.app", TENANT_READY=("fake", "other"), **self.patches),
-        ):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", **self.environment}))
+            for name, value in self.patches.items():
+                stack.enter_context(mock.patch(f"jurisync.hosted.app.{name}", value))
             self.app, _ = build_app(
                 BASE, self.store, self.vault, list(servers), load=lambda name: (servers[name], None)
             )

@@ -136,11 +136,8 @@ def resolve_files(values, directory):
     return out
 
 
-def plan_office(customer, values, *, name=None, ready=None):
+def plan_office(customer, values, *, name=None):
     """The office's plan from its profile and the names in its own .env (values are only checked for presence)."""
-    from jurisync.hosted.app import TENANT_READY
-
-    ready = TENANT_READY if ready is None else ready
     setups = customers.load_setup(customer)
     mode, reason = customers.hosted_mode(customer)
     if mode == "local":
@@ -158,9 +155,6 @@ def plan_office(customer, values, *, name=None, ready=None):
         config = portals.get(key)
         if is_a3(setup):
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
-            continue
-        if config.system not in ready:
-            plan.skipped[key] = f"{config.system} ainda não atende vários escritórios no servidor"
             continue
         missing = [group for group in setup.secrets if not group_present(group, values)]
         if missing:
