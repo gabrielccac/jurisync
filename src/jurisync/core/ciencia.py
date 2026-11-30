@@ -36,18 +36,6 @@ def ignored(result, acknowledge):
     return result
 
 
-# Projudi still gates on acknowledgeCiencia until JURI-28 retires it there; then these two go too.
-AUTHORIZATION = (
-    "Ask the user first, unless they already authorized it in advance (a standing instruction such as a scheduled "
-    "task's prompt or 'pode dar ciência nas leituras'); then repeat the call with acknowledgeCiencia=true without "
-    "asking again, and still relay the ciencia block's aviso to the user and note it in the task"
-)
-ACKNOWLEDGE = (
-    "Leave empty. true opens what may register a pending ciência and start the deadline; only with the user's "
-    "authorization, given now or in advance (see the tool description)."
-)
-
-
 def report(state, aviso="", intimacoes=()):
     if state not in STATES:
         raise ValueError(f"ciência state must be one of {', '.join(STATES)}")
