@@ -8,6 +8,10 @@ ciencia_on_read = "ask"
 [eproc]
 ciencia_on_read = "ask"
 
+# Projudi: a mesma regra para abrir um processo (capa, documentos) com comunicação aguardando ciência.
+[projudi]
+ciencia_on_read = "ask"
+
 # "hosted" (padrão): o escritório usa o servidor hospedado. "local": fica no computador do escritório (token A3, por
 # exemplo); o servidor só lembra dele, sem credenciais, usuários nem ferramentas.
 [hosted]

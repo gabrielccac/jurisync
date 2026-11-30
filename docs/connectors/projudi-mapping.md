@@ -83,3 +83,19 @@ Regras:
 - TJAM: rotas autenticadas de busca/movimentações/documentos não mapeadas.
 - Nenhum tribunal além do TJGO expôs A1/mTLS na sondagem pública.
 - Consulta pública com captcha não serve de fallback automatizado.
+
+## Formato comum e trava de ciência (30/11/2026, JURI-26 Frente B)
+
+- **Respostas** (docs/padroes.md, seção 6): as listas (`projudi_list_intimacoes`, `projudi_list_processes`,
+  `projudi_list_audiencias`) mantêm os grupos de antes (`items`, `lists`, `groups`, `categories`, `diario`) e
+  ganham `returned`, `total` e `next`: `{"maxPages": n}` quando uma lista parou em `maxPages` com páginas sobrando
+  (antes o TJPR cortava em 200 linhas sem avisar) e `{"offset": n}` quando as linhas lidas não cabem nos 60k da
+  resposta. Toda linha traz `processNumber` (no TJGO, o número curto da lista, repetido em `shortNumber`), datas ISO
+  com `<campo>Text` por um ciclo e `null` no vazio, e `parties: [{pole, role, name}]` ao lado de `partes`. As linhas
+  do TJGO ganham `cienciaPendente`. O `projudi_get_process` traz `processNumber` (TJGO também `shortNumber`), partes
+  com `pole` e datas ISO nos movimentos e nas tabelas do recurso.
+- **Trava**: `projudi_get_process` e `projudi_list_documents` abrem o processo, então fazem a mesma checagem das
+  leituras de documento **antes** da busca: com comunicação aguardando ciência (ou listas ilegíveis) recusam sem abrir
+  nada, salvo `acknowledgeCiencia` ou `[projudi] ciencia_on_read = "allow"` no `settings.toml` do escritório, que
+  também vale para `projudi_read_documents` e `projudi_download_document`. Toda resposta traz o bloco `ciencia`. Se
+  abrir a capa registra ciência nunca foi observado; o conector trata como se registrasse.

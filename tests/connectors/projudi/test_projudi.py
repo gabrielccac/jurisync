@@ -474,7 +474,7 @@ class ServerTest(unittest.TestCase):
         portal = listed["projudi_get_process"].input_schema["properties"]["portal"]
         self.assertEqual((portal.get("default"), portal.get("enum", [portal.get("const")])), ("tjam-1g", ["tjam-1g"]))
 
-    def test_tools_take_a_portal_and_only_the_document_reads_are_not_read_only(self):
+    def test_tools_take_a_portal_and_only_what_opens_a_process_is_not_read_only(self):
         async def tools():
             async with Client(server.create_server()) as client:
                 return {tool.name: tool for tool in (await client.list_tools()).tools}
@@ -492,7 +492,8 @@ class ServerTest(unittest.TestCase):
                 "projudi_read_documents",
             ],
         )
-        reads = {"projudi_download_document", "projudi_read_documents"}
+        # Opening the process itself may count as reading a pending intimação: the same lock as the documents.
+        reads = {"projudi_download_document", "projudi_get_process", "projudi_list_documents", "projudi_read_documents"}
         for tool in listed.values():
             with self.subTest(tool=tool.name):
                 # A download writes a file and, like a read, may register a ciência once acknowledged.

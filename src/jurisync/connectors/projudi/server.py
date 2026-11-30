@@ -34,7 +34,7 @@ from jurisync.core.mcp import (
 )
 from jurisync.core.responses import DATES, ENVELOPE, fitted
 from jurisync.core.session_pool import SessionPool
-from jurisync.customers import load_env_file
+from jurisync.customers import ciencia_on_read, load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
 DEFAULT_PORTAL = "tjgo-1g"
@@ -48,9 +48,18 @@ CIENCIA_GUARD = (
     "Refused, nothing opened, while a communication of the process may await ciência (see "
     "projudi_list_intimacoes): opening it may register the party's ciência and start the deadline. Also refused "
     f"when those lists could not be read in full ('ciência not checked'). {ciencia.AUTHORIZATION}. "
-    "ciencia.estado: 'nenhuma' (nothing pending "
-    "opened), 'pendente' (refused; intimacoes lists what awaits), 'dada' (ciência may be registered) or "
+    "settings.toml [projudi] ciencia_on_read = 'allow' opens them by default. ciencia.estado: 'nenhuma' (nothing "
+    "pending opened), 'pendente' (refused; intimacoes lists what awaits), 'dada' (ciência may be registered) or "
     "'desconhecida' (acknowledged, lists unreadable)."
+)
+# projudi_get_process and projudi_list_documents open the process itself: the same check, before the search.
+PROCESS_GUARD = (
+    "Ciência: the process is opened only after the lawyer's pending lists are checked, as for projudi_read_documents "
+    "(whether opening the process itself registers a ciência was never observed, so it is treated as if it did): "
+    "refused, nothing opened, while a communication of it may await ciência or the lists could not be read, unless "
+    f"acknowledgeCiencia or settings.toml [projudi] ciencia_on_read = 'allow'. {ciencia.AUTHORIZATION}. The answer "
+    "carries the ciencia block (estado nenhuma, pendente, dada or desconhecida, with aviso): unless 'nenhuma', tell "
+    "the user and note it in the task."
 )
 # The download repeats the rule in short; the full one is on projudi_read_documents.
 CIENCIA_SHORT = (
@@ -58,6 +67,11 @@ CIENCIA_SHORT = (
     "ciência may be pending; tell the user the aviso and note it in the task."
 )
 ACKNOWLEDGE = Field(description=ciencia.ACKNOWLEDGE)
+
+
+def _allow_ciencia(requested):
+    """An explicit acknowledgeCiencia wins; otherwise the customer's ``[projudi] ciencia_on_read`` setting decides."""
+    return ciencia_on_read(system="projudi") == "allow" if requested is None else requested
 
 
 def adapter_for(portal):
@@ -120,7 +134,15 @@ def _documents(index):
     ]
 
 
-def get_process(adapter, session, portal, process_number, include_documents, include_intimacoes=True):
+def checked_once(adapter, session, portal, process_number, acknowledge, checked):
+    """The ciência check of this call, run once before anything of the process is opened: a call repeated after a new
+    login keeps the first answer, since what that try opened may no longer be pending."""
+    if not checked:
+        checked.append(base.check_ciencia(adapter, session, portal, process_number, _allow_ciencia(acknowledge)))
+    return checked[0]
+
+
+def get_process(adapter, session, portal, process_number, include_documents, include_intimacoes=True, *, ciencia):
     process, index = base.load_process(adapter, session, portal, process_number, documents=include_documents)
     details = getattr(adapter, "process_details", None)
     if details is not None:
@@ -133,11 +155,12 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
         if not all("files" in movement for movement in process["movements"]):
             # The page and the index could not be paired safely: report the index on its own.
             result["documentMovements"] = _documents(index)
+    result["ciencia"] = ciencia
     result["notice"] = UNTRUSTED
     return common.process(result)
 
 
-def list_documents(adapter, session, portal, process_number, movement_id):
+def list_documents(adapter, session, portal, process_number, movement_id, *, ciencia):
     process, index = base.load_process(adapter, session, portal, process_number)
     number = process["number"]
     if movement_id:
@@ -151,13 +174,21 @@ def list_documents(adapter, session, portal, process_number, movement_id):
             "number": number,
             "movementId": movement_id,
             "files": files,
+            "ciencia": ciencia,
             "notice": UNTRUSTED,
         }
     if all("files" in movement for movement in process["movements"]):
         movements = [common.dates(_public_movement(movement)) for movement in process["movements"] if movement["files"]]
     else:
         movements = [entry for entry in _documents(index) if entry["files"]]
-    return {"success": True, "processNumber": number, "number": number, "movements": movements, "notice": UNTRUSTED}
+    return {
+        "success": True,
+        "processNumber": number,
+        "number": number,
+        "movements": movements,
+        "ciencia": ciencia,
+        "notice": UNTRUSTED,
+    }
 
 
 MAX_PAGES = 50
@@ -249,9 +280,10 @@ def create_server(keys=None):
             "grau one adds the Dados do Processo tab to fields (valor da causa, situação, trânsito em julgado) and "
             "additionalData; with include_intimacoes each movement lists its intimacoes (destinatario, prazo, "
             "dataLeitura, leituraAutomatica, dataDecurso, status, djen), read from the movement's list, which "
-            "registers no reading. Read-only."
+            f"registers no reading. processNumber (TJGO: also shortNumber), parties [{{pole, role, name}}]. {DATES} "
+            f"{PROCESS_GUARD} Changes nothing in Projudi except, possibly, that ciência."
         ),
-        annotations=READ_ONLY,
+        annotations=MAY_GIVE_CIENCIA,
     )
     def projudi_get_process(
         process_number: Annotated[str, number_field],
@@ -263,22 +295,27 @@ def create_server(keys=None):
                 description="Desk-list portals: each movement's intimações (one request per movement that has them)."
             ),
         ] = True,
+        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
-        return call(
-            portal,
-            lambda adapter, session: get_process(
-                adapter, session, portal, process_number, include_documents, include_intimacoes
-            ),
-        )
+        checked = []
+
+        def read(adapter, session):
+            block = checked_once(adapter, session, portal, process_number, acknowledgeCiencia, checked)
+            return get_process(
+                adapter, session, portal, process_number, include_documents, include_intimacoes, ciencia=block
+            )
+
+        return open_documents(portal, read)
 
     @server.tool(
         name="projudi_list_documents",
         title="List Projudi documents",
         description=(
             "List a Projudi process' files by movement, without opening them; with movement_id, that movement's "
-            "files with type, signer and whether the account may open them. Read-only."
+            "files with type, signer and whether the account may open them. Opens the process, so: "
+            f"{PROCESS_GUARD} Changes nothing in Projudi except, possibly, that ciência."
         ),
-        annotations=READ_ONLY,
+        annotations=MAY_GIVE_CIENCIA,
     )
     def projudi_list_documents(
         process_number: Annotated[str, number_field],
@@ -286,10 +323,15 @@ def create_server(keys=None):
         movement_id: Annotated[
             str | None, Field(description="A movementId; omit for every movement with files.")
         ] = None,
+        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
-        return call(
-            portal, lambda adapter, session: list_documents(adapter, session, portal, process_number, movement_id)
-        )
+        checked = []
+
+        def read(adapter, session):
+            block = checked_once(adapter, session, portal, process_number, acknowledgeCiencia, checked)
+            return list_documents(adapter, session, portal, process_number, movement_id, ciencia=block)
+
+        return open_documents(portal, read)
 
     @server.tool(
         name="projudi_read_documents",
@@ -313,8 +355,7 @@ def create_server(keys=None):
         checked = []
 
         def read(adapter, session):
-            if not checked:
-                checked.append(base.check_ciencia(adapter, session, portal, process_number, bool(acknowledgeCiencia)))
+            checked_once(adapter, session, portal, process_number, acknowledgeCiencia, checked)
             number, documents, ciencia = base.read_documents(
                 adapter, session, portal, process_number, document_ids, ciencia=checked[0]
             )
@@ -348,8 +389,7 @@ def create_server(keys=None):
         checked = []
 
         def read(adapter, session):
-            if not checked:
-                checked.append(base.check_ciencia(adapter, session, portal, process_number, bool(acknowledgeCiencia)))
+            checked_once(adapter, session, portal, process_number, acknowledgeCiencia, checked)
             saved = base.download_document(adapter, session, portal, process_number, document_id, ciencia=checked[0])
             return {"success": True, **saved}
 
