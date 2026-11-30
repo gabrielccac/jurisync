@@ -31,3 +31,11 @@ from jurisync.core.redaction import mask_cpf
 )
 def test_mask_cpf(value, expected):
     assert mask_cpf(value) == expected
+
+
+def test_mask_email_keeps_the_first_letter_and_the_domain():
+    from jurisync.core.redaction import mask_email
+
+    assert mask_email("fulana.teste@example.com") == "f***@example.com"
+    assert mask_email("contato: a@b.example.org; ok") == "contato: a***@b.example.org; ok"
+    assert mask_email(None) is None and mask_email("sem e-mail") == "sem e-mail"

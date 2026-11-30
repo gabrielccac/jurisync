@@ -312,28 +312,18 @@ class SessionAndReadsTest(unittest.TestCase):
         content, _ = tjam.ADAPTER.download(session, KEY, "1001", file["hash"])
         self.assertTrue(content.startswith(b"%PDF-"))
 
-    def test_a_pending_intimacao_opens_only_when_acknowledged(self):
+    def test_a_pending_intimacao_is_read_and_reported(self):
         session = FakeSession(self.routes(agenda=AGENDA_PENDING))
-        with self.assertRaises(base.CienciaPending) as refused:
-            base.read_documents(tjam.ADAPTER, session, KEY, NUMBER, ["1001"])
-        self.assertEqual(refused.exception.ciencia["estado"], "pendente")
-        self.assertIn("acknowledgeCiencia=true", str(refused.exception))
-        self.assertFalse(any("arquivo.do" in call[1] or "pesquisar" in call[1] for call in session.calls))
-        _, documents, ciencia = base.read_documents(
-            tjam.ADAPTER, session, KEY, NUMBER, ["1001"], acknowledge_ciencia=True
-        )
+        _, documents, ciencia = base.read_documents(tjam.ADAPTER, session, KEY, NUMBER, ["1001"])
         self.assertEqual((documents[0]["format"], ciencia["estado"]), ("pdf", "dada"))
+        self.assertIn("aviso", ciencia)
         self.assertEqual(ciencia["intimacoes"][0]["process"], NUMBER)
         with self.assertRaises(ValueError):
             tjam.ADAPTER.download_url(KEY, "1001", "../evil")
 
-    def test_an_unreadable_agenda_is_unchecked_and_never_a_dead_end(self):
+    def test_an_unreadable_agenda_is_reported_unknown_and_never_a_dead_end(self):
         session = FakeSession(self.routes(agenda="<html>outra página</html>"))
-        with self.assertRaises(base.CienciaUnchecked):
-            base.read_documents(tjam.ADAPTER, session, KEY, NUMBER, ["1001"])
-        _, documents, ciencia = base.read_documents(
-            tjam.ADAPTER, session, KEY, NUMBER, ["1001"], acknowledge_ciencia=True
-        )
+        _, documents, ciencia = base.read_documents(tjam.ADAPTER, session, KEY, NUMBER, ["1001"])
         self.assertEqual((documents[0]["format"], ciencia["estado"]), ("pdf", "desconhecida"))
 
 

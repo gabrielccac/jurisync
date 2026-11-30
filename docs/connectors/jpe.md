@@ -69,8 +69,8 @@ mensagem do SSO (`core.keycloak.credential_failure`).
 | `jpe_list_intimacoes(status)` | menu Comunicações > Pendentes de Leitura / Pendentes de Manifestação / Lidas / Manifestadas / Sem Manifestação (Decurso de Prazo); grade "Processo CNJ, Processo TJ, Classe, Envio, Órgão Julgador, Destinatário, Finalidade, Urgente" |
 | `jpe_list_processes(query)` | menu Consulta Processo > Meus Processos (processos ativos em que a conta é representante), todas as páginas pelo "Ir" do paginador ("N resultados, página X de Y"), até 20 páginas; número TJ com o sufixo `/001` (17 dígitos) |
 | `jpe_get_process(process_number, include_documents)` | linha da Consulta → botão de visualizar → janela "Dados Processo" (abas Dados de Origem, Dados Básicos, Partes, Petições e Documentos, Andamentos) |
-| `jpe_read_documents(process_number, document_ids, acknowledgeCiencia)` | aba Petições e Documentos → botão de baixar de cada linha |
-| `jpe_download_document(process_number, document_id, acknowledgeCiencia)` | idem; salva em `JURISYNC_DOCUMENTS_DIR` |
+| `jpe_read_documents(process_number, document_ids)` | aba Petições e Documentos → botão de baixar de cada linha |
+| `jpe_download_document(process_number, document_id)` | idem; salva em `JURISYNC_DOCUMENTS_DIR` |
 
 ## Regras de segurança
 
@@ -81,9 +81,9 @@ mensagem do SSO (`core.keycloak.credential_failure`).
   justificativa, "Acesso de Terceiros" ou comunicação.
 - **Comunicação nunca é aberta.** Pelo manual, abrir os documentos de uma comunicação ou os "dados da comunicação"
   registra a leitura. O conector só lista as grades de comunicações.
-- **Ciência:** documento de processo que tem comunicação "Pendente de Leitura" é recusado (`CienciaPending`), e
-  também quando essa lista não pôde ser lida inteira (`CienciaUnchecked`), salvo `acknowledgeCiencia=true` com o
-  aviso no resultado.
+- **Ciência:** antes de abrir um documento, a lista "Pendentes de Leitura" é lida. Nada é recusado por isso
+  (JURI-31): processo com comunicação pendente dá `ciencia.estado = "dada"`, lista que não pôde ser lida inteira dá
+  `desconhecida` com `motivo`. `acknowledgeCiencia` é aceito e ignorado por um ciclo.
 - **Processo de terceiro nunca é aberto.** Só processos da lista inicial da Consulta (os que a conta representa).
   Se a página pedir justificativa de acesso, a chamada para (`ThirdPartyAccess`) sem enviar nada.
 

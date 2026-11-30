@@ -32,6 +32,7 @@ def test_process_tab_reads_each_hearing_without_who_held_it():
         {
             "data": "2026-01-22",
             "hora": "15:00",
+            "start": "2026-01-22T15:00:00",
             "tipo": "Instrução",
             "orgaoJulgador": "26ª Vara Federal CE",
             "sala": "Fórum social - sala 4 - 26ª Vara",
@@ -113,6 +114,7 @@ def test_parse_pauta_keeps_the_process_id_and_drops_the_access_key():
         {
             "data": "2026-09-02",
             "hora": "10:30",
+            "start": "2026-09-02T10:30:00",
             "processNumber": NUMBER_A,
             "processId": "31",
             "classe": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
@@ -120,7 +122,7 @@ def test_parse_pauta_keeps_the_process_id_and_drops_the_access_key():
             "orgaoJulgador": "7ª Vara Federal AL",
             "tipo": "Instrução",
             "sala": "Subseção 7ª Vara Federal - TITULAR (Manhã)",
-            "situacao": "Designada",
+            "situacao": "designada",
         }
     ]
     assert "SECRET" not in str(items)
@@ -249,4 +251,114 @@ def test_read_pauta_refuses_a_reversed_interval_and_panels_without_it():
     with pytest.raises(ValueError):
         audiencias.read_pauta(Mock(), "trf5-1g", "2027-01-01", "2026-01-01")
     with pytest.raises(ValueError, match="no Pauta"):
-        audiencias.read_pauta(Mock(), "trt7-1g", "2026-01-01", "2026-02-01")
+        audiencias.read_pauta(Mock(), "trf5-legacy", "2026-01-01", "2026-02-01")
+
+
+# PJe-JT "Minha Pauta" (TRT3 1G, 30/11/2026, anonymized): the status is a code beside its description.
+KZ_PAUTA_ROW = {
+    "id": 1,
+    "dataInicio": "2026-12-03T09:40:00",
+    "dataFim": "2026-12-03T09:50:00",
+    "salaAudiencia": {"nome": "Sala Virtual 1"},
+    "status": "M",
+    "statusDescricao": "Designada",
+    "processo": {
+        "id": 1000001,
+        "numero": "0000001-00.2026.5.07.0001",
+        "classeJudicial": {"descricao": "Ação Trabalhista - Rito Ordinário", "sigla": "ATOrd"},
+        "orgaoJulgador": {"descricao": "Vara do Trabalho de Teste"},
+    },
+    "tipo": {"descricao": "Inicial por videoconferência", "isVirtual": True},
+    "poloAtivo": {"nome": "AUTOR TESTE", "representaVarios": True},
+    "poloPassivo": {"nome": "REU TESTE", "representaVarios": False},
+    "urlAudienciaVirtual": "https://meet.example.jus.br/sala-2",
+    "idProcesso": 1000001,
+    "nrProcesso": "0000001-00.2026.5.07.0001",
+}
+
+
+class KzSession:
+    def __init__(self, pages):
+        self.pages, self.calls = pages, []
+
+    def get(self, url, params=None, **kwargs):
+        path = url.split("pje.trt7.jus.br", 1)[1]
+        self.calls.append((path, dict(params or {})))
+        if path.endswith("/token/refresh"):
+            from tests.connectors.pje.test_pje_kz import Response, token
+
+            return Response(201, {"access_token": token()})
+        from tests.connectors.pje.test_pje_kz import Response
+
+        return Response(body=self.pages[params["numeroPagina"] - 1])
+
+
+def test_the_pjejt_pauta_reads_minha_pauta_in_the_pauta_shape():
+    first = {"pagina": 1, "qtdPaginas": 2, "totalRegistros": 2, "resultado": [KZ_PAUTA_ROW]}
+    cancelled = {**KZ_PAUTA_ROW, "dataInicio": "2026-12-01T08:00:00", "status": "C", "statusDescricao": "Cancelada",
+                 "urlAudienciaVirtual": None}  # fmt: skip
+    second = {"pagina": 2, "qtdPaginas": 2, "totalRegistros": 2, "resultado": [cancelled]}
+    session = KzSession([first, second])
+    result = audiencias.read_pauta(session, "trt7-1g", "2026-11-30", "2027-02-28")
+    assert (result["total"], result["returned"], result["complete"]) == (2, 2, True)
+    assert [item["situacao"] for item in result["items"]] == ["cancelada", "designada"]
+    item = result["items"][1]
+    assert item == {
+        "data": "2026-12-03",
+        "hora": "09:40",
+        "start": "2026-12-03T09:40:00",
+        "end": "2026-12-03T09:50:00",
+        "processNumber": "0000001-00.2026.5.07.0001",
+        "processId": "1000001",
+        "classe": "Ação Trabalhista - Rito Ordinário",
+        "partes": "AUTOR TESTE e outros X REU TESTE",
+        "orgaoJulgador": "Vara do Trabalho de Teste",
+        "tipo": "Inicial por videoconferência",
+        "virtual": True,
+        "sala": "Sala Virtual 1",
+        "situacao": "designada",
+        "linkSalaVirtual": "https://meet.example.jus.br/sala-2",
+    }
+    pauta = [params for path, params in session.calls if path.endswith("/pauta-usuarios-externos")]
+    assert [p["numeroPagina"] for p in pauta] == [1, 2] and pauta[0]["dataInicio"] == "2026-11-30"
+    assert all(path.endswith(("/pauta-usuarios-externos", "/token/refresh")) for path, _ in session.calls)
+
+
+def test_the_pjejt_pauta_stops_at_max_pages_and_says_it_is_incomplete():
+    page = {"pagina": 1, "qtdPaginas": 3, "totalRegistros": 45, "resultado": [KZ_PAUTA_ROW] * 20}
+    result = audiencias.read_pauta(KzSession([page, page, page]), "trt7-1g", "2026-11-30", "2027-02-28", max_pages=1)
+    assert (result["returned"], result["total"], result["complete"], result["pages"]) == (20, 45, False, 3)
+    # One page that counts a row it does not carry (TRT15, qtdPaginas 0) stops instead of asking forever.
+    empty = {"pagina": 2, "qtdPaginas": 0, "totalRegistros": 1, "resultado": []}
+    assert audiencias.read_pauta(KzSession([empty]), "trt7-1g", "2026-11-30", "2027-02-28")["complete"] is False
+
+
+def test_a_pjejt_process_lists_its_hearings_with_its_room():
+    from jurisync.connectors.pje import kz
+    from tests.connectors.pje.test_pje_kz import Response
+
+    row = {"id": 5, "dataInicio": "2026-09-28T10:30:00", "dataFim": "2026-09-28T11:30:00", "salaFisica": {"nome": "Sala 2"},
+           "status": "Realizada", "tipo": {"descricao": "Instrução", "isVirtual": False},
+           "processo": {"orgaoJulgador": {"descricao": "Vara do Trabalho de Teste"}}}  # fmt: skip
+
+    class Api:
+        def __init__(self, response):
+            self.response = response
+
+        def get(self, path, params=None, *, label):
+            return self.response
+
+    (item,) = kz.read_process_hearings(Api(Response(body=[row])), "1")
+    assert (item["start"], item["sala"], item["situacao"], item["orgaoJulgador"]) == (
+        "2026-09-28T10:30:00",
+        "Sala 2",
+        "realizada",
+        "Vara do Trabalho de Teste",
+    )
+    assert kz.read_process_hearings(Api(Response(204, None, text="")), "1") == []
+
+
+def test_a_pauta_without_a_count_reads_to_its_last_page():
+    page = {"pagina": 1, "qtdPaginas": 3, "resultado": [KZ_PAUTA_ROW]}
+    result = audiencias.read_pauta(KzSession([page, page, page]), "trt7-1g", "2026-11-30", "2027-02-28")
+    assert (result["returned"], result["total"], result["complete"]) == (3, None, False)

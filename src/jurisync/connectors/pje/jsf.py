@@ -12,6 +12,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
+from jurisync.core.errors import PortalError
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request, same_endpoint
 from jurisync.core.jsf import a4j_submit, jsf_data, response_html  # noqa: F401 - a4j_submit: PJe modules import it here
 from jurisync.core.session_pool import SessionExpired
@@ -145,6 +146,15 @@ def check_page(response, expected_url, label, *, require_state=False):
     if 300 <= response.status_code < 400 or location:
         if LOGIN_LOCATION.search(location):
             raise SessionExpired(f"{label} redirected to the login page; the session expired")
+        if urlsplit(location).path.endswith("/errorUnexpected.seam"):
+            # TJMG (30/11/2026): one account's Acervo, pauta and process search all went there while its panel read
+            # fine and another account opened them. A new login would not change it.
+            raise PortalError(
+                f"{label} answered the portal's 'Erro inesperado' page (errorUnexpected.seam): a portal error for this "
+                "page and account, not an expired session",
+                next_step="não repita agora nem refaça o login; avise o usuário que o portal recusou esta tela para "
+                "esta conta e tente mais tarde.",
+            )
         raise Redirected(f"{label} redirected; session may have expired", location)
     if not same_endpoint(getattr(response, "url", expected_url) or expected_url, expected_url):
         raise RuntimeError(f"{label} returned an unexpected URL")

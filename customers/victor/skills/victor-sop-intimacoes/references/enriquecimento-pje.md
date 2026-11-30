@@ -70,22 +70,20 @@ por destinatário e é a ponte entre a comunicação DJEN e o PJe:
    expediente, o texto completo do ato e os `anexos` (documentId e título; leia-os com
    `pje_read_documents`). Use para: nomeação de perícia (anexo do ato), mandados,
    intimações com anexo (proposta, laudo, cálculo).
-4. **Ciência pendente exige permissão.** Abrir o ato (ou ler o documento da intimação com
-   `pje_read_documents`) de uma comunicação com ciência pendente pode registrar a ciência da
-   parte e iniciar o prazo. As duas ferramentas leem tudo o mais por padrão, mas recusam esses
-   casos e a mensagem lista os expedientes. **Só repita a chamada com
-   `acknowledgeCiencia=true` com autorização do usuário**: um sim agora, ou uma instrução dada
-   antes (o prompt da rotina agendada, ou "pode dar ciência nas leituras"), sem perguntar de
-   novo. Sem autorização, pergunte; sem o sim, use apenas o texto DJEN.
-   O cliente pode liberar a leitura sem perguntar em `customers/<cliente>/settings.toml`
-   (`[pje] ciencia_on_read = "allow"`). Nesse caso, e também quando o usuário autorizou, o
-   resultado traz `ciencia.estado: "dada"` e `ciencia.intimacoes` (expedientes que estavam
-   pendentes quando foram lidos), com o `ciencia.aviso`: **avise no chat e registre na descrição da tarefa** a linha `Ciência possivelmente registrada
-   na leitura em {data}: expediente {id}, prazo {limite}`.
-   Se a aba Expedientes não puder ser lida (ou não por inteiro), a leitura também é recusada
-   sem abrir nada (erro começando por `ciência not checked`): tente de novo mais tarde ou
-   pergunte ao usuário como acima. Lido com `acknowledgeCiencia=true` nessa situação, o
-   resultado traz `ciencia.estado: "desconhecida"` (a verificação não pôde ser feita): diga isso na nota.
+4. **Ciência pendente: pergunte antes de abrir.** Abrir o ato (`pje_read_expediente_ato`) ou ler
+   o documento da intimação (`pje_read_documents`) de uma comunicação com ciência pendente pode
+   registrar a ciência da parte e iniciar o prazo. As ferramentas **não recusam** essas leituras:
+   quem decide é você, antes de chamar. Confira os expedientes (`pje_get_process` ou
+   `pje_list_intimacoes`): sem `cienciaDada` (`cienciaPendente`), só abra com autorização do
+   usuário, um sim agora ou uma instrução dada antes (o prompt da rotina agendada, ou "pode dar
+   ciência nas leituras"), sem perguntar de novo. Sem autorização, pergunte; sem o sim, use
+   apenas o texto DJEN. Trate do mesmo jeito `expedientes.complete: false` (não dá para saber
+   o que está pendente).
+   Depois da leitura, o resultado diz o que aconteceu no bloco `ciencia`: `"dada"` com
+   `ciencia.intimacoes` (expedientes que estavam pendentes quando foram lidos) e o
+   `ciencia.aviso`: **avise no chat e registre na descrição da tarefa** a linha `Ciência possivelmente registrada
+   na leitura em {data}: expediente {id}, prazo {limite}`. `"desconhecida"` (com `motivo`): a aba
+   Expedientes não pôde ser lida por inteiro e a ciência pode ter sido registrada; diga isso na nota.
    `ciencia.estado: "nenhuma"` (nada pendente foi lido) não pede aviso.
 
 Limites (verificados em 09/10/2026): a aba mostra só comunicações de 1º grau (Turma

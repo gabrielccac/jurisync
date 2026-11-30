@@ -7,8 +7,19 @@ from jurisync import registry
 from jurisync.core import mcp
 from jurisync.workflows.filing import server as filing
 
-# Opens documents of a process that may have a pending intimação, without an acknowledgeCiencia parameter.
-OPENS_DOCUMENTS = {"eproc_get_process"}
+# Opens acts or documents that may register a pending ciência. No portal refuses those reads (JURI-31), so the
+# annotation is what tells the client the read can change the portal's state.
+OPENS_DOCUMENTS = {
+    "pje_read_documents",
+    "pje_read_expediente_ato",
+    "eproc_get_process",
+    "tucujuris_get_process",
+    "tucujuris_list_documents",
+    "tucujuris_read_documents",
+    "tucujuris_download_document",
+    "jpe_read_documents",
+    "jpe_download_document",
+}
 
 
 def all_tools():
