@@ -9,6 +9,7 @@ from mcp.client.client import Client
 from jurisync.connectors.eproc import client, server
 from jurisync.connectors.eproc.parsers import parse_hearing_list
 from jurisync.core.session_pool import SessionExpired
+from tests.connectors.eproc.fakes import by_hash
 
 BASE = "https://eproc1g.tjmg.jus.br/eproc/"
 PANEL_URL = BASE + "controlador.php?acao=painel_adv_listar&hash=p"
@@ -61,28 +62,6 @@ CONCILIATIONS = page(
 )
 
 
-class Response:
-    def __init__(self, body):
-        self.status_code = 200
-        self.content = body.encode("iso-8859-1")
-        self.url = BASE
-        self.headers = {}
-
-
-class Portal:
-    def __init__(self, **pages):
-        self.pages = pages
-        self.urls = []
-
-    def request(self, method, url, **kwargs):
-        self.urls.append(url)
-        self.posts = [*getattr(self, "posts", []), kwargs["data"]] if method == "POST" else getattr(self, "posts", [])
-        return Response(self.pages[url.split("hash=")[1]])
-
-    def close(self):
-        pass
-
-
 class HearingListTest(unittest.TestCase):
     def test_rows_read_number_court_parties_place_and_times(self):
         parsed = parse_hearing_list(HEARINGS, BASE)
@@ -112,7 +91,7 @@ class HearingListTest(unittest.TestCase):
         self.assertFalse(parse_hearing_list("<html>erro</html>", BASE)["pagination"]["complete"])
 
     def test_both_lists_come_together_soonest_first(self):
-        portal = Portal(a=HEARINGS, c=CONCILIATIONS)
+        portal = by_hash(a=HEARINGS, c=CONCILIATIONS)
         result = client.list_hearings(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
         self.assertTrue(result["success"])
         self.assertEqual(
@@ -128,13 +107,15 @@ class HearingListTest(unittest.TestCase):
 
     def test_a_panel_without_the_conciliation_list_says_so(self):
         panel = PANEL.split('<a href="controlador.php?acao=audiencia_futura_conciliacao')[0]
-        result = client.list_hearings(session=Portal(a=page()), panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g")
+        result = client.list_hearings(
+            session=by_hash(a=page()), panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g"
+        )
         self.assertTrue(result["success"])
         self.assertEqual(result["audiencias"], [])
         self.assertEqual(result["lists"][1]["problem"], "not in the panel")
 
     def test_a_login_page_expires_the_session(self):
-        portal = Portal(a='<input name="username">', c=CONCILIATIONS)
+        portal = by_hash(a='<input name="username">', c=CONCILIATIONS)
         with self.assertRaises(SessionExpired):
             client.list_hearings(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
 
@@ -171,7 +152,7 @@ def held(session, **kwargs):
 
 class HearingSituationsTest(unittest.TestCase):
     def test_held_lists_latest_first(self):
-        portal = Portal(r=page(row(FIRST, "10/03/2026 14:00:00")), rc=page(row(SECOND, "20/05/2026 09:30:00")))
+        portal = by_hash(r=page(row(FIRST, "10/03/2026 14:00:00")), rc=page(row(SECOND, "20/05/2026 09:30:00")))
         result = held(portal)
         self.assertEqual(
             [url.split("acao=")[1].split("&")[0] for url in portal.urls],
@@ -191,13 +172,13 @@ class HearingSituationsTest(unittest.TestCase):
         )
 
     def test_kind_and_process_number_narrow_the_read(self):
-        portal = Portal(r=page(row(FIRST, "10/03/2026 14:00:00"), row(SECOND, "11/03/2026 14:00:00")))
+        portal = by_hash(r=page(row(FIRST, "10/03/2026 14:00:00"), row(SECOND, "11/03/2026 14:00:00")))
         result = held(portal, kind="audiencia", process_number=SECOND)
         self.assertEqual(len(portal.urls), 1)
         self.assertEqual([item["processNumber"] for item in result["audiencias"]], [SECOND])
         self.assertEqual(result["total"], 1)
         not_held = client.list_hearings(
-            "not_held", "conciliacao", session=Portal(), panel_html=HELD_PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
+            "not_held", "conciliacao", session=by_hash(), panel_html=HELD_PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertEqual(
             not_held["lists"], [{"kind": "conciliacao", "count": 0, "complete": False, "problem": "not in the panel"}]
@@ -206,7 +187,7 @@ class HearingSituationsTest(unittest.TestCase):
 
     def test_upcoming_stays_the_default(self):
         result = client.list_hearings(
-            session=Portal(a=HEARINGS, c=CONCILIATIONS), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
+            session=by_hash(a=HEARINGS, c=CONCILIATIONS), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertEqual(result["situation"], "upcoming")
         self.assertEqual([item["kind"] for item in result["audiencias"]], ["conciliacao", "audiencia"])
@@ -214,10 +195,10 @@ class HearingSituationsTest(unittest.TestCase):
     def test_pages_follow_the_list_pager_up_to_max_pages(self):
         first = paged([row(FIRST, "10/03/2026 14:00:00")], page_index=0, pages=2, total=2)
         second = paged([row(SECOND, "09/03/2026 14:00:00")], page_index=1, pages=2, total=2)
-        result = held(Portal(r=first), kind="audiencia")
+        result = held(by_hash(r=first), kind="audiencia")
         self.assertEqual((result["returned"], result["total"], result["next"]), (1, 2, {"maxPages": 2}))
         self.assertFalse(result["lists"][0]["complete"])
-        portal = Portal(r=first, p1=second)
+        portal = by_hash(r=first, p1=second)
         result = held(portal, kind="audiencia", max_pages=2)
         self.assertIn("acao=audiencia_realizada_listar", portal.urls[1])
         self.assertEqual(dict(portal.posts[0])["hdnInfraPaginaAtual"], "1")
@@ -229,30 +210,30 @@ class HearingSituationsTest(unittest.TestCase):
     def test_an_answer_over_the_budget_is_cut_with_an_offset_to_go_on(self):
         rows = [row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * 300)] * 300
         portal_page = page(*rows)
-        result = held(Portal(r=portal_page), kind="audiencia")
+        result = held(by_hash(r=portal_page), kind="audiencia")
         seen = result["returned"]
         self.assertLess(seen, 300)
         while result["next"]:
             self.assertLess(len(client.compact(result)), client.BUDGET)
-            result = held(Portal(r=portal_page), kind="audiencia", offset=result["next"]["offset"])
+            result = held(by_hash(r=portal_page), kind="audiencia", offset=result["next"]["offset"])
             seen += result["returned"]
         self.assertEqual(seen, 300)
 
     def test_a_caption_counting_more_rows_than_read_is_not_complete(self):
         one_of_many = page(row(FIRST, "10/03/2026 14:00:00")).replace("(1 registros)", "(843 registros - 1 a 500)")
-        result = held(Portal(r=one_of_many), kind="audiencia")
+        result = held(by_hash(r=one_of_many), kind="audiencia")
         self.assertFalse(result["lists"][0]["complete"])
         self.assertEqual(result["total"], 843)
-        filtered = held(Portal(r=one_of_many), kind="audiencia", process_number=FIRST)
+        filtered = held(by_hash(r=one_of_many), kind="audiencia", process_number=FIRST)
         self.assertEqual((filtered["returned"], filtered["total"]), (1, None))
 
     def test_one_item_over_the_budget_comes_alone_and_next_moves_on(self):
         huge = row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * client.BUDGET)
         rows = page(huge, row(SECOND, "11/03/2026 14:00:00"))
-        result = held(Portal(r=rows), kind="audiencia")
+        result = held(by_hash(r=rows), kind="audiencia")
         self.assertEqual(result["returned"], 1)
         self.assertEqual(result["next"], {"maxPages": 1, "offset": 1})
-        rest = held(Portal(r=rows), kind="audiencia", offset=1)
+        rest = held(by_hash(r=rows), kind="audiencia", offset=1)
         self.assertEqual((rest["returned"], rest["next"]), (1, None))
 
     def test_items_without_a_date_come_last_in_every_order(self):
@@ -260,15 +241,15 @@ class HearingSituationsTest(unittest.TestCase):
             row(FIRST, "10/03/2026 14:00:00").replace("10/03/2026 14:00:00", "").replace("10/03/2026 17:00:00", "")
         )
         rows = page(undated, row(SECOND, "11/03/2026 14:00:00"), row(FIRST, "12/03/2026 14:00:00"))
-        result = held(Portal(r=rows), kind="audiencia")
+        result = held(by_hash(r=rows), kind="audiencia")
         self.assertEqual([item["date"] for item in result["audiencias"]], ["2026-03-12", "2026-03-11", None])
         upcoming = client.list_hearings(
-            "upcoming", "audiencia", session=Portal(a=rows), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
+            "upcoming", "audiencia", session=by_hash(a=rows), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertEqual([item["date"] for item in upcoming["audiencias"]], ["2026-03-11", "2026-03-12", None])
 
     def test_another_layout_is_a_problem_not_an_empty_list(self):
-        result = held(Portal(r="<html><h1>Outra tela</h1></html>"), kind="audiencia")
+        result = held(by_hash(r="<html><h1>Outra tela</h1></html>"), kind="audiencia")
         self.assertFalse(result["success"])
         self.assertEqual(result["lists"][0]["problem"], "layout not recognized")
 
@@ -276,7 +257,7 @@ class HearingSituationsTest(unittest.TestCase):
         for arguments in ({"situation": "all"}, {"kind": "pericia"}, {"process_number": "123"}, {"max_pages": 0}):
             with self.assertRaises(ValueError):
                 client.list_hearings(
-                    session=Portal(), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g", **arguments
+                    session=by_hash(), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g", **arguments
                 )
 
 
@@ -295,7 +276,7 @@ class HearingWriteGuardTest(unittest.TestCase):
 
     def test_a_pager_form_pointing_elsewhere_is_never_posted(self):
         first = paged([row(FIRST, "10/03/2026 14:00:00")], page_index=0, pages=2, action="intimacao_pauta_confirmar")
-        portal = Portal(r=first)
+        portal = by_hash(r=first)
         with self.assertRaises(RuntimeError):
             held(portal, kind="audiencia", max_pages=2)
         self.assertEqual(len(portal.urls), 1)

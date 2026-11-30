@@ -4,6 +4,7 @@ import unittest
 
 from jurisync.connectors.eproc import client
 from jurisync.connectors.eproc.parsers import parse_panel, report_filter_request
+from tests.connectors.eproc.fakes import Session
 
 BASE = "https://eproc1g.tjmg.jus.br/eproc/"
 PANEL_URL = BASE + "controlador.php?acao=painel_adv_listar&hash=p"
@@ -42,29 +43,8 @@ def report(prazo="T", archived=False):
     )
 
 
-class Response:
-    def __init__(self, body):
-        self.status_code = 200
-        self.content = body.encode("iso-8859-1")
-        self.url = BASE
-        self.headers = {}
-
-
-class Portal:
-    def __init__(self, filtered=None):
-        self.filtered = filtered or report("A", archived=True)
-        self.calls = []
-
-    def request(self, method, url, data=None, **_kwargs):
-        self.calls.append((method, url, data))
-        return Response(self.filtered if method == "POST" else report())
-
-    def close(self):
-        pass
-
-
 def listing(**filters):
-    portal = Portal()
+    portal = Session(route=lambda method, url, data: report("A", archived=True) if method == "POST" else report())
     result = client.list_processes(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g", **filters)
     return result, portal.calls
 

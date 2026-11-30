@@ -4,6 +4,7 @@ import unittest
 
 from jurisync.connectors.eproc import client
 from jurisync.core import intimacao
+from tests.connectors.eproc.fakes import by_hash
 
 BASE = "https://eproc1g.tjmg.jus.br/eproc/"
 PANEL_URL = BASE + "controlador.php?acao=painel_adv_listar&hash=p"
@@ -41,29 +42,8 @@ OPEN = queue(
 )
 
 
-class Response:
-    def __init__(self, body):
-        self.status_code = 200
-        self.content = body.encode("iso-8859-1")
-        self.url = BASE
-        self.headers = {}
-
-
-class Portal:
-    def __init__(self, **pages):
-        self.pages = pages
-        self.urls = []
-
-    def request(self, method, url, **_kwargs):
-        self.urls.append(url)
-        return Response(self.pages[url.split("hash=")[1]])
-
-    def close(self):
-        pass
-
-
 def listing(queue_name=None, **pages):
-    portal = Portal(**pages)
+    portal = by_hash(**pages)
     result = client.list_notices(queue_name, session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
     return result, portal.urls
 
@@ -137,7 +117,7 @@ class AttentionListTest(unittest.TestCase):
     def test_expired_rows_carry_the_portal_final_date(self):
         expired = queue(row("0000004-75.2026.8.13.0024", "", "", "07/10/2026 23:59:59", expired=True), expired=True)
         panel = PANEL + '<a href="controlador.php?acao=citacao_intimacao_decurso_prazo_listar&amp;hash=d">67</a>'
-        portal = Portal(d=expired)
+        portal = by_hash(d=expired)
         result = client.list_notices(
             "expired_deadline", session=portal, panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g"
         )

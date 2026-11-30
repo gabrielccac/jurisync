@@ -2,31 +2,10 @@ import unittest
 from unittest.mock import patch
 
 from jurisync.connectors.eproc import client
+from tests.connectors.eproc.fakes import Response, Session
 
 NUMBER = "0000001-23.2026.4.04.7207"
 BASE = "https://eproc.jfsc.jus.br/eprocV2/"
-
-
-class Response:
-    def __init__(self, status=200, body="", url=BASE, headers=None):
-        self.status_code = status
-        self.content = body.encode("iso-8859-1")
-        self.url = url
-        self.headers = headers or {}
-
-
-class Session:
-    def __init__(self, responses):
-        self.responses = iter(responses)
-        self.calls = []
-        self.closed = False
-
-    def request(self, method, url, **kwargs):
-        self.calls.append((method, url, kwargs))
-        return next(self.responses)
-
-    def close(self):
-        self.closed = True
 
 
 class EprocClientTests(unittest.TestCase):
@@ -42,15 +21,13 @@ class EprocClientTests(unittest.TestCase):
 
     def test_fetch_process_follows_only_same_host_search_redirect(self):
         session = Session(
-            [
-                Response(
-                    302,
-                    url=BASE + "controlador.php?acao=processo_pesquisa_rapida",
-                    headers={"Location": "controlador.php?acao=processo_selecionar&hash=opaque"},
-                ),
-                Response(200, "<html>detail</html>"),
-                Response(200, "<html>events</html>"),
-            ]
+            Response(
+                status=302,
+                url=BASE + "controlador.php?acao=processo_pesquisa_rapida",
+                headers={"Location": "controlador.php?acao=processo_selecionar&hash=opaque"},
+            ),
+            "<html>detail</html>",
+            "<html>events</html>",
         )
         with (
             patch.object(
@@ -90,12 +67,12 @@ class EprocClientTests(unittest.TestCase):
         self.assertEqual(result["processNumber"], NUMBER)
         self.assertNotIn("hash", str(result))
         self.assertNotIn("url", str(result))
-        self.assertEqual(session.calls[0][2]["data"]["btnPesquisaRapidaSubmit"], "")
+        self.assertEqual(session.calls[0][2]["btnPesquisaRapidaSubmit"], "")
         self.assertEqual([call[0] for call in session.calls], ["POST", "GET", "POST"])
 
     def test_search_form_is_replayed_and_process_redirect_action_is_required(self):
         session = Session(
-            [Response(302, url=BASE, headers={"Location": "controlador.php?acao=painel_adv_listar&hash=opaque"})]
+            Response(status=302, url=BASE, headers={"Location": "controlador.php?acao=painel_adv_listar&hash=opaque"})
         )
         panel = {
             "quickSearch": {
@@ -111,12 +88,12 @@ class EprocClientTests(unittest.TestCase):
         with patch.object(client, "parse_panel", return_value=panel), self.assertRaises(RuntimeError):
             client.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertEqual(
-            session.calls[0][2]["data"],
+            session.calls[0][2],
             {"live_number": NUMBER, "live_submit": "Pesquisar", "live_return": "live_target"},
         )
 
     def test_http_200_login_body_is_session_expiry(self):
-        session = Session([Response(200, '<form id="login"><input name="username"></form>')])
+        session = Session('<form id="login"><input name="username"></form>')
         with patch.object(
             client,
             "parse_panel",
@@ -128,10 +105,8 @@ class EprocClientTests(unittest.TestCase):
 
     def test_process_number_mismatch_is_not_success(self):
         session = Session(
-            [
-                Response(302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=x"}),
-                Response(200, "detail"),
-            ]
+            Response(status=302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=x"}),
+            "detail",
         )
         panel = {
             "quickSearch": {
@@ -158,7 +133,7 @@ class EprocClientTests(unittest.TestCase):
 
     def test_search_redirect_to_consulta_processual_is_not_found(self):
         session = Session(
-            [Response(302, url=BASE, headers={"Location": "controlador.php?acao=processo_consultar&hash=x"})]
+            Response(status=302, url=BASE, headers={"Location": "controlador.php?acao=processo_consultar&hash=x"})
         )
         panel = {
             "quickSearch": {
@@ -180,7 +155,7 @@ class EprocClientTests(unittest.TestCase):
             client.require_route(BASE + "controlador.php?acao=processo_consultar", portal="jfsc")
 
     def test_queue_uses_parser_pagination_and_does_not_claim_complete(self):
-        session = Session([Response(200, "queue")])
+        session = Session("queue")
         with (
             patch.object(
                 client,
@@ -203,12 +178,10 @@ class EprocClientTests(unittest.TestCase):
     def test_event_ajax_pages_are_bounded_combined_and_reported(self):
         event_url = "controlador_ajax.php?acao_ajax=montar_tabela_eventos_filtrados&hash=e"
         session = Session(
-            [
-                Response(302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=p"}),
-                Response(200, "detail"),
-                Response(200, "events0"),
-                Response(200, "events1"),
-            ]
+            Response(status=302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=p"}),
+            "detail",
+            "events0",
+            "events1",
         )
         panel = {
             "quickSearch": {
@@ -248,18 +221,16 @@ class EprocClientTests(unittest.TestCase):
         self.assertTrue(result["pagination"]["complete"])
         self.assertEqual(result["pagination"]["loadedPages"], 2)
         self.assertEqual(result["documentInventory"], [{"id": "12"}])
-        self.assertNotIn("pagina", session.calls[2][2]["data"])
-        self.assertEqual(session.calls[3][2]["data"]["pagina"], "1")
+        self.assertNotIn("pagina", session.calls[2][2])
+        self.assertEqual(session.calls[3][2]["pagina"], "1")
         self.assertTrue(all("controlador_ajax.php" in call[1] for call in session.calls[2:]))
 
     def test_latest_scope_reads_selected_documents_from_the_whole_inventory(self):
         """documentIds with scope=latest: the timeline keeps the newest date, the ids come from every event."""
         old_document = "711786363359989443565919639536"  # eproc ids run to 30 digits
         session = Session(
-            [
-                Response(302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=p"}),
-                Response(200, "detail"),
-            ]
+            Response(status=302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=p"}),
+            "detail",
         )
         panel = {
             "quickSearch": {
@@ -299,11 +270,9 @@ class EprocClientTests(unittest.TestCase):
 
     def test_document_tokens_are_not_exposed(self):
         session = Session(
-            [
-                Response(302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=p"}),
-                Response(200, "detail"),
-                Response(200, "events"),
-            ]
+            Response(status=302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=p"}),
+            "detail",
+            "events",
         )
         panel = {
             "quickSearch": {
@@ -341,7 +310,7 @@ class EprocClientTests(unittest.TestCase):
         self.assertEqual(result["documentInventory"], [{"id": "9"}])
 
     def test_http_200_single_quote_login_form_is_session_expiry(self):
-        session = Session([Response(200, "<form><input name='username'></form>")])
+        session = Session("<form><input name='username'></form>")
         with patch.object(
             client,
             "parse_panel",
@@ -393,7 +362,7 @@ class QueueKindsTest(unittest.TestCase):
 
     def test_unknown_kind_is_rejected(self):
         with self.assertRaises(ValueError):
-            client.list_notices("bogus", session=Session([]), panel_html="", panel_url=BASE, portal="jfsc")
+            client.list_notices("bogus", session=Session(), panel_html="", panel_url=BASE, portal="jfsc")
 
     def test_panel_endpoint_without_advertised_action_raises(self):
         with self.assertRaises(RuntimeError):

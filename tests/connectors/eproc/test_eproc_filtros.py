@@ -7,6 +7,7 @@ from mcp.client.client import Client
 from jurisync.connectors.eproc import client, filtros, server
 from jurisync.connectors.eproc.parsers import report_filter_request
 from jurisync.core.errors import InputError
+from tests.connectors.eproc.fakes import Session
 
 BASE = "https://eproc1g.trf6.jus.br/eproc/"
 PANEL = '<a href="controlador.php?acao=relatorio_processo_procurador_listar&amp;hash=private">Relação de Processos</a>'
@@ -42,26 +43,6 @@ FORM = """
 """
 FIRST = "5000001-00.2026.4.06.3800"
 FILTERED = "5000002-00.2026.4.06.3800"
-
-
-class Response:
-    status_code = 200
-
-    def __init__(self, body):
-        self.content = body.encode("iso-8859-1")
-
-
-class Session:
-    def __init__(self, *bodies):
-        self.bodies = iter(bodies)
-        self.calls = []
-
-    def request(self, method, url, **kwargs):
-        self.calls.append((method, url, dict(kwargs.get("data") or [])))
-        return Response(next(self.bodies))
-
-    def close(self):
-        pass
 
 
 def page(number=FIRST):
@@ -167,7 +148,7 @@ class IntimationDateTests(unittest.TestCase):
             session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", date_from="01/11/2026"
         )
         self.assertEqual([method for method, *_ in session.calls], ["GET", "POST"])
-        self.assertEqual(session.calls[1][2]["dataInicioField"], "01/11/2026")
+        self.assertEqual(dict(session.calls[1][2])["dataInicioField"], "01/11/2026")
         self.assertEqual([item["number"] for item in result["items"]], [FILTERED])
 
 
@@ -191,7 +172,7 @@ class ReportPagerTests(unittest.TestCase):
         self.assertIsNone(result["pagination"]["totalPages"])
         self.assertEqual([item["number"] for item in result["items"]], numbers)
         self.assertEqual([method for method, *_ in session.calls], ["GET", "POST", "POST"])
-        self.assertEqual(session.calls[2][2]["hdnInfraPaginaAtual"], "2")
+        self.assertEqual(dict(session.calls[2][2])["hdnInfraPaginaAtual"], "2")
         self.assertEqual((result["pagination"]["pagesRead"], result["pagination"]["complete"]), (3, True))
 
         session, result = self.read(self.report(FIRST, 0), self.report(FILTERED, 1), max_pages=2)
