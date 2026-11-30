@@ -15,6 +15,8 @@ from pydantic import BaseModel, ValidationError
 from starlette.testclient import TestClient
 
 from jurisync import registry
+from jurisync.core import ciencia, intimacao, responses
+from jurisync.core.mcp import JurisyncServer
 from jurisync.hosted.app import build_app
 
 from . import surface
@@ -23,20 +25,20 @@ from .test_signin_security import BASE
 
 # Characters of compact JSON (about four per token).
 CONNECTOR_CEILINGS = {
-    "pje": 19443,
-    "eproc": 22488,
-    "esaj": 15300,
-    "projudi": 17015,
-    "stj": 8439,
-    "tucujuris": 6856,
-    "jpe": 4851,
-    "tjnet": 2423,
+    "pje": 14679,
+    "eproc": 17138,
+    "esaj": 12366,
+    "projudi": 13406,
+    "stj": 6525,
+    "tucujuris": 6106,
+    "jpe": 4662,
+    "tjnet": 2234,
     "djen": 7183,
     "advbox": 25948,
     "juridiq": 49367,
 }
 # /tribunais/mcp: (tools, characters of tools/list plus the initialize instructions).
-TRIBUNAIS_CEILINGS = {"pequeno": (13, 26861), "medio": (23, 50445), "grande": (41, 86033)}
+TRIBUNAIS_CEILINGS = {"pequeno": (13, 23626), "medio": (23, 42053), "grande": (41, 71098)}
 
 
 class ToolSurfaceTest(unittest.TestCase):
@@ -133,3 +135,59 @@ class OutputSchemaTest(OfficeCase):
             )
             self.assertEqual(self.call(send, "alpha_get_counters")["structuredContent"], {"pending": 2})
         self.assertIsNotNone(server._tool_manager.get_tool("alpha_get_process").output_schema)  # never in place
+
+
+RULES = (ciencia.RULE, intimacao.RULE, responses.ENVELOPE_RULE, responses.DATES_RULE)
+
+
+class DescriptionsTest(unittest.TestCase):
+    """JURI-37 S2 and step 2: a description has three short blocks (what and when; what changes the cost; what the
+    answer brings) and a ceiling; what every tool would repeat is said once, in the instructions."""
+
+    CEILING = 800
+
+    def test_no_listed_description_passes_the_ceiling(self):
+        for name in registry.CONNECTORS:
+            for tool in surface.connector(name):
+                with self.subTest(tool=tool["name"]):
+                    description = (tool.get("description") or "").partition("\nPortals: ")[0]  # the office's portals
+                    self.assertLessEqual(len(description), self.CEILING)
+
+    def test_no_tool_repeats_a_rule_the_instructions_give(self):
+        for name in registry.CONNECTORS:
+            for tool in surface.connector(name):
+                for rule in RULES:
+                    self.assertNotIn(rule, tool.get("description") or "", tool["name"])
+
+
+class InstructionsTest(unittest.TestCase):
+    def test_tribunais_gives_each_rule_once(self):
+        _, text = surface.tribunais("medio")
+        for rule in RULES:
+            self.assertEqual(text.count(rule), 1)
+
+    def test_a_system_without_those_tools_gets_no_such_rule(self):
+        _, text = surface.shown(["djen"], ["djen"], (), label="Jurisync DJEN")
+        self.assertTrue(text.startswith("Jurisync DJEN: DJEN."))
+        self.assertNotIn(ciencia.RULE, text)
+        self.assertNotIn(intimacao.RULE, text)
+
+    def test_a_local_server_gives_the_rules_its_descriptions_name(self):
+        """Outside the hosted app (stdio, jurisync-http) the connector server itself carries them."""
+        reads, plain, own = (
+            JurisyncServer("reads"),
+            JurisyncServer("plain"),
+            JurisyncServer("own", instructions="Mine."),
+        )
+        for server in (reads, own):
+            server.add_tool(
+                lambda: "x", name="x_read_documents", description=f"Read. {ciencia.NOTICE}. {responses.DATES}"
+            )
+        plain.add_tool(lambda: "x", name="x_ping", description="Answer x.")
+        for server in (reads, plain, own):
+            server.streamable_http_app()
+        self.assertIn(ciencia.RULE, reads.instructions)
+        self.assertIn(responses.DATES_RULE, reads.instructions)
+        self.assertNotIn(intimacao.RULE, reads.instructions)
+        self.assertIsNone(plain.instructions)
+        self.assertEqual(own.instructions, "Mine.")

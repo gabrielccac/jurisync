@@ -46,22 +46,17 @@ MESA = (TJPR, TJRR, TJAM)
 # Portals whose adapter lists the desk's intimações and processes.
 LISTS = ("tjgo-1g", *MESA)
 CIENCIA_INFO = (
-    "Ciência: reading a document of a process with a communication awaiting ciência (see projudi_list_intimacoes) "
-    "may register the party's ciência and start the deadline. The read is never refused: the lawyer's pending lists "
-    "are checked before anything is opened and the ciencia block says what the read may have done: estado 'nenhuma' "
-    "(nothing pending), 'dada' (a pending communication's documents were opened: the ciência may be registered; "
-    "intimacoes lists them) or 'desconhecida' (the lists could not be read in full, or the opened process shows an "
-    "intimação with no reading date whose recipient the page does not name; motivo says which), with an aviso. "
-    "Unless 'nenhuma', tell the user and note it in the task."
+    "Ciência: reading a document of a process with a communication awaiting ciência (projudi_list_intimacoes) may "
+    "register it and start the deadline; the read is never refused. The pending lists are checked first and the "
+    "ciencia block says what the read may have done: 'nenhuma', 'dada' (a pending communication's documents were "
+    "opened; intimacoes lists them) or 'desconhecida' (motivo says why). Unless 'nenhuma', tell the user the aviso "
+    "and note it in the task."
 )
 # projudi_get_process and projudi_list_documents open the process itself: the same check, before the search.
 PROCESS_INFO = (
-    "Ciência: whether opening the process itself registers a ciência was never observed. The lawyer's pending lists "
-    "are checked before the process is opened (never a refusal) and the ciencia block reports it: estado 'nenhuma', "
-    "'pendente' (a communication of this process awaits ciência: opening the process or reading its documents may "
-    "register it and start the deadline; intimacoes lists it) or 'desconhecida' (lists not read in full, or an "
-    "intimação of the process with no reading date whose recipient the page does not name; motivo says which), "
-    "with an aviso. Unless 'nenhuma', tell the user and note it in the task."
+    "Ciência: the lawyer's pending lists are checked before the process is opened (never a refusal) and the ciencia block reports 'nenhuma', 'pendente' (a communication of "
+    "this process awaits ciência: reading its documents may register it) or 'desconhecida' (motivo says why). Unless "
+    "'nenhuma', tell the user the aviso."
 )
 # The download repeats the rule in short; the full one is on projudi_read_documents.
 CIENCIA_SHORT = (
@@ -261,14 +256,12 @@ def create_server(keys=None):
         name="projudi_get_process",
         title="Get Projudi process",
         description=(
-            "Read one Projudi process: case data, parties, movements and, with include_documents, each movement's "
-            "file ids. Desk-list portals: a 2º grau number (origin 0000, or one the 1º grau search does not find) opens the "
-            "recurso (instance '2', with its own intimacoes, sessoes with the judgment and DJEN publicacoes); a 1º "
-            "grau one adds the Dados do Processo tab to fields (valor da causa, situação, trânsito em julgado) and "
-            "additionalData; with include_intimacoes each movement lists its intimacoes (destinatario, prazo, "
-            "dataLeitura, leituraAutomatica, dataDecurso, status, djen), read from the movement's list, which "
-            f"registers no reading. processNumber (TJGO: also shortNumber), parties [{{pole, role, name}}]. {DATES} "
-            f"{PROCESS_INFO} Changes nothing in Projudi except, possibly, that ciência."
+            "Read one Projudi process: case data, parties [{pole, role, name}], movements and each movement's "
+            "file ids. " + PROCESS_INFO + "\n"
+            "Cost: include_documents and include_intimacoes add requests (one per movement with intimações; this "
+            "registers no reading).\n"
+            "Answer: processNumber; desk-list portals: a 2º grau number opens the recurso (instance '2', with its"
+            " intimacoes, sessoes and publicacoes), a 1º grau one adds the Dados do Processo tab to fields. " + DATES
         ),
         annotations=MAY_GIVE_CIENCIA,
     )
@@ -416,20 +409,18 @@ def create_server(keys=None):
             name="projudi_list_intimacoes",
             title="List Projudi intimações",
             description=(
-                "The lawyer's intimações/citações, none opened. Desk-list portals with the Mesa do advogado "
-                "(default): 'items', both instances (instance 1/2), to the lawyer and to the Sociedade de advogados "
-                "(destino), online citações included: evento, prazo (a duration), dataEnvio, ultimoDia, inicioPrazo, "
-                "finalPrazo, djen; cienciaPendente=true rows await ciência (opening one registers it) and their "
-                "prazoFinal is ultimoDia (estimado: the last day to read before the portal reads it by itself and "
-                "the deadline starts); 'desk' has "
-                "each list's total, 'omitted' counts what needs no attention. Other desk-list portals, or 'lists': "
-                "menu lists, rows with the 'Prazo' column (a duration, not an end date) and parties. Diário portals: "
-                "'diario' (Diário publications, DJEN-like: the ciência is the publication date; prazoFinal is the "
-                "portal's estimated 'possível data limite'), 'awaitingPublicationNotOnHome', 'portalPending' (reading "
-                "their documents registers ciência); their rows name the process by the short number "
-                "(processNumber and shortNumber, 0000000-00), which projudi_get_process takes. "
-                f"{intimacao.DESCRIPTION} Every row has processNumber and cienciaPendente. {ENVELOPE} {DATES} "
-                "complete=false: not read in full. Read-only."
+                "List the lawyer's intimações/citações of a Projudi portal; none is opened. Read-only.\n"
+                "Cost: desk-list portals read the Mesa do advogado by default (both instances), or the menu lists "
+                "named in lists; maxPages per list; offset continues.\n"
+                "Answer: "
+                + intimacao.DESCRIPTION
+                + " Every row has processNumber and cienciaPendente (true: opening it registers the ciência; its "
+                "prazoFinal is ultimoDia, the last day before the portal reads it by itself). Diário portals: "
+                "'diario' (the ciência is the publication date) and 'portalPending' (reading their documents "
+                "registers ciência), rows named by the short number, which projudi_get_process takes. "
+                + ENVELOPE
+                + " "
+                + DATES
             ),
             annotations=READ_ONLY,
         )

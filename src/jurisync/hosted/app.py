@@ -47,7 +47,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from jurisync import registry
-from jurisync.core import calls, credentials, errors, names
+from jurisync.core import calls, credentials, errors, guide, names
 from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access
@@ -167,8 +167,8 @@ def announced(tool):
 class Office(MCPServer):
     """Serves the tools of several connector servers, each call checked against the office and recorded.
 
-    With ``label`` the instructions a client reads at initialize are the calling office's own: the systems of this
-    endpoint it has, and never one it lacks.
+    The instructions a client reads at initialize are the calling office's own: the systems of this endpoint it has
+    (never one it lacks) and the rules the tool descriptions only name (``core.guide``).
     """
 
     def __init__(self, servers, store, *, label=None, **options):
@@ -190,29 +190,35 @@ class Office(MCPServer):
         connector = self.owner.get(name)
         return None if connector is None else self.servers[connector]._tool_input_schema(name)
 
-    async def systems(self):
-        """Labels of this endpoint's systems the calling office has: enabled, and with a login for one of its portals
-        when the system has portals. Empty when the office is unknown."""
+    async def served(self):
+        """``{connector: its portals offered to the calling office, or None when it has no portals}`` for this
+        endpoint's systems the office has: enabled, and with a login for one of its portals when the system has
+        portals. Empty when the office is unknown."""
         tenant, _ = caller.get() or ({"connectors": []}, "")
         if tenant.get("mode", "hosted") != "hosted":
-            return []
-        found = []
+            return {}
+        found = {}
         for connector in self.servers:
             if connector not in tenant["connectors"]:
                 continue
             offered = await anyio.to_thread.run_sync(offered_portals, connector)
             if offered is None or offered:
-                found.append(SYSTEMS.get(connector, connector))
+                found[connector] = offered
         return found
 
     async def instructions_for_caller(self):
-        systems = await self.systems()
-        if not systems:
+        served = await self.served()
+        if not served:
             return f"{self.label}. Each tool name starts with its system."
-        return (
-            f"{self.label}: {', '.join(systems)}. Each tool name starts with its system; you see only the systems and "
-            "portals your office has."
-        )
+        label = lambda connector: SYSTEMS.get(connector, connector)  # noqa: E731
+        lines = [
+            (
+                f"{self.label}: {', '.join(map(label, served))}. Each tool name starts with its system; you see only "
+                "the systems and portals your office has."
+            )
+        ]
+        tools = [tool for name in served for tool in self.servers[name]._tool_manager.list_tools()]
+        return "\n".join(filter(None, [*lines, guide.rules(tools)]))
 
     async def _office_instructions(self, ctx, call_next):
         """Middleware: the initialize (and discover) result carries the office's instructions instead of a fixed
@@ -498,7 +504,13 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
     # refuses a name served twice.
     offices = {
         name: (
-            Office({name: server}, store, name=server.name, version=server.version, instructions=server.instructions),
+            Office(
+                {name: server},
+                store,
+                label=f"Jurisync {SYSTEMS.get(name, name)}",
+                name=server.name,
+                version=server.version,
+            ),
             (name,),
         )
         for name, server in servers.items()
