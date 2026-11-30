@@ -215,10 +215,10 @@ def held_token(signer=None):
     (inside a TLS handshake the server gives up while the person types its window), and then shared by the next blocks
     of this process while it is valid; an expired one is authorised again here, once, never mid-handshake.
     """
+    require_local()
     if signer is not None:
         yield signer
         return
-    require_local()
     with token_lock():
         worker = _pending.get("worker")
         if worker is not None and worker.is_alive():
