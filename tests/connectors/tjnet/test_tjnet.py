@@ -58,6 +58,8 @@ class FakeHttp:
         self.closed = False
 
     def request(self, method, url, headers=None, data=None, **_):
+        if self.closed:
+            raise RuntimeError("SessionClosed: the HTTP session was used after close")
         path = urlsplit(url).path
         self.requests.append({"method": method, "url": url, "path": path, "data": data})
         answer = self.routes.get((method, path))
@@ -137,6 +139,13 @@ class PortalTests(Base):
             ("GET", HOST + "/tjnet/portaladv/logout.wsp"),
             ("GET", HOST + "/tjnet/portaladv/alterarsenha.wsp"),
             ("GET", HOST + "/tjnet/portaladv/peticionamento.wsp"),
+            ("GET", HOST + "/tjnet/portaladv/darciencia.wsp"),
+            ("GET", HOST + "/tjnet/portaladv/intimacoes.wsp?tmp.acao=tomar%20ci%C3%AAncia"),
+            ("GET", HOST + "/tjnet/portaladv/visualizarintimacao.wsp?id=1"),
+            ("GET", HOST + "/tjnet/portaladv/abrirprocesso.wsp"),
+            ("GET", HOST + "/tjnet/portaladv/ler.wsp"),
+            ("GET", HOST + "/tjnet/portaladv/marcarlida.wsp"),
+            ("GET", HOST + "/tjnet/portaladv/intimacao.wsp?tmp.lida=S"),
             ("GET", HOST + "/portal/consultas/x.wsp"),
             ("POST", HOST + "/tjnet/portaladv/index.wsp"),
             ("PUT", HOST + client.LOGIN),
@@ -210,15 +219,57 @@ class LoginTests(Base):
         self.assertTrue(http.closed)
         self.assertEqual(client._pending, {})
 
-    def test_an_expired_wait_starts_over(self):
+    def test_an_expired_code_is_reported_and_only_the_next_call_logs_in_again(self):
+        now = [1000.0]
+        first = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
+        with self.assertRaises(client.CodeRequired):
+            self.login(first, clock=lambda: now[0])
+        now[0] += client.CODE_TTL + 1
+        with self.assertRaises(client.CodeExpired) as late:
+            client.submit_code("4321", clock=lambda: now[0])
+        self.assertIn("código expirado", str(late.exception))
+        self.assertTrue(first.closed)
+        with self.assertRaises(ValueError):
+            client.submit_code("4321", clock=lambda: now[0])  # nothing waits any more
+        second = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
+        with self.assertRaises(client.CodeRequired) as again:
+            self.login(second, clock=lambda: now[0])
+        self.assertNotIsInstance(again.exception, client.CodeExpired)
+        self.assertEqual((len(first.posts(client.LOGIN)), len(second.posts(client.LOGIN))), (1, 1))
+
+    def test_an_expired_code_on_a_read_does_not_log_in(self):
         now = [1000.0]
         http = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
         with self.assertRaises(client.CodeRequired):
             self.login(http, clock=lambda: now[0])
         now[0] += client.CODE_TTL + 1
+        with self.assertRaises(client.CodeExpired) as raised:
+            client.login(http_factory=lambda: self.fail("no new login on the expired call"), clock=lambda: now[0])
+        self.assertIn("código expirado", str(raised.exception))
+        self.assertEqual(raised.exception.reason, "code_required")
+
+    def test_the_session_stays_open_after_every_kind_of_login(self):
+        cases = (
+            ("no code", routes(), {}),
+            (
+                "terminal",
+                routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}),
+                {"ask_code": lambda e: "9876"},
+            ),
+        )
+        for name, answers, options in cases:
+            with self.subTest(name):
+                http = FakeHttp(answers)
+                session = self.login(http, **options)
+                self.assertFalse(http.closed)
+                self.assertEqual(reads.list_processes(session)["returned"], 3)
+        http = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
         with self.assertRaises(client.CodeRequired):
-            self.login(http, clock=lambda: now[0])
-        self.assertEqual(len(http.posts(client.LOGIN)), 2)
+            self.login(http)
+        client.submit_code("4321")
+        session = self.login(http)
+        self.assertFalse(http.closed)
+        self.assertEqual(reads.list_intimacoes(session)["returned"], 2)
 
     def test_refusals_are_not_retried(self):
         cases = (
@@ -280,8 +331,20 @@ class ReadTests(Base):
         session, _ = self.session()
         labels = [entry["label"] for entry in reads.home(session)["menu"]]
         self.assertIn("Meus Processos", labels)
-        for refused in ("Sair", "Alterar Senha", "Peticionamento Eletrônico", "Link externo", "Ajuda"):
+        for refused in (
+            "Sair",
+            "Alterar Senha",
+            "Peticionamento Eletrônico",
+            "Link externo",
+            "Ajuda",
+            "Tomar Ciência das Intimações",
+            "Visualizar Intimação Pendente",
+            "Intimações em aberto",  # its URL gives ciência
+        ):
             self.assertNotIn(refused, labels)
+        panel = json.dumps(reads.home(session))
+        self.assertNotIn("12345678909", panel)
+        self.assertIn('"/tjnet/portaladv/relintimacoes.wsp"', panel)
 
     def test_intimacoes_are_listed_never_opened(self):
         session, http = self.session()

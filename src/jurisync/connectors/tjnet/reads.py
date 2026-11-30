@@ -12,7 +12,7 @@ rows are read as listed, and the ``ciencia`` block reports the pending ones.
 
 import re
 import unicodedata
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -57,6 +57,8 @@ def menu(page, portal):
         if not label or href.startswith(("javascript:", "#", "mailto:")):
             continue
         url = urljoin(page.url, href)
+        if client.ACTS.search(norm(label)):
+            continue
         try:
             client.guard(portal, "GET", url)
         except client.UnsafeRequest:
@@ -122,12 +124,13 @@ def _list_page(session, words, what):
 
 
 def home(session):
-    """The panel: its title and menu entries (labels and paths), as the connector sees them."""
+    """The panel: its title and menu entries (labels and paths), as the connector sees them. A link's query string
+    can carry the lawyer's ids, so only its path is shown."""
     title = soup_of(session.home.html).title
     return {
         "title": text_of(title) if title else "",
         "menu": [
-            {"label": entry["label"], "path": entry["url"].split("tjse.jus.br", 1)[-1]}
+            {"label": entry["label"], "path": urlsplit(entry["url"]).path}
             for entry in menu(session.home, session.portal)
         ],
     }

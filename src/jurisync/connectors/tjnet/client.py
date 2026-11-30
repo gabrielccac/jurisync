@@ -30,7 +30,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from curl_cffi import requests
 
@@ -51,12 +51,20 @@ POSTS = frozenset({LOGIN, GENERATE, VALIDATE})
 PANEL = "/tjnet/portaladv/"
 # Paths and words of requests that end the session or change the account: refused even under PANEL.
 FORBIDDEN = re.compile(r"logout|logoff|sair|senha|alterar|excluir|cadastr|credenc|peticion|protocol", re.I)
+# Words of a link that opens or acknowledges an act (and may give ciência): refused in a URL and in a menu label.
+ACTS = re.compile(
+    r"ci[eê]nc|tomar|visualiz|abrir|(?<![a-z])ler(?![a-z])|leitura|(?<![a-z])lid[ao]s?(?![a-z])|marcar", re.I
+)
 CAPTCHA_LENGTH = 6
 CAPTCHA_PICTURES = 3
 CODE_TTL = 600  # seconds a mailed code is waited for
 MAX_HOPS = 5
 EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 CODE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+EXPIRED = (
+    "tjnet: código expirado. The e-mailed code was not sent within the time the login waits for it, so that login "
+    "was dropped; repeat the read to start a new login and get a new code"
+)
 
 
 class TjnetError(RuntimeError):
@@ -75,6 +83,10 @@ class CodeRequired(LoginFailed):
     """The portal mailed a code: the login waits for it (``submit_code``) and never sends the password again."""
 
     reason = "code_required"
+
+
+class CodeExpired(CodeRequired):
+    """The code was not handed over within ``CODE_TTL``: that login is dropped, and only the next call starts another."""
 
 
 @dataclass
@@ -126,8 +138,11 @@ def guard(portal, method, url):
         return url
     if method != "GET":
         raise UnsafeRequest(f"refused: {method}")
-    if FORBIDDEN.search(path + "?" + parts.query):
+    target = unquote(path + "?" + parts.query)
+    if FORBIDDEN.search(target):
         raise UnsafeRequest(f"refused: GET {path} ends the session or changes the account")
+    if ACTS.search(target):
+        raise UnsafeRequest(f"refused: GET {path} opens or acknowledges an act, which may give ciência")
     if path in (ENTRY, CAPTCHA) or (path.startswith(PANEL) and path.endswith(".wsp")):
         return url
     raise UnsafeRequest(f"refused: GET {path} is not a page the connector reads")
@@ -275,25 +290,24 @@ def _send_code(http, portal, cpf, params):
     return emails, token
 
 
-def submit_code(code, portal_key=PORTAL):
+def submit_code(code, portal_key=PORTAL, *, clock=time.time):
     """Hand the e-mailed code to the login waiting for it; the next login (or read) finishes it."""
     code = (code or "").strip()
     if not CODE.match(code):
         raise ValueError("the code must be the letters/digits of the e-mail, nothing else")
-    key = (credentials.tenant(), portal_key)
-    with _lock:
-        pending = _pending.get(key)
-        if pending is None:
-            raise ValueError("no tjnet login is waiting for a code: call a tjnet read first, then send the new code")
-        pending.code = code
+    pending = _waiting((credentials.tenant(), portal_key), clock)
+    if pending is None:
+        raise ValueError("no tjnet login is waiting for a code: call a tjnet read first, then send the new code")
+    pending.code = code
 
 
 def _waiting(key, clock):
+    """The login waiting for its code; ``CodeExpired`` (and the login dropped) when it waited past ``CODE_TTL``."""
     with _lock:
         pending = _pending.get(key)
         if pending is not None and clock() - pending.started > CODE_TTL:
             _pending.pop(key).http.close()
-            return None
+            raise CodeExpired(EXPIRED)
         return pending
 
 
@@ -323,6 +337,7 @@ def login(portal_key=PORTAL, *, ask_code=None, http_factory=requests.Session, cl
         raise MissingLogin(f"Set {portal.env_name('USERNAME')} (CPF) and {portal.env_name('PASSWORD')}")
     hashed = password_hash(password)
     http = http_factory()
+    kept = False  # the HTTP session leaves this login open (logged in, or waiting for the code), else it is closed
     try:
         entry = get(http, portal, portal.login_url)
         if not is_login_page(entry.html):
@@ -338,20 +353,24 @@ def login(portal_key=PORTAL, *, ask_code=None, http_factory=requests.Session, cl
         if refusal is not None:
             raise refusal
         if str(data.get("validaToken")) == "0":
-            return _open_panel(http, portal)
+            session = _open_panel(http, portal)
+            kept = True
+            return session
         if not data.get("params2FA"):
             raise LoginRejected("tjnet answered the login with no known outcome", reason="unexpected")
         emails, token = _send_code(http, portal, cpf, data["params2FA"])
         pending = Pending(http, cpf, token, tuple(masked_email(item) for item in emails), clock())
         code = ask_code(pending.emails) if ask_code else None
         if code:
-            return _validate(pending, portal, code.strip())
+            session = _validate(pending, portal, code.strip())
+            kept = True
+            return session
         with _lock:
             _pending[key] = pending
-        http = None  # kept by the pending login
+        kept = True
         raise CodeRequired(_code_message(pending.emails))
     finally:
-        if http is not None and key not in _pending:
+        if not kept:
             http.close()
 
 

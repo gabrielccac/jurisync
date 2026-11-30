@@ -36,8 +36,9 @@ esperado:
 
 - **Hospedado ou servidor local:** a leitura que precisou do login devolve o erro `[code_required]` com os e-mails
   mascarados. O login pela metade (cookies e token) fica em memória por 10 minutos (`client.CODE_TTL`). O agente pede
-  o código ao usuário, chama `tjnet_verify_login_code(code)` e repete a leitura. Passados os 10 minutos, a próxima
-  leitura começa um login novo.
+  o código ao usuário, chama `tjnet_verify_login_code(code)` e repete a leitura. Passados os 10 minutos, a chamada
+  seguinte responde "código expirado" e descarta esse login sem fazer outro; só a chamada depois dela começa um login
+  novo (e um novo código).
 - **Terminal:** `client.login(ask_code=...)` pede o código na hora (`input()`).
 
 Variáveis: `TJSE_PORTALADV_USERNAME` (o CPF) e `TJSE_PORTALADV_PASSWORD`. Método no `portals.toml`:
@@ -60,7 +61,9 @@ painel sem a entrada devolve `NotRecognized` com os rótulos que tem, em vez de 
 
 `client.guard` aceita só `www.tjse.jus.br` na porta padrão: GETs na página de login, no CAPTCHA e em
 `/tjnet/portaladv/*.wsp`, e exatamente os três POSTs do login. Recusa antes de enviar qualquer caminho com sair,
-logout, senha, alterar, excluir, cadastro, credenciamento, peticionamento ou protocolo.
+logout, senha, alterar, excluir, cadastro, credenciamento, peticionamento ou protocolo, e qualquer link com ciência,
+tomar, visualizar, abrir, ler, lida, leitura ou marcar na URL ou no rótulo (esses rótulos nem entram no menu lido). O
+painel mostra só o caminho dos links, sem a query string.
 
 Pela Lei 11.419/2006, art. 5º, a intimação eletrônica se considera feita quando o advogado a consulta no portal. O
 manual diz o mesmo de clicar no processo no relatório de intimações. Por isso nenhum link de linha das listas é
