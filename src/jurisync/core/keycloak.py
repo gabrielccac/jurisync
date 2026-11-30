@@ -18,6 +18,7 @@ LOGIN_BUTTON = "kc-login"  # the submit button of the login and code forms
 ERROR_MESSAGE = "kc-error-message"  # the error page's message
 FEEDBACK_TEXT = "kc-feedback-text"  # the feedback alert of the pje-v2 theme
 X509_FORM = "kc-x509-login-info"  # "continue with this certificate" after the mutual-TLS handshake
+CERTIFICATE_BUTTON = "kc-login-certificate"  # the login page's "Certificado Digital" button (Eproc themes)
 # Required actions Keycloak may put before the login ends (set up the authenticator, new password, terms, profile):
 # a connector stops there, it never acts on the account.
 ACCOUNT_ACTION_FORMS = ("kc-totp-settings-form", "kc-passwd-update-form", "kc-terms-form", "kc-update-profile-form")
