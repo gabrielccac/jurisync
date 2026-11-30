@@ -615,3 +615,30 @@ def test_read_inbox_adds_the_situation_to_every_row(monkeypatch):
     monkeypatch.setattr(inbox, "_read_inbox", read)
     rows = inbox.read_inbox("trf5-1g", bucket="1", session=object())["inboxes"][0]["rows"]
     assert rows[0]["situacao"] == "aguardando_publicacao" and rows[0]["cienciaPendente"] is True
+
+
+# TJBA 1G/2G (30/11/2026): an eighth bucket at index 3 lists the pending rows by who gives the ciência. Its rows have
+# no notice, so they are pending, never a deadline running.
+def test_the_tjba_bucket_pending_ciencia_by_the_judiciary_awaits_the_ciencia():
+    label = "Pendente de ciência pelo judiciário"
+    found = _situation(row("11", notice="", limit=False), label)
+    assert found["situacao"] == "aguardando_ciencia" and found["cienciaPendente"] is True
+    assert _situation(DIARIO_PENDING, label)["situacao"] == "aguardando_publicacao"
+    assert inbox.bucket_situation(label) == "aguardando_ciencia"
+
+
+# TJMT 1G/2G (30/11/2026): "Apenas pendentes de resposta" lists rows whose ciência is registered; they are not pending.
+def test_the_tjmt_bucket_pending_answer_only_is_read_row_by_row():
+    label = "Apenas pendentes de resposta"
+    assert inbox.bucket_situation(label) is None
+    running = _situation(row("12").replace("13/10/2026", "03/12/2026"), label)
+    assert running["situacao"] == "prazo_correndo" and running["cienciaPendente"] is False
+    assert _situation(row("13", prazo="Prazo: sem prazo", limit=False), label)["situacao"] == "sem_prazo"
+    assert inbox.bucket_situation("Ciência vencida - aguardando cálculo do prazo pa...") is None
+
+
+def test_a_row_with_its_ciencia_registered_is_not_pending_in_a_pending_bucket():
+    found = _situation(row("14").replace("13/10/2026", "03/12/2026"), "Apenas pendentes de ciência")
+    assert found["situacao"] == "prazo_correndo" and found["cienciaPendente"] is False
+    kz_like = {"expedienteId": "3", "ciencia": {"por": None, "em": "2026-11-01"}, "cienciaPendente": True}
+    assert inbox.with_situation(kz_like, "Apenas pendentes de ciência", TODAY)["cienciaPendente"] is True

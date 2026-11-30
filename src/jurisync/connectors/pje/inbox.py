@@ -337,10 +337,13 @@ def parse_inbox(html):
 # "Ciência dada pelo Judiciário - pendente de resposta", other deployments "Ciência dada pelo destinatário", TJPE
 # "Prazo findo nos últimos 10 dias", TRF5 "Cujo prazo findou ..."). The default bucket, "Pendentes de ciência ou de
 # resposta", is the union of the pending, ciência-given and no-deadline buckets, so its rows are told apart one by one.
+# Some deployments add an eighth bucket: TJBA "Pendente de ciência pelo judiciário" (the pending rows, seen by who gives
+# the ciência), TJMT "Apenas pendentes de resposta" (rows whose ciência is given, deadline running or not) and TJMA
+# "Ciência vencida - aguardando cálculo do prazo"; the last two mix situations, so their rows are told apart too.
 BUCKET_SITUATIONS = (
-    (re.compile(r"ou de resposta|meus expedientes", re.I), None),
-    (re.compile(r"apenas pendentes", re.I), intimacao.AWAITING_CIENCIA),
-    (re.compile(r"ci[eê]ncia (?:dada|pelo)", re.I), intimacao.RUNNING),
+    (re.compile(r"ou de resposta|meus expedientes|apenas pendentes de resposta|ci[eê]ncia vencida", re.I), None),
+    (re.compile(r"pendentes? de ci[eê]ncia", re.I), intimacao.AWAITING_CIENCIA),
+    (re.compile(r"ci[eê]ncia dada", re.I), intimacao.RUNNING),
     (re.compile(r"prazo find", re.I), intimacao.EXPIRED),
     (re.compile(r"sem prazo", re.I), intimacao.NO_DEADLINE),
     (re.compile(r"respondid", re.I), intimacao.ANSWERED),
@@ -368,6 +371,8 @@ def _awaiting(row):
 def row_situation(row, bucket_label=None, today=None):
     """The situação of one inbox row (``core.intimacao``): from its bucket when the bucket settles it, else its own."""
     situation = bucket_situation(bucket_label)
+    if situation == intimacao.AWAITING_CIENCIA and row.get("ciencia"):
+        situation = None  # a row whose ciência is registered is not pending, whatever its bucket says
     if situation == intimacao.AWAITING_CIENCIA:
         return _awaiting(row)
     if situation is not None:
@@ -394,7 +399,8 @@ def with_situation(row, bucket_label=None, today=None):
     situation = row_situation(row, bucket_label, today)
     deadline = row.get("limite") if row.get("limiteTipo") != "ciência" else None
     shared = intimacao.fields(situation, deadline, "portal")
-    if situation in (intimacao.AWAITING_CIENCIA, intimacao.AWAITING_PUBLICATION) and "cienciaPendente" in row:
+    awaiting = situation in (intimacao.AWAITING_CIENCIA, intimacao.AWAITING_PUBLICATION)
+    if awaiting and "cienciaPendente" in row and not row.get("ciencia"):
         shared["cienciaPendente"] = True
     return {**row, **shared}
 
