@@ -65,6 +65,46 @@ class Session:
         return self._answer("POST", url)
 
 
+RR_KEY = "tjrr-1g"
+RR_APP = "https://projudi.tjrr.jus.br/projudi/"
+RR_SSO = "https://keycloak.tjrr.jus.br/realms/projudi/"
+RR_ENTRY = RR_APP + "tjpr/autenticacao.do?_tj=abc123"
+RR_HOME = """<ul class="acessos"><li class="interno" onclick="javascript:location.href='/projudi/tjpr/autenticacao.do?_tj=abc123';">
+Acesso via SSO</li></ul>"""
+RR_MENU = """<div id="BarraMenu"><script>start_menu();
+add_menu("In&iacute;cio", "/usuario/mesaAdvogado.do?_tj=1", "userMainFrame", "");
+add_menu("Intima&ccedil;&otilde;es");
+	add_menu("Novas (Aguardando Leitura)", "/processo/intimacaoAdvogado.do?_tj=3", "userMainFrame", "");
+</script></div>"""
+RR_ENV = {"TJRR_1G_USERNAME": "00000000000", "TJRR_1G_PASSWORD": "x", "TJRR_1G_2FA_DATA": "JBSWY3DPEHPK3PXP"}
+
+
+class RrSession(Session):
+    """TJRR: the SSO entry is the home page's only option, under ``tjpr/``; the menu is TJAM's ``add_menu`` calls."""
+
+    def __init__(self):
+        super().__init__(home=RR_HOME, back=RR_MENU)
+
+    def _answer(self, method, url):
+        self.calls.append((method, url))
+        if method == "POST":
+            result = response(302, location=RR_ENTRY + "&code=C")
+        elif url == RR_ENTRY:
+            result = response(302, location=RR_SSO + "protocol/openid-connect/auth")
+        elif url.startswith(RR_SSO):
+            result = response(200, LOGIN.replace(SSO, RR_SSO))
+        elif url.startswith(RR_ENTRY + "&code="):
+            result = response(200, self.back)
+        elif url == RR_APP + tjam.DESK:
+            result = response(200, '<a href="usuario/logon.do?actionType=logout">Sair</a>')
+        elif url in (RR_APP, RR_APP + "home.do"):
+            result = response(200, self.home)
+        else:
+            raise AssertionError(f"unexpected {method} {url}")
+        result.url = url
+        return result
+
+
 class LoginTest(unittest.TestCase):
     def setUp(self):
         env = mock.patch.dict(os.environ, ENV)
@@ -103,6 +143,29 @@ class LoginTest(unittest.TestCase):
     def test_tjrr_keeps_its_own_entry(self):
         config = dataclasses.replace(portals.PORTALS["tjrr-1g"], wired=True)
         self.assertTrue(keycloak.ADAPTER._entry_url(None, config).endswith("/tjpr/autenticacao.do"))
+
+    def test_tjrr_enters_by_its_sso_link_and_reads_the_add_menu_calls(self):
+        session = RrSession()
+        with mock.patch.dict(os.environ, RR_ENV):
+            tjpr.ADAPTER.login(RR_KEY, session=session)
+        self.assertIn(("GET", RR_ENTRY), session.calls)
+        self.assertEqual(len([call for call in session.calls if call[0] == "POST"]), 1)
+        self.assertEqual(
+            tjpr.ADAPTER._entries(session, RR_KEY),
+            [
+                ("", "Início", "/usuario/mesaAdvogado.do?_tj=1"),
+                ("Intimações", "Novas (Aguardando Leitura)", "/processo/intimacaoAdvogado.do?_tj=3"),
+            ],
+        )
+        self.assertEqual(
+            tjpr.ADAPTER._menu(session, RR_KEY)["Novas (Aguardando Leitura)"], "/processo/intimacaoAdvogado.do?_tj=3"
+        )
+
+    def test_the_entry_link_is_the_portal_s_own(self):
+        tjpr_config, tjrr_config = portals.PORTALS[KEY], portals.PORTALS[RR_KEY]
+        self.assertEqual(tjpr.entry_link(HOME, tjpr_config), "autenticacao.do?_tj=abc123")
+        self.assertEqual(tjpr.entry_link(RR_HOME, tjrr_config), "tjpr/autenticacao.do?_tj=abc123")
+        self.assertIsNone(tjpr.entry_link(RR_HOME, tjpr_config))
 
 
 class CienciaTest(unittest.TestCase):
@@ -176,8 +239,12 @@ def desk_page(rows, total, *, lidas="false", destino="1", citations=False):
         if citations
         else f'<input type="radio" name="lidas" value="false" {"checked" if lidas == "false" else ""}>'
         f'<input type="radio" name="lidas" value="true" {"checked" if lidas == "true" else ""}>'
-        f'<input type="radio" name="destinoIntimacao" value="1" {"checked" if destino == "1" else ""}>'
-        f'<input type="radio" name="destinoIntimacao" value="2" {"checked" if destino == "2" else ""}>'
+        + (
+            f'<input type="radio" name="destinoIntimacao" value="1" {"checked" if destino == "1" else ""}>'
+            f'<input type="radio" name="destinoIntimacao" value="2" {"checked" if destino == "2" else ""}>'
+            if destino  # TJRR's desk has no destination radios
+            else ""
+        )
     )
     header = (
         "<th>Processo/Recurso<br>Parte</th><th>Tipo<br>Data Envio</th><th>Prazo Leitura Autom.</th>"
@@ -320,6 +387,28 @@ class DeskTest(unittest.TestCase):
         pages[("true", "1", False)] = self.AWAITING
         with self.assertRaisesRegex(base.ProjudiParseError, "another filter"):
             tjpr.ADAPTER.list_intimations(self.routes(pages), KEY)
+
+    def test_tjrr_desk_has_no_destination_and_its_citacoes_all_count_as_awaiting(self):
+        pages = {
+            ("false", None, False): self.AWAITING.replace('name="destinoIntimacao"', 'name="x"'),
+            ("true", None, False): desk_page([], 0, lidas="true", destino=None),
+            (None, None, True): desk_page([], 0, citations=True).replace('type="radio"', 'type="hidden"'),
+        }
+        session = self.routes(pages)
+        result = tjpr.ADAPTER.list_intimations(session, RR_KEY)
+        sent = [dict(call.kwargs["data"]) for call in session.request.call_args_list]
+        self.assertEqual(len(sent), 3)
+        self.assertFalse(any("destinoIntimacao" in fields or "lidasCitacoes" in fields for fields in sent))
+        self.assertEqual(
+            [summary["list"] for summary in result["desk"]],
+            [
+                "intimacoesAguardandoCiencia",
+                "intimacoesAguardandoCumprimento",
+                "citacoes",
+            ],
+        )
+        self.assertEqual(result["awaitingCiencia"], {"processNumbers": [FIRST, APPEAL], "complete": True})
+        self.assertIs(tjpr.desk_lists(KEY), tjpr.DESK_LISTS)
 
     def test_menu_lists_read_both_instances_by_default(self):
         with mock.patch.object(tjam.TjamAdapter, "list_intimations", return_value={}) as menu:
