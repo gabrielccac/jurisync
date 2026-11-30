@@ -113,6 +113,16 @@ declared in the customer's `portals.toml` (`[env]` for ADVBOX, CPF and API keys)
 (`eproc`, `pje`, `advbox`) and registers the servers with Claude Desktop and Claude Code. Send the file and the
 passphrase over different channels.
 
+**Installing on an office's machine (local mode).** For an office whose `settings.toml` says `[hosted] mode =
+"local"`. The operator exports the bundle (above), gives the office's GitHub account read access to the repository, and
+sends the `.jurisync` file and its passphrase over different channels. On the office's machine, Claude (Claude Code or
+the Code tab of Claude Desktop) does the install: Git and `uv` if missing (`winget` on Windows, `xcode-select
+--install` on macOS, which must be Apple Silicon), `uv tool install` as above, `jurisync-setup import <file>`, then
+`jurisync-setup skills --customer <name>` when the office has skills. Rules to give it: stop at the first error; never
+print `~/.config/jurisync/.env`, `~/.config/jurisync/files/` or the bundle; the passphrase is typed only on the local
+page `import` opens, never in the chat; run each login once (repeated attempts can lock the account), and never two
+Eproc logins in parallel.
+
 **Where the credentials go.** One shared file, `~/.config/jurisync/.env`, in the same `KEY=value` format as
 `.env.example`. Servers read it when they start, so restart them after editing. Variables already set in the
 environment win over the file; `JURISYNC_ENV_FILE` points to a different file.
