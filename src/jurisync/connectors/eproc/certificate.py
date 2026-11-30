@@ -29,7 +29,7 @@ from jurisync.core.redaction import url_shape
 from jurisync.core.session_pool import LoginFailed, LoginRejected
 from jurisync.core.totp import answer_code, totp
 
-CERT_HOST = re.compile(r"document\.location\.host\s*=\s*['\"]([a-z0-9.-]+)['\"]", re.I)
+CERT_HOST = re.compile(r"document\.location\.host\s*=\s*['\"]([a-z0-9.-]+(?::\d+)?)['\"]", re.I)
 BROKER_HOST = keycloak.PDPJ_SSO_HOST
 CLASSIC_CERT_FIELD = "destino_v2_cert"
 CLASSIC_CODE_FIELD = "txtAcessoCodigo"
@@ -53,6 +53,12 @@ SSO_PARENTS = {
     "cjf.jus.br": "trf4.jus.br",
 }
 SSO_WORDS = {"sso", "keycloak"}
+
+# Courts whose certificate button keeps the SSO host and moves to another port of it: TJSE's button sets
+# ``document.location.host = 'sso-cloud.tjse.jus.br:8443'`` (seen 30/11/2026). Only that port, on that court's SSO host.
+CERT_PORTS = {"tjse-1g": 8443, "tjse-2g": 8443}
+# Keycloak's answer when the certificate is valid but no user of the realm has its CPF (TJSE, 30/11/2026).
+X509_UNKNOWN_USER = re.compile(r"X509 certificate authentication's failed\.\s*Invalid user", re.I)
 
 # Courts whose certificate button moves to a separate mutual-TLS host that is not an SSO. TJTO's
 # ``acao=login_cert`` answers 302 to ``mtls.tjto.jus.br<root>externo_controlador.php?acao=login_cert&host=...``;
@@ -122,6 +128,10 @@ def require_login_url(config, value):
         return require_url(value, hosts={host}, label=f"{config.tribunal} certificate login")
     if is_sso_host(config, host):
         hosts.add(host)
+        if config.key in CERT_PORTS:
+            return require_url(
+                value, hosts=hosts, label="eproc login redirect", ports=(None, 443, CERT_PORTS[config.key])
+            )
     return require_url(value, hosts=hosts, label="eproc login redirect")
 
 
@@ -517,6 +527,12 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
             )
         elif _form(response.text, response.url, config, keycloak.OTP_FORM)[0] is None:
             # TJPR skips the "Continue" form and asks the code at once; anything else is a refusal.
+            if X509_UNKNOWN_USER.search(response.text or ""):
+                raise LoginRejected(
+                    f"{config.key}: the SSO accepted the certificate but has no user with its CPF (Invalid user); the "
+                    "lawyer has to register in this eproc. Retrying will not help.",
+                    reason="not_registered",
+                )
             raise LoginRejected("eproc did not accept the A1 certificate", reason="certificate_refused")
         response = _otp_step(session, config, response, account)
     response = _choose_profile(session, config, response)

@@ -466,6 +466,13 @@ PORTALS = {
                legacy_env_prefixes=("TJAC_EPROC",), region="01", justice="8"),
         Portal("tjac-2g", "eproc", "TJAC", "2g", "eproc2g.tjac.jus.br", "/eproc/", "browser_totp", "TJAC_2G",
                legacy_env_prefixes=("TJAC_EPROC",), region="01", justice="8"),
+        # TJSE's Eproc (CNJ J=8, TR=25): the eproc entry goes through the PDPJ broker to TJSE's own Keycloak
+        # (sso-cloud.tjse.jus.br, realm eproc), whose certificate button moves to port 8443 of the same host (mutual TLS).
+        # Seen live 30/11/2026: the A1 of an account without a TJSE user answers "Invalid user" there.
+        Portal("tjse-1g", "eproc", "TJSE", "1g", "eproc1g.tjse.jus.br", "/eproc/", "certificate_totp", "TJSE_1G",
+               region="25", justice="8"),
+        Portal("tjse-2g", "eproc", "TJSE", "2g", "eproc2g.tjse.jus.br", "/eproc/", "certificate_totp", "TJSE_2G",
+               region="25", justice="8"),
         # TJTO: local login form; the password is followed by an Infra image CAPTCHA (eproc.http_login answers it) and
         # the certificate button by a separate mtls.tjto.jus.br host (eproc.certificate).
         Portal("tjto-1g", "eproc", "TJTO", "1g", "eproc1.tjto.jus.br", "/eprocV2_prod_1grau/", "browser_totp", "TJTO_1G",
