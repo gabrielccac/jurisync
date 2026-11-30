@@ -10,6 +10,7 @@ and the list envelope (``returned``, ``total``, ``next``) within the answer budg
 import re
 
 from jurisync.connectors.projudi import tjgo_desk
+from jurisync.core import cnj
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import compact, dated, slice_budget
 
@@ -41,7 +42,6 @@ DATES = (
     "dataGeracao",
 )
 NESTED = ("intimacoes", "sessoes", "publicacoes")
-CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 DIGITS = re.compile(r"\d{20}")
 ROLE_POLES = (
     (
@@ -90,11 +90,11 @@ def number_fields(value):
     """``{processNumber[, shortNumber]}`` of a number as a Projudi list shows it: a CNJ (with or without punctuation)
     as is; TJGO's short ``NNNNNNN-DD`` or ``NNNNNNN.DD`` as ``NNNNNNN-DD`` in both keys (the tools accept it)."""
     text = " ".join(str(value or "").split())
-    found = CNJ.search(text)
+    found = cnj.NUMBER.search(text)
     if found:
         return {"processNumber": found.group(0)}
     if DIGITS.fullmatch(text):
-        return {"processNumber": f"{text[:7]}-{text[7:9]}.{text[9:13]}.{text[13]}.{text[14:16]}.{text[16:]}"}
+        return {"processNumber": cnj.mask(text)}
     key = tjgo_desk.process_key(text)
     if key is None:
         return {"processNumber": text or None}

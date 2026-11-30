@@ -18,13 +18,14 @@ from jurisync import portals
 from jurisync.connectors.pje import jsf, kz
 from jurisync.connectors.pje.parsers import parse_process_number, response_html
 from jurisync.connectors.pje.process import login_portal
+from jurisync.core import cnj
 from jurisync.core.http import IMPERSONATE, UnsafeUrlError, enable_request_logging, require_url
 from jurisync.core.redaction import url_shape
 from jurisync.core.session_pool import SessionExpired
 
 PANEL_SUFFIX = "Painel/painel_usuario/advogado.seam"
 PUSH_SUFFIX = "Push/listView.seam?iframe=true"
-PROCESS_RE = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}(?!\d)")
+PROCESS_RE = re.compile(rf"\b{cnj.TEXT}(?!\d)")
 # TJBA 2G lists appeals' incidents as "<number>R1.1.EDCiv": the registration is of that incident, under the same number.
 INCIDENT_RE = re.compile(r"R\d+(?:\.\d+)*\.[A-Za-z]+")
 EMPTY_PUSH = re.compile(r"n[ãa]o\s+h[áa]\s+nenhum\s+processo\s+cadastrado\s+na\s+sua\s+lista", re.I)

@@ -13,13 +13,9 @@ it instead of assuming ``/pje/``.
 """
 
 import functools
-import re
 from dataclasses import dataclass, field
 
-from jurisync.core import certificate, credentials, login_refusals
-
-CNJ = re.compile(r"^\d{7}-\d{2}\.\d{4}\.(\d)\.(\d{2})\.(\d{4})$")
-
+from jurisync.core import certificate, cnj, credentials, login_refusals
 
 # The variables of a portal are <PREFIX>_<FIELD>, with PREFIX the key in upper case and "-" as "_" (trf1-1g ->
 # TRF1_1G). Earlier prefixes stay in legacy_env_prefixes and are still read. Exceptions, each with its reason:
@@ -729,10 +725,10 @@ def for_host(host, path=""):
 
 def for_process(number):
     """Wired-or-not portals that may hold a CNJ process number, most specific first."""
-    match = CNJ.match(number or "")
-    if not match:
+    parts = cnj.parse((number or "").removesuffix("\n"))
+    if not parts:
         return []
-    justice, region, origin = match.groups()
+    justice, region, origin = parts[3:]
     candidates = [
         portal
         for portal in PORTALS.values()

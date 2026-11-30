@@ -17,6 +17,7 @@ from jurisync import portals
 from jurisync.connectors.eproc import client
 from jurisync.connectors.eproc.filtros import page_count
 from jurisync.connectors.eproc.parsers import _href, _list_pagination, form_fields, parse_panel, text
+from jurisync.core import cnj
 from jurisync.core.errors import InputError, PortalError
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import BUDGET, compact, dated, listing
@@ -61,7 +62,6 @@ UFS = {
     "SP",
     "TO",
 }
-CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 
 
 def fold(value):
@@ -195,7 +195,7 @@ def _row(headers, cells):
     for header, cell in zip(headers, cells, strict=True):
         key, value = _column(header), mask_cpf(text(cell))
         if key == "processNumber":
-            found = CNJ.search(value)
+            found = cnj.NUMBER.search(value)
             item["processNumber"] = found.group(0) if found else None
         elif key in ("active", "passive", "parties"):
             pole = None if key == "parties" else key
@@ -206,7 +206,7 @@ def _row(headers, cells):
             item["extra"][header] = value
     if item["processNumber"] is None:
         link = next(
-            (CNJ.search(text(cell)) for cell in cells if cell.select_one('a[href*="processo_selecionar"]')), None
+            (cnj.NUMBER.search(text(cell)) for cell in cells if cell.select_one('a[href*="processo_selecionar"]')), None
         )
         item["processNumber"] = link.group(0) if link else None
     return dated(item, "filedAt", "lastEventAt") if item["processNumber"] else None

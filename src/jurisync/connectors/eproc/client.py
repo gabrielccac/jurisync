@@ -40,7 +40,7 @@ from jurisync.connectors.eproc.parsers import (
     report_filter_request,
     report_page_request,
 )
-from jurisync.core import credentials, intimacao
+from jurisync.core import cnj, credentials, intimacao
 from jurisync.core.http import IMPERSONATE, REDIRECTS, TIMEOUT, enable_request_logging, log_request, require_url
 from jurisync.core.redaction import drop_keys
 from jurisync.core.responses import BUDGET, compact, dated, listing, slice_budget
@@ -845,7 +845,7 @@ def list_hearings(
         raise ValueError(f"situation must be one of {', '.join(HEARING_SITUATIONS)}")
     if kind is not None and kind not in lists_by_kind:
         raise ValueError(f"kind must be one of {', '.join(lists_by_kind)}")
-    if process_number is not None and not (isinstance(process_number, str) and portals.CNJ.fullmatch(process_number)):
+    if process_number is not None and not (isinstance(process_number, str) and cnj.parse(process_number)):
         raise ValueError("process_number must be a formatted CNJ number")
     if not isinstance(max_pages, int) or isinstance(max_pages, bool) or not 1 <= max_pages <= MAX_HEARING_PAGES:
         raise ValueError(f"max_pages must be between 1 and {MAX_HEARING_PAGES}")
@@ -1203,7 +1203,7 @@ def fetch_process(
     ``arvore.INVENTORY_PAGE`` entries from ``inventory_offset``; ``documentIds`` are looked up in all of it.
     """
     portal = portals.eproc(portal).key  # aliases in, current key out
-    if not isinstance(process_number, str) or not portals.CNJ.fullmatch(process_number):
+    if not isinstance(process_number, str) or not cnj.parse(process_number):
         raise ValueError("process_number must be a formatted CNJ number")
     if scope not in ("latest", "page"):
         raise ValueError("scope must be latest or page")
