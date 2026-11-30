@@ -40,11 +40,11 @@ from mcp.server.auth.provider import (
 from mcp.server.transport_security import RequestBodyLimitMiddleware
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route, request_response
 
 from jurisync.hosted.store import MIN_PASSWORD, client_name
-from jurisync.hosted.throttle import request_address
+from jurisync.hosted.throttle import WINDOW, request_address
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,9 @@ PENDING_TTL = 600
 MAX_PENDING = 2000
 MAX_CLIENTS = 500
 MAX_CLIENT_INFO = 16 * 1024
+# Registrations one address may send per throttle window. Claude and ChatGPT register from their own servers, one
+# address for many offices, so this is far above a busy onboarding day and far below what fills the client table.
+MAX_REGISTRATIONS = 60
 PURGE_EVERY = 3600
 LOGIN_PATH = "/login"
 LOGIN_COOKIE = "jurisync_login_"
@@ -333,6 +336,28 @@ class BrowserBinding:
             f"{login_cookie(request_id)}={secret}; Path={LOGIN_PATH}; Max-Age={PENDING_TTL}; HttpOnly; SameSite=Lax"
             f"{self.secure}"
         )
+
+
+class RegistrationLimit:
+    """Wraps the SDK's ``/register`` endpoint, which anyone may call: past ``MAX_REGISTRATIONS`` requests in the window,
+    an address gets 429 until the window moves on. Every request counts, accepted or refused."""
+
+    def __init__(self, app, throttle):
+        self.app = app
+        self.throttle = throttle
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST":
+            address = request_address(Request(scope))
+            if self.throttle.blocked(address):
+                refusal = JSONResponse(
+                    {"error": "too_many_requests", "error_description": "too many registrations; try again later"},
+                    status_code=429,
+                    headers={"Retry-After": str(WINDOW), "Cache-Control": "no-store"},
+                )
+                return await refusal(scope, receive, send)
+            self.throttle.fail(address)
+        await self.app(scope, receive, send)
 
 
 def redirect_allowed(redirect_uri, allowed_hosts=frozenset()):

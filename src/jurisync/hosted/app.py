@@ -29,6 +29,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, BearerAuth
 from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.routes import (
     AUTHORIZATION_PATH,
+    REGISTRATION_PATH,
     build_metadata,
     build_resource_metadata_url,
     cors_middleware,
@@ -52,7 +53,16 @@ from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access
 from jurisync.hosted.monitor import Monitor
-from jurisync.hosted.oauth import REDIRECT_HOSTS_VAR, SCOPE, BrowserBinding, Provider, login_routes, redirect_hosts
+from jurisync.hosted.oauth import (
+    MAX_REGISTRATIONS,
+    REDIRECT_HOSTS_VAR,
+    SCOPE,
+    BrowserBinding,
+    Provider,
+    RegistrationLimit,
+    login_routes,
+    redirect_hosts,
+)
 from jurisync.hosted.throttle import IP_MAX_FAILURES, Throttle
 from jurisync.portals import PORTAL_HELP, with_portal_note
 
@@ -451,11 +461,16 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
     # The SDK's metadata plus RFC 9207: the redirect back to the client carries ``iss``.
     metadata = build_metadata(issuer, None, registration, revocation)
     metadata.authorization_response_iss_parameter_supported = True
+    registrations = Throttle(max_failures=MAX_REGISTRATIONS)
 
     def replaced(route):
         if route.path == AUTHORIZATION_PATH:
             # Same endpoint, plus the cookie that ties the sign-in to this browser.
             return Route(AUTHORIZATION_PATH, endpoint=BrowserBinding(route.app, provider), methods=["GET", "POST"])
+        if route.path == REGISTRATION_PATH:
+            # Same endpoint, behind a limit per address.
+            endpoint = RegistrationLimit(route.app, registrations)
+            return Route(REGISTRATION_PATH, endpoint=endpoint, methods=["POST", "OPTIONS"])
         if route.path == METADATA_PATH:
             endpoint = cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"])
             return Route(METADATA_PATH, endpoint=endpoint, methods=["GET", "OPTIONS"])
@@ -470,8 +485,10 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             revocation_options=revocation,
         )
     ]
-    if {AUTHORIZATION_PATH, METADATA_PATH} - {route.path for route in routes}:
-        raise RuntimeError("The MCP SDK no longer serves /authorize or the metadata where the sign-in expects them")
+    if {AUTHORIZATION_PATH, METADATA_PATH, REGISTRATION_PATH} - {route.path for route in routes}:
+        raise RuntimeError(
+            "The MCP SDK no longer serves /authorize, /register or the metadata where the sign-in expects them"
+        )
     routes += login_routes(provider, Throttle(), Throttle(max_failures=IP_MAX_FAILURES))
     routes.append(Route("/healthz", endpoint=healthz, methods=["GET"]))
     servers, closers = {}, []
