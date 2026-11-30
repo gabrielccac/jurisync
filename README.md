@@ -1,7 +1,7 @@
 # Jurisync
 
 MCP connectors that let LLM agents read Brazilian court portals (PJe, Eproc,
-DJEN) and work with legal management tools (Juridiq, ADVBOX), plus the
+e-SAJ, Projudi, STJ, Tucujuris, JPe, the TJSE Portal do Advogado and DJEN) and work with legal management tools (Juridiq, ADVBOX), plus the
 customer workflows and agent skills built on them. Everything is Python.
 
 Connectors supply evidence and mechanics; legal judgment stays with the calling
@@ -27,14 +27,18 @@ src/jurisync/
     runs.py             Where a filing run lives, for the filing workflow and the portal that files it
     word_to_pdf.py      DOC/DOCX → PDF through headless LibreOffice
   connectors/           One folder per system; each has a server.py MCP entry point
-    projudi/            TJGO 1G (A1 over mutual TLS): process, document index, download. base.py holds the shared plumbing;
-                        one adapter per Projudi generation (tjgo.py validated; keycloak.py TJPR/TJRR, tjam.py, tjpi.py are
-                        placeholders for portals registered with wired=False)
+    projudi/            TJGO (A1 over mutual TLS), TJPR and TJRR (Keycloak, CPF + password + TOTP) and TJAM (local form):
+                        lawyer's desk lists, process, documents. base.py holds the shared plumbing; one adapter per
+                        Projudi generation (tjgo.py, tjpr.py for TJPR/TJRR, tjam.py; tjba.py for TJBA, still wired=False)
     stj/                STJ Central do Processo Eletrônico (A1 over mutual TLS, REST): processes, process, documents, DJe
-    pje/                TRF1 1G/2G, TRF3 1G/2G, TRF5 1G, 2G (Turmas Recursais), TRU (2º Grau e TRU, pjett) and the PJe 1.x host (trf5-legacy), TJAP 1G, TJPE 1G/2G: one search flow for every deployment, documents,
+    esaj/               e-SAJ TJSP, TJMS, TJAL, TJAM (CAS: A1 certificate or CPF + password): panel lists, process, documents
+    tucujuris/          Tucujuris TJAP (OAB + password + TOTP, REST): processes, process, comunicações, files
+    jpe/                JPe/Themis, TJMG 2nd instance (A1 certificate, own login or PDPJ): comunicações, processes, documents
+    tjnet/              TJSE Portal do Advogado (CPF + password + CAPTCHA + e-mailed code): panel, intimações and processes
+    pje/                Every PJe deployment in portals.py (TRFs, TJs, the PJe 1.x host trf5-legacy, and TRTs/TST through PJe-JT, kz.py): one search flow for every deployment, documents,
                         Expedientes panel inboxes (inbox.py), Push registry, TRF5 draft filing; jsf.py holds the shared JSF mechanics
                         (auth/ holds SSO, A1 certificate, session cache)
-    eproc/              TRF4 (1G SC/RS/PR, 2G), TRF6, TRF2 (2G, 1G RJ/ES) and TJRS: notice queues, process, documents (A1 certificate or Selenium login)
+    eproc/              TRF2, TRF4, TRF6, TNU and the state courts on Eproc (list in portals.py): notice queues, process, documents (A1 certificate or Selenium login)
     djen/               Public DJEN/Comunica search, certidão text, JFPE deadline calendar
     juridiq/            Juridiq REST API
     advbox/             ADVBOX web session: customers, lawsuits, activities, files, tasks
@@ -156,9 +160,13 @@ for an installed package and beside the code in a checkout.
 |---|---|---|---|
 | `pje` | `pje_get_process`, `pje_get_counters`, `pje_list_intimacoes`, `pje_list_audiencias`, `pje_list_watched_processes`, `pje_list_processes`, `pje_get_draft`, `pje_search_pending_drafts`, `pje_fill_draft`* | The `method` the customer's `portals.toml` declares for the portal: `certificate_totp` (A1 certificate; the SSO asks for TOTP only when it requires one) or `password_totp` (password + TOTP); the A3 token with `<PREFIX>_AUTH=a3` or `PJE_AUTH=a3`. Without a customer profile, the registry's default: password + TOTP (A1 with `<PREFIX>_CERT=true`), A1 + TOTP on TRF5 and the TRTs | `PJE_ALLOW_DRAFT_WRITES=true` (drafts only; never protocols) |
 | `filing` | `filing_profiles`, `filing_subjects`, `filing_prepare`*, `filing_review`, `filing_finalize`* (every tool that needs one takes a `profile` name; a profile is `customers/<name>/filing-profile.json`) | none: it prepares a folder of documents the agent pulled with the office's own connector (ADVBOX: `advbox_save_folder`) | local run files under `JURISYNC_FILING_DIR`; Jev (outside classifier) off unless `useJev` |
-| `eproc` | `eproc_list_intimacoes`, `eproc_get_counters`, `eproc_list_audiencias`, `eproc_list_processes`, `eproc_get_process` (argument `portal`: `trf4-1g-sc`, `trf4-1g-rs`, `trf4-1g-pr`, `trf4-2g`, `trf2-2g`, `trf2-1g-rj`, `trf2-1g-es`, `tjrs-1g`; also `trf6-1g`/`trf6-2g` when configured) | The declared `method`: `browser_totp` (browser login + TOTP) or `certificate_totp`/`certificate_mtls` (A1 certificate); the A3 token with `<PREFIX>_AUTH=a3` or `EPROC_AUTH=a3`. Without a profile, browser login unless `<PREFIX>_CERT=true`; once per portal | none |
-| `projudi` | `projudi_list_intimacoes`, `projudi_list_audiencias`, `projudi_list_processes`, `projudi_list_movimentacoes`, `projudi_get_process`, `projudi_list_documents`, `projudi_read_documents`, `projudi_download_document` (argument `portal`, default `tjgo-1g`) | A1 certificate over mutual TLS (`PJE_A1_P12`/`PJE_A1_PIN`, or `PROJUDI_A1_*`) | none |
+| `eproc` | `eproc_list_intimacoes`, `eproc_get_counters`, `eproc_list_audiencias`, `eproc_list_processes`, `eproc_search_processes`, `eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`, `eproc_get_process` (argument `portal`: the Eproc portals of `portals.py` the office has a login for) | The declared `method`: `browser_totp` (browser login + TOTP) or `certificate_totp`/`certificate_mtls` (A1 certificate); the A3 token with `<PREFIX>_AUTH=a3` or `EPROC_AUTH=a3`. Without a profile, browser login unless `<PREFIX>_CERT=true`; once per portal | none |
+| `projudi` | `projudi_list_intimacoes`, `projudi_list_audiencias`, `projudi_list_processes`, `projudi_list_movimentacoes`, `projudi_get_process`, `projudi_list_documents`, `projudi_read_documents`, `projudi_download_document` (argument `portal`: `tjgo-1g`, `tjpr-projudi-1g`, `tjrr-1g`, `tjam-1g`) | TJGO: A1 certificate over mutual TLS (`PJE_A1_P12`/`PJE_A1_PIN`, or `PROJUDI_A1_*`); TJPR and TJRR: CPF + password + TOTP on the court's Keycloak; TJAM: login + password on the local form | none |
 | `stj` | `stj_get_counters`, `stj_list_intimacoes`, `stj_list_processes`, `stj_get_process`, `stj_read_documents`, `stj_download_document`*, `stj_list_publicacoes` (STJ notices come from `djen`, tribunal STJ) | A1 e-CPF over mutual TLS, no TOTP (`STJ_A1_P12`/`STJ_A1_PIN`, else `PJE_A1_*`); the lawyer must already be registered in the CPE | none toward the STJ (endpoints that write are refused) |
+| `esaj` | `esaj_get_session`, `esaj_list_messages`, `esaj_list_intimacoes`, `esaj_list_tasks`, `esaj_list_audiencias`, `esaj_list_processes`, `esaj_get_process`, `esaj_list_documents`, `esaj_read_document`, `esaj_download_document`* (argument `portal`: `tjsp-esaj`, `tjms-esaj`, `tjal-esaj`, `tjam-esaj`) | CAS login: A1 certificate (`certificate_challenge`) or CPF + password | none toward the portal |
+| `tucujuris` | `tucujuris_list_processes`, `tucujuris_list_intimacoes`, `tucujuris_get_process`, `tucujuris_list_documents`, `tucujuris_read_documents`, `tucujuris_download_document`* | OAB + password + TOTP | none toward the portal (the route that marks a comunicação read is refused) |
+| `jpe` | `jpe_get_counters`, `jpe_list_intimacoes`, `jpe_list_processes`, `jpe_get_process`, `jpe_read_documents`, `jpe_download_document`* | A1 certificate signing the page's challenge (`certificate_challenge`, validated), the JPe's own login + password, or PDPJ (refused by the SSO since 19/11/2026) | none toward the portal |
+| `tjnet` | `tjnet_get_panel`, `tjnet_list_intimacoes`, `tjnet_list_processes`, `tjnet_verify_login_code` (portal `tjse-portaladv`; not validated live yet) | CPF + password + image CAPTCHA, then a code mailed to the lawyer (`password_email`) | none: lists only, nothing is opened |
 | `djen` | `djen_search_comunicacoes`, `djen_read_certidao`, `djen_calculate_deadline` | public | none |
 | `juridiq` | 18 read tools (publications, lawsuits, movements, events, tasks, templates, users, tags) + 8 write tools* | email + password, bearer token cached | write tools registered only with `JURIDIQ_ALLOW_WRITES=true` |
 | `advbox` | 12 read tools (customers, lawsuits, activities, intimações via `advbox_list_publicacoes`, members, workflows, reports, files) + downloads* + `advbox_save_folder`* (a folder into the shared documents folder, for filing) + `advbox_create_task`*, `advbox_complete_task`*, `advbox_delete_task`* | email + password + approved device | `ADVBOX_ALLOW_WRITES=true` |

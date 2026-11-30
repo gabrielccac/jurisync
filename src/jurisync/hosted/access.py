@@ -1,4 +1,5 @@
-"""How an office reaches each PJe portal, as vault entries: password + TOTP, or the office's A1 certificate.
+"""How an office reaches each portal (of any court system) and service (ADVBOX, Juridiq), as vault entries: password
++ TOTP, or the office's A1 certificate; and the office's credential scope the server, the CLI and the monitor open.
 
 The vault keeps the same variable names a local ``.env`` uses, so the connectors need no hosted-specific code:
 
@@ -6,7 +7,9 @@ The vault keeps the same variable names a local ``.env`` uses, so the connectors
 * per portal, by its env prefix: ``<PREFIX>_USERNAME``/``_PASSWORD`` for the password login, ``<PREFIX>_CERT=true`` to
   use the certificate on a portal registered for passwords, and ``<PREFIX>_2FA_DATA`` for the authenticator the SSO asks.
 
-Every change is tried against the portal first (``check_login``) and stored only when the login gets in.
+``check``/``forget`` test and drop a stored access (``jurisync-hosted portal check``, ``import-bundle --check``). The
+helpers for the office's own page (``authenticator_accounts``, ``single_account_uri``, ``with_portal``) have no caller
+yet: that page is planned, not built (docs/hosted.md).
 """
 
 import hmac

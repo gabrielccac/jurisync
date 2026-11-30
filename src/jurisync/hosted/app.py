@@ -29,6 +29,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, BearerAuth
 from mcp.server.auth.provider import ProviderTokenVerifier
 from mcp.server.auth.routes import (
     AUTHORIZATION_PATH,
+    REGISTRATION_PATH,
     build_metadata,
     build_resource_metadata_url,
     cors_middleware,
@@ -52,15 +53,21 @@ from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, limits
 from jurisync.hosted.monitor import Monitor
-from jurisync.hosted.oauth import REDIRECT_HOSTS_VAR, SCOPE, BrowserBinding, Provider, login_routes, redirect_hosts
+from jurisync.hosted.oauth import (
+    MAX_REGISTRATIONS,
+    REDIRECT_HOSTS_VAR,
+    SCOPE,
+    BrowserBinding,
+    Provider,
+    RegistrationLimit,
+    login_routes,
+    redirect_hosts,
+)
 from jurisync.hosted.throttle import IP_MAX_FAILURES, Throttle
 from jurisync.portals import PORTAL_HELP, with_portal_note
 
 log = logging.getLogger(__name__)
 
-# Connectors whose accounts come from the office's credential scope: every registry connector. Anything else (filing)
-# still reads the server's own environment and would serve every office with one account, so it is refused.
-TENANT_READY = tuple(registry.CONNECTORS)
 # Tools that only work on the office's computer (PJe drafts: the run folders and the writes stay local).
 LOCAL_ONLY_TOOLS = {name: set(connector.local_only_tools) for name, connector in registry.CONNECTORS.items()}
 # Writes an office gets only with its own grant (vault entry or customer profile, never the server's environment):
@@ -461,7 +468,9 @@ def flag(name):
 
 
 def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_tenant=None):
-    """Return ``(app, close callbacks)``. ``load(name)`` returns ``(MCPServer, close)``; defaults to serve.load.
+    """Return ``(app, close callbacks)``. ``load(name)`` returns ``(MCPServer, close)``; defaults to ``hosted_load``,
+    which knows only the registry's connectors: each reads its accounts from the office's credential scope. Anything
+    else (filing) reads the server's own environment and is refused there as unknown.
 
     ``open_tenant`` is for a short test only: the connectors answer without a token and act for that tenant, so anyone
     who knows the URL uses its portal credentials.
@@ -470,9 +479,6 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         raise ValueError(f"Unknown tenant {open_tenant}")
     if open_tenant is not None and os.environ.get(DEV_FLAG) != "1":
         raise ValueError(f"Serving without sign-in is for development only: set {DEV_FLAG}=1")
-    refused = [name for name in connectors if name not in TENANT_READY]
-    if refused:
-        raise ValueError(f"Not ready for several offices yet: {', '.join(refused)}")
     if load is None:
         load = hosted_load
     base_url = base_url.rstrip("/")
@@ -488,11 +494,16 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
     # The SDK's metadata plus RFC 9207: the redirect back to the client carries ``iss``.
     metadata = build_metadata(issuer, None, registration, revocation)
     metadata.authorization_response_iss_parameter_supported = True
+    registrations = Throttle(max_failures=MAX_REGISTRATIONS)
 
     def replaced(route):
         if route.path == AUTHORIZATION_PATH:
             # Same endpoint, plus the cookie that ties the sign-in to this browser.
             return Route(AUTHORIZATION_PATH, endpoint=BrowserBinding(route.app, provider), methods=["GET", "POST"])
+        if route.path == REGISTRATION_PATH:
+            # Same endpoint, behind a limit per address.
+            endpoint = RegistrationLimit(route.app, registrations)
+            return Route(REGISTRATION_PATH, endpoint=endpoint, methods=["POST", "OPTIONS"])
         if route.path == METADATA_PATH:
             endpoint = cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"])
             return Route(METADATA_PATH, endpoint=endpoint, methods=["GET", "OPTIONS"])
@@ -507,8 +518,10 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             revocation_options=revocation,
         )
     ]
-    if {AUTHORIZATION_PATH, METADATA_PATH} - {route.path for route in routes}:
-        raise RuntimeError("The MCP SDK no longer serves /authorize or the metadata where the sign-in expects them")
+    if {AUTHORIZATION_PATH, METADATA_PATH, REGISTRATION_PATH} - {route.path for route in routes}:
+        raise RuntimeError(
+            "The MCP SDK no longer serves /authorize, /register or the metadata where the sign-in expects them"
+        )
     routes += login_routes(provider, Throttle(), Throttle(max_failures=IP_MAX_FAILURES))
     routes.append(Route("/healthz", endpoint=healthz, methods=["GET"]))
     servers, closers = {}, []

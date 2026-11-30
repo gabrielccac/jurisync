@@ -415,10 +415,7 @@ class WriteGrantTest(OfficeCase):
             self.store.add_user(f"user@{tenant}.test", tenant, PASSWORD)
             self.vault.put(tenant, {"ADVBOX_ALLOW_WRITES": grant} if grant else {})
         made = advbox_servers()
-        with (
-            mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", "ADVBOX_ALLOW_WRITES": "true"}),
-            mock.patch("jurisync.hosted.app.TENANT_READY", ("advbox",)),
-        ):
+        with mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", "ADVBOX_ALLOW_WRITES": "true"}):
             self.app, _ = build_app(BASE, self.store, self.vault, ["advbox"], load=lambda name: (made[name], None))
 
     def test_only_the_granted_office_sees_and_calls_write_tools(self):
@@ -496,8 +493,7 @@ class JuridiqGrantTest(OfficeCase):
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
         self.addCleanup(patcher.stop)
-        with mock.patch("jurisync.hosted.app.TENANT_READY", ("juridiq",)):
-            self.app, _ = build_app(BASE, self.store, self.vault, ["juridiq"], load=lambda name: (juridiq, None))
+        self.app, _ = build_app(BASE, self.store, self.vault, ["juridiq"], load=lambda name: (juridiq, None))
 
     def test_an_office_without_the_grant_neither_sees_nor_calls_juridiq_writes(self):
         from jurisync import registry

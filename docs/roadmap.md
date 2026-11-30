@@ -87,6 +87,18 @@ Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explica
     auth/session); 2º grau fora.
 - Portais novos (25/11): `trt23-1g/2g`, `tjdft-2g`, `tjrs-2g`, `trf6-pje-1g/2g` e `tjba-eproc-1g`
   (`connectors/portais-novos-2026-11-25.md`); `Portal.inherited` para processos que vieram de outro tribunal.
+- Portais de 30/11 (detalhes em `connectors/`):
+  - STJ: listas no formato comum de intimações (`situacao`, `cienciaPendente`), validado com A1 (#57, `stj.md`).
+  - JPe (`tjmg-jpe-2g`): login por certificado pela entrada `pe.tjmg.jus.br`, validado ao vivo; o PDPJ segue recusado
+    pelo SSO (#55, `jpe.md`).
+  - Eproc: `tjal-eproc-1g` (validado ao vivo) e `tjms-eproc-1g` pelo Keycloak; `tjal-eproc-2g` registrado sem ligar
+    (host responde 503) (#54, `eproc-tjal.md`); `tjse-1g/2g` pelo Keycloak do TJSE, login visto só com conta sem
+    cadastro (#55).
+  - Projudi TJRR (`tjrr-1g`) ligado pelo adapter do TJPR (#59, `projudi-tjrr.md`).
+  - tjnet, Portal do Advogado do TJSE (`tjse-portaladv`, CPF + senha + CAPTCHA + código por e-mail): **não validado ao
+    vivo** (#58, `tjse-portaladv.md`).
+  - PJe-JT: `trt4-2g`, `trt9-2g`, `trt11-1g/2g`, `trt14-1g/2g`, `trt21-1g/2g` registrados; o login só foi testado com
+    conta sem cadastro (`not_registered`) (#53, `pje-jt-coverage.md`).
 
 ## Próximas etapas (em ordem)
 

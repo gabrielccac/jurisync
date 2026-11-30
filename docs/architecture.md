@@ -75,8 +75,8 @@ A filing has two ends that vary and a middle that does not:
 ## Sessions that expire
 
 `SessionPool.run(portal, read)` is the call every connector should make: if the read raises `SessionExpired`,
-the pool forgets the login, logs in again once and repeats the read. PJe, Eproc, e-SAJ, Projudi, STJ, Tucujuris and
-JPe use it.
+the pool forgets the login, logs in again once and repeats the read. PJe, Eproc, e-SAJ, Projudi, STJ, Tucujuris,
+JPe and tjnet use it.
 
 ## Safety boundaries
 

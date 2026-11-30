@@ -65,7 +65,6 @@ class OfficeCase(SignInCase):
         made = servers()
         with (
             mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", **self.environment}),
-            mock.patch("jurisync.hosted.app.TENANT_READY", ("alpha", "beta")),
             mock.patch.dict("jurisync.hosted.app.LOCAL_ONLY_TOOLS", {"alpha": {"alpha_draft_write"}}),
         ):
             self.app, _ = build_app(BASE, self.store, self.vault, list(made), load=lambda name: (made[name], None))
@@ -136,7 +135,7 @@ class CombinedEndpointTest(OfficeCase):
         twice = {"alpha": MCPServer("alpha"), "beta": MCPServer("beta")}
         for server in twice.values():
             server.add_tool(lambda: "x", name="same_name")
-        with mock.patch("jurisync.hosted.app.TENANT_READY", ("alpha", "beta")), self.assertRaises(ValueError):
+        with self.assertRaises(ValueError):
             build_app(BASE, self.store, self.vault, list(twice), load=lambda name: (twice[name], None))
 
 

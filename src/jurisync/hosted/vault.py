@@ -15,11 +15,16 @@ import re
 import secrets
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
+
+from jurisync.core import file_lock
 
 FORMAT = "jurisync-vault"
 VERSION = 1
 TENANT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+# Longest wait for another process's read-modify-write of the same entry; each one lasts milliseconds.
+LOCK_WAIT = 30
 
 
 def generate_key():
@@ -97,9 +102,17 @@ class Vault:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
+    @contextmanager
+    def locked(self, tenant):
+        """Hold the tenant's entry for a read-modify-write (``get``, then ``put``): one at a time in this process and,
+        through a lock file beside the entry, across processes (the server renewing a value while ``jurisync-admin``
+        imports a bundle). Not re-entrant; ``file_lock.LockBusy`` after ``LOCK_WAIT`` seconds."""
+        with self._lock(tenant), file_lock.locked(self._path(tenant), wait=LOCK_WAIT):
+            yield
+
     def update(self, tenant, name, value):
-        """Set one value, keeping the rest; updates of one tenant in this process run one at a time."""
-        with self._lock(tenant):
+        """Set one value, keeping the rest; updates of one tenant run one at a time, in any process."""
+        with self.locked(tenant):
             values, files = self.get(tenant)
             values[name] = value
             self.put(tenant, values, files)

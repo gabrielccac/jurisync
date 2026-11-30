@@ -34,6 +34,10 @@ TasksMax=2048
 
 NoNewPrivileges=yes
 PrivateTmp=yes
+# /run/jurisync, in memory and removed when the service stops: the PEM pair of a mutual-TLS handshake (the A1 key
+# without a password) is written there for the length of the handshake and never reaches the disk.
+RuntimeDirectory=jurisync
+RuntimeDirectoryMode=0700
 ProtectSystem=strict
 ProtectHome=yes
 ProtectKernelTunables=yes
