@@ -166,11 +166,15 @@ def create_server(keys=None):
         annotations=READ_ONLY,
         description="List the panel's intimações with an open deadline (the 'Manifestações / ciência' list): cases "
         "whose intimação was already received and whose deadline runs. Opens nothing and never closes a card. "
-        f"{intimacao.DESCRIPTION} Here an open card is prazo_correndo with prazoFinal null (TJSP sends no date) and a "
-        "closed card (cardFechado: 'Fechar' / 'ciência com renúncia ao prazo') is sem_prazo. e-SAJ lists no "
+        f"{intimacao.DESCRIPTION} The panel also shows other movements (distribuição, relação, decisão): tipoCard "
+        "says intimacao (the card names an intimação, citação or 'no prazo de N dias') or movimento. An open intimacao "
+        "card is prazo_correndo with prazoFinal null (no card has a date) and prazoDias the days its text gives (an "
+        "estimate: the start, the ciência, is not on the card); an open movimento card is desconhecida (ask "
+        "situacao=['desconhecida'] to see them; cardsInPanel counts every card); a closed card (cardFechado: 'Fechar' / "
+        "'ciência com renúncia ao prazo') is sem_prazo. cienciaPendente is false on every row. e-SAJ lists no "
         "intimação awaiting ciência: one not yet received surfaces only as a movement document of esaj_get_process "
         "that the portal opens after the receipt is confirmed in the portal (receipt_required). Items carry "
-        "processNumber when the panel resolves cdProcesso, and instancia (1g/2g).",
+        "processNumber when the panel resolves cdProcesso, and instancia (1g, 2g, colegio_recursal).",
     )
     def esaj_list_intimacoes(
         portal: Annotated[Portal, portal_field] = default,

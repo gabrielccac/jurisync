@@ -374,6 +374,44 @@ def test_open_cards_are_a_running_deadline_and_closed_ones_have_none(portal):
         intimacoes.list_intimacoes(None, "tjsp-esaj", ["lida"])
 
 
+def test_cards_of_other_movements_are_unknown_and_intimacoes_give_their_days(portal):
+    # Live 2026-11-30 (TJMS/TJAL): most cards are movements (distribuição, relação, provimento), not intimações, and the
+    # deadline exists only as "no prazo de N (extenso) dias" in the text. Texts here are invented.
+    cards = [
+        {
+            "titulo": "Intimação",
+            "descricao": "Fica a parte intimada para, no prazo de 15 (quinze) dias, manifestar-se.",
+        },
+        {"titulo": "Expedição de Termo", "descricao": "Cite-se. Prazo de 5 dias para contestar."},
+        {"titulo": "Distribuição", "descricao": "Processo distribuído por sorteio."},
+        {"titulo": "Emissão da Relação", "descricao": "Relação enviada ao Diário."},
+        {"titulo": "Decisão", "descricao": "Intime-se para pagamento em 48 horas, no prazo de 48 horas."},
+    ]
+    portal(
+        intimations=[
+            intimation(f"AB000000000{i}") | card | {"instancia": "CR", "dataMovimentacao": "2026-11-20T10:00:00.123"}
+            for i, card in enumerate(cards, 1)
+        ]
+    )
+    every = intimacoes.list_intimacoes(None, "tjal-esaj", list(intimacoes.intimacao.SITUATIONS))
+    assert [(item["tipoCard"], item["situacao"], item["prazoDias"]) for item in every["items"]] == [
+        ("intimacao", "prazo_correndo", 15),
+        ("intimacao", "prazo_correndo", 5),
+        ("movimento", "desconhecida", None),
+        ("movimento", "desconhecida", None),
+        ("intimacao", "prazo_correndo", None),
+    ]
+    first = every["items"][0]
+    assert (first["instancia"], first["dataMovimentacao"], first["prazoFinal"]) == (
+        "colegio_recursal",
+        "2026-11-20T10:00:00",
+        None,
+    )
+    assert {item["cienciaPendente"] for item in every["items"]} == {False}
+    attention = intimacoes.list_intimacoes(None, "tjal-esaj")
+    assert (attention["returned"], attention["cardsInPanel"]) == (3, 5)
+
+
 def test_the_list_survives_a_panel_that_does_not_resolve_the_codes(portal, monkeypatch):
     portal(intimations=[intimation("AB0000000001")])
 
