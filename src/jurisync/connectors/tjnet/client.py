@@ -17,6 +17,10 @@ The code reaches a person, not the server. A login that needs it mails it and st
 the half-done login (cookies and token) in memory for ``CODE_TTL``; ``submit_code`` hands the code over and the next
 login finishes it without sending the password again. A terminal login passes ``ask_code`` instead.
 
+Every new login costs a person a code, so the panel session's cookies are kept in a private file per office and CPF
+(``session_file``, like the PJe cookie cache): after a restart ``open_session`` tries them first and only logs in when
+the portal no longer opens the panel with them. How long the TJSE keeps a session was not measured live.
+
 Safety: the password is posted once per login and a refusal is ``LoginRejected``, never retried. The CAPTCHA is
 only answered when two readings agree (otherwise a new picture is fetched), so a misread does not spend the attempt.
 Every request goes through ``guard``: GETs on www.tjse.jus.br under the login page, the CAPTCHA or
@@ -26,7 +30,10 @@ Every request goes through ``guard``: GETs on www.tjse.jus.br under the login pa
 import hashlib
 import io
 import json
+import logging
+import os
 import re
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -39,6 +46,9 @@ from jurisync.core import credentials, image_captcha
 from jurisync.core.http import TIMEOUT, impersonate_for, log_request
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin, SessionExpired
+from jurisync.paths import user_cache
+
+log = logging.getLogger(__name__)
 
 PORTAL = "tjse-portaladv"
 ENTRY = "/portaldoadvogado/"
@@ -256,7 +266,103 @@ def _open_panel(http, portal):
     home = get(http, portal, portal.url(HOME), referer=portal.login_url)
     if is_login_page(home.html):
         raise LoginRejected("tjnet accepted the login but did not open the panel", reason="unexpected")
-    return Session(http, portal, home)
+    session = Session(http, portal, home)
+    save_session(session)
+    return session
+
+
+def session_file(portal):
+    """Where this account's panel session is kept between restarts (``TJNET_SESSION_DIR``, else the user cache).
+
+    The office (hosted) and the CPF are in the path, so one account never opens another's session. The password is
+    not: a session the portal still accepts stays good after the password changes, and ``forget_session`` drops it.
+    """
+    tenant = credentials.tenant()
+    cpf = re.sub(r"\D", "", portal.env("USERNAME"))
+    identity = hashlib.sha256(json.dumps([tenant, portal.host, cpf]).encode()).hexdigest()[:16]
+    root = user_cache("tjnet", "TJNET_SESSION_DIR")
+    return (root / "tenants" / tenant if tenant else root) / f"{portal.key}-{identity}.json"
+
+
+def save_session(session):
+    """Keep the session's cookies in ``session_file``, private to the service's user. A write that fails only costs
+    the next restart a new code, so it never fails the login that just went through."""
+    jar = getattr(getattr(session.http, "cookies", None), "jar", None) or ()
+    cookies = [
+        {"name": item.name, "value": item.value, "domain": item.domain, "path": item.path, "secure": item.secure}
+        for item in jar
+    ]
+    if not cookies:
+        return
+    path = session_file(session.portal)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.parent.chmod(0o700)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent)  # 0600, swapped in whole
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+                json.dump({"portal": session.portal.key, "cookies": cookies}, output)
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+    except OSError:
+        log.warning("tjnet: the session could not be kept on disk; a restart will ask a new code", exc_info=True)
+
+
+def forget_session(portal_key=PORTAL):
+    """Drop the session kept on disk for the current account (its login changed or is being proved again)."""
+    try:
+        session_file(config(portal_key)).unlink(missing_ok=True)
+    except OSError:
+        log.warning("tjnet: the session kept on disk could not be removed", exc_info=True)
+
+
+def restore_session(portal, http_factory=requests.Session):
+    """The session kept on disk while the portal still opens the panel with it; None (and the file dropped) when
+    there is none, it cannot be read or the portal sends it back to the login page. Only the panel GET is sent; a
+    portal that is down raises as it would for a login, and the file stays for the next try."""
+    path = session_file(portal)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data["portal"] != portal.key or not data["cookies"]:
+            raise ValueError("wrong or empty tjnet session file")
+        cookies = [
+            (item["name"], item["value"], item["domain"], item["path"], item["secure"]) for item in data["cookies"]
+        ]
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, KeyError):
+        forget_session(portal.key)
+        return None
+    http = http_factory()
+    try:
+        for name, value, domain, cookie_path, secure in cookies:
+            http.cookies.set(name, value, domain=domain, path=cookie_path, secure=secure)
+        home = get(http, portal, portal.url(HOME), referer=portal.login_url)
+        if is_login_page(home.html):
+            raise TjnetSessionExpired("tjnet no longer opens the panel with the kept session")
+        return Session(http, portal, home)
+    except TjnetSessionExpired:
+        http.close()
+        forget_session(portal.key)
+        return None
+    except BaseException:
+        http.close()
+        raise
+
+
+def open_session(portal_key=PORTAL, *, http_factory=requests.Session, **options):
+    """What the session pool calls for a session: the one kept on disk when the portal still takes it (a restart then
+    asks nobody for a code), else ``login``. A login already waiting for its code is finished, not replaced."""
+    portal = config(portal_key)
+    with _lock:
+        waiting = (credentials.tenant(), portal.key) in _pending
+    if not waiting:
+        session = restore_session(portal, http_factory)
+        if session is not None:
+            return session
+    return login(portal_key, http_factory=http_factory, **options)
 
 
 def _validate(pending, portal, code):
