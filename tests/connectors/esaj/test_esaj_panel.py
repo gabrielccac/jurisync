@@ -382,6 +382,8 @@ def test_cards_of_other_movements_are_unknown_and_intimacoes_give_their_days(por
         {"titulo": "Distribuição", "descricao": "Processo distribuído por sorteio."},
         {"titulo": "Emissão da Relação", "descricao": "Relação enviada ao Diário."},
         {"titulo": "Decisão", "descricao": "Intime-se para pagamento em 48 horas, no prazo de 48 horas."},
+        {"titulo": "Despacho", "descricao": "Intimem-se as partes."},
+        {"titulo": "Despacho", "descricao": "Intime-se."},
     ]
     portal(
         intimations=[
@@ -396,6 +398,8 @@ def test_cards_of_other_movements_are_unknown_and_intimacoes_give_their_days(por
         ("movimento", "desconhecida", None),
         ("movimento", "desconhecida", None),
         ("intimacao", "prazo_correndo", None),
+        ("intimacao", "prazo_correndo", None),
+        ("intimacao", "prazo_correndo", None),
     ]
     first = every["items"][0]
     assert (first["instancia"], first["dataMovimentacao"], first["prazoFinal"]) == (
@@ -405,7 +409,7 @@ def test_cards_of_other_movements_are_unknown_and_intimacoes_give_their_days(por
     )
     assert {item["cienciaPendente"] for item in every["items"]} == {False}
     attention = intimacoes.list_intimacoes(None, "tjal-esaj")
-    assert (attention["returned"], attention["cardsInPanel"]) == (3, 5)
+    assert (attention["returned"], attention["cardsInPanel"]) == (5, 7)
 
 
 def test_the_list_survives_a_panel_that_does_not_resolve_the_codes(portal, monkeypatch):

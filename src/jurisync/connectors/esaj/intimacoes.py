@@ -22,7 +22,7 @@ INSTANCES = {"PG": "1g", "SG": "2g", "CR": "colegio_recursal"}
 # The panel is a feed of movements that ask for attention, not only intimações: live on 2026-11-30, 11 of 18 TJMS cards
 # and 10 of 13 TJAL cards named no intimação ("Distribuição", "Emissão da Relação", "Provimento"...). A card is an
 # intimação when its title or text says so (intimação, citação, "no prazo de N dias"); the others are movements.
-INTIMATION_WORDS = re.compile(r"\bintima|\bcita[cç][aã]o|\bcitad[oa]|\bprazo\s+de\s+\d", re.I)
+INTIMATION_WORDS = re.compile(r"\bintim[aei]|\bcita[cç][aã]o|\bcitad[oa]|\bprazo\s+de\s+\d", re.I)
 # "no prazo de 15 (quinze) dias" / "prazo legal de 5 dias": the days the card's text gives, an estimate of the deadline
 # (its start, the ciência, is not on the card). Hours ("prazo de 48 horas") are not days and are left out.
 DEADLINE_DAYS = re.compile(r"\bprazo\s+(?:legal\s+)?de\s+(\d{1,3})\s*(?:\([^)]{0,40}\)\s*)?dias?\b", re.I)
