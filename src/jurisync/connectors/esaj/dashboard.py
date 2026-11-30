@@ -112,6 +112,17 @@ def petition_items(items):
     return items
 
 
+def list_audiencias(session, portal, number=None):
+    """The panel's audiências in the list envelope, only those of ``number`` when given."""
+    from jurisync.core.responses import listing
+
+    items = hearings(session, portal)
+    if number is None:
+        return listing(items, total=len(items))
+    number = common.process_number(number, portal)
+    return listing([item for item in items if item["processNumber"] == number], processNumber=number)
+
+
 def hearings(session, portal):
     """The panel's audiências (``tarefas-adv/api/audiencias``), each with the ``processNumber`` the panel resolves for
     its ``cdProcesso`` (None when it does not)."""

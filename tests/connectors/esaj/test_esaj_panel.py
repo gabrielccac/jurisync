@@ -341,6 +341,18 @@ def test_tasks_come_in_the_list_envelope_with_process_numbers_and_plain_iso_date
     assert petitions["returned"] == 1 and petitions["items"][0]["processNumber"] == NUMBER
 
 
+def test_list_audiencias_filters_one_process(portal):
+    portal(
+        hearings=[hearing("AB0000000001"), hearing("AB0000000002", situacao="Cancelada")],
+        by_code={"AB0000000001": [entry("PG")], "AB0000000002": [entry("PG", number=OTHER, code="AB0000000002")]},
+    )
+    every = dashboard.list_audiencias(None, "tjsp-esaj")
+    assert (every["returned"], every["total"]) == (2, 2)
+    mine = dashboard.list_audiencias(None, "tjsp-esaj", NUMBER)
+    assert (mine["returned"], mine["total"], mine["processNumber"]) == (1, None, NUMBER)
+    assert [(item["cdProcesso"], item["situacao"]) for item in mine["items"]] == [("AB0000000001", "Pendente")]
+
+
 # --- esaj_list_intimacoes: the open-deadline list with the shared situacao -------------------------------------------
 
 

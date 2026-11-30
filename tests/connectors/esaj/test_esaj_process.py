@@ -243,6 +243,6 @@ def test_an_instance_or_code_the_portal_does_not_take_is_refused_before_any_requ
     monkeypatch.setattr(common, "request", lambda *a, **k: pytest.fail("no request expected"))
     monkeypatch.setattr(search, "consult", lambda *a, **k: pytest.fail("no request expected"))
     with pytest.raises(ValueError):
-        base.load_process(None, "tjal-esaj", "0000001-00.2026.8.02.0001", "2g")
+        base.load_process(None, "tjal-esaj", "0000001-00.2026.8.02.0001", "colegio_recursal")
     with pytest.raises(ValueError):
         base.load_process(None, "tjsp-esaj", NUMBER, "1g", "../x")

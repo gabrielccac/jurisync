@@ -191,8 +191,8 @@ def create_server(keys=None):
         title="List e-SAJ dashboard tasks",
         annotations=READ_ONLY,
         description="List the panel's raw task lists: intimacoes (open-deadline cards; esaj_list_intimacoes reads the "
-        "same list with situacao and process numbers; ciencia there is only the card's closed flag), audiencias or "
-        "peticoes by state. Without dateFrom/dateTo the panel sends peticoes CONCLUIDA only as a recent slice; with them "
+        "same list with situacao and process numbers; ciencia there is only the card's closed flag), audiencias (as "
+        "esaj_list_audiencias) or peticoes by state. Without dateFrom/dateTo the panel sends peticoes CONCLUIDA only as a recent slice; with them "
         "it uses the panel's own period filter (30 days a request, up to a year) and returns the whole period. Items of a "
         f"process carry processNumber (null when the panel does not resolve it). {ENVELOPE} The panel's dates are ISO. "
         "Read-only.",
@@ -215,11 +215,29 @@ def create_server(keys=None):
         return call(portal, lambda s: dashboard.list_tasks(s, portal, kind, state, dateFrom, dateTo))
 
     @server.tool(
+        title="List e-SAJ audiências",
+        annotations=READ_ONLY,
+        description="List the audiências of the account's panel (tarefas-adv 'Audiências'): processNumber (null when "
+        "the panel does not resolve cdProcesso), dataAudiencia (ISO date and time), situacao as the panel says it "
+        "(Pendente, Cancelada...), titulo, local and dataMovimentacao. processNumber filters one process. A process' "
+        "own list, past ones included, is the audiencias section of esaj_get_process. "
+        f"{ENVELOPE} Opens nothing. Read-only.",
+    )
+    def esaj_list_audiencias(
+        portal: Annotated[Portal, portal_field] = default,
+        processNumber: Annotated[  # noqa: N803 - same name as the other tools
+            str | None,
+            Field(description="Only this process (CNJ number with punctuation).", min_length=25, max_length=25),
+        ] = None,
+    ) -> dict[str, Any]:
+        return call(portal, lambda s: dashboard.list_audiencias(s, portal, processNumber))
+
+    @server.tool(
         title="List the lawyer's e-SAJ processes",
         annotations=READ_ONLY,
         description="Processes found by each of the lawyer's OABs in each consultation the court serves: 1g (with the "
-        "incidents and appeals the list loads under a case, item pai = parent's code), and on TJSP 2g and "
-        "colegio_recursal; each item has instancia and partes [{pole, role, name}] (parte {papel, nome} for one more "
+        "incidents and appeals the list loads under a case, item pai = parent's code), 2g where the court "
+        "has it and colegio_recursal where it has one; each item has instancia and partes [{pole, role, name}] (parte {papel, nome} for one more "
         "cycle). oabs[] has each search's instancia, total and complete; complete "
         "is true only when all were read in full. A search that found nothing in this login is skipped for some hours "
         "(skipped says when; refresh=true searches again). Consultations go about 1 s apart, so a run with many OABs "
@@ -246,7 +264,7 @@ def create_server(keys=None):
         "composicaoJulgamento and julgamentos. A movement document's documentId is the code in the movement's link "
         "(null when the link names none; sequence is the movement's); the document viewer numbers documents "
         "differently, so esaj_read_document takes the ids of esaj_list_documents. instancia picks the consultation (2g and "
-        "colegio_recursal on TJSP); segundaInstancia on a 1g answer says the case is also there. Several 2g entries "
+        "colegio_recursal where the court has them); segundaInstancia on a 1g answer says the case is also there. Several 2g entries "
         "with one number come as alternatives (pass processCode). filedAt is the distribution date and time; "
         f"movements[].date and the sections' data and recebidoEm: {DATES} Read-only.",
     )

@@ -137,7 +137,8 @@ def oab_answer(session, portal, adapter, oab, page, application=None):
         except common.EsajParseError:
             return None  # the search form again: the portal wants the token its page sends
 
-    if not getattr(adapter, "CAPTCHA", False):
+    # Only the first-instance consultation of a CAPTCHA court (TJMS's cpopg5) asks for the token; its cposg5 does not.
+    if not first or not getattr(adapter, "CAPTCHA", False):
         answer = understood(search.consult(session, portal, path, params=params))
         if answer is not None:
             return answer
