@@ -38,12 +38,13 @@ resultado é o rascunho abaixo, para a Elisandra aprovar.
    e `pending`). Veja `references/enriquecimento-eproc.md`.
 4. **Rascunho**: `references/rascunhos.md` (tipos de ato, descrição, prazo, anexos).
 5. **Anexos**: `eproc_get_process` com `documentIds` e `save=true` guarda o documento na
-   pasta compartilhada (HTML do eproc vira PDF) e devolve `savedAs`. Se o processo tem
-   citação/intimação aguardando ciência (ou se isso não pôde ser verificado), a leitura é
-   recusada sem abrir nada (erro `ciência pending` ou `ciência not checked`): pergunte ao
-   usuário e só repita com `acknowledgeCiencia=true` se ele autorizar (agora ou na instrução
-   da rotina). Sempre que houver `ciencia.aviso`, repasse-o ao usuário (a intimação, as datas
-   e o prazo) e anote na tarefa.
+   pasta compartilhada (HTML do eproc vira PDF) e devolve `savedAs`. A ferramenta não recusa
+   a leitura, mas abrir documento de processo com citação/intimação aguardando ciência pode
+   registrar a ciência e iniciar o prazo. Antes, chame `eproc_get_process` sem `documentIds`
+   (nada é aberto): se `ciencia.estado` vier `pendente` ou o `aviso` disser que não foi
+   possível verificar, pergunte ao usuário e só peça os documentos se ele autorizar (agora ou na
+   instrução da rotina). Sempre que houver `ciencia.aviso` (`dada`, `pendente`,
+   `desconhecida`), repasse-o ao usuário (a intimação, as datas e o prazo) e anote na tarefa.
 
 ## Referências
 

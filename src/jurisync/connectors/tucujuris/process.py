@@ -7,8 +7,9 @@ and consumption keys needed to download a file stay in the index, never in a too
 
 Ciência: an unread comunicação has no ``dt_intimacao``; the portal records its ciência only when the lawyer marks it
 read (``processar-comunicacao``, refused by ``client.guard``) or when the deadline for tacit ciência passes. Reading the
-act may still count as knowing of it, so files of a movement that originated an unread comunicação (listed with
-``pendingCiencia: true``) are read or downloaded only when the caller acknowledges (``CienciaPending`` otherwise).
+act may still count as knowing of it. Nothing is refused for that (JURI-31): the unread comunicações are read first,
+files of a movement that originated one are listed with ``pendingCiencia: true``, and every read returns the ``ciencia``
+block saying what it opened, for the client's agent to decide.
 """
 
 import hashlib
@@ -32,32 +33,23 @@ PORTAL_DATETIME = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)")
 SITUATIONS = ("naolidas", "lidas")
 POLES = {0: "active", 1: "passive"}
 CIENCIA_PENDING = (
-    "Este processo tem comunicação não lida no Tucujuris; os arquivos do movimento dela não foram abertos. A ciência "
-    "só é registrada quando o advogado marca a comunicação como lida no portal (o conector nunca faz isso) ou pelo "
-    "decurso do prazo de ciência tácita."
+    "Este processo tem comunicação não lida no Tucujuris; os arquivos do movimento dela não foram abertos, mas abrir "
+    "os autos ou esses arquivos pode contar como ciência e iniciar o prazo. A ciência só é registrada no portal quando "
+    "o advogado marca a comunicação como lida (o conector nunca faz isso) ou pelo decurso do prazo de ciência tácita."
 )
 
-CIENCIA_LOCKED = (
-    "Este processo tem comunicação não lida no Tucujuris; nada dele foi aberto. Abrir os autos ou os arquivos pode "
-    "contar como ciência e iniciar o prazo. A ciência só é registrada no portal quando o advogado marca a comunicação "
-    "como lida (o conector nunca faz isso) ou pelo decurso do prazo de ciência tácita."
+CIENCIA_UNKNOWN = (
+    "Não foi possível verificar se este processo tem comunicação não lida no Tucujuris (resposta em formato "
+    "inesperado): se tiver, abrir os autos ou os arquivos pode ter contado como ciência e iniciado o prazo. Informe o "
+    "usuário."
 )
+
+UNEXPECTED_LAYOUT = "the process' comunicações came in an unexpected layout"
 
 CIENCIA_GIVEN = (
     "Foram abertos arquivos de comunicação não lida no Tucujuris: a leitura pode contar como ciência e iniciar o prazo. "
     "A comunicação continua como não lida no portal até o advogado marcá-la. Informe o usuário."
 )
-
-
-class CienciaPending(ValueError):
-    """A process or a file with an unread comunicação: refused unless the caller acknowledges.
-
-    ``ciencia`` is the block of the refused read: nothing was opened.
-    """
-
-    def __init__(self, message, ciencia):
-        super().__init__(message)
-        self.ciencia = ciencia
 
 
 class ProcessNotFound(NotFound):
@@ -354,7 +346,7 @@ def _consulta(session, path, autos_id, key, **extra):
 def pending_comunicacoes(session, number):
     """Unread comunicações of one process (``situacao=porprocesso``); a GET, never the "Marcar como lido" POST.
 
-    The ciência lock fails closed: an answer that is not a list of objects is a ``TucujurisError``, never "none unread".
+    Fails closed: an answer that is not a list of objects is ``None`` (unknown, ``desconhecida``), never "none unread".
     """
     items = client.get(
         session,
@@ -363,28 +355,21 @@ def pending_comunicacoes(session, number):
         page="comunicacoes-processuais/comunicacoes-processuais.html",
     )
     if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-        raise client.TucujurisError(
-            "Tucujuris answered the process' comunicações in an unexpected layout, so the ciência could not be "
-            "checked; nothing of the process was opened"
-        )
+        return None
     wanted = _digits(number)
     return [item for item in items if not item.get("dt_intimacao") and _digits(item.get("numero_cnj")) in ("", wanted)]
 
 
-def load_process(session, process_number, documents=True, *, allow_pending=False):
+def load_process(session, process_number, documents=True):
     """``(process, files, pending_movement_ids)`` for one process.
 
-    The unread comunicações are read first: with any and without ``allow_pending``, ``CienciaPending`` is raised
-    before the process is looked up or any of its details is opened.
+    The unread comunicações are read first, before the process is looked up, so the ``ciencia`` block reports what
+    was pending when it was opened (``_unread``; ``_unchecked`` says why that list could not be read, else ``None``).
     """
     number = cnj(process_number)
     unread = pending_comunicacoes(session, number)
-    if unread and not allow_pending:
-        raise CienciaPending(
-            f"{number} has an unread comunicação in Tucujuris. Nothing of the process was opened: opening it may count "
-            f"as ciência and start the deadline. {ciencia.AUTHORIZATION}.",
-            ciencia.report(ciencia.PENDING, CIENCIA_LOCKED, [comunicacao(item) for item in unread]),
-        )
+    unchecked = UNEXPECTED_LAYOUT if unread is None else None
+    unread = unread or []
     autos_id, key = find_process(session, number)
     detail = _consulta(session, "publico/buscar-detalhes-autos-consulta-publica", autos_id, key)
     movements = detail.get("movimentos")
@@ -415,11 +400,14 @@ def load_process(session, process_number, documents=True, *, allow_pending=False
         process["suppressedFiles"] = suppressed
     process["_autos"] = (autos_id, key)
     process["_unread"] = [comunicacao(item) for item in unread]
+    process["_unchecked"] = unchecked
     return process, files, pending
 
 
 def ciencia_of(process, opened=()):
     """The ``ciencia`` block of a read that opened the files ``opened`` of this process."""
+    if process.get("_unchecked"):
+        return {**ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN), "motivo": process["_unchecked"]}
     movements = {file["movementId"] for file in opened if held(file, process)}
     given = [
         item
@@ -447,25 +435,17 @@ def file_format(content, content_type):
     return "html" if "html" in (content_type or "").casefold() else "other"
 
 
-def _selected(process, files, document_ids, acknowledge):
+def _selected(files, document_ids):
     validate_document_ids(document_ids, pattern=DOCUMENT_ID)
     if any(identifier not in files for identifier in document_ids):
         raise ValueError("Selected document ID is not in this process")
-    blocked = [identifier for identifier in document_ids if held(files[identifier], process)]
-    if blocked and not acknowledge:
-        raise CienciaPending(
-            f"document(s) {', '.join(blocked)} may be the act of an unread comunicação (its movement, or no movement "
-            "to rule it out). Nothing was opened. "
-            f"Reading them may count as ciência and start the deadline. {ciencia.AUTHORIZATION}.",
-            ciencia_of(process),
-        )
     return [files[identifier] for identifier in document_ids]
 
 
-def read_documents(session, process_number, document_ids, *, acknowledge_ciencia=False):
-    process, files, _ = load_process(session, process_number, allow_pending=acknowledge_ciencia)
+def read_documents(session, process_number, document_ids):
+    process, files, _ = load_process(session, process_number)
     results = []
-    selected = _selected(process, files, document_ids, acknowledge_ciencia)
+    selected = _selected(files, document_ids)
     for file in selected:
         result = {"documentId": file["id"], "name": file["name"], "movementId": file["movementId"]}
         results.append(result)
@@ -489,9 +469,9 @@ def read_documents(session, process_number, document_ids, *, acknowledge_ciencia
     return process["number"], results, ciencia_of(process, selected)
 
 
-def download_document(session, process_number, document_id, *, acknowledge_ciencia=False):
-    process, files, _ = load_process(session, process_number, allow_pending=acknowledge_ciencia)
-    (file,) = _selected(process, files, [document_id], acknowledge_ciencia)
+def download_document(session, process_number, document_id):
+    process, files, _ = load_process(session, process_number)
+    (file,) = _selected(files, [document_id])
     content, content_type = client.download(session, file)
     result = {
         "documentId": file["id"],

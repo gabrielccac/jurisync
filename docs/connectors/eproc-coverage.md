@@ -25,19 +25,18 @@ connector `src/jurisync/connectors/eproc/` (read-only).
   `retornar_citacao_intimacao_estado`.
 - Login: SSO Keycloak via browser headless (SeleniumBase) + TOTP.
 
-## Ciência ao ler documentos (trava desde 2026-11-27)
+## Ciência ao ler documentos (só informa, desde 2026-11-30)
 
 `eproc_get_process` lê capa, partes, eventos e inventário sem abrir documento. Com `documentIds`, antes de abrir
 qualquer coisa, o conector lê as filas de pendentes do advogado (`pending`, `pending_urgent`, `pending_agreement`,
 `art334`) e procura o processo nelas:
 
-- processo em fila pendente: recusa com `ciência pending`, nada aberto;
-- filas que não puderam ser lidas até o fim: recusa com `ciência not checked`, nada aberto;
-- em ambos os casos a leitura só acontece com `acknowledgeCiencia=true` (autorização do usuário, agora ou antecipada)
-  ou com `[eproc] ciencia_on_read = "allow"` no `settings.toml` do escritório, e o bloco `ciencia` informa `dada` ou
-  `desconhecida`.
+- processo em fila pendente: os documentos são abertos e o bloco `ciencia` informa `dada`;
+- filas que não puderam ser lidas até o fim: os documentos são abertos e o bloco informa `desconhecida`, com `motivo`;
+- sem `documentIds` nada é aberto e o bloco informa `pendente` quando há intimação aguardando ciência.
 
-É a mesma regra do PJe e usa o mesmo texto de autorização (`core.ciencia.AUTHORIZATION`).
+A trava de 27/11 (JURI-21, com `acknowledgeCiencia` e `[eproc] ciencia_on_read`) saiu no JURI-31: nenhum portal recusa
+leitura por ciência, quem decide é o agente do cliente. `acknowledgeCiencia` é aceito e ignorado por um ciclo.
 
 **Mudança de decisão.** Em 09/11/2026 ficou decidido que os documentos do Eproc eram sempre abertos, com o aviso
 `dada` depois da leitura. A exploração ao vivo do JURI-21 mostrou que o aviso chega depois de um fato irreversível
@@ -68,9 +67,9 @@ lista todos os documentos dos autos sem abrir nenhum, e agora completa o invent�
   Árvore (`inventoryOffset` não corta nada e `inventory.next` é `null`).
 - Ciência: abrir a Árvore só faz GET em `arvore_documento_listar` e POST em
   `controlador_ajax.php?acao_ajax=carregar_eventos_arvore_documentos` (rotas próprias em `require_route`, nunca
-  `acessar_documento`). Um documento achado só na Árvore é lido pelo mesmo `read_selected_documents` e passa pela
-  mesma trava (`ciencia.check` antes de abrir; recusa com `ciência pending`/`ciência not checked` sem
-  `acknowledgeCiencia`). `save=true` vale só para os `documentIds` pedidos, como antes.
+  `acessar_documento`). Um documento achado só na Árvore é lido pelo mesmo `read_selected_documents`, depois da
+  mesma leitura das filas de pendentes, e entra no mesmo bloco `ciencia`. `save=true` vale só para os `documentIds`
+  pedidos, como antes.
 
 **Validado ao vivo (TJRJ 1G, 30/11/2026, JURI-24).** A página da Árvore ("Visualização de Documentos") não traz
 documento nenhum no HTML, e por isso a primeira versão respondia `document_tree_empty` nos três portais testados.

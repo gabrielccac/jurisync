@@ -59,16 +59,14 @@ is not stored (rows keep the internal `processId` only).
 - TRF5 Serra Talhada, 626 rows: 16 pages, about 70 s. Filtering by expedition date first is much
   cheaper for a daily check.
 - Reading a pending communication's act (`pje_read_expediente_ato`) or its document
-  (`pje_read_documents`) may register the party's ciência and start the deadline, so only those
-  need permission: they are refused unless the caller passes `acknowledgeCiencia=true` with the
-  user's authorization, given now or in advance (e.g. a scheduled task's prompt). Everything else is read by default. If the Expedientes tab cannot be read
-  the check is skipped and `pje_read_documents` returns `cienciaChecked: false`. Whether PJe
-  really registers ciência on such a read has not been tested; the gate assumes it does.
-- Per customer: `customers/<name>/settings.toml` with `[pje] ciencia_on_read = "allow"` makes the
-  two tools read pending communications by default (`"ask"` is the default). An explicit
-  `acknowledgeCiencia` in the call always wins. Whenever a pending communication is read, the result
-  carries `ciencia.pendenteAoLer` (expedienteId, tipo, parte, prazoDias, limite) and an `aviso`, so
-  the skill can tell the user in chat and write it into the task.
+  (`pje_read_documents`) may register the party's ciência and start the deadline. Nothing is refused
+  for that (JURI-31, 30/11/2026): the tool descriptions say so, the rows carry `cienciaPendente`, and
+  the client's agent decides. Whenever a pending communication is read, the `ciencia` block is `dada`
+  with `intimacoes` (expedienteId, tipo, parte, prazoDias, limite) and an `aviso`, so the skill can
+  tell the user in chat and write it into the task. If the Expedientes tab cannot be read in full the
+  read happens and the block is `desconhecida` with a `motivo`. Whether PJe really registers ciência
+  on such a read has not been tested; the notice assumes it does. `acknowledgeCiencia` is accepted
+  and ignored for one cycle; `[pje] ciencia_on_read` is ignored.
 
 ## Acervo listing (`pje_list_processes`)
 

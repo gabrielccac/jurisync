@@ -673,10 +673,9 @@ def search_process(
     portal,
     ato_expediente=None,
     ato_text_limit=20000,
-    ato_allow_pending=False,
 ):
     """The ``search.search_process`` result for a KZ portal. ``raw_html_path`` is ignored: there is no HTML."""
-    from jurisync.connectors.pje.expedientes import PendingNotice, ato_ciencia, ato_item, pending_message
+    from jurisync.connectors.pje.expedientes import ato_ciencia, ato_item
 
     parts = parse_process_number(process_number)
     canonical = "{}-{}.{}.{}.{}.{}".format(*parts)
@@ -730,19 +729,20 @@ def search_process(
         diagnostics.append({"code": "expedientes_incomplete", "message": "the expedientes list was not read in full"})
     ato = ciencia = None
     if ato_expediente:
-        item = None
+        item = failure = None
         if expedientes is not None:
             ato = {"expedienteId": str(ato_expediente)}
             try:
                 item = ato_item(expedientes, ato_expediente)
-                if not item.get("ciencia") and not ato_allow_pending:
-                    raise PendingNotice(pending_message([item]))
                 ato.update(_ato(api, process_id, canonical, item, ato_text_limit))
             except SessionExpired:
                 raise
             except (RuntimeError, ValueError) as error:
                 ato["error"] = str(error)[:300]
-        ciencia = ato_ciencia(item, ato is not None and "error" not in ato)
+                # With a document id, _ato sent the request: the portal may have registered the ciência.
+                sent = item is not None and (item.get("atoPath") or "").rpartition("/")[2]
+                failure = ato["error"] if sent else None
+        ciencia = ato_ciencia(item, ato is not None and "error" not in ato, failure)
     documents = sum(len(m["documents"]) for d in timeline for m in d["movements"])
     movements = sum(len(d["movements"]) for d in timeline)
     return {
@@ -778,7 +778,7 @@ def search_process(
 
 
 def _ato(api, process_id, number, item, limit):
-    """The act of an expediente whose ciência is registered (or acknowledged): its document's text."""
+    """The act of an expediente: its document's text (opening a pending one may register the ciência)."""
     document_id = (item.get("atoPath") or "").rpartition("/")[2]
     if not document_id:
         raise ValueError("this expediente has no readable act link")

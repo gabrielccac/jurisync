@@ -84,12 +84,11 @@ uma leitura. Meta medida: `get_process` seguido de `read_documents` no mesmo pro
 - Serviço **Listing** (sincronizador, contadores, listas, capa, movimentações) não tem caminho para
   `fetch_ato`, `read_documents` do PJe/PJe-JT, documentos do Eproc, abertura no e-SAJ/Projudi. Teste que
   importa o módulo do sincronizador e falha se esses símbolos forem alcançáveis.
-- Serviço **Opening** devolve sempre o bloco `ciencia` (`core/ciencia.py`). PJe, Projudi, e-SAJ, JPe e Tucujuris pedem
-  `acknowledgeCiencia=true` para um ato pendente; o Eproc abre e informa (decisão: o usuário é informado, não
-  travado).
+- Serviço **Opening** devolve sempre o bloco `ciencia` (`core/ciencia.py`) e não recusa nada por ciência pendente
+  (JURI-31, 30/11/2026: o usuário é informado, não travado, em todos os portais).
 - Anotações: ferramentas de abertura com `readOnlyHint=false`, `destructiveHint=true` (hoje
-  `esaj_read_document` e `projudi_read_documents` estão como só-leitura). A trava é no servidor; a anotação
-  só informa o cliente.
+  `esaj_read_document` e `projudi_read_documents` estão como só-leitura). A anotação informa o cliente de que a
+  leitura pode mudar o estado no portal; o servidor não trava.
 - Cada ciência registrada vira evento de medição (`ciencia=1`), visível no relatório.
 
 ## 6. Medição (o que o escritório consome)

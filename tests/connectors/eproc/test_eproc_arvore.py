@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest import mock
 
-from jurisync.connectors.eproc import arvore, ciencia, client
+from jurisync.connectors.eproc import arvore, client
 from jurisync.core.session_pool import SessionExpired
 from tests.connectors.eproc.test_eproc_ciencia import (
     BASE,
@@ -337,20 +337,16 @@ class TreeInventoryTest(unittest.TestCase):
         # The tree was listed before anything was opened.
         self.assertLess(fake.actions.index("arvore_documento_listar"), fake.actions.index("acessar_documento"))
 
-    def test_tree_documents_go_through_the_ciencia_lock(self):
+    def test_tree_documents_are_reported_in_the_ciencia_block(self):
         pending = portal(citacao_intimacao_pendente_listar=queue(OTHER, NUMBER))
-        with self.assertRaises(ciencia.CienciaPending):
-            read(pending, ["70"])
+        result = read(pending, ["70"])
         self.assertIn("arvore_documento_listar", pending.actions)
-        self.assertEqual(pending.opened, [])
-        unchecked = portal(citacao_intimacao_pendente_listar=Reply("erro", status=500))
-        with self.assertRaises(ciencia.CienciaUnchecked):
-            read(unchecked, ["71"])
-        self.assertEqual(unchecked.opened, [])
-        acknowledged = portal(citacao_intimacao_pendente_listar=queue(OTHER, NUMBER))
-        result = read(acknowledged, ["70"], acknowledge_ciencia=True)
-        self.assertEqual(acknowledged.opened, READ)
+        self.assertEqual(pending.opened, READ)
         self.assertEqual(result["ciencia"]["estado"], "dada")
+        unchecked = portal(citacao_intimacao_pendente_listar=Reply("erro", status=500))
+        result = read(unchecked, ["71"])
+        self.assertEqual(unchecked.opened, READ)
+        self.assertEqual(result["ciencia"]["estado"], "desconhecida")
 
     def test_the_tree_comes_with_the_process_hearings_exams_and_deadlines(self):
         fake = portal(processo_montar_informacoes_adicionais=INFORMATION, audiencia_listar=HEARINGS, exame_listar=EXAMS)
@@ -368,10 +364,8 @@ class TreeInventoryTest(unittest.TestCase):
         with mock.patch.object(client, "clock", return_value=1000.0):
             read(fake)
             fake.pages["citacao_intimacao_pendente_listar"] = queue(NUMBER)
-            with self.assertRaises(ciencia.CienciaPending):
-                read(fake, ["70"])
+            self.assertEqual(read(fake, ["70"])["ciencia"]["estado"], "dada")
         self.assertEqual(fake.actions.count("citacao_intimacao_pendente_listar"), 2)
-        self.assertEqual(fake.opened, [])
 
     def test_a_tree_that_cannot_be_listed_leaves_the_timeline_inventory(self):
         for fake, problem in (

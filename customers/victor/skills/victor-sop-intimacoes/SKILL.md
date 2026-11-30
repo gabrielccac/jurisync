@@ -82,7 +82,8 @@ de cada uma e as armadilhas que mudam a decisão.
 - **PJe** (secundário, leitura, portal `trf5-1g` ou `trf5-2g` conforme o `portal` da
   comunicação, `enriquecimento-pje.md` §0): `pje_get_process` (linha do tempo,
   inventário e `expedientes`, com o prazo `limite` de cada comunicação),
-  `pje_read_expediente_ato` (recusa expedientes com ciência pendente) e
+  `pje_read_expediente_ato` (abre também expediente com ciência pendente, o que pode registrar a
+  ciência: pergunte antes, como em `enriquecimento-pje.md`) e
   `pje_read_documents`. A certidão de intimação volta com `expedientes` (prazo por
   destinatário); `save=true` grava o original na pasta compartilhada para anexar.
 - **ADVBOX** (leitura): `advbox_list_lawsuits` (busca por CNJ); `advbox_get_lawsuit_report`

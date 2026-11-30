@@ -7,9 +7,9 @@ changes that filter, so it never opens a process the lawyer does not represent (
 and ask for a justification, see ``client.ThirdPartyAccess``).
 
 Ciência. Opening a comunicação's documents or its "dados da comunicação" registers its reading, so nothing in a
-comunicação row is ever clicked. A document of a process with a comunicação "Pendente de Leitura" is refused
-(``CienciaPending``) unless the caller acknowledges, and so is any document read while that list could not be read in
-full (``CienciaUnchecked``): the act behind the comunicação is usually among the process documents.
+comunicação row is ever clicked. A document of a process with a comunicação "Pendente de Leitura" may be its act, so
+the list is read before any document is opened and the ``ciencia`` block reports it (``check_ciencia``); nothing is
+refused for it (JURI-31): the client's agent decides whether to read.
 
 The authenticated pages have not been seen yet (see ``parsers``); when one does not have the expected shape the read
 fails with ``NotRecognized`` instead of returning a guess.
@@ -39,14 +39,6 @@ CIENCIA_UNKNOWN = (
 
 class NotRecognized(client.JpeError):
     """A JPe page did not have the shape the parsers expect: nothing was guessed."""
-
-
-class CienciaPending(ValueError):
-    """A document of a process with a comunicação pending reading: refused so the read cannot count as ciência."""
-
-
-class CienciaUnchecked(ValueError):
-    """The "Pendentes de Leitura" list could not be read in full, so a pending ciência cannot be ruled out."""
 
 
 class ProcessNotFound(NotFound):
@@ -130,28 +122,15 @@ def pending_reading(session):
     return listed["communications"], None
 
 
-def check_ciencia(session, number, acknowledge=False):
-    """Refuse (``CienciaPending``/``CienciaUnchecked``) unless acknowledged; return the ``ciencia`` block of the read."""
+def check_ciencia(session, number):
+    """The ``ciencia`` block of a document read, from the "Pendentes de Leitura" list read before opening anything."""
     key = digits(number)
     items, unchecked = pending_reading(session)
     pending = [item for item in items if _matches(item, key)]
-    if not acknowledge:
-        if unchecked:
-            raise CienciaUnchecked(
-                f"ciência not checked: {unchecked}, so it is unknown whether this process has a comunicação pending "
-                "reading. Nothing was opened. Opening a document anyway may register the ciência and start the "
-                f"deadline. {ciencia.AUTHORIZATION}."
-            )
-        if pending:
-            shown = "; ".join(" ".join(filter(None, (item.get("class"), item.get("sentAt")))) for item in pending[:5])
-            raise CienciaPending(
-                f"this process has {len(pending)} comunicação(ões) pending reading ({shown}). Nothing was opened. "
-                f"Opening its documents may register the ciência and start the deadline. {ciencia.AUTHORIZATION}."
-            )
     if pending:
         return ciencia.report(ciencia.GIVEN, CIENCIA_GIVEN, pending)
     if unchecked:
-        return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
+        return {**ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN), "motivo": unchecked}
     return ciencia.report(ciencia.NONE)
 
 
@@ -344,10 +323,10 @@ def _selected(documents, document_ids):
     return chosen
 
 
-def read_documents(session, process_number, document_ids, *, acknowledge_ciencia=False):
+def read_documents(session, process_number, document_ids):
     """``(number, documents, ciencia block)``: text of 1-5 documents of one of the account's processes."""
     validate_document_ids(document_ids)
-    read = check_ciencia(session, process_number, acknowledge_ciencia)
+    read = check_ciencia(session, process_number)
     data, documents, window = load_process(session, process_number)
     results = []
     for entry, control in _selected(documents, document_ids):
@@ -373,9 +352,9 @@ def read_documents(session, process_number, document_ids, *, acknowledge_ciencia
     return data["number"], results, read
 
 
-def download_document(session, process_number, document_id, *, acknowledge_ciencia=False):
+def download_document(session, process_number, document_id):
     validate_document_ids([document_id])
-    read = check_ciencia(session, process_number, acknowledge_ciencia)
+    read = check_ciencia(session, process_number)
     data, documents, window = load_process(session, process_number)
     ((entry, control),) = _selected(documents, [document_id])
     result = {"documentId": entry["documentId"], "name": entry.get("name"), "ciencia": read}
