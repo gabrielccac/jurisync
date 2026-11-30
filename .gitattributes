@@ -1,0 +1,2 @@
+# Anonymized real captures: keep every byte (line endings, latin-1) exactly as the anonymizer wrote it.
+tests/**/fixtures/real/** -text
