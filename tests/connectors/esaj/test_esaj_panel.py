@@ -47,8 +47,11 @@ def viewer(number=NUMBER):
 class Portal:
     """A fake e-SAJ: answers by path (and panel parameters) and records every request."""
 
-    def __init__(self, *, intimations=(), by_number=(), by_code=None, petitions=None, search=None, timeout=False):
+    def __init__(
+        self, *, intimations=(), hearings=(), by_number=(), by_code=None, petitions=None, search=None, timeout=False
+    ):
         self.intimations = list(intimations)
+        self.hearings = list(hearings)
         self.by_number = list(by_number)
         self.by_code = by_code or {}
         self.petitions = petitions or {}
@@ -63,6 +66,8 @@ class Portal:
             if self.timeout:
                 raise exceptions.Timeout("Operation timed out")
             return reply(self.intimations)
+        if path == "tarefas-adv/api/audiencias":
+            return reply(self.hearings)
         if path == "tarefas-adv/api/processos":
             pairs = params.items() if isinstance(params, dict) else params
             codes = [value for key, value in pairs if key == "cdsProcesso"]
@@ -223,28 +228,22 @@ def intimation(code, ciencia=False):
     return {"id": "1", "titulo": "Intimação", "descricao": "Texto", "cdProcesso": code, "ciencia": ciencia}
 
 
-def test_a_process_with_an_open_deadline_card_opens_only_when_acknowledged(portal):
+def test_a_process_with_an_open_deadline_card_opens_and_says_so(portal):
     fake = portal(
         intimations=[intimation("AB0000000001"), intimation("AB0000000002", ciencia=True)],
         by_number=[entry("PG")],
         by_code={"AB0000000001": [entry("PG"), entry("SG", code="AB0000000005")]},
     )
-    for read in (base.list_documents, lambda *a: base.document(*a, "7")):
-        with pytest.raises(base.EsajBlocked) as error:
-            read(None, "tjsp-esaj", NUMBER)
-        assert error.value.reason == "prazo_aberto"
-        assert "acknowledgeCiencia=true" in str(error.value)
-        # The card is an open deadline, not an intimação "without ciência".
-        assert "without ciência" not in str(error.value) and "not a pending ciência" in str(error.value)
-    assert not any("abrirPasta" in path or "pastadigital" in path for path in fake.paths())
-    # The codes go to the panel together, as its own page sends them; only the open cards.
-    lookup = next(kwargs for _m, path, kwargs in fake.seen if kwargs.get("params") and path.endswith("processos"))
-    assert lookup["params"] == [("cdsProcesso", "AB0000000001")]
-    listed = base.list_documents(None, "tjsp-esaj", NUMBER, acknowledge_ciencia=True)
-    # Acknowledged, the read says what it did: no ciência registered (the intimação was already received), with the
-    # open deadline in the notice; never "dada".
+    listed = base.list_documents(None, "tjsp-esaj", NUMBER)
+    # The read is never held: it says what it did, no ciência registered (the card's intimação was already received),
+    # with the open deadline in the notice; never "dada".
     assert listed["items"][0]["documentId"] == "7" and listed["ciencia"]["estado"] == "nenhuma"
     assert "prazo aberto" in listed["ciencia"]["aviso"]
+    # The panel is checked before the viewer opens; the codes go together, only the open cards.
+    paths = fake.paths()
+    assert paths.index("tarefas-adv/api/intimacoes") < min(i for i, p in enumerate(paths) if "abrirPasta" in p)
+    lookup = next(kwargs for _m, path, kwargs in fake.seen if kwargs.get("params") and path.endswith("processos"))
+    assert lookup["params"] == [("cdsProcesso", "AB0000000001")]
 
 
 def test_an_intimacao_of_another_process_does_not_close_this_one(portal):
@@ -265,26 +264,16 @@ def test_an_intimacao_of_another_process_does_not_close_this_one(portal):
         [intimation(None)],
     ],
 )
-def test_an_unchecked_ciencia_opens_only_when_acknowledged(portal, intimations):
-    fake = portal(intimations=intimations, by_number=[entry("PG")])
-    with pytest.raises(base.EsajBlocked, match="acknowledgeCiencia=true") as error:
-        base.list_documents(None, "tjsp-esaj", NUMBER)
-    assert error.value.reason == "ciencia_unchecked"
-    assert not any("abrirPasta" in path for path in fake.paths())
-    assert base.list_documents(None, "tjsp-esaj", NUMBER, acknowledge_ciencia=True)["ciencia"]["estado"] == (
-        "desconhecida"
-    )
+def test_an_unchecked_ciencia_opens_and_is_unknown(portal, intimations):
+    portal(intimations=intimations, by_number=[entry("PG")])
+    listed = base.list_documents(None, "tjsp-esaj", NUMBER)
+    assert listed["items"][0]["documentId"] == "7" and listed["ciencia"]["estado"] == "desconhecida"
 
 
-def test_an_unreadable_intimacao_list_opens_only_when_acknowledged(portal):
-    fake = portal(by_number=[entry("PG")], timeout=True)
-    with pytest.raises(base.EsajBlocked, match="acknowledgeCiencia=true") as error:
-        base.list_documents(None, "tjsp-esaj", NUMBER)
-    assert error.value.reason == "portal_timeout"
-    assert not any("abrirPasta" in path for path in fake.paths())
-    assert base.list_documents(None, "tjsp-esaj", NUMBER, acknowledge_ciencia=True)["ciencia"]["estado"] == (
-        "desconhecida"
-    )
+def test_an_unreadable_intimacao_list_opens_and_is_unknown(portal):
+    portal(by_number=[entry("PG")], timeout=True)
+    listed = base.list_documents(None, "tjsp-esaj", NUMBER)
+    assert listed["items"][0]["documentId"] == "7" and listed["ciencia"]["estado"] == "desconhecida"
 
 
 # --- Bug: TJSP's intimações list timing out -----------------------------------------------------------------------
@@ -300,6 +289,52 @@ def test_the_intimacoes_list_waits_longer_and_reports_a_timeout(portal):
         base.list_tasks(None, "tjsp-esaj", "intimacoes")
     assert error.value.reason == "portal_timeout"
     assert [method for method, _p, _k in fake.seen] == ["GET"]
+
+
+# --- esaj_list_tasks: the common list envelope and processNumber -----------------------------------------------------
+
+
+def hearing(code, when="2026-12-10T14:00:00", situacao="Pendente"):
+    return {
+        "dataMovimentacao": "2026-11-20T10:00:00",
+        "dataAudiencia": when,
+        "situacao": situacao,
+        "titulo": "Audiência de Conciliação",
+        "local": "Sala Exemplo",
+        "cdProcesso": code,
+    }
+
+
+def test_tasks_come_in_the_list_envelope_with_process_numbers_and_plain_iso_dates(portal):
+    portal(
+        hearings=[hearing("AB0000000001", when="2026-12-10T14:00:00.99"), hearing("AB0000000009")],
+        by_code={"AB0000000001": [entry("PG")]},
+        petitions={"CONCLUIDA": [{"nuProtocolo": "P1", "processo": {"cdProcesso": "X1", "nuProcesso": DIGITS}}]},
+    )
+    hearings = base.list_tasks(None, "tjal-esaj", "audiencias")
+    assert (hearings["kind"], hearings["returned"], hearings["total"], hearings["next"]) == (
+        "audiencias",
+        2,
+        None,
+        None,
+    )
+    first, unresolved = hearings["items"]
+    assert (first["processNumber"], first["dataAudiencia"]) == (NUMBER, "2026-12-10T14:00:00")
+    assert unresolved["processNumber"] is None
+    petitions = base.list_tasks(None, "tjal-esaj", "peticoes", "CONCLUIDA")
+    assert petitions["returned"] == 1 and petitions["items"][0]["processNumber"] == NUMBER
+
+
+def test_list_audiencias_filters_one_process(portal):
+    portal(
+        hearings=[hearing("AB0000000001"), hearing("AB0000000002", situacao="Cancelada")],
+        by_code={"AB0000000001": [entry("PG")], "AB0000000002": [entry("PG", number=OTHER, code="AB0000000002")]},
+    )
+    every = dashboard.list_audiencias(None, "tjsp-esaj")
+    assert (every["returned"], every["total"]) == (2, 2)
+    mine = dashboard.list_audiencias(None, "tjsp-esaj", NUMBER)
+    assert (mine["returned"], mine["total"], mine["processNumber"]) == (1, None, NUMBER)
+    assert [(item["cdProcesso"], item["situacao"]) for item in mine["items"]] == [("AB0000000001", "Pendente")]
 
 
 # --- esaj_list_intimacoes: the open-deadline list with the shared situacao -------------------------------------------
@@ -333,6 +368,48 @@ def test_open_cards_are_a_running_deadline_and_closed_ones_have_none(portal):
     assert not any("ciencia" in path for path in fake.paths())
     with pytest.raises(ValueError):
         intimacoes.list_intimacoes(None, "tjsp-esaj", ["lida"])
+
+
+def test_cards_of_other_movements_are_unknown_and_intimacoes_give_their_days(portal):
+    # Live 2026-11-30 (TJMS/TJAL): most cards are movements (distribuição, relação, provimento), not intimações, and the
+    # deadline exists only as "no prazo de N (extenso) dias" in the text. Texts here are invented.
+    cards = [
+        {
+            "titulo": "Intimação",
+            "descricao": "Fica a parte intimada para, no prazo de 15 (quinze) dias, manifestar-se.",
+        },
+        {"titulo": "Expedição de Termo", "descricao": "Cite-se. Prazo de 5 dias para contestar."},
+        {"titulo": "Distribuição", "descricao": "Processo distribuído por sorteio."},
+        {"titulo": "Emissão da Relação", "descricao": "Relação enviada ao Diário."},
+        {"titulo": "Decisão", "descricao": "Intime-se para pagamento em 48 horas, no prazo de 48 horas."},
+        {"titulo": "Despacho", "descricao": "Intimem-se as partes."},
+        {"titulo": "Despacho", "descricao": "Intime-se."},
+    ]
+    portal(
+        intimations=[
+            intimation(f"AB000000000{i}") | card | {"instancia": "CR", "dataMovimentacao": "2026-11-20T10:00:00.123"}
+            for i, card in enumerate(cards, 1)
+        ]
+    )
+    every = intimacoes.list_intimacoes(None, "tjal-esaj", list(intimacoes.intimacao.SITUATIONS))
+    assert [(item["tipoCard"], item["situacao"], item["prazoDias"]) for item in every["items"]] == [
+        ("intimacao", "prazo_correndo", 15),
+        ("intimacao", "prazo_correndo", 5),
+        ("movimento", "desconhecida", None),
+        ("movimento", "desconhecida", None),
+        ("intimacao", "prazo_correndo", None),
+        ("intimacao", "prazo_correndo", None),
+        ("intimacao", "prazo_correndo", None),
+    ]
+    first = every["items"][0]
+    assert (first["instancia"], first["dataMovimentacao"], first["prazoFinal"]) == (
+        "colegio_recursal",
+        "2026-11-20T10:00:00",
+        None,
+    )
+    assert {item["cienciaPendente"] for item in every["items"]} == {False}
+    attention = intimacoes.list_intimacoes(None, "tjal-esaj")
+    assert (attention["returned"], attention["cardsInPanel"]) == (5, 7)
 
 
 def test_the_list_survives_a_panel_that_does_not_resolve_the_codes(portal, monkeypatch):

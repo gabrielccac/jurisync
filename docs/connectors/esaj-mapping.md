@@ -270,6 +270,7 @@ Tools:
 | `esaj_list_messages` | Caixa postal e mensagens |
 | `esaj_list_intimacoes` | Lista "Manifestações / ciência" do painel: processos com prazo aberto (`prazo_correndo`; cartão fechado = `sem_prazo`). Não há lista de intimação aguardando ciência: ela só aparece no documento da movimentação, que o portal abre depois da confirmação de recebimento (`receipt_required`) |
 | `esaj_list_tasks` | Tarefas/prazos via `/tarefas-adv/api` |
+| `esaj_list_audiencias` | Audiências do painel (`/tarefas-adv/api/audiencias`) com `processNumber` |
 | `esaj_get_process` | Abrir processo por número |
 | `esaj_list_documents` | Documentos do processo |
 | `esaj_read_document` | Baixar e extrair texto |

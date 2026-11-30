@@ -176,7 +176,8 @@ Helpers em `jurisync.core.responses`:
   quando forem tocados, mantendo as chaves que as skills já leem. Já migradas: `pje_list_intimacoes`,
   `pje_list_processes`, `eproc_list_intimacoes`, `eproc_list_processes` e as listas do menu do Eproc
   (`eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`; `responses.ENVELOPE` é a frase da
-  descrição).
+  descrição) e todas as listas do e-SAJ (`esaj_list_intimacoes`, `esaj_list_messages`, `esaj_list_tasks`,
+  `esaj_list_processes`, `esaj_list_documents`).
 - **Número do processo:** todo item que é de um processo traz `processNumber` (CNJ com pontuação). Nas linhas do
   Eproc (filas, Relação de Processos, pautas e audiências) `number` continua por um ciclo como cópia.
 - **Partes:** `parties: [{pole, role, name, taxId?}]`; `pole` é `active`, `passive` ou `other`,

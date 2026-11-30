@@ -27,10 +27,19 @@ def get_session(session, portal):
     return result
 
 
+# Messages on a full mailbox page.
+MAILBOX_PAGE = 20
+
+
 def list_messages(session, portal, page=1):
-    """One mailbox page (20 messages): each with ``naoLida``, plus ``lastPageShown`` (the pager's last number) and
-    ``next`` (the page to ask for next, None on the last one)."""
+    """One mailbox page (20 messages, ``naoLida`` each) in the list envelope; ``next`` is ``{"page": N}`` only when
+    this page is full and links "Próxima".
+
+    The pager's numbers are no count: with 3 or 6 messages it still links pages 2 to 20 (TJMS and TJSP, 2026-11-30),
+    and page 2 then comes empty (with a "Próxima" of its own), so neither alone says there is more.
+    """
     from jurisync.connectors.esaj.parsers import mailbox_pager, messages
+    from jurisync.core.responses import dated, listing
 
     if not isinstance(page, int) or isinstance(page, bool) or not 1 <= page <= 1000:
         raise ValueError("page must be between 1 and 1000")
@@ -42,16 +51,17 @@ def list_messages(session, portal, page=1):
         raise common.EsajParseError(f"e-SAJ mailbox failed (HTTP {response.status_code})")
     # The mailbox is served as ISO-8859-1 behind two conflicting <meta> tags (UTF-8 first): the HTTP header's charset
     # (what ``response.text`` follows) decides, otherwise subjects come out as mojibake ("Eletr˘nico").
-    items = messages(response.text)
+    items = [dated(item, "sentAt") for item in messages(response.text)]
     last, has_next = mailbox_pager(response.text)
-    last = max(last or page, page)
-    return {
-        "page": page,
-        "items": items,
-        "unread": sum(item["naoLida"] for item in items),
-        "lastPageShown": last,
-        "next": page + 1 if has_next or last > page else None,
-    }
+    more = {"page": page + 1} if len(items) >= MAILBOX_PAGE and has_next else None
+    # lastPageShown (the pager's last number, no count) stays for one cycle (docs/padroes.md); next replaces it.
+    return listing(
+        items,
+        more=more,
+        page=page,
+        unread=sum(item["naoLida"] for item in items),
+        lastPageShown=max(last or page, page),
+    )
 
 
 def list_tasks(session, portal, kind, state="AGUARDANDO_ASSINATURA", date_from=None, date_to=None):
@@ -59,6 +69,7 @@ def list_tasks(session, portal, kind, state="AGUARDANDO_ASSINATURA", date_from=N
     filter, which answers the whole period; without one the panel sends only a recent slice (seen live on TJSP: 3
     concluded petitions where the last 30 days had 6)."""
     from jurisync.connectors.esaj.parsers import public_json
+    from jurisync.core.responses import listing
 
     if kind not in ("intimacoes", "audiencias", "peticoes"):
         raise ValueError("kind must be intimacoes, audiencias or peticoes")
@@ -67,14 +78,70 @@ def list_tasks(session, portal, kind, state="AGUARDANDO_ASSINATURA", date_from=N
     if (date_from or date_to) and kind != "peticoes":
         raise ValueError("dateFrom and dateTo filter only kind=peticoes")
     if kind == "intimacoes":
-        return {"kind": kind, "items": public_json(intimations(session, portal))}
+        return listing(panel_items(public_json(intimations(session, portal))), kind=kind)
+    if kind == "audiencias":
+        return listing(hearings(session, portal), kind=kind)
     if date_from or date_to:
         first, last = period(date_from, date_to)
         items, windows = petitions_in_period(session, portal, state, first, last)
         dates = {"from": first.isoformat(), "to": last.isoformat(), "requests": windows}
-        return {"kind": kind, "items": public_json(items), "period": dates}
-    params = {"situacao": state} if kind == "peticoes" else {}
-    return {"kind": kind, "items": public_json(common.json_response(panel(session, portal, kind, params=params)))}
+        return listing(petition_items(public_json(items)), kind=kind, period=dates)
+    listed = common.json_response(panel(session, portal, kind, params={"situacao": state}))
+    return listing(petition_items(public_json(listed)), kind=kind)
+
+
+# The panel's dates are ISO already; TJAL adds a fraction of a second (".99", ".123") that the answer drops.
+PANEL_DATE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.\d+")
+PANEL_DATES = ("dataMovimentacao", "dataAudiencia", "dataCriacao", "dataProtocolo")
+
+
+def panel_items(items):
+    """The panel's items with their dates in plain ISO (``PANEL_DATES``) and empty texts as None."""
+    if not isinstance(items, list):
+        raise common.EsajParseError("Unexpected panel response")
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        for key, value in item.items():
+            if value == "":
+                item[key] = None
+            elif key in PANEL_DATES and isinstance(value, str) and (match := PANEL_DATE.fullmatch(value)):
+                item[key] = match[1]
+    return items
+
+
+def petition_items(items):
+    """Petitions with the ``processNumber`` of their ``processo.nuProcesso`` (digits only in the panel)."""
+    from jurisync.connectors.esaj.intimacoes import formatted_number
+
+    for item in panel_items(items):
+        if isinstance(item, dict) and isinstance(item.get("processo"), dict):
+            item["processNumber"] = formatted_number(item["processo"].get("nuProcesso"))
+    return items
+
+
+def list_audiencias(session, portal, number=None):
+    """The panel's audiências in the list envelope, only those of ``number`` when given."""
+    from jurisync.core.responses import listing
+
+    items = hearings(session, portal)
+    if number is None:
+        return listing(items, total=len(items))
+    number = common.process_number(number, portal)
+    return listing([item for item in items if item["processNumber"] == number], processNumber=number)
+
+
+def hearings(session, portal):
+    """The panel's audiências (``tarefas-adv/api/audiencias``), each with the ``processNumber`` the panel resolves for
+    its ``cdProcesso`` (None when it does not)."""
+    from jurisync.connectors.esaj import intimacoes
+    from jurisync.connectors.esaj.parsers import public_json
+
+    items = panel_items(public_json(common.json_response(panel(session, portal, "audiencias"))))
+    numbers = intimacoes.process_numbers(session, portal, [item.get("cdProcesso") for item in items])
+    for item in items:
+        item["processNumber"] = numbers.get(item.get("cdProcesso"))
+    return items
 
 
 # The panel's period filter refuses more than 30 days at once ("Período máximo para consulta é de 30 dias"); a longer
