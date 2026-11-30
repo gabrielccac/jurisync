@@ -23,7 +23,7 @@ from jurisync.core.mcp import (
     serve,
     tool_errors,
 )
-from jurisync.core.responses import fitted
+from jurisync.core.responses import BUDGET, DATES, ENVELOPE, compact, fitted, listing
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import ciencia_on_read, load_env_file
 
@@ -83,7 +83,9 @@ def _public_process(loaded, include_documents):
     return result
 
 
-def list_processes(session, archived, query):
+def list_processes(session, archived, query, offset=0):
+    """ "Meus processos" in the common envelope. The portal sends them all at once: ``total`` is its count (None when
+    ``query`` filtered it here) and ``next.offset`` shows the items that did not fit the answer budget."""
     items = [process.summary(item) for item in process.my_processes(session, archived)]
     if query:
         needle = query.casefold().strip()
@@ -91,10 +93,23 @@ def list_processes(session, archived, query):
         items = [
             item
             for item in items
-            if (digits and digits in process._digits(item.get("number")))
+            if (digits and digits in process._digits(item.get("processNumber")))
             or any(needle in (party.get("name") or "").casefold() for party in item.get("parties", []))
         ]
-    return {"success": True, "portal": client.PORTAL, "archived": archived, "count": len(items), "processes": items}
+    shown, size = [], 5_000
+    for item in items[offset:]:
+        size += len(compact(item)) + 1
+        if shown and size > BUDGET:
+            break
+        shown.append(item)
+    more = {"offset": offset + len(shown)} if offset + len(shown) < len(items) else None
+    return {
+        "success": True,
+        "portal": client.PORTAL,
+        "archived": archived,
+        **listing(shown, key="processes", total=None if query else len(items), more=more),
+        "count": len(shown),
+    }
 
 
 def list_documents(session, process_number, movement_id, allow_pending=False):
@@ -106,6 +121,7 @@ def list_documents(session, process_number, movement_id, allow_pending=False):
         files = process.movement_files(session, data, movement_id)
     return {
         "success": True,
+        "processNumber": data["processNumber"],
         "number": data["number"],
         "movementId": movement_id,
         "documents": [process.public_file(file, data) for file in files.values()],
@@ -123,16 +139,19 @@ def create_server():
         name="tucujuris_list_processes",
         title="List Tucujuris processes",
         description=(
-            "List the account's TJAP processes ('Meus processos'): number, class, court, parties, involvement, last "
-            "movement, next deadline. Read-only."
+            "List the account's TJAP processes ('Meus processos'): processNumber (number is its old name, kept for one "
+            "cycle), class, court, parties ([{pole, role, name}]), involvement, last movement, next deadline. "
+            f"{ENVELOPE} count repeats returned for one cycle. lastMovement.date and nextDeadline.date: {DATES} "
+            "Read-only."
         ),
         annotations=READ_ONLY,
     )
     def tucujuris_list_processes(
         archived: Annotated[bool, Field(description="Archived instead of active.")] = False,
         query: Annotated[str | None, Field(description="Number digits or part of a party name.")] = None,
+        offset: Annotated[int, Field(ge=0, description="Items to skip, from next.offset.")] = 0,
     ) -> dict[str, Any]:
-        return call(lambda session: list_processes(session, archived, query))
+        return call(lambda session: list_processes(session, archived, query, offset))
 
     @server.tool(
         name="tucujuris_get_process",

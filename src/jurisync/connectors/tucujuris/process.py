@@ -22,11 +22,13 @@ from jurisync.core.documents import validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
 from jurisync.core.redaction import mask_cpf
+from jurisync.core.responses import iso
 
 MAX_TEXT_CHARACTERS = 60_000
 DOCUMENT_ID = re.compile(r"[0-9]{1,20}(?:-[0-9]{1,3})?")
 PERIODS = ("hoje", "ontem", "ultimos10dias")
 MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+PORTAL_DATETIME = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)")
 SITUATIONS = ("naolidas", "lidas")
 POLES = {0: "active", 1: "passive"}
 CIENCIA_PENDING = (
@@ -77,6 +79,20 @@ def _text(value):
     return re.sub(r"\s+", " ", str(value)).strip() if value not in (None, "") else None
 
 
+def _dated(item, *keys):
+    """``responses.dated`` for the portal's ``AAAA-MM-DD HH:MM:SS`` too: ISO with a ``T``, the portal's text kept in
+    ``<key>Text`` for one cycle (docs/padroes.md)."""
+    for key in keys:
+        value = item.get(key)
+        if value is None:
+            continue
+        converted = PORTAL_DATETIME.sub(r"\1T\2", iso(value))
+        if converted != value:
+            item[f"{key}Text"] = value
+        item[key] = converted
+    return item
+
+
 def _id(value):
     text = _text(value)
     return text if text and re.fullmatch(r"[0-9]{1,20}", text) else None
@@ -108,6 +124,7 @@ def header(cabecalho):
     return _compact(
         {
             "processId": _id(cabecalho.get("id")),
+            "processNumber": _text(cabecalho.get("numero_cnj")),
             "number": _text(cabecalho.get("numero_cnj")),
             "class": _text(cabecalho.get("classe")),
             "rite": _text(cabecalho.get("rito")),
@@ -131,18 +148,24 @@ def summary(item):
         _compact(
             {
                 "involvement": _text(item.get("descricao_envolvimento")),
-                "lastMovement": _compact(
-                    {
-                        "description": _text(item.get("ultimo_movimento_descricao")),
-                        "date": _text(item.get("ultimo_movimento_dt_andamento")),
-                    }
+                "lastMovement": _dated(
+                    _compact(
+                        {
+                            "description": _text(item.get("ultimo_movimento_descricao")),
+                            "date": _text(item.get("ultimo_movimento_dt_andamento")),
+                        }
+                    ),
+                    "date",
                 ),
-                "nextDeadline": _compact(
-                    {
-                        "date": _text(item.get("proximo_movimento_prazo")),
-                        "recipient": _text(item.get("proximo_movimento_destinatario")),
-                        "purpose": _text(item.get("proximo_movimento_finalidade")),
-                    }
+                "nextDeadline": _dated(
+                    _compact(
+                        {
+                            "date": _text(item.get("proximo_movimento_prazo")),
+                            "recipient": _text(item.get("proximo_movimento_destinatario")),
+                            "purpose": _text(item.get("proximo_movimento_finalidade")),
+                        }
+                    ),
+                    "date",
                 ),
             }
         )
@@ -364,6 +387,7 @@ def load_process(session, process_number, documents=True, *, allow_pending=False
             "movimentos"
         )
     process = header(detail.get("cabecalho"))
+    process.setdefault("processNumber", number)
     process.setdefault("number", number)
     process.setdefault("processId", autos_id)
     poles = {item["name"]: item.get("pole") for item in process.get("parties", []) if item.get("name")}

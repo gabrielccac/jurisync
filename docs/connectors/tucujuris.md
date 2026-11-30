@@ -52,7 +52,7 @@ resposta 401 dispara um novo login, uma única vez, e a chamada é repetida.
 
 | Tool | Endpoints (todos GET) |
 |---|---|
-| `tucujuris_list_processes(archived, query)` | `autos/buscar-autos-pesssoa-esta-envolvida?situacao_processo=0/1` ("Meus processos"; a rota tem três "s" no próprio portal) |
+| `tucujuris_list_processes(archived, query, offset)` | `autos/buscar-autos-pesssoa-esta-envolvida?situacao_processo=0/1` ("Meus processos"; a rota tem três "s" no próprio portal). Envelope comum (`processes`, `returned`, `total`, `next`; `count` por um ciclo): o portal manda tudo de uma vez, e o que não cabe no orçamento de 60k vem em `next.offset`. `processNumber` (com `number` por um ciclo) e datas ISO (`dateText` com o texto do portal) |
 | `tucujuris_get_process(process_number, include_documents, acknowledgeCiencia)` | primeiro `comunicacoes-processuais/buscar-comunicacoes?situacao=porprocesso` (as não lidas; com alguma e sem autorização, para aqui); depois o número é procurado em "Meus processos" e vêm `publico/buscar-detalhes-autos-consulta-publica` (cabeçalho, capa com partes e advogados, movimentos) e `publico/buscar-anexos-processo-consulta-publica` (arquivos) |
 | `tucujuris_list_documents(process_number, movement_id, acknowledgeCiencia)` | idem; com movimento: `publico/buscar-anexos-movimento-consulta-publica` |
 | `tucujuris_read_documents(process_number, document_ids)` | `publico/download-anexo-movimento-consulta-publica?nome_tabela&id_tabela&nome_campo&chave_consumo`, ou `/repositorio/<link_stream>` |

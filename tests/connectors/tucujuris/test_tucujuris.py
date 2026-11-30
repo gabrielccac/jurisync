@@ -286,6 +286,29 @@ class ReadTest(Base):
         self.assertEqual(server.list_processes(self.session, False, "00002022220248030002")["count"], 1)
         self.assert_read_only()
 
+    def test_list_processes_uses_the_common_envelope_and_iso_dates(self):
+        active = server.list_processes(self.session, False, None)
+        self.assertEqual((active["returned"], active["total"], active["next"], active["count"]), (2, 2, None, 2))
+        first = active["processes"][0]
+        self.assertEqual((first["processNumber"], first["number"]), (N1, N1))
+        self.assertEqual(first["lastMovement"]["date"], "2026-11-10T14:22:00")
+        self.assertEqual(first["lastMovement"]["dateText"], "2026-11-10 14:22:00")
+        self.assertEqual(first["nextDeadline"]["date"], "2026-11-25T23:59:59")
+        filtered = server.list_processes(self.session, False, "00002022220248030002")
+        self.assertEqual(
+            (filtered["returned"], filtered["total"]), (1, None)
+        )  # a local filter hides the portal's count
+
+    def test_processes_beyond_the_answer_budget_come_with_next_offset(self):
+        with mock.patch.object(server, "BUDGET", 6_000):
+            first = server.list_processes(self.session, False, None)
+            self.assertEqual(
+                ([item["processNumber"] for item in first["processes"]], first["next"]), ([N1], {"offset": 1})
+            )
+            rest = server.list_processes(self.session, False, None, **first["next"])
+        self.assertEqual(([item["processNumber"] for item in rest["processes"]], rest["next"]), ([N2], None))
+        self.assertEqual(rest["total"], 2)
+
     def test_get_process_flags_the_movement_of_an_unread_comunicacao(self):
         data, files, pending = process.load_process(self.session, N1, allow_pending=True)
         result = server._public_process((data, files, pending), True)
