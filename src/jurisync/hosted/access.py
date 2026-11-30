@@ -258,6 +258,9 @@ def check(target, ask_code=None):
     if target in portals.keys("tjnet"):
         from jurisync.connectors.tjnet import client, server
 
+        # The login keeps its session on disk (client.save_session): the server's next call opens the panel with it
+        # instead of mailing the lawyer another code.
+        client.forget_session(target)
         pool_login(server.sessions, target, lambda key: client.login(key, ask_code=ask_code)).close()
         return None
     if target in served_portals():
@@ -289,6 +292,10 @@ def forget(target):
     if target in served_portals():
         try:
             registry.of_portal(target).sessions().forget(target)
+            if target in portals.keys("tjnet"):
+                from jurisync.connectors.tjnet.client import forget_session
+
+                forget_session(target)
         except ImportError:  # a connector whose optional dependencies are not installed has no login to drop
             pass
         return None

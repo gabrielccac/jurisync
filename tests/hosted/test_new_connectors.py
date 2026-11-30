@@ -14,6 +14,7 @@ from jurisync.core import a3, credentials, errors
 from jurisync.hosted import access, cli, provision
 from jurisync.hosted.app import offered_portals
 from jurisync.hosted.vault import generate_key
+from tests.portability import assert_mode
 
 JPE = "tjmg-jpe-2g"
 A1 = ({"PJE_A1_PIN": "pin-ficticio"}, {"PJE_A1_P12": b"a1-ficticio"})
@@ -170,42 +171,68 @@ class TjnetProvisionTest(OfficeFolders):
 TJNET_PAGES = Path(__file__).parents[1] / "connectors" / "tjnet" / "fixtures"
 
 
+class FakeCookies:
+    """The cookie jar of one HTTP session, with the two members the connector uses (``jar`` and ``set``)."""
+
+    def __init__(self):
+        self.jar = []
+
+    def set(self, name, value, domain="", path="/", secure=False):
+        kept = [item for item in self.jar if item.name != name]
+        self.jar = [*kept, SimpleNamespace(name=name, value=value, domain=domain, path=path, secure=secure)]
+
+    def get(self, name):
+        return next((item.value for item in self.jar if item.name == name), None)
+
+
 class FakeTjse:
-    """The TJSE login and panel, offline: the login always mails a code, and ``CODE`` is the one it accepts."""
+    """One HTTP session against an offline TJSE: the login page gives it a session cookie, the login always mails a
+    code, ``CODE`` is the one accepted, and the panel opens only for a cookie in ``live`` (shared by the sessions of
+    one test, as the portal's own memory)."""
 
     CODE = "4321"
 
-    def __init__(self):
-        self.requests, self.closed = [], False
+    def __init__(self, live=None, panel=200):
+        self.requests, self.closed, self.cookies = [], False, FakeCookies()
+        self.live = set() if live is None else live
+        self.panel = panel
 
     def request(self, method, url, data=None, **_):
         path = urlsplit(url).path
         self.requests.append((method, path, data))
         if (method, path) == ("GET", tjnet.ENTRY):
+            self.cookies.set("JSESSIONID", f"sessao-ficticia-{id(self)}", domain="www.tjse.jus.br", secure=True)
             return self.answer(text=(TJNET_PAGES / "synthetic_login.html").read_text(encoding="utf-8"))
         if (method, path) == ("POST", tjnet.LOGIN):
             return self.answer(text=json.dumps({"params2FA": "[advogada@exemplo.test],[79900000000]"}))
         if (method, path) == ("POST", tjnet.GENERATE):
             return self.answer(text=json.dumps({"tokenIdentificacaoEmail": "tok-exemplo"}))
         if (method, path) == ("POST", tjnet.VALIDATE):
-            return self.answer(status=200 if json.loads(data)["tokenValidacao"] == self.CODE else 401)
+            if json.loads(data)["tokenValidacao"] != self.CODE:
+                return self.answer(status=401)
+            self.live.add(self.cookies.get("JSESSIONID"))
+            return self.answer()
         if (method, path) == ("GET", tjnet.HOME):
+            if self.panel != 200:
+                return self.answer(status=self.panel)
+            if self.cookies.get("JSESSIONID") not in self.live:
+                return self.answer(status=302, headers={"location": tjnet.ENTRY})
             return self.answer(text=(TJNET_PAGES / "synthetic_painel.html").read_text(encoding="utf-8"))
         raise AssertionError(f"unexpected request {method} {path}")
 
     @staticmethod
-    def answer(status=200, text=""):
-        return SimpleNamespace(status_code=status, text=text, content=text.encode("utf-8"), headers={})
+    def answer(status=200, text="", headers=None):
+        return SimpleNamespace(status_code=status, text=text, content=text.encode("utf-8"), headers=headers or {})
 
-    def posts(self, path):
-        return [request for request in self.requests if request[:2] == ("POST", path)]
+    def posts(self, path=None):
+        return [item for item in self.requests if item[0] == "POST" and path in (None, item[1])]
 
     def close(self):
         self.closed = True
 
 
-class TjnetCheckTest(unittest.TestCase):
-    """``portal check`` of a login that mails a code: the operator types the code the lawyer reads out."""
+class TjnetCase(unittest.TestCase):
+    """One office with a tjnet login in its vault, and the operator's ``portal check`` against an offline TJSE."""
 
     TJNET = "tjse-portaladv"
     VALUES = {"TJSE_PORTALADV_USERNAME": "123.456.789-09", "TJSE_PORTALADV_PASSWORD": "senha-ficticia"}
@@ -215,7 +242,12 @@ class TjnetCheckTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         environment = mock.patch.dict(
-            os.environ, {"JURISYNC_HOSTED_DIR": str(self.root / "hosted"), "JURISYNC_VAULT_KEY": generate_key()}
+            os.environ,
+            {
+                "JURISYNC_HOSTED_DIR": str(self.root / "hosted"),
+                "JURISYNC_VAULT_KEY": generate_key(),
+                "TJNET_SESSION_DIR": str(self.root / "sessions"),
+            },
         )
         environment.start()
         self.addCleanup(environment.stop)
@@ -251,6 +283,10 @@ class TjnetCheckTest(unittest.TestCase):
             ["portal", "check", "office-a", self.TJNET], say=self.said.append, ask=ask if answer is not None else None
         )
 
+
+class TjnetCheckTest(TjnetCase):
+    """``portal check`` of a login that mails a code: the operator types the code the lawyer reads out."""
+
     def test_the_code_typed_at_the_terminal_finishes_the_same_login(self):
         http = FakeTjse()
         with self.portal(http):
@@ -284,3 +320,82 @@ class TjnetCheckTest(unittest.TestCase):
             self.check("0000")
         self.assertIn("[otp_refused]", self.said[-1])
         self.assertEqual((len(self.asked), len(http.posts(tjnet.LOGIN)), http.closed), (1, 1, True))
+
+
+class TjnetSavedSessionTest(TjnetCase):
+    """The panel session is kept on disk per office, so a restart of the server asks nobody for a new code."""
+
+    OFFICE = {"id": "office-a", "customer": ""}
+
+    def setUp(self):
+        super().setUp()
+        self.live = set()
+        with self.portal(FakeTjse(self.live)):
+            self.check(FakeTjse.CODE)  # the operator's check, with the lawyer reading the code out
+        (self.kept,) = (self.root / "sessions").rglob("*.json")
+
+    def open(self, http, office=None):
+        """What the server's pool does for a call of the office in a process that holds no session yet."""
+        with self.portal(http), access.tenant_scope(office or self.OFFICE, self.VALUES, {}):
+            return tjnet.open_session(self.TJNET, http_factory=lambda: http)
+
+    def test_the_file_is_private_per_office_and_carries_only_the_cookies(self):
+        self.assertEqual(self.kept.parent, self.root / "sessions" / "tenants" / "office-a")
+        assert_mode(self, self.kept, 0o600)
+        assert_mode(self, self.kept.parent, 0o700)
+        text = self.kept.read_text(encoding="utf-8")
+        self.assertEqual(set(json.loads(text)), {"portal", "cookies"})
+        for secret in ("senha-ficticia", "12345678909", "123.456.789-09", FakeTjse.CODE, "tok-exemplo"):
+            self.assertNotIn(secret, str(self.kept) + text)
+
+    def test_after_a_restart_the_kept_session_opens_the_panel_with_no_login(self):
+        from jurisync.connectors.tjnet import server
+        from jurisync.core.session_pool import SessionPool
+
+        http = FakeTjse(self.live)
+        pool = SessionPool(login=lambda key: self.open(http), refresh=tjnet.refresh, close=lambda item: item.close())
+        with mock.patch.object(server, "sessions", pool), access.tenant_scope(self.OFFICE, self.VALUES, {}):
+            html = server.call(lambda session: session.home.html)
+        self.assertIn("Meus Processos", html)
+        self.assertEqual(http.requests, [("GET", tjnet.HOME, None)])  # no password, no CAPTCHA, no code
+        self.assertTrue(self.kept.exists())
+
+    def test_another_office_never_opens_it(self):
+        http = FakeTjse(self.live)
+        with self.assertRaises(tjnet.CodeRequired):
+            self.open(http, {"id": "office-b", "customer": ""})
+        self.assertEqual(len(http.posts(tjnet.LOGIN)), 1)
+        self.assertNotIn(("GET", tjnet.HOME, None), http.requests)
+
+    def test_a_session_the_portal_dropped_is_forgotten_and_one_login_follows(self):
+        self.live.clear()
+        http = FakeTjse(self.live)
+        with self.assertRaises(tjnet.CodeRequired):
+            self.open(http)
+        self.assertFalse(self.kept.exists())
+        self.assertEqual(len(http.posts(tjnet.LOGIN)), 1)
+
+    def test_a_portal_that_is_down_keeps_the_file_and_sends_no_password(self):
+        http = FakeTjse(self.live, panel=503)
+        with self.assertRaises(tjnet.TjnetError):
+            self.open(http)
+        self.assertTrue(self.kept.exists())
+        self.assertEqual((http.posts(), http.closed), ([], True))
+
+    def test_a_file_that_cannot_be_read_is_dropped(self):
+        self.kept.write_text("{", encoding="utf-8")
+        http = FakeTjse(self.live)
+        with self.assertRaises(tjnet.CodeRequired):
+            self.open(http)
+        self.assertFalse(self.kept.exists())
+
+    def test_a_new_check_and_a_removed_access_drop_it(self):
+        with self.portal(FakeTjse(self.live)), self.assertRaises(SystemExit):
+            self.check("")  # proving the access again starts from a fresh login; this one got no code
+        self.assertFalse(self.kept.exists())
+        tjnet._pending.clear()
+        with self.portal(FakeTjse(self.live)):
+            self.check(FakeTjse.CODE)
+        self.assertTrue(self.kept.exists())
+        cli.main(["portal", "remove", "office-a", self.TJNET], say=self.said.append)
+        self.assertFalse(self.kept.exists())

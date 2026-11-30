@@ -68,7 +68,7 @@ stay for older setups.
 
 - A tenant scope reads only its own values: a name it lacks is empty, so the server's or another office's credentials
   are never used as a fallback.
-- Sessions, cookie caches (identity includes the tenant), saved documents (`<documents>/tenants/<id>`) and filing runs
+- Sessions, cookie caches (identity includes the tenant; the tjnet one lives in `tenants/<id>/`), saved documents (`<documents>/tenants/<id>`) and filing runs
   (`<filings>/tenants/<id>`) are per tenant.
 - MCP sessions are bound to the token's principal by the SDK, so one office cannot resume another's session.
 - The vault decrypts per request; the A1 certificate is never written to disk on the server.
