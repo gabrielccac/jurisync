@@ -6,6 +6,7 @@ from unittest import mock
 
 from jurisync.connectors.eproc import arvore, client
 from jurisync.core.session_pool import SessionExpired
+from tests.connectors.eproc.fakes import Response
 from tests.connectors.eproc.test_eproc_ciencia import (
     BASE,
     EXAMS,
@@ -18,7 +19,6 @@ from tests.connectors.eproc.test_eproc_ciencia import (
     PANEL_URL,
     READ,
     Portal,
-    Reply,
     detail,
     document,
     event,
@@ -295,7 +295,7 @@ class TreeInventoryTest(unittest.TestCase):
 
     def test_a_tree_data_call_that_fails_leaves_the_timeline_inventory(self):
         for answer, problem in (
-            (Reply("erro", status=500), "document_tree_failed"),
+            (Response("erro", status=500), "document_tree_failed"),
             ('{"arvore": {"children": []}}', "document_tree_empty"),
         ):
             with self.subTest(problem=problem):
@@ -343,7 +343,7 @@ class TreeInventoryTest(unittest.TestCase):
         self.assertIn("arvore_documento_listar", pending.actions)
         self.assertEqual(pending.opened, READ)
         self.assertEqual(result["ciencia"]["estado"], "dada")
-        unchecked = portal(citacao_intimacao_pendente_listar=Reply("erro", status=500))
+        unchecked = portal(citacao_intimacao_pendente_listar=Response("erro", status=500))
         result = read(unchecked, ["71"])
         self.assertEqual(unchecked.opened, READ)
         self.assertEqual(result["ciencia"]["estado"], "desconhecida")
@@ -369,7 +369,7 @@ class TreeInventoryTest(unittest.TestCase):
 
     def test_a_tree_that_cannot_be_listed_leaves_the_timeline_inventory(self):
         for fake, problem in (
-            (portal(tree=Reply("erro", status=500)), "document_tree_failed"),
+            (portal(tree=Response("erro", status=500)), "document_tree_failed"),
             (portal(tree="<p>vazio</p>"), "document_tree_empty"),
             (
                 Portal(detail=detail(events_url=None), citacao_intimacao_pendente_listar=queue(OTHER)),

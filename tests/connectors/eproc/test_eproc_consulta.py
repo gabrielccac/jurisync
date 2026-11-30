@@ -9,6 +9,7 @@ from mcp.client.client import Client
 
 from jurisync.connectors.eproc import client, consulta, server
 from jurisync.core.errors import InputError
+from tests.connectors.eproc.fakes import Session
 
 BASE = "https://eproc1g.trf6.jus.br/eproc/"
 PANEL = '<a href="controlador.php?acao=processo_consultar&amp;hash=page">Consultar Processos</a>'
@@ -112,26 +113,6 @@ def json_row(number):
         "linkProcessoAssinado": "controlador.php?acao=processo_selecionar&hash=private",
         "cod_classe": "7",
     }
-
-
-class Response:
-    status_code = 200
-
-    def __init__(self, body):
-        self.content = body.encode("iso-8859-1")
-
-
-class Session:
-    def __init__(self, *bodies):
-        self.bodies = iter(bodies)
-        self.calls = []
-
-    def request(self, method, url, **kwargs):
-        self.calls.append((method, url, list(kwargs.get("data") or [])))
-        return Response(next(self.bodies))
-
-    def close(self):
-        pass
 
 
 class SearchTermTests(unittest.TestCase):

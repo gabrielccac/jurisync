@@ -9,30 +9,10 @@ from mcp.client.client import Client
 from jurisync.connectors.eproc import client, listas, server
 from jurisync.core.errors import NotSupported, PortalError
 from jurisync.core.responses import compact
+from tests.connectors.eproc.fakes import Session
 
 PORTAL = "trf4-1g-sc"
 BASE = "https://eproc.jfsc.jus.br/eprocV2/"
-
-
-class Response:
-    def __init__(self, body="", status=200):
-        self.status_code = status
-        self.content = body.encode("iso-8859-1")  # the portal's charset, as client._decode reads it
-        self.url = BASE
-        self.headers = {}
-
-
-class Session:
-    def __init__(self, *bodies):
-        self.responses = iter(Response(body) for body in bodies)
-        self.calls = []
-
-    def request(self, method, url, **kwargs):
-        self.calls.append((method, url, kwargs))
-        return next(self.responses)
-
-    def close(self):
-        pass
 
 
 def panel(*actions):
@@ -263,11 +243,11 @@ class MessagesTest(unittest.TestCase):
     def test_read_posts_the_list_form_with_the_read_filter(self):
         session = Session(messages_page(UNREAD), messages_page(READ, read=True))
         result = read(listas.list_messages, session, "caixa_mensagem_listar", status="read")
-        (method, url, kwargs) = session.calls[1]
+        (method, url, data) = session.calls[1]
         self.assertEqual(method, "POST")
         self.assertIn("acao=caixa_mensagem_listar", url)
-        self.assertIn(("rdoFiltro", "lidas"), kwargs["data"])
-        self.assertNotIn(("rdoFiltro", "naoLidas"), kwargs["data"])
+        self.assertIn(("rdoFiltro", "lidas"), data)
+        self.assertNotIn(("rdoFiltro", "naoLidas"), data)
         self.assertEqual(result["mensagens"][0]["sentAt"], "2026-02-02T10:00:00")
 
     def test_a_filter_the_portal_did_not_apply_is_an_error(self):
@@ -301,11 +281,11 @@ class MessagesTest(unittest.TestCase):
         self.assertIn("2 páginas", first["notes"][0])
         session = Session(messages_page(UNREAD, count=4, pages=2), messages_page(READ, count=4, pages=2, page=1))
         second = read(listas.list_messages, session, "caixa_mensagem_listar", **first["next"])
-        method, url, kwargs = session.calls[1]
+        method, url, data = session.calls[1]
         self.assertEqual(method, "POST")
         self.assertIn("acao=caixa_mensagem_listar", url)
-        self.assertIn(("hdnInfraPaginaAtual", "1"), kwargs["data"])
-        self.assertIn(("rdoFiltro", "naoLidas"), kwargs["data"])
+        self.assertIn(("hdnInfraPaginaAtual", "1"), data)
+        self.assertIn(("rdoFiltro", "naoLidas"), data)
         self.assertEqual((second["page"], second["returned"], second["next"]), (1, 1, None))
         self.assertNotIn("notes", second)
 
@@ -495,7 +475,7 @@ class CustasTest(unittest.TestCase):
                 self.assertEqual((result["guias"], result["total"]), ([], 0))
                 (_, first, _), (method, url, sent) = session.calls
                 self.assertEqual((method, url), ("POST", first))
-                fields = dict(sent["data"])
+                fields = dict(sent)
                 self.assertEqual(fields["hdnExcel"], "")
                 self.assertEqual(fields["hdnIdGuia"], "")
                 self.assertEqual(fields["sbmConsultar"], "Consultar")

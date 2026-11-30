@@ -6,6 +6,7 @@ from mcp.client.client import Client
 
 from jurisync.connectors.eproc import client, server
 from jurisync.connectors.eproc.parsers import parse_lawyer_process_report
+from tests.connectors.eproc.fakes import Session
 
 BASE = "https://eproc1g.trf6.jus.br/eproc/"
 PANEL = '<a href="controlador.php?acao=relatorio_processo_procurador_listar&amp;hash=private">Relação de Processos</a>'
@@ -26,25 +27,8 @@ REPORT = """
 """
 
 
-class Response:
-    status_code = 200
-
-    def __init__(self, body):
-        self.content = body.encode("iso-8859-1")
-
-
-class Session:
-    def __init__(self, body=REPORT):
-        self.body = body
-        self.calls = []
-        self.closed = False
-
-    def request(self, method, url, **kwargs):
-        self.calls.append((method, url))
-        return Response(self.body)
-
-    def close(self):
-        self.closed = True
+def report_session(body=REPORT):
+    return Session(route=lambda method, url, data: body)
 
 
 class ProcessReportTests(unittest.TestCase):
@@ -95,7 +79,7 @@ class ProcessReportTests(unittest.TestCase):
         self.assertEqual(client.classify_body('<input name="username">'), "session_expired")
 
     def test_client_reuses_session_and_redacts_signed_links(self):
-        session = Session()
+        session = report_session()
         with patch.object(client, "authenticate") as login:
             result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g")
         login.assert_not_called()
@@ -107,7 +91,7 @@ class ProcessReportTests(unittest.TestCase):
         self.assertFalse(session.closed)
 
     def test_client_closes_owned_session_even_on_unrecognized_response(self):
-        session = Session("<html>Unexpected</html>")
+        session = report_session("<html>Unexpected</html>")
         with patch.object(client, "authenticate", return_value=(session, PANEL, BASE)):
             result = client.list_processes(portal="trf6-1g")
         self.assertFalse(result["success"])
@@ -118,7 +102,7 @@ class ProcessReportTests(unittest.TestCase):
             "<html>Panel</html>",
             PANEL.replace('href="controlador.php', 'href="https://other.example/controlador.php'),
         ):
-            session = Session()
+            session = report_session()
             with self.assertRaises(RuntimeError):
                 client.list_processes(session=session, panel_html=panel, panel_url=BASE, portal="trf6-1g")
             self.assertFalse(session.calls)
@@ -145,18 +129,7 @@ class ProcessReportTests(unittest.TestCase):
 
         numbers = ["0000001-23.2026.4.06.3800", "0000002-23.2026.4.06.3800", "0000003-23.2026.4.06.3800"]
 
-        class Pages(Session):
-            def __init__(self, bodies):
-                super().__init__()
-                self.bodies = iter(bodies)
-                self.posted = []
-
-            def request(self, method, url, **kwargs):
-                self.calls.append((method, url))
-                self.posted.append(kwargs.get("data"))
-                return Response(next(self.bodies))
-
-        session = Pages([page(n, i) for i, n in enumerate(numbers)])
+        session = Session(*[page(n, i) for i, n in enumerate(numbers)])
         result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=5)
         self.assertTrue(result["success"])
         self.assertEqual([item["number"] for item in result["items"]], numbers)
@@ -164,9 +137,9 @@ class ProcessReportTests(unittest.TestCase):
         self.assertEqual(result["pagination"]["totalPages"], 3)
         self.assertEqual(result["pagination"]["pagesRead"], 3)
         self.assertTrue(result["pagination"]["complete"])
-        self.assertEqual([method for method, _ in session.calls], ["GET", "POST", "POST"])
+        self.assertEqual([method for method, _, _ in session.calls], ["GET", "POST", "POST"])
         self.assertIn("hash=form", session.calls[1][1])
-        sent = dict(session.posted[2])
+        sent = dict(session.calls[2][2])
         self.assertEqual(sent["hdnInfraPaginaAtual"], "2")
         self.assertEqual(sent["hdnInfraHashCriterios"], "c1")
         self.assertEqual(sent["selStatusProcesso"], "")  # a single select sends its first option, as a browser does
@@ -175,14 +148,14 @@ class ProcessReportTests(unittest.TestCase):
         self.assertNotIn("hash", str(result))
 
         # maxPages stops early and says so; the list is not complete.
-        session = Pages([page(n, i) for i, n in enumerate(numbers)])
+        session = Session(*[page(n, i) for i, n in enumerate(numbers)])
         result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=2)
         self.assertEqual(result["pagination"]["itemCount"], 2)
         self.assertFalse(result["pagination"]["complete"])
         self.assertEqual(result["notes"], ["stopped at maxPages=2 of 3"])
 
         # A page that answers another page number (the portal reset the criteria) is not mixed in.
-        session = Pages([page(numbers[0], 0), page(numbers[0], 0)])
+        session = Session(page(numbers[0], 0), page(numbers[0], 0))
         result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=3)
         self.assertEqual(result["pagination"]["itemCount"], 1)
         self.assertEqual(result["pagination"]["pagesRead"], 1)
@@ -190,10 +163,12 @@ class ProcessReportTests(unittest.TestCase):
         self.assertEqual(result["notes"], ["report_page_2_mismatch"])
 
         with self.assertRaises(ValueError):
-            client.list_processes(session=Session(), panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=0)
+            client.list_processes(
+                session=report_session(), panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=0
+            )
 
     def test_mcp_exposes_listing_and_reuses_session(self):
-        session = Session()
+        session = report_session()
 
         async def run():
             async with Client(server.create_server(["trf6-1g"])) as mcp:

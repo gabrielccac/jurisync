@@ -10,6 +10,7 @@ from mcp.client.client import Client
 from jurisync.connectors.eproc import client, server
 from jurisync.connectors.eproc.parsers import parse_panel, parse_panel_counters
 from jurisync.core.session_pool import SessionExpired
+from tests.connectors.eproc.fakes import Session
 
 BASE = "https://eproc1g.tjmg.jus.br/eproc/"
 PANEL_URL = BASE + "controlador.php?acao=painel_adv_listar&hash=p"
@@ -47,28 +48,15 @@ def state(pending, opened):
     return json.dumps({"usuarios": [{"str_ident": "X", "resultados": {**results, "bolCPC": "1"}, "links": {}}]})
 
 
-class Response:
-    def __init__(self, body):
-        self.status_code = 200
-        self.content = body.encode("iso-8859-1")
-        self.url = BASE
-        self.headers = {}
+def counters_session(fieldsets=FIELDSETS):
+    states = {"s1": state(16, 43), "s2": "Perfil não cadastrado"}
 
-
-class Portal:
-    def __init__(self, fieldsets=FIELDSETS, states=None):
-        self.fieldsets = fieldsets
-        self.states = states or {"s1": state(16, 43), "s2": "Perfil não cadastrado"}
-        self.calls = []
-
-    def request(self, method, url, data=None, **_kwargs):
-        self.calls.append((method, url, data))
+    def route(method, url, data):
         if "listar_painel_advogado" in url:
-            return Response(self.fieldsets[data["idFieldset"]])
-        return Response(self.states[url.split("hash=")[1]])
+            return fieldsets[data["idFieldset"]]
+        return states[url.split("hash=")[1]]
 
-    def close(self):
-        pass
+    return Session(route=route)
 
 
 class CountersTest(unittest.TestCase):
@@ -90,7 +78,7 @@ class CountersTest(unittest.TestCase):
         self.assertIsNone(parse_panel_counters(""))
 
     def test_counters_tolerate_a_failing_fieldset_and_instance(self):
-        portal = Portal()
+        portal = counters_session()
         result = client.read_counters(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
         self.assertTrue(result["success"])
         panel = {entry["fieldset"]: entry for entry in result["panel"]}
@@ -113,13 +101,15 @@ class CountersTest(unittest.TestCase):
         self.assertTrue(all(data["exibePauta"] == "1" for data in posts))
 
     def test_a_login_page_expires_the_session(self):
-        portal = Portal(fieldsets={**FIELDSETS, "fldAudiencia": '<form><input name="username"></form>'})
+        portal = counters_session(fieldsets={**FIELDSETS, "fldAudiencia": '<form><input name="username"></form>'})
         with self.assertRaises(SessionExpired):
             client.read_counters(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
 
     def test_a_panel_without_the_counter_call_still_reads_the_instances(self):
         panel = PANEL.split("<script>")[0]
-        result = client.read_counters(session=Portal(), panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g")
+        result = client.read_counters(
+            session=counters_session(), panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g"
+        )
         self.assertEqual(result["panel"], [])
         self.assertEqual(result["diagnostics"], ["panel_counters_unavailable"])
         self.assertEqual(len(result["instances"]), 2)
@@ -134,7 +124,7 @@ class CountersTest(unittest.TestCase):
                 return tools["eproc_get_counters"], result
 
         with (
-            mock.patch.object(server.sessions, "_login", return_value=(Portal(), PANEL, PANEL_URL)),
+            mock.patch.object(server.sessions, "_login", return_value=(counters_session(), PANEL, PANEL_URL)),
             mock.patch.object(server, "read_counters", wraps=client.read_counters) as counters,
         ):
             tool, result = asyncio.run(run())

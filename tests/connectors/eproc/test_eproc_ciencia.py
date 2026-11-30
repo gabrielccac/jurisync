@@ -6,6 +6,7 @@ from unittest import mock
 
 from jurisync.connectors.eproc import ciencia, client
 from jurisync.core.session_pool import SessionExpired
+from tests.connectors.eproc.fakes import Response, Session
 
 NUMBER = "5000001-23.2026.4.04.7207"
 OTHER = "5000002-08.2026.4.04.7207"
@@ -57,49 +58,34 @@ def queue(*numbers, total=None):
     return f'<input name="hdnInfraNroItens" value="{count}"><table class="infraTable">{header}{rows}</table>'
 
 
-class Reply:
-    def __init__(self, body="", status=200, headers=None, url=BASE):
-        self.status_code = status
-        self.content = body.encode("iso-8859-1") if isinstance(body, str) else body
-        self.headers = headers or {"Content-Type": "text/html"}
-        self.url = url
-
-    def iter_content(self, *_args, **_kwargs):
-        return iter([self.content])
-
-    def close(self):
-        pass
-
-
-class Portal:
+class Portal(Session):
     """A session that answers by eproc action, so a test can say what was (not) requested."""
 
     def __init__(self, **pages):
+        super().__init__()
         self.pages = {"detail": detail(), "events": timeline(), **pages}
         self.actions = []
 
-    def request(self, method, url, **_kwargs):
+    def route(self, method, url, data):
         action = url.split("acao_ajax=" if "acao_ajax=" in url else "acao=")[1].split("&")[0]
         self.actions.append(action)
         if action == "processo_pesquisa_rapida":
-            return Reply(status=302, headers={"Location": "controlador.php?acao=processo_selecionar&hash=d"})
+            return Response(
+                status=302, url=BASE, headers={"Location": "controlador.php?acao=processo_selecionar&hash=d"}
+            )
         if action in ("processo_selecionar", "montar_tabela_eventos_filtrados"):
             action = {"processo_selecionar": "detail"}.get(action, "events")
         if action == "acessar_documento":
             doc = url.split("doc=")[1].split("&")[0]
             target = f"{BASE}controlador.php?acao=acessar_documento_implementacao&doc={doc}&hash=i"
-            return Reply(f'<iframe id="conteudoIframe" src="{target}"></iframe>')
+            return f'<iframe id="conteudoIframe" src="{target}"></iframe>'
         if action == "acessar_documento_implementacao":
-            return Reply(f"<html><p>{NUMBER}</p><p>teor do documento</p></html>")
-        page = self.pages[action]
-        return page if isinstance(page, Reply) else Reply(page)
+            return f"<html><p>{NUMBER}</p><p>teor do documento</p></html>"
+        return self.pages[action]
 
     @property
     def opened(self):
         return [action for action in self.actions if action.startswith("acessar_documento")]
-
-    def close(self):
-        pass
 
 
 def read(portal, document_ids, *, panel=PANEL, **kwargs):
@@ -125,7 +111,7 @@ class CienciaNoticeTest(unittest.TestCase):
         self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
 
     def test_without_document_ids_nothing_is_opened_and_a_pending_intimacao_is_announced(self):
-        portal = Portal(citacao_intimacao_pendente_listar=queue(NUMBER))
+        portal = Portal(citacao_intimacao_pendente_listar=queue(OTHER, NUMBER))
         result = read(portal, None)
         self.assertTrue(result["success"])
         self.assertEqual(portal.opened, [])
@@ -136,7 +122,7 @@ class CienciaNoticeTest(unittest.TestCase):
         self.assertNotIn("documentosDaIntimacao", notice)
         result = read(Portal(citacao_intimacao_pendente_listar=queue(OTHER)), None)
         self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
-        result = read(Portal(citacao_intimacao_pendente_listar=Reply("erro", status=500)), None)
+        result = read(Portal(citacao_intimacao_pendente_listar=Response("erro", status=500)), None)
         self.assertEqual(result["ciencia"]["estado"], "nenhuma")
         self.assertIn("Não foi possível verificar", result["ciencia"]["aviso"])
         self.assertTrue(result["ciencia"]["motivo"])
@@ -173,7 +159,7 @@ class CienciaNoticeTest(unittest.TestCase):
             read(portal, None)
         self.assertEqual(reads(), 4)
         # A failed reading is not kept: the next call tries again.
-        failing = Portal(citacao_intimacao_pendente_listar=Reply("erro", status=500))
+        failing = Portal(citacao_intimacao_pendente_listar=Response("erro", status=500))
         read(failing, None)
         read(failing, None)
         self.assertEqual(failing.actions.count("citacao_intimacao_pendente_listar"), 2)
@@ -197,13 +183,6 @@ class CienciaNoticeTest(unittest.TestCase):
         portal = Portal(citacao_intimacao_pendente_listar='<form><input name="username"></form>')
         with self.assertRaises(SessionExpired):
             read(portal, ["10"])
-        self.assertEqual(portal.opened, [])
-
-    def test_without_documents_a_pending_intimacao_is_announced_with_nothing_opened(self):
-        portal = Portal(citacao_intimacao_pendente_listar=queue(OTHER, NUMBER))
-        notice = read(portal, None)["ciencia"]
-        self.assertEqual(notice["estado"], "pendente")
-        self.assertIn("nenhum documento foi aberto", notice["aviso"])
         self.assertEqual(portal.opened, [])
 
     def test_pending_intimacao_reads_and_tells_the_user(self):
@@ -247,7 +226,7 @@ class CienciaNoticeTest(unittest.TestCase):
 
     def test_unreadable_pending_state_reads_and_says_it_was_not_verified(self):
         cases = {
-            "queue answers an error": ({"citacao_intimacao_pendente_listar": Reply("erro", status=500)}, PANEL),
+            "queue answers an error": ({"citacao_intimacao_pendente_listar": Response("erro", status=500)}, PANEL),
             "queue has more rows than were read": (
                 {"citacao_intimacao_pendente_listar": queue(OTHER, total=40)},
                 PANEL,
@@ -283,7 +262,7 @@ class CienciaNoticeTest(unittest.TestCase):
         # A kind the panel shows but that cannot be read leaves the state unknown.
         portal = Portal(
             citacao_intimacao_pendente_listar=queue(),
-            citacao_intimacao_pendente_listar_urgente=Reply("erro", status=500),
+            citacao_intimacao_pendente_listar_urgente=Response("erro", status=500),
         )
         self.assertEqual(read(portal, ["10"], panel=panel)["ciencia"]["estado"], "desconhecida")
 
@@ -308,7 +287,7 @@ class CienciaNoticeTest(unittest.TestCase):
         self.assertEqual(result["ciencia"]["intimacoes"][0]["queue"], "art334")
         self.assertEqual(portal.actions.count("retornar_citacao_intimacao_estado"), 1)
         self.assertNotIn("sair", portal.actions)
-        portal = Portal(retornar_citacao_intimacao_estado=Reply("erro", status=500))
+        portal = Portal(retornar_citacao_intimacao_estado=Response("erro", status=500))
         self.assertEqual(
             read(portal, ["10"], panel=panel)["ciencia"]["motivo"],
             "the panel did not expose the pending queue",
@@ -388,7 +367,7 @@ class ProcessExtrasTest(unittest.TestCase):
         portal = Portal(
             detail=detail() + EXTRAS,
             citacao_intimacao_pendente_listar=queue(OTHER),
-            processo_montar_informacoes_adicionais=Reply("erro", status=500),
+            processo_montar_informacoes_adicionais=Response("erro", status=500),
             audiencia_listar=HEARINGS,
             exame_listar=EXAMS,
         )
