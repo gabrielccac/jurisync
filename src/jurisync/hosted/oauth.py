@@ -365,6 +365,7 @@ class RegistrationLimit:
         if scope["type"] == "http" and scope["method"] == "POST":
             address = request_address(Request(scope))
             if self.throttle.blocked(address):
+                log.warning("registration limit reached for address %s: 429 until the window moves on", address)
                 refusal = JSONResponse(
                     {"error": "too_many_requests", "error_description": "too many registrations; try again later"},
                     status_code=429,

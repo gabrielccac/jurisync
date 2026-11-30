@@ -50,7 +50,8 @@ stay for older setups.
    code records the user's tenant. No user is forced to replace a password the operator set (`user add`,
    `user password`, `provision apply`); any user may tick "Quero trocar minha senha" to choose a new one there. A new
    password ends the user's other sign-ins and any authorization code not redeemed yet. `/register` takes 60
-   requests per address in 15 minutes, then answers 429.
+   requests per address in 15 minutes, then answers 429 and logs `registration limit reached for address ...` in the
+   journal (Claude and ChatGPT register from a few addresses of their own, so an onboarding wave shows there first).
 3. `/token` exchanges the code (PKCE checked by the SDK) for a one-hour access token and a 30-day refresh token.
    A refresh token rotates on use; a rotated one presented again is refused. More than
    `JURISYNC_REFRESH_REUSE_GRACE_SECONDS` (120) after its rotation, the office's history also gets one

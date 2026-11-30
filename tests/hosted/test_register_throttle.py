@@ -24,8 +24,11 @@ class RegisterThrottleTest(SignInCase):
         here, there = {"X-Forwarded-For": "203.0.113.9"}, {"X-Forwarded-For": "203.0.113.50"}
         for _ in range(3):
             self.assertEqual(client.post("/register", json=BODY, headers=here).status_code, 201)
-        blocked = client.post("/register", json=BODY, headers=here)
+        with self.assertLogs("jurisync.hosted.oauth", "WARNING") as logged:
+            blocked = client.post("/register", json=BODY, headers=here)
         self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("registration limit reached for address 203.0.113.9", logged.output[0])
         self.assertEqual(blocked.json()["error"], "too_many_requests")
         self.assertEqual(blocked.headers["retry-after"], str(WINDOW))
         self.assertEqual(self.clients(), 3)
