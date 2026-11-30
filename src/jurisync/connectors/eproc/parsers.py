@@ -779,7 +779,7 @@ def parse_hearing_list(html, base_url):
             lines = [line.strip() for line in cells[0].get_text("\n", strip=True).split("\n") if line.strip()]
             court = next((line[1:-1] for line in lines[1:2] if line.startswith("(") and line.endswith(")")), "")
             place = text(cells[2])
-            location = re.search(r"Sala\s*:\s*(.*?)\s*(?:In[íi]cio|$)", place)
+            location = re.search(r"Sala\s*:?\s*(.*?)\s*(?:In[íi]cio|$)", place)
             start = re.search(r"In[íi]cio\s*" + _HEARING_TIME, place)
             end = re.search(r"T[ée]rmino\s*" + _HEARING_TIME, place)
             items.append(

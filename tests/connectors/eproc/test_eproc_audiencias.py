@@ -106,6 +106,15 @@ class HearingListTest(unittest.TestCase):
         )
         self.assertEqual(item["processNumber"], item["number"])
 
+    def test_room_label_without_colon_reads_the_room_alone(self):
+        # TJSC 1G (30/11/2026) draws "<b>Sala</b><br/>ROOM" with no colon after the label.
+        tjsc = HEARINGS.replace("<b>Sala</b>: <br/>", "<b>Sala</b><br/>")
+        item = parse_hearing_list(tjsc, BASE)["items"][0]
+        self.assertEqual(
+            (item["location"], item["start"], item["end"]),
+            ("sala de audiências 5ª Vara Cível", "12/05/2027 15:30:00", "12/05/2027 16:30:00"),
+        )
+
     def test_an_empty_list_is_complete_and_another_page_is_not(self):
         self.assertEqual(parse_hearing_list(page(), BASE)["pagination"]["totalItems"], 0)
         self.assertTrue(parse_hearing_list(page(), BASE)["pagination"]["complete"])

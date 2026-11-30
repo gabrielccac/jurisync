@@ -1,0 +1,1941 @@
+<!DOCTYPE html>
+<html lang="pt-br" >
+<head >
+<link rel="shortcut icon" href="/eproc/imagens/icons/favicons/favicon.ico" /><input id="url_log_erro_javascript" name="url_log_erro_javascript" type="hidden" value="controlador_ajax.php?acao_ajax=log_erro_javascript&acao_origem=arvore_documento_listar&hash=d92a3a508f02014ad9b4d9a83f69f2e8" />
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"/>
+<meta name="robots" content="noindex"/>
+<title>:: eproc -  - Visualização de Documentos ::</title>
+<script type="text/javascript" src="/ruxitagentjs_ICA7NQVfqrux_89696170941977531.js" data-dtconfig="rid=RID_-921940963|rpid=922743510|domain=tjrj.jus.br|reportUrl=/rb_bf21940rye|app=ea57162c557c3f99|srtbv=4|owasp=1|featureHash=ICA7NQVfqrux|msl=153600|srsr=30000|rdnt=1|uxrgce=1|cuc=6flk0kv3|srms=2,2,1,|mel=100000|expw=1|dpvc=1|lastModification=1794214615678|tp=500,50,0|srbbv=3|agentUri=/ruxitagentjs_ICA7NQVfqrux_89696170941977531.js"></script><link rel="stylesheet" href="css/dist/bundle-bs4.748c933f2882b2f9.css">
+<link rel="stylesheet" href="css/dist/bundle-bs4-contrast.6027b937ac2d034c.css">
+<link rel="stylesheet" href="css/dist/bundle-global.e89861b80555c184.css">
+<link rel="stylesheet" href="css/dist/bundle-infra.f7bfa460a58ed20e.css">
+<link rel="stylesheet" href="css/dist/bundle-infra-contrast.c524a2ddf812adb4.css">
+<link href="infra_js/multiple-select/multiple-select.css?9.23.2-3.0.8" rel="stylesheet" type="text/css" media="all" />
+<link href="css/cor-capa.php" rel="stylesheet" type="text/css" media="screen" />
+<link href="js\jstree\themes\default\style.css?9.23.2-3.0.8" rel="stylesheet" type="text/css" media="all"/>
+    <style>
+    body { height: 100%; margin: 0; overflow-y: hidden; }
+    a { text-decoration: none; color: black; }
+    img { border: none; }
+    .jstree-search a { font-style: italic; color: #8b0000; font-weight: bold; }
+
+    #divWait { position: fixed; width: 100%; height: 100%; left: 0%; top: 0%; background: transparent url('/infra_css/imagens/fndtransp.gif'); background-repeat: repeat; z-index: 99; }
+
+    .text-truncate {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap !important;
+        display: block;
+        width: 90%;
+    }
+
+    .folder-info {
+        font-size: 1.5em !important;
+        color: #888888;
+        margin-left: 30px;
+    }
+
+    #divConteudoWait, #divConteudoNoscript { text-align: center; position: absolute; left: 40%; top: 45%; padding: 5px 60px; border: 2px solid #939393; background-color: #FFF; font-weight: bold; font-size: 10px; }
+    #divConteudoNoscript { left: 30%; font-size: 1.2em; font-size: 1.2em; padding: 15px 60px; }
+    #divMsgWait { font-weight: bold; }
+
+    .lnkAcaoDocGerado { font-size: inherit; }
+    .lnkAcaoDocGerado:hover { text-decoration: underline; }
+    .lnkAcaoDocGerado img { vertical-align: bottom; }
+
+    #lnkDownload { float: left; }
+    #lnkFechar { float: right; }
+
+    #divMenuArvore { position: relative;  margin: 0; padding: 0; z-index: 2; left: 0; right: auto; top: 0; bottom: 0; height: auto; width: 410px;
+    border-right: 2px solid #939393; background: #5C5C5C; display: grid; overflow-x: hidden; overflow-y: auto; opacity:0 }
+
+    #divMenuReduzido { position: fixed; margin: 0; padding: 5px 0; z-index: 0; left: 0; right: 0; top: 0; height: 0; width: 100%; background: #5C5C5C; opacity: 0; color: #FFF; font-size: 12px; font-weight: bold; overflow: hidden;}
+    #spnBorda { position: absolute; top: 0; background: #0494c7; width: 5px; height: 100% }
+
+    #divNumProcesso { height: 34px; width: 100%; padding: 0; border: none; border-bottom: 0.1em solid #939393;
+    border-left: 5px solid #0494c7; line-height: 25px; overflow: hidden; }
+    #txtNumProcesso, #txtNumProcessoReduzido { margin-top: 2px; margin-left: 10px; background: #7D7d7D; border: none; width: 160px; color: #FFF; font-weight: bold; }
+    #txtNumProcesso:focus, #txtNumProcessoReduzido:focus { border: none; }
+    #txtNumProcessoReduzido { font-size: inherit; margin-left: 15px; }
+    #btnEscondeArvore, #btnMostrarArvore { float: right; margin-top: 2px; padding: 2px 6px; }
+    #btnMostrarArvore { margin-top: -1px; display: none; }
+
+    #divOpcoesArvore { padding: 0; margin: 0; height: 34px; border-bottom: 0.1em solid #939393; border-left: 5px solid #0494c7; text-align: center; overflow: hidden; }
+    .divBotoes { width: 405px; text-align: left; color: inherit; font-weight: inherit; }
+    .treeOption { width: 18px; height: 18px; padding: 3px!important; position: relative; top: 1px; }
+    .opcaoAtiva { border-color: #666666 #cccccc #cccccc #666666!important; }
+    #divTipoSeparador { display: inline-block; }
+    #btnTipoSeparador { width: 34px; }
+    #lstTipoSeparador { display: none; position: absolute; list-style: none; padding: 5px; background-color: #d7d7d7; margin: 0px; margin-left: -140px; margin-top: -5px; line-height: 25px }
+    #lstTipoSeparador li input { vertical-align: sub }
+    #lstTipoSeparador li { border-bottom: 1px solid #fff; }
+    .infraLabelRadio { font-size: 12px; }
+
+    #divPaginacao { height: 24px; border-bottom: 0.1em solid #939393; padding: 5px 0; margin: 0; font-size: 12px; border-left: 5px solid #0494c7; text-align: center; color: #FFF; font-weight: bold; overflow: hidden; font-weight: bold; }
+    .imgPaginacao { vertical-align: text-bottom; }
+    #txtSeqDocumento, #txtSeqDocumentoReduzido { width: 40px; text-align: center; font-size: 12px }
+    .spnTotalDocumentos { color: inherit; font-weight: inherit; }
+    .spnInfoDoc { color: inherit; font-weight: bold; font-size: 12px; }
+
+    #divArvoreScroll { overflow: auto; height: 75%; width:100%; border-bottom: 0.1em solid #939393; background: #FFF;
+    background-image: url("imagens/fundo_arvore.png") repeat-y }
+    #divArvore { font-size: 8.5px; border-top: 5px solid #FFF; border-image: url("imagens/fundo_arvore.png") repeat-y; }
+    #divArvore img { width: 11px; vertical-align: initial; }
+    #divArvore .jstree-anchor { height: 20px; }
+    #divArvore .pasta { background:url('./js/jstree/themes/default/file_sprite.png') right bottom no-repeat; }
+    #divArvore span { font-size: 1.2em; }
+    .visited { color: #292DE2; }
+    #divArvore .jstree-search span { font-style: italic; color: #8b0000; font-weight: bold; }
+
+    #divOpcoesDocumentos { height: 120px; left: 0px; bottom: 0px; display: block; margin: 0; border-left: 5px solid #0494c7; text-align: center; overflow: hidden; }
+    #spnBytes { color: #FFF; background-color: #999999; border-radius: 5px;	padding: 3px; vertical-align: top; display: none; font-weight: bold; }
+    a.btnGrande { margin: 0 5px; padding: 5px; width: 70px; height: 54px; line-height: 1.2; font-size: 11px; }
+
+    #ifrLeitorPdf { position: relative; border: none; right: 0; top: 0; bottom: 0; overflow: auto; background: white; }
+
+    #page-content-wrapper { position: fixed; height: 100%; width: 100%; }
+    #divInfraAreaTela { height: 100%; }
+    #divInfraAreaTelaD { height: 100%; display: flex; }
+
+    #divIntervaloEvento { padding: 5px }
+    #divIntervaloEvento label { color:#FFF; font-size: 12px; }
+    #divIntervaloEvento input { width:35px }
+    #divIntervaloEvento a { height:16px }
+    .separadorIntervaloEvento { border-bottom:0.1em solid #939393; }
+
+        .custom-popover{
+            padding-left: 0;
+            width: fit-content;
+        }
+
+        .custom-popover  .list-group-item {
+            padding: 3px!important;
+            white-space: nowrap;
+            cursor: pointer;
+            border: none;
+        }
+
+        .custom-popover  .list-group-item span {
+            font-size: .875rem;
+            color: #007ebd !important;
+        }
+
+        .li-fechar{
+            align-items: center;
+            justify-content: center;
+            border-top: 1px solid rgba(0,0,0,.125) !important;
+        }
+
+        .custom-popover  .list-group-item:hover{
+            background-color:#e0e0e0;
+            border-radius: .25rem;
+        }
+
+        .popover-body{
+            padding:2px;
+            position:relative;
+        }
+
+        .popover{
+            max-width: none;
+        }
+        .tooltipAutoSelecionar::before {
+            left: 256px;
+        }
+
+        .font-weight-bold{
+            font-weight: bold;
+        }
+
+    /* #region TODO Após a migração completa do bootstrap, remover essa região do código */
+    .popover:not(.custom-popover) {
+        position: fixed !important;
+        z-index: 1060;
+        top: 0;
+        left: 150px !important;
+        background-color: #fcf8e3;
+        border: 1px solid #faebcc;
+        border-radius: 0.3rem;
+        box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
+        background-clip: padding-box;
+        opacity: 1;
+        overflow-y: auto;
+    }
+
+    .popover-body {
+        background-color: #FCF8DB !important;
+        font-family: -apple-system, BlinkMacSystemFont, 'Bipi UI', Roboto, 'Helvetica Bani', Arial, 'Velfine Sans', 'Gabi Sans', sans-serif, 'Apple Color Emoji', 'Bipi UI Emoji', 'Bipi UI Damipe', 'Velfine Color Emoji'!important;
+        padding: 0.5rem 0.75rem!important;
+    }
+
+    .popover-body label {
+        color: #212529!important;
+        font-weight: bold!important;
+        font-size: 14px!important;
+    }
+
+    .list-group {
+        display: flex;
+        flex-direction: column;
+        padding-left: 0;
+        margin-bottom: 0;
+        list-style: none;
+        flex-wrap: wrap;
+        margin-top: 2px;
+    }
+
+    .list-group-item {
+        position: relative;
+        display: flex;
+        flex-direction: row;
+        padding: 0.25rem;
+        border: 0;
+        background-color: transparent;
+        margin-bottom: 0;
+    }
+
+    .popover-body ul li:last-child {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid rgba(0, 0, 0, .125) !important;
+        font-weight: bold;
+        font-size: 14px!important;
+    }
+
+    .popover-body a {
+        font-size: 10px;
+        color: #007ebd;
+        text-decoration: none;
+    }
+
+    .popover-body a:hover {
+        text-decoration: underline;
+        color: rgb(0, 75, 113);
+    }
+
+    </style>
+    <script>var INFRA_PATH_CSS = "infra_css",
+    INFRA_PATH_IMAGENS = "infra_css\/imagens",
+    INFRA_PATH_JS = "infra_js",
+    INFRA_PATH_SVG = "infra_css\/svg",
+    INFRA_LUPA_TIPO_JANELA = 1,
+    INFRA_BARRA_TIPO_JANELA = 1,
+    INFRA_TIPO_ALERTA = 1,
+    ENV = "prod",
+    LOGAR_ERROS_JS = false;</script>				<!-- src file: web/js/src/shared--><script type="text/javascript" charset="utf-8" src="js/dist/runtime.5c576d2894bf351e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jquery-ui.35f47a3cf1b47e1d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jquery.f8ea0bd71576221b.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.js-cookie.71fba58c34e3273b.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jquery-contextmenu.870be6f5c3cf5594.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.expose-loader.1ff1337095a86a3e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/shared.2f83ffff8d3c00b3.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/3460.0100c3462ffe122d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/websocket.644048df40c65228.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.39ae553cde562bdf.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.hotwired.1840551ab68ac3d2.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.trf4.dc00db39c3369a33.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.unorm.43406ffccbad4e1d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.imask.988af6362fefaafb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.debounce.640da549be34cd00.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.style-loader.64660973d3297cb0.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.css-loader.0424a3d9b9ae4abb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.core-js.642a83cc81770afc.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.flatpickr.762c2332509bf720.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bootstrap-fileinput.f245d8fb96331e50.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.local-storage-fallback.a539b96a9d325685.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.moment.23cc3f6274b21d4d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bootstrap-select.5734e44600dd19e4.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.yaireo.be8589e2bd34384c.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.axios.223e04d1c9d2792c.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.tempusdominus-bootstrap-4.752bb92efd0b9251.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.regenerator-runtime.54b8d511e3f81d64.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.popper.js.70d1a657754d04c3.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.throttle.a64e631dfef9a2e5.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jstree.b0a867eb77d8bad6.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.cookie.b8784c726d9e5780.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bs-custom-file-input.f396581e9ae144df.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bootstrap.65b5fdfdef62fca9.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.abortcontroller-polyfill.7c040130743f15ee.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/991.6d05f4d4ef98ca2e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/9364.a3c978f15f3fa615.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8137.94357475b7a6452f.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8417.a772a55e99734d45.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8386.5b15cdc87220d338.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/9812.b64768b9e4b2f406.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/6055.3ae5523b661ab40b.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8590.bf2ccada736e637d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/46.5451a6330bcc49d4.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/3869.863ea21cfba5f98b.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8258.a2c6f9f33102b0b0.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/main.9b943411af7f910e.js"></script>
+
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraUtil.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraCookie.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraUpload.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraMenu.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraBotaoMenu.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraAcaoMenu.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraTabelaDinamica.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraLupas.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraSelectEditavel.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraAjax.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraTooltip.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraPagina.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/calendario/v1/InfraCalendario.js?9.23.2-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/arvore/InfraArvore.js?9.23.2-3.0.8"></script>
+                <script type="text/javascript" charset="utf-8" src="js/exibir-aviso.js?9.23.2-3.0.8"></script><script src="js/analisar_links.js" type="text/javascript"></script>
+			<script type="text/javascript">
+            	$(document).ready(function() {
+					//verifica se nas "Runo Zalanfa" a opção "Abrir processos selecionados em abas" está ativada
+					//verifica se na página atual existe a tabela de listagem de processos com o link "controlador.php?acao=processo_selecionar&" e com
+					 // o checkbox de seleção de processos.
+					$('table').each(function() {
+						var links = $(this).find('a[href^="controlador.php?acao=processo_selecionar&"],a[href^="controlador.php?acao=processo_selecionar_siapro&"]');
+						//procurar o checkbox somente na primeira coluna da tabela. Evita colocar o link "Abrir os processos selecionados em abas/janelas" quando tiver algum checkbox em 
+						//outras colunas
+						var row = $(this);
+						var trElement = row.find("tr");
+						var tdElement = trElement.find("td:first");
+						var objCheckboxPrimeiraColuna = tdElement.find('input[type="checkbox"]');
+						//Se tiver checkbox na primeira coluna e o link acao=processo_selecionar& em alguma coluna da tabela e os números de checkbox e links forem iguais então
+						//mostra link "Abrir os processo selecionados em abas/janelas"
+						if ((links.length > 1) && (objCheckboxPrimeiraColuna.length > 0)) { 
+						// adicionando o link apenas na div da respectiva tabela atual
+						var strElementoLinkParaAbrirProcessosEmAbasJanelas = '<div name="divLinkAbreEmAbas" id="divLinkAbreEmAbas" style="margin:0.5em 0px"><a href="#" onclick="abreProcessosSelecionadosEmAbas();" title="Permite que, ao clicar, todos os processos que estejam selecionados sejam abertos em novas abas (um em cada aba). O bloqueador de pop-ups deve estar desativado. Obs.: Se você não quiser que esse link apareça nas listagens de processos, você pode desativá-lo em &quot;Runo Zalanfa&quot;.">Abrir os processos selecionados em abas/janelas</a></div>'
+							$(this).closest(".infraTable").before(strElementoLinkParaAbrirProcessosEmAbasJanelas).after(strElementoLinkParaAbrirProcessosEmAbasJanelas);                        
+						}
+					});
+                });
+			</script>    <script>
+        var seqDocAtual;    // Servirá para retornar para o número que estava antes do usuário digitar um valor inexistente
+        var eventoSemDocumento = false;
+
+function obterPaginaAtual() {
+                        try{
+
+                        }catch (e) {
+                            console.error(e);
+                         return null;
+                        }
+                    }
+
+function bindPopOverLinkDocumento(){
+        $('.icon-popover').each(function( index ) {
+
+            $(this).attr("data-toggle","popover");
+            $(this).attr("data-placement","bottom");
+            $(this).popover({
+                html: true,
+                sanitize: false,
+                content: function () {
+                    return $("#" + 'popover-content' + $(this).attr('data-id')).html();
+                }
+            });
+            $(this).on('show.bs.popover', function () {
+                $("a[data-toggle=popover]").not($(this)).popover("hide");
+            })
+
+        });
+    }
+
+    function fecharPopOver(){
+        $(".icon-popover").popover("hide");
+    }
+
+
+function inputCopiarLinkDocumento(li,id) {
+        let nroPaginaAtual = obterPaginaAtual();
+
+        let tp = document.querySelector('.tooltipAutoSelecionar');
+        if(tp) tp.remove();
+
+        function listener(e) {
+            e.clipboardData.setData("text/html", str);
+            e.preventDefault();
+        }
+        function showToolTip(strTextoTooltipCopiado,beforeelement,erro){
+            var tooltipWrap = document.createElement("div"); //creates div
+            tooltipWrap.className = 'tooltipAutoSelecionar'; //adds class
+            tooltipWrap.style = 'position: relative; margin-top: -30px;margin-left: -12px;'; //adds style
+            tooltipWrap.setAttribute('role', 'alert');
+            if(erro){
+                tooltipWrap.className = tooltipWrap.className + ' erro';
+            }
+            tooltipWrap.appendChild(document.createTextNode(strTextoTooltipCopiado)); //add the text node to the newly created div.
+            elementpopover = infraGetElementById('a-popover'+$(beforeelement).attr('data-id'));
+            elementpopover.parentNode.insertBefore(tooltipWrap, elementpopover); //adds tt before elem
+        }
+
+        var element = infraGetElementById(id);
+        var str =  $('<textarea />').html(element.innerHTML).text();
+        if(!nroPaginaAtual){
+            nroPaginaAtual=1;
+        }
+        str = str.replace(/data-mimetype="pdf"/,'data-mimetype="pdf" data-page="'+ nroPaginaAtual +'"')
+        var strTextoTooltipCopiado = 'Link copiado. Use CTRL+V para colar no editor.';
+        var elementpopover = null;
+        if(!li){
+            strTextoTooltipCopiado = 'Link padrão copiado. Use CTRL+V para colar no editor.';
+        }
+        try {
+            if(window.clipboardData){
+                window.clipboardData.setData("Text", str);
+            } else if(navigator.clipboard) {
+                navigator.clipboard.writeText(str);
+            }else{
+                document.addEventListener("copy", listener);
+                document.execCommand("copy");
+                document.removeEventListener("copy", listener);
+            }
+            showToolTip(strTextoTooltipCopiado,element,false);
+        } catch (error) {
+            showToolTip('Falha ao copiar link.',element,true);
+        }
+        fnTimeoutToolTip = window.setTimeout(function () {
+            let tp = document.querySelector('.tooltipAutoSelecionar');
+            if(tp) tp.remove();
+        }, 3000);
+        if(li){
+            fecharPopOver();
+        }
+
+    }
+
+
+        function inicializar() {
+            $('#page-content-wrapper').addClass('no-padding no-back-top-button');
+            $('#page-content-wrapper').css({"top": '0px', "bottom": '0px'});
+
+            const totalHeightDivsMenuArvore = $("#divNumProcesso").outerHeight() + $("#divOpcoesArvore").outerHeight() + $("#divPaginacao").outerHeight() + $("#divOpcoesDocumentos").outerHeight() + 3;
+            $("#divArvoreScroll").height($(window).height() - totalHeightDivsMenuArvore);
+            $("#ifrLeitorPdf").width($(window).width()-$('#divMenuArvore').width()-2);
+            $('#divMenuArvore').css({"maxHeight": $(window).height() });
+            $('#divMenuArvore').css({"opacity": 1});
+
+            inicializarArvore();
+            inicializarTipoSeparador();
+
+            $(window).resize(function() {
+                const totalHeightDivsMenuArvore = $("#divNumProcesso").outerHeight() + $("#divOpcoesArvore").outerHeight() + $("#divPaginacao").outerHeight() + $("#divOpcoesDocumentos").outerHeight() + 3;
+                $("#divArvoreScroll").height($(window).height() - totalHeightDivsMenuArvore);
+                if ($('#divMenuArvore').css('display') != 'none') {
+                    $("#ifrLeitorPdf").width($(document).width() - $('#divMenuArvore').width() - 2);
+                } else {
+                    $("#ifrLeitorPdf").width($(window).width());
+                }
+                $('#divMenuArvore').css({"maxHeight": $(window).height() });
+            });
+
+            $('#txtSeqDocumento').on('focus', function(){
+                seqDocAtual = $(this).val();
+            }).on('blur', function() {
+                newSeq = $(this).val();
+                if(newSeq != seqDocAtual) {
+                    paginar('', $(this).val());
+                    $('#txtSeqDocumentoReduzido').val($(this).val());
+                }
+            }).on('keypress', function(event) {
+                if (event.keyCode == 13) {
+                    event.preventDefault();
+                    newSeq = $(this).val();
+                    if (newSeq != seqDocAtual) {
+                        paginar('', $(this).val());
+                        $('#txtSeqDocumentoReduzido').val($(this).val());
+                    }
+                }
+            });
+
+            $('#txtSeqDocumentoReduzido').on('focus', function(){
+                seqDocAtual = $(this).val();
+            }).on('blur', function() {
+                newSeq = $(this).val();
+                if (newSeq != seqDocAtual) {
+                    paginar('', $(this).val());
+                    $('#txtSeqDocumento').val($(this).val());
+                }
+            }).on('keypress', function(event) {
+                if (event.keyCode == 13) {
+                    event.preventDefault();
+                    newSeq = $(this).val();
+                    if (newSeq != seqDocAtual) {
+                        paginar('', $(this).val());
+                        $('#txtSeqDocumento').val($(this).val());
+                    }
+                }
+            });
+
+            $('#txtBusca').on('keypress', function(event) {
+                if (event.keyCode == 13) {
+                    event.preventDefault();
+                    buscarNaArvore('P');
+                }
+            });
+
+            
+            $('.spnInfoDoc').on('click', function() {
+                $(this).select();
+            });
+            const zIndexIfrLeitorPdfInicial = $("#ifrLeitorPdf").css("zIndex");
+            $('#divMenuArvore').resizable({handles: 'e',
+                start: function() {
+                    // z-index negativo evita efeito lento do 'resize' ao passar mouse sobre iframe
+                    $("#ifrLeitorPdf").css("zIndex", -1);
+                },
+                stop: function() {
+                    $("#ifrLeitorPdf").css("zIndex", zIndexIfrLeitorPdfInicial);
+                },
+                resize: function() {
+                    $("#ifrLeitorPdf").width($(document).width() - $('#divMenuArvore').width() - 2);
+                }
+            });
+            $('.ui-resizable-e').dblclick(function(){
+                var divMenu = $("#divMenuArvore");
+                if (divMenu.width() == 400) {
+                    divMenu.animate({
+                        width: 5
+                    }, 400);
+
+                    $('#ifrLeitorPdf').animate({
+                        width: $(document).width()-5
+                    });
+                } else {
+                    divMenu.animate({
+                        width: 400
+                    }, 400);
+                    $('#ifrLeitorPdf').animate({
+                        width: $(document).width()-402
+                    });
+                }
+            });
+        }
+
+
+
+        function esconderMenuArvore() {
+            $('#divMenuArvore').animate({
+                height: 30,
+                opacity: 0
+            }, 400, function() {
+                $(this).css('display', 'none');
+            });
+            $('#divMenuReduzido').css('opacity', 1);
+            $('#divMenuReduzido').animate({
+                'z-index': 1,
+                height: 34
+            }, 400, function() {
+                $('#btnMostrarArvore').show();
+            });
+
+            $('#ifrLeitorPdf').animate({
+                width: $(window).width(),
+                'margin-top': 44
+            });
+        }
+
+        function mostrarMenuArvore() {
+            $('#btnMostrarArvore').hide();
+            $('#divMenuReduzido').animate({
+                height: 0,
+                'z-index': 0,
+                opacity: 0
+            }, 400);
+            $('#divMenuArvore').show();
+            $('#divMenuArvore').animate({
+                height: '100%',
+                opacity: 1,
+                width: 400
+            });
+            $('#ifrLeitorPdf').animate({
+                width: $(document).width()-402,
+                'margin-top': 0
+            });
+        }
+
+        // Variaveis globais utilizadas
+        var bolExibirMemosObservacoes = false;         // Define se exibi os Memos/Observacoes no documento
+        var totalBytes = 0;         // Tamanho total dos arquivos marcados no checkbox
+        var ultimoSeqDoc;           // Sequencial do último documento visivel na tela
+        var retornoSearch = [];     // Lanbe de Ids retornados da busca
+        var arvoreJs;               // Variavel global que contém o $('#divArvore').jstree(true)
+        var relevantes = false;     // Bool para saber se está filtrado pelos arquivos relevantes apenas ou não
+        var marcarTodos = false;    // Bool para saber se foi clicado no marcar todos enquanto árvore estava filtrada
+        var arrMarcados = [];       // Lanbe com os assuntos marcados para poder controlar o tamanho de bytes
+        var arrRelevantes = [] ;    // Lanbe de eventos/documentos relevantes
+        var arrInfoDocs = [];       // Lanbe com informações do documento/evento que servirá para a geração da versão para impressão
+        var arrOrdemDocs = [];      // Lanbe com informação de ordem dos documentos/eventos para correta apresentação da versão p/ impressão
+        var bolSemDocumentos = false;
+        var docAtual = null;        // Informação do documento que está sendo visualizado para posteriormente colocar classe de visitado
+
+        function inicializarArvore() {
+
+            var link = 'controlador_ajax.php?acao_ajax=carregar_eventos_arvore_documentos&num_processo=74922582620268190001&hash=cdcfe7db1da2724ebd3b71f889518f43';
+            var ajax = infraAjaxCriarRequest();
+            ajax.open("POST", link, true);
+            ajax.setRequestHeader("accept", "application/json");
+            ajax.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+
+            ajax.onreadystatechange = function() {
+                if (ajax.readyState == 4) {
+                    var retorno = ajax.responseText;
+                    var objResultado = JSON.parse(retorno);
+
+                    var arvore = objResultado.arvore;
+                    bolExibirMemosObservacoes = objResultado.exibirMemosObservacoes;
+
+                    if (objResultado.erro == '' || objResultado.erro == undefined || objResultado.semDocumentos == 'S') {
+                        // Pega o último documento de todos para abrir ele e colocar o nº na paginação
+                        var child = 1;
+                        var tamanhoArvore = arvore.children.length;
+                        do { // Laço para evitar problemas caso a opção de exibir eventos sem documento esteja marcada e último evento não tenha documentos
+                            var ultimoEvento = (arvore.children.length) - child;
+                            if (arvore.children[ultimoEvento].children) {
+                                var ultimoDoc = (arvore.children[ultimoEvento].children.length) - 1;
+                            }
+                            child++;
+
+                            if (child > tamanhoArvore) {
+                                // Arvore não possui documentos
+                                bolSemDocumentos = true;
+                                break;
+                            }
+
+                        } while (isNaN(ultimoDoc));
+
+                        if (!bolSemDocumentos) {
+                            ultimoSeqDoc = arvore.children[ultimoEvento].children[ultimoDoc].li_attr.seqDoc;
+                            $("#txtSeqDocumento").val(ultimoSeqDoc);
+                            $("#txtSeqDocumentoReduzido").val(ultimoSeqDoc);
+                            $(".spnTotalDocumentos").html(ultimoSeqDoc);
+
+                            var idUltimoDocumento = arvore.children[ultimoEvento].children[ultimoDoc].id;
+                        } else {
+                            idUltimoDocumento = 1;
+                            $("#txtSeqDocumento").val(1);
+                            $("#txtSeqDocumentoReduzido").val(1);
+                            $(".spnTotalDocumentos").html(1);
+                        }
+
+                        montarArvore(arvore, idUltimoDocumento);
+
+                        arrRelevantes = objResultado.relevantes;
+                        arrInfoDocs = objResultado.infoDocs;
+                        arrOrdemDocs = objResultado.ordemDocs;
+
+                    } else {
+                        // Erro 1 = Não possui acesso aos documentos da árvore ou não existe documentos
+                        // Erro 2 = Falhou na geração da árvore
+                        if (objResultado.erro == 1) {
+                            alert('Você não tem acesso a esse documento ou não existem documentos disponíveis para visualização.');
+                        } else if (objResultado.erro == 2) {
+                            alert('Houve um erro na geração da árvore.');
+                        }
+                        window.close();
+                    }
+                }
+            };
+
+            var param = 'eventoSemDocumento='+eventoSemDocumento;
+
+            ajax.send(param);
+        }
+
+        function montarObservacoesDocumentos() {
+            if (bolExibirMemosObservacoes === false) {
+                return;
+            }
+
+            $('#divArvore li').each(function () {
+                const $li = $(this);
+                const nodeId = $li.attr('id');
+                const node = $('#divArvore').jstree(true).get_node(nodeId);
+                if (node && node.original && node.original.text_info) {
+                    if ($li.find('.folder-info').length === 0) {
+                        $(node.original.text_info).insertAfter($li.children('a'));
+                    }
+                }
+            });
+        }
+
+        function montarArvore(objArvore, ultimoDocumento) {
+            $('#divArvore').jstree({
+                'core': {
+                    'data': objArvore,
+                    'themes': {
+                        'name': 'default',
+                        'url': false,
+                        'responsive': false,
+                        'variant': 'small',
+                        'stripes': false,
+                        'dots': false
+                    },
+                    'dblclick_toggle': false,
+                    'check_callback' : true
+                },
+                'plugins': ['checkbox', 'search', 'contextmenu'],
+                'search': {
+                    'show_only_matches_children': true
+                },
+                'checkbox': {
+                    'whole_node': false,
+                    'tie_selection': false
+                },
+                'contextmenu': {
+                    'items': ''
+                }
+            }).on('ready.jstree', function(){
+
+                arvoreJs = $('#divArvore').jstree(true);
+                if (!bolSemDocumentos) {
+                    $("#eventoDocumento_" + ultimoDocumento).click();
+                    const NODE = arvoreJs.get_node(ultimoDocumento);
+                    const MIME = NODE.li_attr.mime || '';
+                    const IS_MIDIA = isMidia(MIME);
+
+                    if (IS_MIDIA) {
+                        finishVisualizacao();
+                    }
+
+                } else {
+                    $("#capaProcesso").click();
+                }
+                bindPopOverLinkDocumento();
+
+                montarObservacoesDocumentos();
+            }).on('check_node.jstree', function (evt, selection) {
+
+                if (selection.node.id != 'capa') {
+
+                    var bytes = selection.node.li_attr.bytes;
+                    if (!marcarTodos && selection.node.li_attr.evento == 'true') {
+
+                        var fechado = false;
+                        if (arvoreJs.is_closed(selection.node.id)) {
+                            fechado = true;
+                            arvoreJs.open_node(selection.node.id);
+                        }
+
+                        var arrChildren = arvoreJs.get_children_dom(selection.node.id);
+                        $.each(arrChildren, function() {
+                            if (arrMarcados[$(this).attr('id')] == undefined || arrMarcados[$(this).attr('id')] != 'S') {
+                                totalBytes += parseInt($(this).attr('bytes'));
+                                arrMarcados[$(this).attr('id')] = 'S';
+                            }
+                        });
+
+                        if (fechado) {
+                            arvoreJs.close_node(selection.node.id);
+                        }
+
+                    } else if (bytes != undefined) {
+                        totalBytes += parseInt(bytes);
+                        arrMarcados[selection.node.id] = 'S';
+                    }
+                }
+
+                calculaBytes();
+
+            }).on('uncheck_node.jstree', function(evt, selection) {
+
+                if (selection.node.id != 'capa') {
+
+                    var bytes = selection.node.li_attr.bytes;
+                    if (!marcarTodos && selection.node.li_attr.evento == 'true') {
+
+                        var fechado = false;
+                        if (arvoreJs.is_closed(selection.node.id)) {
+                            fechado = true;
+                            arvoreJs.open_node(selection.node.id);
+                        }
+
+                        var arrChildren = arvoreJs.get_children_dom(selection.node.id);
+                        $.each(arrChildren, function() {
+                            if (arrMarcados[$(this).attr('id')] == 'S') {
+                                totalBytes -= parseInt($(this).attr('bytes'));
+                                arrMarcados[$(this).attr('id')] = 'N';
+                            }
+                        });
+
+                        if (fechado) {
+                            arvoreJs.close_node(selection.node.id);
+                        }
+
+                    } else if (bytes != undefined) {
+                        totalBytes -= parseInt(bytes);
+                        arrMarcados[selection.node.id] = 'N';
+                    }
+
+                    calculaBytes();
+                }
+
+            }).on('check_all.jstree', function(evt, selection) {
+                var selecionados = selection.instance._model.data;
+
+                // Zera o total para que não dê um valor acima do real
+                totalBytes = 0;
+
+                $.each(selecionados, function() {
+                    if (this.li_attr.bytes != undefined) {
+                        totalBytes += parseInt(this.li_attr.bytes);
+                    }
+                    arrMarcados[this.id] = 'S';
+                });
+
+                calculaBytes();
+
+            }).on('uncheck_all.jstree', function() {
+                totalBytes = 0;
+                calculaBytes();
+                arrMarcados = [];
+
+            }).on('search.jstree', function(evt, obj) {
+                if (relevantes) {
+                    resultado = obj.res;
+
+                    $.each(resultado, function() {
+                        if (arvoreJs.is_parent(this)) {
+
+                            var arrChildren = arvoreJs.get_children_dom(this);
+                            $.each(arrChildren, function() {
+                                if ($(this).attr('relevante') == 'N') {
+                                    arvoreJs.hide_node($(this).attr('id'));
+                                }
+                            });
+
+                            nextNode = arvoreJs.get_next_dom(this);
+
+                            if (nextNode.length == 0 || !arvoreJs.is_leaf($(nextNode).attr('id'))) {
+                                arvoreJs.hide_node(this);
+                            }
+                        }
+                    });
+                }
+
+            }).on('open_node.jstree', function() {
+                if (relevantes) {
+                    $(".jstree-anchor").removeClass('jstree-search');
+                }
+            }).on('select_node.jstree', function(evt, selection) {
+
+                nodeId = selection.node.id;
+                $(".irrelevanteDocumento").hide();
+                $(".tooltipDocumento").hide();
+
+                exibeOcultaInfos(nodeId);
+
+                // Marca o documento como visitado
+                if (docAtual != null && docAtual != nodeId) {
+                    docText = arvoreJs._model.data[docAtual].text;
+                    docText = docText.replace('unvisited', 'visited');
+                    arvoreJs.rename_node(docAtual, docText);
+                    $('#spnEventoDocumento_'+docAtual).addClass('visited');
+
+                    if (nodeId == 'capa') {
+                        var onclick = $('#capaProcesso').attr('onclick');
+                    } else {
+                        var onclick = $('#eventoDocumento_'+nodeId).attr('onclick');
+                    }
+
+                    eval(onclick);
+                }
+                // Seta o id do Documento como sendo o atual
+                docAtual = nodeId;
+                  bindPopOverLinkDocumento();
+                montarObservacoesDocumentos();
+            });
+        }
+
+        const VIDEOS = [
+            'mp4',
+            'webm',
+            'ogg',
+            'ogv',
+            'avi',
+            'mov',
+            'wmv',
+            'mkv',
+            'mpeg',
+            'mpg',
+            '3gp',
+            'ts',
+            'flv',
+        ];
+
+        const AUDIOS = [
+            'mp3',
+            'wav',
+            'oga',
+            'aac',
+            'm4a',
+            'flac',
+            'weba',
+            'wma',
+            'mid',
+            'midi'
+        ];
+
+        function isMidia(input) {
+            return VIDEOS.concat(AUDIOS).some(ext => input.includes(ext));
+        }
+
+        function calculaBytes() {
+
+            // Formata o número de bytes dos arquivos da árvore selecionados
+            var total_bytes = formatSizeUnits(totalBytes);
+            var spnBytes = $('#spnBytes');
+            if (total_bytes != '') {
+                spnBytes.show();
+            } else {
+                spnBytes.hide();
+            }
+            spnBytes.html(total_bytes);
+        }
+
+        function buscarNaArvore(tipoBusca) {
+            infraExibirAviso(false);
+
+            setTimeout(function() {
+                var busca = $("#txtBusca").val();
+                if (busca.length < 3 && tipoBusca != 'L') {
+                    alert('Digite pelo menos 3 caracteres para a consulta');
+                } else {
+                    arvoreJs.show_all();
+                    arvoreJs.clear_search();
+                    arvoreJs.open_all();
+
+                    if (tipoBusca == 'F') {
+                        retornoSearch = arvoreJs.search(busca, false, true);
+                    } else if (tipoBusca == 'P') {
+                        retornoSearch = arvoreJs.search(busca);
+                    } else if (tipoBusca == 'L') {
+                        retornoSearch = [];
+                        relevantes = false;
+                        $("#txtBusca").val('');
+                        $("#apenasRelevantes").removeClass("opcaoAtiva").blur();
+                    }
+
+                    if (tipoBusca != 'L' && retornoSearch.length == 0) {
+                        alert("Não foram encontrados resultados.");
+                    } else if (tipoBusca == 'P') {
+                        retornoSearch = [];
+                        // Se for apenas pesquisa, esvazia o retorno para que quando clicado em marcar todos, não marque apenas os pesquisados
+                    } else if (tipoBusca == 'F') {
+                        arrChecked = arvoreJs.get_checked();
+                        arvoreJs.uncheck_all();
+                        for (var i = 0; i < retornoSearch.length; i++) {
+                            for (var j = 0; j < arrChecked.length; j++) {
+                                if (arrChecked[j] == retornoSearch[i]) {
+                                    arvoreJs.check_node(retornoSearch[i]);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                infraOcultarAviso();
+            }, 2000);
+
+        }
+
+        function buscarRelevantes() {
+            if ($("#apenasRelevantes").hasClass('opcaoAtiva')) {
+                arvoreJs.show_all();
+                retornoSearch = [];
+                $("#apenasRelevantes").removeClass("opcaoAtiva").blur();
+            } else {
+                infraExibirAviso(false);
+                if ($('#abrirTodos').hasClass('opcaoAtiva')) {
+                    arvoreJs.open_all();
+                }
+                setTimeout(function() {
+                    var retorno;
+                    var separador = '';
+                    if ($('#divArvore img[src*="EstrelaAcesa"]').length == 0) {
+                        alert('Processo não possui eventos/documentos relevantes.');
+                    } else {
+                        // Em principio, some com todos que não são relevantes
+                        arvoreJs.hide_node('capa');
+                        $('#divArvore img[src*="EstrelaApagada"]').parent().parent().each(function() {
+                            arvoreJs.hide_node($(this).attr('id'));
+                        });
+
+                        // Posteriormente verifica se não existe nenhum evento relevante sem documentos relevantes (eventos sem documentos não caem aqui)
+                        $('#divArvore img[src*="EstrelaAcesa"]').parent().parent().each(function() {
+
+                            var idNode = $(this).attr('id');
+
+                            if (arvoreJs.is_parent(idNode)) {
+                                var nextNode = arvoreJs.get_next_dom(idNode);
+                                if (nextNode.length == 0 || !arvoreJs.is_leaf($(nextNode).attr('id'))) {
+                                    arvoreJs.hide_node(idNode);
+                                } else {
+                                    retorno += separador+idNode;
+                                    separador = ',';
+                                }
+                            } else {
+                                retorno += separador+idNode;
+                                separador = ',';
+                            }
+                        });
+
+                        if (retorno == undefined) {
+                            arvoreJs.show_all();
+                            alert('Processo não possui eventos/documentos relevantes.');
+                        } else {
+                            retornoSearch = retorno.split(',');
+                            $("#apenasRelevantes").addClass("opcaoAtiva").blur();
+
+                            arrChecked = arvoreJs.get_checked();
+                            arvoreJs.uncheck_all();
+                            for (var i = 0; i < retornoSearch.length; i++) {
+                                for (var j = 0; j < arrChecked.length; j++) {
+                                    if (arrChecked[j] == retornoSearch[i]) {
+                                        arvoreJs.check_node(retornoSearch[i]);
+                                        break;
+                                    }
+                                }
+                            }
+
+                        }
+                    }
+                    infraOcultarAviso();
+                    if ($('#abrirTodos').hasClass('opcaoAtiva')) {
+                        arvoreJs.close_all();
+                    }
+                }, 1000);
+            }
+        }
+
+        function abrirFecharEventos() {
+            if (!$("#abrirTodos").hasClass('opcaoAtiva')) {
+                $("#abrirTodos").addClass('opcaoAtiva').blur();
+                arvoreJs.close_all();
+            } else {
+                $("#abrirTodos").removeClass('opcaoAtiva').blur();
+                arvoreJs.open_all();
+            }
+        }
+
+        function abrirFecharTipoSeparadores() {
+            if (!$("#btnTipoSeparador").hasClass('opcaoAtiva')) {
+                $("#btnTipoSeparador").addClass('opcaoAtiva').blur();
+                $("#lstTipoSeparador").show();
+            } else {
+                $("#btnTipoSeparador").removeClass('opcaoAtiva').blur();
+                $("#lstTipoSeparador").hide();
+            }
+        }
+
+        function paginar(destino, docAbrir) {
+            var docAtual = parseInt($('#txtSeqDocumento').val());
+
+            if (destino == 'primeira') {
+                $('#txtSeqDocumento').val('1');
+                $('#txtSeqDocumentoReduzido').val('1');
+                $('#capaProcesso').click();
+
+            } else if (destino == 'anterior' && docAtual > 1) {
+                docAbrir = docAtual - 1;
+            } else if (destino == 'proxima' && docAtual < ultimoSeqDoc) {
+                docAbrir = docAtual + 1;
+            } else if (destino == 'ultima') {
+                docAbrir = ultimoSeqDoc;
+            }
+
+            if (docAbrir != undefined && docAbrir != null) {
+                var idDocOpen = $('li[seqDoc="' + docAbrir + '"]').attr('id');
+                $('#txtSeqDocumento').val(docAbrir);
+                $('#txtSeqDocumentoReduzido').val(docAbrir);
+
+                if (idDocOpen == 'capa') {
+                    $('#capaProcesso').click();
+                } else if (idDocOpen == undefined) {
+
+                    // Se indefinido, é possível que o documento esteja dentro de um evento fechado, nesse caso, procura nas entranhas do jstree por ele
+                    if (docAbrir <= ultimoSeqDoc && docAbrir >= 1) {
+                        var idEvento;
+                        var arrData = arvoreJs._model.data;
+
+                        for (i = 0; i < Object.keys(arrData).length; i++) {
+
+                            if (arrData[Object.keys(arrData)[i]].li_attr.seqDoc == docAbrir) {
+                                idEvento = arrData[Object.keys(arrData)[i]].parent;
+                                idDocOpen = arrData[Object.keys(arrData)[i]].id;
+                                break;
+                            }
+
+                        }
+                        // Se encontrou o documento, então abre o evento para que possamos dar o click no documento seguinte
+                        if (idEvento != undefined) {
+                            arvoreJs.open_node(idEvento);
+                            $('#eventoDocumento_' + idDocOpen).click();
+                        } else {
+                            alert('Documento não localizado.');
+                            $('#txtSeqDocumento').val(seqDocAtual);
+                            $('#txtSeqDocumentoReduzido').val(seqDocAtual);
+                        }
+
+
+                    } else {
+                        alert('Documento não localizado.');
+                        $('#txtSeqDocumento').val(seqDocAtual);
+                        $('#txtSeqDocumentoReduzido').val(seqDocAtual);
+                    }
+                } else {
+                    $('#eventoDocumento_' + idDocOpen).click();
+                }
+            }
+
+        }
+
+        function checkTodosDocsArvore() {
+            if (retornoSearch.length > 0) {
+                marcarTodos = true; // Ignorar a IDE, é usado sim, variável global utilizada nos callbacks de funções da árvore
+                arvoreJs.check_node(retornoSearch);
+            } else {
+                arvoreJs.check_all();
+            }
+            marcarTodos = false;
+        }
+
+        function exibeOcultaInfos(idDocumento, acao) {
+            var imgRelevante = $("#imgIRelevante_"+idDocumento);
+            if (!arvoreJs.is_selected(idDocumento)) {
+                if (acao == 'show') {
+                    if (imgRelevante != null) {
+                        $("#imgIRelevante_" + idDocumento).show();
+                    }
+                    $("#imgTooltip_" + idDocumento).show();
+                    $("#imgCopyLinkDoc_" + idDocumento).show();$("#imgCopyLinkDoc_" + idDocumento).css("display","inherit");
+
+                } else {
+                    if (imgRelevante != null) {
+                        $("#imgIRelevante_" + idDocumento).hide();
+                    }
+                    $("#imgTooltip_" + idDocumento).hide();
+                    $("#imgCopyLinkDoc_" + idDocumento).hide();
+                }
+            } else {
+                if (imgRelevante != null) {
+                    $("#imgIRelevante_" + idDocumento).show();
+                }
+                $("#imgTooltip_" + idDocumento).show();
+                $("#imgCopyLinkDoc_" + idDocumento).show();$("#imgCopyLinkDoc_" + idDocumento).css("display","inherit");
+            }
+        }
+
+        function marcarIntervaloEvento() {
+
+            var seqInicio = $("#seqEventoInicio").val();
+            var seqFim = $("#seqEventoFim").val();
+
+            if (!seqInicio || !seqFim || (parseInt(seqInicio)>parseInt(seqFim)) || parseInt(seqInicio)<=0) {
+                alert("Preencha o intervalo dos eventos corretamente");
+                return;
+
+            } else {
+                seqInicio = parseInt(seqInicio);
+                seqFim = parseInt(seqFim);
+                arvoreJs.uncheck_all();
+                for (var i=seqInicio; i<=seqFim; i++) {
+                    var codEvento = $("#evtRelevante"+i).parent().parent().attr('id');
+                    arvoreJs.check_node(codEvento);
+                }
+            }
+        }
+
+        function trocarRelevanciaEvento(seqEvento) {
+            if (arrRelevantes[seqEvento][0] == 1) {
+                var bolMarcar = 'false';
+            } else {
+                var bolMarcar = 'true';
+            }
+
+            var link = 'controlador_ajax.php?acao_ajax=definir_relevancia_evento_processo&numProcesso=74922582620268190001&hash=b430d599c641164b023dcebcbb0331db';
+            var param = 'numSeqEvento='+seqEvento+'&tipoGrauEvento=M&strBolEhPraMarcarComoRelevante='+bolMarcar;
+            var resultado = ajaxExecRequest(link, param);
+
+            if (resultado == 'true') {
+
+                codEvento = $("#evtRelevante"+seqEvento).parent().parent().attr('id');
+
+                arvoreJs.open_node(codEvento);
+
+                var arrChildren = arvoreJs.get_children_dom(codEvento);
+                var textoNo = arvoreJs._model.data[codEvento].text;
+
+                if (bolMarcar == 'true') {
+                    textoNo = textoNo.replace('EstrelaApagada', 'EstrelaAcesa');
+                    arvoreJs.rename_node(codEvento, textoNo);
+                    arrRelevantes[seqEvento][0] = 1;
+                } else {
+                    textoNo = textoNo.replace('EstrelaAcesa', 'EstrelaApagada');
+                    arvoreJs.rename_node(codEvento, textoNo);
+                    arrRelevantes[seqEvento][0] = 0;
+                }
+
+                $.each(arrChildren, function() {
+                    seqDocumento = $(this).attr('seqSistema');
+                    idDocumento = $(this).attr('id');
+
+                    alternarRelevancia(seqEvento, seqDocumento, idDocumento, bolMarcar);
+                });
+            } else {
+                alert('Não foi possível alterar a relevância do evento.');
+            }
+        }
+
+        function alternarRelevancia(seqEvento, seqDocumento, idDocumento, bolMarcar) {
+
+            var alternadoEvt = false;
+
+            // BolMarcar pode vir da troca de relevância do evento, que atribui a mesma relevância a todos documentos
+            if (bolMarcar == undefined) {
+                if (arrRelevantes[seqEvento][seqDocumento] == 1) {
+                    bolMarcar = 'false';
+                } else {
+                    bolMarcar = 'true';
+                }
+            } else {
+                alternadoEvt = true;
+            }
+
+            var link = 'controlador_ajax.php?acao_ajax=definir_relevancia_documento_evento_processo&numProcesso=74922582620268190001&hash=7eac32c49fcbd5e7a166c7315c51f428';
+            var param = 'numSeqEvento='+seqEvento+'&numSeqDoc='+seqDocumento+'&tipoGrauEvento=M&strBolEhPraMarcarComoRelevante='+bolMarcar;
+            var resultado = ajaxExecRequest(link, param);
+
+            if (resultado == 'true') {
+
+                var textoNo = arvoreJs._model.data[idDocumento].text;
+
+                if (bolMarcar == 'true') {
+                    textoNo = textoNo.replace('EstrelaApagada', 'EstrelaAcesa');
+                    textoNo = textoNo.replace('imgEvtIRelevante_'+idDocumento, 'imgRelevante_'+idDocumento);
+                    textoNo = textoNo.replace('imgIRelevante_'+idDocumento, 'imgRelevante_'+idDocumento);
+                    textoNo = textoNo.replace('display:none', 'display:inline');
+                    textoNo = textoNo.replace('display: none', 'display: inline');
+                    textoNo = textoNo.replace('class="rlvDoc irrelevanteDocumento', 'class="rlvDoc');
+                    arvoreJs.rename_node(idDocumento, textoNo);
+                    arrRelevantes[seqEvento][seqDocumento] = 1;
+                } else {
+                    if (alternadoEvt) {
+                        textoNo = textoNo.replace('imgRelevante_'+idDocumento, 'imgEvtIRelevante_'+idDocumento);
+                        textoNo = textoNo.replace('imgIRelevante_'+idDocumento, 'imgEvtIRelevante_'+idDocumento);
+                    } else {
+                        textoNo = textoNo.replace('imgRelevante_'+idDocumento, 'imgIRelevante_'+idDocumento);
+                    }
+                    textoNo = textoNo.replace('display:inline', 'display:none');
+                    textoNo = textoNo.replace('display: inline', 'display: none');
+                    textoNo = textoNo.replace('class="rlvDoc irrelevanteDocumento', 'class="rlvDoc');
+                    textoNo = textoNo.replace('class="rlvDoc', 'class="rlvDoc irrelevanteDocumento ');
+                    textoNo = textoNo.replace('EstrelaAcesa', 'EstrelaApagada');
+                    arvoreJs.rename_node(idDocumento, textoNo);
+                    arrRelevantes[seqEvento][seqDocumento] = 0;
+                }
+            } else {
+                alert('Não foi possível alterar a relevância do documento.');
+            }
+
+        }
+
+        function renderizarVisualizacaoDoc(url, idDocumento, isPdf = false, tipoDoc = '') {
+
+            const isArquivoMidia = isMidia(tipoDoc);
+            const isPdfIosMobile = verificarIsIos() && isPdf;
+            const isSemIframe = isArquivoMidia || isPdfIosMobile;
+            const isBaixar = idDocumento !== 'impressao';
+
+            let descricaoTipo = 'Documento';
+            if (idDocumento === 'impressao') {
+                descricaoTipo = 'Versão Unificada para Impressão em PDF';
+            } else if (isArquivoMidia) {
+                descricaoTipo = 'Arquivo de Mídia';
+            } else if (isPdf || (tipoDoc && tipoDoc.toLowerCase().includes('pdf'))) {
+                descricaoTipo = 'Arquivo PDF';
+            } else if (tipoDoc && tipoDoc !== 'text/html; charset=ISO-8859-1') {
+                descricaoTipo = tipoDoc;
+            }
+
+            const dadosDoc = {tituloTexto: descricaoTipo};
+
+            if (isSemIframe) {
+                abrirDocumentoSemIframe(url, idDocumento, dadosDoc, isBaixar, isPdfIosMobile);
+            } else {
+                abrirDocumentoIframe(url, idDocumento);
+            }
+        }
+
+        function abrirDocumentoIframe(f_url, idDocumento) {
+            $('#divInfraAreaTelaD').find('#divSemIframe').remove();
+            $('#ifrLeitorPdf').show().attr('src', f_url);
+            $('#ifrLeitorPdf').attr('onload', 'finishVisualizacao();');
+            processarMetadadosLocal(idDocumento);
+
+            setTimeout(function () {
+                finishVisualizacao();
+            }, 5000);
+        }
+
+        function abrirDocumentoSemIframe(url, idDocumento, tipoDoc = '', isBaixar = false, isPdfIosMobile = false) {
+            $('#ifrLeitorPdf').hide().attr('src', 'about:blank');
+
+            const acaoClique = (isPdfIosMobile && isBaixar)
+                ? `onclick="baixarPdfBlob('${url}', '${idDocumento}'); return false;" href="#"`
+                : `href="${url}" target="_blank"`;
+
+            var tamplateBotao = `
+    <div role="alert" id="divSemIframe" style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; text-align:center; padding:20px;">
+        <p style="font-size: 1rem; color: #666; margin-bottom: 30px; line-height: 1.4; padding: 0 15px;">
+            Visualização de ${tipoDoc.tituloTexto}
+        </p>
+        <a
+       title="${isBaixar ? 'Baixar' : 'Abrir'} ${tipoDoc.tituloTexto}"
+       aria-haspopup="true"
+       ${acaoClique}
+       class="btn btn-primary infraButton"
+       style="text-decoration: none; display: inline-block; padding: 16px 40px; font-weight: bold; font-size: 1.1rem; cursor: pointer;" >
+        ${isBaixar ? 'BAIXAR' : 'ABRIR'} DOCUMENTO
+        <i aria-hidden="true" class="material-icons" style="vertical-align: middle; font-size: 20px; margin-left: 5px;"> ${isBaixar ? 'download' : 'open_in_new'}</i>
+    </a>
+    </div>
+`;
+
+            $('#divInfraAreaTelaD').find('#divSemIframe').remove();
+            $('#ifrLeitorPdf').after(tamplateBotao);
+            processarMetadadosLocal(idDocumento);
+            finishVisualizacao();
+        }
+
+        function beginVisualizacaoIndividual(f_url, idDocumento) {
+            $('body').css('background-color', 'white');
+
+            if (!idDocumento) {
+                $('#divMsgWait').html('Aguarde, gerando a capa do processo');
+            }
+            $('#divWait').show();
+
+            const controller = new AbortController();
+            const signal = controller.signal;
+
+            fetch(f_url, {method: 'GET', credentials: 'include', signal: signal})
+                .then(res => {
+                    const isPDF = res.headers.get('X-Is-PDF') === 'S';
+                    const tipoArquivo = res.headers.get('content-type');
+
+                    controller.abort();
+                    renderizarVisualizacaoDoc(f_url, idDocumento, isPDF, tipoArquivo);
+                })
+                .catch(err => {
+                    console.error('Erro na verificação do documento:', err);
+                    renderizarVisualizacaoDoc(f_url, idDocumento);
+                });
+        }
+
+        function extrairNomeArquivoHeader(contentDisposition) {
+            if (!contentDisposition || !contentDisposition.includes('filename=')) {
+                return null;
+            }
+
+            return contentDisposition
+                .split('filename=')[1]
+                .split(';')[0]
+                .replace(/['"]/g, '')
+                .trim();
+        }
+
+        async function baixarPdfBlob(url, idDocumento) {
+            $('#divMsgWait').html('Aguarde, preparando o download do PDF...');
+            $('#divWait').show();
+
+            try {
+                const responsePaginaIframe = await fetch(url, {credentials: 'include'});
+                const contentType = responsePaginaIframe.headers.get('content-type') || '';
+                let urlFinalPdf = url;
+
+                if (contentType.includes('text/html')) {
+                    const htmlText = await responsePaginaIframe.text();
+                    const parser = new DOMParser();
+                    const docHtml = parser.parseFromString(htmlText, 'text/html');
+                    const iframe = docHtml.querySelector('iframe, embed, object');
+
+                    if (iframe) {
+                        urlFinalPdf = iframe.getAttribute('src') || iframe.getAttribute('data') || url;
+                    }
+                }
+
+                const responseDownloadPdf = (urlFinalPdf !== url || contentType.includes('text/html'))
+                    ? await fetch(urlFinalPdf, {credentials: 'include'})
+                    : responsePaginaIframe;
+
+                if (!responseDownloadPdf.ok) {
+                    throw new Error(`Erro na resposta HTTP: ${responseDownloadPdf.status}`);
+                }
+
+                const nomeDoHeader = extrairNomeArquivoHeader(responseDownloadPdf.headers.get('content-disposition'));
+                const nomeDoMetadado = (typeof arrInfoDocs !== 'undefined' && arrInfoDocs[idDocumento]) ? arrInfoDocs[idDocumento][0] : null;
+                const nomeArquivoDownload = nomeDoHeader || nomeDoMetadado || 'documento.pdf';
+
+                const blobPdf = await responseDownloadPdf.blob();
+                const blobUrl = window.URL.createObjectURL(blobPdf);
+
+                const linkParaDownload = document.createElement('a');
+                linkParaDownload.href = blobUrl;
+                linkParaDownload.download = nomeArquivoDownload;
+                document.body.appendChild(linkParaDownload);
+
+                linkParaDownload.click();
+
+                setTimeout(() => {
+                    document.body.removeChild(linkParaDownload);
+                    window.URL.revokeObjectURL(blobUrl);
+                }, 300);
+
+            } catch (err) {
+                console.error('Falha no download do PDF via Blob, caindo para fallback em nova aba:', err);
+                window.open(url, '_blank');
+            } finally {
+                finishVisualizacao();
+            }
+        }
+
+        function processarMetadadosLocal(idDocumento) {
+            if (idDocumento === 'impressao') {
+                $('.spnInfoDoc').html('Versão Completa para Impressão');
+                return;
+            }
+            if (idDocumento != undefined) {
+                var infoDoc = arrInfoDocs[idDocumento];
+                if (infoDoc) {
+                    var arrInfosDoDoc = infoDoc.split('|');
+                    $('.spnInfoDoc').html('Evento ' + arrInfosDoDoc[4] + ', ' + arrInfosDoDoc[13] + arrInfosDoDoc[1]);
+                }
+                var seqDoc = $("#" + idDocumento).attr('seqDoc');
+                if (seqDoc != undefined) {
+                    $('#txtSeqDocumento').val(seqDoc);
+                    $('#txtSeqDocumentoReduzido').val(seqDoc);
+                }
+            }
+        }
+
+        function finishVisualizacao() {
+            /* esconde mensagem de wait */
+            var divWait = document.getElementById('divWait');
+            if(divWait) {
+                divWait.style.display="none";
+                $('#divMsgWait').html('Aguarde, carregando...');
+            }
+        }
+
+        function ajaxAcaoMemoJanela(IdProcessoEvento, SeqDocumento, TxaInformacoes, IdDocumento, strAcao){
+            $.ajax({
+                type: 'post',
+                data: 'numIdProcessoEvento='+IdProcessoEvento+'&numSeqDocumento='+SeqDocumento+'&strTxaInformacoes='+TxaInformacoes+'&numIdDocumento='+IdDocumento+'&strAcao='+strAcao,
+                url:'controlador_ajax.php?acao_ajax=processo_evento_documento_tooltip_cadastrar_alterar&hash=854df8c508d37e138dc2f76c038d6d58',
+                success: function(retorno) {
+                    eventoClick = $('#eventoDocumento_'+IdDocumento+'-'+IdProcessoEvento)[0].outerHTML;
+                    eventoDoc = $('#spnEventoDocumento_'+IdDocumento+'-'+IdProcessoEvento)[0].outerHTML;
+                    docRelevante = $('img[id*="'+IdDocumento+'-'+IdProcessoEvento+'"]')[0].outerHTML;
+                    arvoreJs.rename_node(IdDocumento+'-'+IdProcessoEvento, eventoClick+eventoDoc+' '+docRelevante+' '+retorno);
+                    $("#imgTooltip_"+IdDocumento+"-"+IdProcessoEvento).show();
+
+                    if (bolExibirMemosObservacoes) {
+                        const nodeId = IdDocumento + '-' + IdProcessoEvento;
+                        const node = arvoreJs.get_node(nodeId);
+                        if (node && node.original && node.original.text_info) {
+                            node.original.text_info = `<br><span class="folder-info text-truncate">${TxaInformacoes}</span>`;
+                        }
+
+                        montarObservacoesDocumentos();
+                    }
+                }
+            })
+        }
+
+        function gerarVersaoImpressao() {
+            var selecionados = arvoreJs.get_checked();
+
+            if (selecionados.length == 0) {
+                alert('Selecione ao menos um documento.');
+            } else {
+
+                var resposta = true;
+
+                                /* Usuário Externo: tamanho em bytes para "bloqueio", hj em 100MB */
+                if (totalBytes > 312562843) {
+                    var total_bytes = formatSizeUnits(totalBytes);
+                    alert("Você selecionou aproximadamente "+total_bytes+" em documentos. A geração de impressão está limitada em 100 MB. Selecione menos documentos e tente novamente.");
+                    resposta = false;
+                }
+                
+                if (resposta) {
+                    $('#divMsgWait').html('Aguarde, gerando versão para impressão');
+                    $('#divWait').show();
+
+                    var parametros = '';
+                    var separador = '';
+                    var contCertidoes = 0;
+                    var contDocumentos = 0;
+                    var tipoSeparador = $('input[name="rdoTipoSeparador"]:checked').val();
+                    var bolCapa = false;
+
+                    var arrSelecionados = [];
+
+                    for (var s = 0; s < selecionados.length; s++) {
+
+                        id = selecionados[s];
+                        var posicao = arrOrdemDocs[id];
+
+                        if (posicao >= 0) {
+                            // posição começa em 1, para que a capa seja sempre a posoção zero se for selecionada
+                            arrSelecionados[posicao] = selecionados[s];
+                        }
+                        if (id == 'capa') {
+                            arrSelecionados[0] = selecionados[s];
+                        }
+                    }
+
+                    arrSelecionados.forEach(function(id) {
+                        certidao = $('#' + id).attr('evento');
+
+                        if (id == 'capa') {
+                            parametros += separador + 'capa_processo=1';
+                            bolCapa = true;
+
+                        } else
+                        if (arrInfoDocs[id] != undefined) {
+
+                            if ((tipoSeparador != 2 && certidao != 'true') || tipoSeparador == 2 || tipoSeparador == 3) {
+                                parametros += separador + id + '=' + arrInfoDocs[id];
+                            }
+
+                            if (certidao == 'true') {
+                                contCertidoes++;
+                            } else {
+                                contDocumentos++;
+                            }
+
+                        } else {
+                            return true;
+                        }
+                        separador = '&';
+                    });
+
+                    if (contDocumentos == 0 && contCertidoes > 0 && tipoSeparador != 2 && !bolCapa) {
+                        alert('Você não selecionou nenhum documento para impressão. Altere o tipo separador para "Eventos" para gerar o documento corretamente.');
+                        finishVisualizacao();
+                        return true;
+                    }
+
+                    parametros += '&selTipoSeparador=' + tipoSeparador;
+
+                    if (parametros != '') {
+                        var url = 'controlador.php?acao=gerar_documento_unificado&num_processo=74922582620268190001&hash=aacf1570016f6a215836212d8ba9cc61';
+                        var ajax = infraAjaxCriarRequest();
+                        ajax.open("POST", url, true);
+                        ajax.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+
+                        ajax.onreadystatechange = function() {
+                            if (ajax.readyState == 4) {
+                                resultado = ajax.responseText;
+                                if (resultado.substr(0, 11) == 'controlador') {
+                                    finishVisualizacao();
+
+                                    const isPdf = true;
+                                    const tipo = 'Unificada de arquivos';
+
+                                    renderizarVisualizacaoDoc(resultado, 'impressao', isPdf, tipo);
+
+                                    if (verificarIsIos()) {
+                                        $('html, body').animate({scrollTop: $('#divSemIframe').offset().top}, 500);
+                                    } else {
+                                        $('body').css('background-color', '#5C5C5C');
+                                        window.open(resultado, 'ifrLeitorPdf');
+                                    }
+                                } else {
+                                    $('#divWait').hide();
+                                    alert(resultado);
+                                }
+                            }
+                        };
+
+                        ajax.send(parametros);
+                    }
+                }
+            }
+        }
+
+        function gerarZipSelecionados() {
+
+            var selecionados = arvoreJs.get_checked();
+
+            if (selecionados.length == 0 || (selecionados.length == 1  && selecionados == 'capa')) {
+                alert('Selecione ao menos um documento.');
+            } else {
+                $('#divMsgWait').html('Aguarde, compactando arquivos.');
+
+
+                var parametros = '';
+                var separador = '';
+                var contCertidoes = 0;
+                var contDocumentos = 0;
+                var tipoSeparador = $('input[name="rdoTipoSeparador"]:checked').val();
+                var bolCapa = false;
+
+                var arrSelecionados = [];
+
+                for (var s = 0; s < selecionados.length; s++) {
+
+                    id = selecionados[s];
+                    var posicao = arrOrdemDocs[id];
+
+                    if (posicao >= 0) {
+                        // posição começa em 1, para que a capa seja sempre a posoção zero se for selecionada
+                        arrSelecionados[posicao] = selecionados[s];
+                    }
+                    if (id == 'capa') {
+                        arrSelecionados[0] = selecionados[s];
+                    }
+                }
+
+                arrSelecionados.forEach(function (id) {
+                    certidao = $('#' + id).attr('evento');
+
+                    if (id == 'capa') {
+                        parametros += separador + 'capa_processo=1';
+                        bolCapa = true;
+
+                    } else if (arrInfoDocs[id] != undefined) {
+
+                        if ((tipoSeparador != 2 && certidao != 'true') || tipoSeparador == 2 || tipoSeparador == 3) {
+                            parametros += separador + id + '=' + arrInfoDocs[id];
+                        }
+
+                        if (certidao == 'true') {
+                            contCertidoes++;
+                        } else {
+                            contDocumentos++;
+                        }
+
+                    } else {
+                        return true;
+                    }
+                    separador = '&';
+                });
+
+                if (contDocumentos == 0 && contCertidoes > 0 && tipoSeparador != 2 && !bolCapa) {
+                    alert('Você não selecionou nenhum documento para download.');
+                    finishVisualizacao();
+                    return true;
+                }
+
+                $('#divWait').show();
+
+                parametros += '&selTipoSeparador=' + tipoSeparador;
+
+                if (parametros != '') {
+                    var url = 'controlador.php?acao=gerar_download_documentos&num_processo=74922582620268190001&hash=3e5fb52a64f54bd0e4c95b3078c8904c';
+                    var ajax = infraAjaxCriarRequest();
+                    ajax.open("POST", url, true);
+                    ajax.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+
+                    ajax.onreadystatechange = function () {
+                        if (ajax.readyState == 4) {
+                            resultado = ajax.responseText;
+                            if (resultado.substr(0, 11) == 'controlador') {
+                                finishVisualizacao();
+                                window.open(resultado, 'ifrLeitorPdf');
+                                //TJSP - Necessário para ocultar o loader dentro do iFrame que faz o download
+                                setTimeout(function(){
+                                    document.getElementById('ifrLeitorPdf').contentWindow.infraOcultarAviso();
+                                },1000);
+                            } else {
+                                if (ajax.status == 504) {
+                                    $('#divWait').hide();
+                                    alert('A quantidade de documentos selecionados é muito grande e atingiu o tempo máximo de processamento. Por favor, selecione menos documentos e tente novamente.');
+                                } else {
+                                    $('#divWait').hide();
+                                    alert(resultado);
+                                }
+                            }
+                        }
+                    };
+
+                    ajax.send(parametros);
+                }
+            }
+        }
+
+        function fecharDiv() {
+            finishVisualizacao();
+            $('#divConteudoWait').show();
+        }
+
+
+        function criarCookieTipoSeparadorPaginas(){
+            var tipoSeparadorPaginas = $('input[name=rdoTipoSeparador]:checked').val();
+            infraCriarCookie("TRF4_Eproc_TOSA486800_TipoSeparadorPaginas", tipoSeparadorPaginas, 10 * 365);
+        }
+
+        function inicializarTipoSeparador(){
+            var tipoSeparadorPaginas = $('input[name ="rdoTipoSeparador"]');
+            tipoSeparadorPaginas.filter('[value = "1"]').prop('checked', true);
+        }
+
+        function carregarEventosSemDocumentos() {
+            $('#divWait').show();
+            arvoreJs.uncheck_all(); // Desmarca todos para zerar o contador de bytes selecionados
+            if (!$("#mostraEventosSemDocumentos").hasClass('opcaoAtiva')) {
+                infraCriarCookie("TRF4_Eproc_TOSA486800_hrfMostrarEventosArvore", true, 10 * 365);
+                eventoSemDocumento = 'true';
+                $('.treeOption').removeClass('opcaoAtiva');
+                $("#mostraEventosSemDocumentos").addClass('opcaoAtiva');
+                $("#mostraEventosSemDocumentos").attr('onmouseover','return infraTooltipMostrar(\'Ocultar eventos sem documentos\');');
+            } else {
+                infraRemoverCookie("TRF4_Eproc_TOSA486800_hrfMostrarEventosArvore");
+                eventoSemDocumento = 'false';
+                $('.treeOption').removeClass('opcaoAtiva');
+                $("#mostraEventosSemDocumentos").attr('onmouseover','return infraTooltipMostrar(\'Visualizar eventos sem documentos\');');
+            }
+            arvoreJs.destroy();
+            inicializarArvore();
+        }
+    </script>
+    </head>
+<body onload="infraProcessarMouseDown(); inicializar();" class=" instancia-1g" >
+
+    
+
+    <div id="divInfraAreaGlobal">
+        
+        
+                    <div>
+        
+                            <div id='page-content-wrapper' role="main" class="p-3 infra-styles">
+                <div id='divInfraAreaTela' class='infraAreaTela mt-2'>
+                    <div id='divInfraAreaTelaD' class="container-fluid">
+                                                                        <script>
+                            $(document).ready(function () {
+                                $('#menu-btn').on('click', function () {
+                                    var isExpanded = $(this).attr('aria-expanded') === 'true';
+                                    $(this).attr('aria-expanded', !isExpanded);
+
+                                    $('#sidebar-wrapper').attr('aria-expanded', !isExpanded);
+                                });
+                            });
+                        </script>
+                            <div id="divWait">
+        <div id="divConteudoWait">
+            <img src="imagens/icon_wait.gif" border="0" alt="Aguarde"><br>
+            <div id="divMsgWait">Aguarde, carregando...</div>
+        </div>
+        <noscript>
+            <div id="divConteudoNoscript">
+                O javascript está desabilitado ou seu navegador não possui suporte a javascript. <br>Por favor, habilite o uso de javascript nesta página ou utilize outro navegador.
+            </div>
+        </noscript>
+    </div>
+
+    <div id="divMenuReduzido">
+        <span id="spnBorda"></span>
+        <input type="text" name="txtNumProcessoReduzido" id="txtNumProcessoReduzido" value="7492258-26.2026.8.19.0001"
+               readonly onkeypress="return infraMascaraNumero(this, event);" maxlength="25"
+             />
+        &nbsp;
+        <span style="font-size: 18px; color:#939393;">|</span>
+        &nbsp;
+        <img src="infra_css/imagens/primeira_pagina.gif" alt="Primeira página"
+             onclick="paginar('primeira');" class="imgPaginacao" role="button" tabindex="0" title="Ir para primeiro documento"/>
+        <img src="infra_css/imagens/pagina_anterior.gif" alt="Página anterior"
+             onclick="paginar('anterior');" class="imgPaginacao" role="button" tabindex="0" title="Ir documento anterior"/>
+        Doc.
+        <input type="text" value="" title="Digite o sequencial do documento e pressione LINEVI" id="txtSeqDocumentoReduzido" maxlength="4" onkeypress="return infraMascaraNumero(this, event);" />
+        de <span class="spnTotalDocumentos"></span>
+        <img src="infra_css/imagens/proxima_pagina.gif" alt="Próxima página"
+             onclick="paginar('proxima');" class="imgPaginacao" role="button" tabindex="0" title="Ir para próximo documento"/>
+        <img src="infra_css/imagens/ultima_pagina.gif" alt="Última página"
+             onclick="paginar('ultima');" class="imgPaginacao" role="button" tabindex="0" title="Ir para último documento"/>
+        &nbsp;
+        <span style="font-size: 18px; color:#939393;">|</span>
+        &nbsp;
+        <span class="spnInfoDoc"></span>
+
+        <a href="javascript:void(0)" id="btnMostrarArvore" class="infraButton" onclick="mostrarMenuArvore();" aria-label="Exibir a árvore" onmouseover="return infraTooltipMostrar('Exibir a árvore');" onmouseout="return infraTooltipOcultar();" role="button">
+            <img src="imagens/menu_restaurar.png" width="16px" alt="Exibir a árvore" aria-hidden="true"/>
+        </a>
+    </div>
+
+    <div id="divMenuArvore">
+
+        <div id="divNumProcesso">
+            <form name="frmAlterarProcesso" id="frmAlterarProcesso" action="controlador.php?acao=arvore_documento_listar&hash=d2b128d6becbe1d502901baf3825fd1f" method="post">
+                <input type="text" name="txtNumProcesso" id="txtNumProcesso" value="7492258-26.2026.8.19.0001"
+                       readonly onkeypress="return infraMascaraNumero(this, event);" maxlength="25"
+                     />
+                <input type="hidden" name="hdnProcesso" value="74922582620268190001" />
+                <a href="javascript:void(0)" id="btnEscondeArvore" class="infraButton" onclick="esconderMenuArvore();" aria-label="Minimizar árvore" onmouseover="return infraTooltipMostrar('Minimizar a árvore');" onmouseout="return infraTooltipOcultar();" role="button">
+                    <img src="imagens/menu_recolher.png" alt="Minimizar árvore" aria-hidden="true" width="16px" />
+                </a>
+            </form>
+        </div>
+        <div id="divOpcoesArvore">
+            <div class="divBotoes">
+                <input type="text" id="txtBusca" name="txtBusca" value="" class="infraText" autocomplete="off" placeholder="Digite aqui sua busca..."/>
+                <a id="lnkPesquisar" href="javascript:void(0)" onclick="buscarNaArvore('P')" aria-label="Pesquisar" class="infraButton treeOption" onmouseover="return infraTooltipMostrar('Destaca os eventos ou documentos que atendam ao critério de pesquisa.');" onmouseout="return infraTooltipOcultar();" role="button">
+                    <img class="imgBtnAcaoArvore" src="infra_css/imagens/lupa.gif" alt="Pesquisar" aria-hidden="true" width="16px" />
+                </a>
+                <a id="lnkFiltrar" href="javascript:void(0)" onclick="buscarNaArvore('F');" class="infraButton treeOption" aria-label="Filtrar" onmouseover="return infraTooltipMostrar('Exibe o conjunto de eventos ou documentos que atendam ao critério de pesquisa.');" onmouseout="return infraTooltipOcultar();" role="button">
+                    <img class="imgBtnAcaoArvore" src="infra_css/imagens/filtrar.gif" alt="Filtrar" aria-hidden="true" width="16px" />
+                </a>
+                <a id="lnkLimpar" href="javascript:void(0)" onclick="buscarNaArvore('L');" class="infraButton treeOption" aria-label="Limpar" onmouseover="return infraTooltipMostrar('Limpar busca');" onmouseout="return infraTooltipOcultar();" role="button">
+                    <img class="imgBtnAcaoArvore" src="infra_css/imagens/remover.gif" alt="Limpar" aria-hidden="true" width="16px" />
+                </a>
+                <span style="font-size: 18px; color:#939393;">|</span>
+                                <a id="abrirTodos" href="javascript:void(0)" onclick="abrirFecharEventos();" class="infraButton treeOption" aria-label="Abrir/Fechar todos eventos" onmouseover="return infraTooltipMostrar('Expandir/Recolher eventos');" onmouseout="return infraTooltipOcultar();" role="button">
+                    <img class="imgBtnAcaoArvore" src="imagens/arvore_abrir.png" alt="Abrir/Fechar todos eventos" aria-hidden="true"/>
+                </a>
+                <a id="mostraEventosSemDocumentos" href="javascript:void(0)" onclick="carregarEventosSemDocumentos();" class="infraButton treeOption " aria-label="Visualizar/Ocultar eventos sem documentos" onmouseover="return infraTooltipMostrar('Visualizar eventos sem documentos');" onmouseout="return infraTooltipOcultar();" role="button">
+                    <img class="imgBtnAcaoArvore" src="infra_css/imagens/consultar1.gif" alt="Visualizar/Ocultar eventos sem documentos" aria-hidden="true" />
+                </a>
+                <span style="font-size: 18px; color:#939393;">|</span>
+                <div id="divTipoSeparador" onmouseleave="$('#btnTipoSeparador').removeClass('opcaoAtiva');$('#lstTipoSeparador').hide();">
+                    <a id="btnTipoSeparador" href="javascript:void(0)" onclick="abrirFecharTipoSeparadores();" class="infraButton treeOption" aria-label="Tipo de separador de Páginas" onmouseover="return infraTooltipMostrar('Tipo de Separador de Páginas');" onmouseout="return infraTooltipOcultar();" role="button" >
+                        <img class="imgBtnAcaoArvore" src="imagens/pagina_amarela.gif" width="16px" alt="Separador página amarela" />
+                        <img class="imgBtnAcaoArvore" src="infra_css/imagens/seta_abaixo.gif" width="7px" alt="Separador seta para baixo" />
+                    </a>
+                    <ul id="lstTipoSeparador" style="display: none">
+                        <li><input type="radio" id="rdoNenhum" name="rdoTipoSeparador" class="infraRadio" value="0" onclick="criarCookieTipoSeparadorPaginas();" />
+                            <label for="rdoNenhum" class="infraLabelRadio">Nenhum</label></li>
+                        <li><input type="radio" id="rdoDocumento" name="rdoTipoSeparador" class="infraRadio" value="5" onclick="criarCookieTipoSeparadorPaginas();"/>
+                            <label for="rdoDocumento" class="infraLabelRadio">Por Documento</label></li>
+                        <li><input type="radio" id="rdoEvento" name="rdoTipoSeparador" class="infraRadio" value="2" onclick="criarCookieTipoSeparadorPaginas();"/>
+                            <label for="rdoEvento" class="infraLabelRadio">Por Evento</label></li>
+                        <li><input type="radio" id="rdoAmbos" name="rdoTipoSeparador" class="infraRadio" value="3" onclick="criarCookieTipoSeparadorPaginas();"/>
+                            <label for="rdoAmbos" class="infraLabelRadio">Ambos (Evento e Documento)</label></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div id="divPaginacao">
+            <div class="divBotoes">
+                <img src="infra_css/imagens/primeira_pagina.gif" alt="Primeira página"
+                     onclick="paginar('primeira');" class="imgPaginacao" role="button" tabindex="0" title="Ir para primeiro documento"/>
+                <img src="infra_css/imagens/pagina_anterior.gif" alt="Página anterior"
+                     onclick="paginar('anterior');" class="imgPaginacao" role="button" tabindex="0" title="Ir para documento anterior"/>
+                Doc.
+                <input type="text" value="" title="Digite o sequencial do documento e pressione LINEVI" id="txtSeqDocumento" maxlength="4" onkeypress="return infraMascaraNumero(this, event);"/>
+                de <span class="spnTotalDocumentos"></span>
+                <img src="infra_css/imagens/proxima_pagina.gif" alt="Próxima página"
+                     onclick="paginar('proxima');" class="imgPaginacao" role="button" tabindex="0" title="Ir para próximo documento"/>
+                <img src="infra_css/imagens/ultima_pagina.gif" alt="Última página"
+                     onclick="paginar('ultima');" class="imgPaginacao" role="button" tabindex="0" title="Ir para último documento"/>
+                <span style="font-size: 16px; color:#939393;">|</span>
+                &nbsp;<span class="spnInfoDoc"></span>
+            </div>
+        </div>
+
+        <div id="divArvoreScroll">
+            <div id="divArvore" role="region" aria-label="Árvore"></div>
+        </div>
+
+        <div id="divOpcoesDocumentos">
+            <div id="divIntervaloEvento">
+                <label>Eventos</label>
+                <input type="text" value="" id="seqEventoInicio" maxlength="4" placeholder="inicial"onkeypress="return infraMascaraNumero(this, event);" />
+                <label>a</label>
+                <input type="text" value="" id="seqEventoFim" maxlength="4" placeholder="final" onkeypress="return infraMascaraNumero(this, event);" />
+                <a href="javascript:void(0);" onclick="marcarIntervaloEvento();" class="infraButton" aria-label="Marcar intervalo" role="button">
+                    Marcar
+                </a>
+            </div>
+
+            <div class="separadorIntervaloEvento">
+            </div>
+
+            <div class="divBotoes">
+                <a href="javascript:void(0);" onclick="checkTodosDocsArvore();" class="infraButton btnGrande" aria-label="Marcar todos" role="button">
+                    <img src="imagens/checkbox_checked.jpg" name="checkbox_checked" alt="Marcar todos" aria-hidden="true" /><br />
+                    Marcar<br />todos
+                </a>
+                <a href="javascript:void(0);" onclick="arvoreJs.uncheck_all();" class="infraButton btnGrande" aria-label="Desmarcar todos" role="button">
+                    <img src="imagens/checkbox_unchecked.jpg" name="checkbox_unchecked" alt="Desmarcar todos" aria-hidden="true" /><br />
+                    Desmarcar<br />todos
+                </a>
+                <a href="javascript:void(0);" onclick="gerarVersaoImpressao();" class="infraButton btnGrande" data-toggle="tooltip" title="Gera arquivo único em PDF concatenando os documentos selecionados" aria-label="Gera arquivo único em PDF concatenando os documentos selecionados" role="button">
+                    <img src="infra_css/imagens/impressao.gif" name="checkbox_checked" alt="Gera arquivo único em PDF concatenando os documentos selecionados" aria-hidden="true" /> <span id="spnBytes"></span>
+                    <br />
+                    Versão p/<br />impressão
+                </a>
+                <a href="javascript:void(0);" onclick="gerarZipSelecionados();" class="infraButton btnGrande" data-toggle="tooltip" title="Gera arquivo ZIP contendo os documentos selecionados no seu formato original" aria-label="Gera arquivo ZIP contendo os documentos selecionados no seu formato original" role="button">
+                    <img src="infra_css/imagens/zip.gif" name="checkbox_checked" alt="Gera arquivo ZIP contendo os documentos selecionados no seu formato original" aria-hidden="true" /> <span id="spnBytes"></span>
+                    <br />
+                    Download<br />selecionados
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <iframe id="ifrLeitorPdf" name="ifrLeitorPdf" src="about:blank" title="Leitor de PDF"></iframe>
+
+    </div>                <link rel="stylesheet" href="css/dist/bundle-jquery-ui.a12c072f660e71b4.css">
+
+                <!-- src file: web/js/src/main-pos--><script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.39ae553cde562bdf.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.marked.acc5053136dd9a49.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.unorm.43406ffccbad4e1d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.debounce.640da549be34cd00.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-buttons.ac6c06cfac419918.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.pdfmake.accaa20a2e8f2936.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net.a5c4686c55245dfd.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-select.c3d231d9e0966fe5.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-select-bs4.632f5945e8cfb6ff.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-rowgroup.8c9898ae3ed7b0f6.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-rowgroup-bs4.92b4c6e2fdce10dd.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-responsive.0187301d68895a9f.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-responsive-bs4.3a7cf759e7e820bb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-buttons-bs4.ad7faf6933c9ba56.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-bs4.8be21f38613728eb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.plupload.31aee96365193efd.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jszip.22336f144dc48cd1.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.focus-within-polyfill.151762d6c8e45516.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/991.6d05f4d4ef98ca2e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/9364.a3c978f15f3fa615.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8137.94357475b7a6452f.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/5569.705703a21af86db8.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/main-pos.52c4d1d12531c1af.js"></script>
+                
+			<link href="infra_css/infra-barra-progresso.css?9.23.2-3.0.8" rel="stylesheet" type="text/css" media="all" /><link href="infra_css/infra-impressao-global.css?9.23.2-3.0.8" rel="stylesheet" type="text/css" media="print" />
+	<link href="infra_css/infra-ajax.css?9.23.2-3.0.8" rel="stylesheet" type="text/css" media="all" />
+				<link href="infra_js/calendario/v1/infra-calendario.css?9.23.2-3.0.8" rel="stylesheet" type="text/css" media="all" />
+				<link href="infra_js/mapa/infra-mapa.css?9.23.2-3.0.8" rel="stylesheet" type="text/css" media="all" />
+		                        <div class="bootstrap-styles">
+                            
+                        </div>
+                    </div>
+                </div>
+                            </div>
+        </div>
+    </div>
+
+    
+    <input type="hidden" id="hdnInfraPrefixoCookie" name="hdnInfraPrefixoCookie" value="YBMZ_Mtaus_MS242906"/>
+
+                                                <input type="hidden" name="url_websocket" value="wss://eproc1g-wsk.tjrj.jus.br:443/wss">
+            <input type="hidden" name="url_gerar_ticket" value="amesupebsjk_zszj.vfa?enyw_npxx=bjlyefeb_puwxwm_ppxxefntb_bdhdr_hdpbws&dyeo_unjttb=smebvb_rxesqaakc_xsdtxi&wjxx=9o0m2106av432f6el8ah577232v42086">
+            <input type="hidden" name="url_websocket_teste" value="controlador.php?acao=infra/teste_websocket/notificar&acao_origem=arvore_documento_listar&hash=bd30cf00d8f39c666aa8197524103512">
+        
+                            
+        
+    
+    <div id="infraDivImpressao" class="infraImpressao"></div>
+    
+
+    <div class='bootstrap-styles' aria-live="polite">
+        <div id="toasts-container" class="d-block flex-column-reverse w-100 p-2 align-content-end h-100 w-100 fixed-bottom pe-none" style="pointer-events: none"></div>
+    </div>
+
+    <script src="js/siscom_desktop_icone.js"></script>
+</body>
+
+
+
+</html>
