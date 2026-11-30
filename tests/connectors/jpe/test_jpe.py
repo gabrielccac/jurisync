@@ -395,9 +395,9 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(tools[name].annotations.read_only_hint)
         for name in ("jpe_read_documents", "jpe_download_document"):
             self.assertFalse(tools[name].annotations.read_only_hint)
-            self.assertIn("acknowledgeCiencia", tools[name].input_schema["properties"])  # ignored for one cycle
+            self.assertNotIn("acknowledgeCiencia", tools[name].input_schema["properties"])
             self.assertNotIn("Refused", tools[name].description)
-            self.assertIn("may register the party's ciência", tools[name].description + server.CIENCIA_NOTICE)
+            self.assertIn("may register a pending ciência", tools[name].description + server.CIENCIA_NOTICE)
 
 
 class TenantTests(unittest.TestCase):

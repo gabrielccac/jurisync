@@ -72,8 +72,8 @@ is not stored (rows keep the internal `processId` only).
   with `intimacoes` (expedienteId, tipo, parte, prazoDias, limite) and an `aviso`, so the skill can
   tell the user in chat and write it into the task. If the Expedientes tab cannot be read in full the
   read happens and the block is `desconhecida` with a `motivo`. Whether PJe really registers ciência
-  on such a read has not been tested; the notice assumes it does. `acknowledgeCiencia` is accepted
-  and ignored for one cycle; `[pje] ciencia_on_read` is ignored.
+  on such a read has not been tested; the notice assumes it does. `acknowledgeCiencia` left the schema
+  (a caller that still sends it gets no error); `[pje] ciencia_on_read` is ignored.
 
 ## Acervo listing (`pje_list_processes`)
 

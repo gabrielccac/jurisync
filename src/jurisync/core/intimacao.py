@@ -28,11 +28,14 @@ SITUATIONS = (AWAITING_CIENCIA, AWAITING_PUBLICATION, RUNNING, EXPIRED, NO_DEADL
 # What a list returns without a filter: what still needs the lawyer.
 ATTENTION = (AWAITING_CIENCIA, AWAITING_PUBLICATION, RUNNING)
 DEADLINE_KINDS = ("portal", "estimado")
-# For tool descriptions: one sentence every list_intimacoes can quote.
-DESCRIPTION = (
-    "Each item has situacao (aguardando_ciencia, aguardando_publicacao, prazo_correndo, prazo_vencido, sem_prazo, "
-    "respondido, desconhecida) and prazoFinal (ISO date or null; prazoFinalTipo portal or estimado). Without a filter "
-    "the list returns what needs attention: aguardando_ciencia, aguardando_publicacao and prazo_correndo."
+# For tool descriptions: one sentence every list_intimacoes can quote. The full rule is said once, in the server
+# instructions (core/guide.py).
+DESCRIPTION = "Items carry situacao and prazoFinal; without a filter, only what needs attention."
+RULE = (
+    "Intimações: each item of a *_list_intimacoes has situacao (aguardando_ciencia, aguardando_publicacao, "
+    "prazo_correndo, prazo_vencido, sem_prazo, respondido, desconhecida) and prazoFinal (ISO date or null; "
+    "prazoFinalTipo portal or estimado). Without a filter the list returns what needs attention: aguardando_ciencia, "
+    "aguardando_publicacao and prazo_correndo."
 )
 
 
