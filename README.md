@@ -48,9 +48,9 @@ src/jurisync/
                         filing lives in the portal's connector (pje/filing for TRF5)
   install/              setup, credential bundles, skills sync, local HTTP serving
 customers/
-  jean/                 Juridiq publication triage skill
-  victor/               DJEN → ADVBOX routing skill, TRF5 filing prep
-  elisandra/            DJEN → eproc intimações skill (TRF4 SC/RS, TJRS), task drafts for approval
+  jean/                 Juridiq and PJe TRF1 access
+  victor/               TRF5 filing prep (filing profile and skill), DJEN searches
+  elisandra/            Eproc access (TRF4 SC/RS, TJRS) and a saved DJEN search
   wesley/               PJe (TRF1, TRF3, TRF5) and Eproc (TRF4) access on the A1 certificate
 cli/                    Diagnostics: juridiq_read, eproc_portal_smoke
 tests/                  Offline tests mirroring src/ and customers/
@@ -228,8 +228,8 @@ only the first call logs in; later calls reuse it until it expires.
 Each customer folder owns its policy: skills, profiles, workflows, and notes.
 Shared code never imports from `customers/`.
 
-- **Jean** — Juridiq publication triage skill.
-- **Victor** — DJEN → ADVBOX task routing skill; TRF5 initial-filing preparation
+- **Jean** — Juridiq and PJe TRF1 access.
+- **Victor** — TRF5 initial-filing preparation
   (`python -m jurisync.workflows.filing --help`, profile `victor`).
 
 Add a customer by copying `customers/_template/` to `customers/<name>/` and following its README: `portals.toml`

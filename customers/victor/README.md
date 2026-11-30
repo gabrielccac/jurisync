@@ -6,19 +6,10 @@ repository. The shared ADVBOX and PJe connectors live under `src/jurisync/connec
 ## Installing the skills
 
 Follow "Installing on an office's machine" in the repository README: `jurisync-setup import victor.jurisync` brings the logins and registers the servers,
-and `jurisync-setup skills --customer victor` installs `victor-sop-intimacoes` and `victor-pje-filing` into
-`~/.claude/skills` (and writes their zips for Cowork).
+and `jurisync-setup skills --customer victor` installs `victor-pje-filing` into
+`~/.claude/skills` (and writes its zip for Cowork).
 
 ## DJEN to ADVBOX tasks
-
-The customer POP rules live in
-`skills/victor-sop-intimacoes/SKILL.md` with its five reference files.
-The intended scheduled agent uses the DJEN MCP to fetch communication pages for
-Victor's OABs, applies those rules (reading PJe only when needed), resolves the
-ADVBOX lawsuit, checks existing activities, creates the required tasks through
-the ADVBOX MCP, and verifies each creation. It records a communication as handled
-only after a verified task creation or an explicit no-task decision. The
-scheduled agent and its processing ledger are not implemented yet.
 
 The standalone DJEN `--poll` command only discovers new or cancelled
 communications. It saves their IDs as seen immediately after a complete fetch;
