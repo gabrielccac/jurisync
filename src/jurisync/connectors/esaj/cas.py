@@ -115,8 +115,8 @@ def login_page(session, config):
 class EsajTwoFactorRequired(LoginRejected):
     """The CAS accepted the password and e-mailed a validation code: only a person with that mailbox can go on.
 
-    A ``LoginRejected`` so the pool waits out its cool-down instead of having the portal send another e-mail on the
-    next call.
+    A ``LoginRejected`` so the pool waits before the next attempt (``core.login_refusals``, reason
+    ``unexpected``) instead of having the portal send another e-mail on every call.
     """
 
     reason = "unexpected"

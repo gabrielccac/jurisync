@@ -737,12 +737,13 @@ def move_credentials_main(argv, *, say, clock=time.strftime):
     for path in (source, target):
         if path.is_file():
             backup = path.with_name(f"{path.name}.bak-{stamp}")
-            _write_private(backup, path.read_text(encoding="utf-8"))
+            _write_private(backup, path.read_bytes())
             say(f"Cópia de segurança: {backup}")
     kept_target = target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
     added = [line.strip() for line in lines if name_of(line) in moved]
-    _write_private(target, "\n".join([*kept_target, *added]) + "\n")
-    _write_private(source, "\n".join(line for line in lines if name_of(line) not in leaving) + "\n")
+    _write_private(target, ending(target).join([*kept_target, *added]) + ending(target))
+    kept_source = [line for line in lines if name_of(line) not in leaving]
+    _write_private(source, ending(source).join(kept_source) + ending(source))
     if moved:
         say(f"Movidas para {target}: {', '.join(moved)} (valores não exibidos).")
     if same:
@@ -750,13 +751,20 @@ def move_credentials_main(argv, *, say, clock=time.strftime):
     return 0
 
 
-def _write_private(path, text):
-    """Write ``text`` to ``path`` through a private temporary file beside it (owner-only), then swap it in."""
+def ending(path):
+    """The line ending a file already uses (CRLF or LF), so a rewrite keeps it; LF for a new file."""
+    return "\r\n" if path.is_file() and b"\r\n" in path.read_bytes() else "\n"
+
+
+def _write_private(path, content):
+    """Write ``content`` (bytes as they are, or text with no newline translation) to ``path`` through a private
+    temporary file beside it (owner-only), then swap it in."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-        output.write(text)
+    raw = content if isinstance(content, bytes) else content.encode("utf-8")
+    with os.fdopen(descriptor, "wb") as output:
+        output.write(raw)
     os.replace(temporary, path)
     os.chmod(path, 0o600)
 

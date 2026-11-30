@@ -11,10 +11,15 @@ The vault keeps the same variable names a local ``.env`` uses, so the connectors
 ``check``/``forget`` test and drop a stored access (``jurisync-hosted portal check``, ``import-bundle --check``).
 """
 
+import hashlib
+import hmac
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from jurisync import customers, portals, registry
-from jurisync.core import credentials
+from jurisync.core import credentials, session_pool
+from jurisync.core.login_refusals import Refusal
 
 PASSWORD = "password"
 CERTIFICATE = "certificate"
@@ -144,9 +149,9 @@ def without_portal(values, config):
 
 
 def pool_login(pool, portal, login):
-    """``login(portal)`` under the pool's rules, outside its pooled sessions: nothing is sent during the cool-down
-    after rejected credentials, the login takes one of the process's login slots, and a rejection starts the cool-down
-    for this office and portal. ``forget`` (credentials changed) ends it."""
+    """``login(portal)`` under the pool's rules, outside its pooled sessions: nothing is sent while the wait after a
+    refused login runs, the login takes one of the process's login slots, and a refusal starts or lengthens that wait
+    for this office and portal. Changed credentials, a login that gets in and ``forget`` end it."""
     return pool.fresh_login(portal, login)
 
 
@@ -293,3 +298,126 @@ def tenant_scope(tenant, values, files, saver=None):
     values = tenant_values(tenant, values)
     signature = credentials.digest(values, files, skip=SERVER_RENEWED)
     return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
+
+
+class StoredRefusals:
+    """``session_pool.refusals`` kept in the store: what follows a refused login survives a restart, so a deploy does
+    not send again what a portal has just refused, and the server and the operator's CLI see the same state.
+
+    The store holds the credentials' signature only sealed with the vault key (``Vault.seal``): a copy of the store
+    gives nothing to search the credentials for.
+    """
+
+    def __init__(self, store, vault):
+        self.store = store
+        self.vault = vault
+
+    def get(self, tenant, portal, signature):
+        row = self.store.refusal(tenant, portal)
+        if row is None:
+            return None
+        if not hmac.compare_digest(row["signature"], self.vault.seal(signature)):
+            self.store.clear_refusal(tenant, portal)  # refused under other credentials: over
+            return None
+        return self._refusal(row)
+
+    def put(self, tenant, portal, signature, refusal):
+        self.store.save_refusal(
+            tenant,
+            portal,
+            self.vault.seal(signature),
+            refusal.reason,
+            refusal.count,
+            refusal.refused_at,
+            refusal.next_at,
+            refusal.counted,
+        )
+
+    def clear(self, tenant, portal):
+        self.store.clear_refusal(tenant, portal)
+
+    def all(self):
+        return [(row["tenant"], row["portal"], self._refusal(row)) for row in self.store.refusals()]
+
+    @staticmethod
+    def _refusal(row):
+        return Refusal(row["reason"], row["refusals"], row["refused_at"], row["next_at"], tuple(row["counted"]))
+
+
+@contextmanager
+def stored_refusals(store, vault):
+    """Inside the block every session pool keeps its refused logins in the store."""
+    previous = session_pool.refusals
+    session_pool.refusals = StoredRefusals(store, vault)
+    try:
+        yield
+    finally:
+        session_pool.refusals = previous
+
+
+def profile_stamp(customer):
+    """What changes whenever a customer's committed profile does: the path and a hash of the contents of its
+    ``portals.toml`` and ``settings.toml`` (None for a file it lacks); two small files, read on every request so that
+    no rewrite in place within one tick of the file system's clock goes unseen. ``()`` without a customer."""
+    if not customer:
+        return ()
+    stamps = []
+    for name in ("portals.toml", "settings.toml"):
+        path = customers.customer_dir(customer) / name
+        try:
+            stamps.append((str(path), hashlib.sha256(path.read_bytes()).hexdigest()))
+        except FileNotFoundError:
+            stamps.append((str(path), None))
+    return tuple(stamps)
+
+
+class OfficeCache:
+    """What the server works out again for every request although it only changes with the office's vault entry or
+    profile: the credentials scope (vault read and decrypted, profile values pinned, signature hashed) and the portals
+    each connector offers the office.
+
+    Nothing is kept past a change. A scope is reused only while the vault entry's ``stamp`` and the ``profile_stamp``
+    are the ones it was read under (the stamps are taken before the read, so a write in between is caught by the next
+    request). The offered portals are kept per (office, connector) under the scope's signature and the profile stamp:
+    any change of the credentials, by the operator's CLI in another process included, gives another signature. One
+    entry per office and connector, so it never grows past the offices served.
+    """
+
+    def __init__(self, vault):
+        self.vault = vault
+        self._scopes = {}  # tenant id -> (stamps, (values, files, signature))
+        self._offered = {}  # (tenant id, connector) -> ((signature, profile stamp), portals)
+        self._lock = threading.Lock()
+
+    def credentials(self, tenant):
+        """``(values, files, signature)`` of an office (a store row), as ``tenant_scope`` reads them."""
+        stamps = (tenant["customer"], self.vault.stamp(tenant["id"]), profile_stamp(tenant["customer"]))
+        with self._lock:
+            kept = self._scopes.get(tenant["id"])
+        if kept is not None and kept[0] == stamps:
+            return kept[1]
+        values, files = self.vault.get(tenant["id"])
+        values = tenant_values(tenant, values)
+        read = (values, files, credentials.digest(values, files, skip=SERVER_RENEWED))
+        with self._lock:
+            self._scopes[tenant["id"]] = (stamps, read)
+        return read
+
+    def scope(self, tenant, saver=None):
+        """``tenant_scope`` of the office's stored credentials. The scope copies the values: what a call saves or
+        changes in its own scope never reaches the kept ones."""
+        values, files, signature = self.credentials(tenant)
+        return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
+
+    def offered(self, connector, compute):
+        """``compute(connector)`` for the office of the current scope, worked out once per signature and profile."""
+        key = (credentials.tenant(), connector)
+        under = (credentials.signature(), profile_stamp(credentials.customer_name()))
+        with self._lock:
+            kept = self._offered.get(key)
+        if kept is not None and kept[0] == under:
+            return kept[1]
+        found = compute(connector)
+        with self._lock:
+            self._offered[key] = (under, found)
+        return found

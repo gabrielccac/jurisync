@@ -51,7 +51,7 @@ from jurisync import registry
 from jurisync.core import calls, credentials, errors, guide, names
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
-from jurisync.hosted import access
+from jurisync.hosted import access, limits
 from jurisync.hosted.monitor import Monitor
 from jurisync.hosted.oauth import (
     MAX_REGISTRATIONS,
@@ -102,6 +102,14 @@ class NotEnabled(ToolError):
     def __init__(self, message, *, code="not_enabled", actor=errors.OPERATOR, next_step=None):
         next_step = next_step or "não repita; peça ao usuário para acionar o suporte do Jurisync, que habilita isto."
         problem = errors.Problem(code, message, next_step, False, actor)
+        super().__init__(errors.render("Jurisync", problem, sanitize_diagnostics))
+
+
+class Busy(ToolError):
+    """A call that was not started and may be repeated as it is, in the errors format (``[busy]``, retryable)."""
+
+    def __init__(self, message, next_step):
+        problem = errors.Problem("busy", message, next_step, True, errors.AGENT)
         super().__init__(errors.render("Jurisync", problem, sanitize_diagnostics))
 
 
@@ -181,11 +189,16 @@ class Office(MCPServer):
     (never one it lacks), its portal keys, and the rules the tool descriptions only name (``core.guide``).
     """
 
-    def __init__(self, servers, store, *, label=None, **options):
+    def __init__(self, servers, store, *, label=None, offered=None, running=None, **options):
+        """``offered(connector)`` answers the portals the calling office has: ``offered_portals`` unless the app gives
+        one that remembers the answer (``access.OfficeCache``). ``running`` bounds each office's calls in progress;
+        the app shares one between its endpoints."""
         super().__init__(**options)
         self.servers = servers
         self.store = store
         self.label = label
+        self.offered = offered or (lambda connector: offered_portals(connector))
+        self.running = running or limits.OfficeCalls()
         if label is not None:
             self.middleware.append(self._office_instructions)
         self.owner = {}
@@ -215,7 +228,7 @@ class Office(MCPServer):
         for connector in self.servers:
             if connector not in tenant["connectors"]:
                 continue
-            offered = await anyio.to_thread.run_sync(offered_portals, connector)
+            offered = await limits.in_control(self.offered, connector)
             if offered is None or offered:
                 found[connector] = offered
         return found
@@ -255,7 +268,7 @@ class Office(MCPServer):
         for connector, server in self.servers.items():
             if connector not in tenant["connectors"]:
                 continue
-            offered, noted = await anyio.to_thread.run_sync(offered_portals, connector), False
+            offered, noted = await limits.in_control(self.offered, connector), False
             for tool in await server.list_tools():
                 if not granted(connector, tool.name):
                     continue
@@ -293,10 +306,11 @@ class Office(MCPServer):
                 raise NotEnabled(
                     f"{name} changes {SYSTEMS.get(connector, connector)}: writes are not enabled for this office"
                 )
-            offered = await anyio.to_thread.run_sync(offered_portals, connector)
+            offered = await limits.in_control(self.offered, connector)
             if offered is not None:
                 self._check_portal(connector, name, arguments, offered)
-            result = await self.servers[connector].call_tool(name, arguments, context)
+            async with self._slot(tenant["id"]):
+                result = await self.servers[connector].call_tool(name, arguments, context)
             if getattr(result, "is_error", False):
                 error = "ToolResult"
                 content = getattr(result, "content", None) or []
@@ -311,9 +325,23 @@ class Office(MCPServer):
         finally:
             duration = round((time.monotonic() - started) * 1000)
             with anyio.CancelScope(shield=True):
-                await anyio.to_thread.run_sync(
+                await limits.in_control(
                     self.store.log_call, tenant["id"], user, connector, name, error, duration, portal, reason, code
                 )
+
+    @asynccontextmanager
+    async def _slot(self, tenant):
+        """One of the office's places among its calls in progress; a call that gets none says so and was not started."""
+        try:
+            async with self.running.slot(tenant):
+                yield
+        except limits.OfficeBusy as busy:
+            raise Busy(
+                f"{busy.running} calls of this office are already running (limit {busy.limit}); this one was not "
+                "started",
+                "espere uma das chamadas em andamento terminar e chame de novo; não dispare mais de "
+                f"{busy.limit} chamadas ao mesmo tempo para o mesmo escritório.",
+            ) from None
 
     def _portal(self, connector, name, arguments):
         """The portal key a call names (or defaults to) for the call log; anything else is not recorded."""
@@ -364,13 +392,24 @@ class TenantGate:
     (403 otherwise); ``Office`` then filters per tool."""
 
     def __init__(
-        self, app, *, connectors, store, vault, resource, name="mcp", open_tenant=None, require_resource=False
+        self,
+        app,
+        *,
+        connectors,
+        store,
+        vault,
+        resource,
+        name="mcp",
+        open_tenant=None,
+        require_resource=False,
+        offices=None,
     ):
         self.app = app
         self.connectors = connectors
         self.name = name
         self.store = store
         self.vault = vault
+        self.offices = offices or access.OfficeCache(vault)
         self.resource = resource
         self.open_tenant = open_tenant
         self.require_resource = require_resource
@@ -407,7 +446,7 @@ class TenantGate:
         user = scope.get("user")
         token = user.access_token if isinstance(user, AuthenticatedUser) else None
         tenant_id = self.open_tenant or ((token.claims or {}).get("tenant") if token else None)
-        tenant = await anyio.to_thread.run_sync(self.store.tenant, tenant_id) if tenant_id else None
+        tenant = await limits.in_control(self.store.tenant, tenant_id) if tenant_id else None
         if tenant is None:
             return await JSONResponse({"error": "invalid_token"}, status_code=401)(scope, receive, send)
         if token:
@@ -427,11 +466,9 @@ class TenantGate:
                 },
                 status_code=403,
             )(scope, receive, send)
-        # Reading and decrypting the vault and hashing it for the scope's signature stay off the event loop.
-        values, files = await anyio.to_thread.run_sync(self.vault.get, tenant["id"])
-        office_scope = await anyio.to_thread.run_sync(
-            lambda: access.tenant_scope(tenant, values, files, saver=self._saver(tenant["id"]))
-        )
+        # Off the event loop: the first request after a change reads and decrypts the vault and hashes it for the
+        # scope's signature; the others only check that the vault entry and the profile are the ones already read.
+        office_scope = await limits.in_control(lambda: self.offices.scope(tenant, saver=self._saver(tenant["id"])))
         user = (token.subject or "") if token else ""
         marker = caller.set((tenant, user))
         try:
@@ -535,7 +572,13 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         servers[name] = server
         if close:
             closers.append(close)
-    monitor = Monitor(store, vault, servers, base_url, offered_portals)
+    kept = access.OfficeCache(vault)
+
+    def offered(connector):
+        return kept.offered(connector, offered_portals)
+
+    monitor = Monitor(store, vault, servers, base_url, offered, offices=kept)
+    running = limits.OfficeCalls()
     routes += monitor.routes()
     # path name -> (Office, connectors it serves; None: all). Tool names already carry their connector, and Office
     # refuses a name served twice.
@@ -545,6 +588,8 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
                 {name: server},
                 store,
                 label=f"Jurisync {SYSTEMS.get(name, name)}",
+                offered=offered,
+                running=running,
                 name=server.name,
                 version=server.version,
             ),
@@ -560,12 +605,17 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             {name: servers[name] for name in members},
             store,
             label=f"Jurisync {GROUP_LABELS.get(group, group)}",
+            offered=offered,
+            running=running,
             name=f"jurisync-{group}",
             version="1.0.0",
         )
         offices[group] = (office, members)
     # Deprecated: every connector at one URL, kept for the offices that added it before /tribunais/mcp.
-    offices[""] = (Office(servers, store, label="Jurisync", name="jurisync", version="1.0.0"), None)
+    offices[""] = (
+        Office(servers, store, label="Jurisync", offered=offered, running=running, name="jurisync", version="1.0.0"),
+        None,
+    )
     apps = {}
     security = transport_security(base_url)
     require_resource = flag(REQUIRE_RESOURCE_FLAG)
@@ -589,6 +639,7 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             resource=resource,
             open_tenant=open_tenant,
             require_resource=require_resource,
+            offices=kept,
         )
         metadata = build_resource_metadata_url(AnyHttpUrl(resource))
         endpoint = gate if open_tenant else RequireAuthMiddleware(gate, [SCOPE], metadata)
@@ -596,6 +647,7 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
 
     @asynccontextmanager
     async def lifespan(_app):
+        limits.size_tool_threads()
         async with AsyncExitStack() as stack:
             for sub in apps.values():
                 await stack.enter_async_context(sub.router.lifespan_context(sub))
