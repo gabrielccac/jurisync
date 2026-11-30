@@ -224,6 +224,13 @@ def otp_account(portal):
     return configured_account(portal, MissingCredentials)
 
 
+def account_label(account):
+    """The authenticator account's issuer (else name) as a refusal may show it: e-mail users and runs of digits masked."""
+    label = (account.get("issuer") or account.get("name") or "").strip()
+    label = re.sub(r"[^@\s]+@", "***@", label)
+    return re.sub(r"\d{3,}", lambda digits: "*" * len(digits[0]), label)[:60] or "(sem rótulo)"
+
+
 def login(portal_key=PORTAL, *, http_factory=requests.Session, clock=time.time, sleep=time.sleep):
     """One login: the credential POST is sent once; a refusal is ``LoginRejected`` and is never retried."""
     portal = portals.tucujuris(portal_key)
@@ -278,10 +285,14 @@ def login(portal_key=PORTAL, *, http_factory=requests.Session, clock=time.time, 
                 )  # fmt: skip
             except TucujurisError as error:
                 raise LoginRejected(
-                    f"Tucujuris refused the authenticator code: {error}", reason="otp_refused"
+                    f"Tucujuris refused the authenticator code of the account '{account_label(account)}': {error}",
+                    reason="otp_refused",
                 ) from None
             if (result or {}).get("situacao") not in ("verificado", ""):
-                raise LoginRejected("Tucujuris did not accept the authenticator code", reason="otp_refused")
+                raise LoginRejected(
+                    f"Tucujuris did not accept the authenticator code of the account '{account_label(account)}'",
+                    reason="otp_refused",
+                )
         elif state not in ("", "verificado"):
             raise TucujurisError(f"Tucujuris second factor in an unknown state: {state[:40]}")
         session = Session(http, token, portal)

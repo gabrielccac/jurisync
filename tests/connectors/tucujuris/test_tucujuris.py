@@ -209,9 +209,21 @@ class LoginTest(Base):
         self.assertTrue(self.http.closed)
 
     def test_refused_code_is_login_rejected(self):
-        with self.assertRaisesRegex(LoginRejected, "authenticator code"):
+        with self.assertRaisesRegex(LoginRejected, "authenticator code of the account 'Tucujuris'") as refused:
             self.login({("POST", api("usuario/segundo-fator-verificar")): "code_refused"})
+        self.assertEqual(refused.exception.reason, "otp_refused")
+        self.assertNotIn(OTP_SECRET, str(refused.exception))
         self.assertEqual(len(self.http.calls(api("usuario/segundo-fator-verificar"))), 1)
+
+    def test_the_account_label_hides_e_mail_users_and_numbers(self):
+        for account, expected in (
+            ({"issuer": "Tucujuris", "name": "1234AP"}, "Tucujuris"),
+            ({"name": "pessoa.sintetica@example.com"}, "***@example.com"),
+            ({"issuer": "", "name": "52998224725"}, "***********"),
+            ({}, "(sem rótulo)"),
+        ):
+            with self.subTest(account=account):
+                self.assertEqual(client.account_label(account), expected)
 
     def test_a_code_sent_by_email_is_never_guessed(self):
         email = Response(
