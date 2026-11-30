@@ -84,7 +84,10 @@ um detalhe responde `requer_chave_consumo`.
   2. Os arquivos de um movimento que originou uma comunicação ainda não lida (`id_movimento_origem`) só são lidos ou
      baixados com `acknowledgeCiencia=true` (`CienciaPending` sem ele; decisão de 25/11/2026), ou por padrão quando o
      `settings.toml` do escritório tem `[tucujuris] ciencia_on_read = "allow"`, como no PJe e no Eproc; um
-     `acknowledgeCiencia=false` explícito vence a configuração. Eles aparecem com `pendingCiencia: true`. Não confirmamos que abrir o arquivo
+     `acknowledgeCiencia=false` explícito vence a configuração. Eles aparecem com `pendingCiencia: true`. Enquanto houver comunicação não lida, valem
+     também para um arquivo sem `id_movimento` no índice e, quando uma comunicação não lida não traz
+     `id_movimento_origem`, para todos os arquivos do processo: nesses casos não dá para descartar que o arquivo seja o
+     ato da comunicação. Não confirmamos que abrir o arquivo
      registra a ciência no Tucujuris (o SPA só registra pelo botão), então o usuário decide.
   3. `tucujuris_get_process` e `tucujuris_list_documents` leem as comunicações do processo **antes** de abrir
      qualquer detalhe. Com comunicação não lida, recusam sem abrir nada (`success: false`, `error: ciencia_pending`,

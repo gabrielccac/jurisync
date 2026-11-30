@@ -206,7 +206,14 @@ def index_files(anexos):
     return files
 
 
-def public_file(file, pending=()):
+def held(file, process):
+    """Whether opening ``file`` may open the act of an unread comunicação of ``process``: it belongs to the movement
+    of one, or the link cannot be ruled out (the file has no movement, or an unread comunicação names none)."""
+    movements = {item.get("movementId") for item in process["_unread"]}
+    return bool(movements) and (file["movementId"] is None or file["movementId"] in movements or None in movements)
+
+
+def public_file(file, process):
     return _compact(
         {
             "documentId": file["id"],
@@ -215,7 +222,7 @@ def public_file(file, pending=()):
             "date": file["date"],
             "extension": file["extension"],
             "outsideTucujuris": True if file["external"] else None,
-            "pendingCiencia": True if file["movementId"] in pending else None,
+            "pendingCiencia": True if held(file, process) else None,
         }
     )
 
@@ -375,8 +382,12 @@ def load_process(session, process_number, documents=True, *, allow_pending=False
 
 def ciencia_of(process, opened=()):
     """The ``ciencia`` block of a read that opened the files ``opened`` of this process."""
-    movements = {file["movementId"] for file in opened}
-    given = [item for item in process["_unread"] if item.get("movementId") and item["movementId"] in movements]
+    movements = {file["movementId"] for file in opened if held(file, process)}
+    given = [
+        item
+        for item in process["_unread"]
+        if movements and (None in movements or item.get("movementId") in movements or not item.get("movementId"))
+    ]
     if given:
         return ciencia.report(ciencia.GIVEN, CIENCIA_GIVEN, given)
     if process["_unread"]:
@@ -398,14 +409,15 @@ def file_format(content, content_type):
     return "html" if "html" in (content_type or "").casefold() else "other"
 
 
-def _selected(process, files, pending, document_ids, acknowledge):
+def _selected(process, files, document_ids, acknowledge):
     validate_document_ids(document_ids, pattern=DOCUMENT_ID)
     if any(identifier not in files for identifier in document_ids):
         raise ValueError("Selected document ID is not in this process")
-    blocked = [identifier for identifier in document_ids if files[identifier]["movementId"] in pending]
+    blocked = [identifier for identifier in document_ids if held(files[identifier], process)]
     if blocked and not acknowledge:
         raise CienciaPending(
-            f"document(s) {', '.join(blocked)} belong to a movement with an unread comunicação. Nothing was opened. "
+            f"document(s) {', '.join(blocked)} may be the act of an unread comunicação (its movement, or no movement "
+            "to rule it out). Nothing was opened. "
             f"Reading them may count as ciência and start the deadline. {ciencia.AUTHORIZATION}.",
             ciencia_of(process),
         )
@@ -413,9 +425,9 @@ def _selected(process, files, pending, document_ids, acknowledge):
 
 
 def read_documents(session, process_number, document_ids, *, acknowledge_ciencia=False):
-    process, files, pending = load_process(session, process_number, allow_pending=True)
+    process, files, _ = load_process(session, process_number, allow_pending=True)
     results = []
-    selected = _selected(process, files, pending, document_ids, acknowledge_ciencia)
+    selected = _selected(process, files, document_ids, acknowledge_ciencia)
     for file in selected:
         result = {"documentId": file["id"], "name": file["name"], "movementId": file["movementId"]}
         results.append(result)
@@ -440,8 +452,8 @@ def read_documents(session, process_number, document_ids, *, acknowledge_ciencia
 
 
 def download_document(session, process_number, document_id, *, acknowledge_ciencia=False):
-    process, files, pending = load_process(session, process_number, allow_pending=True)
-    (file,) = _selected(process, files, pending, [document_id], acknowledge_ciencia)
+    process, files, _ = load_process(session, process_number, allow_pending=True)
+    (file,) = _selected(process, files, [document_id], acknowledge_ciencia)
     content, content_type = client.download(session, file)
     result = {
         "documentId": file["id"],

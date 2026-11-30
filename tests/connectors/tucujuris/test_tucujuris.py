@@ -342,6 +342,34 @@ class ReadTest(Base):
         self.assertEqual([item["movementId"] for item in ciencia["intimacoes"]], ["7003"])
         self.assert_read_only()  # the comunicação is not marked as read
 
+    def test_a_file_without_a_movement_is_held_while_a_comunicacao_is_unread(self):
+        result = server._public_process(process.load_process(self.session, N1, allow_pending=True), True)
+        documents = {item["documentId"]: item for item in result["documents"]}
+        self.assertTrue(documents["9006"]["pendingCiencia"])
+        self.assertNotIn("pendingCiencia", documents["9003"])
+        with self.assertRaisesRegex(process.CienciaPending, "9006"):
+            process.read_documents(self.session, N1, ["9006"])
+        self.assertEqual(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")), [])
+        with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Certidão sintética")):
+            _, _, ciencia = process.read_documents(self.session, N1, ["9006"], acknowledge_ciencia=True)
+        self.assertEqual(ciencia["estado"], "dada")
+        self.assertEqual([item["movementId"] for item in ciencia["intimacoes"]], ["7003"])
+        self.assert_read_only()
+
+    def test_an_unread_comunicacao_without_a_movement_holds_every_file(self):
+        data = json.loads(fixture("comunicacoes_porprocesso"))
+        del data["dados"][0]["id_movimento_origem"]
+        self.http.routes[("GET", api("comunicacoes-processuais/buscar-comunicacoes"))] = Response(
+            body=json.dumps(data).encode()
+        )
+        with self.assertRaisesRegex(process.CienciaPending, "9003"):
+            process.download_document(self.session, N1, "9003")
+        self.assertEqual(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")), [])
+        with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Decisão sintética")):
+            _, _, ciencia = process.read_documents(self.session, N1, ["9003"], acknowledge_ciencia=True)
+        self.assertEqual(ciencia["estado"], "dada")
+        self.assert_read_only()
+
     def test_read_documents_downloads_by_the_index_never_by_caller_input(self):
         with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Decisão sintética")):
             number, documents, ciencia = process.read_documents(self.session, N1, ["9003"])

@@ -61,6 +61,17 @@
     "dt_movimento": "2026-11-10 14:22:00",
     "midia_fora_do_tucujuris": true,
     "url_arquivo": "https://midias.example.invalid/x"
+   },
+   {
+    "id": 9006,
+    "id_movimento": null,
+    "nome_anexo": "CERTIDÃO SEM MOVIMENTO",
+    "nome_tabela": "tj_autos_anexo",
+    "id_tabela": 9006,
+    "nome_campo_anexo": "arquivo",
+    "chave_consumo": null,
+    "extensao_arquivo": "pdf",
+    "dt_movimento": "2026-11-10 14:22:00"
    }
   ]
  }

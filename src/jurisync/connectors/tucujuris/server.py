@@ -72,12 +72,12 @@ def open_documents(read):
 
 
 def _public_process(loaded, include_documents):
-    data, files, pending = loaded
+    data, files, _ = loaded
     result = {"success": True, "portal": client.PORTAL}
     result.update({key: value for key, value in data.items() if not key.startswith("_")})
     if include_documents:
         result["documentCount"] = len(files)
-        result["documents"] = [process.public_file(file, pending) for file in files.values()]
+        result["documents"] = [process.public_file(file, data) for file in files.values()]
     result["ciencia"] = process.ciencia_of(data)
     result["notice"] = UNTRUSTED
     return result
@@ -98,7 +98,7 @@ def list_processes(session, archived, query):
 
 
 def list_documents(session, process_number, movement_id, allow_pending=False):
-    data, files, pending = process.load_process(session, process_number, allow_pending=allow_pending)
+    data, files, _ = process.load_process(session, process_number, allow_pending=allow_pending)
     if movement_id:
         known = {item.get("movementId") for item in data["movements"]}
         if movement_id not in known:
@@ -108,7 +108,7 @@ def list_documents(session, process_number, movement_id, allow_pending=False):
         "success": True,
         "number": data["number"],
         "movementId": movement_id,
-        "documents": [process.public_file(file, pending) for file in files.values()],
+        "documents": [process.public_file(file, data) for file in files.values()],
         "pendingCienciaMovements": data["pendingCienciaMovements"],
         "ciencia": process.ciencia_of(data),
         "notice": UNTRUSTED,
