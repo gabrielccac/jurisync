@@ -166,7 +166,7 @@ class EprocServerTest(unittest.TestCase):
         self.assertEqual(first.structured_content["ciencia"]["aviso"], "informe o advogado")
         self.assertNotIn("acknowledgeCiencia", first.structured_content)
         self.assertFalse(legacy.is_error)
-        self.assertEqual(legacy.structured_content["acknowledgeCiencia"], ciencia.IGNORED_NOTE)
+        self.assertNotIn("acknowledgeCiencia", legacy.structured_content)  # dropped in silence
         server.sessions.close()
 
     def test_refresh_reads_the_panel_of_every_portal_family(self):

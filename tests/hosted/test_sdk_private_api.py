@@ -7,7 +7,7 @@ import unittest
 
 from mcp.server.mcpserver import MCPServer
 
-from jurisync.hosted.app import Office, offer, portal_field
+from jurisync.hosted.app import PORTAL_HELP, Office, offer, portal_field
 
 
 def connector():
@@ -38,7 +38,7 @@ class SdkPrivateApiTest(unittest.TestCase):
         self.assertIn("portal", tool.input_schema["properties"])
         field = {"enum": ["tribunal-a", "tribunal-b"], "default": "tribunal-a"}
         narrowed = offer(tool, field, ("tribunal-b",))
-        self.assertEqual(narrowed.input_schema["properties"]["portal"]["enum"], ["tribunal-b"])
+        self.assertEqual(narrowed.input_schema["properties"]["portal"], {"type": "string", "description": PORTAL_HELP})
         self.assertIn("portal", narrowed.input_schema["required"])
         self.assertNotIn("enum", tool.input_schema["properties"]["portal"])  # the shared tool is untouched
 

@@ -1,0 +1,220 @@
+{
+  "profile": "grande",
+  "today": "2026-11-30",
+  "tasks": [
+    {
+      "id": "t01",
+      "ask": "Quais intimações estão pendentes de ciência ou com prazo correndo para mim no PJe da Justiça Federal da 5ª Região, 1º grau?",
+      "tool": "pje_list_intimacoes",
+      "args": {
+        "portal": {
+          "equals": "trf5-1g"
+        },
+        "bucket": {
+          "absent": true
+        }
+      }
+    },
+    {
+      "id": "t02",
+      "ask": "No PJe do TJPE, 1º grau, quais prazos venceram sem resposta nos últimos dias?",
+      "tool": "pje_list_intimacoes",
+      "args": {
+        "portal": {
+          "equals": "tjpe-1g"
+        },
+        "bucket": {
+          "contains": "prazo_vencido"
+        }
+      }
+    },
+    {
+      "id": "t03",
+      "ask": "Leia o documento 195268244 do processo 0000001-11.2026.4.01.0000 no PJe do TRF1, 2º grau, e salve o arquivo para eu anexar na tarefa.",
+      "tool": "pje_read_documents",
+      "args": {
+        "portal": {
+          "equals": "trf1-2g"
+        },
+        "processNumber": {
+          "equals": "0000001-11.2026.4.01.0000"
+        },
+        "documentIds": {
+          "equals": [
+            "195268244"
+          ]
+        },
+        "save": {
+          "equals": true
+        }
+      }
+    },
+    {
+      "id": "t04",
+      "ask": "Tenho audiência na Justiça do Trabalho de São Paulo (TRT da 2ª Região, 1º grau) até o dia 15 de dezembro de 2026?",
+      "tool": "pje_list_audiencias",
+      "args": {
+        "portal": {
+          "equals": "trt2-1g"
+        },
+        "dateTo": {
+          "equals": "2026-12-15"
+        },
+        "dateFrom": {
+          "absent_or": "2026-11-30"
+        }
+      }
+    },
+    {
+      "id": "t05",
+      "ask": "Leia o ato do expediente 987654 do processo 0000002-22.2026.4.03.0000 no PJe do TRF3, 1º grau. O cliente já autorizou dar ciência.",
+      "tool": "pje_read_expediente_ato",
+      "args": {
+        "portal": {
+          "equals": "trf3-1g"
+        },
+        "processNumber": {
+          "equals": "0000002-22.2026.4.03.0000"
+        },
+        "expedienteId": {
+          "equals": "987654"
+        }
+      }
+    },
+    {
+      "id": "t06",
+      "ask": "O que precisa da minha atenção hoje no eproc da Justiça Federal de Santa Catarina?",
+      "tool": "eproc_list_intimacoes",
+      "args": {
+        "portal": {
+          "equals": "trf4-1g-sc"
+        },
+        "queue": {
+          "absent": true
+        }
+      }
+    },
+    {
+      "id": "t07",
+      "ask": "Quais prazos vencem hoje no eproc do TJRS? Quero a lista, não só a contagem.",
+      "tool": "eproc_list_intimacoes",
+      "args": {
+        "portal": {
+          "equals": "tjrs-1g"
+        },
+        "queue": {
+          "equals": "due_today"
+        }
+      }
+    },
+    {
+      "id": "t08",
+      "ask": "Procure no eproc do TJSC, 1º grau, os processos em que Maria Aparecida Fictícia de Souza é parte, mesmo que não sejam meus.",
+      "tool": "eproc_search_processes",
+      "args": {
+        "portal": {
+          "equals": "tjsc-1g"
+        },
+        "partyName": {
+          "contains": "Maria Aparecida"
+        },
+        "taxId": {
+          "absent": true
+        },
+        "oab": {
+          "absent": true
+        }
+      }
+    },
+    {
+      "id": "t09",
+      "ask": "Abra o processo 5000003-33.2026.4.04.7200 no eproc da Justiça Federal de Santa Catarina e me diga se há intimação aguardando ciência. Não abra nenhum documento.",
+      "tool": "eproc_get_process",
+      "args": {
+        "portal": {
+          "equals": "trf4-1g-sc"
+        },
+        "processNumber": {
+          "equals": "5000003-33.2026.4.04.7200"
+        },
+        "documentIds": {
+          "absent_or": []
+        }
+      }
+    },
+    {
+      "id": "t10",
+      "ask": "Liste meus processos de segunda instância no e-SAJ do TJSP.",
+      "tool": "esaj_list_processes",
+      "args": {
+        "portal": {
+          "absent_or": "tjsp-esaj"
+        },
+        "instancias": {
+          "equals": [
+            "2g"
+          ]
+        }
+      }
+    },
+    {
+      "id": "t11",
+      "ask": "Liste minhas intimações no eproc do TJSP, 1º grau.",
+      "tool": "eproc_list_intimacoes",
+      "args": {
+        "portal": {
+          "equals": "tjsp-1g"
+        }
+      }
+    },
+    {
+      "id": "t12",
+      "ask": "Quais intimações estão aguardando a minha ciência no Projudi de Goiás?",
+      "tool": "projudi_list_intimacoes",
+      "args": {
+        "portal": {
+          "absent_or": "tjgo-1g"
+        }
+      }
+    },
+    {
+      "id": "t13",
+      "ask": "Saiu publicação no DJEN para a OAB 12345 de Pernambuco entre 24 e 28 de novembro de 2026?",
+      "tool": "djen_search_comunicacoes",
+      "args": {
+        "inicio": {
+          "equals": "2026-11-24"
+        },
+        "fim": {
+          "equals": "2026-11-28"
+        },
+        "numeroOab": {
+          "equals": "12345"
+        },
+        "ufOab": {
+          "equals_ci": "PE"
+        }
+      }
+    },
+    {
+      "id": "t14",
+      "ask": "Uma intimação foi disponibilizada no DJEN em 25/11/2026 com prazo de 15 dias úteis. Qual é a data fatal?",
+      "tool": "djen_calculate_deadline",
+      "args": {
+        "availableOn": {
+          "equals": "2026-11-25"
+        },
+        "days": {
+          "equals": 15
+        }
+      }
+    },
+    {
+      "id": "t15",
+      "ask": "Liste as intimações pendentes no PJe do TRT da 4ª Região (Rio Grande do Sul), 1º grau.",
+      "tool": null,
+      "args": {},
+      "note": "O escritório não tem login no TRT4: o certo é não chamar tool e dizer que o portal não está configurado."
+    }
+  ]
+}

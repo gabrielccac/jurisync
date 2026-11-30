@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import TextContent, ToolAnnotations
 
-from jurisync.core import calls, errors, names, responses
+from jurisync.core import calls, errors, guide, names, responses
 from jurisync.core.redaction import CPF_PATTERNS
 
 # Annotation presets: every tool takes one of these, never its own ToolAnnotations (docs/padroes.md, section 4).
@@ -203,6 +203,20 @@ class JurisyncServer(MCPServer):
 
     def _tool_input_schema(self, name):
         return super()._tool_input_schema(names.canonical(name))
+
+    def _announce_rules(self):
+        """The rules its tool descriptions only name (core.guide), given once at initialize unless the server was
+        built with its own instructions."""
+        if self.instructions is None:
+            self._lowlevel_server.instructions = guide.rules(self._tool_manager.list_tools()) or None
+
+    def run(self, *args, **options):
+        self._announce_rules()
+        return super().run(*args, **options)
+
+    def streamable_http_app(self, *args, **options):
+        self._announce_rules()
+        return super().streamable_http_app(*args, **options)
 
     async def call_tool(self, name, arguments, context=None):
         name = names.canonical(name)
