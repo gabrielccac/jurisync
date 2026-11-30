@@ -496,10 +496,6 @@ def create_server(keys=None):
             bool,
             Field(description="true returns savedAs file names (shared documents folder)."),
         ] = False,
-        acknowledgeCiencia: Annotated[
-            bool | None,
-            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
-        ] = None,
         inventory: Annotated[
             Literal["auto", "timeline", "tree"],
             Field(description="'auto': list the Árvore only when the timeline is incomplete. 'tree' or 'timeline'."),
@@ -537,7 +533,7 @@ def create_server(keys=None):
             dated(row, *QUEUE_DATES)
         for marker in block.get("eventos") or []:
             dated(marker, "dateTime")
-        return ciencia.ignored(result, acknowledgeCiencia)
+        return result
 
     return server
 

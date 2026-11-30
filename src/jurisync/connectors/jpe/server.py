@@ -37,7 +37,6 @@ CIENCIA_SHORT = (
     "Ciência notice and ciencia block as in jpe_read_documents: opening a document of a process with a comunicação "
     "pending reading may register the ciência; tell the user the aviso and note it in the task."
 )
-ACKNOWLEDGE = Field(description=ciencia.ACKNOWLEDGE_IGNORED)
 
 sessions = SessionPool(login=client.login, refresh=client.refresh, close=lambda session: session.close())
 
@@ -153,7 +152,6 @@ def create_server():
             list[Annotated[str, Field(pattern=r"^[0-9]{1,20}$")]],
             Field(min_length=1, max_length=MAX_DOCUMENTS, description="documentId values."),
         ],
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         def read(session):
             number, documents, block = process.read_documents(session, process_number, document_ids)
@@ -166,7 +164,7 @@ def create_server():
                 "notice": UNTRUSTED,
             }
 
-        return ciencia.ignored(call(read), acknowledgeCiencia)
+        return call(read)
 
     @server.tool(
         name="jpe_download_document",
@@ -180,12 +178,11 @@ def create_server():
     def jpe_download_document(
         process_number: Annotated[str, number_field],
         document_id: Annotated[str, Field(pattern=r"^[0-9]{1,20}$")],
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         result = call(
             lambda session: {"success": True, **process.download_document(session, process_number, document_id)}
         )
-        return ciencia.ignored(result, acknowledgeCiencia)
+        return result
 
     return server
 

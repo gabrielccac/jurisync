@@ -40,8 +40,6 @@ CIENCIA_GUARD = (
 )
 # The other document tools repeat the rule in short; the full one is on esaj_read_document.
 CIENCIA_SHORT = "Ciência rules and ciencia block as in esaj_read_document."
-# Kept for one cycle so callers that still send it keep working; reads never wait for it.
-ACKNOWLEDGE = Field(description="Ignored (accepted for one more cycle): no read here waits for it.")
 REFUSED = {
     "receipt_required": (
         ciencia.PENDING,
@@ -294,7 +292,6 @@ def create_server(keys=None):
     def esaj_list_documents(
         processNumber: Annotated[str, number_field],
         portal: Annotated[Portal, portal_field] = default,
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         return open_document(portal, lambda s: documents.list_documents(s, portal, processNumber))
 
@@ -307,7 +304,6 @@ def create_server(keys=None):
         processNumber: Annotated[str, number_field],
         documentId: Annotated[str, Field(pattern=r"^\d+$")],
         portal: Annotated[Portal, portal_field] = default,
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         return read_document(portal, processNumber, documentId)
 
@@ -321,7 +317,6 @@ def create_server(keys=None):
         processNumber: Annotated[str, number_field],
         documentId: Annotated[str, Field(pattern=r"^\d+$")],
         portal: Annotated[Portal, portal_field] = default,
-        acknowledgeCiencia: Annotated[bool | None, ACKNOWLEDGE] = None,  # noqa: N803 - same name as the PJe tools
     ) -> dict[str, Any]:
         return read_document(portal, processNumber, documentId, download=True)
 

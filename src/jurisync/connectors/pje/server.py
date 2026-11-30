@@ -378,10 +378,6 @@ def create_server():
             bool,
             Field(description="true returns savedAs file names."),
         ] = False,
-        acknowledgeCiencia: Annotated[
-            bool | None,
-            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
-        ] = None,
     ) -> dict[str, Any]:
         # A repeat after an expired session only re-runs the search and the expedientes: read_documents does not
         # report an expiry once documents are being opened.
@@ -398,7 +394,7 @@ def create_server():
                     save=save,
                 ),
             )
-        result = ciencia.ignored(_answered(result), acknowledgeCiencia)
+        result = _answered(result)
         reads = [read for document in result.get("documents", []) for read in (document, *document.get("anexos", []))]
         if fit_texts(reads, offset=offset, limit=textLimit):
             result["note"] = (
@@ -427,10 +423,6 @@ def create_server():
             ),
         ],
         textLimit: Annotated[int, Field(ge=200, le=100000, description="Max characters of the act text.")] = 20000,
-        acknowledgeCiencia: Annotated[
-            bool | None,
-            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
-        ] = None,
     ) -> dict[str, Any]:
         # An expired session shows up before the act is served, so a repeat never opens it twice.
         with tool_errors("PJe"):
@@ -465,7 +457,7 @@ def create_server():
                 )
             },
         )
-        return ciencia.ignored(answer, acknowledgeCiencia)
+        return answer
 
     @server.tool(
         name="pje_get_counters",

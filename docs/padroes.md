@@ -128,8 +128,8 @@ com a instrução do usuário ("pode dar ciência nas leituras"). O servidor inf
   `desconhecida`, com `motivo`, e a leitura acontece; nunca vira `nenhuma`. Um pedido que chegou ao portal e falhou
   (o ato não voltou) também é `desconhecida` com `motivo`, nunca `pendente`: a ciência pode ter sido registrada.
 
-`acknowledgeCiencia` fica aceito e ignorado por um ciclo (`core.ciencia.ignored`: a resposta traz
-`acknowledgeCiencia` com a nota) e depois sai das tools. `ciencia_on_read` no `settings.toml` é ignorado.
+`acknowledgeCiencia` saiu do schema das tools (JURI-37 S1). Um agente antigo que ainda o mande não recebe erro: o SDK
+descarta em silêncio o argumento que a tool não declara (teste em `tests/hosted/test_tool_surface.py`). `ciencia_on_read` no `settings.toml` é ignorado.
 Continuam valendo as proteções que não são trava de ciência: allowlist de rotas (`require_route`, `client.guard`),
 bloqueio de ações de escrita e de "marcar como lida", e falha fechada em layout inesperado.
 

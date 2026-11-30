@@ -21,19 +21,8 @@ NOTICE = (
     "ciência and start the deadline. The server neither refuses nor waits for an authorization: whether to open it "
     "is the decision of the client's agent, under the user's instruction (e.g. 'pode dar ciência nas leituras')"
 )
-# acknowledgeCiencia is accepted and ignored for one cycle (docs/padroes.md), then removed from the tools.
-ACKNOWLEDGE_IGNORED = "Ignored (kept for one cycle): no read waits for an authorization any more; leave it out."
-IGNORED_NOTE = (
-    "acknowledgeCiencia is no longer needed and was ignored: no read waits for an authorization. The ciencia block "
-    "says what this read did. The parameter will be removed after one cycle."
-)
-
-
-def ignored(result, acknowledge):
-    """``result`` noting the retired acknowledgeCiencia when the caller still sent it (accepted for one cycle)."""
-    if acknowledge is not None and isinstance(result, dict):
-        result["acknowledgeCiencia"] = IGNORED_NOTE
-    return result
+# acknowledgeCiencia left the tools (JURI-37 S1): a caller that still sends it is not refused, because the MCP SDK
+# drops an argument a tool does not declare (tests/core/test_retired_arguments.py).
 
 
 def report(state, aviso="", intimacoes=()):

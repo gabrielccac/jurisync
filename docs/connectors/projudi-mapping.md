@@ -95,8 +95,8 @@ Regras:
   do TJGO ganham `cienciaPendente`. O `projudi_get_process` traz `processNumber` (TJGO também `shortNumber`), partes
   com `pole` e datas ISO nos movimentos e nas tabelas do recurso.
 - **Ciência só informada** (regra do Gabriel, 30/11/2026, todos os portais): nenhuma tool recusa por ciência e não
-  há `ciencia_on_read`; o `acknowledgeCiencia` segue aceito e ignorado por um ciclo, para um agente que ainda o
-  mande não levar erro de schema. `projudi_get_process` e `projudi_list_documents` abrem o processo,
+  há `ciencia_on_read`; o `acknowledgeCiencia` saiu do schema, e um agente que ainda o
+  mande não leva erro (o argumento é descartado). `projudi_get_process` e `projudi_list_documents` abrem o processo,
   então fazem a mesma checagem das leituras de documento **antes** da busca e respondem com o bloco `ciencia`:
   `pendente` (há comunicação aguardando ciência; abrir os autos ou ler documentos pode registrá-la), `nenhuma` ou
   `desconhecida` (listas ilegíveis, ou o TJBA, que não tem lista de pendentes no conector; `motivo` diz por quê).

@@ -83,7 +83,7 @@ mensagem do SSO (`core.keycloak.credential_failure`).
   registra a leitura. O conector só lista as grades de comunicações.
 - **Ciência:** antes de abrir um documento, a lista "Pendentes de Leitura" é lida. Nada é recusado por isso
   (JURI-31): processo com comunicação pendente dá `ciencia.estado = "dada"`, lista que não pôde ser lida inteira dá
-  `desconhecida` com `motivo`. `acknowledgeCiencia` é aceito e ignorado por um ciclo.
+  `desconhecida` com `motivo`. `acknowledgeCiencia` saiu do schema; quem ainda o manda não recebe erro.
 - **Processo de terceiro nunca é aberto.** Só processos da lista inicial da Consulta (os que a conta representa).
   Se a página pedir justificativa de acesso, a chamada para (`ThirdPartyAccess`) sem enviar nada.
 
