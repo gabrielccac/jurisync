@@ -170,18 +170,35 @@ def test_only_the_portals_own_credentials_end_its_wait():
             portal.now = portal.refused("tjrr-1g").retry_at
         portal.now -= 5 * HOUR  # inside the budget's wait
         assert isinstance(portal.refused("tjrr-1g"), LoginDeferred)
-    for others in ({"TJSP_PASSWORD": "b"}, {"TJSP_PASSWORD": "b", "TRF1_1G_PASSWORD": "nova"}, {}):
+    for others in ({"TJSP_PASSWORD": "b"}, {"TJSP_PASSWORD": "b", "TRF1_1G_PASSWORD": "nova"}, {"PJE_A1_PIN": "1"}, {}):
         with credentials.scope("office-a", {**tjrr, **others}):
             held = portal.refused("tjrr-1g")
             assert isinstance(held, LoginDeferred), others  # the same wrong password is not sent again
             assert held.refusals == 3
     assert len(portal.sent) == 3
-    for changed in ({"TJRR_1G_PASSWORD": "outra"}, {"PJE_A1_PIN": "1111"}):
-        with credentials.scope("office-a", {**tjrr, **changed}):
-            error = portal.refused("tjrr-1g")  # what this portal logs in with changed: sent at once
-            assert not isinstance(error, LoginDeferred), changed
-            assert error.refusals == 1
-    assert len(portal.sent) == 5
+    with credentials.scope("office-a", {**tjrr, "TJRR_1G_PASSWORD": "outra"}):
+        error = portal.refused("tjrr-1g")  # what this portal logs in with changed: sent at once
+        assert not isinstance(error, LoginDeferred)
+        assert error.refusals == 1
+    assert len(portal.sent) == 4
+
+
+def test_the_shared_a1_counts_only_where_the_login_takes_the_certificate():
+    """The second review's case: a password portal (tjrr-1g) keeps its signature when only the shared A1 changes; a
+    certificate portal, or one that opts in with <PREFIX>_CERT, does not."""
+    a1 = {"TJRR_1G_USERNAME": "00000000191", "TJRR_1G_PASSWORD": "errada", "PJE_A1_P12": "a1", "PJE_A1_PIN": "0000"}
+
+    def signatures(values):
+        with credentials.scope("office-a", values):
+            return {key: login_refusals.signature(key) for key in ("tjrr-1g", "trf5-1g", "stj", "tjgo-1g")}
+
+    for name, value in (("PJE_A1_PIN", "1111"), ("PJE_A1_P12", "outro"), ("JURISYNC_CUSTOMER", "outro")):
+        before, after_change = signatures(a1), signatures({**a1, name: value})
+        assert before["tjrr-1g"] == after_change["tjrr-1g"], name
+        for key in ("trf5-1g", "stj", "tjgo-1g"):
+            assert before[key] != after_change[key], (name, key)
+    opted = {**a1, "TJRR_1G_CERT": "true"}
+    assert signatures(opted)["tjrr-1g"] != signatures({**opted, "PJE_A1_PIN": "1111"})["tjrr-1g"]
 
 
 def test_a_name_belongs_to_the_portal_with_the_longest_prefix():
@@ -190,7 +207,9 @@ def test_a_name_belongs_to_the_portal_with_the_longest_prefix():
     assert not portals.login_reads("trf6-1g", "TRF6_PJE_1G_PASSWORD")  # another portal's, despite the TRF6_ start
     assert portals.login_reads("trf1-1g", "PJE_AUTH") and portals.login_reads("tjrs-1g", "EPROC_AUTH")
     assert portals.login_reads("tjsp-esaj", "ESAJ_A1_P12") and not portals.login_reads("tjsp-esaj", "PJE_AUTH")
-    assert all(portals.login_reads("stj", name) for name in ("PJE_A1_P12", "PJE_A1_PIN", "JURISYNC_CUSTOMER"))
+    with credentials.scope("office-a", {}):
+        assert all(portals.login_names("stj")(name) for name in portals.SHARED_LOGIN_NAMES)
+        assert not any(portals.login_names("tjrr-1g")(name) for name in portals.SHARED_LOGIN_NAMES)
     with credentials.scope("office-a", {"X": "1"}):
         assert login_refusals.signature("nao-e-portal") == credentials.signature()  # unknown key: everything
 

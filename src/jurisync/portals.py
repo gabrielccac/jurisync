@@ -654,8 +654,10 @@ def get(key, system=None):
     return portal
 
 
-# Names every portal of a system may log in with: the shared A1 and the profile that picks the method.
+# Names a certificate login reads whatever the portal: the shared A1 and the profile that picks the method.
 SHARED_LOGIN_NAMES = ("PJE_A1_P12", "PJE_A1_PIN", "JURISYNC_CUSTOMER")
+# <PREFIX>_AUTH values that send a portal's login to the A1 (the JPe's routes).
+CERTIFICATE_ROUTES = ("certificado", "certificate", "a1")
 
 
 @functools.cache
@@ -672,9 +674,7 @@ def _prefix_owners():
 
 def login_reads(key, name):
     """Whether portal ``key``'s login reads the credential ``name``: a name belongs to the longest prefix it starts with
-    (``TRF6_PJE_1G_PASSWORD`` is TRF6_PJE_1G's, not TRF6's), plus the names every portal shares."""
-    if name in SHARED_LOGIN_NAMES:
-        return True
+    (``TRF6_PJE_1G_PASSWORD`` is TRF6_PJE_1G's, not TRF6's). The shared names are ``login_names``'s."""
     owners = _prefix_owners()
     owner = max((prefix for prefix in owners if name.startswith(prefix + "_")), key=len, default=None)
     return owner is not None and key in owners[owner]
@@ -682,9 +682,22 @@ def login_reads(key, name):
 
 def login_names(key):
     """A predicate on the credential names portal ``key`` logs in with; None for a key the registry does not know."""
-    if key not in PORTALS:
+    config = PORTALS.get(key)
+    if config is None:
         return None
-    return lambda name: login_reads(key, name)
+    certificate = logs_in_with_certificate(config)
+    return lambda name: certificate if name in SHARED_LOGIN_NAMES else login_reads(key, name)
+
+
+def logs_in_with_certificate(config):
+    """Whether this portal's login takes the A1 in the current credential scope: the method the customer declares for
+    it (else the registry's) is a certificate one, or the portal opts in with ``<PREFIX>_CERT`` or
+    ``<PREFIX>_AUTH=certificado``. Only then does the shared A1 count among the credentials it logs in with."""
+    from jurisync import customers
+
+    method = customers.declared_method(config) or config.auth
+    route = config.env("AUTH").strip().lower()
+    return method.startswith("certificate") or config.uses_certificate() or route in CERTIFICATE_ROUTES
 
 
 def keys(system):
