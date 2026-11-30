@@ -553,6 +553,7 @@ class CertificateLoginTests(unittest.TestCase):
         with self.assertRaises(LoginRejected) as raised:
             self.run_login(Response(body=fixture("portal_principal.html"), content_type="text/html"))
         self.assertEqual(raised.exception.reason, "certificate_refused")
+        self.assertEqual(str(raised.exception), "JPe did not accept the A1 certificate login")  # no page text
 
     def test_both_host_names_are_the_portal(self):
         portal = portals.jpe(client.PORTAL)
@@ -589,11 +590,32 @@ class LiveShapeTests(unittest.TestCase):
         session, http = logged_in(self.routes())
         key = process._key("1.0000.25.000301-3/002")
         self.assertEqual(len(key), 17)
-        items, _ = process.my_processes(session)
+        items, _, _ = process.my_processes(session)
         self.assertEqual(
             [item["class"] for item in items if process._matches(item, key)], ["Embargos de Declaração Cível"]
         )
         self.assertEqual(len([item for item in items if process._matches(item, process._key("1.0000.25.000301-3"))]), 2)
+
+    def test_a_number_of_several_recursos_is_refused_before_opening(self):
+        for number in ("0000301-33.2025.8.13.0001", "1.0000.25.000301-3"):
+            session, http = logged_in(self.routes())
+            with self.assertRaises(process.AmbiguousProcess) as raised:
+                process.get_process(session, number)
+            self.assertIn("1.0000.25.000301-3/001", str(raised.exception))
+            self.assertIn("1.0000.25.000301-3/002", str(raised.exception))
+            self.assertFalse(any("visualizar" in key for posted in http.posted() for key in posted["data"]))
+
+    def test_paging_that_does_not_advance_stops_incomplete(self):
+        routes = self.routes()
+        routes[("POST", HOST + "/rupe/portaljus/intranet/processo/processos.rupe")] = Response(
+            body=fixture("synthetic_meus_processos.html")
+        )
+        session, http = logged_in(routes)
+        result = process.list_processes(session)
+        self.assertFalse(result["complete"])
+        self.assertEqual(len(http.posted()), 1)
+        numbers = [item["tjNumber"] for item in result["processes"]]
+        self.assertEqual(len(numbers), len(set(numbers)))
 
     def test_ajax_tab_switch_sits_on_the_shifted_table(self):
         html = (

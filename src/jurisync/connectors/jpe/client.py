@@ -484,11 +484,8 @@ def _certificate_login(http, portal, html, page_url, a1):
     landing = _follow(http, portal, _send(http, portal, "GET", page_url, referer=page_url))
     page = response_html(landing)
     if parsers.is_login_page(page) and not parsers.is_authenticated(page):
-        message = parsers.page_message(page) or " ".join(parsers.soup_of(response_html(response)).get_text(" ").split())
-        raise LoginRejected(
-            "JPe did not accept the A1 certificate login" + (f' (JPe: "{message[:300]}")' if message else ""),
-            reason="certificate_refused",
-        )
+        # The portal's text is left out: it can name the certificate holder.
+        raise LoginRejected("JPe did not accept the A1 certificate login", reason="certificate_refused")
     return Page(landing.url, page)
 
 
