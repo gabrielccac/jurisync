@@ -105,6 +105,24 @@ def test_the_login_page_is_an_expired_session():
     assert not isinstance(raised.value, SessionExpired)
 
 
+def test_the_unexpected_error_page_is_a_portal_error_not_an_expired_session():
+    from jurisync.core import errors
+
+    url = CONFIG.search_url
+    unexpected = SimpleNamespace(
+        status_code=302, url=url, headers={"Location": "https://pje.example/pje/errorUnexpected.seam?cid=1"}
+    )
+    with pytest.raises(errors.PortalError) as raised:
+        jsf.check_page(unexpected, url, "PJe Acervo")
+    assert "session may have expired" not in str(raised.value)
+    assert not isinstance(raised.value, jsf.Redirected)
+    problem = errors.describe(raised.value)
+    assert (problem.code, problem.retryable) == ("portal_error", False) and "login" in problem.next_step
+    other = SimpleNamespace(status_code=302, url=url, headers={"Location": "/pje/Painel/painel_usuario/advogado.seam"})
+    with pytest.raises(jsf.Redirected):
+        jsf.check_page(other, url, "page")
+
+
 def test_a_tool_logs_in_again_once_when_the_session_expired(monkeypatch):
     logins = []
 
