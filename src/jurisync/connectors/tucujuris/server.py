@@ -108,7 +108,7 @@ def list_processes(session, archived, query, offset=0):
         "portal": client.PORTAL,
         "archived": archived,
         **listing(shown, key="processes", total=None if query else len(items), more=more),
-        "count": len(shown),
+        "count": len(items),
     }
 
 
@@ -141,7 +141,7 @@ def create_server():
         description=(
             "List the account's TJAP processes ('Meus processos'): processNumber (number is its old name, kept for one "
             "cycle), class, court, parties ([{pole, role, name}]), involvement, last movement, next deadline. "
-            f"{ENVELOPE} count repeats returned for one cycle. lastMovement.date and nextDeadline.date: {DATES} "
+            f"{ENVELOPE} count keeps, for one cycle, its old meaning: every process found (all pages). lastMovement.date and nextDeadline.date: {DATES} "
             "Read-only."
         ),
         annotations=READ_ONLY,

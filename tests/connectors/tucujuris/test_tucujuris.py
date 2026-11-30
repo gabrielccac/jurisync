@@ -317,6 +317,7 @@ class ReadTest(Base):
             self.assertEqual(
                 ([item["processNumber"] for item in first["processes"]], first["next"]), ([N1], {"offset": 1})
             )
+            self.assertEqual((first["returned"], first["count"]), (1, 2))  # count stays the old total for one cycle
             rest = server.list_processes(self.session, False, None, **first["next"])
         self.assertEqual(([item["processNumber"] for item in rest["processes"]], rest["next"]), ([N2], None))
         self.assertEqual(rest["total"], 2)
