@@ -600,7 +600,7 @@ class OldStoreMigrationTest(unittest.TestCase):
             path = Path(directory) / "store.sqlite"
             store = Store(path)
             store.add_tenant("office-a", "A")
-            store._db.close()
+            store.close()
             old = sqlite3.connect(path)
             old.execute("alter table users drop column must_change")
             old.execute("insert into users values ('u@a.test', 'office-a', 'scrypt$00$00', 0)")
@@ -611,7 +611,7 @@ class OldStoreMigrationTest(unittest.TestCase):
             self.assertFalse(store.must_change("u@a.test"))
             store.add_user("new@a.test", "office-a", PASSWORD)
             self.assertFalse(store.must_change("new@a.test"))
-            store._db.close()
+            store.close()
 
     def test_users_an_earlier_version_marked_for_a_change_are_released_once(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -73,24 +73,32 @@ def percentile(ordered, share):
     return ordered[min(len(ordered) - 1, int(len(ordered) * share))] if ordered else None
 
 
-def summary(rows):
-    durations = sorted(row["duration_ms"] for row in rows)
-    return {
-        "chamadas": len(rows),
-        "erros": sum(not row["ok"] for row in rows),
-        "mediana_ms": percentile(durations, 0.5),
-        "p95_ms": percentile(durations, 0.95),
-        "ultima": max(row["at"] for row in rows),
-    }
-
-
-def grouped(rows, *columns):
-    groups = {}
-    for row in rows:
-        groups.setdefault(tuple(row[column] for column in columns), []).append(row)
-    listed = [
-        {**dict(zip(columns, key, strict=True)), **summary(members)} for key, members in groups.items() if any(key)
-    ]
+def rolled(groups, *columns):
+    """``Store.call_groups`` rows added up per distinct value of ``columns`` (none: all of them in one row), most calls
+    first. A group whose columns are all empty is left out."""
+    found = {}
+    for group in groups:
+        key = tuple(group[column] for column in columns)
+        if columns and not any(key):
+            continue
+        kept = found.setdefault(key, {"chamadas": 0, "erros": 0, "ultima": 0, "durations": []})
+        kept["chamadas"] += group["chamadas"]
+        kept["erros"] += group["erros"]
+        kept["ultima"] = max(kept["ultima"], group["ultima"])
+        kept["durations"].append(group["durations"])
+    listed = []
+    for key, kept in found.items():
+        durations = sorted(spent for part in kept["durations"] for spent in part)
+        listed.append(
+            {
+                **dict(zip(columns, key, strict=True)),
+                "chamadas": kept["chamadas"],
+                "erros": kept["erros"],
+                "mediana_ms": percentile(durations, 0.5),
+                "p95_ms": percentile(durations, 0.95),
+                "ultima": kept["ultima"],
+            }
+        )
     return sorted(listed, key=lambda item: -item["chamadas"])
 
 
@@ -212,11 +220,13 @@ class Monitor:
         states = [self.reachable(key)["estado"] for key in served]
         offices = self.store.tenants()
         since = self._clock() - 24 * 3600
-        recent = self.store.calls_since(since)
+        # Counted by SQLite: the rows of a busy day never come into this process.
+        groups = self.store.call_groups(since)
+        recent = rolled(groups)
+        by_system = {row.pop("connector"): row for row in rolled(groups, "connector")}
         systems = []
         for name in self.connectors:
             keys = [key for key in served if portals.get(key).system == name]
-            rows = [row for row in recent if row["connector"] == name]
             systems.append(
                 {
                     "sistema": name,
@@ -225,7 +235,7 @@ class Monitor:
                     "portais": len(keys),
                     "portais_no_ar": sum(self.reachable(key)["estado"] == UP for key in keys),
                     "sessoes_abertas": sum(row["sistema"] == name for row in sessions),
-                    "ultimas_24h": summary(rows) if rows else None,
+                    "ultimas_24h": by_system.get(name),
                 }
             )
         return {
@@ -241,7 +251,7 @@ class Monitor:
             "portais": {"total": len(served), **{state: states.count(state) for state in sorted(set(states))}},
             "sessoes_abertas": len(sessions),
             "bloqueios_de_login": len(blocked),
-            "chamadas_24h": summary(recent) if recent else None,
+            "chamadas_24h": recent[0] if recent else None,
             "sistemas": systems,
         }
 
@@ -309,26 +319,19 @@ class Monitor:
         hours = number(request, "hours", 24, MAX_HOURS)
         since = self._clock() - hours * 3600
         office = request.query_params.get("office") or ""
-        rows = [row for row in self.store.calls_since(since) if not office or row["tenant"] == office]
-        logins = [row for row in self.store.logins_since(since) if not office or row["tenant"] == office]
+        groups = self.store.call_groups(since, office)
+        total = rolled(groups)
         return {
             "horas": hours,
-            "total": summary(rows) if rows else None,
-            "por_escritorio": grouped(rows, "tenant"),
-            "por_sistema": grouped(rows, "tenant", "connector"),
-            "por_portal": grouped([row for row in rows if row["portal"]], "tenant", "portal"),
-            "por_ferramenta": grouped(rows, "tool"),
-            "por_usuario": grouped(rows, "tenant", "user"),
-            "erros": self._counts([{"erro": row["reason"] or row["error"]} for row in rows if not row["ok"]], "erro"),
-            "logins": self._counts([{"resultado": row["reason"] or "ok"} for row in logins], "resultado"),
+            "total": total[0] if total else None,
+            "por_escritorio": rolled(groups, "tenant"),
+            "por_sistema": rolled(groups, "tenant", "connector"),
+            "por_portal": rolled([group for group in groups if group["portal"]], "tenant", "portal"),
+            "por_ferramenta": rolled(groups, "tool"),
+            "por_usuario": rolled(groups, "tenant", "user"),
+            "erros": self.store.call_errors(since, office),
+            "logins": self.store.login_results(since, office),
         }
-
-    @staticmethod
-    def _counts(rows, column):
-        found = {}
-        for row in rows:
-            found[row[column]] = found.get(row[column], 0) + 1
-        return dict(sorted(found.items(), key=lambda item: -item[1]))
 
     # HTTP
 

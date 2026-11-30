@@ -144,6 +144,9 @@ class Store:
         # and a writer waits for another instead of failing with "database is locked".
         self._db.execute("pragma busy_timeout = 5000")
         self._db.execute("pragma journal_mode = wal")
+        # With the WAL a commit is appended and synced at the next checkpoint: a crash of the machine may lose the last
+        # call-log lines, never the file's consistency. FULL synced the disk once per tool call.
+        self._db.execute("pragma synchronous = normal")
         self._db.execute("pragma foreign_keys = on")
         self._db.executescript(SCHEMA)
         for table, column, definition in (
@@ -162,11 +165,29 @@ class Store:
             self._db.execute("update users set must_change = 0")
             self._db.execute("pragma user_version = 1")
         self._lock = threading.Lock()
+        # Reads have their own connections: with the WAL a reader never waits for the writer. One answers the lookups
+        # of every request (office, token, user), the other the operator's lists and counts, so checking a token queues
+        # neither behind a call being logged nor behind a report over 90 days of calls.
+        self._reader, self._read_lock = self._read_only(), threading.Lock()
+        self._reports, self._report_lock = self._read_only(), threading.Lock()
+        self._reports.execute("pragma temp_store = memory")
         self.path.chmod(0o600)
 
+    def _read_only(self):
+        connection = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("pragma busy_timeout = 5000")
+        connection.execute("pragma query_only = on")
+        return connection
+
     def close(self):
-        with self._lock:
-            self._db.close()
+        for connection, lock in (
+            (self._db, self._lock),
+            (self._reader, self._read_lock),
+            (self._reports, self._report_lock),
+        ):
+            with lock:
+                connection.close()
 
     def __enter__(self):
         return self
@@ -177,6 +198,16 @@ class Store:
     def _run(self, sql, *args):
         with self._lock:
             return self._db.execute(sql, args).fetchall()
+
+    def _read(self, sql, *args):
+        """A lookup on its read connection: it sees every statement already committed by ``_run``."""
+        with self._read_lock:
+            return self._reader.execute(sql, args).fetchall()
+
+    def _report(self, sql, *args):
+        """A list or a count for the operator, on the connection that never holds up a request's lookups."""
+        with self._report_lock:
+            return self._reports.execute(sql, args).fetchall()
 
     # Tenants and users
 
@@ -197,10 +228,12 @@ class Store:
         )
 
     def tenant(self, tenant):
-        rows = self._run("select * from tenants where id = ?", tenant)
-        if not rows:
-            return None
-        row = dict(rows[0])
+        rows = self._read("select * from tenants where id = ?", tenant)
+        return self._office(rows[0]) if rows else None
+
+    @staticmethod
+    def _office(row):
+        row = dict(row)
         row["connectors"] = [name for name in row["connectors"].split(",") if name]
         return row
 
@@ -224,7 +257,7 @@ class Store:
             self._run("update tenants set connectors = '' where id = ?", tenant)
 
     def tenants(self):
-        return [self.tenant(row["id"]) for row in self._run("select id from tenants order by id")]
+        return [self._office(row) for row in self._read("select * from tenants order by id")]
 
     def remove_tenant(self, tenant):
         self._run("delete from portal_checks where tenant = ?", tenant)
@@ -257,7 +290,7 @@ class Store:
     def credential(self, email, password):
         """``(tenant id, stored hash)`` when the password matches, else None. The hash names this exact password: a
         reset, a new tenant or a removal since then makes ``change_password`` with it refuse."""
-        rows = self._run("select tenant, password from users where email = ?", email.strip().lower())
+        rows = self._read("select tenant, password from users where email = ?", email.strip().lower())
         if not rows:
             check_password(password, hash_password("timing-equalizer"))
             return None
@@ -272,11 +305,11 @@ class Store:
         sql, args = "select email, tenant, created from users", ()
         if tenant:
             sql, args = sql + " where tenant = ?", (tenant,)
-        return [dict(row) for row in self._run(sql + " order by email", *args)]
+        return [dict(row) for row in self._read(sql + " order by email", *args)]
 
     def must_change(self, email):
         """Whether the user has to pick a new password at the next sign-in."""
-        rows = self._run("select must_change from users where email = ?", email.strip().lower())
+        rows = self._read("select must_change from users where email = ?", email.strip().lower())
         return bool(rows and rows[0]["must_change"])
 
     def set_password(self, email, password, *, must_change=False):
@@ -323,7 +356,7 @@ class Store:
         )
 
     def client(self, client_id):
-        rows = self._run("select info from clients where client_id = ?", client_id)
+        rows = self._read("select info from clients where client_id = ?", client_id)
         return rows[0]["info"] if rows else None
 
     def prune_clients(self, cap):
@@ -352,7 +385,7 @@ class Store:
         )
 
     def code(self, code):
-        rows = self._run("select tenant, record, expires from codes where digest = ?", digest(code))
+        rows = self._read("select tenant, record, expires from codes where digest = ?", digest(code))
         if not rows or rows[0]["expires"] < time.time():
             return None
         return rows[0]["tenant"], json.loads(rows[0]["record"])
@@ -377,7 +410,7 @@ class Store:
         )
 
     def token(self, token, kind):
-        rows = self._run("select * from tokens where digest = ? and kind = ?", digest(token), kind)
+        rows = self._read("select * from tokens where digest = ? and kind = ?", digest(token), kind)
         if not rows or rows[0]["expires"] < time.time():
             return None
         row = dict(rows[0])
@@ -407,7 +440,7 @@ class Store:
         )
 
     def history(self, tenant, limit=30):
-        rows = self._run("select * from audit where tenant = ? order by id desc limit ?", tenant, limit)
+        rows = self._report("select * from audit where tenant = ? order by id desc limit ?", tenant, limit)
         return [dict(row) for row in rows]
 
     def log_call(self, tenant, user, connector, tool, error, duration_ms, portal="", reason="", error_code=""):
@@ -433,7 +466,7 @@ class Store:
         )
 
     def calls(self, tenant, limit=30):
-        rows = self._run("select * from calls where tenant = ? order by id desc limit ?", tenant, limit)
+        rows = self._report("select * from calls where tenant = ? order by id desc limit ?", tenant, limit)
         return [dict(row) for row in rows]
 
     def recent_calls(self, *, tenant="", connector="", portal="", errors=False, limit=100):
@@ -446,15 +479,52 @@ class Store:
         if errors:
             where.append("ok = 0")
         clause = f" where {' and '.join(where)}" if where else ""
-        rows = self._run(f"select * from calls{clause} order by id desc limit ?", *args, limit)
+        rows = self._report(f"select * from calls{clause} order by id desc limit ?", *args, limit)
         return [dict(row) for row in rows]
 
-    def calls_since(self, at):
-        return [dict(row) for row in self._run("select * from calls where at >= ?", int(at))]
+    def call_groups(self, since, tenant=""):
+        """The calls since ``since`` (of one office with ``tenant``) counted by SQLite, one row per office, system,
+        portal, tool and user: ``chamadas``, ``erros``, ``ultima`` and ``durations``, each call's milliseconds.
+
+        The operator's reports add these rows up however they group them; a call's own row never leaves SQLite.
+        """
+        where, args = ["at >= ?"], [int(since)]
+        if tenant:
+            where.append("tenant = ?")
+            args.append(tenant)
+        rows = self._report(
+            "select tenant, connector, portal, tool, user, count(*) as chamadas, sum(ok = 0) as erros, "
+            f"max(at) as ultima, group_concat(duration_ms) as durations from calls where {' and '.join(where)} "
+            "group by tenant, connector, portal, tool, user",
+            *args,
+        )
+        return [{**dict(row), "durations": [int(spent) for spent in row["durations"].split(",")]} for row in rows]
+
+    def call_errors(self, since, tenant=""):
+        """How many calls since ``since`` failed for each cause (the login reason, else the error type), most first."""
+        return self._counted("calls", "case when reason != '' then reason else error end", since, tenant, "ok = 0")
+
+    def login_results(self, since, tenant=""):
+        """How many portal logins since ``since`` ended each way: ``ok`` or the reason they failed, most first."""
+        return self._counted("logins", "case when reason = '' then 'ok' else reason end", since, tenant)
+
+    def _counted(self, table, what, since, tenant, condition=""):
+        where, args = ["at >= ?"], [int(since)]
+        if tenant:
+            where.append("tenant = ?")
+            args.append(tenant)
+        if condition:
+            where.append(condition)
+        rows = self._report(
+            f"select {what} as name, count(*) as total from {table} where {' and '.join(where)} "
+            "group by name order by total desc, name",
+            *args,
+        )
+        return {row["name"]: row["total"] for row in rows}
 
     def last_portal_calls(self):
         """The latest call of each office on each portal."""
-        rows = self._run(
+        rows = self._report(
             "select * from calls where id in (select max(id) from calls where portal != '' group by tenant, portal)"
         )
         return [dict(row) for row in rows]
@@ -471,11 +541,11 @@ class Store:
         )
 
     def logins_since(self, at):
-        return [dict(row) for row in self._run("select * from logins where at >= ?", int(at))]
+        return [dict(row) for row in self._report("select * from logins where at >= ?", int(at))]
 
     def signed_in(self):
         """Users with a live sign-in, per client (Claude, ChatGPT) and address; never the tokens."""
-        rows = self._run(
+        rows = self._report(
             "select tenant, subject, tokens.client_id, resource, clients.info, max(expires) as until, "
             "(select max(at) from calls where calls.tenant = tokens.tenant and user = subject) as last_call "
             "from tokens left join clients on clients.client_id = tokens.client_id where expires >= ? "
@@ -506,7 +576,7 @@ class Store:
         )
 
     def checks(self, tenant):
-        rows = self._run("select portal, ok, message, at from portal_checks where tenant = ?", tenant)
+        rows = self._read("select portal, ok, message, at from portal_checks where tenant = ?", tenant)
         return {row["portal"]: dict(row) for row in rows}
 
     def forget_check(self, tenant, portal):

@@ -90,6 +90,12 @@ stay for older setups.
   whose CAPTCHA page does not clear after 3 clicks fails with `[captcha]` and closes its Chrome.
 - The event loop serves every office, so the store (SQLite), the vault (read, decrypt, hash) and the profile's portal
   list are read in worker threads: a busy SQLite file or a large vault slows one request, not all of them.
+- The store is SQLite in WAL mode with `synchronous=normal`: a commit no longer syncs the disk on every tool call (a
+  crash of the machine may lose the last call-log lines, never the file's consistency). Writes share one connection;
+  the lookups of every request (office, token, user) have a read connection of their own and the operator's lists and
+  counts another, so checking a token waits neither for a call being logged nor for a `/monitor/usage` over 90 days.
+  The monitor's numbers are counted by SQLite (`Store.call_groups`, one row per office, system, portal, tool and
+  user): the calls themselves never come into the server's memory.
 - What only changes with an office's vault entry or profile is worked out once and kept in memory
   (`access.OfficeCache`): the credentials scope, reused while the vault file (modification time, size, file id) and
   the profile's `portals.toml`/`settings.toml` (modification time, size) are the ones it was read under, and the
