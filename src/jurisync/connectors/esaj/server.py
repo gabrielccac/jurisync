@@ -215,7 +215,8 @@ def create_server(keys=None):
         annotations=READ_ONLY,
         description="Processes found by each of the lawyer's OABs in each consultation the court serves: 1g (with the "
         "incidents and appeals the list loads under a case, item pai = parent's code), and on TJSP 2g and "
-        "colegio_recursal; each item has instancia. oabs[] has each search's instancia, total and complete; complete "
+        "colegio_recursal; each item has instancia and partes [{pole, role, name}] (parte {papel, nome} for one more "
+        "cycle). oabs[] has each search's instancia, total and complete; complete "
         "is true only when all were read in full. A search that found nothing in this login is skipped for some hours "
         "(skipped says when; refresh=true searches again). Consultations go about 1 s apart, so a run with many OABs "
         f"takes a while. A portal without this search answers not_supported. {ENVELOPE} total is null (each search's "
@@ -237,7 +238,7 @@ def create_server(keys=None):
         annotations=READ_ONLY,
         description="Read a process detail page: fields (class, subject, court, judge, distribuição, área, valor da "
         "ação; in 2g also seção, órgão julgador, relator, situação), tags (e.g. Tramitação prioritária, Julgado), "
-        "parties, every movement, petições diversas, incidentes, apensos, future audiências, and in 2g "
+        "parties ([{pole: active|passive|other, role, name, advogados}], CPF masked), every movement, petições diversas, incidentes, apensos, future audiências, and in 2g "
         "composicaoJulgamento and julgamentos. A movement document's documentId is the code in the movement's link "
         "(null when the link names none; sequence is the movement's); the document viewer numbers documents "
         "differently, so esaj_read_document takes the ids of esaj_list_documents. instancia picks the consultation (2g and "

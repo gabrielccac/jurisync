@@ -84,12 +84,14 @@ def detail_item(response, application):
     number = parsers.CNJ.search(shown.get_text(" ", strip=True)) if shown else None
     if number is None:
         raise common.EsajParseError(f"e-SAJ {application} answered a detail page without a process number")
-    fields = parsers.process(response.content, number.group(0))["fields"]
+    detail = parsers.process(response.content, number.group(0))
+    fields = detail["fields"]
     return {
         "processNumber": number.group(0),
         # The second instance answers a single match at search.do itself; its code is the page's hidden cdProcesso.
         "codigo": query.get("processo.codigo", [None])[0] or parsers.hidden_process_code(response.content) or None,
         "foro": query.get("processo.foro", [None])[0],
+        "partes": [{key: value for key, value in item.items() if key != "advogados"} for item in detail["parties"]],
         "parte": None,
         "classe": fields.get("classeProcesso"),
         "assunto": fields.get("assuntoProcesso"),

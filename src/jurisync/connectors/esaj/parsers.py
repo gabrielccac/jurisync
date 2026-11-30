@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 from bs4 import BeautifulSoup
 
 from jurisync.core.mcp import sanitize_diagnostics
+from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import dated, iso
 
 CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.8\.\d{2}\.\d{4}")
@@ -113,12 +114,7 @@ def process(html, number):
     for row in page.select("#tablePartesPrincipais tr, #tablePartesSecundarias tr"):
         cells = row.find_all("td", recursive=False)
         if len(cells) >= 2:
-            parties.append(
-                {
-                    "role": cells[0].get_text(" ", strip=True),
-                    "name": sanitize_diagnostics(cells[1].get_text(" ", strip=True)),
-                }
-            )
+            parties.append(party_cell(cells[0].get_text(" ", strip=True), cells[1]))
     distributed = DISTRIBUTION.search(fields.get("dataHoraDistribuicaoProcesso") or "")
     result = {
         "processNumber": number,
@@ -135,6 +131,66 @@ def process(html, number):
         if key:
             result[key] = rows
     return result
+
+
+def party_text(text):
+    """A party's or lawyer's name as shown, CPF masked (docs/padroes.md, section 5); None when empty."""
+    return sanitize_diagnostics(mask_cpf(" ".join(str(text or "").replace("\xa0", " ").split()))) or None
+
+
+def party_role(text):
+    """The role as the page prints it, without the trailing colon (``"Apelante:"`` -> ``"Apelante"``)."""
+    return " ".join(str(text or "").replace("\xa0", " ").split()).rstrip(":").strip() or None
+
+
+def party(role, name):
+    """One party in the common shape: ``{pole, role, name}``; the consultation shows no CPF/CNPJ, so no taxId."""
+    role = party_role(role)
+    return {"pole": party_pole(role), "role": role, "name": party_text(name)}
+
+
+def party_cell(role, cell):
+    """A detail page's party row: the name, then each "Advogado:"/"Advogada:" label (``span.mensagemExibindo``)
+    followed by a lawyer's name."""
+    texts, current = [], []
+    for node in cell.children:
+        if getattr(node, "name", None) == "span" and "mensagemExibindo" in (node.get("class") or []):
+            texts.append(current)
+            current = []
+        elif getattr(node, "name", None) is None:
+            current.append(str(node))
+        elif node.name not in ("br", "input"):
+            current.append(node.get_text(" ", strip=True))
+    texts.append(current)
+    lawyers = [name for name in (party_text(" ".join(text)) for text in texts[1:]) if name]
+    return {**party(role, " ".join(texts[0])), "advogados": lawyers}
+
+
+# Roles by pole, as e-SAJ prints them, in full or abbreviated ("Reqte", "Exectdo", "Apelada:"), lowercase without
+# accents. Exact names first, then prefixes; passive before active, because "autoridade coatora" starts with "autor".
+PASSIVE_ROLES = frozenset({"reu", "re", "rea"})
+PASSIVE_PREFIXES = (
+    "reqd", "requerid", "execut", "exectd", "apelad", "apdo", "apda", "agravad", "agravd", "embargad", "embargd",
+    "impetrad", "recorrid", "recdo", "recda", "reclamad", "reclamd", "demandad", "querelad", "promovid", "suscitad",
+    "denunciad", "devedor", "autoridade", "coator",
+)  # fmt: skip
+ACTIVE_PREFIXES = (
+    "reqte", "requerent", "autor", "exeq", "apelant", "apte", "agravant", "agravte", "embargant", "embargte",
+    "impetrant", "impette", "recorrent", "recte", "reclamant", "reclamte", "demandant", "querelant", "promovent",
+    "suscitant", "denunciant", "credor",
+)  # fmt: skip
+
+
+def party_pole(role):
+    """``active``, ``passive`` or ``other`` (lawyers, interested parties, experts) for a role as e-SAJ prints it."""
+    import unicodedata
+
+    plain = unicodedata.normalize("NFKD", role or "").encode("ascii", "ignore").decode("ascii").lower().strip()
+    if plain in PASSIVE_ROLES or plain.startswith(PASSIVE_PREFIXES):
+        return "passive"
+    if plain.startswith(ACTIVE_PREFIXES):
+        return "active"
+    return "other"
 
 
 # The detail page's fields by element id: first instance (distribution, control number, area, value) and second
@@ -471,6 +527,8 @@ def listing_row(row, prefix):
 
     # The second instance names the same blocks differently (nomeParticipante, assuntoProcesso, dataLocalDistribuicao).
     received = text(".dataLocalDistribuicaoProcesso, .dataLocalDistribuicao") or ""
+    shown = row.select_one(".nomeParte, .nomeParticipante")
+    role, name = text(".tipoDeParticipacao"), shown.get_text(" ", strip=True) if shown else None
     date = DATE.search(received)
     place = received[date.end() :] if date else received
     return dated(
@@ -478,10 +536,8 @@ def listing_row(row, prefix):
             "processNumber": number.group(0) if number else None,
             "codigo": query.get("processo.codigo", [None])[0],
             "foro": query.get("processo.foro", [None])[0],
-            "parte": {
-                "papel": (text(".tipoDeParticipacao") or "").rstrip(":").strip() or None,
-                "nome": text(".nomeParte, .nomeParticipante"),
-            },
+            "partes": [party(role, name)] if party_text(name) else [],
+            "parte": {"papel": party_role(role), "nome": party_text(name)},
             "classe": text(".classeProcesso"),
             "assunto": text(".assuntoPrincipalProcesso, .assuntoProcesso"),
             "recebidoEm": date.group(0) if date else None,

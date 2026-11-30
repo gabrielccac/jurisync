@@ -86,6 +86,52 @@ def test_the_first_instance_page_gives_its_extra_fields_and_blocks():
     assert result["audiencias"] == []
 
 
+def test_parties_come_in_the_common_shape_with_their_lawyers_and_cpf_masked():
+    # Real shape (TJAL/TJSP, 2026-11-30): the role in span.tipoDeParticipacao, the name, then one span.mensagemExibindo
+    # label per lawyer; names and numbers here are invented.
+    page = fixture("cpopg_show.html").replace(
+        '<tr class="fundoClaro"><td class="label">Reqdo</td><td class="nomeParteEAdvogado">Empresa Exemplo S.A.</td></tr>',
+        '<tr class="fundoClaro"><td class="label"><span class="mensagemExibindo tipoDeParticipacao">Apelada:'
+        '&nbsp;</span></td><td class="nomeParteEAdvogado">Beltrana Exemplo CPF 123.456.789-09 <br/>'
+        '<span class="mensagemExibindo">Advogado:&nbsp;</span>Advogado Exemplo&nbsp;<input type="hidden"/><br/>'
+        '<span class="mensagemExibindo">Advogada:&nbsp;</span>Advogada Exemplo&nbsp;</td></tr>',
+    )
+    assert parsers.process(page, NUMBER)["parties"] == [
+        {"pole": "active", "role": "Reqte", "name": "Fulana de Tal", "advogados": []},
+        {
+            "pole": "passive",
+            "role": "Apelada",
+            "name": "Beltrana Exemplo CPF 123.***.***-09",
+            "advogados": ["Advogado Exemplo", "Advogada Exemplo"],
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("role", "pole"),
+    [
+        ("Reqte", "active"),
+        ("Exequente", "active"),
+        ("Autor", "active"),
+        ("Apelante:", "active"),
+        ("Agravte", "active"),
+        ("Reqda", "passive"),
+        ("Réu", "passive"),
+        ("Ré", "passive"),
+        ("Executada", "passive"),
+        ("Exectdo", "passive"),
+        ("Apelada:", "passive"),
+        ("Autoridade Coatora", "passive"),
+        ("Recorrido", "passive"),
+        ("Interessado", "other"),
+        ("Advogado", "other"),
+        (None, "other"),
+    ],
+)
+def test_party_pole_reads_full_and_abbreviated_roles(role, pole):
+    assert parsers.party_pole(parsers.party_role(role)) == pole
+
+
 def test_future_hearings_are_read_by_their_header():
     page = fixture("cpopg_show.html").replace(
         '<tr><td id="processoSemAudiencias">Não há Audiências futuras vinculadas a este processo.</td></tr>',
