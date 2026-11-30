@@ -109,6 +109,14 @@ class NotConfigured(JurisyncError, RuntimeError):
         super().__init__(with_setting(message, setting), **options)
 
 
+class NotEnabled(JurisyncError, PermissionError):
+    """Something this install cannot do where it runs (an A3 login on the hosted server); only support changes it."""
+
+    code = "not_enabled"
+    actor = OPERATOR
+    next_step = "não repita; peça ao usuário para acionar o suporte do Jurisync, que habilita isto."
+
+
 class WritesDisabled(JurisyncError, PermissionError):
     """A write the office has not enabled. ``setting`` is the grant variable."""
 

@@ -3,7 +3,8 @@
 
 The vault keeps the same variable names a local ``.env`` uses, so the connectors need no hosted-specific code:
 
-* certificate (office-wide): ``PJE_A1_P12`` (file bytes) and ``PJE_A1_PIN``;
+* certificate (office-wide): ``PJE_A1_P12`` (file bytes) and ``PJE_A1_PIN``; a system may have its own
+  (``ESAJ_A1_P12``, ``PROJUDI_A1_P12``, ``STJ_A1_P12``, with its ``_A1_PIN`` or the shared one);
 * per portal, by its env prefix: ``<PREFIX>_USERNAME``/``_PASSWORD`` for the password login, ``<PREFIX>_CERT=true`` to
   use the certificate on a portal registered for passwords, and ``<PREFIX>_2FA_DATA`` for the authenticator the SSO asks.
 
@@ -88,13 +89,24 @@ def read_certificate(data, pin):
     )
 
 
-def certificate_info(values, files):
-    if A1_FILE not in files:
-        return None
-    try:
-        return read_certificate(files[A1_FILE], values.get(A1_PIN, ""))
-    except ValueError:
-        return None
+def certificate_names(files):
+    """The A1 files in a vault: the office's shared one first, then those a system has for itself
+    (``<PREFIX>_A1_P12``, read by ``core.certificate.credential_names``)."""
+    own = sorted(name for name in files if name.endswith("_A1_P12") and name != A1_FILE)
+    return [*([A1_FILE] if A1_FILE in files else []), *own]
+
+
+def certificates(values, files):
+    """``[(file name, CertificateInfo)]`` of every A1 in a vault; the info is None when the file does not open with
+    the PIN the login would use (its own ``<PREFIX>_A1_PIN``, else the shared one)."""
+    found = []
+    for name in certificate_names(files):
+        pin = values.get(name.removesuffix("_P12") + "_PIN") or values.get(A1_PIN, "")
+        try:
+            found.append((name, read_certificate(files[name], pin)))
+        except ValueError:
+            found.append((name, None))
+    return found
 
 
 # Authenticator
@@ -254,13 +266,23 @@ def check_targets():
     return (*served_portals(), *SERVICES)
 
 
-def check(target):
+def check(target, ask_code=None):
     """Log in to a portal, ADVBOX or Juridiq with the current credential scope. Raises on failure.
 
     A fresh login is forced: a cached cookie or token would otherwise pass without proving the new password.
+    ``ask_code(emails)`` (the operator's terminal, with the lawyer at hand) answers a code the login mails (tjnet);
+    without it that login stops with ``code_required``.
     """
     if target in portals.keys("pje"):
         return check_login(target)
+    if target in portals.keys("tjnet"):
+        from jurisync.connectors.tjnet import client, server
+
+        # The login keeps its session on disk (client.save_session): the server's next call opens the panel with it
+        # instead of mailing the lawyer another code.
+        client.forget_session(target)
+        pool_login(server.sessions, target, lambda key: client.login(key, ask_code=ask_code)).close()
+        return None
     if target in served_portals():
         return registry.of_portal(target).sessions().check(target)
     if target == "advbox":
@@ -290,6 +312,10 @@ def forget(target):
     if target in served_portals():
         try:
             registry.of_portal(target).sessions().forget(target)
+            if target in portals.keys("tjnet"):
+                from jurisync.connectors.tjnet.client import forget_session
+
+                forget_session(target)
         except ImportError:  # a connector whose optional dependencies are not installed has no login to drop
             pass
         return None

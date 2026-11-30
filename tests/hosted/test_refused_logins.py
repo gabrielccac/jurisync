@@ -148,7 +148,7 @@ class OperatorCheckTest(StoredCase):
         self.assertEqual(len(self.store.refusals()), 1)  # the server will wait too
         ok, said = self.check(portal, vault=self.vault)
         self.assertEqual((ok, portal.sent), (False, 1))  # not sent again
-        self.assertIn("no new login was attempted", said[-2])
+        self.assertIn("no new login was attempted", said[-1])
         portal.reason = None
         ok, _ = self.check(portal, vault=self.vault, no_wait=True)  # the operator's own decision to try now
         self.assertEqual((ok, portal.sent), (True, 2))
