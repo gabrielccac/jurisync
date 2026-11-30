@@ -294,9 +294,10 @@ def read_pauta(session, portal, date_from, date_to, max_pages=MAX_PAGES):
     url = config.url(PAUTA_PATH)
     try:
         html = response_html(jsf.get(session, url, label="PJe pauta de audiência"))
-    except (SessionExpired, RuntimeError):
+    except SessionExpired:
         # Live (TRF3 2G and TRF5 2G, 30/11/2026) the page sends the lawyer to the login while the session still opens
-        # every other page: the account's panel does not offer it, and logging in again would not change that.
+        # every other page: the account's panel does not offer it, and logging in again would not change that. Any other
+        # failure (5xx, a redirect elsewhere) stays the transient error it was.
         if not is_authenticated(session, portal):
             raise
         raise NotSupported(

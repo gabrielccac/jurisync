@@ -179,13 +179,25 @@ def test_a_pauta_the_account_cannot_open_is_not_available_without_a_new_login():
         audiencias.read_pauta(Mock(), "trf3-2g", "2026-11-27", "2027-02-25")
     assert raised.value.code == "not_available"
     assert post.call_count == 0
-    for error in (redirect, RuntimeError("PJe pauta de audiência redirected; session may have expired")):
+    with (
+        patch.object(audiencias.jsf, "get", side_effect=redirect),
+        patch.object(audiencias, "is_authenticated", return_value=False),
+        pytest.raises(SessionExpired),
+    ):
+        audiencias.read_pauta(Mock(), "trf5-2g", "2026-11-27", "2027-02-25")
+
+
+def test_a_pauta_server_error_stays_a_transient_error_even_with_a_valid_session():
+    for status, headers in ((503, {}), (302, {"Location": "https://pje.example.jus.br/pje/erro.seam"})):
+        session = Mock()
+        session.get.return_value = Mock(status_code=status, content=b"<html>erro</html>", headers=headers, url=None)
         with (
-            patch.object(audiencias.jsf, "get", side_effect=error),
-            patch.object(audiencias, "is_authenticated", return_value=False),
-            pytest.raises(type(error)),
+            patch.object(audiencias, "is_authenticated", return_value=True) as alive,
+            pytest.raises(RuntimeError) as raised,
         ):
-            audiencias.read_pauta(Mock(), "trf5-2g", "2026-11-27", "2027-02-25")
+            audiencias.read_pauta(session, "trf3-2g", "2026-11-27", "2027-02-25")
+        assert not isinstance(raised.value, NotSupported)
+        assert alive.call_count == 0
 
 
 def test_read_pauta_refuses_a_reversed_interval_and_panels_without_it():
