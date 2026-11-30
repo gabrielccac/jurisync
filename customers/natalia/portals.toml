@@ -5,7 +5,7 @@
 # QR 1de2 profiles: PDPJ/PJE, Eproc/TRF6, GERID/INSS, Eproc/TJM, Eproc/TJRJ,
 # Projudi/Projudi, Eproc/TRF2, PDPJ/<CPF do titular>, Eproc/TJSP, Eproc/TJMS.
 # Every PJe portal uses OTP profile index 0 (PDPJ/PJE); the eproc username is the CPF with digits only.
-# Her list has 32 portals; the 7 at the end have no connector yet. Validation: VALIDACAO-2026-11-19.md.
+# Her list has 32 portals; the 7 at the end have no connector yet.
 
 # --- Eproc (password route; TRF6 password still refused on 19/11) ---
 [trf6-1g]

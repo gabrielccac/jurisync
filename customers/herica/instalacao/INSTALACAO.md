@@ -9,7 +9,7 @@
   Ficaram de fora TRF6 1G/2G (falta usuário e senha) e TJTO 1G/2G (o tribunal não publica o endereço de login por
   certificado).
 
-Tribunais no pacote (49 logins; validação completa em 17/11, ver `../VALIDACAO-2026-11-17.md`):
+Tribunais no pacote (49 logins; validação completa em 17/11):
 - **PJe (27):** TRF1, TRF3, TRF5 (1º e 2º grau); TJBA, TJCE (1º e 2º), TJDFT, TJES (1º e 2º), TJMA, TJMT (1º e 2º),
   TJPA, TJPB, TJPE, TJAP, TJRN (1º e 2º), TJRO (1º e 2º), TJPI (1º e 2º).
 - **Eproc (19):** TRF2 (RJ, ES, 2º grau), TRF4 (RS, SC, PR, 2º grau), TJSP (1º e 2º), TJSC (1º e 2º), TJRJ, TJRS,
