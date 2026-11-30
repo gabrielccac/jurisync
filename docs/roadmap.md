@@ -24,7 +24,7 @@ Documento único de planejamento. Substitui `implementation-plan.md`, `rollout-p
   `hosted/` leem. Ferramentas de rascunho do PJe (`pje_draft_*`) só na máquina do escritório; escrita de ADVBOX e
   Juridiq só com `ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` do próprio escritório.
 
-**Conectores** (`registry.py`): PJe (inclusive PJe-JT/KZ), Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe, DJEN, ADVBOX,
+**Conectores** (`registry.py`): PJe (inclusive PJe-JT/KZ), Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe, tjnet (Portal do Advogado do TJSE), DJEN, ADVBOX,
 Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local) e o cliente MindChat
 (`connectors/mindchat/api.py`, usado pelo fluxo de petições).
 
@@ -32,11 +32,9 @@ Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local) 
 `nenhuma`, `dada`, `pendente` ou `desconhecida`, com `aviso` em português para repassar ao usuário. Ler pode dar
 ciência; o usuário sempre fica sabendo o que a leitura fez. Por sistema, hoje:
 
-- PJe, Eproc, Projudi (todos), e-SAJ, JPe e Tucujuris: um ato pendente volta como `pendente` (nada aberto) até o
-  usuário concordar (`acknowledgeCiencia=true`; no PJe e no Eproc também `[pje]`/`[eproc]` `ciencia_on_read =
-  "allow"` no `settings.toml`). O Eproc abria sempre os documentos pedidos até 27/11/2026 (decisão de 09/11, revista
-  no JURI-21; ver `docs/connectors/eproc-coverage.md`). Nenhum
-  sistema bloqueia sem saída (decisão de 25/11/2026): quem decide é o usuário, pelo agente.
+- Todos os portais só informam: nenhuma leitura é recusada por ciência pendente (decisão do Gabriel de 30/11/2026,
+  JURI-31, que retirou as travas com `acknowledgeCiencia` e `ciencia_on_read`). Quem decide é o agente do cliente,
+  com a instrução do usuário; `docs/padroes.md` (seção 4) tem a regra.
 - e-SAJ: se o próprio portal pedir a confirmação de recebimento (`receipt_required`), ela ainda é feita no portal.
 - STJ: nada ali registra ciência.
 

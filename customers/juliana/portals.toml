@@ -163,7 +163,7 @@ secrets = ["ESAJ_A1_P12|PJE_A1_P12", "ESAJ_A1_PIN|PJE_A1_PIN"]
 # 25/11: TJRS aceitou o A1; no TJPR vale a 2ª conta "Eproc/TJPR" do autenticador (1G e 2G); TRF6 (eproc) entra com o A1.
 # Pendentes: Eproc TJTO (o servidor de certificado do tribunal recusa a conexão; falta usuário e senha), Projudi TJPR,
 # TJRR e TJAM (CPF e senha) e PJe TRF6 (login ok, portal ainda não cadastrado).
-# Sem conector: Eproc TJAL e TJSE, Projudi TJBA.
+# Sem conector: Eproc TJAL e Projudi TJBA. (Eproc TJSE ganhou conector em 30/11/2026, JURI-32; não configurado aqui.)
 
 [env]
 set = { TJSP_1G_USER_PROFILE = "MG144366", TJSP_2G_USER_PROFILE = "MG144366", TJGO_1G_USER_PROFILE = "MG144366" }

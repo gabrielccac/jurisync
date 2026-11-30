@@ -787,3 +787,52 @@ class Trf6BrowserEntryTest(unittest.TestCase):
         self.assertEqual(session.calls[0][3], "/tmp/a1.pem")  # only the certificate host gets the A1
         self.assertIsNone(session.calls[2][3])
         self.assertEqual(session.calls[2][2], {"otp": "123456", "login": "Sign In"})  # never saveDevice
+
+
+class TjseTests(unittest.TestCase):
+    """TJSE: PDPJ broker to TJSE's Keycloak (sso-cloud.tjse.jus.br), certificate on port 8443 of that host."""
+
+    LOGIN = "https://sso-cloud.tjse.jus.br/realms/eproc/protocol/openid-connect/auth?client_id=cnj.jus.br&state=s"
+    BUTTON = "<button onclick=\"document.location.host = 'sso-cloud.tjse.jus.br:8443';\"></button>"
+
+    def test_both_instances_are_registered(self):
+        for key, host in (("tjse-1g", "eproc1g.tjse.jus.br"), ("tjse-2g", "eproc2g.tjse.jus.br")):
+            config = portals.eproc(key)
+            self.assertEqual((config.host, config.root, config.justice, config.region), (host, "/eproc/", "8", "25"))
+            self.assertEqual(config.auth, "certificate_totp")
+        self.assertEqual(portals.for_process("0000001-00.2025.8.25.0001")[0].tribunal, "TJSE")
+
+    def test_certificate_button_keeps_the_host_and_moves_to_its_port(self):
+        config = portals.eproc("tjse-1g")
+        url = certificate._certificate_url(self.BUTTON, self.LOGIN, config)
+        self.assertEqual(url, self.LOGIN.replace("sso-cloud.tjse.jus.br", "sso-cloud.tjse.jus.br:8443"))
+
+    def test_the_extra_port_is_only_tjses_and_only_on_its_sso(self):
+        certificate.require_login_url(portals.eproc("tjse-2g"), "https://sso-cloud.tjse.jus.br:8443/realms/eproc")
+        refused = (
+            (portals.eproc("tjse-1g"), "https://eproc1g.tjse.jus.br:8443/eproc/"),
+            (portals.eproc("tjse-1g"), "https://sso-cloud.tjse.jus.br:8444/realms/eproc"),
+            (portals.eproc("tjac-1g"), "https://sso.tjac.jus.br:8443/realms/eproc"),
+        )
+        for config, url in refused:
+            with self.subTest(url=url), self.assertRaises(UnsafeUrlError):
+                certificate.require_login_url(config, url)
+
+    def test_a_certificate_without_a_user_in_the_realm_is_not_registered(self):
+        refusal = (
+            '<div class="alert alert-error"><span class="kc-feedback-text">'
+            "X509 certificate authentication's failed. Invalid user</span></div>"
+            '<form id="kc-form-login" action="https://sso-cloud.tjse.jus.br/realms/eproc/login-actions/authenticate">'
+            "</form>"
+        )
+        steps = [
+            ("GET", "https://eproc1g.tjse.jus.br/eproc/", page(self.LOGIN, self.BUTTON)),
+            (
+                "GET",
+                "https://sso-cloud.tjse.jus.br:8443/",
+                page(self.LOGIN.replace(".jus.br/", ".jus.br:8443/"), refusal),
+            ),
+        ]
+        with self.assertRaises(certificate.LoginRejected) as raised:
+            LoginFlowTest.run_login(self, "tjse-1g", steps, {})
+        self.assertEqual(raised.exception.reason, "not_registered")

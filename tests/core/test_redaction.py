@@ -14,6 +14,11 @@ from jurisync.core.redaction import mask_cpf
         ("PARTE - CPF: 123.456.789-09 (AUTOR)", "PARTE - CPF: 123.***.***-09 (AUTOR)"),
         ("PARTE - CPF: 123456789-09 (AUTOR)", "PARTE - CPF: 123******09 (AUTOR)"),
         ("PARTE - CPF: 12345678909", "PARTE - CPF: 123******09"),
+        ("Cadastro de Pessoas Físicas: 12345678909", "Cadastro de Pessoas Físicas: 123******09"),
+        (
+            "Cadastro Nacional de Pessoas Jurídicas: 12345678000190",
+            "Cadastro Nacional de Pessoas Jurídicas: 12345678000190",
+        ),
         ("12.345.678/0001-90", "12.345.678/0001-90"),
         ("12345678000190", "12345678000190"),
         ("5000001-23.2026.4.04.0000", "5000001-23.2026.4.04.0000"),
@@ -26,3 +31,11 @@ from jurisync.core.redaction import mask_cpf
 )
 def test_mask_cpf(value, expected):
     assert mask_cpf(value) == expected
+
+
+def test_mask_email_keeps_the_first_letter_and_the_domain():
+    from jurisync.core.redaction import mask_email
+
+    assert mask_email("fulana.teste@example.com") == "f***@example.com"
+    assert mask_email("contato: a@b.example.org; ok") == "contato: a***@b.example.org; ok"
+    assert mask_email(None) is None and mask_email("sem e-mail") == "sem e-mail"

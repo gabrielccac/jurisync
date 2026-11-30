@@ -126,6 +126,8 @@ class PortalRegistryTest(unittest.TestCase):
                 "tjsc-2g",
                 "tjac-1g",
                 "tjac-2g",
+                "tjse-1g",
+                "tjse-2g",
                 "tjto-1g",
                 "tjto-2g",
                 "tjsp-1g",

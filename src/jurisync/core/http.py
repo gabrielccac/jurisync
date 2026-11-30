@@ -21,8 +21,8 @@ class UnsafeUrlError(RuntimeError):
     pass
 
 
-def require_url(value, *, hosts, path=None, path_prefix=None, label="portal", allow_fragment=True):
-    """Accept only https on an allowed host and default port, without credentials.
+def require_url(value, *, hosts, path=None, path_prefix=None, label="portal", allow_fragment=True, ports=(None, 443)):
+    """Accept only https on an allowed host and port (the default one unless ``ports`` says more), without credentials.
 
     ``path`` requires an exact path; ``path_prefix`` a path prefix.
     Returns the URL unchanged.
@@ -36,7 +36,7 @@ def require_url(value, *, hosts, path=None, path_prefix=None, label="portal", al
     if (
         parts.scheme.lower() != "https"
         or host not in hosts
-        or port not in (None, 443)
+        or port not in ports
         or parts.username
         or parts.password
         or ";" in parts.path

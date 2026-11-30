@@ -139,6 +139,7 @@ LOGIN = {
     "not_registered": (USER, False),
     "blocked": (USER, False),
     "captcha": (AGENT, True),
+    "code_required": (USER, True),
     "portal_unavailable": (AGENT, True),
     "login_missing": (SETUP, False),
     "unexpected": (OPERATOR, False),

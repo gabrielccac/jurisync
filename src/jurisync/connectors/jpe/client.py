@@ -29,6 +29,7 @@ the reading (the ciência). A page that asks for the justification of a third-pa
 (``ThirdPartyAccess``) and nothing is submitted.
 """
 
+import base64
 import re
 import time
 from dataclasses import dataclass, field
@@ -36,8 +37,9 @@ from urllib.parse import urlencode, urljoin, urlsplit
 
 from curl_cffi import requests
 
-from jurisync import portals
+from jurisync import customers, portals
 from jurisync.connectors.jpe import parsers
+from jurisync.core.certificate import issuer_path, java_pkipath64, load_configured, sign_mensagem
 from jurisync.core.documents import read_limited
 from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
 from jurisync.core.jsf import a4j_submit, jsf_data, response_html
@@ -54,7 +56,13 @@ SSO_REFUSED = (
     "login próprio do JPe (TJMG_JPE_2G_LOGIN) ou peça ao TJMG que corrija o client jpe-tjmg-2g"
 )
 CPF = re.compile(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}")
-ROUTES = {"pdpj": "sso", "sso": "sso", "jpe": "jpe", "proprio": "jpe", "own": "jpe"}
+ROUTES = {
+    "pdpj": "sso", "sso": "sso", "jpe": "jpe", "proprio": "jpe", "own": "jpe",
+    "certificado": "certificate", "certificate": "certificate", "a1": "certificate",
+}  # fmt: skip
+CERTIFICATE_METHODS = {"certificate_challenge", "certificate_totp", "certificate_mtls"}
+# What PJeOffice sends in its ``versao`` header (the PJe connector's legacy login sends the same).
+PJEOFFICE_VERSION = "2.5.16"
 
 
 class JpeError(RuntimeError):
@@ -120,17 +128,20 @@ def config():
 
 
 def auth_route(portal):
-    """``"jpe"`` (own login) or ``"sso"`` (PDPJ), from the configuration alone.
+    """``"certificate"`` (A1), ``"jpe"`` (own login) or ``"sso"`` (PDPJ), from the configuration alone.
 
-    ``<PREFIX>_AUTH`` (``jpe``/``pdpj``) decides when set. Otherwise a ``<PREFIX>_LOGIN`` means the JPe's own login,
+    ``<PREFIX>_AUTH`` (``certificado``/``jpe``/``pdpj``) decides when set, then a certificate method declared for this
+    portal in the customer's ``portals.toml``. Otherwise a ``<PREFIX>_LOGIN`` means the JPe's own login,
     and a CPF in ``<PREFIX>_USERNAME`` means the PDPJ. A USERNAME that is not a CPF is an error: it is probably the
     JPe Login put in the wrong variable, and sending it to the PDPJ would only cost a failed attempt.
     """
     chosen = portal.env("AUTH").strip().lower()
     if chosen:
         if chosen not in ROUTES:
-            raise MissingCredentials(f"{portal.env_name('AUTH')} must be 'jpe' (own login) or 'pdpj'")
+            raise MissingCredentials(f"{portal.env_name('AUTH')} must be 'certificado', 'jpe' (own login) or 'pdpj'")
         return ROUTES[chosen]
+    if customers.declared_method(portal) in CERTIFICATE_METHODS:
+        return "certificate"
     if portal.env("LOGIN"):
         return "jpe"
     username = portal.env("USERNAME").strip()
@@ -275,12 +286,13 @@ def _jsfcljs(script):
     return form_id, dict(pairs)
 
 
-def click(session, page, element, *, kind, stream=False, ignore_text=False):
+def click(session, page, element, *, kind, stream=False, ignore_text=False, fields=None):
     """Activate one control the way the browser would, after the guard.
 
     A plain link is a GET; a JSF commandLink posts its form; a RichFaces control posts its form as an Ajax request
-    (``AJAXREQUEST``). Returns the answer as a ``Page`` (an Ajax answer keeps ``base`` = the full page), or the raw
-    streamed response when ``stream`` is set (downloads).
+    (``AJAXREQUEST``), with ``fields`` overriding values of the posted form (a pager's page number). Returns the
+    answer as a ``Page`` (an Ajax answer keeps ``base`` = the full page), or the raw streamed response when ``stream``
+    is set (downloads).
     """
     if parsers.is_forbidden(element, ignore_text=ignore_text):
         raise UnsafeAction(f"refused: the {kind} control looks like an action that changes something in JPe")
@@ -298,6 +310,7 @@ def click(session, page, element, *, kind, stream=False, ignore_text=False):
         form, source = _form_of(page, form_id)
         data = _form_data(form, source, page)
         data.update(parameters)
+        data.update(fields or {})
         control = re.search(r"'similarityGroupingId':'([^']+)'", script)
         if control:
             data.setdefault(control.group(1), control.group(1))
@@ -380,7 +393,11 @@ def login(portal_key=PORTAL, *, http_factory=requests.Session, clock=time.time, 
     """One login by the configured route. A refusal is ``LoginRejected`` (or ``SsoRefused``) and is never retried."""
     portal = portals.jpe(portal_key)
     route = auth_route(portal)
-    if route == "jpe":
+    a1 = None
+    if route == "certificate":
+        a1 = load_configured()  # (key, cert, chain); a missing A1 or PIN must not cost a login
+        username = password = account = None
+    elif route == "jpe":
         username, password = portal.env("LOGIN").strip(), portal.env("LOGIN_PASSWORD")
         if not username or not password:
             raise MissingCredentials(f"Set {portal.env_name('LOGIN')} and {portal.env_name('LOGIN_PASSWORD')}")
@@ -397,7 +414,9 @@ def login(portal_key=PORTAL, *, http_factory=requests.Session, clock=time.time, 
         if entry.status_code != 200 or not parsers.is_login_page(response_html(entry)):
             raise JpeError(f"JPe login page did not load (HTTP {entry.status_code})")
         html = response_html(entry)
-        if route == "jpe":
+        if route == "certificate":
+            landing = _certificate_login(http, portal, html, entry.url, a1)
+        elif route == "jpe":
             landing = _own_login(http, portal, html, entry.url, username, password)
         else:
             landing = _sso_login(http, portal, html, entry.url, username, password, account, clock=clock, sleep=sleep)
@@ -430,6 +449,44 @@ def _own_login(http, portal, html, page_url, username, password):
     if response.status_code != 200:
         raise JpeError(f"JPe login landed on HTTP {response.status_code}")
     return Page(response.url, landing)
+
+
+def _certificate_login(http, portal, html, page_url, a1):
+    """The "Certificado Digital" login as PJeOffice does it (``cnj.autenticador``), with the A1 in memory.
+
+    The page's script asks ``/rupe/loginCertificado`` for the signature mode (``tipoAssinatura=1``, PJeOffice), the
+    session cookie and a fresh challenge; PJeOffice signs the challenge (MD5withRSA) and posts ``assinatura`` and
+    ``cadeiaCertificado`` (Java PkiPath) to the same servlet with that cookie; the page then reloads into the lawyer's
+    area. No password and no authenticator code (seen live 30/11/2026).
+    """
+    if parsers.soup_of(html).find("form", id="formLoginCertificado") is None:
+        raise JpeError("JPe login page has no certificate login (formLoginCertificado)")
+    key, cert, chain = a1
+    servlet = require_jpe(portal, portal.url("loginCertificado"))
+    _send(http, portal, "GET", servlet + "?tipoAssinatura=1", referer=page_url, ajax=True)
+    challenge = _send(http, portal, "GET", servlet + "?gerarChallenge=true", referer=page_url, ajax=True)
+    mensagem = (challenge.text or "").strip()
+    if challenge.status_code != 200 or not mensagem or "<" in mensagem:
+        raise JpeError(f"JPe did not hand out a login challenge (HTTP {challenge.status_code})")
+    response = http.request(
+        "POST",
+        servlet,
+        data=urlencode({"assinatura": base64.b64encode(sign_mensagem(mensagem, key)).decode("ascii"),
+                        "cadeiaCertificado": java_pkipath64(issuer_path(cert, chain))}),
+        headers={"Content-Type": "application/x-www-form-urlencoded", "versao": PJEOFFICE_VERSION},
+        impersonate=impersonate_for(portal),
+        timeout=TIMEOUT,
+        allow_redirects=False,
+    )  # fmt: skip
+    log_request("POST", servlet, response.status_code)
+    if response.status_code != 200:
+        raise JpeError(f"JPe certificate servlet answered HTTP {response.status_code}")
+    landing = _follow(http, portal, _send(http, portal, "GET", page_url, referer=page_url))
+    page = response_html(landing)
+    if parsers.is_login_page(page) and not parsers.is_authenticated(page):
+        # The portal's text is left out: it can name the certificate holder.
+        raise LoginRejected("JPe did not accept the A1 certificate login", reason="certificate_refused")
+    return Page(landing.url, page)
 
 
 def _sso_login(http, portal, html, page_url, username, password, account, *, clock, sleep):

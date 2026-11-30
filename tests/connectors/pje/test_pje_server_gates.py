@@ -1,5 +1,5 @@
-"""The PJe MCP server's own gates: draft writes need PJE_ALLOW_DRAFT_WRITES, and a pending ciência is only given
-when the user agreed (acknowledgeCiencia, or the customer's ciencia_on_read = 'allow')."""
+"""The PJe MCP server's own gates: draft writes need PJE_ALLOW_DRAFT_WRITES. A pending ciência is no gate (JURI-31):
+the read happens and its ciencia block says what it did; a leftover acknowledgeCiencia is accepted and ignored."""
 
 import asyncio
 import contextlib
@@ -59,9 +59,6 @@ class PjeServerCase(unittest.TestCase):
         patcher = mock.patch.object(server, "sessions", pool)
         patcher.start()
         self.addCleanup(patcher.stop)
-        setting = mock.patch.object(server, "ciencia_on_read", return_value="ask")
-        self.ciencia_on_read = setting.start()
-        self.addCleanup(setting.stop)
 
 
 class DraftWriteGateTest(PjeServerCase):
@@ -135,27 +132,22 @@ class ReadDocumentsCienciaTest(PjeServerCase):
                 {"processNumber": NUMBER, "portal": "trf5-1g", "documentIds": ["456"], **arguments},
             )
 
-    def test_a_pending_communication_is_refused_until_the_user_agrees(self):
-        text, error = self.read()
-        self.assertTrue(error)
-        self.assertIn("acknowledgeCiencia=true", text)
-        self.session.get.assert_not_called()
-
-        result, error = self.read(acknowledgeCiencia=True)
-        self.assertFalse(error, result)
-        self.assertEqual(result["ciencia"]["estado"], "dada")
-        self.assertEqual(result["ciencia"]["intimacoes"][0]["expedienteId"], "9")
-        self.session.get.assert_called()
-
-    def test_the_customer_setting_decides_only_when_the_call_does_not(self):
-        self.ciencia_on_read.return_value = "allow"
+    def test_a_pending_communication_is_read_and_reported_dada(self):
         result, error = self.read()
         self.assertFalse(error, result)
         self.assertEqual(result["ciencia"]["estado"], "dada")
-        self.session.get.reset_mock()
-        text, error = self.read(acknowledgeCiencia=False)
-        self.assertTrue(error)
-        self.session.get.assert_not_called()
+        self.assertEqual(result["ciencia"]["intimacoes"][0]["expedienteId"], "9")
+        self.assertNotIn("acknowledgeCiencia", result)
+        self.session.get.assert_called()
+
+    def test_a_leftover_acknowledge_ciencia_is_ignored_with_a_note(self):
+        for value in (True, False):
+            self.session.get.reset_mock()
+            result, error = self.read(acknowledgeCiencia=value)
+            self.assertFalse(error, result)
+            self.assertEqual(result["ciencia"]["estado"], "dada")
+            self.assertIn("ignored", result["acknowledgeCiencia"])
+            self.session.get.assert_called()
 
 
 class ReadExpedienteAtoCienciaTest(PjeServerCase):
@@ -190,26 +182,39 @@ class ReadExpedienteAtoCienciaTest(PjeServerCase):
         self.assertFalse(error, result)
         return result
 
-    def test_a_pending_act_stays_closed_and_reports_pendente(self):
+    def test_a_pending_act_is_opened_and_reported_dada(self):
         result = self.read()
-        self.assertIn("ciência not yet registered", result["ato"]["error"])
-        self.assertEqual(result["ciencia"]["estado"], "pendente")
-        self.assertEqual(result["ciencia"]["intimacoes"][0]["expedienteId"], "9")
-        self.open_act.assert_not_called()
-
-    def test_with_acknowledge_ciencia_the_act_is_opened_and_reported_dada(self):
-        result = self.read(acknowledgeCiencia=True)
         self.assertNotIn("error", result["ato"])
         self.assertEqual(result["ciencia"]["estado"], "dada")
+        self.assertEqual(result["ciencia"]["intimacoes"][0]["expedienteId"], "9")
+        self.assertIn("informe o usuário", result["ciencia"]["aviso"])
         self.open_act.assert_called_once()
         self.assertIn("idProcessoParteExpediente=9", self.open_act.call_args.args[1])
 
-    def test_the_customer_setting_opens_it_unless_the_call_says_no(self):
-        self.ciencia_on_read.return_value = "allow"
-        self.assertEqual(self.read(acknowledgeCiencia=False)["ciencia"]["estado"], "pendente")
-        self.open_act.assert_not_called()
-        self.assertEqual(self.read()["ciencia"]["estado"], "dada")
+    def test_a_leftover_acknowledge_ciencia_false_does_not_keep_it_closed(self):
+        result = self.read(acknowledgeCiencia=False)
+        self.assertEqual(result["ciencia"]["estado"], "dada")
+        self.assertIn("ignored", result["acknowledgeCiencia"])
         self.open_act.assert_called_once()
+
+    def test_an_act_request_that_reached_pje_and_failed_is_desconhecida(self):
+        self.open_act.side_effect = RuntimeError("PJe expediente act returned HTTP 500")
+        result = self.read()
+        self.open_act.assert_called_once()
+        self.assertIn("HTTP 500", result["ato"]["error"])
+        self.assertEqual(result["ciencia"]["estado"], "desconhecida")
+        self.assertIn("HTTP 500", result["ciencia"]["motivo"])
+        self.assertIn("pode ter sido registrada", result["ciencia"]["aviso"])
+        self.assertEqual(result["ciencia"]["intimacoes"][0]["expedienteId"], "9")
+
+    def test_an_act_without_a_link_is_never_requested_and_stays_pendente(self):
+        unlinked = {**PENDING, "atoPath": None}
+        with mock.patch.object(search, "fetch_expedientes", side_effect=lambda *_: ([dict(unlinked)], True)):
+            result = self.read()
+        self.open_act.assert_not_called()
+        self.assertIn("no readable act link", result["ato"]["error"])
+        self.assertEqual(result["ciencia"]["estado"], "pendente")
+        self.assertNotIn("motivo", result["ciencia"])
 
 
 class WrongCourtBeforeLoginTest(PjeServerCase):

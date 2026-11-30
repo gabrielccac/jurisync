@@ -20,9 +20,16 @@ change between PJe versions.
 | Page | `formExpedientes:tbExpedientes:sc…` = page number | the `formExpedientes` filter and header fields | that page (40 rows) |
 | Search | `formExpedientes:btPesq`, container from its `onclick` | the filter fields filled in | the inbox filtered, paged as above |
 
-## Buckets are fixed, regions are not
+## Buckets are fixed per portal, regions are not
 
-The seven buckets are the same on every login (TRF1 and TRF5 alike). Under a bucket the tree
+The seven buckets are the same on every login of a portal (TRF1 and TRF5 alike). Some state courts add an
+eighth (JURI-26, 30/11/2026): TJBA "Pendente de ciência pelo judiciário", inserted at index 3 (the pending rows
+again, so its rows are `aguardando_*`), TJMT "Apenas pendentes de resposta" at the end (rows whose ciência is
+given) and TJMA "Ciência vencida - aguardando cálculo do prazo". Indexes therefore differ between portals:
+`pje_get_counters` gives each bucket its `situacao` (null when its rows are told apart one by one) and
+`pje_list_intimacoes` takes the situação as `bucket` (`prazo_vencido`, ...). PJe-JT has three buckets with
+its own ids (Acervo Geral 1, Meus Expedientes 2, Arquivados 5 on 1st degree or Baixados/Arquivados 6 on 2nd
+degree and TST) and classifies Meus Expedientes row by row. Under a bucket the tree
 depends on the profile: TRF5 has one branch per jurisdiction (`PE / Serra Talhada`, ...), each
 with a `Caixa de entrada` and, in Serra Talhada, a second inbox `RPV`; TRF1 has a single
 `Seção Judiciária do Distrito Federal` with `Caixa de entrada`. The reader expands branches
@@ -59,16 +66,14 @@ is not stored (rows keep the internal `processId` only).
 - TRF5 Serra Talhada, 626 rows: 16 pages, about 70 s. Filtering by expedition date first is much
   cheaper for a daily check.
 - Reading a pending communication's act (`pje_read_expediente_ato`) or its document
-  (`pje_read_documents`) may register the party's ciência and start the deadline, so only those
-  need permission: they are refused unless the caller passes `acknowledgeCiencia=true` with the
-  user's authorization, given now or in advance (e.g. a scheduled task's prompt). Everything else is read by default. If the Expedientes tab cannot be read
-  the check is skipped and `pje_read_documents` returns `cienciaChecked: false`. Whether PJe
-  really registers ciência on such a read has not been tested; the gate assumes it does.
-- Per customer: `customers/<name>/settings.toml` with `[pje] ciencia_on_read = "allow"` makes the
-  two tools read pending communications by default (`"ask"` is the default). An explicit
-  `acknowledgeCiencia` in the call always wins. Whenever a pending communication is read, the result
-  carries `ciencia.pendenteAoLer` (expedienteId, tipo, parte, prazoDias, limite) and an `aviso`, so
-  the skill can tell the user in chat and write it into the task.
+  (`pje_read_documents`) may register the party's ciência and start the deadline. Nothing is refused
+  for that (JURI-31, 30/11/2026): the tool descriptions say so, the rows carry `cienciaPendente`, and
+  the client's agent decides. Whenever a pending communication is read, the `ciencia` block is `dada`
+  with `intimacoes` (expedienteId, tipo, parte, prazoDias, limite) and an `aviso`, so the skill can
+  tell the user in chat and write it into the task. If the Expedientes tab cannot be read in full the
+  read happens and the block is `desconhecida` with a `motivo`. Whether PJe really registers ciência
+  on such a read has not been tested; the notice assumes it does. `acknowledgeCiencia` is accepted
+  and ignored for one cycle; `[pje] ciencia_on_read` is ignored.
 
 ## Acervo listing (`pje_list_processes`)
 

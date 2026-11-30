@@ -1,5 +1,24 @@
 # Projudi TJRR — exploração pública e plano do adapter
 
+## Validação ao vivo (2026-11-30, só leitura)
+
+Conta de uma cliente, CPF + senha + TOTP ("PROJUDI TJRR"). Três logins, todos aceitos de primeira, com autorização
+explícita para o 2º e o 3º (o 1º e o 2º pararam no conector, não no portal). O conector agora está ligado
+(`wired=True`) pelo mesmo adapter do TJPR (`tjpr.TjprAdapter`).
+
+| O quê | Observado |
+|---|---|
+| Entrada | A home tem uma só opção, "Acesso via SSO": `li.interno` com `tjpr/autenticacao.do?_tj=<token>` (no TJPR é `li.externo` com `autenticacao.do`). `Sso.entry_class` guarda a diferença. |
+| Keycloak | `keycloak.tjrr.jus.br/realms/projudi` (sem `/auth`): 1 POST de CPF + senha, 1 POST de TOTP, volta ao Projudi pelo `tjpr/autenticacao.do?code=...`. |
+| Menu | Vem nas chamadas `add_menu` do TJAM, não no `ul#main-menu` do TJPR. Mesmas seções e rótulos do TJAM (Ações 1º/2º Grau, Intimações, Citações, Audiências, Sessões 2º Grau, Buscas, Outros). |
+| Mesa do advogado, aba Intimações | Só o filtro `lidas` (Aguardando Ciência / Aguardando Cumprimento). **Não há** `destinoIntimacao` (Advogado/Sociedade). |
+| Mesa, aba Citações | **Sem filtro nenhum**. O conector lê uma lista só (`citacoes`) e conta toda linha como aguardando ciência (lado seguro). |
+| Listas validadas | `projudi_list_intimacoes` (3 listas da Mesa, completas), `projudi_list_processes` (ativos, 1º e 2º grau), `projudi_list_audiencias`, `projudi_list_movimentacoes`. |
+| `projudi_get_process` | ok num processo fora de qualquer lista pendente (a conta tinha 0 aguardando ciência), sem documentos; bloco `ciencia.estado = nenhuma`. |
+
+Nada foi aberto: nenhuma requisição a `intimacao.do`, a documento ou a arquivo.
+
+
 Levantamento **read-only** em **2026-11-05**, sem credenciais, sem cadastro e
 sem enviar formulários de autenticação. Cobre o portal
 `https://projudi.tjrr.jus.br/projudi/`, o Keycloak

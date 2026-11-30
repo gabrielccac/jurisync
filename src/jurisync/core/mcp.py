@@ -23,11 +23,12 @@ from jurisync.core import calls, errors, names, responses
 from jurisync.core.redaction import CPF_PATTERNS
 
 # Annotation presets: every tool takes one of these, never its own ToolAnnotations (docs/padroes.md, section 4).
-# They are hints for the client's confirmation prompts; the real guards (write grants, acknowledgeCiencia) stay here.
+# They are hints for the client's confirmation prompts; the real guards (write grants, route allowlists) stay here.
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 # Reads the portal and saves a file in the shared folder (or a local run folder); nothing changes in the portal.
 SAVES_FILE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 # Opens what may register a pending ciência: the deadline starts and cannot be undone. Every portal, the same rule.
+# The hint stays honest about that change in the portal; the server informs (ciencia block) instead of refusing.
 MAY_GIVE_CIENCIA = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
 )
