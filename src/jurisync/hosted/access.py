@@ -12,6 +12,7 @@ helpers for the office's own page (``authenticator_accounts``, ``single_account_
 yet: that page is planned, not built (docs/hosted.md).
 """
 
+import hashlib
 import hmac
 import io
 import threading
@@ -400,19 +401,18 @@ def stored_refusals(store, vault):
 
 
 def profile_stamp(customer):
-    """What changes whenever a customer's committed profile does: path, modification time and size of its
-    ``portals.toml`` and ``settings.toml`` (None for a file it lacks). ``()`` without a customer."""
+    """What changes whenever a customer's committed profile does: the path and a hash of the contents of its
+    ``portals.toml`` and ``settings.toml`` (None for a file it lacks); two small files, read on every request so that
+    no rewrite in place within one tick of the file system's clock goes unseen. ``()`` without a customer."""
     if not customer:
         return ()
     stamps = []
     for name in ("portals.toml", "settings.toml"):
         path = customers.customer_dir(customer) / name
         try:
-            stat = path.stat()
+            stamps.append((str(path), hashlib.sha256(path.read_bytes()).hexdigest()))
         except FileNotFoundError:
             stamps.append((str(path), None))
-        else:
-            stamps.append((str(path), stat.st_mtime_ns, stat.st_size))
     return tuple(stamps)
 
 
