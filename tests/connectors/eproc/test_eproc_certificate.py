@@ -506,6 +506,35 @@ class TjalTests(unittest.TestCase):
         self.assertEqual(session.calls[3][2], {"otp": "123456", "login": "Sign In"})
         self.assertEqual(result[2], "https://eproc1g.tjal.jus.br/eproc/controlador.php?acao=painel_adv_listar&hash=x")
 
+    def test_a_gateway_error_during_the_login_is_the_portal_down(self):
+        # 30/11/2026 (JURI-36): the PDPJ answered HTTP 502 ("Entrar em PDPJ") and the login was reported as unexpected.
+        x509 = (
+            '<form id="kc-x509-login-info" action="https://certificado-sso.tjal.jus.br/realms/certificado/'
+            'login-actions/authenticate?s=1"><input type="submit" name="login" value="Continuar"></form>'
+        )
+        otp = (
+            '<form id="kc-otp-login-form" action="https://sso.tjal.jus.br/realms/eproc/login-actions/authenticate?s=2">'
+            '<input name="otp"></form>'
+        )
+        entry = ("GET", "https://eproc1g.tjal.jus.br/eproc/", page(TJAL_SSO, TJAL_BUTTON))
+        certificate_host = "https://certificado-sso.tjal.jus.br/realms/certificado/"
+        down = "<html><head><title>Entrar em PDPJ</title></head></html>"
+        for status in (502, 503, 504):
+            flows = {
+                "at the certificate": [entry, ("GET", TJAL_BROKER, page(TJAL_SSO, down, status))],
+                "after the code": [
+                    entry,
+                    ("GET", TJAL_BROKER, page(certificate_host + "x", x509)),
+                    ("POST", certificate_host + "login-actions", page(TJAL_SSO, otp)),
+                    ("POST", "https://sso.tjal.jus.br/realms/eproc/login-actions/authenticate", page(TJAL_SSO, down, status)),
+                ],
+            }  # fmt: skip
+            for where, steps in flows.items():
+                with self.subTest(status=status, where=where), self.assertRaises(certificate.LoginFailed) as raised:
+                    LoginFlowTest.run_login(self, "tjal-eproc-1g", steps, {})
+                self.assertNotIsInstance(raised.exception, certificate.LoginRejected)
+                self.assertEqual(raised.exception.reason, "portal_unavailable")
+
     def test_tjms_first_instance_now_takes_the_keycloak_flow(self):
         self.assertNotIn("tjms-eproc-1g", certificate.LOCAL_CERTIFICATE)
         sso = "https://sso-eproc.tjms.jus.br/realms/eproc/protocol/openid-connect/auth?client_id=cnj.jus.br"
