@@ -25,8 +25,9 @@ are kept, so the plan can be edited and exported again.
 
 ``apply`` creates or updates each tenant, replaces its vault content with its bundle (without a login:
 the first login of each portal is ``jurisync-hosted portal check``, run one at a time), installs the profiles and adds
-the plan's users with generated passwords written to a new 0600 file per run (never appended to). Each user replaces
-that password at the first sign-in; deliver the file through a separate channel and delete it.
+the plan's users with generated passwords written to a new 0600 file per run (never appended to). No user is forced to
+replace that password: each may choose a new one on the sign-in page ("Quero trocar minha senha"). Deliver the file
+through a separate channel and delete it.
 """
 
 import json
@@ -47,6 +48,12 @@ SYSTEM_ORDER = tuple(registry.CONNECTORS)
 SERVICES = {name: registry.get(name).login for name in registry.SERVICES}
 # Not a check: it would only say the same. The client's code does it, in Claude (advbox_verify_device, newDevice=true).
 NO_DEVICE = "falta verificar o aparelho: pelo Claude do escritório, com o código que o ADVBOX envia ao e-mail da conta"
+# Not a check either: the login mails a code to the lawyer (tjnet), so it only passes with that person at hand. Left
+# out of the unattended round of check-office.sh, which stops at the first failure.
+CODE_BY_EMAIL = (
+    "o login envia um código ao e-mail do advogado: teste com a pessoa na linha (jurisync-admin portal check, que "
+    "pede o código) ou deixe para o primeiro uso no Claude do escritório (tjnet_verify_login_code)"
+)
 WRITE_GRANTS = tuple(connector.write_grant for connector in registry.CONNECTORS.values() if connector.write_grant)
 # Portals whose login meets a CAPTCHA the server answers with JURISYNC_CAPTCHA_API_KEY (or the captcha-ocr extra).
 CAPTCHA_PORTALS = {"tjes-1g": "AWS WAF"}
@@ -60,7 +67,7 @@ class OfficePlan:
     connectors: list = field(default_factory=list)
     endpoints: list = field(default_factory=list)  # paths the office adds: /tribunais/mcp, then /advbox/mcp, ...
     portals: list = field(default_factory=list)  # portal keys stored in the vault, plus advbox/juridiq
-    checks: list = field(default_factory=list)  # one `jurisync-hosted portal check` login each: every portal, service
+    checks: list = field(default_factory=list)  # one unattended `jurisync-hosted portal check` login each
     skipped: dict = field(default_factory=dict)  # portal -> reason
     notes: list = field(default_factory=list)
     renamed: dict = field(default_factory=dict)  # legacy name -> canonical name
@@ -136,11 +143,8 @@ def resolve_files(values, directory):
     return out
 
 
-def plan_office(customer, values, *, name=None, ready=None):
+def plan_office(customer, values, *, name=None):
     """The office's plan from its profile and the names in its own .env (values are only checked for presence)."""
-    from jurisync.hosted.app import TENANT_READY
-
-    ready = TENANT_READY if ready is None else ready
     setups = customers.load_setup(customer)
     mode, reason = customers.hosted_mode(customer)
     if mode == "local":
@@ -159,15 +163,15 @@ def plan_office(customer, values, *, name=None, ready=None):
         if is_a3(setup):
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
             continue
-        if config.system not in ready:
-            plan.skipped[key] = f"{config.system} ainda não atende vários escritórios no servidor"
-            continue
         missing = [group for group in setup.secrets if not group_present(group, values)]
         if missing:
             plan.skipped[key] = "faltam " + ", ".join(missing)
             continue
         plan.portals.append(key)
-        plan.checks.append(key)
+        if "password_email" in (setup.method, config.auth):
+            plan.notes.append(f"{key}: {CODE_BY_EMAIL}")
+        else:
+            plan.checks.append(key)
         if setup.method == "browser_totp":
             browsers += 1
         switch = a3_switch(config, values)
@@ -439,10 +443,12 @@ def replace_vault(store, vault, tenant, values, files, portal_keys, customer, sa
     bundle's copy is the office machine's, older; ``replace_renewed`` takes it anyway)."""
     from jurisync.hosted import cli
 
-    current_values, current_files = vault.get(tenant)
-    values = cli.keep_renewed(current_values, values, replace_renewed)
-    removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
-    vault.put(tenant, values, files)
+    with vault.locked(tenant):
+        current_values, current_files = vault.get(tenant)
+        values = cli.keep_renewed(current_values, values, replace_renewed)
+        removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
+        vault.put(tenant, values, files)
+    cli.forget_changed_sessions(store.tenant(tenant), (current_values, current_files), (values, files))
     store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
     if removed:

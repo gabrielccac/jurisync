@@ -164,10 +164,7 @@ class HostedAppTest(unittest.TestCase):
         def write() -> str:
             return "written"
 
-        with (
-            mock.patch.dict("jurisync.hosted.app.LOCAL_ONLY_TOOLS", {"fake": {"pje_fill_draft"}}),
-            mock.patch("jurisync.hosted.app.TENANT_READY", ("fake",)),
-        ):
+        with mock.patch.dict("jurisync.hosted.app.LOCAL_ONLY_TOOLS", {"fake": {"pje_fill_draft"}}):
             self.app, _ = build_app(BASE, self.store, self.vault, ["fake"], load=lambda name: (fake, None))
 
     def tearDown(self):
@@ -434,13 +431,12 @@ class OpenTenantTest(unittest.TestCase):
                 return {"tenant": credentials.tenant(), "pin": credentials.env("PJE_A1_PIN")}
 
             load = lambda name: (fake, None)  # noqa: E731
-            with mock.patch("jurisync.hosted.app.TENANT_READY", ("fake",)):
-                with self.assertRaises(ValueError):
-                    build_app(BASE, store, vault, ["fake"], load=load, open_tenant="nope")
-                with self.assertRaises(ValueError):  # no development flag
-                    build_app(BASE, store, vault, ["fake"], load=load, open_tenant="office-a")
-                with mock.patch.dict(os.environ, {"JURISYNC_HOSTED_DEV": "1"}):
-                    app, _ = build_app(BASE, store, vault, ["fake"], load=load, open_tenant="office-a")
+            with self.assertRaises(ValueError):
+                build_app(BASE, store, vault, ["fake"], load=load, open_tenant="nope")
+            with self.assertRaises(ValueError):  # no development flag
+                build_app(BASE, store, vault, ["fake"], load=load, open_tenant="office-a")
+            with mock.patch.dict(os.environ, {"JURISYNC_HOSTED_DEV": "1"}):
+                app, _ = build_app(BASE, store, vault, ["fake"], load=load, open_tenant="office-a")
             with TestClient(app, base_url=BASE) as client:
                 names, result = HostedAppTest.call_whoami(self, client, "sem-token")
         self.assertEqual(result, {"tenant": "office-a", "pin": "pin-a"})

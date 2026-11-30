@@ -127,14 +127,17 @@ Nada foi commitado, enviado ao GitHub ou protocolado.
   listadas e pede o `urlPasta` por código. Quando o "Visualizar autos" do
   `show.do` só abre o pedido de senha (`#liberarAutoPorSenha`, caso do TJAM:
   conta não vinculada ao processo), a resposta é `password_required`.
-- **Trava de intimação.** Antes de abrir a pasta (listar ou ler), o conector lê
-  as intimações do painel. Os códigos das que estão com `ciencia != true` são
-  resolvidos para números (`processos?cdsProcesso=...`, como faz o painel). Se
-  o processo estiver entre eles, a resposta é `intimacao_pending` e nada do
-  processo é aberto. Se a lista não puder ser lida ou algum código não for
-  resolvido, a trava também fecha. Nos dois casos `acknowledgeCiencia=true`
-  (decisão do usuário, 25/11/2026) abre e o bloco `ciencia` informa. A checagem `validarAberturaIntimacaoNaoRecebida`
-  antes do PDF continua.
+- **Trava de intimação (retirada em 30/11/2026, JURI-31).** Em 17/11 o conector
+  lia as intimações do painel antes de abrir a pasta e respondia
+  `intimacao_pending` quando o processo estava entre elas (com
+  `acknowledgeCiencia=true` a partir de 25/11). Hoje nada é segurado pelo
+  conector: `intimacoes.check_ciencia` consulta a lista "Manifestações /
+  ciência" do painel e só informa no bloco `ciencia` (`nenhuma`, com aviso
+  quando o processo tem prazo aberto, ou `desconhecida` quando a lista não pôde
+  ser lida). `acknowledgeCiencia` é aceito e ignorado por um ciclo. A checagem
+  do próprio portal (`validarAberturaIntimacaoNaoRecebida`) antes do PDF
+  continua: intimação ainda não recebida responde `receipt_required`, com
+  `ciencia.estado = "pendente"`, e a confirmação de recebimento fica no portal.
 - **Instância.** O painel devolve uma entrada por instância (`PG` e `SG`), em
   ordem variável. A de 1º grau é a escolhida; uma entrada só de 2º grau
   (`cposg`) deixa o `get_process` seguir pela consulta de 1º grau. Era a causa

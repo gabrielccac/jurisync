@@ -41,7 +41,7 @@ from jurisync.connectors.eproc.listas import (
     list_paradas,
     list_prepared,
 )
-from jurisync.core import certificate, ciencia, intimacao
+from jurisync.core import certificate, ciencia, credentials, intimacao
 from jurisync.core.mcp import (
     MAY_GIVE_CIENCIA,
     READ_ONLY,
@@ -68,12 +68,13 @@ sessions = SessionPool(login=authenticate, refresh=refresh_panel, close=lambda v
 
 
 def configured_portals():
-    """Eproc portals whose login is set in the current credentials; ``()`` when none is."""
+    """Eproc portals whose login is set in the current credentials; ``()`` when none is. An A3 portal is ready only
+    on the office's own computer: hosted, the token is not there (``a3.require_local``)."""
 
     def ready(config):
         method = auth_method(config.key)
         if method == "a3_totp":
-            login = True
+            login = not credentials.tenant()
         elif method.startswith("certificate"):
             login = certificate.is_configured()
         else:

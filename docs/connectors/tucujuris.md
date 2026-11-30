@@ -99,8 +99,8 @@ um detalhe responde `requer_chave_consumo`.
 ## Hosted
 
 As credenciais vêm de `portal.env` (com escopo de tenant), e o QR vira `2FA_DATA` no cofre. Isso combina com o padrão
-hosted. Mesmo assim, o conector **não** entrou em `TENANT_READY`, porque ainda não foi validado ao vivo. Ele entra lá
-depois de um login real e de uma leitura de processo e documento. Está registrado em `install/serve.py`
+hosted, e o servidor hospedado serve o conector como todos os do registro (`registry.py`). Falta a validação ao vivo a
+partir do servidor: um login real e uma leitura de processo e documento. Está registrado em `install/serve.py`
 (`jurisync-http tucujuris`), em `.mcp.json` e no script `jurisync-tucujuris`.
 
 ## Limites conhecidos (não verificados ao vivo)

@@ -70,12 +70,13 @@ DraftWriteStage = Literal[
 
 def configured_portals():
     """PJe portals this account can log in to: an authenticator plus the A1 (or the A3 token) where the portal takes
-    it, else a username and password. Empty when none is; read through the credential scope (the office, hosted)."""
+    it, else a username and password. Empty when none is; read through the credential scope (the office, hosted).
+    An A3 portal is ready only on the office's own computer: hosted, the token is not there (``a3.require_local``)."""
 
     def ready(key):
         config, method = portals.pje(key), auth_method(key)
         if method == "a3_totp":
-            return True
+            return not credentials.tenant()
         if config.pje1x:
             # PJe 1.x (no SSO): the A1 signs the login page's challenge and no authenticator code is asked.
             return method == "certificate_totp" and certificate.is_configured()

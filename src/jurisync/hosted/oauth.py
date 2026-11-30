@@ -3,6 +3,9 @@
 Built on the SDK's ``OAuthAuthorizationServerProvider``; the SDK serves the OAuth endpoints and checks PKCE, redirect
 URIs and client authentication. This module decides who the user is (e-mail + password of a tenant user) and records
 which tenant every code and token acts for. Access tokens last one hour; refresh tokens 30 days and rotate on use.
+A refresh token presented again after its rotation is refused and leaves a line in the office's audit trail. With
+``JURISYNC_REVOKE_REFRESH_REUSE=1`` it also revokes every token that descends from the same sign-in (a copy in someone
+else's hands); off by default until Claude's and ChatGPT's real behaviour has been watched in production.
 
 Anyone may register a client, but only with redirect URIs on Claude's or ChatGPT's hosts, on this machine, or on a
 host the operator allows in ``JURISYNC_OAUTH_REDIRECT_HOSTS``: a link that sends the code anywhere else is refused at
@@ -12,13 +15,16 @@ The sign-in is tied to the browser that opened ``/authorize``: that response set
 answers only to the browser holding it. A ``/login`` link passed to someone else is dead. A whole ``/authorize`` link
 passed to someone else still works, which is why the page names the client and the host that receives the access.
 
-A user whose password the operator set (new user, reset) chooses a new one before the code is issued; any user may do
-the same by ticking the box on the sign-in page.
+No user is forced to replace a password the operator set (``user add``, ``user password``, ``provision apply``): any
+user may choose a new one before the code is issued by ticking the box on the sign-in page. The forced step is still
+here for a user marked ``must_change`` in the store, which no command sets today.
 """
 
 import hashlib
 import hmac
 import html
+import logging
+import os
 import secrets
 import time
 from dataclasses import dataclass, replace
@@ -37,20 +43,31 @@ from mcp.server.auth.provider import (
 from mcp.server.transport_security import RequestBodyLimitMiddleware
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route, request_response
 
-from jurisync.hosted.store import MIN_PASSWORD
-from jurisync.hosted.throttle import client_address
+from jurisync.hosted.store import MIN_PASSWORD, client_name
+from jurisync.hosted.throttle import WINDOW, request_address
+
+log = logging.getLogger(__name__)
 
 SCOPE = "jurisync"
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 24 * 3600
 CODE_TTL = 300
+# A client that lost the answer of a refresh, or a second worker of the same client, may send the rotated token again:
+# inside this window (seconds) that is refused and nothing else happens. After it the reuse is recorded in the office's
+# audit, and the whole token family is revoked only when REVOKE_REUSE_VAR is on.
+REUSE_GRACE = 120
+REUSE_GRACE_VAR = "JURISYNC_REFRESH_REUSE_GRACE_SECONDS"
+REVOKE_REUSE_VAR = "JURISYNC_REVOKE_REFRESH_REUSE"
 PENDING_TTL = 600
 MAX_PENDING = 2000
 MAX_CLIENTS = 500
 MAX_CLIENT_INFO = 16 * 1024
+# Registrations one address may send per throttle window. Claude and ChatGPT register from their own servers, one
+# address for many offices, so this is far above a busy onboarding day and far below what fills the client table.
+MAX_REGISTRATIONS = 60
 PURGE_EVERY = 3600
 LOGIN_PATH = "/login"
 LOGIN_COOKIE = "jurisync_login_"
@@ -205,7 +222,8 @@ class Provider:
 
     # Tokens
 
-    def _issue(self, client_id, tenant, subject, scopes, resource):
+    def _issue(self, client_id, tenant, subject, scopes, resource, family=None):
+        """``family``: the one of the refresh token being rotated; a sign-in starts a new one."""
         self.housekeeping()
         access, refresh, pair = secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_hex(16)
         now = int(time.time())
@@ -216,6 +234,7 @@ class Provider:
             "scopes": scopes,
             "resource": resource,
             "pair": pair,
+            "family": family or pair,
         }
         self.store.save_token(access, kind="access", expires=now + ACCESS_TTL, **common)
         self.store.save_token(refresh, kind="refresh", expires=now + REFRESH_TTL, **common)
@@ -223,7 +242,10 @@ class Provider:
 
     async def load_refresh_token(self, client, refresh_token):
         row = await anyio.to_thread.run_sync(self.store.token, refresh_token, "refresh")
-        if row is None or row["client_id"] != client.client_id:
+        if row is None:
+            await anyio.to_thread.run_sync(self._revoke_reused, refresh_token)
+            return None
+        if row["client_id"] != client.client_id:
             return None
         return RefreshToken(
             token=refresh_token,
@@ -241,11 +263,37 @@ class Provider:
         row = self.store.token(refresh_token.token, "refresh")
         if row is None:
             raise TokenError("invalid_grant", "refresh token expired or revoked")
-        if self.store.tenant(row["tenant"]) is None:
+        if self.store.user_tenant(row["subject"]) != row["tenant"]:
+            # Removed, or moved to another office since the token was issued (a user's office always exists).
+            self.store.delete_pair(refresh_token.token)
             raise TokenError("invalid_grant", "account no longer exists")
-        if not self.store.delete_pair(refresh_token.token):
+        family = self.store.rotate(refresh_token.token)
+        if family is None:
             raise TokenError("invalid_grant", "refresh token expired or revoked")
-        return self._issue(client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"])
+        return self._issue(client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"], family)
+
+    def _revoke_reused(self, refresh_token):
+        """An unknown refresh token may be one already rotated: the office's audit says so, and with
+        ``REVOKE_REUSE_VAR`` on the tokens of that sign-in end."""
+        revoke = os.environ.get(REVOKE_REUSE_VAR, "").strip().lower() in ("1", "true", "yes", "on")
+        reused = self.store.refresh_reuse(refresh_token, reuse_grace(), revoke=revoke)
+        if reused is None:
+            return
+        client = client_name(self.store.client(reused["client_id"])) or reused["client_id"]
+        outcome = "conexões desse login encerradas" if revoke else f"nada revogado ({REVOKE_REUSE_VAR} desligado)"
+        self.store.log(
+            reused["tenant"],
+            reused["subject"],
+            "refresh token reutilizado",
+            f"{outcome}; cliente {client}, {reused['seconds']} s depois da rotação",
+        )
+        log.warning(
+            "rotated refresh token presented again %s s after its rotation (office %s, client %s): %s",
+            reused["seconds"],
+            reused["tenant"],
+            client,
+            "token family revoked" if revoke else "recorded only",
+        )
 
     async def load_access_token(self, token):
         row = await anyio.to_thread.run_sync(self.store.token, token, "access")
@@ -303,6 +351,37 @@ class BrowserBinding:
             f"{login_cookie(request_id)}={secret}; Path={LOGIN_PATH}; Max-Age={PENDING_TTL}; HttpOnly; SameSite=Lax"
             f"{self.secure}"
         )
+
+
+class RegistrationLimit:
+    """Wraps the SDK's ``/register`` endpoint, which anyone may call: past ``MAX_REGISTRATIONS`` requests in the window,
+    an address gets 429 until the window moves on. Every request counts, accepted or refused."""
+
+    def __init__(self, app, throttle):
+        self.app = app
+        self.throttle = throttle
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST":
+            address = request_address(Request(scope))
+            if self.throttle.blocked(address):
+                log.warning("registration limit reached for address %s: 429 until the window moves on", address)
+                refusal = JSONResponse(
+                    {"error": "too_many_requests", "error_description": "too many registrations; try again later"},
+                    status_code=429,
+                    headers={"Retry-After": str(WINDOW), "Cache-Control": "no-store"},
+                )
+                return await refusal(scope, receive, send)
+            self.throttle.fail(address)
+        await self.app(scope, receive, send)
+
+
+def reuse_grace():
+    """Seconds after a rotation during which a reused refresh token is only refused (``REUSE_GRACE_VAR``)."""
+    try:
+        return max(0, int(os.environ.get(REUSE_GRACE_VAR, "").strip() or REUSE_GRACE))
+    except ValueError:
+        return REUSE_GRACE
 
 
 def redirect_allowed(redirect_uri, allowed_hosts=frozenset()):
@@ -481,9 +560,7 @@ def login_routes(provider, throttle, address_throttle):
         if "new_password" in form:
             return await change(request_id, entry, form)
         email = str(form.get("email", "")).strip().lower()
-        address = client_address(
-            request.client.host if request.client else "", request.headers.get("x-forwarded-for", "")
-        )
+        address = request_address(request)
         if throttle.blocked(email) or address_throttle.blocked(address):
             return page(request_id, entry, "Muitas tentativas. Aguarde 15 minutos e tente de novo.", 429)
         # scrypt takes a while by design: off the event loop, so tool calls keep flowing meanwhile.

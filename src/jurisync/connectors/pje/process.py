@@ -69,7 +69,9 @@ def authenticate(portal):
     method = auth_method(portal)
     if method == "a3_totp":
         from jurisync.connectors.pje.auth.certificate import a3_cert_login
+        from jurisync.core import a3
 
+        a3.require_local()
         session, response = a3_cert_login(portal), None
     elif method == "certificate_totp":
         from jurisync.connectors.pje.auth.certificate import cert_login
