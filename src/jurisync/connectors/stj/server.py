@@ -380,18 +380,15 @@ def create_server():
         name="stj_list_intimacoes",
         title="List STJ inbox",
         description=(
-            "What waits for the lawyer in the STJ: open vistas of the active processes in the CPE (origem "
-            "cpe_vista) and the STJ notices of the DJEN in the last days (origem djen). "
+            "What waits for the lawyer in the STJ: open vistas (origem cpe_vista) and the STJ notices of the DJEN"
+            " (origem djen). Read-only: never gives ciência.\n"
+            "Cost: days of DJEN back from today; include_text adds each notice's text; situacao filters.\n"
+            "Answer: "
             + intimacao.DESCRIPTION
-            + " Here the default also returns desconhecida. An open vista is desconhecida with cienciaPendente null "
-            "and a nota: no vista was ever seen live, so it may wait for the lawyer's ciência; check it in the "
-            "portal before acting. A DJEN notice gives the ciência on its publication (dataPublicacao, the next "
-            "business day after dataDisponibilizacao; local STJ closures are not counted): aguardando_publicacao "
-            "before it, then prazo_correndo with prazoFinal null, meaning published with the deadline not computed, "
-            "which may already have ended (the period is in the act: read it with include_text or the djen tools, "
-            "and count it with djen_calculate_deadline), or sem_prazo for an ata de distribuição. On DJEN items "
-            "cienciaPendente is false (the publication gives the ciência) and cienciaDada is {por, em} once "
-            "published; today is taken in Brasília time. " + ENVELOPE + " " + DATES + " Read-only: never gives ciência."
+            + " The default here also returns desconhecida: an open vista (check it in the portal before acting). A"
+            " DJEN notice gives the ciência on its publication (dataPublicacao): aguardando_publicacao before it,"
+            " then prazo_correndo with prazoFinal null (deadline not computed: the period is in the act; "
+            "djen_calculate_deadline counts it), or sem_prazo for an ata de distribuição. " + ENVELOPE + " " + DATES
         ),
         annotations=READ_ONLY,
     )

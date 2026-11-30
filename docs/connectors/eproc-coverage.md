@@ -36,7 +36,7 @@ qualquer coisa, o conector lê as filas de pendentes do advogado (`pending`, `pe
 - sem `documentIds` nada é aberto e o bloco informa `pendente` quando há intimação aguardando ciência.
 
 A trava de 27/11 (JURI-21, com `acknowledgeCiencia` e `[eproc] ciencia_on_read`) saiu no JURI-31: nenhum portal recusa
-leitura por ciência, quem decide é o agente do cliente. `acknowledgeCiencia` é aceito e ignorado por um ciclo.
+leitura por ciência, quem decide é o agente do cliente. `acknowledgeCiencia` saiu do schema; quem ainda o manda não recebe erro.
 
 **Mudança de decisão.** Em 09/11/2026 ficou decidido que os documentos do Eproc eram sempre abertos, com o aviso
 `dada` depois da leitura. A exploração ao vivo do JURI-21 mostrou que o aviso chega depois de um fato irreversível

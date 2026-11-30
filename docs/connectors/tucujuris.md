@@ -82,7 +82,7 @@ um detalhe responde `requer_chave_consumo`.
      algo (`segundo-fator-confirmar/resetar`, `definir-acesso-vara`, `seguir-processo`, `gerar-chave-consumo`,
      `salvar-senha`) também estão em `FORBIDDEN`.
   2. Nenhuma leitura é recusada por ciência (JURI-31, 30/11/2026, que retirou a trava do #48 com `acknowledgeCiencia`
-     e `[tucujuris] ciencia_on_read`; o `acknowledgeCiencia` é aceito e ignorado por um ciclo). Os arquivos de um
+     e `[tucujuris] ciencia_on_read`; o `acknowledgeCiencia` saiu do schema e quem ainda o manda não recebe erro). Os arquivos de um
      movimento que originou uma comunicação ainda não lida (`id_movimento_origem`) aparecem com
      `pendingCiencia: true`, e também um arquivo sem `id_movimento` e, quando uma comunicação não lida não traz
      `id_movimento_origem`, todos os arquivos: nesses casos não dá para descartar que o arquivo seja o ato. Ler um

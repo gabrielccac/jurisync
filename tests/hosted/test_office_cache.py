@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 
 from jurisync.core import credentials
 from jurisync.hosted import access
+from jurisync.hosted.app import PORTAL_NOTE
 from jurisync.hosted.vault import Vault, generate_key, load_key
 
 from . import test_office_endpoint as endpoint
@@ -151,7 +152,8 @@ class EndpointTest(endpoint.PortalChoicesTest):
         )
         with patch, TestClient(self.app, base_url=BASE) as client:
             send = self.mcp(client, self.token(client, "user@office-b.test", resource=f"{BASE}/mcp"))
-            enum = lambda: self.tools(send)["projudi_get_process"]["inputSchema"]["properties"]["portal"]["enum"]  # noqa: E731
+            description = lambda: self.tools(send)["projudi_get_process"]["description"]  # noqa: E731
+            enum = lambda: description().partition(PORTAL_NOTE)[2].rstrip(".").split(", ")  # noqa: E731
             self.assertEqual(enum(), ["tjgo-1g", "tjam-1g"])
             self.assertEqual(enum(), ["tjgo-1g", "tjam-1g"])
             self.call(send, "projudi_get_process", {"number": "1", "portal": "tjgo-1g"})

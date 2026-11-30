@@ -18,7 +18,7 @@ from mcp.client.client import Client
 
 from jurisync import portals
 from jurisync.connectors.tucujuris import client, process, server
-from jurisync.core import ciencia, credentials
+from jurisync.core import credentials
 from jurisync.core.session_pool import LoginRejected, SessionPool
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -546,7 +546,7 @@ class ServerTest(Base):
                 )  # fmt: skip
                 self.assertEqual(tool.annotations.destructive_hint, opens)  # a ciência starts a deadline
                 self.assertEqual(tool.annotations.read_only_hint, not opens)
-                self.assertEqual("acknowledgeCiencia" in tool.input_schema["properties"], opens)
+                self.assertNotIn("acknowledgeCiencia", tool.input_schema["properties"])
 
     def test_configured_portals(self):
         self.assertEqual(server.configured_portals(), ("tjap-tucujuris",))
@@ -614,7 +614,7 @@ class ToolTest(Base):
         self.assertEqual((read["success"], read["ciencia"]["estado"]), (True, "dada"))
         self.assertNotIn("acknowledgeCiencia", read)
         self.assertEqual((legacy["success"], legacy["ciencia"]["estado"]), (True, "dada"))
-        self.assertEqual(legacy["acknowledgeCiencia"], ciencia.IGNORED_NOTE)
+        self.assertNotIn("acknowledgeCiencia", legacy)  # dropped in silence
         self.assertEqual(len(self.downloads()), 2)
         self.assertEqual(self.http.calls(api(client.CIENCIA)), [])  # the comunicação is never marked read
 
@@ -627,7 +627,7 @@ class ToolTest(Base):
                 self.assertEqual([item["movementId"] for item in opened["ciencia"]["intimacoes"]], ["7003"])
         legacy = self.call("tucujuris_get_process", {"process_number": N1, "acknowledgeCiencia": True})
         self.assertTrue(legacy["success"])
-        self.assertIn("ignored", legacy["acknowledgeCiencia"])
+        self.assertNotIn("acknowledgeCiencia", legacy)
         self.assertEqual(self.downloads(), [])
         self.assertEqual(self.http.calls(api(client.CIENCIA)), [])
 

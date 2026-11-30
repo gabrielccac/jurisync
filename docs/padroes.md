@@ -122,15 +122,16 @@ A regra da ciência é uma só em todos os portais: qualquer tool que **possa** 
 causa de ciência pendente, e não há configuração por escritório para isso: quem decide se lê é o agente do cliente,
 com a instrução do usuário ("pode dar ciência nas leituras"). O servidor informa antes e depois:
 
-- antes: as listas marcam `cienciaPendente`/`cienciaDada`, e a descrição de toda tool `MAY_GIVE_CIENCIA` traz
-  `core.ciencia.NOTICE` (abrir pode registrar a ciência e iniciar o prazo);
+- antes: as listas marcam `cienciaPendente`/`cienciaDada`, a descrição de toda tool `MAY_GIVE_CIENCIA` traz a forma
+  curta `core.ciencia.NOTICE` (abrir pode registrar a ciência e iniciar o prazo) e a regra inteira
+  (`core.ciencia.RULE`) vai uma vez nas `instructions` do `initialize` (ver "Descrições" abaixo);
 - depois: o bloco `ciencia` diz o que a leitura fez (`nenhuma`, `dada`, `pendente`, `desconhecida`), com `aviso`.
   Quando a lista de pendentes não pôde ser conferida (layout inesperado, lista incompleta) o estado é
   `desconhecida`, com `motivo`, e a leitura acontece; nunca vira `nenhuma`. Um pedido que chegou ao portal e falhou
   (o ato não voltou) também é `desconhecida` com `motivo`, nunca `pendente`: a ciência pode ter sido registrada.
 
-`acknowledgeCiencia` fica aceito e ignorado por um ciclo (`core.ciencia.ignored`: a resposta traz
-`acknowledgeCiencia` com a nota) e depois sai das tools. `ciencia_on_read` no `settings.toml` é ignorado.
+`acknowledgeCiencia` saiu do schema das tools (JURI-37 S1). Um agente antigo que ainda o mande não recebe erro: o SDK
+descarta em silêncio o argumento que a tool não declara (teste em `tests/hosted/test_tool_surface.py`). `ciencia_on_read` no `settings.toml` é ignorado.
 Continuam valendo as proteções que não são trava de ciência: allowlist de rotas (`require_route`, `client.guard`),
 bloqueio de ações de escrita e de "marcar como lida", e falha fechada em layout inesperado.
 
@@ -199,7 +200,16 @@ Helpers em `jurisync.core.responses`:
   `esaj_list_documents`) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
   `projudi_list_audiencias`; as linhas ficam nos grupos de antes, `lists`, `groups`, `categories`, `diario`, e o
   envelope conta todas) e as do STJ (`stj_list_intimacoes`, `stj_list_processes`, `stj_list_publicacoes`).
-  `responses.ENVELOPE` é a frase da descrição.
+  `responses.ENVELOPE` é a frase curta da descrição; a regra inteira (`responses.ENVELOPE_RULE`) vai nas
+  `instructions`.
+- **Descrições (JURI-37 S2):** cada descrição tem três blocos curtos, nesta ordem: o que a tool faz e quando usar
+  (com `Read-only` ou a nota de ciência); `Cost:` os parâmetros que mudam o custo; `Answer:` o que a resposta traz.
+  Teto de 800 caracteres por descrição (`tests/hosted/test_tool_surface.py`). O que toda tool repetiria é dito uma
+  vez nas `instructions` do `initialize` (`core/guide.py`): regra de ciência, `situacao` das intimações, envelope de
+  lista e formato de datas. A descrição leva só a forma curta de cada regra (`ciencia.NOTICE`,
+  `intimacao.DESCRIPTION`, `responses.ENVELOPE`, `responses.DATES`), para um cliente que não mostra as `instructions`
+  ao modelo não ficar sem o essencial. No modo local o próprio `JurisyncServer` entrega essas regras; no hosted, o
+  `Office`. Antes de mexer em descrição, schema ou `instructions`, rode o eval de `tests/evals/tool_choice`.
 - **Número do processo:** todo item que é de um processo traz `processNumber` (CNJ com pontuação). As listas do
   Projudi TJGO só mostram o número curto (`0000000-00`): ali `processNumber` é esse número, repetido em `shortNumber`,
   que as tools aceitam; o `projudi_get_process` do TJGO traz o CNJ e o `shortNumber`. Nas linhas do

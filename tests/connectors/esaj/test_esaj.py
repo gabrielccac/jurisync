@@ -217,12 +217,11 @@ async def test_tools_and_registration():
         "esaj_download_document",
     }
     # The document tools may register a ciência: destructive, as in every portal; nothing else is. acknowledgeCiencia
-    # stays for one cycle, optional and ignored.
+    # left the schema (a caller that still sends it is not refused: tests/hosted/test_tool_surface.py).
     opening = [t for t in tools if not t.annotations.read_only_hint]
     assert {t.name for t in opening} == {"esaj_list_documents", "esaj_read_document", "esaj_download_document"}
     for tool in opening:
-        assert tool.input_schema["properties"]["acknowledgeCiencia"].get("default") is None
-        assert "acknowledgeCiencia" not in tool.input_schema.get("required", [])
+        assert "acknowledgeCiencia" not in tool.input_schema["properties"]
     assert {t.name for t in tools if t.annotations.destructive_hint} == {t.name for t in opening}
     assert all(t.title for t in tools)
     assert not hasattr(base, "list_intimacoes")

@@ -1,5 +1,5 @@
 """The PJe MCP server's own gates: draft writes need PJE_ALLOW_DRAFT_WRITES. A pending ciência is no gate (JURI-31):
-the read happens and its ciencia block says what it did; a leftover acknowledgeCiencia is accepted and ignored."""
+the read happens and its ciencia block says what it did; a leftover acknowledgeCiencia is dropped in silence."""
 
 import asyncio
 import contextlib
@@ -140,13 +140,13 @@ class ReadDocumentsCienciaTest(PjeServerCase):
         self.assertNotIn("acknowledgeCiencia", result)
         self.session.get.assert_called()
 
-    def test_a_leftover_acknowledge_ciencia_is_ignored_with_a_note(self):
+    def test_a_leftover_acknowledge_ciencia_is_dropped_in_silence(self):
         for value in (True, False):
             self.session.get.reset_mock()
             result, error = self.read(acknowledgeCiencia=value)
             self.assertFalse(error, result)
             self.assertEqual(result["ciencia"]["estado"], "dada")
-            self.assertIn("ignored", result["acknowledgeCiencia"])
+            self.assertNotIn("acknowledgeCiencia", result)
             self.session.get.assert_called()
 
 
@@ -194,7 +194,7 @@ class ReadExpedienteAtoCienciaTest(PjeServerCase):
     def test_a_leftover_acknowledge_ciencia_false_does_not_keep_it_closed(self):
         result = self.read(acknowledgeCiencia=False)
         self.assertEqual(result["ciencia"]["estado"], "dada")
-        self.assertIn("ignored", result["acknowledgeCiencia"])
+        self.assertNotIn("acknowledgeCiencia", result)
         self.open_act.assert_called_once()
 
     def test_an_act_request_that_reached_pje_and_failed_is_desconhecida(self):
