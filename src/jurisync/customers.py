@@ -231,12 +231,84 @@ def load_env_file(path=None):
         has_own = bool(own and own.exists())
         theirs = not has_own and credentials.is_office_file(shared, customer)
         skipped = load_env_lines(shared, machine_only=bool(customer) and not theirs)
-        if skipped and not has_own:
+        ignored = tuple(sorted(set(skipped) & declared_names(customer))) if skipped else ()
+        credentials.ignored_shared = (customer, ignored)
+        if ignored:
+            log.warning(
+                "%s: the shared env file sets %s, declared by its portals.toml, and they are ignored: an office's "
+                "credentials live in customers/%s/.env. If they are this office's, move them with: jurisync-setup "
+                "mover-credenciais %s",
+                customer, ", ".join(ignored), customer, customer,
+            )  # fmt: skip
+        elif skipped and not has_own:
             log.warning(
                 "%s has no customers/%s/.env and the shared env file is not its own: no login was read from it. Put "
                 "the office's credentials in customers/%s/.env",
                 customer, customer, customer,
             )  # fmt: skip
+
+
+def declared_names(name):
+    """Every variable name the customer's ``portals.toml`` declares (portal secrets with all their alternatives and
+    prefixes, portal ``optional``, ``[env]`` secrets and optional), as a set; empty without a profile."""
+    path = credentials.customer_dir(name) / "portals.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return set()
+    found = set()
+    for key, entry in data.items():
+        if key == RESERVED_TABLE:
+            found.update(entry.get("secrets", []), entry.get("optional", []))
+            continue
+        for group in [*entry.get("secrets", []), *entry.get("optional", [])]:
+            found.update(portals.get(key).variable_names(group).split("|"))
+    return {name.strip() for name in found if name.strip()}
+
+
+def shared_files():
+    """The shared env files a local office may still keep logins in: the checkout's ``.env`` and the file the servers
+    read (``JURISYNC_ENV_FILE``, else ``~/.config/jurisync/.env``), each once and only when it exists."""
+    from jurisync.paths import USER_ENV_FILE
+
+    candidates = [REPO_ROOT / ".env", os.environ.get("JURISYNC_ENV_FILE"), USER_ENV_FILE]
+    found = {}
+    for candidate in candidates:
+        if candidate and Path(candidate).expanduser().is_file():
+            found.setdefault(Path(candidate).expanduser().resolve(), Path(candidate).expanduser())
+    return list(found.values())
+
+
+def ignored_credentials(name, shared):
+    """Names the customer declares that ``shared`` sets and its own ``.env`` does not, when ``shared`` is not the
+    office's own file: the loader skips them, so the portals that need them show as missing. Names only."""
+    from jurisync.core.mcp import env_file_pairs, is_machine_name
+
+    if credentials.is_office_file(shared, name) and not credentials.customer_env_path(name).exists():
+        return []
+    own = {key for key, value in env_file_pairs(credentials.customer_env_path(name)) if value}
+    there = {key for key, value in env_file_pairs(shared) if value and not is_machine_name(key)}
+    return sorted((there & declared_names(name)) - own)
+
+
+def migration_notes(name, *, only_marked=False):
+    """One line per shared env file holding credentials this customer declares that the loader now ignores (since
+    JURI-42 an office reads its logins only from customers/<name>/.env): names only, with the command that moves them.
+    ``only_marked``: only files that name this customer (``JURISYNC_CUSTOMER=<name>``)."""
+    from jurisync.core.mcp import env_file_customer
+
+    notes = []
+    for shared in shared_files():
+        if only_marked and env_file_customer(shared) != name:
+            continue
+        names = ignored_credentials(name, shared)
+        if names:
+            notes.append(
+                f"{name}: {shared} define {', '.join(names)}, que o portals.toml declara, mas esse arquivo não é do "
+                f"escritório e essas variáveis são ignoradas. Se forem de {name}, mova-as para "
+                f"customers/{name}/.env com: jurisync-setup mover-credenciais {name} --arquivo {shared}"
+            )
+    return notes
 
 
 def names():
@@ -342,6 +414,8 @@ def main(argv=None):
     for key, status in check(args.name).items():
         state = "ready" if not status["missing"] else "missing " + ", ".join(status["missing"])
         print(f"{key:12} {status['method']:17} {state}")
+    for note in migration_notes(args.name):
+        print(note)
 
 
 if __name__ == "__main__":

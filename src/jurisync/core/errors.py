@@ -175,6 +175,8 @@ def describe(error):
         step = ("tente de novo em alguns minutos; " if retryable else "não repita agora; ") + step + "."
         if actor == SETUP and hosted():
             step = step.replace("confira", "peça ao suporte para conferir", 1)
+        if reason == "login_missing" and (note := credentials.ignored_note()):
+            step += f" Atenção: {note}."
         return Problem(reason, text, step, retryable, resolve_actor(actor))
     if isinstance(error, SessionBusy):
         return Problem(

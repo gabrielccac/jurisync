@@ -175,6 +175,25 @@ def save(name, value):
     os.environ[name] = value
 
 
+# Credentials of the selected office that the local loader found in the shared env file and left out (names only,
+# never values), so a missing login can say where its values are: ``(customer, names)``. Set by
+# ``customers.load_env_file``; empty when nothing was left out, and never set by the hosted server.
+ignored_shared = ("", ())
+
+
+def ignored_note():
+    """One sentence for a missing login: the office's credentials the shared env file holds and the loader ignores, and
+    the command that moves them; "" when there are none (or inside a hosted scope). Names only."""
+    customer, names = ignored_shared
+    if _current.get() is not None or not names:
+        return ""
+    return (
+        f"o .env compartilhado tem {len(names)} credencial(is) que o portals.toml de {customer} declara "
+        f"({', '.join(names)}), ignoradas porque as credenciais de um escritório ficam em customers/{customer}/.env; "
+        f"se forem deste escritório, mova-as com: jurisync-setup mover-credenciais {customer}"
+    )
+
+
 def is_office_file(path, customer):
     """Whether the env file at ``path`` is the installed office ``customer``'s own: the file names it
     (``JURISYNC_CUSTOMER=<customer>``) and is not inside a repository checkout. A checkout's ``.env`` serves every

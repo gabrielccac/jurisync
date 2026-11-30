@@ -170,7 +170,8 @@ def test_a_customer_without_its_own_env_gets_no_login_from_the_shared_file(files
     assert set(os.environ) - before == MACHINE
     assert os.environ["JURISYNC_CUSTOMER"] == "acme"
     assert len(customers.check("acme")["trf1-1g"]["missing"]) == 3  # user, password and authenticator
-    assert "acme has no customers/acme/.env" in caplog.text
+    assert "PJE_1G_2FA_DATA, PJE_1G_PASSWORD, PJE_1G_USERNAME" in caplog.text  # only names
+    assert "jurisync-setup mover-credenciais acme" in caplog.text
     for value in ("someone-else", "shared-password", "shared-totp"):
         assert value not in caplog.text
 

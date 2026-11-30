@@ -202,6 +202,9 @@ def missing(customer, found, only=()):
             continue
         names = ", ".join(setup.missing())
         detail = f"falta {names}" if names else "as variáveis declaradas existem, mas o conector não vê o login"
+        lacking = {variable.strip() for group in setup.missing() for variable in group.split("|")}
+        if lacking & set(credentials.ignored_shared[1]):
+            detail += f"; estão no .env compartilhado, ignorado: jurisync-setup mover-credenciais {customer}"
         results.append(Result(key, setup.method, "nao_testado", "login_missing", 0.0, detail, "credencial faltando"))
     return results
 
