@@ -11,8 +11,8 @@ comunicação row is ever clicked. A document of a process with a comunicação 
 (``CienciaPending``) unless the caller acknowledges, and so is any document read while that list could not be read in
 full (``CienciaUnchecked``): the act behind the comunicação is usually among the process documents.
 
-The authenticated pages have not been seen yet (see ``parsers``); when one does not have the expected shape the read
-fails with ``NotRecognized`` instead of returning a guess.
+The lists, the process list's pager and the process window were seen live on 30/11/2026 (certificate login); a page
+that does not have the expected shape fails the read with ``NotRecognized`` instead of returning a guess.
 """
 
 import hashlib
@@ -24,9 +24,11 @@ from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
+from jurisync.core.redaction import mask_cpf
 
 MAX_TEXT_CHARACTERS = 60_000
 STATUSES = tuple(parsers.COMMUNICATION_MENU)
+MAX_PAGES = 20  # 10 rows a page: 200 processes
 CIENCIA_GIVEN = (
     "Este processo tinha comunicação pendente de leitura no JPe: abrir o documento pode ter registrado a ciência e "
     "iniciado o prazo."
@@ -58,15 +60,19 @@ def digits(value):
 
 
 def _key(number):
-    """The digits that identify a process number given by the caller (CNJ: 20 digits; TJ number: 16)."""
+    """The digits that identify a process number given by the caller: CNJ (20 digits) or TJ number, 17 digits with its
+    "/001" suffix (``1.0000.25.000000-0/001``, seen live 30/11/2026), 14 without it; 16 is still read."""
     value = digits(number)
-    if len(value) not in (16, 20):
-        raise ValueError("process_number must be a CNJ number (0000000-00.0000.8.13.0000) or a TJ number")
+    if len(value) not in (14, 16, 17, 20):
+        raise ValueError(
+            "process_number must be a CNJ number (0000000-00.0000.8.13.0000) or a TJ number (1.0000.00.000000-0/001)"
+        )
     return value
 
 
 def _matches(item, key):
-    return key in (digits(item.get("number")), digits(item.get("tjNumber")))
+    tj = digits(item.get("tjNumber"))
+    return key in (digits(item.get("number")), tj) or (len(key) == 14 and tj[:14] == key)
 
 
 # --- Counters ---------------------------------------------------------------------------------------------------------
@@ -174,24 +180,43 @@ def _process_grid(page):
     return None
 
 
-def my_processes(session):
-    """``(items, rows, page, total)`` of the Consulta list as it first loads: the account's active processes."""
-    page = _consulta(session)
+def _grid_page(page):
+    """``([(item, row)], total, pager)`` of one page of the process grid."""
     table = _process_grid(page)
     if table is None:
         raise NotRecognized("JPe Consulta page has no process grid the connector recognizes")
-    items, rows = [], []
+    entries = []
     for values, row in parsers.grid_rows(table):
         item = parsers.keyed(values)
-        if not item.get("number") and not item.get("tjNumber"):
-            continue
-        items.append(item)
-        rows.append(row)
-    return items, rows, page, parsers.result_total(table)
+        if item.get("number") or item.get("tjNumber"):
+            entries.append((item, row))
+    return entries, parsers.result_total(table), parsers.pager(table)
+
+
+def process_pages(session):
+    """Each page of the account's process list (Meus Processos) as ``(entries, total, page)``, paged with the grid's
+    own "Ir" control (display only) up to ``MAX_PAGES``. A row's controls belong to the page it was yielded with."""
+    page = _consulta(session)
+    for _ in range(MAX_PAGES):
+        entries, total, pager = _grid_page(page)
+        yield entries, total, page
+        if pager is None or pager[0] >= pager[1]:
+            return
+        current, _last, field, button = pager
+        page = client.click(session, page, button, kind="pager", fields={field: str(current + 1)})
+
+
+def my_processes(session):
+    """``(items, total)`` of the account's active processes, every page of the list (up to ``MAX_PAGES``)."""
+    items, totals = [], [None]
+    for entries, total, _ in process_pages(session):
+        items.extend(item for item, _ in entries)
+        totals.append(total)
+    return items, totals[-1]
 
 
 def list_processes(session, query=None):
-    items, _, _, total = my_processes(session)
+    items, total = my_processes(session)
     complete = total is None or total <= len(items)
     if query:
         needle, wanted = parsers.norm(query), digits(query)
@@ -219,13 +244,13 @@ def _view_control(row):
 def open_process(session, process_number):
     """``(item, process window page)`` of one of the account's processes; never a process outside its list."""
     key = _key(process_number)
-    items, rows, page, _ = my_processes(session)
-    for item, row in zip(items, rows, strict=True):
-        if _matches(item, key):
-            control = _view_control(row)
-            if control is None:
-                raise NotRecognized("JPe Consulta row has no view-process control the connector recognizes")
-            return item, client.click(session, page, control, kind="view_process")
+    for entries, _, page in process_pages(session):
+        for item, row in entries:
+            if _matches(item, key):
+                control = _view_control(row)
+                if control is None:
+                    raise NotRecognized("JPe Consulta row has no view-process control the connector recognizes")
+                return item, client.click(session, page, control, kind="view_process")
     raise ProcessNotFound(
         "process not in the account's active processes in JPe Consulta (only processes the account represents are "
         "opened; archived ones are not listed there)"
@@ -241,7 +266,9 @@ def _tab_contents(session, window):
             contents[label] = str(content)
         elif header.get("onclick") and "A4J.AJAX.Submit" in header.get("onclick"):
             answer = client.click(session, window, header, kind="tab")
-            contents[label] = answer.html
+            # The answer re-renders the whole window (every tab's region): keep only this tab's content.
+            _, own = parsers.tabs(answer.html).get(label, (None, None))
+            contents[label] = str(own) if own is not None else answer.html
     if not found:
         contents[""] = window.html  # no tab structure: the whole window
     return contents
@@ -296,7 +323,9 @@ def load_process(session, process_number):
             documents.extend(_documents(fragment))
         if label == parsers.PARTIES_TAB:
             for _, rows in parsers.tables(fragment):
-                parties.extend(parsers.keyed(values) for values, _ in rows)
+                parties.extend(
+                    {key: mask_cpf(value) for key, value in parsers.keyed(values).items()} for values, _ in rows
+                )
     if not details and not movements and not documents:
         raise NotRecognized("JPe process window has no content the connector recognizes")
     data = {

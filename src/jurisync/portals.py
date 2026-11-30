@@ -527,12 +527,14 @@ PORTALS = {
         Portal("tjap-tucujuris", "tucujuris", "TJAP", "1g", "tucujuris.tjap.jus.br", "/", "password_totp",
                "TJAP_TUCUJURIS", region="03", justice="8", guess_by_number=False),
         # JPe (Themis, "Portal do Processo Eletrônico"): the TJMG's own 2nd-instance system, JSF 1.2 + RichFaces 3.3
-        # pages ending in .rupe under /rupe/. Two logins are wired, picked by configuration: the JPe's own Login (not the
-        # CPF) + password at j_security_check, or the PDPJ SSO (client "jpe-tjmg-2g", CPF + password + TOTP), which
-        # on 19/11/2026 the SSO itself refused (HTTP 400 "redirect_uri"). TJMG_THEMIS_2G is the name customers' .env
-        # files used first. 2nd-instance numbers keep the origin's shape (CNJ origin 0000 for appeals filed there,
-        # but TJMG's Eproc 2G holds the newer ones), so only a jpe.tjmg.jus.br link or the setup picks this portal.
-        Portal("tjmg-jpe-2g", "jpe", "TJMG", "2g", "jpe.tjmg.jus.br", "/rupe/", "password_totp", "TJMG_JPE_2G",
+        # pages ending in .rupe under /rupe/. Three logins are wired, picked by configuration: the A1 certificate signing
+        # the page's challenge as PJeOffice does (validated 30/11/2026), the JPe's own Login (not the CPF) + password at
+        # j_security_check, or the PDPJ SSO (client "jpe-tjmg-2g", CPF + password + TOTP), which on 19/11/2026 the SSO
+        # itself refused (HTTP 400 "redirect_uri"). pe.tjmg.jus.br is the https name the login page gives PJeOffice;
+        # jpe.tjmg.jus.br is a DNS alias of it (HOST_ALIASES). TJMG_THEMIS_2G is the name customers' .env files used
+        # first. 2nd-instance numbers keep the origin's shape (CNJ origin 0000 for appeals filed there, but TJMG's Eproc
+        # 2G holds the newer ones), so only a JPe link or the setup picks this portal.
+        Portal("tjmg-jpe-2g", "jpe", "TJMG", "2g", "pe.tjmg.jus.br", "/rupe/", "password_totp", "TJMG_JPE_2G",
                legacy_env_prefixes=("TJMG_THEMIS_2G",), region="13", justice="8", guess_by_number=False),
         # STJ: the lawyer's area is the CPE (cpe.web.stj.jus.br, REST under /api/). The A1 logs in over mutual TLS at
         # cpe-auth.web.stj.jus.br/api/auth/cert with no authenticator; password logins add TOTP/e-mail MFA and gov.br is
@@ -594,6 +596,10 @@ def keys(system):
     return tuple(key for key, portal in PORTALS.items() if portal.wired and portal.system == system)
 
 
+# Other DNS names of a portal's host (links carry either).
+HOST_ALIASES = {"jpe.tjmg.jus.br": "pe.tjmg.jus.br"}
+
+
 def hosts(system):
     return {PORTALS[key].host for key in keys(system)}
 
@@ -603,6 +609,7 @@ def for_host(host, path=""):
 
     Portals that share a host (TJPE's 1G and 2G) are told apart by the application path of the link.
     """
+    host = HOST_ALIASES.get(host, host)
     matches = [portal for portal in PORTALS.values() if host == portal.host or host.endswith("." + portal.host)]
     if len(matches) > 1:
         path = path or ""

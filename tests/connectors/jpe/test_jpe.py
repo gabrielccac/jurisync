@@ -18,12 +18,12 @@ from jurisync.connectors.jpe import client, parsers, process, server
 from jurisync.core.session_pool import LoginRejected
 
 FIXTURES = Path(__file__).parent / "fixtures"
-HOST = "https://jpe.tjmg.jus.br"
+HOST = "https://pe.tjmg.jus.br"
 ENTRY = "/rupe/portaljus/intranet/principal.rupe"
 SSO = "https://sso.cloud.pje.jus.br"
 SSO_AUTH = (
     f"{SSO}/auth/realms/pje/protocol/openid-connect/auth?response_type=code&client_id=jpe-tjmg-2g"
-    "&redirect_uri=https://jpe.tjmg.jus.br/rupe/loginSsoKeycloakServlet/callback&scope=openid%20profile%20email"
+    "&redirect_uri=https://pe.tjmg.jus.br/rupe/loginSsoKeycloakServlet/callback&scope=openid%20profile%20email"
 )
 OTP_SECRET = "JBSWY3DPEHPK3PXP"  # the public example secret, not a real one
 OWN_ENV = {"TJMG_JPE_2G_LOGIN": "advogada.exemplo", "TJMG_JPE_2G_LOGIN_PASSWORD": "synthetic-password"}
@@ -501,3 +501,117 @@ class TenantTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeSigner:
+    def __init__(self):
+        self.signed = []
+
+    def sign(self, mensagem, key):
+        self.signed.append((mensagem, key))
+        return b"synthetic-signature"
+
+
+class CertificateLoginTests(unittest.TestCase):
+    """The A1 login as PJeOffice's ``cnj.autenticador`` does it (flow seen live on 30/11/2026)."""
+
+    def run_login(self, after_post):
+        signer = FakeSigner()
+        http = FakeHttp(
+            {
+                ("GET", HOST + ENTRY): [
+                    Response(body=fixture("portal_principal.html"), content_type="text/html"),
+                    after_post,
+                ],
+                ("GET", HOST + "/rupe/loginCertificado"): [Response(body=b""), Response(body=b"ZGVzYWZpby1leGVtcGxv")],
+                ("POST", HOST + "/rupe/loginCertificado"): Response(body=b""),
+            }
+        )
+        env = {"TJMG_JPE_2G_AUTH": "certificado", "PJE_A1_P12": "/a1.pfx", "PJE_A1_PIN": "synthetic"}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(client, "load_configured", return_value=("key", "cert", [])),
+            mock.patch.object(client, "sign_mensagem", side_effect=signer.sign),
+            mock.patch.object(client, "issuer_path", return_value=["cert"]),
+            mock.patch.object(client, "java_pkipath64", return_value="c3ludGhldGljLWNoYWlu"),
+        ):
+            return client.login(http_factory=lambda: http), http, signer
+
+    def test_route(self):
+        portal = portals.jpe(client.PORTAL)
+        with mock.patch.dict(os.environ, {**OWN_ENV, "TJMG_JPE_2G_AUTH": "certificado"}, clear=True):
+            self.assertEqual(client.auth_route(portal), "certificate")
+        with (
+            mock.patch.dict(os.environ, OWN_ENV, clear=True),
+            mock.patch.object(client.customers, "declared_method", return_value="certificate_challenge"),
+        ):
+            self.assertEqual(client.auth_route(portal), "certificate")
+
+    def test_signs_the_servlet_challenge_and_posts_signature_and_chain(self):
+        session, http, signer = self.run_login(Response(body=fixture("synthetic_home.html")))
+        self.assertEqual(session.route, "certificate")
+        self.assertEqual(signer.signed, [("ZGVzYWZpby1leGVtcGxv", "key")])
+        gets = [item["url"] for item in http.requests if item["method"] == "GET"]
+        self.assertEqual(gets[1:3], [HOST + "/rupe/loginCertificado?tipoAssinatura=1",
+                                     HOST + "/rupe/loginCertificado?gerarChallenge=true"])  # fmt: skip
+        self.assertEqual(
+            http.posted()[0]["data"],
+            {"assinatura": ["c3ludGhldGljLXNpZ25hdHVyZQ=="], "cadeiaCertificado": ["c3ludGhldGljLWNoYWlu"]},
+        )
+        self.assertEqual(len(http.posted()), 1)  # no password, no code
+
+    def test_back_on_the_login_page_is_a_refused_certificate(self):
+        with self.assertRaises(LoginRejected) as raised:
+            self.run_login(Response(body=fixture("portal_principal.html"), content_type="text/html"))
+        self.assertEqual(raised.exception.reason, "certificate_refused")
+
+    def test_both_host_names_are_the_portal(self):
+        portal = portals.jpe(client.PORTAL)
+        self.assertEqual(portal.host, "pe.tjmg.jus.br")
+        self.assertIs(portals.for_host("pe.tjmg.jus.br"), portal)
+        self.assertIs(portals.for_host("jpe.tjmg.jus.br"), portal)
+
+
+class LiveShapeTests(unittest.TestCase):
+    """Page shapes seen live on 30/11/2026, rebuilt with invented data."""
+
+    def routes(self):
+        routes = home_routes()
+        routes[("GET", HOST + "/rupe/portaljus/jpe/consulta.rupe")] = Response(
+            body=fixture("synthetic_meus_processos.html")
+        )
+        routes[("POST", HOST + "/rupe/portaljus/intranet/processo/processos.rupe")] = Response(
+            body=fixture("synthetic_meus_processos_p2.html")
+        )
+        return routes
+
+    def test_process_list_reads_every_page_past_the_caption_row(self):
+        session, http = logged_in(self.routes())
+        result = process.list_processes(session)
+        self.assertEqual((result["count"], result["total"], result["complete"]), (3, 3, True))
+        first = result["processes"][0]
+        self.assertEqual(first["number"], "0000301-33.2025.8.13.0001")
+        self.assertEqual((first["tjNumber"], first["sequence"]), ("1.0000.25.000301-3/001", "1"))
+        self.assertEqual((first["activeParty"], first["passiveParty"]), ("MARIA EXEMPLO", "BANCO EXEMPLO S.A."))
+        page_field = "formTabelaProcessos:dataTabletabelaProcessos:pagetabelaProcessos"
+        self.assertEqual(http.posted()[0]["data"][page_field], ["2"])
+
+    def test_tj_number_with_its_suffix_picks_one_row(self):
+        session, http = logged_in(self.routes())
+        key = process._key("1.0000.25.000301-3/002")
+        self.assertEqual(len(key), 17)
+        items, _ = process.my_processes(session)
+        self.assertEqual(
+            [item["class"] for item in items if process._matches(item, key)], ["Embargos de Declaração Cível"]
+        )
+        self.assertEqual(len([item for item in items if process._matches(item, process._key("1.0000.25.000301-3"))]), 2)
+
+    def test_ajax_tab_switch_sits_on_the_shifted_table(self):
+        html = (
+            '<table><tr><td id="f:andamentos_cell"><table id="f:andamentos_shifted" onclick="'
+            "A4J.AJAX.Submit('f',event,{'similarityGroupingId':'f:andamentos','parameters':{'f:andamentos':'f:andamentos'}});"
+            '"><tr><td class="rich-tab-header rich-tab-inactive" id="f:andamentos_lbl">Andamentos</td></tr></table>'
+            "</td></tr></table>"
+        )
+        header, content = parsers.tabs(html)["andamentos"]
+        self.assertEqual((header.get("id"), content), ("f:andamentos_shifted", None))
