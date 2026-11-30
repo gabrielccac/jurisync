@@ -21,7 +21,7 @@ from datetime import date
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje import jsf, kz
 from jurisync.connectors.pje.auth.sessions import is_authenticated
 from jurisync.connectors.pje.expedientes import SCROLLER_OTHER_PAGE
 from jurisync.connectors.pje.parsers import response_html
@@ -68,6 +68,11 @@ PAUTA_COLUMNS = {
 
 def _clean(node):
     return " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
+
+
+def _start(day, hour):
+    """The ISO start (``YYYY-MM-DDTHH:MM:SS``) of a date and an ``HH:MM`` time; None without the time."""
+    return f"{day}T{hour}:00" if day and hour else None
 
 
 def _when(text):
@@ -159,6 +164,7 @@ def parse_tab(html):
             {
                 "data": day,
                 "hora": hour,
+                "start": _start(day, hour),
                 "tipo": _clean(cells["tipo"]) or None if "tipo" in cells else None,
                 "orgaoJulgador": _clean(cells["orgaoJulgador"]) or None if "orgaoJulgador" in cells else None,
                 "sala": _clean(cells["sala"]) or None if "sala" in cells else None,
@@ -196,6 +202,7 @@ def parse_pauta(html):
             {
                 "data": day,
                 "hora": hour,
+                "start": _start(day, hour),
                 "processNumber": number.group(0) if number else None,
                 "processId": process_id.group(1) if process_id else None,
                 "classe": _clean(cells["classe"]) or None if "classe" in cells else None,
@@ -203,7 +210,7 @@ def parse_pauta(html):
                 "orgaoJulgador": _clean(cells["orgaoJulgador"]) or None if "orgaoJulgador" in cells else None,
                 "tipo": _clean(cells["tipo"]) or None if "tipo" in cells else None,
                 "sala": _clean(cells["sala"]) or None if "sala" in cells else None,
-                "situacao": _clean(cells["situacao"]) or None if "situacao" in cells else None,
+                "situacao": _clean(cells["situacao"]).lower() or None if "situacao" in cells else None,
             }
         )
     total = TOTAL.search(_clean(table.parent)) if table.parent else None
@@ -289,7 +296,9 @@ def read_pauta(session, portal, date_from, date_to, max_pages=MAX_PAGES):
     if date.fromisoformat(date_from) > date.fromisoformat(date_to):
         raise ValueError("dateFrom must not be after dateTo")
     config = portals.pje(portal)
-    if config.kz or config.pje1x:
+    if config.kz:
+        return kz.read_pauta(session, portal, date_from, date_to, max_pages)
+    if config.pje1x:
         raise ValueError(f"{portal}: this PJe panel has no Pauta de audiência page")
     url = config.url(PAUTA_PATH)
     try:

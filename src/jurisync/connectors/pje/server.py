@@ -195,6 +195,24 @@ def _acervo_envelope(result, max_pages, offset=0):
     return {**result, **listing(shown, total=result.get("total"), more=more)}
 
 
+def _pauta_envelope(result, max_pages, offset=0):
+    """The common list envelope of the pauta: items that do not fit the answer come with ``next.offset``; when the
+    pages read did not reach the portal's count, ``next.maxPages`` reads further."""
+    items = result.get("items") or []
+    shown, size = [], len(compact({key: value for key, value in result.items() if key != "items"}))
+    for item in items[offset:]:
+        size += len(compact(item)) + 1
+        if shown and size > BUDGET - 5_000:
+            break
+        shown.append(item)
+    if offset + len(shown) < len(items):
+        more = {"offset": offset + len(shown)}
+    else:
+        more = _more_pages([result], max_pages)
+        more = more and {**more, **({"offset": 0} if offset else {})}
+    return {**result, **listing(shown, total=result.get("total"), more=more)}
+
+
 def _window(date_from, date_to):
     """The pauta's start-date interval: today (or dateFrom) to 90 days after it, unless dateTo says otherwise."""
     first = date.fromisoformat(date_from) if date_from else date.today()
@@ -293,7 +311,7 @@ def create_server():
     @server.tool(
         name="pje_get_process",
         title="Get PJe process context",
-        description="Read a PJe process: metadata, parties ([{pole active/passive/other, role, name, taxId}], CPF masked; partiesByPole keeps the old texts per pole for one cycle), timeline and document inventory (ids and titles; read texts with pje_read_documents). expedientes lists each communication per recipient with channel, notice date, cienciaDada ({por, em}; ciencia is its old name, kept for one cycle), days, PJe's deadline (limite) and the open ones (abertos); expedientes.complete=false means it was not read in full. pericias (when the portal has the Perícia tab) lists each perícia: data, hora, periciado, valor, perito, situacao; it omits the place, which only the act designating it carries. audiencias (when the portal has the Audiência tab) lists each hearing: data, hora, tipo, orgaoJulgador, sala, situacao (designada, realizada, cancelada...), acordo, linkSalaVirtual when PJe shows it; the lawyer's hearings across processes come from pje_list_audiencias. expedientes.abertos: not answered, not closed by PJe, and ciência pending or deadline not passed (or not computed yet). pagination.complete is true when every timeline page was read. The timeline is movements, not confirmed publications. Read-only.",
+        description="Read a PJe process: metadata, parties ([{pole active/passive/other, role, name, taxId}], CPF masked; partiesByPole keeps the old texts per pole for one cycle), timeline and document inventory (ids and titles; read texts with pje_read_documents). expedientes lists each communication per recipient with channel, notice date, cienciaDada ({por, em}; ciencia is its old name, kept for one cycle), days, PJe's deadline (limite) and the open ones (abertos); expedientes.complete=false means it was not read in full. pericias (when the portal has the Perícia tab) lists each perícia: data, hora, periciado, valor, perito, situacao; it omits the place, which only the act designating it carries. audiencias (when the portal has the Audiência tab, and always on PJe-JT) lists each hearing: start (ISO date and time), data, hora, tipo, orgaoJulgador, sala, situacao (designada, realizada, cancelada...), acordo, linkSalaVirtual when PJe shows it; the lawyer's hearings across processes come from pje_list_audiencias. expedientes.abertos: not answered, not closed by PJe, and ciência pending or deadline not passed (or not computed yet). pagination.complete is true when every timeline page was read. The timeline is movements, not confirmed publications. Read-only.",
         annotations=READ_ONLY,
     )
     def get_process(
@@ -570,7 +588,9 @@ def create_server():
     @server.tool(
         name="pje_list_audiencias",
         title="List the lawyer's PJe hearings (Pauta de audiência)",
-        description="List the hearings of the lawyer's processes from the PJe Pauta de audiência page, by start date between dateFrom and dateTo (default: today to 90 days ahead): data, hora, processNumber, classe, partes (and parties, [{pole, role: null, name}]), orgaoJulgador, tipo, sala and situacao (Designada, Realizada, Cancelada, Redesignada, Não Realizada...), oldest first. complete is true when every row PJe counts was read. The room link of a virtual hearing is in pje_get_process audiencias. Not on PJe-JT or PJe 1.x panels; a panel that sends the account to the login on this page while the session is valid answers not_available. Read-only: opens no process, downloads nothing.",
+        description="List the hearings of the lawyer's processes from the PJe Pauta de audiência page (on PJe-JT, the app's Minha Pauta), by start date between dateFrom and dateTo (default: today to 90 days ahead): start (ISO date and time; data and hora keep the old split for one cycle), processNumber, classe, partes (and parties, [{pole, role: null, name}]), orgaoJulgador, tipo, sala and situacao in lower case (designada, realizada, cancelada, redesignada, não realizada...), oldest first; PJe-JT adds end, virtual and linkSalaVirtual. complete is true when every row PJe counts was read. On other panels the room link of a virtual hearing is in pje_get_process audiencias. "
+        + ENVELOPE
+        + " Not on PJe 1.x panels; a panel that sends the account to the login on this page while the session is valid answers not_available. Read-only: opens no process, downloads nothing.",
         annotations=READ_ONLY,
     )
     def list_audiencias(
@@ -583,13 +603,17 @@ def create_server():
             Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None,
             Field(description="Last hearing date, ISO YYYY-MM-DD; default 90 days after dateFrom or today."),
         ] = None,
+        maxPages: Annotated[int, Field(ge=1, le=MAX_LIST_PAGES, description="Pages of the pauta to read.")] = 20,
+        offset: Annotated[int, Field(ge=0, description="Items read to skip, from next.offset.")] = 0,
     ) -> dict[str, Any]:
         with tool_errors("PJe"):
             first, last = _window(dateFrom, dateTo)  # a wrong date never costs a login
-        result = _notifications(portal, lambda name, session: read_pauta(session, name, first, last))
+        result = _notifications(
+            portal, lambda name, session: read_pauta(session, name, first, last, max_pages=maxPages)
+        )
         for item in result.get("items") or []:
             item["parties"] = parties_of_sides(item.get("partes"))
-        return result
+        return _pauta_envelope(result, maxPages, offset)
 
     @server.tool(
         name="pje_get_draft",

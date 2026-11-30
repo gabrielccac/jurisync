@@ -68,6 +68,8 @@ class Api:
 
     def get(self, path, params=None, *, label):
         response = self._get(API + path, params, label=label)
+        if response.status_code == 204:
+            return response
         if response.status_code == 401:
             raise SessionExpired(f"{label} refused (HTTP 401); the session expired")
         if response.status_code == 403:
@@ -477,6 +479,91 @@ def _enrich_rows(api, rows):
             row.update({key: detail[key] for key in ROW_DETAILS})
 
 
+# -- hearings ------------------------------------------------------------------
+
+PAUTA_PAGE_SIZE = 20
+
+
+def _moment(value):
+    return value[:19] if value and len(value) >= 16 else None
+
+
+def _side(polo):
+    if not (polo or {}).get("nome"):
+        return None
+    return _text(polo["nome"]) + (" e outros" if polo.get("representaVarios") else "")
+
+
+def parse_hearing(item):
+    """One hearing of the lawyer's pauta (``/pauta-usuarios-externos``) or of a process (``/processos/id/{id}/audiencias``)
+    in the JSF pauta's shape. The pauta names the status in ``statusDescricao`` (``status`` is a code, M or C) and its
+    room in ``salaAudiencia``; the process list prints the status itself and its room in ``salaFisica``."""
+    start = item.get("dataInicio")
+    process = item.get("processo") or {}
+    klass = process.get("classeJudicial") or {}
+    room = item.get("salaAudiencia") or item.get("salaFisica") or {}
+    kind = item.get("tipo") or {}
+    status = item.get("statusDescricao") or item.get("status")
+    sides = [side for side in (_side(item.get("poloAtivo")), _side(item.get("poloPassivo"))) if side]
+    return {
+        "data": _date(start),
+        "hora": _time(start) or None,
+        "start": _moment(start),
+        "end": _moment(item.get("dataFim")),
+        "processNumber": item.get("nrProcesso") or process.get("numero"),
+        "processId": str(item.get("idProcesso") or process.get("id") or "") or None,
+        "classe": _text(klass.get("descricao")) or None,
+        "partes": " X ".join(sides) or None,
+        "orgaoJulgador": _text((process.get("orgaoJulgador") or {}).get("descricao")) or None,
+        "tipo": _text(kind.get("descricao")) or None,
+        "virtual": kind.get("isVirtual"),
+        "sala": _text(room.get("nome")) or None,
+        "situacao": _text(status).lower() or None,
+        "linkSalaVirtual": item.get("urlAudienciaVirtual") or None,
+    }
+
+
+def read_pauta(session, portal, date_from, date_to, max_pages):
+    """The lawyer's hearings between two start dates (ISO), as the app's "Minha Pauta" reads them, oldest first."""
+    api = Api(session, portal)
+    params = {"dataInicio": date_from, "dataFim": date_to, "tamanhoPagina": PAUTA_PAGE_SIZE}
+    items, total, pages, page = [], 0, 1, 0
+    while page < max_pages:
+        page += 1
+        data = api.json("/pauta-usuarios-externos", {**params, "numeroPagina": page}, label="PJe pauta de audiência")
+        total, pages = data.get("totalRegistros") or 0, data.get("qtdPaginas") or 0
+        batch = data.get("resultado") or []
+        items.extend(parse_hearing(item) for item in batch)
+        if not batch or len(items) >= total:
+            break
+    items.sort(key=lambda item: item["start"] or "")
+    return {
+        "success": True,
+        "portal": portal,
+        "dateFrom": date_from,
+        "dateTo": date_to,
+        "total": total,
+        "returned": len(items),
+        "pages": max(pages, page),
+        "complete": len(items) >= total,
+        "items": items,
+    }
+
+
+def read_process_hearings(api, process_id):
+    """The process' hearings; an empty answer (HTTP 204, as the perícias list gives) is no hearing."""
+    response = api.get(f"/processos/id/{process_id}/audiencias", label="PJe process audiências")
+    if response.status_code == 204:
+        return []
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError("PJe process audiências did not return JSON") from None
+    if not isinstance(data, list):
+        raise RuntimeError("PJe process audiências did not return a list")
+    return sorted((parse_hearing(item) for item in data), key=lambda item: item["start"] or "")
+
+
 # -- process -------------------------------------------------------------------
 
 
@@ -735,6 +822,14 @@ def search_process(
         diagnostics.append({"code": "expedientes_unavailable", "message": str(error)[:200]})
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the expedientes list was not read in full"})
+    hearings = None
+    if not ato_expediente:
+        try:
+            hearings = read_process_hearings(api, process_id)
+        except SessionExpired:
+            raise
+        except RuntimeError as error:
+            diagnostics.append({"code": "audiencias_unavailable", "message": str(error)[:200]})
     ato = ciencia = None
     if ato_expediente:
         item = None
@@ -778,6 +873,7 @@ def search_process(
         "latest_update": timeline[0] if timeline else None,
         "expedientes": expedientes,
         "expedientes_complete": expedientes_complete,
+        **({"audiencias": hearings} if hearings is not None else {}),
         "ato": ato,
         **({"ciencia": ciencia} if ciencia is not None else {}),
         "diagnostics": diagnostics,

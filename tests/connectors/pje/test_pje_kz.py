@@ -94,6 +94,8 @@ class Session:
             return Response(body=fixture("timeline"))
         if path.endswith("/expedientes"):
             return Response(body=self.expedientes(params))
+        if path.endswith("/audiencias"):
+            return Response(body=[])
         if "/documentos/id/" in path:
             return Response(content=self.pdf, content_type="application/pdf")
         return Response(404, {"codigoErro": "X"})
@@ -227,6 +229,7 @@ def test_process_read_keeps_the_existing_shape():
     pending = [e for e in result["expedientes"]["items"] if e["ciencia"] is None]
     assert [e["expedienteId"] for e in pending] == ["7000003"]
     assert not result["pagination"]["more_pages_possible"] and result["pagination"]["complete"]
+    assert result["audiencias"] == [] and not result["diagnostics"]
 
 
 def test_unknown_process_is_reported_not_raised():
