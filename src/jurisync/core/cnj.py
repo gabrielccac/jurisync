@@ -5,7 +5,7 @@ import re
 TEXT = r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}"
 NUMBER = re.compile(TEXT)
 WORD = re.compile(rf"\b{TEXT}\b")
-PARTS = re.compile(r"(\d{7})-(\d{2})\.(\d{4})\.(\d)\.(\d{2})\.(\d{4})")
+_PARTS = re.compile(r"(\d{7})-(\d{2})\.(\d{4})\.(\d)\.(\d{2})\.(\d{4})")
 
 
 def digits(value):
@@ -14,7 +14,7 @@ def digits(value):
 
 def parse(value):
     """The six segments of a whole formatted number, or None."""
-    match = PARTS.fullmatch(value)
+    match = _PARTS.fullmatch(value)
     return match.groups() if match else None
 
 

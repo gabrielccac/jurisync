@@ -224,6 +224,8 @@ class PortalRegistryTest(unittest.TestCase):
         self.assertEqual([p.key for p in portals.for_process("5012366-88.2025.4.04.7104")], ["trf4-1g-rs"])
         self.assertEqual([p.key for p in portals.for_process("5012366-88.2025.4.04.7204")], ["trf4-1g-sc"])
         self.assertEqual([p.key for p in portals.for_process("5012366-88.2025.4.04.0000")], ["trf4-2g"])
+        self.assertEqual([p.key for p in portals.for_process("5012366-88.2025.4.04.7104\n")], ["trf4-1g-rs"])
+        self.assertEqual(portals.for_process("5012366-88.2025.4.04.7104\n\n"), [])
         self.assertEqual(portals.for_host("eproc.trf2.jus.br").key, "trf2-2g")
         self.assertEqual(portals.for_host("eproc.jfrj.jus.br").key, "trf2-1g-rj")
         self.assertEqual(portals.for_host("eproc.jfes.jus.br").key, "trf2-1g-es")

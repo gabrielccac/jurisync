@@ -712,7 +712,7 @@ def for_host(host, path=""):
 
 def for_process(number):
     """Wired-or-not portals that may hold a CNJ process number, most specific first."""
-    parts = cnj.parse(number or "")
+    parts = cnj.parse((number or "").removesuffix("\n"))
     if not parts:
         return []
     justice, region, origin = parts[3:]
