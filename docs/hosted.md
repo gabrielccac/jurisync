@@ -49,7 +49,9 @@ stay for older setups.
 2. `/authorize` parks the request and redirects to `/login`. The user signs in with an office e-mail and password; the
    code records the user's tenant. No user is forced to replace a password the operator set (`user add`,
    `user password`, `provision apply`); any user may tick "Quero trocar minha senha" to choose a new one there. A new
-   password ends the user's other sign-ins and any authorization code not redeemed yet. `/register` takes 60
+   password ends the user's other sign-ins and any authorization code not redeemed yet. A code issued before the
+   upgrade that added this (no `subject` stored) survives a password change; it lives five minutes, so this is a
+   window of the deploy only. `/register` takes 60
    requests per address in 15 minutes, then answers 429 and logs `registration limit reached for address ...` in the
    journal (Claude and ChatGPT register from a few addresses of their own, so an onboarding wave shows there first).
 3. `/token` exchanges the code (PKCE checked by the SDK) for a one-hour access token and a 30-day refresh token.
@@ -114,7 +116,10 @@ stay for older setups.
   server renews itself, is left out of the signature.
 - A read-modify-write of a vault entry (`Vault.update` on the server, `import-bundle`, `certificate remove`,
   `portal remove`, `provision apply`) holds `<office>.vault.lock` beside the entry, so the server renewing a value
-  and the operator's command in another process do not overwrite each other.
+  and the operator's command in another process do not overwrite each other. The order is always the process lock,
+  then the file lock, never nested, and the CLI holds them only around read, forget and write (the logins of
+  `--check` run outside, and the vault is read again under the lock). The server's renewal (`ADVBOX_DEVICE_ID`)
+  waits up to 30 s; past that it raises `LockBusy` and that renewal is lost for that call only.
 - The office's profile wins over its vault: `JURISYNC_CUSTOMER` comes from the tenant and the profile's `[env].set`
   values override a vault value of the same name. `serve`, `portal list`, `portal check` and `import-bundle --check`
   read the same values (`access.tenant_values`).
