@@ -205,12 +205,12 @@ def load_env_file(path=None):
     come next, so a checkout behaves like an installed bundle, which writes them into the customer's file.
     With a customer selected the shared file then provides machine settings only (``core.mcp.MACHINE_PATTERNS``);
     without one it is the single account's file and loads whole. The one exception is an installed office, whose
-    user file is its own: that file says so with a ``JURISYNC_CUSTOMER=<name>`` line naming the same customer, and
-    the office keeps no ``customers/<name>/.env``. A customer named only by the process (``JURISYNC_CUSTOMER`` in the
-    environment, ``jurisync-smoke <name>``) never reads another account's logins from the shared file: without its
-    own ``.env`` its portals have no credentials.
+    user file is its own (``credentials.is_office_file``): a file outside any repository checkout that names the same
+    customer with a ``JURISYNC_CUSTOMER=<name>`` line, for an office that keeps no ``customers/<name>/.env``. A
+    checkout's ``.env`` never counts as one office's, even when it names the office: there it only selects the
+    office, and without its own ``customers/<name>/.env`` the office's portals have no credentials.
     """
-    from jurisync.core.mcp import env_file_customer, load_env_lines
+    from jurisync.core.mcp import load_env_lines
     from jurisync.paths import USER_ENV_FILE
 
     shared = path or os.environ.get("JURISYNC_ENV_FILE") or (USER_ENV_FILE if USER_ENV_FILE.exists() else None)
@@ -225,17 +225,16 @@ def load_env_file(path=None):
         for key, value in fixed_variables(customer).items():
             os.environ.setdefault(key, value)
     if shared:
-        # The shared file is this office's own only when the file itself names the office and no customers/<name>/.env
-        # exists (an installed bundle). Otherwise it may hold another person's logins (a checkout serving several
-        # offices, a file left by another account): the office gets machine settings from it and nothing else.
+        # The shared file is this office's own only for an installed bundle (credentials.is_office_file) without a
+        # customers/<name>/.env. Otherwise it may hold another person's logins (a checkout serving several offices, a
+        # file left by another account): the office gets machine settings from it and nothing else.
         has_own = bool(own and own.exists())
-        theirs = bool(customer) and not has_own and env_file_customer(shared) == customer
+        theirs = not has_own and credentials.is_office_file(shared, customer)
         skipped = load_env_lines(shared, machine_only=bool(customer) and not theirs)
         if skipped and not has_own:
             log.warning(
-                "%s has no customers/%s/.env and the shared env file is not marked as its own: no login was read "
-                "from it. Put the office's credentials in its own .env, or add JURISYNC_CUSTOMER=%s to the shared "
-                "file when that file belongs to this office alone",
+                "%s has no customers/%s/.env and the shared env file is not its own: no login was read from it. Put "
+                "the office's credentials in customers/%s/.env",
                 customer, customer, customer,
             )  # fmt: skip
 

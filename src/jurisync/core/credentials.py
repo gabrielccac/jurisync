@@ -175,15 +175,28 @@ def save(name, value):
     os.environ[name] = value
 
 
-def _loaded_env_file():
+def is_office_file(path, customer):
+    """Whether the env file at ``path`` is the installed office ``customer``'s own: the file names it
+    (``JURISYNC_CUSTOMER=<customer>``) and is not inside a repository checkout. A checkout's ``.env`` serves every
+    office of that checkout, whatever line it carries: there each office's logins live in ``customers/<name>/.env``."""
     from jurisync.core.mcp import env_file_customer
+    from jurisync.paths import REPO_ROOT
+
+    if not customer or not path or env_file_customer(path) != customer:
+        return False
+    if not (REPO_ROOT / "pyproject.toml").exists():
+        return True
+    return not Path(path).expanduser().resolve().is_relative_to(REPO_ROOT.resolve())
+
+
+def _loaded_env_file():
     from jurisync.paths import USER_ENV_FILE
 
     own = customer_env_path()
     if own and own.exists():
         return own
     shared = os.environ.get("JURISYNC_ENV_FILE") or (USER_ENV_FILE if USER_ENV_FILE.exists() else None)
-    if own and not (shared and env_file_customer(shared) == customer_name()):
+    if own and not is_office_file(shared, customer_name()):
         return own  # the shared file is another account's (customers.load_env_file): this office's value stays out
     if not shared:
         raise RuntimeError("No env file to store the credential in; set JURISYNC_ENV_FILE")

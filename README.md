@@ -74,12 +74,14 @@ cp .mcp.json.example .mcp.json
 
 Claude Code picks up `.mcp.json` from the project root. The file is gitignored, so each machine keeps its own copy;
 the versioned `.mcp.json.example` runs every server as `uv run --project <checkout> python -m <module>`, which
-works on Windows, Linux and macOS, and loads `.env` on startup. To work as one office, add
-`JURISYNC_CUSTOMER=<name>` to `.env` (or to the environment): every server then reads `customers/<name>/.env` and
+works on Windows, Linux and macOS, and loads `.env` on startup. The checkout's `.env` holds machine settings (paths,
+timeouts, `JURISYNC_*`) and, to work as one office, the line `JURISYNC_CUSTOMER=<name>`; the office's logins go in
+`customers/<name>/.env` (from `customers/<name>/.env.example`). Every server then reads `customers/<name>/.env` and
 `customers/<name>/portals.toml`. An office never reads another account's logins: with a customer selected, the
-shared `.env` gives machine settings only (paths, timeouts), and a portal whose credentials are not in
-`customers/<name>/.env` shows as missing. The one exception is an installed office's own file, which names it
-(`JURISYNC_CUSTOMER=<name>` inside the file). Restart Claude Code (or reload MCP servers) after changing `.env`.
+checkout's `.env` gives machine settings only, even when it names the office, and a portal whose credentials are not
+in `customers/<name>/.env` shows as missing. Only an installed office's own file outside the checkout
+(`~/.config/jurisync/.env`, written by `jurisync-setup import` with `JURISYNC_CUSTOMER=<name>` inside) holds its
+logins. Restart Claude Code (or reload MCP servers) after changing `.env`.
 
 ## Installing on another machine (Claude and Codex)
 

@@ -85,6 +85,19 @@ class SaveTest(unittest.TestCase):
             self.assertEqual(shared.read_text(encoding="utf-8"), owner + "ADVBOX_EMAIL=other@example.test\n")
             self.assertEqual((self.folder / "victor" / ".env").read_text(encoding="utf-8"), "ADVBOX_DEVICE_ID=abc\n")
 
+    def test_a_checkouts_env_naming_the_office_is_never_written_with_its_value(self):
+        (self.folder / "pyproject.toml").write_text("", encoding="utf-8")
+        shared = self.folder / ".env"
+        shared.write_text("JURISYNC_CUSTOMER=victor\n", encoding="utf-8")
+        with (
+            mock.patch.dict(os.environ, {"JURISYNC_ENV_FILE": str(shared), "JURISYNC_CUSTOMER": "victor"}),
+            mock.patch.object(credentials, "customers_dir", return_value=self.folder),
+            mock.patch("jurisync.paths.REPO_ROOT", self.folder),
+        ):
+            credentials.save("ADVBOX_DEVICE_ID", "abc")
+        self.assertEqual(shared.read_text(encoding="utf-8"), "JURISYNC_CUSTOMER=victor\n")
+        self.assertEqual((self.folder / "victor" / ".env").read_text(encoding="utf-8"), "ADVBOX_DEVICE_ID=abc\n")
+
     def test_an_installed_office_writes_the_user_file_that_names_it(self):
         shared = self.folder / "shared.env"
         shared.write_text("JURISYNC_CUSTOMER=victor\n", encoding="utf-8")

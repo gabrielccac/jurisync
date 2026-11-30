@@ -134,6 +134,24 @@ def test_an_installed_office_reads_its_whole_user_file(files, named_by):
     assert os.environ["ADVBOX_ALLOW_WRITES"] == "false"  # the office pin still wins
 
 
+def test_a_checkouts_env_naming_the_office_is_not_its_credentials(files, monkeypatch):
+    # Review of #62: .mcp.json.example points JURISYNC_ENV_FILE at the checkout's .env and the README puts
+    # JURISYNC_CUSTOMER=<name> there. That file serves every office of the checkout: the line selects the office and
+    # gives it none of the logins in the file.
+    own, shared = files
+    checkout = shared.parent
+    (checkout / "pyproject.toml").write_text("", encoding="utf-8")
+    shared.write_text("JURISYNC_CUSTOMER=acme\n" + SHARED, encoding="utf-8")
+    monkeypatch.setattr("jurisync.paths.REPO_ROOT", checkout)
+    before = set(os.environ)
+    load_env_file(shared)
+    assert os.environ["JURISYNC_CUSTOMER"] == "acme"
+    assert set(os.environ) - before == {"JURISYNC_CUSTOMER", "ADVBOX_ALLOW_WRITES", *MACHINE}
+    for name in ("PJE_1G_USERNAME", "PJE_1G_PASSWORD", "PJE_1G_2FA_DATA", "PJE_A1_P12"):
+        assert name not in os.environ
+    assert os.environ["ADVBOX_ALLOW_WRITES"] == "false"
+
+
 @pytest.mark.parametrize("owner", ["", "JURISYNC_CUSTOMER=someone-else\n"])
 def test_a_customer_without_its_own_env_gets_no_login_from_the_shared_file(files, caplog, owner):
     # JURI-36: the shared file held one lawyer's TRF1 login, and every office without a customers/<name>/.env looked
