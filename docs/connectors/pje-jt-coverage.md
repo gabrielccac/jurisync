@@ -44,7 +44,13 @@ Rodada ao vivo de 30/11/2026, uma tentativa por portal, senha + TOTP PDPJ de uma
 | trt4-2g, trt9-2g, trt11-1g, trt11-2g, trt14-1g, trt14-2g, trt21-1g, trt21-2g | `not_registered`: o SSO aceitou o CPF e a senha e, no lugar do formulário do código, mostrou a página JBoss do tribunal `HTTP Status 401 - This request requires HTTP authentication`. Nenhum código foi enviado |
 
 A conta não tem cadastro nesses tribunais, então contadores, expedientes e processos não foram lidos nesses portais. A
-leitura é a mesma do PJe-JT kz já validado (TRT3, TRT23). O `keycloak.credential_failure` passou a tratar essa página como
-`unregistered`, que vira `LoginRejected(reason="not_registered")`. Antes ela era `unexpected`, que permite nova
-tentativa.
+leitura é a mesma do PJe-JT kz já validado (TRT3, TRT23).
+
+O `keycloak.credential_failure` passou a tratar essa página como `unregistered`, que vira
+`LoginRejected(reason="not_registered")`. Antes ela era `unexpected`, que permite nova tentativa. A resposta do
+Keycloak a esse POST é HTTP 200: o 401 é o do tribunal, reproduzido dentro do alerta do SSO. Por isso a regra exige
+a página de status do JBoss inteira (`JBWEB…: HTTP Status 401` seguido de `requires HTTP authentication`) dentro de um
+alerta do SSO, e só é avaliada depois das checagens de senha, conta, WAF e fluxo (sessão ou cookie perdidos). **A regra
+saiu de um único caso negativo:** uma conta sem cadastro nesses 8 portais. Nenhuma conta cadastrada foi vista recebendo
+essa página, e um caso novo que a contradiga deve reabrir a regra.
 
