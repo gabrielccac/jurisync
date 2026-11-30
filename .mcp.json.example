@@ -96,6 +96,22 @@
         "JURISYNC_ENV_FILE": "${CLAUDE_PROJECT_DIR:-.}/.env"
       }
     },
+    "tjnet": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--no-sync",
+        "--project",
+        "${CLAUDE_PROJECT_DIR:-.}",
+        "python",
+        "-m",
+        "jurisync.connectors.tjnet.server"
+      ],
+      "env": {
+        "JURISYNC_ENV_FILE": "${CLAUDE_PROJECT_DIR:-.}/.env"
+      }
+    },
     "jpe": {
       "type": "stdio",
       "command": "uv",

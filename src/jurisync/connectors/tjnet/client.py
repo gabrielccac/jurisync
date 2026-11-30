@@ -1,0 +1,376 @@
+"""TJSE Portal da Advocacia (tjnet): login by CPF + password + image CAPTCHA, then a code sent by e-mail.
+
+Mapped on 30/11/2026 from the public login page (``/portaldoadvogado/``), GETs only:
+
+- The CAPTCHA is ``/tjnet/Captcha.jpg``: six black digits on a transparent PNG, no noise. It belongs to the session
+  cookie, so the login POST must follow the last picture fetched.
+- Login: ``POST /tjnet/portaladv/loginjsoncpf.wsp`` (form) with ``tmp.cpf`` (digits), ``tmp.senha`` (the MD5 hex of the
+  password, computed in the browser by ``calcMD5``) and ``tmp.valorcaptcha``. The JSON answer carries ``erro``,
+  ``dados_incorretos`` + ``msg``, ``msg_oab_suspensa``, ``validaToken == "0"`` (no second factor: straight to the
+  panel) or ``params2FA``, a string ``[e-mails],[phones]``.
+- Second factor: the page itself asks ``POST /autenticacao/rest/auth/generate2f`` (JSON ``{listaEmails,
+  listaNumeroCelular}``; the page sends no phone) to mail the code and gets ``tokenIdentificacaoEmail``/``SMS``; then
+  ``POST /autenticacao/rest/auth/validateToken`` (JSON ``{tokenIdentificacao, tokenValidacao, cpf}``): 200 opens
+  ``/tjnet/portaladv/index.wsp``, 401 is a wrong code. The portal offers no "remember this device".
+
+The code reaches a person, not the server. A login that needs it mails it and stops with ``CodeRequired``, keeping
+the half-done login (cookies and token) in memory for ``CODE_TTL``; ``submit_code`` hands the code over and the next
+login finishes it without sending the password again. A terminal login passes ``ask_code`` instead.
+
+Safety: the password is posted once per login and a refusal is ``LoginRejected``, never retried. The CAPTCHA is
+only answered when two readings agree (otherwise a new picture is fetched), so a misread does not spend the attempt.
+Every request goes through ``guard``: GETs on www.tjse.jus.br under the login page, the CAPTCHA or
+``/tjnet/portaladv/*.wsp``, and exactly the three login POSTs. Nothing that logs out or changes the account is sent.
+"""
+
+import hashlib
+import io
+import json
+import re
+import threading
+import time
+from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit
+
+from curl_cffi import requests
+
+from jurisync import portals
+from jurisync.core import credentials, image_captcha
+from jurisync.core.http import TIMEOUT, impersonate_for, log_request
+from jurisync.core.redaction import mask_cpf
+from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin, SessionExpired
+
+PORTAL = "tjse-portaladv"
+ENTRY = "/portaldoadvogado/"
+CAPTCHA = "/tjnet/Captcha.jpg"
+LOGIN = "/tjnet/portaladv/loginjsoncpf.wsp"
+HOME = "/tjnet/portaladv/index.wsp"
+GENERATE = "/autenticacao/rest/auth/generate2f"
+VALIDATE = "/autenticacao/rest/auth/validateToken"
+POSTS = frozenset({LOGIN, GENERATE, VALIDATE})
+PANEL = "/tjnet/portaladv/"
+# Paths and words of requests that end the session or change the account: refused even under PANEL.
+FORBIDDEN = re.compile(r"logout|logoff|sair|senha|alterar|excluir|cadastr|credenc|peticion|protocol", re.I)
+CAPTCHA_LENGTH = 6
+CAPTCHA_PICTURES = 3
+CODE_TTL = 600  # seconds a mailed code is waited for
+MAX_HOPS = 5
+EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+CODE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+
+
+class TjnetError(RuntimeError):
+    """The portal answered outside the shape the connector knows."""
+
+
+class UnsafeRequest(PermissionError):
+    """A request outside the connector's allow-list; refused before anything is sent."""
+
+
+class TjnetSessionExpired(SessionExpired):
+    pass
+
+
+class CodeRequired(LoginFailed):
+    """The portal mailed a code: the login waits for it (``submit_code``) and never sends the password again."""
+
+    reason = "code_required"
+
+
+@dataclass
+class Page:
+    url: str
+    html: str
+
+
+@dataclass
+class Session:
+    http: object
+    portal: object
+    home: Page
+
+    def close(self):
+        self.http.close()
+
+
+@dataclass
+class Pending:
+    http: object
+    cpf: str
+    token: str
+    emails: tuple
+    started: float
+    code: str | None = None
+
+
+_pending: dict = {}
+_lock = threading.Lock()
+
+
+def config(key=PORTAL):
+    return portals.tjnet(key)
+
+
+def guard(portal, method, url):
+    """``url`` when it is one of the connector's requests; ``UnsafeRequest`` otherwise."""
+    parts = urlsplit(url)
+    method = method.upper()
+    path = parts.path
+    if parts.scheme != "https" or (parts.hostname or "").lower() != portal.host or parts.port not in (None, 443):
+        raise UnsafeRequest(f"refused: {method} outside {portal.host}")
+    if parts.username or parts.password:
+        raise UnsafeRequest("refused: URL with credentials")
+    if method == "POST":
+        if path not in POSTS:
+            raise UnsafeRequest(f"refused: POST {path} is not one of the login requests")
+        return url
+    if method != "GET":
+        raise UnsafeRequest(f"refused: {method}")
+    if FORBIDDEN.search(path + "?" + parts.query):
+        raise UnsafeRequest(f"refused: GET {path} ends the session or changes the account")
+    if path in (ENTRY, CAPTCHA) or (path.startswith(PANEL) and path.endswith(".wsp")):
+        return url
+    raise UnsafeRequest(f"refused: GET {path} is not a page the connector reads")
+
+
+def password_hash(password):
+    """``calcMD5`` of the login page: MD5 hex of the password's characters taken as bytes (Latin-1)."""
+    try:
+        data = password.encode("latin-1")
+    except UnicodeEncodeError:
+        raise MissingLogin("the password has characters the portal's login page cannot send") from None
+    return hashlib.md5(data).hexdigest()  # noqa: S324 - the portal's own scheme
+
+
+def emails_of(params):
+    """The distinct valid e-mails of ``params2FA`` (``[a@x, b@y],[phones]``), as the page's ``limpaParams2FA``."""
+    match = re.search(r"\[([^\]]+)\]", params or "")
+    if not match:
+        return ()
+    found = (item.strip() for item in match.group(1).split(","))
+    return tuple(dict.fromkeys(item for item in found if EMAIL.match(item)))
+
+
+def masked_email(email):
+    user, _, domain = email.partition("@")
+    return f"{user[:1]}***@{domain}"
+
+
+def _request(http, portal, method, url, *, referer=None, **options):
+    guard(portal, method, url)
+    headers = {"Referer": referer or portal.login_url}
+    headers.update(options.pop("headers", {}))
+    response = http.request(
+        method, url, headers=headers, impersonate=impersonate_for(portal), timeout=TIMEOUT, allow_redirects=False,
+        **options,
+    )  # fmt: skip
+    log_request(method, url, response.status_code)
+    return response
+
+
+def get(http, portal, url, *, referer=None):
+    """``Page`` of a GET, following redirects that stay inside the allow-list."""
+    for _ in range(MAX_HOPS):
+        response = _request(http, portal, "GET", url, referer=referer)
+        if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
+            url = urljoin(url, response.headers["location"])
+            if urlsplit(url).path == ENTRY:
+                raise TjnetSessionExpired("tjnet sent the session back to the login page")
+            continue
+        if response.status_code >= 400:
+            raise TjnetError(f"tjnet answered HTTP {response.status_code}")
+        return Page(url, response.text)
+    raise TjnetError("tjnet redirected too many times")
+
+
+def is_login_page(html):
+    return 'id="captchaImage"' in html or "loginjsoncpf" in html
+
+
+def captcha_png(image_bytes):
+    """The CAPTCHA on a white background: the digits are black on transparent, so a plain RGB conversion is black."""
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+    white = Image.new("RGBA", image.size, "white")
+    white.alpha_composite(image)
+    buffer = io.BytesIO()
+    white.convert("RGB").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def read_captcha(
+    http, portal, *, read_locally=image_captcha.read_locally, read_with_model=image_captcha.read_with_model
+):
+    """The code of the session's current picture, only when two readings agree (local OCR and model, or the model
+    twice); otherwise a new picture, up to ``CAPTCHA_PICTURES``. Nothing is posted here."""
+    for _ in range(CAPTCHA_PICTURES):
+        response = _request(http, portal, "GET", portal.url(CAPTCHA), referer=portal.login_url)
+        if response.status_code != 200 or not response.content:
+            raise TjnetError(f"tjnet CAPTCHA answered HTTP {response.status_code}")
+        png = captcha_png(response.content)
+        first = read_locally(png, CAPTCHA_LENGTH) or read_with_model(png, length=CAPTCHA_LENGTH)
+        second = read_with_model(png, length=CAPTCHA_LENGTH)
+        if first and first == second:
+            return first
+    raise image_captcha.UnreadableCaptcha("tjnet CAPTCHA: the readings never agreed; no password was sent")
+
+
+def _json(response, label):
+    try:
+        return json.loads(response.text)
+    except ValueError:
+        raise TjnetError(f"tjnet {label} answered HTTP {response.status_code} without JSON") from None
+
+
+def _refusal(data):
+    """``LoginRejected`` for a refused login answer, None when it is not one."""
+    if data.get("erro"):
+        message = str(data["erro"])
+    elif data.get("dados_incorretos"):
+        message = str(data.get("msg") or "dados incorretos")
+    elif data.get("msg_oab_suspensa"):
+        return LoginRejected("tjnet: access suspended by the OAB", reason="blocked")
+    else:
+        return None
+    reason = "captcha" if "captcha" in message.lower() else "credentials_refused"
+    return LoginRejected(f'tjnet refused the login: "{mask_cpf(message)[:200]}"', reason=reason)
+
+
+def _open_panel(http, portal):
+    home = get(http, portal, portal.url(HOME), referer=portal.login_url)
+    if is_login_page(home.html):
+        raise LoginRejected("tjnet accepted the login but did not open the panel", reason="unexpected")
+    return Session(http, portal, home)
+
+
+def _validate(pending, portal, code):
+    response = _request(
+        pending.http, portal, "POST", portal.url(VALIDATE),
+        data=json.dumps({"tokenIdentificacao": pending.token, "tokenValidacao": code, "cpf": pending.cpf}),
+        headers={"Content-Type": "application/json", "Accept": "text/plain, */*"},
+    )  # fmt: skip
+    if response.status_code == 401:
+        raise LoginRejected("tjnet refused the e-mailed code", reason="otp_refused")
+    if response.status_code != 200:
+        raise TjnetError(f"tjnet code validation answered HTTP {response.status_code}")
+    return _open_panel(pending.http, portal)
+
+
+def _send_code(http, portal, cpf, params):
+    emails = emails_of(params)
+    if not emails:
+        raise LoginRejected("tjnet asks for the e-mailed code but the account lists no e-mail", reason="unexpected")
+    response = _request(
+        http, portal, "POST", portal.url(GENERATE),
+        data=json.dumps({"listaEmails": list(emails), "listaNumeroCelular": []}),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+    )  # fmt: skip
+    if response.status_code != 200:
+        raise TjnetError(f"tjnet did not send the code (HTTP {response.status_code})")
+    data = _json(response, "code request")
+    token = data.get("tokenIdentificacaoEmail") or data.get("tokenIdentificacaoSMS")
+    if not isinstance(token, str) or not token:
+        raise TjnetError("tjnet sent no code token")
+    return emails, token
+
+
+def submit_code(code, portal_key=PORTAL):
+    """Hand the e-mailed code to the login waiting for it; the next login (or read) finishes it."""
+    code = (code or "").strip()
+    if not CODE.match(code):
+        raise ValueError("the code must be the letters/digits of the e-mail, nothing else")
+    key = (credentials.tenant(), portal_key)
+    with _lock:
+        pending = _pending.get(key)
+        if pending is None:
+            raise ValueError("no tjnet login is waiting for a code: call a tjnet read first, then send the new code")
+        pending.code = code
+
+
+def _waiting(key, clock):
+    with _lock:
+        pending = _pending.get(key)
+        if pending is not None and clock() - pending.started > CODE_TTL:
+            _pending.pop(key).http.close()
+            return None
+        return pending
+
+
+def _drop(key):
+    with _lock:
+        return _pending.pop(key, None)
+
+
+def login(portal_key=PORTAL, *, ask_code=None, http_factory=requests.Session, clock=time.time, solve=read_captcha):
+    """One login. A login waiting for its code is finished with that code; otherwise CPF, password and CAPTCHA are
+    posted once, and an e-mailed code is asked with ``ask_code`` (terminal) or awaited with ``CodeRequired``."""
+    portal = config(portal_key)
+    key = (credentials.tenant(), portal.key)
+    pending = _waiting(key, clock)
+    if pending is not None:
+        code = pending.code or (ask_code(pending.emails) if ask_code else None)
+        if not code:
+            raise CodeRequired(_code_message(pending.emails, again=True))
+        _drop(key)
+        try:
+            return _validate(pending, portal, code)
+        except BaseException:
+            pending.http.close()
+            raise
+    cpf, password = re.sub(r"\D", "", portal.env("USERNAME")), portal.env("PASSWORD")
+    if len(cpf) != 11 or not password:
+        raise MissingLogin(f"Set {portal.env_name('USERNAME')} (CPF) and {portal.env_name('PASSWORD')}")
+    hashed = password_hash(password)
+    http = http_factory()
+    try:
+        entry = get(http, portal, portal.login_url)
+        if not is_login_page(entry.html):
+            raise TjnetError("tjnet login page changed: no CPF/CAPTCHA form")
+        captcha = solve(http, portal)
+        response = _request(
+            http, portal, "POST", portal.url(LOGIN),
+            data={"tmp.cpf": cpf, "tmp.senha": hashed, "tmp.valorcaptcha": captcha},
+            headers={"Accept": "application/json, text/javascript, */*", "X-Requested-With": "XMLHttpRequest"},
+        )  # fmt: skip
+        data = _json(response, "login")
+        refusal = _refusal(data)
+        if refusal is not None:
+            raise refusal
+        if str(data.get("validaToken")) == "0":
+            return _open_panel(http, portal)
+        if not data.get("params2FA"):
+            raise LoginRejected("tjnet answered the login with no known outcome", reason="unexpected")
+        emails, token = _send_code(http, portal, cpf, data["params2FA"])
+        pending = Pending(http, cpf, token, tuple(masked_email(item) for item in emails), clock())
+        code = ask_code(pending.emails) if ask_code else None
+        if code:
+            return _validate(pending, portal, code.strip())
+        with _lock:
+            _pending[key] = pending
+        http = None  # kept by the pending login
+        raise CodeRequired(_code_message(pending.emails))
+    finally:
+        if http is not None and key not in _pending:
+            http.close()
+
+
+def _code_message(emails, again=False):
+    where = ", ".join(emails)
+    head = "tjnet is still waiting for the code" if again else "tjnet mailed a login code"
+    return (
+        f"{head} to {where}. Ask the user for it, call tjnet_verify_login_code with it, then repeat this call "
+        f"(the code is waited for {CODE_TTL // 60} minutes; the password is not sent again meanwhile)"
+    )
+
+
+def refresh(portal_key, session):
+    """The session when the panel still opens; None makes the pool log in again."""
+    try:
+        home = get(session.http, session.portal, session.portal.url(HOME))
+    except (TjnetSessionExpired, TjnetError):
+        return None
+    if is_login_page(home.html):
+        return None
+    session.home = home
+    return session

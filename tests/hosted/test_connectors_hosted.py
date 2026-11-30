@@ -190,7 +190,7 @@ class ServerGuardsTest(unittest.TestCase):
     def test_only_tenant_aware_connectors_mount(self):
         self.assertEqual(
             set(TENANT_READY),
-            {"pje", "eproc", "esaj", "projudi", "stj", "tucujuris", "jpe", "djen", "advbox", "juridiq"},
+            {"pje", "eproc", "esaj", "projudi", "stj", "tucujuris", "jpe", "tjnet", "djen", "advbox", "juridiq"},
         )
         with self.assertRaises(ValueError):
             build_app("https://mcp.test", self.store, self.vault, ["filing"])

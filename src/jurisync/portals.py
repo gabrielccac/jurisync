@@ -36,12 +36,13 @@ LEGACY_NAMES = {"USERNAME": ("USUARIO",), "PASSWORD": ("SENHA",), "2FA_DATA": ("
 @dataclass(frozen=True)
 class Portal:
     key: str  # unique within its system: "trf1-1g", "trf4-1g-sc"
-    system: str  # "pje" | "eproc" | "projudi" | "esaj" | "stj" | "tucujuris" | "jpe"
+    system: str  # "pje" | "eproc" | "projudi" | "esaj" | "stj" | "tucujuris" | "jpe" | "tjnet"
     tribunal: str  # TRF1, TRF4, TRF5, TJRS, TJAP, STJ
     instance: str  # "1g" | "2g"
     host: str
     root: str  # application path: "/pje/", "/eprocV2/" ("/" when not wired)
-    # "password_totp" | "certificate_totp" | "certificate_mtls" | "certificate_challenge" | "browser_totp" | "password" |
+    # "password_totp" | "password_email" | "certificate_totp" | "certificate_mtls" | "certificate_challenge" |
+    # "browser_totp" | "password" |
     # "none": the portal's usual login, the default for an office whose portals.toml declares no method for it
     auth: str
     env_prefix: str = ""
@@ -96,7 +97,11 @@ class Portal:
         if self.system == "tucujuris":
             return self.url("pages/login/login.html")  # a static page; the login itself is a JSON POST to /api/
         if self.system == "jpe":
-            return self.url("portaljus/intranet/principal.rupe?contexto=jpe")  # public page holding all three logins
+            return self.url("portaljus/intranet/principal.rupe?contexto=jpe")
+        if self.system == "tjnet":
+            return self.url(
+                "portaldoadvogado/"
+            )  # public page with the CPF/CAPTCHA form; the login is a JSON POST  # public page holding all three logins
         if self.system == "eproc":
             # The Eproc root redirects to the SSO login. The externo_controlador.php
             # path is 403-blocked on some deployments (e.g. TJRS behind Cloudflare).
@@ -548,6 +553,11 @@ PORTALS = {
         # OAuth. The parent domain as host claims every STJ link (processo., ww2., cpe.web.). CNJ J=3, TR=00.
         # The connector (connectors/stj) calls the CPE hosts directly.
         Portal("stj", "stj", "STJ", "2g", "stj.jus.br", "/", "certificate_mtls", "STJ", region="00", justice="3"),
+        # TJSE Portal da Advocacia (tjnet, "Portal do Advogado"): CPF + password (MD5 in the page) + a 6-digit image
+        # CAPTCHA, then a code mailed to the lawyer. Lists of intimações and processes; petitions and the case records
+        # stay in the TJSE's own systems. The host is the TJSE's public site, so a number alone never points here.
+        Portal("tjse-portaladv", "tjnet", "TJSE", "1g", "www.tjse.jus.br", "/", "password_email", "TJSE_PORTALADV",
+               region="25", justice="8", guess_by_number=False),
     )
 }  # fmt: skip
 
@@ -588,6 +598,10 @@ def tucujuris(key):
 
 def jpe(key):
     return get(key, "jpe")
+
+
+def tjnet(key):
+    return get(key, "tjnet")
 
 
 def get(key, system=None):
