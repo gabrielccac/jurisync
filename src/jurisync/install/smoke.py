@@ -12,34 +12,67 @@ make ADVBOX e-mail the lawyer a device code, and that run then stops, because on
 login always starts from an empty session file in a temporary folder: a saved session or token never counts as ok, and
 the file a running server uses is neither read nor overwritten.
 
-Each portal gets one attempt and the run stops at the first refused login or CAPTCHA: the same password or
-authenticator usually serves other portals, and a few refusals lock the account. Consecutive logins wait for a new
-authenticator window, because portals refuse a code already used. Results carry codes and times, never values.
-An A3 login refused by the token (a wrong PIN, a cancelled authorisation in the cloud A3's app) stops the run too:
-a few wrong PINs lock the token. A cloud A3 is authorised once and that session serves every login of the run
-(``core.a3.held_token``).
+Each portal gets one attempt. A refused password, authenticator code or certificate is never sent again in the same
+run: the same one usually serves other portals, and a few refusals lock the account, so the portals that log in with
+that same credential are left untried (``credential_ids``) and the others go on. A tribunal that has no registration
+for the lawyer, a portal that is down and a login that waits for a person stop nothing else; an unsolved CAPTCHA
+leaves out only the other portals of the same host. An A3 refused by the token (a wrong PIN, a cancelled authorisation
+in the cloud A3's app) leaves out the other A3 logins: a few wrong PINs lock the token. A cloud A3 is authorised once
+and that session serves every login of the run (``core.a3.held_token``). When nothing tells which credential a
+refused login used, the rest of the run is not tried.
+
+Consecutive logins wait for a new authenticator window, because portals refuse a code already used. With a customer,
+the portals its ``portals.toml`` declares and that have no credentials are listed as "credencial faltando", never
+tried. The run ends with a summary by category. Results carry codes and times, never values.
 """
 
 import argparse
 import fnmatch
+import hashlib
 import importlib
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from jurisync import customers, portals, registry
-from jurisync.core import credentials
+from jurisync.core import certificate, credentials
 from jurisync.core.a3 import PinError
 from jurisync.core.session_pool import EXPLANATIONS, REFUSALS, login_reason
 
 TOTP_PERIOD = 30
-STOP_REASONS = (*REFUSALS, "captcha")
+# What a refusal burns: the kind of credential (``credential_ids``) that is not sent to another portal in this run.
+# "not_registered" burns nothing: the tribunal lacks the lawyer's registration, the credential itself was accepted.
+BURNS = {
+    "credentials_refused": "account",
+    "password_expired": "account",
+    "blocked": "account",
+    "otp_refused": "otp",
+    "certificate_refused": "certificate",
+    "captcha": "host",
+}
+assert set(BURNS) - {"captcha"} == set(REFUSALS) - {"not_registered"}
+# The summary's categories, in the order shown, and the reasons each one gathers.
+CATEGORIES = {
+    "ok": (),
+    "credencial faltando": ("login_missing",),
+    "credencial recusada": ("credentials_refused", "certificate_refused", "blocked"),
+    "senha expirada": ("password_expired",),
+    "TOTP recusado": ("otp_refused",),
+    "sem cadastro": ("not_registered",),
+    "CAPTCHA sem chave": ("captcha",),
+    "portal fora do ar": ("portal_unavailable",),
+    "requer humano": ("code_required",),
+    "falha inesperada": ("unexpected",),
+    "não testado": (),
+}
+SALT = secrets.token_bytes(16)  # fingerprints of this process only: they compare credentials and are never shown
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 DOCUMENT = re.compile(r"(?<!\d)(?:\d{11}|\d{14}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})(?!\d)")
 # Variables whose value identifies or unlocks an account: never shown, even inside a portal's error message.
@@ -55,6 +88,7 @@ class Target:
     system: str
     key: str
     method: str
+    shares: tuple[str, ...] = field(default=(), repr=False)  # credential_ids: what this login has in common with others
 
 
 @dataclass(frozen=True)
@@ -65,6 +99,61 @@ class Result:
     reason: str = ""
     seconds: float = 0.0
     detail: str = ""
+    category: str = ""  # one of CATEGORIES
+
+
+def fingerprint(kind, *values):
+    """``kind:<digest>`` of the values a login sends, or None when the first one is not set. Never the values."""
+    if not values or not values[0]:
+        return None
+    hashed = hashlib.sha256(SALT)
+    for value in values:
+        hashed.update(len(str(value)).to_bytes(4, "big") + str(value).encode("utf-8"))
+    return f"{kind}:{hashed.hexdigest()[:16]}"
+
+
+def credential_ids(system, key, method):
+    """What this login shares with other logins, as fingerprints: the account (user and password), the authenticator
+    account, the certificate, and the portal's host. Two targets with an id in common send the same credential."""
+    connector = registry.CONNECTORS[system]
+    if connector.login:
+        return tuple(filter(None, [fingerprint("account", *(credentials.env(name) for name in connector.login))]))
+    portal = portals.get(key)
+    ids = [f"host:{portal.host}"]
+    if method == "a3_totp":
+        ids.append("certificate:a3")  # one token in the machine
+    elif method.startswith("certificate"):
+        ids.append(fingerprint("certificate", credentials.env(certificate.credential_names(portal.env_prefix)[0])))
+    else:
+        ids.append(
+            fingerprint(
+                "account",
+                portal.env("LOGIN") or portal.env("USERNAME"),
+                portal.env("LOGIN_PASSWORD") if portal.env("LOGIN") else portal.env("PASSWORD"),
+            )
+        )
+    if method.endswith("_totp"):
+        ids.append(otp_id(portal))
+    return tuple(filter(None, ids))
+
+
+def otp_id(portal):
+    """The authenticator account the portal's code comes from: the secret the export selects for it; when the export
+    cannot be read here, the export itself with the profile choice (the login will say what is wrong with it)."""
+    from jurisync.core.totp import configured_account
+
+    try:
+        account = configured_account(portal, None)
+    except Exception:  # noqa: BLE001 - an unreadable export is the login's error to report, not the smoke's
+        account = None
+    if account and account.get("secret"):
+        return fingerprint("otp", account["secret"])
+    return fingerprint(
+        "otp",
+        portal.env("2FA_DATA") or portal.env("2FA_QR"),
+        portal.env("OTP_PROFILE_INDEX"),
+        portal.env("OTP_PROFILE_MATCH"),
+    )
 
 
 def method_of(system, key):
@@ -88,13 +177,40 @@ def targets(only=(), services=False):
     for connector in registry.CONNECTORS.values():
         if connector.login:
             if (services or connector.name in only) and all(credentials.env(name) for name in connector.login):
-                found.append(Target(connector.name, connector.name, "password"))
+                found.append((connector.name, connector.name, "password"))
             continue
         module = importlib.import_module(connector.module)
         if getattr(module, "sessions", None) is None or not hasattr(module, "configured_portals"):
             continue
-        found += [Target(connector.name, key, method_of(connector.name, key)) for key in module.configured_portals()]
-    return [target for target in found if target.key in only] if only else found
+        found += [(connector.name, key, method_of(connector.name, key)) for key in module.configured_portals()]
+    return [
+        Target(system, key, method, credential_ids(system, key, method))
+        for system, key, method in found
+        if not only or key in only
+    ]
+
+
+def missing(customer, found, only=()):
+    """A result for each portal the customer's ``portals.toml`` declares that has no login configured (not in
+    ``found``): the variables still to set, by name. Such a portal is never tried."""
+    if not customer:
+        return []
+    ready = {target.key for target in found}
+    results = []
+    for key, setup in customers.load_setup(customer).items():
+        if key in ready or (only and key not in only):
+            continue
+        names = ", ".join(setup.missing())
+        detail = f"falta {names}" if names else "as variáveis declaradas existem, mas o conector não vê o login"
+        results.append(Result(key, setup.method, "nao_testado", "login_missing", 0.0, detail, "credencial faltando"))
+    return results
+
+
+def category(reason, human=False):
+    """The summary category of a failed login."""
+    if human:
+        return "requer humano"
+    return next((name for name, reasons in CATEGORIES.items() if reason in reasons), "falha inesperada")
 
 
 @contextmanager
@@ -170,15 +286,20 @@ def needs_person(error):
 
 
 def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
-    """Log in to each target once, in order; after a refusal, a CAPTCHA or a device code the rest are not tried."""
+    """Log in to each target once, in order. After a refusal the targets that share the refused credential are not
+    tried (``BURNS``); the rest of the run is not tried only when the refused login's credentials are unknown."""
     from jurisync.core.mcp import sanitize_diagnostics
 
     results, stopped, logged = [], None, False
+    burned = {}  # credential id -> the target and reason that burned it
     if any(target.method.startswith("a3") for target in found):
         say("A3: responda a janela do certificado quando abrir (desktopID: PIN e e-token); uma vale para toda a rodada")
     for target in found:
-        if stopped:
-            results.append(Result(target.key, target.method, "nao_testado", detail=f"parado após {stopped}"))
+        blocker = stopped or next((burned[item] for item in target.shares if item in burned), None)
+        if blocker:
+            detail = f"parado após {blocker}" if stopped else f"mesma credencial de {blocker}"
+            results.append(Result(target.key, target.method, "nao_testado", detail=detail, category="não testado"))
+            say(f"{target.key}: não testado ({detail})")
             continue
         if logged and target.system not in registry.SERVICES:
             wait(say)
@@ -190,17 +311,38 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
         except Exception as error:  # noqa: BLE001 - every failure is a result of the smoke test
             reason = login_reason(error)
             detail = masked(sanitize_diagnostics(f"{type(error).__name__}: {str(error)[:200]}"))
-            results.append(
-                Result(target.key, target.method, "falha", reason, round(time.monotonic() - began, 1), detail)
-            )
+            human = isinstance(error, PinError) or (needs_person(error) and reason != "captcha")
+            seconds = round(time.monotonic() - began, 1)
+            results.append(Result(target.key, target.method, "falha", reason, seconds, detail, category(reason, human)))
             say(f"  falha [{reason}] {EXPLANATIONS[reason]}")
-            if reason in STOP_REASONS or needs_person(error) or isinstance(error, PinError):
+            kind = "certificate" if isinstance(error, PinError) else BURNS.get(reason)
+            if not kind:
+                continue
+            hit = [item for item in target.shares if item.startswith(f"{kind}:")]
+            burned.update(dict.fromkeys(hit, f"{target.key} [{reason}]"))
+            if hit:
+                say("  os outros logins com a mesma credencial não serão tentados: outra recusa pode bloquear a conta")
+            elif kind != "host":
                 stopped = f"{target.key} [{reason}]"
-                say("  parando: outra tentativa pode bloquear a conta ou exige uma pessoa")
+                say("  parando: não sei quais logins usam a mesma credencial, e outra recusa pode bloquear a conta")
             continue
-        results.append(Result(target.key, target.method, "ok", seconds=round(time.monotonic() - began, 1)))
+        results.append(
+            Result(target.key, target.method, "ok", seconds=round(time.monotonic() - began, 1), category="ok")
+        )
         say(f"  ok ({results[-1].seconds} s)")
     return results
+
+
+def by_category(results):
+    """``{category: [targets]}`` in the order of ``CATEGORIES``, without the empty ones."""
+    groups = {name: [result.target for result in results if result.category == name] for name in CATEGORIES}
+    return {name: keys for name, keys in groups.items() if keys}
+
+
+def summary(results):
+    lines = [f"Resumo: {len(results)} portal(is) ou serviço(s)"]
+    lines += [f"  {name:20} {len(keys):3}  {', '.join(keys)}" for name, keys in by_category(results).items()]
+    return "\n".join(lines)
 
 
 def table(results):
@@ -258,19 +400,26 @@ def main(argv=None, *, say=print):
     except ValueError as error:
         say(f"Erro: {error}")
         return 2
-    found = targets({item.strip() for item in args.only.split(",") if item.strip()}, services=args.services)
-    if not found:
+    only = {item.strip() for item in args.only.split(",") if item.strip()}
+    found = targets(only, services=args.services)
+    lacking = missing(args.customer.strip(), found, only)
+    if not found and not lacking:
         say("Nenhum portal ou serviço com login configurado.")
         return 2
     say(f"{len(found)} login(s): {', '.join(target.key for target in found)}")
-    results = run(found, say=say)
+    if lacking:
+        say(f"{len(lacking)} sem credencial (não serão tentados): {', '.join(result.target for result in lacking)}")
+    results = [*run(found, say=say), *lacking]
     say("")
     say(table(results))
+    say("")
+    say(summary(results))
     if args.save:
         payload = {
             "customer": args.customer,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "results": [asdict(result) for result in results],
+            "summary": by_category(results),
         }
         args.save.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         say(f"Resultado gravado em {args.save}")
