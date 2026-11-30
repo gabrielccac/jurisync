@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import unittest
 from unittest.mock import patch
 
@@ -63,6 +64,54 @@ def answer(number, index=0, pages=2, total=2):
 <input type="hidden" name="hdnInfraPaginaAtual" value="{index}">
 <input type="hidden" name="hdnInfraHashCriterios" value="crit">
 """
+
+
+COLUMNS = [
+    {
+        "label": "Nº Processo",
+        "campo": "nr_processo",
+        "cbEspecial": "formatarProcessoTRF4",
+        "hrefLink": "linkProcessoAssinado",
+    },
+    {"label": "Data de Autuação", "campo": "autuacao"},
+    {"label": "Juízo", "campo": "str_sig_orgao_juizo"},
+    {"label": "Autor", "campo": "autor"},
+    {"label": "Réu", "campo": "reu"},
+    {"label": "Localizadores", "campo": "localizadoresOrgao", "podeOrdenar": False, "exibir": False},
+    {"label": "Classe Judicial", "campo": "classe"},
+    {"label": "Último Evento", "campo": "ultimo_evento"},
+    {"label": "Assunto(s)", "campo": "des_assuntos"},
+    {"label": "Situação", "campo": "des_situacao"},
+]
+
+
+def json_answer(*rows):
+    return json.dumps(
+        {
+            "infoTabela": {"ordenacaoCampo": "autuacao", "ordenacaoCampoTipo": "desc", "strCaption": "Processo"},
+            "resultadoUnico": {"campo": "linkProcessoAssinado", "novaAba": "true"},
+            "colunas": COLUMNS,
+            "atributosLinhas": [{"atributo": "data-classe", "valor": "resultado_campo", "campo": "cod_classe"}],
+            "resultados": list(rows),
+        }
+    )
+
+
+def json_row(number):
+    return {
+        "nr_processo": re.sub(r"\D", "", number),
+        "autuacao": "30/07/2025 09:18:54",
+        "str_sig_orgao_juizo": "1ª Vara Fictícia",
+        "autor": "Fulana de Tal (111.222.333-44)<br>Beltrano Fictício",
+        "reu": "Empresa Fictícia Ltda",
+        "localizadoresOrgao": "Gaveta 1",
+        "classe": "Procedimento Comum",
+        "ultimo_evento": "Conclusos para despacho",
+        "des_assuntos": "Indenização",
+        "des_situacao": "MOVIMENTO",
+        "linkProcessoAssinado": "controlador.php?acao=processo_selecionar&hash=private",
+        "cod_classe": "7",
+    }
 
 
 class Response:
@@ -192,6 +241,52 @@ class SearchResultTests(unittest.TestCase):
         self.assertTrue(result["pagination"]["complete"])
         wrapped = consulta.parse_search_results(json.dumps({"status": "ok", "html": answer(FIRST, pages=1, total=1)}))
         self.assertEqual(wrapped["items"], result["items"])
+
+    def test_the_ajax_table_answer_is_read_by_its_columns(self):
+        result = consulta.parse_search_results(json_answer(json_row(FIRST), json_row(SECOND)))
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual([item["processNumber"] for item in result["items"]], [FIRST, SECOND])
+        item = result["items"][0]
+        self.assertEqual(
+            {key: item[key] for key in ("caseClass", "court", "filedAt", "lastEvent", "subject", "status")},
+            {
+                "caseClass": "Procedimento Comum",
+                "court": "1ª Vara Fictícia",
+                "filedAt": "2025-07-30T09:18:54",
+                "lastEvent": "Conclusos para despacho",
+                "subject": "Indenização",
+                "status": "MOVIMENTO",
+            },
+        )
+        self.assertEqual(
+            item["parties"],
+            [
+                {"pole": "active", "name": "Fulana de Tal (111.***.***-44)"},
+                {"pole": "active", "name": "Beltrano Fictício"},
+                {"pole": "passive", "name": "Empresa Fictícia Ltda"},
+            ],
+        )
+        self.assertEqual(item["extra"], {})
+        self.assertNotIn("hash", str(result))
+        self.assertEqual(result["pagination"], {"page": 0, "totalItems": 2, "itemCount": 2, "complete": True})
+
+    def test_an_empty_ajax_table_is_an_empty_search_and_unknown_rows_are_told(self):
+        empty = consulta.parse_search_results(json_answer())
+        self.assertEqual((empty["items"], empty["diagnostics"], empty["pagination"]["complete"]), ([], [], True))
+        people = consulta.parse_search_results(json_answer({"nome": "Fulana de Tal"}))
+        self.assertIn("search_answer_without_processes", people["diagnostics"][0])
+        broken = consulta.parse_search_results(json.dumps({"colunas": COLUMNS, "resultados": None}))
+        self.assertEqual(broken["diagnostics"], ["unsupported_search_response"])
+
+    def test_search_over_the_ajax_table_answers_with_the_envelope(self):
+        session = Session(page(), json_answer(json_row(FIRST)))
+        result = consulta.search_processes(
+            ("originNumber", FIRST), session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=3
+        )
+        self.assertTrue(result["success"])
+        self.assertEqual([method for method, *_ in session.calls], ["GET", "POST"])
+        self.assertEqual((result["returned"], result["total"], result["next"]), (1, 1, None))
+        self.assertEqual(result["processes"][0]["processNumber"], FIRST)
 
     def test_captcha_empty_and_other_answers_are_told_apart(self):
         self.assertIn(
