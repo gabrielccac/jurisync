@@ -321,27 +321,21 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(documents[0]["format"], "pdf")
         self.assertEqual(http.requests[-1]["url"], HOST + "/rupe/portaljus/jpe/documento.rupe?idDocumento=123401")
 
-    def test_pending_reading_blocks_the_read(self):
-        session, http = logged_in()
-        with self.assertRaises(process.CienciaPending):
-            process.read_documents(session, N_PENDING, ["123401"])
-        self.assertEqual(http.posted(), [])  # the process was not even opened
-        self.assertFalse(any("documento.rupe" in item["url"] for item in http.requests))
-
-    def test_acknowledged_read_reports_the_ciencia(self):
+    def test_read_of_a_process_pending_reading_reports_the_ciencia(self):
         routes = home_routes()
         session, _ = logged_in(routes)
-        _, _, ciencia = process.read_documents(session, N_PENDING, ["123401"], acknowledge_ciencia=True)
+        _, _, ciencia = process.read_documents(session, N_PENDING, ["123401"])
         self.assertEqual(ciencia["estado"], "dada")
         self.assertEqual(ciencia["intimacoes"][0]["number"], N_PENDING)
         self.assertIn("ciência", ciencia["aviso"])
 
-    def test_acknowledged_read_of_an_unchecked_list_is_desconhecida(self):
+    def test_read_of_an_unchecked_list_is_desconhecida(self):
         routes = home_routes()
         routes[("GET", HOST + "/rupe/portaljus/jpe/comunicacoes.rupe?situacao=PL")] = Response(500, b"erro")
         session, _ = logged_in(routes)
-        _, _, ciencia = process.read_documents(session, N_FREE, ["123401"], acknowledge_ciencia=True)
+        _, _, ciencia = process.read_documents(session, N_FREE, ["123401"])
         self.assertEqual(ciencia["estado"], "desconhecida")
+        self.assertIn("could not be read", ciencia["motivo"])
         self.assertNotIn("intimacoes", ciencia)
 
     def test_download_reports_the_ciencia(self):
@@ -350,13 +344,6 @@ class ReadTests(unittest.TestCase):
             result = process.download_document(session, N_FREE, "123401")
         self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
         self.assertTrue(result["saved"])
-
-    def test_unreadable_pending_list_blocks_the_read(self):
-        routes = home_routes()
-        routes[("GET", HOST + "/rupe/portaljus/jpe/comunicacoes.rupe?situacao=PL")] = Response(500, b"erro")
-        session, _ = logged_in(routes)
-        with self.assertRaisesRegex(process.CienciaUnchecked, "ciência not checked"):
-            process.read_documents(session, N_FREE, ["123401"])
 
     def test_forbidden_controls_are_refused(self):
         session, http = logged_in()
@@ -408,7 +395,9 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(tools[name].annotations.read_only_hint)
         for name in ("jpe_read_documents", "jpe_download_document"):
             self.assertFalse(tools[name].annotations.read_only_hint)
-            self.assertIn("acknowledgeCiencia", tools[name].input_schema["properties"])
+            self.assertIn("acknowledgeCiencia", tools[name].input_schema["properties"])  # ignored for one cycle
+            self.assertNotIn("Refused", tools[name].description)
+            self.assertIn("may register the party's ciência", tools[name].description + server.CIENCIA_NOTICE)
 
 
 class TenantTests(unittest.TestCase):
