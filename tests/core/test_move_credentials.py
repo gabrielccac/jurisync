@@ -108,6 +108,25 @@ def test_moving_is_backed_up_quiet_and_idempotent(checkout):
     assert not (checkout / ".env.bak-20261130-180100").exists()
 
 
+def test_backups_are_byte_for_byte_and_rewrites_keep_the_line_endings(checkout):
+    # On Windows a text-mode write turned LF into CRLF: the backup was not the file it saved.
+    root, own = checkout / ".env", checkout / "customers" / "acme" / ".env"
+    original = ROOT_ENV.replace("\n", "\r\n").encode("utf-8")
+    root.write_bytes(original)
+    own.write_bytes(b"ADVBOX_DEVICE_ID=ficticio\n")
+    assert setup.move_credentials_main(["acme"], say=lambda _line: None, clock=lambda _format: "s") == 0
+    assert (checkout / ".env.bak-s").read_bytes() == original
+    assert (checkout / "customers" / "acme" / ".env.bak-s").read_bytes() == b"ADVBOX_DEVICE_ID=ficticio\n"
+    assert root.read_bytes() == (
+        b"JURISYNC_CUSTOMER=acme\r\n# coment\xc3\xa1rio\r\nOUTRO_PORTAL_PASSWORD=Outra-Fict1cia\r\n"
+        b"JURISYNC_CHROME_PATH=/maquina/chrome\r\n"
+    )
+    assert own.read_bytes() == (
+        b"ADVBOX_DEVICE_ID=ficticio\nPJE_1G_USERNAME=000.000.001-91\n"
+        b'PJE_1G_PASSWORD="Fict1cia 123"\nexport ADVBOX_EMAIL=ficticia@example.test\n'
+    )
+
+
 def test_a_value_the_office_already_has_wins_and_the_other_stays(checkout):
     own = checkout / "customers" / "acme" / ".env"
     own.write_text("PJE_1G_USERNAME=000.000.001-91\nPJE_1G_PASSWORD=Propria-Fict1cia\n", encoding="utf-8")
