@@ -82,14 +82,14 @@ def create_server():
         title="List JPe comunicações",
         description=(
             "List JPe comunicações of one status ('pendentes_leitura' = ciência pending; 'pendentes_manifestacao' = "
-            "read, awaiting an answer): numbers, class, date, court, recipient, urgent. complete=false: only the "
-            "first page. Opens none, gives no ciência. Read-only."
+            "read, awaiting an answer; 'sem_manifestacao' = deadline over without an answer): numbers, class, date, "
+            "court, recipient, urgent. complete=false: only the first page. Opens none, gives no ciência. Read-only."
         ),
         annotations=READ_ONLY,
     )
     def jpe_list_intimacoes(
         status: Annotated[
-            Literal["pendentes_leitura", "pendentes_manifestacao", "lidas", "manifestadas"],
+            Literal["pendentes_leitura", "pendentes_manifestacao", "lidas", "manifestadas", "sem_manifestacao"],
             Field(),
         ] = "pendentes_leitura",
     ) -> dict[str, Any]:

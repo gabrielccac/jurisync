@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 CPF_PATTERNS = (
     (re.compile(r"(?<![\d.])(\d{3})\.\d{3}\.\d{3}-(\d{2})(?!\d)"), r"\1.***.***-\2"),
     (re.compile(r"(\bCPF\W{0,3})(\d{3})\.?\d{3}\.?\d{3}-?(\d{2})(?!\d)", re.I), r"\1\2******\3"),
+    (re.compile(r"(\bPessoas? F[ií]sicas?\W{0,3})(\d{3})\.?\d{3}\.?\d{3}-?(\d{2})(?!\d)", re.I), r"\1\2******\3"),
     (re.compile(r"^\s*(\d{3})\.?\d{3}\.?\d{3}-?(\d{2})\s*$"), r"\1.***.***-\2"),
 )
 
