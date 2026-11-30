@@ -360,7 +360,7 @@ def _read_detail(
             diagnostics.append({"code": "audiencias_unavailable", "message": str(error)[:200]})
     ato = ciencia = None
     if ato_expediente:
-        item = None
+        item = failure = None
         if expedientes is not None:
             ato = {"expedienteId": str(ato_expediente)}
             try:
@@ -370,7 +370,9 @@ def _read_detail(
                 raise  # the portal did not serve the act, so nothing was opened: safe to repeat after a new login
             except (RuntimeError, ValueError) as error:
                 ato["error"] = str(error)[:300]
-        ciencia = ato_ciencia(item, ato is not None and "error" not in ato)
+                # With a link, fetch_ato sent the request: the portal may have registered the ciência.
+                failure = ato["error"] if item is not None and item.get("atoPath") else None
+        ciencia = ato_ciencia(item, ato is not None and "error" not in ato, failure)
     timeline = page["timeline"]
     documents = [doc for day in timeline for movement in day["movements"] for doc in movement["documents"]]
     detail_html = page["html"]

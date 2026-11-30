@@ -375,7 +375,7 @@ def create_server():
         title="Read the act behind a PJe expediente",
         description="Open the act of one communication from the process Expedientes (pje_get_process expedientes or pje_list_intimacoes): the expediente box (recipient, days, deadline, closed), the act's full text and its attached documents (documentId, title; read them with pje_read_documents). "
         + ciencia.NOTICE
-        + ": here, opening the act of an expediente without cienciaDada (cienciaPendente in pje_list_intimacoes). The ciencia block says what the call did: estado 'nenhuma' (already registered, or nothing opened), 'dada' (a pending one opened now: its ciência may be registered and deadline started) or 'pendente' (pending, not opened because the act could not be read; ato.error says why), with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task.",
+        + ": here, opening the act of an expediente without cienciaDada (cienciaPendente in pje_list_intimacoes). The ciencia block says what the call did: estado 'nenhuma' (already registered, or nothing opened), 'dada' (a pending one opened now: its ciência may be registered and deadline started) 'pendente' (pending and never requested: the expediente has no act link; ato.error says why) or 'desconhecida' (the request reached PJe but the act did not come back: the ciência may be registered; motivo says why), with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task.",
         # Opening a pending act registers the ciência and starts a deadline: not a read-only, repeatable call.
         annotations=MAY_GIVE_CIENCIA,
     )

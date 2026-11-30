@@ -284,6 +284,17 @@ def test_act_of_a_pending_expediente_opens_and_reports_dada(monkeypatch):
     assert any("/documentos/id/9100003" in path for path, _ in session.calls)
 
 
+def test_act_request_that_fails_after_reaching_the_portal_is_desconhecida(monkeypatch):
+    def failing(*args):
+        raise RuntimeError("PJe document returned HTTP 502")
+
+    monkeypatch.setattr(kz, "fetch_document", failing)
+    result = kz.search_process(Session(), NUMBER, portal="trt7-1g", ato_expediente="7000003")
+    assert "HTTP 502" in result["ato"]["error"]
+    assert result["ciencia"]["estado"] == "desconhecida" and "HTTP 502" in result["ciencia"]["motivo"]
+    assert result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
+
+
 def test_pending_document_is_read_and_reported_by_read_documents(monkeypatch):
     original = kz.search_process
 

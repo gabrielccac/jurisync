@@ -125,7 +125,8 @@ com a instrução do usuário ("pode dar ciência nas leituras"). O servidor inf
   `core.ciencia.NOTICE` (abrir pode registrar a ciência e iniciar o prazo);
 - depois: o bloco `ciencia` diz o que a leitura fez (`nenhuma`, `dada`, `pendente`, `desconhecida`), com `aviso`.
   Quando a lista de pendentes não pôde ser conferida (layout inesperado, lista incompleta) o estado é
-  `desconhecida`, com `motivo`, e a leitura acontece; nunca vira `nenhuma`.
+  `desconhecida`, com `motivo`, e a leitura acontece; nunca vira `nenhuma`. Um pedido que chegou ao portal e falhou
+  (o ato não voltou) também é `desconhecida` com `motivo`, nunca `pendente`: a ciência pode ter sido registrada.
 
 `acknowledgeCiencia` fica aceito e ignorado por um ciclo (`core.ciencia.ignored`: a resposta traz
 `acknowledgeCiencia` com a nota) e depois sai das tools. `ciencia_on_read` no `settings.toml` é ignorado.

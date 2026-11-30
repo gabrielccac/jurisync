@@ -135,6 +135,12 @@ def test_ato_of_a_pending_communication_opens_and_reports_the_ciencia():
     given = expedientes.ato_ciencia(item, opened=True)
     assert given["estado"] == "dada" and given["intimacoes"][0]["expedienteId"] == "1"
     assert expedientes.ato_ciencia(item, opened=False)["estado"] == "pendente"
+    failed = expedientes.ato_ciencia(item, opened=False, failure="HTTP 500")
+    assert (failed["estado"], failed["motivo"]) == ("desconhecida", "HTTP 500")
+    assert failed["intimacoes"][0]["expedienteId"] == "1" and "pode ter sido registrada" in failed["aviso"]
+    assert expedientes.ato_ciencia({**item, "ciencia": {"em": "2026-10-06"}}, opened=False, failure="x") == {
+        "estado": "nenhuma"
+    }
     assert expedientes.ato_ciencia({**item, "ciencia": {"em": "2026-10-06"}}, opened=True) == {"estado": "nenhuma"}
     with pytest.raises(ValueError, match="not in this process"):
         expedientes.ato_item([], "9")

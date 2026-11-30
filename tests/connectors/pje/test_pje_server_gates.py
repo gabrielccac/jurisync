@@ -197,11 +197,24 @@ class ReadExpedienteAtoCienciaTest(PjeServerCase):
         self.assertIn("ignored", result["acknowledgeCiencia"])
         self.open_act.assert_called_once()
 
-    def test_an_act_that_could_not_be_read_stays_pendente(self):
+    def test_an_act_request_that_reached_pje_and_failed_is_desconhecida(self):
         self.open_act.side_effect = RuntimeError("PJe expediente act returned HTTP 500")
         result = self.read()
+        self.open_act.assert_called_once()
         self.assertIn("HTTP 500", result["ato"]["error"])
+        self.assertEqual(result["ciencia"]["estado"], "desconhecida")
+        self.assertIn("HTTP 500", result["ciencia"]["motivo"])
+        self.assertIn("pode ter sido registrada", result["ciencia"]["aviso"])
+        self.assertEqual(result["ciencia"]["intimacoes"][0]["expedienteId"], "9")
+
+    def test_an_act_without_a_link_is_never_requested_and_stays_pendente(self):
+        unlinked = {**PENDING, "atoPath": None}
+        with mock.patch.object(search, "fetch_expedientes", side_effect=lambda *_: ([dict(unlinked)], True)):
+            result = self.read()
+        self.open_act.assert_not_called()
+        self.assertIn("no readable act link", result["ato"]["error"])
         self.assertEqual(result["ciencia"]["estado"], "pendente")
+        self.assertNotIn("motivo", result["ciencia"])
 
 
 class WrongCourtBeforeLoginTest(PjeServerCase):

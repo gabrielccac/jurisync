@@ -729,7 +729,7 @@ def search_process(
         diagnostics.append({"code": "expedientes_incomplete", "message": "the expedientes list was not read in full"})
     ato = ciencia = None
     if ato_expediente:
-        item = None
+        item = failure = None
         if expedientes is not None:
             ato = {"expedienteId": str(ato_expediente)}
             try:
@@ -739,7 +739,10 @@ def search_process(
                 raise
             except (RuntimeError, ValueError) as error:
                 ato["error"] = str(error)[:300]
-        ciencia = ato_ciencia(item, ato is not None and "error" not in ato)
+                # With a document id, _ato sent the request: the portal may have registered the ciência.
+                sent = item is not None and (item.get("atoPath") or "").rpartition("/")[2]
+                failure = ato["error"] if sent else None
+        ciencia = ato_ciencia(item, ato is not None and "error" not in ato, failure)
     documents = sum(len(m["documents"]) for d in timeline for m in d["movements"])
     movements = sum(len(d["movements"]) for d in timeline)
     return {

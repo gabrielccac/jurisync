@@ -299,11 +299,26 @@ def ciencia_report(state, items=()):
     )
 
 
-def ato_ciencia(item, opened):
-    """The ``ciencia`` block of an act request: ``item`` is its communication (None when not found)."""
+ATO_FAILED = (
+    "O pedido do ato chegou ao PJe, mas o ato não voltou: a ciência da parte pode ter sido registrada e o prazo "
+    "iniciado; informe o usuário."
+)
+
+
+def ato_ciencia(item, opened, failure=None):
+    """The ``ciencia`` block of an act request: ``item`` is its communication (None when not found).
+
+    ``failure`` is why a request that reached the portal did not return the act: a pending one may have been
+    registered anyway, so it is ``desconhecida`` with that ``motivo``, never ``pendente``.
+    """
     if item is None or item.get("ciencia"):
         return ciencia_report(ciencia.NONE)
-    return ciencia_report(ciencia.GIVEN if opened else ciencia.PENDING, [item])
+    if opened:
+        return ciencia_report(ciencia.GIVEN, [item])
+    if failure:
+        block = ciencia_report(ciencia.UNKNOWN, [item])
+        return {**block, "aviso": ATO_FAILED, "motivo": failure}
+    return ciencia_report(ciencia.PENDING, [item])
 
 
 def fetch_ato(session, item, detail_url, text_limit=20000):
