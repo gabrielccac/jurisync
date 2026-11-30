@@ -3,8 +3,9 @@
 Built on the SDK's ``OAuthAuthorizationServerProvider``; the SDK serves the OAuth endpoints and checks PKCE, redirect
 URIs and client authentication. This module decides who the user is (e-mail + password of a tenant user) and records
 which tenant every code and token acts for. Access tokens last one hour; refresh tokens 30 days and rotate on use.
-A refresh token presented again after its rotation (a copy in someone else's hands) revokes every token that descends
-from the same sign-in and leaves a line in the office's audit trail; the user signs in again.
+A refresh token presented again after its rotation is refused and leaves a line in the office's audit trail. With
+``JURISYNC_REVOKE_REFRESH_REUSE=1`` it also revokes every token that descends from the same sign-in (a copy in someone
+else's hands); off by default until Claude's and ChatGPT's real behaviour has been watched in production.
 
 Anyone may register a client, but only with redirect URIs on Claude's or ChatGPT's hosts, on this machine, or on a
 host the operator allows in ``JURISYNC_OAUTH_REDIRECT_HOSTS``: a link that sends the code anywhere else is refused at
@@ -23,6 +24,7 @@ import hashlib
 import hmac
 import html
 import logging
+import os
 import secrets
 import time
 from dataclasses import dataclass, replace
@@ -53,9 +55,12 @@ SCOPE = "jurisync"
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 24 * 3600
 CODE_TTL = 300
-# A client that lost the answer of a refresh sends the same token again at once: inside this window that is a retry
-# (refused, nothing revoked); after it, a copy of a rotated token is in use and its whole family ends.
-REUSE_GRACE = 10
+# A client that lost the answer of a refresh, or a second worker of the same client, may send the rotated token again:
+# inside this window (seconds) that is refused and nothing else happens. After it the reuse is recorded in the office's
+# audit, and the whole token family is revoked only when REVOKE_REUSE_VAR is on.
+REUSE_GRACE = 120
+REUSE_GRACE_VAR = "JURISYNC_REFRESH_REUSE_GRACE_SECONDS"
+REVOKE_REUSE_VAR = "JURISYNC_REVOKE_REFRESH_REUSE"
 PENDING_TTL = 600
 MAX_PENDING = 2000
 MAX_CLIENTS = 500
@@ -268,18 +273,27 @@ class Provider:
         return self._issue(client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"], family)
 
     def _revoke_reused(self, refresh_token):
-        """An unknown refresh token may be one already rotated: then its family ends and the office's audit says so."""
-        reused = self.store.refresh_reuse(refresh_token, REUSE_GRACE)
+        """An unknown refresh token may be one already rotated: the office's audit says so, and with
+        ``REVOKE_REUSE_VAR`` on the tokens of that sign-in end."""
+        revoke = os.environ.get(REVOKE_REUSE_VAR, "").strip().lower() in ("1", "true", "yes", "on")
+        reused = self.store.refresh_reuse(refresh_token, reuse_grace(), revoke=revoke)
         if reused is None:
             return
         client = client_name(self.store.client(reused["client_id"])) or reused["client_id"]
+        outcome = "conexões desse login encerradas" if revoke else f"nada revogado ({REVOKE_REUSE_VAR} desligado)"
         self.store.log(
             reused["tenant"],
             reused["subject"],
             "refresh token reutilizado",
-            f"conexões desse login encerradas (cliente {client})",
+            f"{outcome}; cliente {client}, {reused['seconds']} s depois da rotação",
         )
-        log.warning("rotated refresh token presented again (office %s): its token family was revoked", reused["tenant"])
+        log.warning(
+            "rotated refresh token presented again %s s after its rotation (office %s, client %s): %s",
+            reused["seconds"],
+            reused["tenant"],
+            client,
+            "token family revoked" if revoke else "recorded only",
+        )
 
     async def load_access_token(self, token):
         row = await anyio.to_thread.run_sync(self.store.token, token, "access")
@@ -359,6 +373,14 @@ class RegistrationLimit:
                 return await refusal(scope, receive, send)
             self.throttle.fail(address)
         await self.app(scope, receive, send)
+
+
+def reuse_grace():
+    """Seconds after a rotation during which a reused refresh token is only refused (``REUSE_GRACE_VAR``)."""
+    try:
+        return max(0, int(os.environ.get(REUSE_GRACE_VAR, "").strip() or REUSE_GRACE))
+    except ValueError:
+        return REUSE_GRACE
 
 
 def redirect_allowed(redirect_uri, allowed_hosts=frozenset()):

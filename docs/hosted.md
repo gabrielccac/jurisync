@@ -52,9 +52,12 @@ stay for older setups.
    password ends the user's other sign-ins and any authorization code not redeemed yet. `/register` takes 60
    requests per address in 15 minutes, then answers 429.
 3. `/token` exchanges the code (PKCE checked by the SDK) for a one-hour access token and a 30-day refresh token.
-   A refresh token rotates on use. One presented again more than 10 seconds after its rotation means a copy is in
-   someone else's hands: every token of that sign-in is revoked and the office's history gets a
-   `refresh token reutilizado` line (never the token). A refresh is refused once the user was removed or belongs to
+   A refresh token rotates on use; a rotated one presented again is refused. More than
+   `JURISYNC_REFRESH_REUSE_GRACE_SECONDS` (120) after its rotation, the office's history also gets one
+   `refresh token reutilizado` line (client, seconds since the rotation; never the token) and the journal a warning.
+   Only with `JURISYNC_REVOKE_REFRESH_REUSE=1` is every token of that sign-in revoked as well: it is off until the
+   audit shows how Claude and ChatGPT behave in production (a client that retries late, or several workers sharing
+   one token, would otherwise lose the whole connection). A refresh is refused once the user was removed or belongs to
    another office; adding a user's e-mail to another office (`user add --tenant`) ends the tokens and codes issued
    for the old one.
 4. On each MCP request the SDK validates the token; `TenantGate` checks the tenant still exists and the token was

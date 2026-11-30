@@ -1,6 +1,7 @@
 """Tokens and codes end when the account they were issued for changes: another office, a new password, a reuse."""
 
 import asyncio
+import os
 import sqlite3
 import tempfile
 import time
@@ -10,7 +11,7 @@ from unittest import mock
 
 from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 
-from jurisync.hosted.oauth import REUSE_GRACE, Provider
+from jurisync.hosted.oauth import REUSE_GRACE, REUSE_GRACE_VAR, REVOKE_REUSE_VAR, Provider, reuse_grace
 from jurisync.hosted.store import Store, digest
 
 USER = "user@office-a.test"
@@ -135,7 +136,14 @@ class PendingCodeTest(TokenCase):
 
 
 class RefreshReuseTest(TokenCase):
-    """A rotated refresh token shown again means a copy exists: every token of that sign-in ends."""
+    """A rotated refresh token shown again: recorded in the office's audit; the family ends only when the operator
+    turned revocation on."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {REUSE_GRACE_VAR: "", REVOKE_REUSE_VAR: ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def load(self, token):
         client = mock.Mock(client_id="cliente")
@@ -147,34 +155,72 @@ class RefreshReuseTest(TokenCase):
     def actions(self):
         return [row["action"] for row in self.store.history("office-a")]
 
-    def test_reuse_revokes_the_family_and_writes_one_audit_line(self):
+    def chain(self):
         first = self.issue()
         second = self.refresh(first.refresh_token)
         third = self.refresh(second.refresh_token)
+        return first, second, third
+
+    def test_by_default_reuse_is_recorded_once_and_nothing_is_revoked(self):
+        first, second, third = self.chain()
+        self.age(first.refresh_token)
+        with self.assertLogs("jurisync.hosted.oauth", "WARNING") as logged:
+            self.assertIsNone(self.load(first.refresh_token))
+        self.assertIsNotNone(self.store.token(third.access_token, "access"))
+        self.assertIsNotNone(self.load(third.refresh_token))
+        self.assertIsNone(self.load(first.refresh_token))  # shown again: refused, not recorded twice
+        self.assertEqual(self.actions(), ["refresh token reutilizado"])
+        line = self.store.history("office-a")[0]
+        self.assertEqual(line["actor"], USER)
+        self.assertIn(f"nada revogado ({REVOKE_REUSE_VAR} desligado)", line["detail"])
+        self.assertIn("recorded only", logged.output[0])
+        for secret in (first.refresh_token, second.refresh_token, third.refresh_token, third.access_token):
+            self.assertNotIn(secret, line["detail"])
+            self.assertNotIn(secret, " ".join(logged.output))
+
+    def test_with_revocation_on_reuse_revokes_the_family_and_writes_one_audit_line(self):
+        first, _, third = self.chain()
         other = self.issue()  # another sign-in of the same user: its own family
         self.age(first.refresh_token)
-        self.assertIsNone(self.load(first.refresh_token))
+        with mock.patch.dict(os.environ, {REVOKE_REUSE_VAR: "1"}), self.assertLogs("jurisync.hosted.oauth", "WARNING"):
+            self.assertIsNone(self.load(first.refresh_token))
         self.assertIsNone(self.store.token(third.access_token, "access"))
         self.assertIsNone(self.store.token(third.refresh_token, "refresh"))
         with self.assertRaises(TokenError):
             self.refresh(third.refresh_token)
         self.assertIsNotNone(self.store.token(other.access_token, "access"))
-        self.assertIsNone(self.load(first.refresh_token))  # shown a third time: nothing left to revoke or record
+        self.assertIsNone(self.load(first.refresh_token))
         self.assertEqual(self.actions(), ["refresh token reutilizado"])
-        line = self.store.history("office-a")[0]
-        self.assertEqual(line["actor"], USER)
-        for secret in (first.refresh_token, second.refresh_token, third.refresh_token, third.access_token):
-            self.assertNotIn(secret, line["detail"])
+        self.assertIn("conexões desse login encerradas", self.store.history("office-a")[0]["detail"])
 
-    def test_a_retry_right_after_the_rotation_is_refused_without_revoking(self):
+    def test_a_reuse_inside_the_default_window_is_refused_without_a_record(self):
         first = self.issue()
         second = self.refresh(first.refresh_token)
-        self.assertIsNone(self.load(first.refresh_token))
+        self.age(first.refresh_token, REUSE_GRACE - 5)
+        with mock.patch.dict(os.environ, {REVOKE_REUSE_VAR: "1"}):
+            self.assertIsNone(self.load(first.refresh_token))
         self.assertIsNotNone(self.store.token(second.access_token, "access"))
         self.assertIsNotNone(self.load(second.refresh_token))
         self.assertEqual(self.actions(), [])
 
-    def test_an_unknown_token_revokes_nothing(self):
+    def test_the_window_is_configurable(self):
+        self.assertEqual(REUSE_GRACE, 120)
+        first = self.issue()
+        self.refresh(first.refresh_token)
+        self.age(first.refresh_token, 31)
+        with mock.patch.dict(os.environ, {REUSE_GRACE_VAR: "300"}):
+            self.assertIsNone(self.load(first.refresh_token))
+        self.assertEqual(self.actions(), [])
+        with mock.patch.dict(os.environ, {REUSE_GRACE_VAR: "30"}), self.assertLogs("jurisync.hosted.oauth", "WARNING"):
+            self.assertIsNone(self.load(first.refresh_token))
+        self.assertEqual(self.actions(), ["refresh token reutilizado"])
+
+    def test_a_broken_window_value_falls_back_to_the_default(self):
+        for value in ("abc", "-5"):
+            with mock.patch.dict(os.environ, {REUSE_GRACE_VAR: value}):
+                self.assertEqual(reuse_grace(), REUSE_GRACE if value == "abc" else 0)
+
+    def test_an_unknown_token_records_nothing(self):
         issued = self.issue()
         self.assertIsNone(self.load("token-ficticio-desconhecido"))
         self.assertIsNotNone(self.store.token(issued.access_token, "access"))
@@ -185,15 +231,19 @@ class RefreshReuseTest(TokenCase):
         self.store._run("update tokens set family = ''")
         second = self.refresh(first.refresh_token)
         self.age(first.refresh_token)
-        self.assertIsNone(self.load(first.refresh_token))
+        with mock.patch.dict(os.environ, {REVOKE_REUSE_VAR: "1"}), self.assertLogs("jurisync.hosted.oauth", "WARNING"):
+            self.assertIsNone(self.load(first.refresh_token))
         self.assertIsNone(self.store.token(second.access_token, "access"))
         self.assertEqual(self.actions(), ["refresh token reutilizado"])
 
-    def test_a_rotated_token_is_not_a_live_sign_in(self):
-        first = self.issue()
-        self.refresh(first.refresh_token)
+    def test_rotated_and_reused_tokens_are_not_live_sign_ins(self):
+        first, _, _ = self.chain()
+        self.age(first.refresh_token)
+        with self.assertLogs("jurisync.hosted.oauth", "WARNING"):
+            self.load(first.refresh_token)
         self.assertEqual(len(self.store.signed_in()), 1)
-        self.store._run("delete from tokens where kind != 'rotated'")
+        self.store._run("delete from tokens where kind in ('access', 'refresh')")
+        self.assertEqual({row["kind"] for row in self.store._run("select kind from tokens")}, {"rotated", "reused"})
         self.assertEqual(self.store.signed_in(), [])
         self.store.save_client("cliente", "{}")
         self.assertEqual(self.store.prune_clients(0), 1)

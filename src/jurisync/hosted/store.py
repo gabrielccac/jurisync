@@ -356,7 +356,7 @@ class Store:
         idle = self._run(
             "select client_id from clients where not exists ("
             "select 1 from tokens where tokens.client_id = clients.client_id and tokens.expires >= ? "
-            "and tokens.kind != 'rotated'"
+            "and tokens.kind in ('access', 'refresh')"
             ") order by created, rowid limit ?",
             int(time.time()),
             excess,
@@ -437,20 +437,33 @@ class Store:
         self._run("delete from tokens where pair = ? and kind = 'access'", rows[0]["pair"])
         return rows[0]["family"]
 
-    def refresh_reuse(self, token, grace):
-        """A refresh token presented again more than ``grace`` seconds after its rotation: someone else holds a copy.
-        Every token of its family is revoked, the live ones included. Returns ``{tenant, subject, client_id}`` when this
-        call revoked them, else None (not a rotated token, inside the grace of a retried request, or already revoked).
+    def refresh_reuse(self, token, grace, *, revoke=False):
+        """A refresh token presented again more than ``grace`` seconds after its rotation: maybe a copy in someone
+        else's hands, maybe a client that kept the old one. With ``revoke`` every token of its family goes, the live
+        ones included; without it the row only becomes ``reused``, so it is reported once. Returns
+        ``{tenant, subject, client_id, seconds, revoked}`` the first time, else None (not a rotated token, inside the
+        grace, or already reported).
         """
         rows = self._run(
             "select tenant, subject, client_id, family, rotated from tokens where digest = ? and kind = 'rotated'",
             digest(token),
         )
-        if not rows or time.time() - rows[0]["rotated"] <= grace:
+        if not rows:
             return None
-        if not self._run("delete from tokens where family = ? returning digest", rows[0]["family"]):
+        row, seconds = rows[0], int(time.time() - rows[0]["rotated"])
+        if seconds <= grace:
             return None
-        return {name: rows[0][name] for name in ("tenant", "subject", "client_id")}
+        if revoke:
+            changed = self._run("delete from tokens where family = ? returning digest", row["family"])
+        else:
+            changed = self._run(
+                "update tokens set kind = 'reused' where digest = ? and kind = 'rotated' returning digest",
+                digest(token),
+            )
+        if not changed:
+            return None
+        found = {name: row[name] for name in ("tenant", "subject", "client_id")}
+        return {**found, "seconds": seconds, "revoked": revoke}
 
     # Audit trail and portal checks
 
@@ -537,7 +550,7 @@ class Store:
             "select tenant, subject, tokens.client_id, resource, clients.info, max(expires) as until, "
             "(select max(at) from calls where calls.tenant = tokens.tenant and user = subject) as last_call "
             "from tokens left join clients on clients.client_id = tokens.client_id "
-            "where expires >= ? and kind != 'rotated' "
+            "where expires >= ? and kind in ('access', 'refresh') "
             "group by tenant, subject, tokens.client_id, resource order by tenant, subject",
             int(time.time()),
         )
