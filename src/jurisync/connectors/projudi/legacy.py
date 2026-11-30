@@ -8,8 +8,8 @@ Rules every subclass inherits:
 - a link is followed only on the portal host and never when its text or address cites, intimates, registers ciência,
   files, signs or changes something; the ``_tj`` token is taken from the page, never built by hand;
 - a CAPTCHA, WAF challenge or human-verification page stops the read (``HumanVerificationRequired``): never solved;
-- documents stay blocked (``DocumentsBlocked``): opening a Projudi document can register ciência and nothing here
-  proves otherwise.
+- documents stay blocked (``DocumentsBlocked``, ``not_available``): their routes were never validated on a live
+  session of these generations.
 """
 
 import re
@@ -19,7 +19,7 @@ from bs4 import BeautifulSoup
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, parsers
-from jurisync.core.ciencia import NONE, report
+from jurisync.core.errors import NotSupported
 from jurisync.core.http import REDIRECTS
 from jurisync.core.session_pool import MissingLogin
 
@@ -53,15 +53,14 @@ class HumanVerificationRequired(RuntimeError):
     reason = "captcha"
 
 
-class DocumentsBlocked(RuntimeError):
-    """Reading a Projudi document is blocked until it is proven not to register ciência.
+class DocumentsBlocked(NotSupported):
+    """The document routes of this generation were never validated live: nothing is requested (not a ciência rule)."""
 
-    ``ciencia`` is the block of the refused read: nothing was opened.
-    """
-
-    def __init__(self, message, ciencia=None):
-        super().__init__(message)
-        self.ciencia = ciencia or report(NONE)
+    code = "not_available"
+    next_step = (
+        "não repita neste portal: as rotas de documento dele não foram validadas. Os dados do processo seguem "
+        "disponíveis; avise o usuário se ele precisava do documento."
+    )
 
 
 def session_expired(html):
@@ -215,9 +214,9 @@ class LegacyAdapter(base.Adapter):
                     break
         return parse_process(result, process_number)
 
-    # Documents: blocked until a live session proves that reading one does not register ciência. -----------------------
+    # Documents: blocked until a live session validates their routes. ---------------------------------------------------
 
     def _blocked(self, *_args, **_kwargs):
-        raise DocumentsBlocked("Projudi documents are blocked here: reading one may register ciência")
+        raise DocumentsBlocked("not available: document routes are not validated on this portal")
 
     fetch_index = movement_files = download_url = download = _blocked
