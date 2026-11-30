@@ -1,6 +1,6 @@
 # Jean
 
-Juridiq publication triage for Jean's office (BPC/previdenciário).
+Juridiq and PJe TRF1 access for Jean's office (BPC/previdenciário).
 
 | Path | Purpose |
 |---|---|
