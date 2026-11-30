@@ -10,8 +10,9 @@ and the list envelope (``returned``, ``total``, ``next``) within the answer budg
 import re
 
 from jurisync.connectors.projudi import tjgo_desk
+from jurisync.core import cnj
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import BUDGET, compact, dated
+from jurisync.core.responses import compact, dated, slice_budget
 
 # Every date a Projudi row or process carries, in any portal. A key holding something else (a flag, a duration) is
 # left alone: only text or null is converted.
@@ -41,7 +42,6 @@ DATES = (
     "dataGeracao",
 )
 NESTED = ("intimacoes", "sessoes", "publicacoes")
-CNJ = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 DIGITS = re.compile(r"\d{20}")
 ROLE_POLES = (
     (
@@ -62,8 +62,6 @@ ROLE_POLES = (
         ),
     ),
 )
-# Room left for what the tool adds after the rows are fitted (portal, success, notice).
-MARGIN = 5_000
 
 
 def pole(role):
@@ -92,11 +90,11 @@ def number_fields(value):
     """``{processNumber[, shortNumber]}`` of a number as a Projudi list shows it: a CNJ (with or without punctuation)
     as is; TJGO's short ``NNNNNNN-DD`` or ``NNNNNNN.DD`` as ``NNNNNNN-DD`` in both keys (the tools accept it)."""
     text = " ".join(str(value or "").split())
-    found = CNJ.search(text)
+    found = cnj.NUMBER.search(text)
     if found:
         return {"processNumber": found.group(0)}
     if DIGITS.fullmatch(text):
-        return {"processNumber": f"{text[:7]}-{text[7:9]}.{text[9:13]}.{text[13]}.{text[14:16]}.{text[16:]}"}
+        return {"processNumber": cnj.mask(text)}
     key = tjgo_desk.process_key(text)
     if key is None:
         return {"processNumber": text or None}
@@ -148,25 +146,16 @@ def fit(result, owners, offset=0):
     """Keep, from ``offset``, the rows that fit the answer budget: ``owners`` is ``[(dict, key)]``, each ``dict[key]``
     a row list inside ``result``, in reading order. Lists are cut in place and an owner other than ``result`` that
     counts its rows (``returned``) gets the count shown. Returns ``(shown, cut)``: cut when rows were left out."""
-    rows = [list(owner[key]) for owner, key in owners]
+    rows = [(owner, key, item) for owner, key in owners for item in owner[key]]
     for owner, key in owners:
         owner[key] = []
-    size, skip, shown, cut = len(compact(result)), offset, 0, False
-    for (owner, key), original in zip(owners, rows, strict=True):
-        for item in original:
-            if skip:
-                skip -= 1
-                continue
-            size += len(compact(item)) + 1
-            if cut or (shown and size > BUDGET - MARGIN):
-                cut = True
-                break
-            owner[key].append(item)
-            shown += 1
+    shown = slice_budget([item for _, _, item in rows], offset=offset, reserve=len(compact(result)))
+    for owner, key, item in rows[offset : offset + len(shown)]:
+        owner[key].append(item)
     for owner, key in owners:
         if owner is not result and "returned" in owner:
             owner["returned"] = len(owner[key])
-    return shown, cut
+    return len(shown), offset + len(shown) < len(rows)
 
 
 def more_pages(groups, max_pages, limit=50):

@@ -1,1 +1,1 @@
-"""Elaboration of initial petitions: a common core driven by each office's model and dossier."""
+"""What stays of the petitions flow (moved to gabrielccac/peticionamento): the amount parser workflows/filing uses."""

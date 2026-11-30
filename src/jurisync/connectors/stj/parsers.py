@@ -11,11 +11,11 @@ midnight in Brasília), so a phase stamped after 21h is the next day in UTC; the
 import re
 from datetime import datetime, timedelta, timezone
 
+from jurisync.core import cnj
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import iso
 
 CNJ_DIGITS = re.compile(r"\d{20}")
-CNJ_MASK = re.compile(r"(\d{7})-(\d{2})\.(\d{4})\.(\d)\.(\d{2})\.(\d{4})")
 REGISTRO = re.compile(r"(\d{4})/?(\d{7})-?(\d)")
 CLASS_NUMBER = re.compile(r"([A-Za-z][A-Za-z ]{0,15}?)\s*(\d{1,9})(?:\s*/\s*[A-Za-z]{2})?")
 STATUS = {"active": "S", "closed": "N", "all": "T"}
@@ -33,7 +33,7 @@ def classify(value):
     """
     text = (value or "").strip()
     compact = re.sub(r"[\s.\-/]", "", text)
-    if CNJ_DIGITS.fullmatch(compact) or CNJ_MASK.fullmatch(text):
+    if CNJ_DIGITS.fullmatch(compact) or cnj.parse(text):
         return "cnj", re.sub(r"\D", "", text)
     if re.fullmatch(r"\d{12}", compact) or REGISTRO.fullmatch(text):
         return "registro", re.sub(r"\D", "", text)
@@ -46,10 +46,7 @@ def classify(value):
 
 
 def mask_cnj(digits):
-    digits = re.sub(r"\D", "", digits or "")
-    if len(digits) != 20:
-        return digits or None
-    return f"{digits[:7]}-{digits[7:9]}.{digits[9:13]}.{digits[13]}.{digits[14:16]}.{digits[16:]}"
+    return cnj.mask(digits) or cnj.digits(digits) or None
 
 
 def mask_registro(digits):

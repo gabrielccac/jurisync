@@ -37,7 +37,9 @@ def test_redirecting_login_page_keeps_the_trf1_path():
 
 def test_login_form_accepts_the_keycloak_form_id():
     html = '<form id="kc-form-login" action="/auth/realms/pje/login-actions/authenticate?x=1"></form>'
-    url = sso._login_form(html, "https://sso.cloud.pje.jus.br/auth/realms/pje/protocol/openid-connect/auth")
+    url = sso.form_action(
+        html, "https://sso.cloud.pje.jus.br/auth/realms/pje/protocol/openid-connect/auth", sso.login_form_id(html)
+    )
     assert url.startswith("https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/authenticate")
 
 

@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from jurisync import portals
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.parsers import response_html
+from jurisync.core import cnj
 
 PANEL_PATH = "Painel/painel_usuario/advogado.seam"
 SEARCH_FORM = "consultarProcessoForm"
@@ -22,7 +23,7 @@ LEGACY_TIMEOUT = 100  # the Pauta tab alone took more than 30 s once
 FOUND = re.compile(r"Foram encontrados:\s*(\d+)\s+resultados?", re.I)
 HEADER = re.compile(r"^[«»\s]*(?P<label>.+?)\s+-\s+(?P<count>\d+)$")
 DETAIL_LINK = re.compile(r"listProcessoCompletoAdvogado\.seam\?id=(\d+)&(?:amp;)?ca=([0-9a-fA-F]{32,})")
-PROCESS_RE = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b")
+PROCESS_RE = cnj.WORD
 ACERVO = "Acervo"
 ACERVO_GRID = "formProcessoTrfInicialAdvogado:processoTrfInicialAdvogadoList"
 DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})")

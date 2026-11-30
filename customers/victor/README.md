@@ -5,7 +5,7 @@ repository. The shared ADVBOX and PJe connectors live under `src/jurisync/connec
 
 ## Installing the skills
 
-Follow `INSTALACAO.md`: `jurisync-setup import victor.jurisync` brings the logins and registers the servers,
+Follow "Installing on an office's machine" in the repository README: `jurisync-setup import victor.jurisync` brings the logins and registers the servers,
 and `jurisync-setup skills --customer victor` installs `victor-pje-filing` into
 `~/.claude/skills` (and writes its zip for Cowork).
 

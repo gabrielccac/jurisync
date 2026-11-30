@@ -11,6 +11,7 @@ import re
 from datetime import datetime
 
 BUDGET = 60_000
+MARGIN = 5_000  # room left in BUDGET for the envelope around a cut list
 TEXT_BUDGET = 50_000
 # In a tool description: the short form. The full rule is said once, in the server instructions (core/guide.py).
 ENVELOPE = "Paged: returned, total, next (the arguments that read more; null at the end)."
@@ -39,6 +40,18 @@ def listing(items, *, key="items", total=None, more=None, **extra):
     the same call, every other argument kept, to read the rest (``{"maxPages": 10}``), or None when nothing is left.
     """
     return {key: items, "returned": len(items), "total": total, "next": more, **extra}
+
+
+def slice_budget(items, *, offset=0, reserve=0, budget=BUDGET):
+    """The items of ``items[offset:]`` whose JSON fits the answer budget next to ``reserve`` characters already used
+    (the rest of the answer), leaving ``MARGIN`` of ``budget`` for the envelope; at least one, so an offset in next always moves on."""
+    shown, size = [], reserve
+    for item in items[offset:]:
+        size += len(compact(item)) + 1
+        if shown and size > budget - MARGIN:
+            break
+        shown.append(item)
+    return shown
 
 
 def iso(value):

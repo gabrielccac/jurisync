@@ -218,10 +218,6 @@ class DocumentsMixin:
             raise RuntimeError(f"PJe did not retain the main PDF on the draft{detail}")
         return {"alreadyAdded": False, "name": path.name}
 
-    def add_supporting_document(self, draft_url, document, existing=None):
-        """One supporting PDF: a batch of one."""
-        return self.add_supporting_documents(draft_url, [document], existing=existing)[0]
-
     def add_supporting_documents(self, draft_url, documents, existing=None, timeline=None, progress=None):
         """Bring the draft's supporting PDFs to what the payload asks for, in rounds that each trust PJe's own list.
 

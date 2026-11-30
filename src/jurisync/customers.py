@@ -210,7 +210,7 @@ def load_env_file(path=None):
     checkout's ``.env`` never counts as one office's, even when it names the office: there it only selects the
     office, and without its own ``customers/<name>/.env`` the office's portals have no credentials.
     """
-    from jurisync.core.mcp import load_env_lines
+    from jurisync.core.mcp import env_file_pairs, load_env_lines
     from jurisync.paths import USER_ENV_FILE
 
     shared = path or os.environ.get("JURISYNC_ENV_FILE") or (USER_ENV_FILE if USER_ENV_FILE.exists() else None)
@@ -231,7 +231,8 @@ def load_env_file(path=None):
         has_own = bool(own and own.exists())
         theirs = not has_own and credentials.is_office_file(shared, customer)
         skipped = load_env_lines(shared, machine_only=bool(customer) and not theirs)
-        ignored = tuple(sorted(set(skipped) & declared_names(customer))) if skipped else ()
+        valued = {key for key, value in env_file_pairs(shared) if value}
+        ignored = tuple(sorted(set(skipped) & valued & declared_names(customer))) if skipped else ()
         credentials.ignored_shared = (customer, ignored)
         if ignored:
             log.warning(

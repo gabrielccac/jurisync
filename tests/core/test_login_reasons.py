@@ -73,11 +73,11 @@ def test_tool_errors_carry_the_reason_code():
             raise ValueError("not found")
 
 
-def test_the_cooldown_repeats_the_reason_of_the_refusal():
+def test_the_wait_repeats_the_reason_of_the_refusal():
     def login(portal):
         raise LoginRejected("expired", reason="password_expired")
 
-    pool = SessionPool(login, lambda portal, value: value, lambda value: None, login_cooldown=900)
+    pool = SessionPool(login, lambda portal, value: value, lambda value: None)
     for _ in range(2):
         with pytest.raises(LoginRejected) as raised:
             pool.check("trf1-1g")

@@ -222,10 +222,6 @@ def _twofa(portal, twofa_data=None):
 TOTP_WINDOW = 30
 
 
-def _seconds_to_next_window(now):
-    return TOTP_WINDOW - (now % TOTP_WINDOW) + 1
-
-
 def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None, sleep=time.sleep, clock=time.time):
     """Return an authenticated PJe session via A1 certificate (+ TOTP when the SSO asks).
 

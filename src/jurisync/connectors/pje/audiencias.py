@@ -25,6 +25,7 @@ from jurisync.connectors.pje import jsf, kz
 from jurisync.connectors.pje.auth.sessions import is_authenticated
 from jurisync.connectors.pje.expedientes import SCROLLER_OTHER_PAGE
 from jurisync.connectors.pje.parsers import response_html
+from jurisync.core import cnj
 from jurisync.core.errors import NotSupported
 from jurisync.core.session_pool import SessionExpired
 
@@ -38,7 +39,7 @@ DATE_FROM = re.compile(r":dtInicioFromFormInputDate$")
 DATE_TO = re.compile(r":dtInicioToFormInputDate$")
 TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 WHEN = re.compile(r"(\d{2})/(\d{2})/(\d{4}|\d{2})(?:\s+(\d{2}:\d{2}))?")
-PROCESS = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b")
+PROCESS = cnj.WORD
 PROCESS_ID = re.compile(r"[?&]id=(\d+)")
 AGREEMENT = re.compile(r"Houve acordo:\s*(Sim|Não)", re.I)
 URL = re.compile(r"https://\S+")

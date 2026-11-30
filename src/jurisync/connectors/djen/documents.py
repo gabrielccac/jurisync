@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 from jurisync import portals
+from jurisync.core import cnj
 
 REQUEST_TIMEOUT = 30
 MAX_LINK_BYTES = 10 * 1024 * 1024
@@ -32,10 +33,10 @@ JUSTICE_SYSTEMS = {
 
 def format_mascara(numero_digits):
     """20 digits → NNNNNNN-DD.AAAA.J.TR.OOOO (caderno records lack the mask)."""
-    digits = re.sub(r"\D", "", str(numero_digits or ""))
-    if len(digits) != 20:
+    formatted = cnj.mask(str(numero_digits or ""))
+    if formatted is None:
         raise ValueError("numero_processo deve ter 20 dígitos")
-    return f"{digits[0:7]}-{digits[7:9]}.{digits[9:13]}.{digits[13]}.{digits[14:16]}.{digits[16:20]}"
+    return formatted
 
 
 def _resolved(portal, reason, host=None):

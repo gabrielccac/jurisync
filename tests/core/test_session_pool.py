@@ -4,7 +4,7 @@ import time
 import pytest
 
 from jurisync.core import credentials, session_pool
-from jurisync.core.session_pool import LoginRejected, SessionPool
+from jurisync.core.session_pool import LoginDeferred, LoginRejected, SessionPool
 
 
 class Clock:
@@ -20,8 +20,15 @@ class Portal:
 
     def __init__(self, **options):
         self.clock, self.logins, self.closed, self.rejecting = Clock(), [], [], set()
+        self.wall = Clock()
+        self.wall.now = time.mktime((2026, 11, 9, 14, 5, 0, 0, 0, -1))
         self.pool = SessionPool(
-            self.login, lambda portal, value: value, self.closed.append, clock=self.clock, **options
+            self.login,
+            lambda portal, value: value,
+            self.closed.append,
+            clock=self.clock,
+            wall_clock=self.wall,
+            **options,
         )
 
     def login(self, portal):
@@ -39,22 +46,24 @@ class Portal:
 def fresh_login_slots(monkeypatch):
     monkeypatch.setattr(session_pool, "_login_slots", None)
     monkeypatch.delenv("JURISYNC_MAX_LOGINS", raising=False)
-    monkeypatch.delenv("JURISYNC_LOGIN_COOLDOWN_SECONDS", raising=False)
 
 
-def test_rejected_credentials_are_not_sent_again_during_the_cooldown():
-    portal = Portal(login_cooldown=900, wall_clock=lambda: time.mktime((2026, 11, 9, 14, 5, 0, 0, 0, -1)))
+def test_refused_credentials_are_not_sent_again_before_the_wait_is_over():
+    portal = Portal()
     portal.rejecting.add("trf1-1g")
     with pytest.raises(LoginRejected, match="wrong password"):
         portal.use("trf1-1g")
     portal.rejecting.clear()
-    portal.clock.now += 899
-    with pytest.raises(LoginRejected, match=r"rejected these credentials at 14:05.*wait 1 min"):
+    portal.wall.now += 119
+    with pytest.raises(
+        LoginDeferred, match=r"no new login was attempted: the portal refused this login at 14:05 "
+    ) as held:
         portal.use("trf1-1g")
+    assert "due in 1 s" in str(held.value)
     assert portal.logins == [("", "trf1-1g")]
-    assert portal.use("trf5-1g") == "/trf5-1g/2"  # another portal is not blocked
-    portal.clock.now += 2
-    assert portal.use("trf1-1g") == "/trf1-1g/3"
+    assert portal.use("trf5-1g") == "/trf5-1g/2"  # another portal does not wait
+    portal.wall.now += 2
+    assert portal.use("trf1-1g") == "/trf1-1g/3"  # the wait is over: a real login, with nobody telling the pool
 
 
 def test_run_never_repeats_a_rejected_login():
@@ -65,7 +74,7 @@ def test_run_never_repeats_a_rejected_login():
     assert len(portal.logins) == 1
 
 
-def test_forget_ends_the_cooldown():
+def test_forget_ends_the_wait():
     portal = Portal()
     portal.rejecting.add("trf1-1g")
     with pytest.raises(LoginRejected):
@@ -75,18 +84,7 @@ def test_forget_ends_the_cooldown():
     assert portal.use("trf1-1g") == "/trf1-1g/2"
 
 
-def test_cooldown_length_comes_from_the_environment(monkeypatch):
-    monkeypatch.setenv("JURISYNC_LOGIN_COOLDOWN_SECONDS", "60")
-    portal = Portal()
-    portal.rejecting.add("trf1-1g")
-    with pytest.raises(LoginRejected):
-        portal.use("trf1-1g")
-    portal.rejecting.clear()
-    portal.clock.now += 61
-    assert portal.use("trf1-1g") == "/trf1-1g/2"
-
-
-def test_other_login_errors_do_not_start_a_cooldown():
+def test_other_login_errors_do_not_start_a_wait():
     attempts = []
 
     def login(portal):
@@ -200,23 +198,26 @@ def test_an_input_error_keeps_the_session_but_other_errors_mark_it_stale():
     assert refreshed == ["session"]
 
 
-def test_changed_credentials_drop_the_session_and_the_cooldown():
+def test_changed_credentials_drop_the_session_and_the_wait():
     portal = Portal()
-    with credentials.scope("office", {"PASSWORD": "old"}):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "old"}):
         first = portal.use("trf1-1g")
-    with credentials.scope("office", {"PASSWORD": "old"}):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "old"}):
         assert portal.use("trf1-1g") == first  # same credentials: the login is kept
-    with credentials.scope("office", {"PASSWORD": "new"}):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "new"}):
         assert portal.use("trf1-1g") != first
     assert portal.closed == [first]
     portal.rejecting.add("trf1-1g")
-    with credentials.scope("office", {"PASSWORD": "wrong"}), pytest.raises(LoginRejected, match="wrong password"):
+    with (
+        credentials.scope("office", {"TRF1_1G_PASSWORD": "wrong"}),
+        pytest.raises(LoginRejected, match="wrong password"),
+    ):
         portal.pool.check("trf1-1g")
-    with credentials.scope("office", {"PASSWORD": "wrong"}), pytest.raises(LoginRejected, match="no new login"):
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "wrong"}), pytest.raises(LoginRejected, match="no new login"):
         portal.pool.check("trf1-1g")
     portal.rejecting.clear()
-    with credentials.scope("office", {"PASSWORD": "fixed"}):
-        portal.pool.check("trf1-1g")  # the operator stored a new password: the cool-down is lifted
+    with credentials.scope("office", {"TRF1_1G_PASSWORD": "fixed"}):
+        portal.pool.check("trf1-1g")  # the operator stored a new password: the wait is over at once
     assert len(portal.logins) == 4
 
 

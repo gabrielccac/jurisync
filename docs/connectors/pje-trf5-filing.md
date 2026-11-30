@@ -2,8 +2,7 @@
 
 `src/jurisync/connectors/pje/filing/` creates and fills a TRF5 1G PJe draft by
 direct HTTP requests. It stops with the draft in **Não Protocolados**, ready for
-review and manual **Protocolar**. The request captures and implementation
-findings are in [the flow notes](pje-trf5-filing-flow.md).
+review and manual **Protocolar**.
 The office defaults live in `customers/victor/filing-profile.json` and the folder preparation and document routing
 in the generic filing tools (`src/jurisync/workflows/filing/`); this PJe adapter consumes the resulting explicit
 payload. See [Victor's workflow guide](../../customers/victor/README.md) for the

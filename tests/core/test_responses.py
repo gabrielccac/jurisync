@@ -45,6 +45,18 @@ class FitTextsTest(unittest.TestCase):
         self.assertEqual(responses.listing([]), {"items": [], "returned": 0, "total": None, "next": None})
 
 
+class SliceBudgetTest(unittest.TestCase):
+    def test_items_stop_at_the_budget_less_the_margin_and_the_reserve(self):
+        items = [{"text": "a" * 20_000} for _ in range(5)]
+        self.assertEqual(len(responses.slice_budget(items)), 2)
+        self.assertEqual(len(responses.slice_budget(items, reserve=20_000)), 1)
+        self.assertEqual(responses.slice_budget(items, offset=4), items[4:])
+
+    def test_one_item_always_goes_so_the_offset_moves_on(self):
+        self.assertEqual(responses.slice_budget([{"text": "a" * 100_000}, {}]), [{"text": "a" * 100_000}])
+        self.assertEqual(responses.slice_budget([], offset=3), [])
+
+
 class CamelTest(unittest.TestCase):
     def test_single_objects_keep_the_snake_name_and_collections_are_only_renamed(self):
         value = {

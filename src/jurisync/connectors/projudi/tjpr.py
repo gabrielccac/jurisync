@@ -32,7 +32,7 @@ import re
 from jurisync import portals
 from jurisync.connectors.projudi import base, keycloak, legacy, parsers, tjam, tjgo_desk
 from jurisync.connectors.projudi.keycloak import KeycloakAdapter
-from jurisync.core import intimacao
+from jurisync.core import cnj, intimacao
 from jurisync.core.http import TIMEOUT, impersonate_for
 from jurisync.core.responses import listing
 
@@ -105,7 +105,7 @@ def _dates(cell):
 def _process_cell(cell):
     """``{processNumber, instance, parte, orgao}``: a ``recurso.do`` link is a 2º grau process."""
     link = cell.find("a", href=True)
-    number = tjam.CNJ.search(tjam.clean(link) if link else tjam.clean(cell))
+    number = cnj.NUMBER.search(tjam.clean(link) if link else tjam.clean(cell))
     strong = cell.find("strong")
     texts = list(cell.stripped_strings)
     return {
@@ -167,10 +167,10 @@ def parse_desk_page(html, kind):
     rows = []
     for row in (table.find("tbody") or table).find_all("tr", recursive=False):
         cells = row.find_all("td", recursive=False)
-        if len(cells) < 4 or not tjam.CNJ.search(tjam.clean(cells[0])):
+        if len(cells) < 4 or not cnj.NUMBER.search(tjam.clean(cells[0])):
             continue
         item = _process_cell(cells[0]) | (_intimation_row(cells) if kind == "intimação" else _citation_row(cells))
-        item["_numbers"] = set(tjam.CNJ.findall(tjam.clean(row)))
+        item["_numbers"] = set(cnj.NUMBER.findall(tjam.clean(row)))
         rows.append(item)
     return {"total": total, "rows": rows, "checked": checked}
 

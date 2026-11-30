@@ -1,10 +1,8 @@
 # Roadmap do Jurisync (23/11/2026)
 
-Documento único de planejamento. Substitui `implementation-plan.md`, `rollout-plan.md`,
-`remote-mcp-migration-plan.md`, `architecture-review-2026-11-10.md`, `review-2026-11.md`, `sync-plan.md` e
-`backlog.md` (em `docs/archive/`, só como histórico). Referência que continua valendo: `architecture.md`,
-`hosted.md`, `performance.md`, `service-layer-design.md` (desenho para depois), `connectors/`, `validation/`,
-`progress/`.
+Documento único de planejamento. Substituiu os planos, revisões e o backlog antigos, que ficam só no histórico do git.
+Referência que continua valendo: `architecture.md`,
+`hosted.md`, `performance.md`, `service-layer-design.md` (desenho para depois), `connectors/`.
 
 ## Estado atual (conferido no código)
 
@@ -25,8 +23,8 @@ Documento único de planejamento. Substitui `implementation-plan.md`, `rollout-p
   Juridiq só com `ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` do próprio escritório.
 
 **Conectores** (`registry.py`): PJe (inclusive PJe-JT/KZ), Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe, tjnet (Portal do Advogado do TJSE), DJEN, ADVBOX,
-Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local) e o cliente MindChat
-(`connectors/mindchat/api.py`, usado pelo fluxo de petições).
+Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local). O fluxo de petições e o cliente MindChat
+foram para o repositório gabrielccac/peticionamento.
 
 **Bloco de ciência** (`core/ciencia.py`): toda ferramenta que abre ato ou documento devolve `ciencia.estado` =
 `nenhuma`, `dada`, `pendente` ou `desconhecida`, com `aviso` em português para repassar ao usuário. Ler pode dar
@@ -40,10 +38,11 @@ ciência; o usuário sempre fica sabendo o que a leitura fez. Por sistema, hoje:
 
 **Sessões** (`core/session_pool.py`): uma sessão por (escritório, portal), reaproveitada entre chamadas.
 `sessions.run` refaz o login uma vez quando a sessão expira (PJe, Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe). No
-máximo `JURISYNC_MAX_LOGINS` logins ao mesmo tempo; senha recusada não é reenviada por 15 min
-(`JURISYNC_LOGIN_COOLDOWN_SECONDS`). Só portais configurados para o escritório abrem login (`SessionPool.only`).
-No servidor, sessões, clientes ADVBOX, tokens Juridiq e o bloqueio de 15 min guardam a assinatura das credenciais do
-escritório (`credentials.signature()`): uma troca feita pelo `jurisync-admin` vale na chamada seguinte, sem reiniciar.
+máximo `JURISYNC_MAX_LOGINS` logins ao mesmo tempo; depois de uma recusa, a próxima tentativa com a mesma credencial
+espera um tempo curto e crescente, conforme o motivo e o portal (`core/login_refusals.py`). Só portais configurados
+para o escritório abrem login (`SessionPool.only`). No servidor, sessões, clientes ADVBOX, tokens Juridiq e a espera
+após recusa guardam a assinatura das credenciais do escritório (`credentials.signature()`): uma troca feita pelo
+`jurisync-admin` vale na chamada seguinte, sem reiniciar.
 Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explicação em português.
 
 ## Feito nesta rodada de consertos (branch `chore/hardening`)
@@ -124,10 +123,10 @@ Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explica
 
 ## Pendências conhecidas
 
-Do antigo `backlog.md` e dos planos arquivados, ainda abertas e não cobertas acima:
+Do antigo backlog e dos planos antigos, ainda abertas e não cobertas acima:
 
-- **Página do escritório** (cadastro self-service de senha, TOTP/QR, A1): lógica pronta em `hosted/access.py`, tela
-  não existe. Até lá, troca de credencial = novo pacote + `secrets import-bundle --check`.
+- **Página do escritório** (cadastro self-service de senha, TOTP/QR, A1): `hosted/access.py` só lê o A1 e o estado por portal; o cadastro e a tela
+  não existem. Até lá, troca de credencial = novo pacote + `secrets import-bundle --check`.
 - **Servidor**: pedidos de login OAuth em memória (um processo só); chave-mestra única (KMS/chaves por escritório e
   rotação); papéis de usuário (admin/membro), convites, 2FA no login do Jurisync; aviso quando o refresh de uma rotina
   agendada falha; limites por escritório; ambiente de homologação.

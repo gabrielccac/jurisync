@@ -127,7 +127,7 @@ class PoolTest(unittest.TestCase):
                 raise LoginRejected("no", reason="otp_refused")
             return object()
 
-        pool = SessionPool(login=login, refresh=lambda p, s: s, close=lambda s: None, login_cooldown=900)
+        pool = SessionPool(login=login, refresh=lambda p, s: s, close=lambda s: None)
         report = lambda portal, error, ms: seen.append((credentials.tenant(), portal, error and error.reason))  # noqa: E731
         with mock.patch.object(session_pool, "on_login", report):
             with credentials.scope("office-a", {"PIN": "1"}):
@@ -136,12 +136,16 @@ class PoolTest(unittest.TestCase):
                 with self.assertRaises(LoginRejected):
                     pool.check("bad")
                 with self.assertRaises(LoginRejected):
-                    pool.check("bad")  # cooling down: no login, no report
+                    pool.check("bad")  # waiting: no login, no report
         self.assertEqual(seen, [("office-a", "good", None), ("office-a", "bad", "otp_refused")])
-        (active,), (cooling,) = pool.snapshot()
+        (active,), (refused,) = pool.snapshot(), session_pool.waits()
         self.assertEqual((active["escritorio"], active["portal"], active["estado"]), ("office-a", "good", "ativa"))
-        self.assertEqual((cooling["portal"], cooling["motivo"]), ("bad", "otp_refused"))
-        self.assertNotIn("PIN", json.dumps([active, cooling]))
+        self.assertEqual(
+            (refused["escritorio"], refused["portal"], refused["motivo"]), ("office-a", "bad", "otp_refused")
+        )
+        self.assertEqual(refused["recusas"], 1)
+        self.assertTrue(290 <= refused["libera_em_s"] <= 300)  # the first wait after refused codes
+        self.assertNotIn("PIN", json.dumps([active, refused]))
 
     def test_a_failing_report_never_costs_a_login(self):
         pool = SessionPool(login=lambda p: object(), refresh=lambda p, s: s, close=lambda s: None)
