@@ -3,8 +3,7 @@
 Documento único de planejamento. Substitui `implementation-plan.md`, `rollout-plan.md`,
 `remote-mcp-migration-plan.md`, `architecture-review-2026-11-10.md`, `review-2026-11.md`, `sync-plan.md` e
 `backlog.md` (em `docs/archive/`, só como histórico). Referência que continua valendo: `architecture.md`,
-`hosted.md`, `performance.md`, `service-layer-design.md` (desenho para depois), `connectors/`, `validation/`,
-`progress/`.
+`hosted.md`, `performance.md`, `service-layer-design.md` (desenho para depois), `connectors/`.
 
 ## Estado atual (conferido no código)
 
