@@ -4,6 +4,11 @@ Conector `connectors/tjnet`, servidor MCP `jurisync-tjnet` (`python -m jurisync.
 `tribunais` do servidor hospedado. Portal `tjse-portaladv` em `portals.py` (sistema `tjnet`, prefixo
 `TJSE_PORTALADV`, CNJ J=8, TR=25). O host é o site público do TJSE, por isso um número sozinho nunca aponta para cá.
 
+> **Status: não validado ao vivo.** Login e leituras foram escritos a partir do JavaScript público e testados só com
+> páginas fictícias. Em 30/11/2026, a tentativa ao vivo (cliente Hérica) foi interrompida antes do código do e-mail e
+> não leu nada. Pendentes: um login real, a forma real do painel e das listas (os parsers leem por rótulo e cabeçalho
+> de tabela) e a conferência de que nenhuma entrada de menu escolhida registra ciência.
+
 Este portal não é o Eproc do TJSE (`tjse-1g`/`tjse-2g`): a conta do advogado no Portal do Advogado não serve no
 SSO do Eproc.
 
