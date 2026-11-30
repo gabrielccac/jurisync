@@ -9,8 +9,7 @@ A customer is a directory under ``customers/``. Two files describe its access:
 * ``.env`` (gitignored, the secrets): the values of those variables.
 
 An optional ``settings.toml`` (committed) holds the customer's choices, e.g.
-``[pje] ciencia_on_read = "allow"`` (or ``[eproc]``, ``[tucujuris]``, ``[projudi]``) to read pending communications without
-asking.
+``[pje] ciencia_on_read = "allow"`` (or ``[eproc]``, ``[tucujuris]``) to read pending communications without asking.
 
 ``JURISYNC_CUSTOMER`` selects the customer for a server process. Its ``.env`` is loaded
 before the shared one, and variables already in the environment always win.
@@ -172,12 +171,12 @@ def settings(name=None):
         return {}
 
 
-CIENCIA_SYSTEMS = ("pje", "eproc", "tucujuris", "projudi")
+CIENCIA_SYSTEMS = ("pje", "eproc", "tucujuris")
 
 
 def ciencia_on_read(name=None, system="pje"):
-    """``[pje]``, ``[eproc]``, ``[tucujuris]`` or ``[projudi]`` ``ciencia_on_read``: ``ask`` (default) refuses to read a
-    communication whose ciência is pending until the user agrees; ``allow`` reads it and reports that the ciência may have been registered."""
+    """``[pje]``, ``[eproc]`` or ``[tucujuris]`` ``ciencia_on_read``: ``ask`` (default) refuses to read a communication whose ciência
+    is pending until the user agrees; ``allow`` reads it and reports that the ciência may have been registered."""
     value = settings(name).get(system, {}).get("ciencia_on_read", "ask")
     if value not in CIENCIA_POLICIES:
         raise ValueError(f"settings.toml [{system}] ciencia_on_read must be one of {', '.join(CIENCIA_POLICIES)}")

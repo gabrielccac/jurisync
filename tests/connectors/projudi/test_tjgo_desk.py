@@ -5,6 +5,8 @@ Fixtures follow the pages captured live on 2026-11-17, with invented numbers, na
 
 import asyncio
 import json
+import os
+import tempfile
 import unittest
 from datetime import date
 from unittest import mock
@@ -377,10 +379,9 @@ class TjgoGuardTest(unittest.TestCase):
         self.assertTrue(state["unchecked"].startswith("portal_timeout: "))
         state = self.adapter.pending_ciencia(DeskSession(failures={tjgo_desk.HOME: [slow]}), "tjgo-1g", NUMBER)
         self.assertIn("portal_timeout", state["unchecked"])
-        guarded = GuardedAdapter(state)
-        with self.assertRaisesRegex(base.CienciaUnchecked, "^ciência not checked: portal_timeout"):
-            base.read_documents(guarded, object(), "tjgo-1g", NUMBER, ["100"])
-        self.assertEqual(guarded.opened, [])
+        _, _, ciencia = base.read_documents(GuardedAdapter(state), object(), "tjgo-1g", NUMBER, ["100"])
+        self.assertEqual(ciencia["estado"], "desconhecida")
+        self.assertTrue(ciencia["motivo"].startswith("portal_timeout"))
 
     def test_lists_of_intimations_and_processes(self):
         session = DeskSession(
@@ -548,41 +549,26 @@ PENDING = {
 
 
 class CienciaGuardTest(unittest.TestCase):
-    def read(self, state, **kwargs):
+    def read(self, state):
         adapter = GuardedAdapter(state)
-        try:
-            return adapter, base.read_documents(adapter, object(), "tjgo-1g", NUMBER, ["100"], **kwargs)
-        except base.CienciaPending as error:
-            return adapter, error
+        return adapter, base.read_documents(adapter, object(), "tjgo-1g", NUMBER, ["100"])
 
-    def test_pending_ciencia_refuses_before_anything_is_opened(self):
-        adapter, error = self.read(PENDING)
-        self.assertIsInstance(error, base.CienciaPending)
-        self.assertNotIsInstance(error, base.CienciaUnchecked)
-        self.assertIn("ciência not yet registered for: 700000002 Intimação 4.56", str(error))
-        self.assertIn("acknowledgeCiencia=true", str(error))
-        self.assertEqual(adapter.opened, [])
-        self.assertEqual(error.ciencia["estado"], "pendente")
-        self.assertEqual(error.ciencia["intimacoes"][0]["id"], "700000002")
-        self.assertNotIn("_key", json.dumps(error.ciencia))
+    def test_the_check_runs_before_anything_is_opened(self):
+        adapter = GuardedAdapter(PENDING)
+        with mock.patch.object(
+            adapter, "pending_ciencia", side_effect=lambda *a: adapter.opened.append("check") or PENDING
+        ):
+            base.read_documents(adapter, object(), "tjgo-1g", NUMBER, ["100"])
+        self.assertEqual(adapter.opened[0], "check")
 
-    def test_unchecked_ciencia_refuses_before_anything_is_opened(self):
-        adapter, error = self.read({"items": [], "unchecked": "the home page's Pendências could not be read"})
-        self.assertIsInstance(error, base.CienciaUnchecked)
-        self.assertTrue(str(error).startswith("ciência not checked: the home page"))
-        self.assertEqual(adapter.opened, [])
-        self.assertEqual(error.ciencia["estado"], "nenhuma")  # nothing was opened
-        self.assertEqual(error.ciencia["motivo"], "the home page's Pendências could not be read")
-        self.assertIn("Nada foi aberto", error.ciencia["aviso"])
-
-    def test_acknowledged_read_reports_what_it_may_have_done(self):
-        adapter, (_, documents, ciencia) = self.read(PENDING, acknowledge_ciencia=True)
+    def test_a_pending_read_is_never_refused_and_reports_what_it_may_have_done(self):
+        adapter, (_, documents, ciencia) = self.read(PENDING)
         self.assertEqual(documents[0]["extractionStatus"], "extracted")
         self.assertEqual(ciencia["estado"], "dada")
         self.assertEqual(ciencia["intimacoes"][0]["id"], "700000002")
         self.assertNotIn("_key", json.dumps(ciencia))
         self.assertIn("aviso", ciencia)
-        _, (_, _, unchecked) = self.read({"items": [], "unchecked": "x"}, acknowledge_ciencia=True)
+        _, (_, _, unchecked) = self.read({"items": [], "unchecked": "x"})
         self.assertEqual(unchecked["estado"], "desconhecida")
         self.assertEqual(unchecked["motivo"], "x")
 
@@ -591,11 +577,11 @@ class CienciaGuardTest(unittest.TestCase):
         self.assertEqual((ciencia, documents[0]["extractionStatus"]), ({"estado": "nenhuma"}, "extracted"))
         self.assertEqual(adapter.opened, [("process", NUMBER), ("file", "100")])
 
-    def test_download_is_guarded_too(self):
+    def test_download_reports_too(self):
         adapter = GuardedAdapter(PENDING)
-        with self.assertRaises(base.CienciaPending):
-            base.download_document(adapter, object(), "tjgo-1g", NUMBER, "100")
-        self.assertEqual(adapter.opened, [])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder}):
+            saved = base.download_document(adapter, object(), "tjgo-1g", NUMBER, "100")
+        self.assertEqual((saved["saved"], saved["ciencia"]["estado"]), (True, "dada"))
 
 
 class GuardedServerTest(unittest.TestCase):
@@ -619,24 +605,13 @@ class GuardedServerTest(unittest.TestCase):
 
         return asyncio.run(run())
 
-    def test_refusal_reports_the_pending_ciencia_and_the_acknowledgement_reads(self):
-        refused = self.call("projudi_read_documents", {"process_number": NUMBER, "document_ids": ["100"]})
-        self.assertFalse(refused.is_error)
-        result = refused.structured_content
-        self.assertEqual((result["success"], result["error"]), (False, "ciencia_pending"))
-        self.assertIn("ciência not yet registered", result["reason"])
-        self.assertEqual(result["ciencia"]["estado"], "pendente")
-        self.assertEqual(self.adapter.opened, [])
-        read = self.call(
-            "projudi_read_documents", {"process_number": NUMBER, "document_ids": ["100"], "acknowledgeCiencia": True}
-        ).structured_content
-        self.assertEqual(read["ciencia"]["estado"], "dada")
-        self.assertEqual(read["ciencia"]["intimacoes"][0]["id"], "700000002")
-        self.assertEqual(read["documents"][0]["extractionStatus"], "extracted")
-        saved = self.call(
-            "projudi_download_document", {"process_number": NUMBER, "document_id": "100"}
-        ).structured_content
-        self.assertEqual((saved["error"], saved["ciencia"]["estado"]), ("ciencia_pending", "pendente"))
+    def test_a_pending_read_answers_with_the_ciencia_block(self):
+        read = self.call("projudi_read_documents", {"process_number": NUMBER, "document_ids": ["100"]})
+        self.assertFalse(read.is_error)
+        result = read.structured_content
+        self.assertEqual((result["success"], result["ciencia"]["estado"]), (True, "dada"))
+        self.assertEqual(result["ciencia"]["intimacoes"][0]["id"], "700000002")
+        self.assertEqual(result["documents"][0]["extractionStatus"], "extracted")
 
     def test_a_read_repeated_after_a_new_login_keeps_the_first_ciencia_check(self):
         """The first try may have opened the pending intimação: the repeat must still say so."""
@@ -652,7 +627,7 @@ class GuardedServerTest(unittest.TestCase):
         with mock.patch.object(self.adapter, "download", side_effect=download):
             read = self.call(
                 "projudi_read_documents",
-                {"process_number": NUMBER, "document_ids": ["100"], "acknowledgeCiencia": True},
+                {"process_number": NUMBER, "document_ids": ["100"]},
             ).structured_content
         self.assertEqual(len(calls), 2)
         self.assertEqual(read["ciencia"]["estado"], "dada")

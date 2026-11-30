@@ -128,8 +128,7 @@ class CienciaTest(unittest.TestCase):
     def test_the_desk_lists_to_the_sociedade_and_online_citacoes_count_too(self):
         for number in ("0000003-00.2026.8.16.0001", "0000004-00.2026.8.16.0001", "0000005-00.2026.8.16.0000"):
             with self.subTest(number=number), self.read():
-                with self.assertRaises(base.CienciaPending):
-                    base.check_ciencia(tjpr.ADAPTER, object(), KEY, number)
+                self.assertEqual(base.check_ciencia(tjpr.ADAPTER, object(), KEY, number)["estado"], "dada")
                 self.assertEqual({call.args[2] for call in self.desk.call_args_list}, set(tjpr.DESK_AWAITING))
         with self.read(desk_complete=False):
             self.assertIn("in full", self.pending("0000009-00.2026.8.16.0001")["unchecked"])
@@ -147,10 +146,9 @@ class CienciaTest(unittest.TestCase):
             with self.subTest(number=number), self.read():
                 state = self.pending(number)
                 self.assertEqual((state["items"][0]["process"], state["unchecked"]), (number, None))
-                with self.assertRaises(base.CienciaPending):
-                    base.check_ciencia(tjpr.ADAPTER, object(), KEY, number)
-                block = base.check_ciencia(tjpr.ADAPTER, object(), KEY, number, acknowledge=True)
-                self.assertEqual(block["estado"], "dada")
+                block = base.check_ciencia(tjpr.ADAPTER, object(), KEY, number, opens_documents=False)
+                self.assertEqual(block["estado"], "pendente")
+                self.assertEqual(base.check_ciencia(tjpr.ADAPTER, object(), KEY, number)["estado"], "dada")
 
     def test_another_process_is_clear_and_an_incomplete_or_failed_list_is_unchecked(self):
         other = "0000009-00.2026.8.16.0001"

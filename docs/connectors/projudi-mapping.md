@@ -84,7 +84,7 @@ Regras:
 - Nenhum tribunal além do TJGO expôs A1/mTLS na sondagem pública.
 - Consulta pública com captcha não serve de fallback automatizado.
 
-## Formato comum e trava de ciência (30/11/2026, JURI-26 Frente B)
+## Formato comum e ciência informada (30/11/2026, JURI-26 Frente B)
 
 - **Respostas** (docs/padroes.md, seção 6): as listas (`projudi_list_intimacoes`, `projudi_list_processes`,
   `projudi_list_audiencias`) mantêm os grupos de antes (`items`, `lists`, `groups`, `categories`, `diario`) e
@@ -94,19 +94,20 @@ Regras:
   com `<campo>Text` por um ciclo e `null` no vazio, e `parties: [{pole, role, name}]` ao lado de `partes`. As linhas
   do TJGO ganham `cienciaPendente`. O `projudi_get_process` traz `processNumber` (TJGO também `shortNumber`), partes
   com `pole` e datas ISO nos movimentos e nas tabelas do recurso.
-- **Trava**: `projudi_get_process` e `projudi_list_documents` abrem o processo, então fazem a mesma checagem das
-  leituras de documento **antes** da busca: com comunicação aguardando ciência (ou listas ilegíveis) recusam sem abrir
-  nada, salvo `acknowledgeCiencia` ou `[projudi] ciencia_on_read = "allow"` no `settings.toml` do escritório, que
-  também vale para `projudi_read_documents` e `projudi_download_document`. Toda resposta traz o bloco `ciencia`. Se
-  abrir a capa registra ciência nunca foi observado; o conector trata como se registrasse.
+- **Ciência só informada** (regra do Gabriel, 30/11/2026, todos os portais): nenhuma tool recusa por ciência e não
+  há `acknowledgeCiencia` nem `ciencia_on_read`. `projudi_get_process` e `projudi_list_documents` abrem o processo,
+  então fazem a mesma checagem das leituras de documento **antes** da busca e respondem com o bloco `ciencia`:
+  `pendente` (há comunicação aguardando ciência; abrir os autos ou ler documentos pode registrá-la), `nenhuma` ou
+  `desconhecida` (listas ilegíveis, ou o TJBA, que não tem lista de pendentes no conector; `motivo` diz por quê).
+  `projudi_read_documents`/`projudi_download_document` leem e respondem `dada` quando havia comunicação pendente. O
+  bloco traz `aviso` e a descrição das tools diz que abrir os autos ou documentos pode registrar ciência; quem decide
+  é o agente do cliente. Se abrir a capa registra ciência nunca foi observado; o conector avisa como se registrasse.
 - **Intimação sem leitura no próprio processo** (TJAM/TJPR): a tabela de intimações do recurso não tem coluna de
   destinatário (cabeçalho observado: Data de Leitura, Prazo, Data Cumprimento, Data Decurso, Data Interrupção,
   Status, Tipo e, no TJAM, DJEN), então não dá para mapear de quem é a linha "Aguardando início" sem leitura. Linha
   sem nenhuma data de leitura, cumprimento, decurso, renúncia ou interrupção (do recurso, ou de um movimento quando
-  as intimações dele foram lidas) deixa o bloco `ciencia` do `projudi_get_process` em `desconhecida` e faz
-  `projudi_read_documents`/`projudi_download_document` recusarem antes de abrir qualquer documento, salvo
-  `acknowledgeCiencia` ou `ciencia_on_read = "allow"`. Decisão de 30/11/2026: a recusa é o padrão, mesmo quando a
-  linha pode ser da outra parte; o escritório que quiser menos atrito configura `[projudi] ciencia_on_read = "allow"`.
+  as intimações dele foram lidas) deixa o bloco `ciencia` do `projudi_get_process` e das leituras de documento
+  em `desconhecida`, com as linhas em `intimacoes`; a leitura não é recusada.
 - **`ultimoDia`** (TJPR, Mesa): a linha aguardando ciência sai com `prazoFinal` = último dia para ler, como
   `estimado`; depois dele o portal lê sozinho e o prazo começa. As listas do menu (TJAM) não têm essa coluna.
 - **Mesa "Últimas movimentações"** (TJPR e TJAM): `projudi_list_movimentacoes` posta a aba

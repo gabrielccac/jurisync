@@ -169,14 +169,6 @@ def test_eproc_ciencia_on_read_has_its_own_table(root):
         customers.ciencia_on_read(system="eproc")
 
 
-def test_projudi_ciencia_on_read_has_its_own_table(root):
-    (root / "acme" / "settings.toml").write_text('[projudi]\nciencia_on_read = "allow"\n', encoding="utf-8")
-    assert customers.ciencia_on_read(system="projudi") == "allow"
-    assert customers.ciencia_on_read(system="eproc") == "ask"
-    (root / "acme" / "settings.toml").write_text('[projudi]\nciencia_on_read = "yes"\n', encoding="utf-8")
-    assert any("[projudi] ciencia_on_read" in problem for problem in customers.validate("acme"))
-
-
 def test_ciencia_on_read_without_a_customer_is_ask(monkeypatch):
     monkeypatch.delenv("JURISYNC_CUSTOMER", raising=False)
     assert customers.ciencia_on_read() == "ask"
