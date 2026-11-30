@@ -187,6 +187,7 @@ Operator commands that take no secrets:
 jurisync-hosted portal list <office>              # A1 holder and expiry; the office's portals (its profile's, else
                                                   # those in its vault), any system: method, 2FA, last test
 jurisync-hosted portal check <office> trf1-1g     # test the stored access again; any portal, advbox or juridiq
+                                                  # (tjnet: in a terminal it asks the code mailed to the lawyer)
 jurisync-hosted portal remove <office> tjmg-1g    # any portal
 jurisync-hosted certificate remove <office>       # also drops every portal's open login and cookie cache
 jurisync-hosted history <office>                  # who changed what; never values

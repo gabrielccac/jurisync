@@ -246,13 +246,20 @@ def check_targets():
     return (*served_portals(), *SERVICES)
 
 
-def check(target):
+def check(target, ask_code=None):
     """Log in to a portal, ADVBOX or Juridiq with the current credential scope. Raises on failure.
 
     A fresh login is forced: a cached cookie or token would otherwise pass without proving the new password.
+    ``ask_code(emails)`` (the operator's terminal, with the lawyer at hand) answers a code the login mails (tjnet);
+    without it that login stops with ``code_required``.
     """
     if target in portals.keys("pje"):
         return check_login(target)
+    if target in portals.keys("tjnet"):
+        from jurisync.connectors.tjnet import client, server
+
+        pool_login(server.sessions, target, lambda key: client.login(key, ask_code=ask_code)).close()
+        return None
     if target in served_portals():
         return registry.of_portal(target).sessions().check(target)
     if target == "advbox":

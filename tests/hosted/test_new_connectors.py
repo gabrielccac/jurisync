@@ -1,14 +1,19 @@
 """Offline checks that the logins added after the first rollout (JPe by A1, A3, tjnet) are served right per office."""
 
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import urlsplit
 
+from jurisync.connectors.tjnet import client as tjnet
 from jurisync.core import a3, credentials, errors
 from jurisync.hosted import access, cli, provision
 from jurisync.hosted.app import offered_portals
+from jurisync.hosted.vault import generate_key
 
 JPE = "tjmg-jpe-2g"
 A1 = ({"PJE_A1_PIN": "pin-ficticio"}, {"PJE_A1_P12": b"a1-ficticio"})
@@ -160,3 +165,122 @@ class TjnetProvisionTest(OfficeFolders):
         missing = provision.plan_office("sergipe", {"TJSE_PORTALADV_USERNAME": "123.456.789-09"})
         self.assertEqual((missing.portals, missing.checks, missing.notes), ([], [], []))
         self.assertIn("TJSE_PORTALADV_PASSWORD", missing.skipped[self.TJNET])
+
+
+TJNET_PAGES = Path(__file__).parents[1] / "connectors" / "tjnet" / "fixtures"
+
+
+class FakeTjse:
+    """The TJSE login and panel, offline: the login always mails a code, and ``CODE`` is the one it accepts."""
+
+    CODE = "4321"
+
+    def __init__(self):
+        self.requests, self.closed = [], False
+
+    def request(self, method, url, data=None, **_):
+        path = urlsplit(url).path
+        self.requests.append((method, path, data))
+        if (method, path) == ("GET", tjnet.ENTRY):
+            return self.answer(text=(TJNET_PAGES / "synthetic_login.html").read_text(encoding="utf-8"))
+        if (method, path) == ("POST", tjnet.LOGIN):
+            return self.answer(text=json.dumps({"params2FA": "[advogada@exemplo.test],[79900000000]"}))
+        if (method, path) == ("POST", tjnet.GENERATE):
+            return self.answer(text=json.dumps({"tokenIdentificacaoEmail": "tok-exemplo"}))
+        if (method, path) == ("POST", tjnet.VALIDATE):
+            return self.answer(status=200 if json.loads(data)["tokenValidacao"] == self.CODE else 401)
+        if (method, path) == ("GET", tjnet.HOME):
+            return self.answer(text=(TJNET_PAGES / "synthetic_painel.html").read_text(encoding="utf-8"))
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    @staticmethod
+    def answer(status=200, text=""):
+        return SimpleNamespace(status_code=status, text=text, content=text.encode("utf-8"), headers={})
+
+    def posts(self, path):
+        return [request for request in self.requests if request[:2] == ("POST", path)]
+
+    def close(self):
+        self.closed = True
+
+
+class TjnetCheckTest(unittest.TestCase):
+    """``portal check`` of a login that mails a code: the operator types the code the lawyer reads out."""
+
+    TJNET = "tjse-portaladv"
+    VALUES = {"TJSE_PORTALADV_USERNAME": "123.456.789-09", "TJSE_PORTALADV_PASSWORD": "senha-ficticia"}
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        environment = mock.patch.dict(
+            os.environ, {"JURISYNC_HOSTED_DIR": str(self.root / "hosted"), "JURISYNC_VAULT_KEY": generate_key()}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        tjnet._pending.clear()
+        self.addCleanup(tjnet._pending.clear)
+        self.addCleanup(self.forget)  # the cool-down a refused code leaves in the connector's pool
+        self.said, self.asked = [], []
+        cli.main(["tenant", "add", "office-a", "--name", "A"], say=self.said.append)
+        cli.open_vault().put("office-a", self.VALUES, {})
+
+    def forget(self):
+        from jurisync.connectors.tjnet import server
+
+        with credentials.scope("office-a"):
+            server.sessions.forget(self.TJNET)
+
+    def portal(self, http):
+        """The connector's login against ``http`` instead of the TJSE, with the CAPTCHA already read."""
+        login = tjnet.login
+
+        def offline(key=tjnet.PORTAL, **options):
+            return login(key, **{**options, "http_factory": lambda: http, "solve": lambda *_: "123456"})
+
+        return mock.patch.object(tjnet, "login", offline)
+
+    def check(self, answer=None):
+        def ask(prompt):
+            self.asked.append(prompt)
+            return answer
+
+        self.said.clear()
+        cli.main(
+            ["portal", "check", "office-a", self.TJNET], say=self.said.append, ask=ask if answer is not None else None
+        )
+
+    def test_the_code_typed_at_the_terminal_finishes_the_same_login(self):
+        http = FakeTjse()
+        with self.portal(http):
+            self.check(f" {FakeTjse.CODE} ")
+        self.assertEqual(self.said[-1], f"{self.TJNET}: login OK")
+        (prompt,) = self.asked
+        self.assertIn("a***@exemplo.test", prompt)
+        self.assertNotIn("advogada@", prompt)
+        self.assertEqual(len(http.posts(tjnet.LOGIN)), 1)  # the password went once
+        self.assertEqual(json.loads(http.posts(tjnet.VALIDATE)[0][2])["tokenValidacao"], FakeTjse.CODE)
+        self.assertTrue(http.closed)
+        cli.main(["history", "office-a"], say=self.said.append)
+        cli.main(["portal", "list", "office-a"], say=self.said.append)
+        told = " ".join(self.said)
+        self.assertIn("teste de login OK", told)
+        for secret in (FakeTjse.CODE, "senha-ficticia", "tok-exemplo"):
+            self.assertNotIn(secret, told)
+
+    def test_without_a_terminal_or_a_code_the_check_fails_as_code_required(self):
+        for answer in (None, ""):
+            http = FakeTjse()
+            with self.portal(http), self.assertRaises(SystemExit):
+                self.check(answer)
+            self.assertIn("[code_required]", self.said[-1])
+            self.assertEqual((len(http.posts(tjnet.LOGIN)), http.posts(tjnet.VALIDATE)), (1, []))
+            tjnet._pending.clear()
+
+    def test_a_wrong_code_is_a_refusal_and_is_not_asked_again(self):
+        http = FakeTjse()
+        with self.portal(http), self.assertRaises(SystemExit):
+            self.check("0000")
+        self.assertIn("[otp_refused]", self.said[-1])
+        self.assertEqual((len(self.asked), len(http.posts(tjnet.LOGIN)), http.closed), (1, 1, True))

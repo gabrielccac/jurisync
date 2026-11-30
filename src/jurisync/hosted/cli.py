@@ -216,9 +216,9 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         say(f"Atenção: {portal} ainda precisa de {', '.join(groups)}")
 
 
-def run_check(store, office, portal, values, files, say):
+def run_check(store, office, portal, values, files, say, ask_code=None):
     """Log in to one portal or service with these vault credentials, read as the server reads them; record and print
-    the result. ``office`` is the store row."""
+    the result. ``office`` is the store row; ``ask_code`` answers a code the login mails (``access.check``)."""
     from jurisync.core.mcp import sanitize_diagnostics
     from jurisync.core.session_pool import EXPLANATIONS, login_reason
     from jurisync.hosted import access
@@ -227,7 +227,7 @@ def run_check(store, office, portal, values, files, say):
     say(f"Testando o login em {portal}...")
     try:
         with access.tenant_scope(office, values, files):
-            access.check(portal)
+            access.check(portal, **({"ask_code": ask_code} if ask_code else {}))
     except Exception as error:  # noqa: BLE001 - any portal failure is reported, never raised to the operator
         reason = login_reason(error)
         message = f"[{reason}] {sanitize_diagnostics(error) or type(error).__name__}"
@@ -335,12 +335,17 @@ def office_portals(office, values, checks=()):
     return [key for key in served if key in checks or access.portal_names(portals.get(key)) & present]
 
 
-def portal_check(args, say):
+def portal_check(args, say, ask=None):
+    """``ask`` (a terminal's ``input``) reads the code a login mails to the lawyer; the code is never recorded."""
+
+    def ask_code(emails):
+        return ask(f"Código enviado para {', '.join(emails)} (vazio para desistir): ").strip()
+
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
         values, files = vault.get(office["id"])
-        if not run_check(store, office, args.portal, values, files, say):
+        if not run_check(store, office, args.portal, values, files, say, ask_code if ask else None):
             raise SystemExit(1)
 
 
@@ -433,7 +438,7 @@ def serve(args):
 REPLACE_RENEWED_HELP = "grava o ADVBOX_DEVICE_ID do pacote mesmo quando o servidor já renovou o seu"
 
 
-def main(argv=None, *, say=print, ask_secret=getpass.getpass):
+def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     parser = argparse.ArgumentParser(prog="jurisync-hosted", description="Servidor remoto do Jurisync.")
     commands = parser.add_subparsers(dest="command", required=True)
     from jurisync.hosted import access as _access
@@ -474,7 +479,10 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
         dest="action", required=True
     )
     portal.add_parser("list").add_argument("tenant")
-    portal_check_parser = portal.add_parser("check", help="testa o login de um portal, advbox ou juridiq")
+    portal_check_parser = portal.add_parser(
+        "check",
+        help="testa o login de um portal, advbox ou juridiq; no terminal, pede o código que o portal envia por e-mail",
+    )
     portal_check_parser.add_argument("tenant")
     portal_check_parser.add_argument("portal", choices=_access.check_targets())
     portal_remove_parser = portal.add_parser("remove")
@@ -600,7 +608,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass):
     elif args.command == "portal" and args.action == "list":
         portal_list(args, say)
     elif args.command == "portal" and args.action == "check":
-        portal_check(args, say)
+        portal_check(args, say, ask or (input if sys.stdin.isatty() else None))
     elif args.command == "portal" and args.action == "remove":
         portal_remove(args, say)
     elif args.command == "history":
