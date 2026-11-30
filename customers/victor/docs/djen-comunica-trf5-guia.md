@@ -81,11 +81,8 @@ Texto suficiente para triar ~90% dos JEF-INSS sem abrir o PJe. PJe fica como
 fonte secundária quando o texto é genérico, há prazo fatal a calcular ou
 sigilo a conferir (via `link` + `numero_processo`).
 
-Exemplo real: `0000112-00.2026.4.05.8303`, 38ª PE, MARIA DE LOURDES DA SILVA
-(polo A) x INSS — "intimadas para se manifestarem sobre o(s) laudo(s)
-pericial(is)" → workflow `12049 Z-ANALISE DE LAUDO` (ver skill
-`customers/victor/skills/victor-sop-intimacoes/` para cadeia POP completa e invariantes
-AdvBox, ex `guests[]` com CONTROLADORIA 216759).
+Exemplo: um processo da 38ª PE, parte autora (polo A) x INSS — "intimadas para se manifestarem sobre o(s) laudo(s)
+pericial(is)" → workflow `12049 Z-ANALISE DE LAUDO`.
 
 ## 6. Arquitetura (decisão da sessão)
 

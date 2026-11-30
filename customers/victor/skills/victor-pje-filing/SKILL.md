@@ -8,7 +8,7 @@ description: Prepare Victor's Advbox 00-PROTOCOLAR files and create or review a 
 Prepare an initial filing for `trf5-1g` only. Victor's office defaults live in
 `customers/victor/filing-profile.json` (profile `victor`); the generic filing tools
 (`src/jurisync/workflows/filing`) and the PJe adapter do the work. Neither path submits
-**Protocolar**. Use `victor-sop-intimacoes` for DJEN-to-Advbox tasks instead.
+**Protocolar**.
 
 1. Resolve the intended Advbox customer and lawsuit. Gather the author's CPF
    and PJe registry name, jurisdiction, judicial class, and claim value from
