@@ -5,6 +5,7 @@ recent failure is not kept, and past ``max_keys`` the keys that failed longest a
 """
 
 import ipaddress
+import os
 import threading
 import time
 
@@ -13,6 +14,9 @@ IP_MAX_FAILURES = 30  # an office shares one address, so this is looser than the
 WINDOW = 15 * 60
 MAX_KEYS = 10_000
 KEY_LENGTH = 320
+# The header in which the proxy in front of the server writes the client's address, when it has one of its own
+# (``CF-Connecting-IP`` behind Cloudflare). Unset: the last hop of ``X-Forwarded-For``.
+CLIENT_IP_HEADER = "JURISYNC_CLIENT_IP_HEADER"
 
 
 class Throttle:
@@ -67,17 +71,32 @@ def _address(text):
         return None
 
 
-def client_address(peer, forwarded_for=""):
+def request_address(request):
+    """``client_address`` of a Starlette request, reading the header the operator named in ``CLIENT_IP_HEADER``."""
+    name = os.environ.get(CLIENT_IP_HEADER, "").strip()
+    return client_address(
+        request.client.host if request.client else "",
+        request.headers.get("x-forwarded-for", ""),
+        request.headers.get(name, "") if name else "",
+    )
+
+
+def client_address(peer, forwarded_for="", named=""):
     """The address to throttle a request by.
 
-    ``X-Forwarded-For`` counts only when the direct peer is loopback (the reverse proxy runs on this host); anyone else
-    could write whatever they like in it. An IPv6 client is its /64, since one subscriber holds the whole prefix.
+    ``named`` is the value of the operator's ``CLIENT_IP_HEADER``, taken as written: naming a header says that the proxy
+    in front always overwrites it. Otherwise ``X-Forwarded-For`` counts only when the direct peer is loopback (the reverse
+    proxy runs on this host), and only its last hop, the one that proxy added: the values before it are whatever the
+    client sent, so a guesser could change "address" on every attempt. An IPv6 client is its /64, since one subscriber
+    holds the whole prefix.
     """
-    address = _address(peer or "")
-    if address is not None and address.is_loopback:
-        first = _address(forwarded_for.split(",")[0])
-        if first is not None:
-            address = first
+    address = _address(named)
+    if address is None:
+        address = _address(peer or "")
+        if address is not None and address.is_loopback:
+            last = _address(forwarded_for.split(",")[-1])
+            if last is not None:
+                address = last
     if address is None:
         return (peer or "unknown")[:64]
     if address.version == 6:

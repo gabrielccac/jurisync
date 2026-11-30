@@ -44,7 +44,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.routing import Route, request_response
 
 from jurisync.hosted.store import MIN_PASSWORD, client_name
-from jurisync.hosted.throttle import client_address
+from jurisync.hosted.throttle import request_address
 
 log = logging.getLogger(__name__)
 
@@ -511,9 +511,7 @@ def login_routes(provider, throttle, address_throttle):
         if "new_password" in form:
             return await change(request_id, entry, form)
         email = str(form.get("email", "")).strip().lower()
-        address = client_address(
-            request.client.host if request.client else "", request.headers.get("x-forwarded-for", "")
-        )
+        address = request_address(request)
         if throttle.blocked(email) or address_throttle.blocked(address):
             return page(request_id, entry, "Muitas tentativas. Aguarde 15 minutos e tente de novo.", 429)
         # scrypt takes a while by design: off the event loop, so tool calls keep flowing meanwhile.

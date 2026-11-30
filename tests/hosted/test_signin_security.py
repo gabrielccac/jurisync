@@ -325,7 +325,7 @@ class AvailabilityTest(SignInCase):
         self.assertIn("Muitas tentativas", blocked.text)
 
     def test_client_address_trusts_forwarded_for_only_from_this_host(self):
-        self.assertEqual(client_address("127.0.0.1", "203.0.113.9, 10.0.0.1"), "203.0.113.9")
+        self.assertEqual(client_address("127.0.0.1", "10.0.0.1, 203.0.113.9"), "203.0.113.9")
         self.assertEqual(client_address("::1", "203.0.113.9"), "203.0.113.9")
         self.assertEqual(client_address("198.51.100.7", "203.0.113.9"), "198.51.100.7")
         self.assertEqual(client_address("127.0.0.1", ""), "127.0.0.1")
