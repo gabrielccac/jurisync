@@ -9,7 +9,7 @@ from starlette.requests import Request
 from starlette.testclient import TestClient
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from jurisync.hosted.throttle import CLIENT_IP_HEADER, client_address, request_address
+from jurisync.hosted.throttle import CLIENT_IP_HEADER, behind_local_proxy, client_address, request_address
 from tests.hosted.test_signin_security import BASE, SignInCase, pkce
 
 CLIENT, PROXY, FORGED = "203.0.113.9", "127.0.0.1", "198.51.100.77"
@@ -38,8 +38,6 @@ class ClientAddressTest(unittest.TestCase):
             self.assertEqual(
                 request_address(request(PROXY, x_forwarded_for=f"{FORGED}, 192.0.2.4", cf_connecting_ip=CLIENT)), CLIENT
             )
-            # Cloudflare in front of Caddy: the peer the server sees is Cloudflare's, the header has the person's.
-            self.assertEqual(request_address(request("192.0.2.4", cf_connecting_ip=CLIENT)), CLIENT)
             self.assertEqual(
                 request_address(request(PROXY, cf_connecting_ip="2001:db8:1:2:aaaa::1")), "2001:db8:1:2::/64"
             )
@@ -52,9 +50,38 @@ class ClientAddressTest(unittest.TestCase):
             )
             self.assertEqual(request_address(request("192.0.2.4")), "192.0.2.4")
 
+    def test_the_named_header_is_ignored_on_a_connection_that_does_not_come_from_this_host(self):
+        with mock.patch.dict(os.environ, {CLIENT_IP_HEADER: "CF-Connecting-IP"}):
+            self.assertEqual(request_address(request("192.0.2.4", cf_connecting_ip=FORGED)), "192.0.2.4")
+            self.assertEqual(client_address("192.0.2.4", named=FORGED), "192.0.2.4")
+            self.assertEqual(client_address(CLIENT, named=FORGED, via="192.0.2.4"), CLIENT)
+
+    def serve(self, peer, headers):
+        """What the sign-in sees for a request arriving at ``serve``'s stack from ``peer``."""
+        seen = []
+
+        async def app(scope, receive, send):
+            seen.append(request_address(Request(scope)))
+
+        raw = [(name.encode(), value.encode()) for name, value in headers.items()]
+        asyncio.run(behind_local_proxy(app)({"type": "http", "client": (peer, 40000), "headers": raw}, None, None))
+        return seen[0]
+
+    def test_serve_reads_the_named_header_only_from_the_proxy_on_this_host(self):
+        with mock.patch.dict(os.environ, {CLIENT_IP_HEADER: "CF-Connecting-IP"}):
+            # Cloudflare in front of Caddy: the last hop is Cloudflare's edge, the header has the person's address.
+            cloudflare = {"x-forwarded-for": f"{FORGED}, 192.0.2.4", "cf-connecting-ip": CLIENT}
+            self.assertEqual(self.serve(PROXY, cloudflare), CLIENT)
+            self.assertEqual(self.serve("192.0.2.66", {"cf-connecting-ip": FORGED}), "192.0.2.66")
+            self.assertEqual(
+                self.serve("192.0.2.66", {"x-forwarded-for": CLIENT, "cf-connecting-ip": FORGED}), "192.0.2.66"
+            )
+        with mock.patch.dict(os.environ, {CLIENT_IP_HEADER: ""}):
+            self.assertEqual(self.serve(PROXY, {"x-forwarded-for": f"{FORGED}, {CLIENT}"}), CLIENT)
+
     def test_serve_already_hands_over_the_last_hop(self):
-        """``jurisync-hosted serve`` runs uvicorn with proxy_headers=True and forwarded_allow_ips="127.0.0.1": the peer
-        the app sees is then the last hop the local proxy wrote, and the header's earlier values never count."""
+        """uvicorn's proxy headers trusted from 127.0.0.1 only: the peer the app sees is the last hop the local proxy
+        wrote, and the header's earlier values never count."""
         seen = []
 
         async def app(scope, receive, send):
@@ -67,6 +94,33 @@ class ClientAddressTest(unittest.TestCase):
         }
         asyncio.run(ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1")(scope, None, None))
         self.assertEqual(seen, [CLIENT])
+
+
+class ServeStackTest(unittest.TestCase):
+    def test_serve_runs_the_app_behind_local_proxy_with_uvicorns_own_proxy_headers_off(self):
+        import argparse
+        from contextlib import nullcontext
+
+        import uvicorn
+
+        from jurisync.hosted import cli
+        from jurisync.hosted.throttle import RememberPeer
+
+        args = argparse.Namespace(base_url=BASE, host="127.0.0.1", port=8080, connectors=None, open_tenant=None)
+        built = object()
+        with (
+            mock.patch.object(cli, "open_store", lambda: nullcontext(None)),
+            mock.patch.object(cli, "open_vault", lambda: None),
+            mock.patch.object(cli, "missing_profiles", lambda _store: []),
+            mock.patch("jurisync.hosted.app.build_app", lambda *_args, **_options: (built, [])),
+            mock.patch("jurisync.core.http.enable_request_logging"),
+            mock.patch.object(uvicorn, "run") as run,
+        ):
+            cli.serve(args)
+        served = run.call_args.args[0]
+        self.assertIsInstance(served, RememberPeer)
+        self.assertIs(served.app.app, built)
+        self.assertEqual(run.call_args.kwargs["proxy_headers"], False)
 
 
 class SpoofedAddressTest(SignInCase):

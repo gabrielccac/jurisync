@@ -212,7 +212,7 @@ jurisync-hosted calls <office> --limit 50         # tool calls: user, tool, ok/e
 Sign-in pages (OAuth) pause an e-mail after 8 wrong passwords in 15 minutes, and an address after 30. The address is
 the last hop of `X-Forwarded-For` (the one the proxy on the server adds; what a client writes before it does not
 count), or the header named in `JURISYNC_CLIENT_IP_HEADER` (`CF-Connecting-IP` when every request comes through
-Cloudflare). `jurisync-hosted user password <e-mail>` changes a Jurisync user's password and ends that user's
+Cloudflare), read only when the connection comes from this host. `jurisync-hosted user password <e-mail>` changes a Jurisync user's password and ends that user's
 sessions, tokens and pending authorization codes.
 
 ## Monitoring API (internal)

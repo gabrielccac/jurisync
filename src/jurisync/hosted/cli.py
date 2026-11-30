@@ -402,6 +402,7 @@ def serve(args):
 
     from jurisync.core.http import enable_request_logging
     from jurisync.hosted.app import build_app
+    from jurisync.hosted.throttle import behind_local_proxy
 
     with open_store() as store:
         vault = open_vault()
@@ -420,7 +421,9 @@ def serve(args):
             args.base_url, store, vault, args.connectors or tuple(registry.CONNECTORS), open_tenant=args.open_tenant
         )
         try:
-            uvicorn.run(app, host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+            # The proxy headers are applied here (behind_local_proxy), keeping the connection's own peer for the
+            # sign-in throttle; uvicorn's own copy of that middleware stays off.
+            uvicorn.run(behind_local_proxy(app), host=args.host, port=args.port, proxy_headers=False)
         finally:
             for close in closers:
                 close()
