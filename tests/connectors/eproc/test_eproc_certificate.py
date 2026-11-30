@@ -447,6 +447,82 @@ class TjacTests(unittest.TestCase):
         self.assertEqual(certificate.rooted(config, other), other)
 
 
+# TJAL (30/11/2026): the Keycloak certificate button is a link to the realm's identity-provider broker, which sends to
+# the mutual-TLS realm on certificado-sso.tjal.jus.br.
+TJAL_SSO = "https://sso.tjal.jus.br/realms/eproc/protocol/openid-connect/auth?client_id=cnj.jus.br&state=s"
+TJAL_BUTTON = (
+    '<button type="button" name="loginCertificate" id="kc-login-certificate" '
+    "onclick=\"window.location.href='/realms/eproc/broker/certificado/login?client_id=cnj.jus.br&amp;tab_id=t"
+    "&amp;session_code=c';\">Certificado Digital</button>"
+    '<button id="kc-login-google" onclick="window.location.href=\'/realms/eproc/broker/google/login?x=1\';">G</button>'
+)
+TJAL_BROKER = (
+    "https://sso.tjal.jus.br/realms/eproc/broker/certificado/login?client_id=cnj.jus.br&tab_id=t&session_code=c"
+)
+
+
+class TjalTests(unittest.TestCase):
+    """TJAL: Keycloak on sso.tjal.jus.br whose certificate button goes through the broker to certificado-sso.tjal."""
+
+    def test_the_first_instance_is_wired_and_reads_the_shared_authenticator_profile(self):
+        config = portals.eproc("tjal-eproc-1g")
+        self.assertEqual(
+            (config.host, config.root, config.justice, config.region), ("eproc1g.tjal.jus.br", "/eproc/", "8", "02")
+        )
+        self.assertEqual(config.env_name("2FA_QR"), "TJAL_EPROC_1G_2FA_QR")
+        with mock.patch.dict("os.environ", {"TJAL_EPROC_2FA_QR": "/qr.jpg"}, clear=True):
+            self.assertEqual(config.env("2FA_QR"), "/qr.jpg")
+        self.assertIn("TJAL_EPROC_1G_2FA_QR", config.variable_names("TJAL_EPROC_2FA_QR").split("|"))
+
+    def test_the_certificate_button_is_the_broker_link_on_the_sso_host(self):
+        config = portals.eproc("tjal-eproc-1g")
+        self.assertEqual(certificate._certificate_url(TJAL_BUTTON, TJAL_SSO, config), TJAL_BROKER)
+        self.assertTrue(certificate._has_certificate_option(TJAL_BUTTON, TJAL_SSO, config))
+        certificate.require_login_url(config, "https://certificado-sso.tjal.jus.br/realms/certificado/protocol/x")
+        foreign = TJAL_BUTTON.replace("'/realms/eproc/broker", "'https://evil.example/realms/eproc/broker")
+        with self.assertRaises(UnsafeUrlError):
+            certificate._certificate_url(foreign, TJAL_SSO, config)
+        google_only = (
+            '<button id="kc-login-google" onclick="window.location.href=\'/realms/eproc/broker/google/login\';">'
+        )
+        self.assertFalse(certificate._has_certificate_option(google_only, TJAL_SSO, config))
+
+    def test_login_follows_the_broker_with_the_certificate_then_answers_the_code(self):
+        x509 = (
+            '<form id="kc-x509-login-info" action="https://certificado-sso.tjal.jus.br/realms/certificado/'
+            'login-actions/authenticate?s=1"><input type="submit" name="login" value="Continuar"></form>'
+        )
+        otp = (
+            '<form id="kc-otp-login-form" action="https://sso.tjal.jus.br/realms/eproc/login-actions/authenticate?s=2">'
+            '<input name="otp"></form>'
+        )
+        panel = "https://eproc1g.tjal.jus.br/controlador.php?acao=painel_adv_listar&hash=x"
+        session, result = LoginFlowTest.run_login(
+            self,
+            "tjal-eproc-1g",
+            [
+                ("GET", "https://eproc1g.tjal.jus.br/eproc/", page(TJAL_SSO, TJAL_BUTTON)),
+                ("GET", TJAL_BROKER, page("https://certificado-sso.tjal.jus.br/realms/certificado/x", x509)),
+                ("POST", "https://certificado-sso.tjal.jus.br/realms/certificado/login-actions", page(TJAL_SSO, otp)),
+                ("POST", "https://sso.tjal.jus.br/realms/eproc/login-actions/authenticate", page(panel)),
+            ],
+            {},
+        )
+        self.assertEqual(session.calls[1][3], "/tmp/a1.pem")  # the certificate goes with the broker request
+        self.assertEqual(session.calls[3][2], {"otp": "123456", "login": "Sign In"})
+        self.assertEqual(result[2], "https://eproc1g.tjal.jus.br/eproc/controlador.php?acao=painel_adv_listar&hash=x")
+
+    def test_tjms_first_instance_now_takes_the_keycloak_flow(self):
+        self.assertNotIn("tjms-eproc-1g", certificate.LOCAL_CERTIFICATE)
+        sso = "https://sso-eproc.tjms.jus.br/realms/eproc/protocol/openid-connect/auth?client_id=cnj.jus.br"
+        button = "<button onclick=\"document.location.host = 'certificado-sso-eproc.tjms.jus.br';\"></button>"
+        self.assertTrue(
+            certificate._certificate_url(button, sso, portals.eproc("tjms-eproc-1g")).startswith(
+                "https://certificado-sso-eproc.tjms.jus.br/realms/eproc/"
+            )
+        )
+
+
 # TJTO (16/11/2026): the page's certificate address stays on the portal, which answers 302 to a separate mTLS host.
 TJTO_ROOT = "https://eproc1.tjto.jus.br/eprocV2_prod_1grau/"
 TJTO_MTLS = "https://mtls.tjto.jus.br/eprocV2_prod_1grau/"

@@ -106,6 +106,7 @@ class PortalRegistryTest(unittest.TestCase):
                 "tjmg-2g",
                 "tjba-eproc-1g",
                 "tjms-eproc-1g",
+                "tjal-eproc-1g",
                 "tjrj-eproc-1g",
                 "tjrj-eproc-2g",
                 "tjpr-1g",
@@ -200,6 +201,11 @@ class PortalRegistryTest(unittest.TestCase):
                 self.assertEqual((config.justice, config.region, config.instance), ("5", region, instance))
                 self.assertIs(portals.for_host(config.host, config.root + "login.seam"), config)
         self.assertEqual(portals.for_host("eproc1g.tjms.jus.br").key, "tjms-eproc-1g")
+        # TJAL: Eproc beside the e-SAJ; a number alone points to the e-SAJ, only the Eproc hosts to the Eproc.
+        self.assertEqual(portals.for_host("eproc1g.tjal.jus.br").key, "tjal-eproc-1g")
+        self.assertEqual(portals.for_host("eproc2g.tjal.jus.br").key, "tjal-eproc-2g")
+        self.assertFalse(portals.PORTALS["tjal-eproc-2g"].wired)
+        self.assertEqual([p.key for p in portals.for_process("0701234-56.2026.8.02.0001")], ["tjal-esaj"])
         self.assertEqual(portals.for_host("eproc2g.tjmg.jus.br").key, "tjmg-2g")
         self.assertEqual([p.key for p in portals.for_process("0001234-56.2026.8.12.0001")], ["tjms-esaj"])
         self.assertEqual(portals.for_host("eproc1g.tjrs.jus.br").key, "tjrs-1g")

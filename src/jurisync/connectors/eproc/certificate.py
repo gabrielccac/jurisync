@@ -30,6 +30,9 @@ from jurisync.core.session_pool import LoginFailed, LoginRejected
 from jurisync.core.totp import answer_code, totp
 
 CERT_HOST = re.compile(r"document\.location\.host\s*=\s*['\"]([a-z0-9.-]+)['\"]", re.I)
+# TJAL: the certificate button goes to the realm's own identity-provider broker (``/realms/eproc/broker/certificado/
+# login``), which sends to the mutual-TLS realm on a sibling host (``certificado-sso.tjal.jus.br``).
+CERT_BROKER_LINK = re.compile(r"window\.location\.href\s*=\s*['\"]([^'\"]*/broker/[^'\"]+)['\"]")
 BROKER_HOST = keycloak.PDPJ_SSO_HOST
 CLASSIC_CERT_FIELD = "destino_v2_cert"
 CLASSIC_CODE_FIELD = "txtAcessoCodigo"
@@ -143,10 +146,28 @@ def _form(html, page_url, config, form_id):
     return action, fields
 
 
+def _broker_certificate_url(html, page_url, config):
+    """The identity-provider broker link behind a Keycloak certificate button (TJAL), if the page has one."""
+    if keycloak.CERTIFICATE_BUTTON not in html:
+        return None
+    button = BeautifulSoup(html, "html.parser").find(id=keycloak.CERTIFICATE_BUTTON)
+    match = CERT_BROKER_LINK.search(button.get("onclick") or "") if button is not None else None
+    if not match:
+        return None
+    return require_login_url(config, urllib.parse.urljoin(page_url, match.group(1)))
+
+
+def _has_certificate_option(html, page_url, config):
+    return bool(CERT_HOST.search(html)) or _broker_certificate_url(html, page_url, config) is not None
+
+
 def _certificate_url(html, page_url, config):
-    """The login page URL moved to the host that asks for the client certificate."""
+    """The login page URL moved to the host that asks for the client certificate, or the broker link that leads there."""
     match = CERT_HOST.search(html)
     if not match:
+        broker = _broker_certificate_url(html, page_url, config)
+        if broker:
+            return broker
         raise RuntimeError("eproc login page has no certificate option")
     parts = urllib.parse.urlsplit(page_url)
     url = urllib.parse.urlunsplit(parts._replace(netloc=match.group(1).lower()))
@@ -163,7 +184,7 @@ def _login_page(session, config):
         page = _follow(
             session, config, session.get(url, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT)
         )
-        if CERT_HOST.search(page.text) or _classic_certificate_url(page, config):
+        if _has_certificate_option(page.text, page.url, config) or _classic_certificate_url(page, config):
             break
     return page
 
@@ -250,7 +271,7 @@ def _browser_login_page(session, config):
         settled = None
         while True:
             html = driver.page_source or ""
-            if CERT_HOST.search(html):
+            if _has_certificate_option(html, driver.get_current_url(), config):
                 break
             if BOT_REFUSAL.search(html):
                 raise LoginFailed(
@@ -416,8 +437,14 @@ def _otp_step(session, config, response, account):
     return answer_code(response, account, action, submit, label="eproc", pause=1)
 
 
+# Courts whose certificate login is the local form, not Keycloak. TJMS 1G was here until its root started redirecting to
+# its Keycloak (sso-eproc.tjms.jus.br, certificate on certificado-sso-eproc.tjms.jus.br; seen 30/11/2026), which made
+# this path fail with "Local eproc certificate login form was not returned"; it now takes the Keycloak flow.
+LOCAL_CERTIFICATE = {"tjmg-2g"}
+
+
 def _local_certificate_login(session, config, key, cert, chain, account):
-    """TJMS 1G and TJMG 2G use the local certificate form, not Keycloak."""
+    """TJMG 2G (and TJMS 1G before its Keycloak) use the local certificate form, not Keycloak."""
     page = _follow(
         session, config, session.get(config.login_url, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT)
     )
@@ -488,7 +515,7 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
     key, cert, chain = load_configured(pin=pin, p12_path=p12_path)
     account = portal_totp_account(config)
     session = session or requests.Session()
-    if config.key in {"tjms-eproc-1g", "tjmg-2g"}:
+    if config.key in LOCAL_CERTIFICATE:
         return _local_certificate_login(session, config, key, cert, chain, account)
     page = _browser_login_page(session, config) if config.key in BROWSER_ENTRY else _login_page(session, config)
     with client_certificate(key, cert, chain) as pem:
@@ -517,7 +544,9 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
             )
         elif _form(response.text, response.url, config, keycloak.OTP_FORM)[0] is None:
             # TJPR skips the "Continue" form and asks the code at once; anything else is a refusal.
-            raise LoginRejected("eproc did not accept the A1 certificate", reason="certificate_refused")
+            raise LoginRejected(
+                f"eproc did not accept the A1 certificate ({_landing(response)})", reason="certificate_refused"
+            )
         response = _otp_step(session, config, response, account)
     response = _choose_profile(session, config, response)
     if not is_panel(response.url):

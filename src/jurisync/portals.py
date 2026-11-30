@@ -360,6 +360,14 @@ PORTALS = {
         # TJMS also has e-SAJ; a process number alone cannot identify its eproc cases.
         Portal("tjms-eproc-1g", "eproc", "TJMS", "1g", "eproc1g.tjms.jus.br", "/eproc/", "certificate_totp", "TJMS_EPROC_1G",
                legacy_env_prefixes=("TJMS_1G",), region="12", justice="8", guess_by_number=False),
+        # TJAL's Eproc (beside its e-SAJ, tjal-esaj): Keycloak at sso.tjal.jus.br (realm eproc, reached through the
+        # national broker) whose certificate button is a broker link to the mutual-TLS realm on certificado-sso.tjal.
+        # Both instances share the "Eproc/TJAL" authenticator profile (TJAL_EPROC_*). The 2G host answered 503 on
+        # 30/11/2026 (not deployed yet), so it stays unwired.
+        Portal("tjal-eproc-1g", "eproc", "TJAL", "1g", "eproc1g.tjal.jus.br", "/eproc/", "browser_totp", "TJAL_EPROC_1G",
+               legacy_env_prefixes=("TJAL_EPROC",), region="02", justice="8", guess_by_number=False),
+        Portal("tjal-eproc-2g", "eproc", "TJAL", "2g", "eproc2g.tjal.jus.br", "/eproc/", "browser_totp", "TJAL_EPROC_2G",
+               legacy_env_prefixes=("TJAL_EPROC",), region="02", justice="8", wired=False, guess_by_number=False),
         Portal("tjrj-eproc-1g", "eproc", "TJRJ", "1g", "eproc1g.tjrj.jus.br", "/eproc/", "browser_totp", "TJRJ_EPROC_1G",
                legacy_env_prefixes=("TJRJ_1G",), region="19", justice="8"),
         Portal("tjrj-eproc-2g", "eproc", "TJRJ", "2g", "eproc2g.tjrj.jus.br", "/eproc/", "browser_totp", "TJRJ_EPROC_2G",
