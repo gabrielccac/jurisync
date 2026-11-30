@@ -14,7 +14,29 @@ to read, but the user must always know what the read did:
 NONE, GIVEN, PENDING, UNKNOWN = "nenhuma", "dada", "pendente", "desconhecida"
 STATES = (NONE, GIVEN, PENDING, UNKNOWN)
 
-# When an agent may pass acknowledgeCiencia=true: the user decides, now or in advance.
+# No portal refuses a read because of a pending ciência (Gabriel, 30/11/2026, JURI-31): the client's agent decides
+# whether to read, usually under the user's own instruction, and the ciencia block tells it what the read did.
+NOTICE = (
+    "Ciência: opening an act or document tied to a communication whose ciência is pending may register the party's "
+    "ciência and start the deadline. The server neither refuses nor waits for an authorization: whether to open it "
+    "is the decision of the client's agent, under the user's instruction (e.g. 'pode dar ciência nas leituras')"
+)
+# acknowledgeCiencia is accepted and ignored for one cycle (docs/padroes.md), then removed from the tools.
+ACKNOWLEDGE_IGNORED = "Ignored (kept for one cycle): no read waits for an authorization any more; leave it out."
+IGNORED_NOTE = (
+    "acknowledgeCiencia is no longer needed and was ignored: no read waits for an authorization. The ciencia block "
+    "says what this read did. The parameter will be removed after one cycle."
+)
+
+
+def ignored(result, acknowledge):
+    """``result`` noting the retired acknowledgeCiencia when the caller still sent it (accepted for one cycle)."""
+    if acknowledge is not None and isinstance(result, dict):
+        result["acknowledgeCiencia"] = IGNORED_NOTE
+    return result
+
+
+# Projudi and e-SAJ still gate on acknowledgeCiencia until JURI-28 and JURI-29 retire it there.
 AUTHORIZATION = (
     "Ask the user first, unless they already authorized it in advance (a standing instruction such as a scheduled "
     "task's prompt or 'pode dar ciência nas leituras'); then repeat the call with acknowledgeCiencia=true without "
