@@ -187,24 +187,49 @@ def test_a_pauta_the_account_cannot_open_is_not_available_without_a_new_login():
         audiencias.read_pauta(Mock(), "trf5-2g", "2026-11-27", "2027-02-25")
 
 
-def test_a_pauta_sent_to_the_error_page_with_a_valid_session_is_not_available():
+def _error_redirect(location, page="<html><p>Sem permissão para acessar a página.</p></html>"):
+    """A session whose pauta GET answers 302 to ``location`` and whose next GET answers ``page``."""
     session = Mock()
-    session.get.return_value = Mock(
-        status_code=302, content=b"", headers={"Location": "https://pje.example.jus.br/pje/error.seam"}, url=None
-    )
+    session.get.side_effect = [
+        Mock(status_code=302, content=b"", headers={"Location": location}, url=None),
+        Mock(status_code=200, content=page.encode(), headers={}, url=None),
+    ]
+    return session
+
+
+def test_a_pauta_sent_to_the_error_page_with_a_valid_session_is_not_available():
+    config = audiencias.portals.pje("trf5-2g")
+    own = f"https://{config.host}{config.root}error.seam?cid=7"
     with (
         patch.object(audiencias.jsf, "post") as post,
         patch.object(audiencias, "is_authenticated", return_value=True),
         pytest.raises(NotSupported) as raised,
     ):
-        audiencias.read_pauta(session, "trf5-2g", "2026-11-27", "2027-02-25")
+        audiencias.read_pauta(_error_redirect(own), "trf5-2g", "2026-11-27", "2027-02-25")
     assert raised.value.code == "not_available"
     assert post.call_count == 0
     with (
         patch.object(audiencias, "is_authenticated", return_value=False),
         pytest.raises(audiencias.jsf.Redirected),
     ):
-        audiencias.read_pauta(session, "trf5-2g", "2026-11-27", "2027-02-25")
+        audiencias.read_pauta(_error_redirect(own), "trf5-2g", "2026-11-27", "2027-02-25")
+
+
+def test_an_error_page_elsewhere_or_without_the_sentence_stays_a_transient_error():
+    config = audiencias.portals.pje("trf5-2g")
+    for location, page in (
+        (f"https://outro.example.jus.br{config.root}error.seam", "<html>Sem permissão para acessar a página.</html>"),
+        (f"https://{config.host}/outra/error.seam", "<html>Sem permissão para acessar a página.</html>"),
+        (f"https://{config.host}{config.root}error.seam", "<html>Erro inesperado</html>"),
+    ):
+        session = _error_redirect(location, page)
+        with (
+            patch.object(audiencias, "is_authenticated", return_value=True) as alive,
+            pytest.raises(audiencias.jsf.Redirected),
+        ):
+            audiencias.read_pauta(session, "trf5-2g", "2026-11-27", "2027-02-25")
+        assert alive.call_count == 0
+        assert session.get.call_count == (2 if config.host in location and config.root in location else 1)
 
 
 def test_a_pauta_server_error_stays_a_transient_error_even_with_a_valid_session():

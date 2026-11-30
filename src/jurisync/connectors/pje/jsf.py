@@ -8,7 +8,7 @@ that the portal answered on the expected page with a live session.
 """
 
 import re
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -21,12 +21,27 @@ LOGIN_MARKERS = ('id="loginform"', "id='loginform'", "/pje/login.seam")
 LOGIN_LOCATION = re.compile(r"login|/auth/realms/", re.I)  # PJe's own login.seam or the national SSO
 
 
+NO_PERMISSION = re.compile(r"sem\s+permiss[ãa]o\s+para\s+acessar\s+a\s+p[áa]gina", re.I)
+
+
 class Redirected(RuntimeError):
     """The portal answered a page with a redirect that is not the login; ``location`` says where to."""
 
-    def __init__(self, message, location):
+    def __init__(self, message, location=""):
         super().__init__(message)
         self.location = location
+
+
+def refuses_access(session, config, url, location, *, timeout=TIMEOUT):
+    """Whether ``location``, a redirect answered for ``url``, is the portal's own error page (same host, under its root)
+    saying "Sem permissão para acessar a página." to this account. Reads that page with one GET."""
+    target = urljoin(url, location or "")
+    parts = urlsplit(target)
+    if (parts.hostname, parts.path) != (config.host, f"{config.root}error.seam"):
+        return False
+    page = session.get(target, allow_redirects=False, timeout=timeout, impersonate=IMPERSONATE)
+    text = BeautifulSoup(response_html(page), "html.parser").get_text(" ")
+    return page.status_code == 200 and bool(NO_PERMISSION.search(text))
 
 
 # -- A4J submits ---------------------------------------------------------------

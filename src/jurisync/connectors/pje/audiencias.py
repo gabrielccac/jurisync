@@ -17,7 +17,6 @@ they are links, never followed, and every A4J parameter posted is checked agains
 
 import re
 from datetime import date
-from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -297,10 +296,10 @@ def read_pauta(session, portal, date_from, date_to, max_pages=MAX_PAGES):
         html = response_html(jsf.get(session, url, label="PJe pauta de audiência"))
     except (SessionExpired, jsf.Redirected) as error:
         # Live (30/11/2026), while the session still opened every other page: TRF3 2G sent the lawyer to the login and
-        # TRF5 2G to /pje/error.seam ("Sem permissão para acessar a página."). The account's panel does not offer the
-        # pauta, and logging in again would not change that. Any other failure (5xx, a redirect elsewhere) stays the
-        # transient error it was.
-        denied = not isinstance(error, jsf.Redirected) or urlsplit(error.location).path.endswith("/error.seam")
+        # TRF5 2G to its error.seam saying "Sem permissão para acessar a página." (``jsf.refuses_access``, the Push rule).
+        # The account's panel does not offer the pauta, and logging in again would not change that. Any other failure
+        # (5xx, a redirect elsewhere, an error page without that sentence) stays the transient error it was.
+        denied = not isinstance(error, jsf.Redirected) or jsf.refuses_access(session, config, url, error.location)
         if not denied or not is_authenticated(session, portal):
             raise
         raise NotSupported(

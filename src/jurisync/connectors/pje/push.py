@@ -29,7 +29,6 @@ PROCESS_RE = re.compile(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}(?!\d)")
 INCIDENT_RE = re.compile(r"R\d+(?:\.\d+)*\.[A-Za-z]+")
 EMPTY_PUSH = re.compile(r"n[ãa]o\s+h[áa]\s+nenhum\s+processo\s+cadastrado\s+na\s+sua\s+lista", re.I)
 # The portal's error page when it gives the account no Push page (TRF6).
-NO_PERMISSION = re.compile(r"sem\s+permiss[ãa]o\s+para\s+acessar\s+a\s+p[áa]gina", re.I)
 PUSH_TIMEOUT = 90
 # The registered-processes grid (TJRJ: j_id214:processosCadastradosTable), as opposed to "Processos relacionados".
 PUSH_GRID_ID = "processoscadastrados"
@@ -364,14 +363,7 @@ def _remember(session, portal, walk):
 
 def _require_permission(session, config, push, push_url):
     """Say it plainly when the redirect is the portal's own error page refusing the Push to this account."""
-    target = urljoin(push_url, push.headers.get("Location") or "")
-    parts = urlsplit(target)
-    if (parts.hostname, parts.path) != (config.host, f"{config.root}error.seam"):
-        return
-    page = session.get(target, allow_redirects=False, timeout=PUSH_TIMEOUT, impersonate=IMPERSONATE)
-    if page.status_code == 200 and NO_PERMISSION.search(
-        BeautifulSoup(response_html(page), "html.parser").get_text(" ")
-    ):
+    if jsf.refuses_access(session, config, push_url, push.headers.get("Location"), timeout=PUSH_TIMEOUT):
         raise RuntimeError(
             f"{config.key}: the portal does not let this account open the Push page (Sem permissão para acessar a "
             "página; the court leaves Push out of the lawyer's menu). pje_list_processes lists the account's "
