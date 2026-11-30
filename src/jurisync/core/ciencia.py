@@ -36,7 +36,7 @@ def ignored(result, acknowledge):
     return result
 
 
-# Projudi and e-SAJ still gate on acknowledgeCiencia until JURI-28 and JURI-29 retire it there.
+# Projudi still gates on acknowledgeCiencia until JURI-28 retires it there; then these two go too.
 AUTHORIZATION = (
     "Ask the user first, unless they already authorized it in advance (a standing instruction such as a scheduled "
     "task's prompt or 'pode dar ciência nas leituras'); then repeat the call with acknowledgeCiencia=true without "
