@@ -439,10 +439,11 @@ def replace_vault(store, vault, tenant, values, files, portal_keys, customer, sa
     bundle's copy is the office machine's, older; ``replace_renewed`` takes it anyway)."""
     from jurisync.hosted import cli
 
-    current_values, current_files = vault.get(tenant)
-    values = cli.keep_renewed(current_values, values, replace_renewed)
-    removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
-    vault.put(tenant, values, files)
+    with vault.locked(tenant):
+        current_values, current_files = vault.get(tenant)
+        values = cli.keep_renewed(current_values, values, replace_renewed)
+        removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
+        vault.put(tenant, values, files)
     store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
     if removed:

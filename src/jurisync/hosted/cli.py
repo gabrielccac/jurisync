@@ -195,7 +195,13 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         failed = [key for key in targets if not run_check(store, office, key, current_values, current_files, say)]
         if failed:
             raise SystemExit(f"Nada foi gravado: o login falhou em {', '.join(failed)}")
-    vault.put(tenant, current_values, current_files)
+    with vault.locked(tenant):
+        # Read again under the lock: the logins above take minutes, and the server may have renewed a value meanwhile.
+        current_values, current_files = vault.get(tenant)
+        values = keep_renewed(current_values, values, replace_renewed)
+        current_values.update(values)
+        current_files.update(files)
+        vault.put(tenant, current_values, current_files)
     if store is not None:
         store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
@@ -246,12 +252,13 @@ def certificate_remove(args, say):
         vault = open_vault()
         office = require_existing(store, args.tenant)
         tenant = office["id"]
-        values, files = vault.get(tenant)
-        # The A1 also logs in to Eproc, e-SAJ, Projudi, STJ: every portal's login and cookie cache goes.
-        forget(office, values, files, access.served_portals())
-        values.pop(access.A1_PIN, None)
-        files.pop(access.A1_FILE, None)
-        vault.put(tenant, values, files)
+        with vault.locked(tenant):
+            values, files = vault.get(tenant)
+            # The A1 also logs in to Eproc, e-SAJ, Projudi, STJ: every portal's login and cookie cache goes.
+            forget(office, values, files, access.served_portals())
+            values.pop(access.A1_PIN, None)
+            files.pop(access.A1_FILE, None)
+            vault.put(tenant, values, files)
         store.log(tenant, "operador", "certificado A1 removido")
         say(f"Certificado removido do cofre de {tenant}.")
 
@@ -340,9 +347,10 @@ def portal_remove(args, say):
         office = require_existing(store, args.tenant)
         tenant = office["id"]
         config = portals.get(args.portal)
-        values, files = vault.get(tenant)
-        forget(office, values, files, [config.key])
-        vault.put(tenant, access.without_portal(values, config), files)
+        with vault.locked(tenant):
+            values, files = vault.get(tenant)
+            forget(office, values, files, [config.key])
+            vault.put(tenant, access.without_portal(values, config), files)
         store.forget_check(tenant, config.key)
         store.log(tenant, "operador", "acesso ao portal removido", config.key)
         say(f"{config.key}: acesso removido do cofre de {tenant}.")
