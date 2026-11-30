@@ -1,15 +1,18 @@
 """Árvore de documentos (``arvore_documento_listar``): every document of the case, listed without opening any.
 
 The timeline of eproc_get_process is read up to ``client.MAX_EVENT_PAGES`` pages, so the documents of older events may be
-missing from its inventory. The "Árvore" button of the process page lists every document of the case. Its page was not
-captured (JURI-21, 27/11/2026): the parser reads the most likely shapes, the infra links to acessar_documento with
-``doc=`` and ``evento=`` either as anchors or inside the InfraArvore script, and must be confirmed on a live portal.
+missing from its inventory. The "Árvore" button of the process page lists every document of the case. On a live portal
+(TJRJ 1G, 30/11/2026) its page holds no document: its script posts to ``carregar_eventos_arvore_documentos``, which
+answers the jsTree as JSON (``arvore.children``: one node per event, "(N) - description - date", whose children are
+the documents, each an acessar_documento link with ``doc=``). A page without that call is read for document links as
+before.
 
-Reading the tree requests only ``arvore_documento_listar``. A document found there is opened only through
+Reading the tree requests only ``arvore_documento_listar`` and that call. A document found there is opened only through
 ``documents.read_selected_documents``, after the ciência check of ``client.fetch_process``, like any other.
 """
 
 import html as html_lib
+import json
 import re
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -20,6 +23,7 @@ from jurisync.connectors.eproc.parsers import process_links, text
 from jurisync.core.session_pool import SessionExpired
 
 TREE_ACTION = "arvore_documento_listar"
+TREE_DATA_ACTION = "carregar_eventos_arvore_documentos"
 DOCUMENT_ACTION = "acessar_documento"
 INVENTORY_MODES = ("auto", "timeline", "tree")
 INVENTORY_PAGE = 150  # inventory entries per answer, within core.responses.BUDGET next to the timeline
@@ -27,6 +31,9 @@ _DATE = re.compile(r"\d{2}/\d{2}/\d{4}(?: \d{2}:\d{2}(?::\d{2})?)?")
 _EVENT_DATE = re.compile(r"evento\s*:?\s*(\d+)\D{0,20}?(\d{2}/\d{2}/\d{4}(?: \d{2}:\d{2}(?::\d{2})?)?)", re.I)
 _STRING = re.compile(r"\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'")
 _NOT_LABEL = re.compile(r"controlador|\.(?:gif|png|jpe?g|svg)\b|^_|^ifr|^\d*$", re.I)
+_TREE_DATA = re.compile(r"controlador_ajax\.php\?acao_ajax=" + TREE_DATA_ACTION + r"[^'\"\s<>]*")
+_DOCUMENT_LINK = re.compile(r"(?:https?://[^'\"\s<>]*?)?controlador\.php\?acao=" + DOCUMENT_ACTION + r"[^'\"\s<>]*")
+_EVENT_HEADING = re.compile(r"^\((\d+)\)\s*-\s*(.*?)(?:\s*-\s*(" + _DATE.pattern + r"))?$")
 
 
 def _query(url):
@@ -109,6 +116,56 @@ def parse_tree(html, base_url):
     return list(found.values())
 
 
+def tree_data_url(html, page_url):
+    """The jsTree data call of the tree page, or None when the page lists its documents itself."""
+    match = _TREE_DATA.search(html or "")
+    return urljoin(page_url, html_lib.unescape(match.group(0))) if match else None
+
+
+def _plain(fragment):
+    return " ".join(text(BeautifulSoup(fragment or "", "html.parser")).split())
+
+
+def _tree_nodes(nodes, event, base_url):
+    for node in nodes if isinstance(nodes, list) else []:
+        if not isinstance(node, dict):
+            continue
+        fragment = node.get("text") or ""
+        if (node.get("li_attr") or {}).get("evento"):
+            heading = _EVENT_HEADING.match(_plain(fragment))
+            event = heading.groups() if heading else (None, _plain(fragment) or None, None)
+        link = _DOCUMENT_LINK.search(html_lib.unescape(fragment))
+        if link and event:
+            url = urljoin(base_url, link.group(0))
+            anchor = BeautifulSoup(fragment, "html.parser").find(attrs={"aria-label": True})
+            number, description, date = event
+            yield {
+                "id": (_query(url).get("doc") or [None])[0],
+                "eventId": number,
+                "title": " ".join((anchor["aria-label"] if anchor else _plain(fragment)).split()),
+                "description": description,
+                "date": date,  # ISO at the server (responses.dated)
+                "type": (node.get("li_attr") or {}).get("mime"),
+                "url": url,
+            }
+        yield from _tree_nodes(node.get("children"), event, base_url)
+
+
+def parse_tree_data(body, base_url):
+    """The documents of the jsTree JSON, first appearance per id; links to other hosts are ignored."""
+    try:
+        data = json.loads(body or "")
+    except ValueError:
+        return []
+    tree = data.get("arvore") if isinstance(data, dict) else None
+    host = urlsplit(base_url).hostname
+    found = {}
+    for entry in _tree_nodes((tree or {}).get("children") if isinstance(tree, dict) else None, None, base_url):
+        if entry["id"] and urlsplit(entry["url"]).hostname == host:
+            found.setdefault(entry["id"], entry)
+    return list(found.values())
+
+
 def check(mode, offset):
     """Refuse bad inventory arguments before anything is requested."""
     if mode not in INVENTORY_MODES:
@@ -141,7 +198,27 @@ def read_tree(session, detail_html, detail_url, process_number, *, portal):
         raise SessionExpired("eproc session expired")  # nothing was opened yet: the read can be repeated
     if error:
         return [], "document_tree_failed"
-    documents = parse_tree(body, portals.eproc(portal).base_url)
+    base_url = portals.eproc(portal).base_url
+    data_url = tree_data_url(body, url)
+    if data_url is None:
+        documents = parse_tree(body, base_url)
+        return documents, None if documents else "document_tree_empty"
+    named = re.sub(r"\D", "", (_query(data_url).get("num_processo") or [""])[0])
+    if named != re.sub(r"\D", "", process_number):
+        return [], "document_tree_unavailable"
+    require_route(data_url, {TREE_DATA_ACTION}, ajax=True, portal=portal)
+    try:
+        response, body = request(
+            session, "POST", data_url, data={}, ajax=True, portal=portal, actions={TREE_DATA_ACTION}
+        )
+    except RuntimeError:
+        return [], "document_tree_failed"
+    error = _response_error(response, body)
+    if error == "session_expired":
+        raise SessionExpired("eproc session expired")
+    if error:
+        return [], "document_tree_failed"
+    documents = parse_tree_data(body, base_url)
     return documents, None if documents else "document_tree_empty"
 
 

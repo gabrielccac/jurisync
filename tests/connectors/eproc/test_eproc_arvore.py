@@ -1,5 +1,6 @@
 """Árvore de documentos: the whole-case inventory of eproc_get_process, over fictitious pages faked by URL."""
 
+import json
 import unittest
 from unittest import mock
 
@@ -46,6 +47,64 @@ TREE = (
     f"<li>{tree_link(20, 2, 'DESPADEC1')}</li>"
     "</ul></li>"
     "</ul>"
+)
+
+
+TREE_SCRIPT = (
+    "<script>function inicializarArvore() { var link = 'controlador_ajax.php?acao_ajax=carregar_eventos_arvore_documentos"
+    f'&num_processo={DIGITS}&hash=a\'; }}</script><div id="divArvore"></div>'
+)
+
+
+def tree_node(doc, label, *, mime="pdf"):
+    link = f"controlador.php?acao=acessar_documento&doc={doc}&key=k&mesmoGrau=S&&hash=h{doc}"
+    return {
+        "id": f"{doc}-9",
+        "text": f'<a id="eventoDocumento_{doc}" href="javascript:void(0)" '
+        f"onclick=\"beginVisualizacaoIndividual('{link}', '{doc}')\" aria-label=\"{label}\"></a>"
+        f'<span class="unvisited">{label}</span><div>Copiar link para documento:</div>',
+        "icon": mime,
+        "children": False,
+        "li_attr": {"seqSistema": "1", "seqDoc": 2, "bytes": "100", "mime": mime},
+    }
+
+
+def tree_event(number, identifier, heading, *documents):
+    return {
+        "id": identifier,
+        "text": f'<a href="javascript:void(0);" id="evento_{identifier}"><u>({number}) - {heading}</u></a>',
+        "icon": "pasta" if documents else False,
+        "children": list(documents) or False,
+        "li_attr": {"evento": "true"},
+    }
+
+
+TREE_DATA = json.dumps(
+    {
+        "exibirMemosObservacoes": "False",
+        "arvore": {
+            "id": "raiz",
+            "text": "Processo",
+            "children": [
+                {
+                    "id": "capa",
+                    "text": "<a onclick=\"x('controlador.php?acao=arvore_documento_view&hash=c')\">Capa</a>",
+                },
+                tree_event(
+                    1,
+                    "9001",
+                    "Distribuído Por Sorteio - 01/10/2026 09:00",
+                    tree_node(70, "Petição Inicial 1"),
+                    tree_node(71, "Procuração 2", mime="html"),
+                ),
+                tree_event(2, "9002", "Remetidos Os Autos - 01/10/2026 09:01"),
+                tree_event(3, "9003", "Despacho - 02/11/2026 10:00", tree_node(20, "Despacho 1")),
+            ],
+        },
+        "relevantes": [],
+        "infoDocs": {},
+        "ordemDocs": {},
+    }
 )
 
 
@@ -130,6 +189,41 @@ class ParseTreeTest(unittest.TestCase):
         self.assertIsNone(arvore.tree_url("<p>sem botão</p>", BASE, NUMBER))
 
 
+class ParseTreeDataTest(unittest.TestCase):
+    def test_jstree_json_gives_id_event_title_date_and_type(self):
+        documents = arvore.parse_tree_data(TREE_DATA, BASE)
+        self.assertEqual([document["id"] for document in documents], ["70", "71", "20"])
+        self.assertEqual(
+            {key: value for key, value in documents[1].items() if key != "url"},
+            {
+                "id": "71",
+                "eventId": "1",
+                "title": "Procuração 2",
+                "description": "Distribuído Por Sorteio",
+                "date": "01/10/2026 09:00",
+                "type": "html",
+            },
+        )
+        self.assertTrue(documents[2]["url"].startswith(f"{BASE}controlador.php?acao=acessar_documento&doc=20&"))
+
+    def test_the_data_call_is_found_on_the_tree_page(self):
+        url = arvore.tree_data_url(TREE_SCRIPT, f"{BASE}controlador.php?acao=arvore_documento_listar&hash=t")
+        self.assertEqual(
+            url, f"{BASE}controlador_ajax.php?acao_ajax=carregar_eventos_arvore_documentos&num_processo={DIGITS}&hash=a"
+        )
+        self.assertIsNone(arvore.tree_data_url(TREE, BASE))
+
+    def test_other_hosts_and_unknown_answers_give_nothing(self):
+        foreign = TREE_DATA.replace(
+            "controlador.php?acao=acessar_documento&doc=70",
+            "https://outro.example/x/controlador.php?acao=acessar_documento&doc=70",
+        )
+        self.assertEqual([document["id"] for document in arvore.parse_tree_data(foreign, BASE)], ["71", "20"])
+        for body in ("", "<html>login</html>", "[]", '{"arvore": false}', '{"erro": "x"}'):
+            with self.subTest(body=body):
+                self.assertEqual(arvore.parse_tree_data(body, BASE), [])
+
+
 class TreeRouteTest(unittest.TestCase):
     def test_tree_is_a_read_action_and_writes_stay_blocked(self):
         url = f"{BASE}controlador.php?acao=arvore_documento_listar&txtNumProcesso={DIGITS}&hash=t"
@@ -150,6 +244,19 @@ class TreeRouteTest(unittest.TestCase):
             client.require_route(
                 url.replace(arvore.TREE_ACTION, "acessar_documento"), {arvore.TREE_ACTION}, portal="jfsc"
             )
+
+    def test_tree_data_call_is_its_own_ajax_route_on_the_portal_host(self):
+        url = f"{BASE}controlador_ajax.php?acao_ajax={arvore.TREE_DATA_ACTION}&num_processo={DIGITS}&hash=a"
+        allowed = {arvore.TREE_DATA_ACTION}
+        self.assertEqual(client.require_route(url, allowed, ajax=True, portal="jfsc"), url)
+        for other in (
+            url.replace(arvore.TREE_DATA_ACTION, "montar_tabela_eventos_filtrados"),
+            url.replace(arvore.TREE_DATA_ACTION, "acessar_documento"),
+            "https://outro.example/eprocV2/" + url.removeprefix(BASE),
+            url.replace("controlador_ajax.php", "controlador.php"),
+        ):
+            with self.subTest(url=other), self.assertRaises(RuntimeError):
+                client.require_route(other, allowed, ajax=True, portal="jfsc")
 
 
 class TreeInventoryTest(unittest.TestCase):
@@ -174,6 +281,36 @@ class TreeInventoryTest(unittest.TestCase):
         self.assertEqual(result["metadata"]["documentCount"], 4)
         self.assertEqual(result["diagnostics"], ["event_refresh_unavailable"])
         self.assertNotIn("hash", str(result["documentInventory"]))
+
+    def test_a_tree_page_that_loads_its_data_is_listed_from_the_json(self):
+        fake = portal(tree=TREE_SCRIPT, carregar_eventos_arvore_documentos=TREE_DATA)
+        result = read(fake)
+        self.assertEqual(result["inventorySource"], "tree")
+        self.assertEqual(fake.actions[-1:], ["citacao_intimacao_pendente_listar"])
+        self.assertIn("carregar_eventos_arvore_documentos", fake.actions)
+        self.assertEqual(fake.opened, [])
+        self.assertEqual([document["id"] for document in result["documentInventory"]], ["20", "10", "70", "71"])
+        self.assertEqual(result["documentInventory"][2]["date"], "01/10/2026 09:00")  # ISO at the server
+        self.assertNotIn("hash", str(result["documentInventory"]))
+
+    def test_a_tree_data_call_that_fails_leaves_the_timeline_inventory(self):
+        for answer, problem in (
+            (Reply("erro", status=500), "document_tree_failed"),
+            ('{"arvore": {"children": []}}', "document_tree_empty"),
+        ):
+            with self.subTest(problem=problem):
+                result = read(portal(tree=TREE_SCRIPT, carregar_eventos_arvore_documentos=answer))
+                self.assertEqual(result["inventorySource"], "timeline")
+                self.assertEqual(result["diagnostics"], ["event_refresh_unavailable", problem])
+        with self.assertRaises(SessionExpired):
+            read(portal(tree=TREE_SCRIPT, carregar_eventos_arvore_documentos='<input name="username">'))
+
+    def test_a_tree_data_call_for_another_process_is_not_requested(self):
+        fake = portal(tree=TREE_SCRIPT.replace(DIGITS, "0" * len(DIGITS)), carregar_eventos_arvore_documentos=TREE_DATA)
+        result = read(fake)
+        self.assertNotIn("carregar_eventos_arvore_documentos", fake.actions)
+        self.assertEqual(result["inventorySource"], "timeline")
+        self.assertEqual(result["diagnostics"], ["event_refresh_unavailable", "document_tree_unavailable"])
 
     def test_timeline_mode_and_complete_timeline_do_not_request_the_tree(self):
         for fake, kwargs in ((portal(), {"inventory": "timeline"}), (portal(timeline_complete=True), {})):

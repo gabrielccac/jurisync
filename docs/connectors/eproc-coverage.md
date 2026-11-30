@@ -55,10 +55,10 @@ lista todos os documentos dos autos sem abrir nenhum, e agora completa o invent�
 - `inventorySource`: `tree` quando a Árvore entrou no inventário (linha do tempo + Árvore), senão `timeline`. Se a
   Árvore não puder ser lida, o inventário fica o da linha do tempo e `diagnostics` diz por quê:
   `document_tree_unavailable` (a página não tem o botão para este processo), `document_tree_failed` (erro HTTP ou
-  acesso negado), `document_tree_empty` (página sem nenhum link de documento reconhecido).
-- Cada documento achado só pela Árvore traz `id`, `eventId`, `title` (rótulo, ex. INIC1), `description` (dica,
-  ex. PETIÇÃO INICIAL) e `date` (ISO; a do próprio nó ou a do evento). Documentos que já estão na linha do tempo
-  ficam com a entrada dela.
+  acesso negado, na página ou na chamada dos dados), `document_tree_empty` (nenhum link de documento reconhecido).
+- Cada documento achado só pela Árvore traz `id`, `eventId` (número do evento), `title` (rótulo, ex. "Petição Inicial
+  1"), `description` (descrição do evento), `date` (ISO, a do evento) e `type` (pdf, html...). Documentos que já estão
+  na linha do tempo ficam com a entrada dela.
 - Orçamento: quando a Árvore entrou (`inventory: "tree"` na resposta como `inventorySource: "tree"`), `documentInventory`
   mostra 150 entradas por resposta a partir de `inventoryOffset`; `inventory` traz `returned`, `total` e `next`, os
   argumentos para ler o resto (`inventory: "tree"`, `inventoryOffset`, `documentIds: []` e `save: false`, para que seguir
@@ -66,17 +66,21 @@ lista todos os documentos dos autos sem abrir nenhum, e agora completa o invent�
   inventário completo, não só na fatia mostrada.
 - Compatibilidade por um ciclo: com `inventorySource: "timeline"` o `documentInventory` sai inteiro, como antes da
   Árvore (`inventoryOffset` não corta nada e `inventory.next` é `null`).
-- Ciência: abrir a Árvore só faz GET em `arvore_documento_listar` (rota própria em `require_route`, nunca
+- Ciência: abrir a Árvore só faz GET em `arvore_documento_listar` e POST em
+  `controlador_ajax.php?acao_ajax=carregar_eventos_arvore_documentos` (rotas próprias em `require_route`, nunca
   `acessar_documento`). Um documento achado só na Árvore é lido pelo mesmo `read_selected_documents` e passa pela
   mesma trava (`ciencia.check` antes de abrir; recusa com `ciência pending`/`ciência not checked` sem
   `acknowledgeCiencia`). `save=true` vale só para os `documentIds` pedidos, como antes.
 
-**Falta validar ao vivo.** A página da Árvore não foi aberta na exploração do JURI-21 (só o botão aparece nas capturas
-de `processo_selecionar` do TJSC 1G, TJRJ 1G, TRF4 2G e TRF6 2G, junto com `InfraArvore.js`). O parser lê as duas
-formas mais prováveis do padrão infra: âncoras para `acessar_documento` com `doc=` e `evento=` (com a data no nó ou
-no cabeçalho "Evento N - DD/MM/AAAA ...") e nós `new infraArvoreNo(...)` do script com o mesmo link. Se a página real
-montar a árvore por outra chamada (ajax ou frame), o resultado é `document_tree_empty` e o inventário continua o da
-linha do tempo; aí é preciso capturar a página e ajustar o parser.
+**Validado ao vivo (TJRJ 1G, 30/11/2026, JURI-24).** A página da Árvore ("Visualização de Documentos") não traz
+documento nenhum no HTML, e por isso a primeira versão respondia `document_tree_empty` nos três portais testados.
+O script `inicializarArvore()` faz POST em `carregar_eventos_arvore_documentos&num_processo=...&hash=...` e monta o
+jsTree com o JSON da resposta: `arvore.children` tem um nó por evento (`li_attr.evento`, texto "(N) - descrição -
+DD/MM/AAAA HH:MM"), e os filhos dele são os documentos (`li_attr.mime`, link `acessar_documento&doc=...` no
+`onclick` e rótulo no `aria-label`). Num processo de 53 eventos, os 28 documentos da linha do tempo estavam todos na
+Árvore com o mesmo `doc`. Listar a Árvore não marca nada como visualizado: os nós vêm com `class="unvisited"`, e na
+1ª rodada nenhum documento mudou de marca. Uma página sem essa chamada continua sendo lida pelas âncoras e pelos nós
+`infraArvoreNo`, como antes.
 
 **Download Completo não implementado.** O botão chama `selecionar_processos_agendar_arquivo_completo`: ele agenda a
 geração do arquivo completo dos autos no servidor do tribunal (um job), ou seja, é escrita. Fica fora do allowlist; o
@@ -259,15 +263,23 @@ ciclo, como no #34; nas colunas por cabeçalho, `<cabeçalho>Text`).
 
 - Ações: `guia_pagamento_custas_gerados_listar` (`kind='custas'`, menu Custas > "Guias geradas pelo usuário") e
   `guia_pagamento_depositos_judiciais_gerados_listar` (`kind='depositos'`, menu Depósitos Judiciais > "Guias geradas
-  pelo usuário"), um GET cada. Só TRF4 e TRF6 têm esses itens no menu; nos demais a tool responde `[not_available]`
+  pelo usuário"), um GET cada, e um POST do próprio Consultar quando a página abre só no filtro (abaixo). Só TRF4 e TRF6 têm esses itens no menu; nos demais a tool responde `[not_available]`
   sem requisitar nada. O TJRJ usa sistemas próprios (`tjrj_custas`, `tjrj_bb`, GRERJ), fora desta tool.
 - Não lê "Guias geradas para um processo" (`processo_custas_consultar`) nem "Consultar/gerar guias"
   (`processo_depositos_judiciais_consultar`): são as telas que geram guia. Ficam fora do allowlist.
 - Itens `guias`: `processNumber` e `columns` por cabeçalho, como nas preparadas.
-- **Inferido, sem captura da página.** O explorador não abriu essas listas; o parser supõe o padrão das listas infra
-  (formulário que posta para a própria ação, `table.infraTable`). Página sem esse formulário, ou que pede filtro e
-  não mostra tabela, é erro, não lista vazia (regra de vazio das preparadas).
-  Validar ao vivo no TRF4/TRF6, inclusive se a lista exige filtro (datas) antes de mostrar linhas.
+- **Validado ao vivo no TRF4 2G (30/11/2026, JURI-24), com listas vazias.** As duas páginas abrem só no filtro:
+  `frmProcessoCustas` (que posta para a própria ação) e `frmDepositosJudiciais` (sem `action`, posta para a própria
+  página). Elas vêm com situação, datas de geração e pagamento, "Listar inativos" e a área `divInfraAreaTabela` vazia.
+  Por isso a 1ª versão respondia `unsupported_custas_layout`.
+
+  Agora, quando a página não mostra tabela nem diz que está vazia, a tool posta o formulário com o Consultar, como o
+  botão faz: os filtros vão como servidos (situação "Todos", datas vazias), com `hdnExcel` e `hdnIdGuia` vazios para
+  nunca gerar planilha nem agir sobre uma guia. A rota é conferida por `_read`, então um formulário que poste para
+  outra ação é recusado. A resposta ao vivo foi "Nenhum registro encontrado." nas duas listas.
+
+  Ainda não se viram linhas reais. As colunas continuam sendo lidas pelos cabeçalhos (nota `UNVALIDATED`), e uma
+  resposta que não traga tabela nem diga "nenhum" continua sendo erro.
 
 ## Features planejadas
 
