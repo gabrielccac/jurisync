@@ -1,6 +1,6 @@
 # PJe-JT (Justica do Trabalho) coverage
 
-Validated with an A1 certificate + TOTP through the national SSO (`flavor="kz"`, same flow as TRT7/TRT18). Read-only: login, counters, Meus Expedientes, process read and document read (documents of an expediente without ciencia stay behind the `PendingNotice` guard).
+Validated with an A1 certificate + TOTP through the national SSO (`flavor="kz"`, same flow as TRT7/TRT18). Read-only: login, counters, Meus Expedientes, process read and document read. Since JURI-31 (30/11/2026) a document of an expediente without ciência is not held back: the read happens and the `ciencia` block reports it (`dada`, or `desconhecida` when the expedientes could not be read in full).
 
 | Portal | Validated | Reads that work | Notes |
 | --- | --- | --- | --- |
@@ -27,8 +27,10 @@ Validated with an A1 certificate + TOTP through the national SSO (`flavor="kz"`,
   `numeroPagina`, `tamanhoPagina`); `status` is a code (M designada, C cancelada) beside `statusDescricao`.
   `pje_get_process` lists the process' hearings from `GET /processos/id/{id}/audiencias` (status printed, room in
   `salaFisica`; an HTTP 204 is no hearing).
-- `pje_get_process` first looks for the process in Meus Expedientes (`numeroProcesso` filter, panel list only) and
-  refuses to open it while a row there awaits ciência (`inbox.queue_ciencia`).
+- `pje_get_process` reads every expediente of the process (`kz.read_expedientes`, all pages; `expedientes_complete`
+  says whether that is all of them). Nothing is refused for a row awaiting ciência (JURI-31, 30/11/2026; the
+  `inbox.queue_ciencia` check this note described is no longer in the code): `pje_read_documents` and `pje_read_expediente_ato` report it in the `ciencia`
+  block.
 
 ## Registrados em 30/11/2026: login sem cadastro (JURI-35)
 
