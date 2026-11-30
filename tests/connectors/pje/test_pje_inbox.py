@@ -438,15 +438,6 @@ def test_walk_without_regions_expands_every_branch():
     assert sum(1 for n in nodes.values() if n["inbox"]) == 2
 
 
-def test_server_default_follows_the_customer_setting_and_an_explicit_value_wins(monkeypatch):
-    from jurisync.connectors.pje import server
-
-    monkeypatch.setattr(server, "ciencia_on_read", lambda: "allow")
-    assert server._allow_ciencia(None) is True and server._allow_ciencia(False) is False
-    monkeypatch.setattr(server, "ciencia_on_read", lambda: "ask")
-    assert server._allow_ciencia(None) is False and server._allow_ciencia(True) is True
-
-
 def tab_header(name, active, pend="true"):
     state = "active" if active else "inactive"
     return (

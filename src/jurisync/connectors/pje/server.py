@@ -45,7 +45,7 @@ from jurisync.core.mcp import (
 from jurisync.core.responses import BUDGET, ENVELOPE, TEXT_BUDGET, camel, compact, fit_texts, listing
 from jurisync.core.runs import run_directory
 from jurisync.core.session_pool import SessionPool
-from jurisync.customers import ciencia_on_read, load_env_file
+from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
 Portal = Annotated[Literal[portals.keys("pje")], Field(description=PORTAL_HELP)]
@@ -103,11 +103,6 @@ DRAFTS_DISABLED = WritesDisabled(
 def draft_writes_enabled():
     """Draft writes are opt-in per account: hosted, the office's own setting; locally, the environment."""
     return credentials.env("PJE_ALLOW_DRAFT_WRITES") == "true"
-
-
-def _allow_ciencia(requested):
-    """An explicit acknowledgeCiencia wins; otherwise the customer's ``ciencia_on_read`` setting decides."""
-    return ciencia_on_read() == "allow" if requested is None else requested
 
 
 def _notifications(portal, read, process_number=None):
@@ -321,10 +316,10 @@ def create_server():
     @server.tool(
         name="pje_read_documents",
         title="Read PJe documents",
-        description="Read 1-5 documents of a PJe process by id. Each has its status and text, or a failure saying why it was not read; status extracted_unnumbered: the text omits the process number; short_html: a short cover page, text not vouched for. A short cover (a petição typed as only its title) comes with anexos, the documents attached in the same timeline entry (up to 3; anexos_not_read lists the rest). A Certidão de Intimação also returns its parsed expedientes (recipient, medium, deadline days), which hold the client's deadline. save=true stores the original files in the shared documents folder as savedAs, e.g. to attach to a task. Ciência: reading the act of a communication whose ciência is pending, the documents attached to it, or any document of a process with a pending communication that has no document id may register the party's ciência and start the deadline, so it is refused without acknowledgeCiencia. "
-        + ciencia.AUTHORIZATION
-        + ". When the expedientes could not be read in full the read is refused with nothing opened (error starts 'ciência not checked'): retry later, or acknowledgeCiencia=true under the same authorization. settings.toml [pje] ciencia_on_read = 'allow' reads them by default. The ciencia block: estado 'nenhuma' (nothing pending read), 'dada' (a pending communication was read: its ciência may be registered and deadline started; see intimacoes) or 'desconhecida' (read with acknowledgeCiencia, expedientes unchecked), with an aviso: unless 'nenhuma', tell the user and note it in the task.",
-        # With acknowledgeCiencia a read may register the ciência and start a deadline, and save=true writes a file.
+        description="Read 1-5 documents of a PJe process by id. Each has its status and text, or a failure saying why it was not read; status extracted_unnumbered: the text omits the process number; short_html: a short cover page, text not vouched for. A short cover (a petição typed as only its title) comes with anexos, the documents attached in the same timeline entry (up to 3; anexos_not_read lists the rest). A Certidão de Intimação also returns its parsed expedientes (recipient, medium, deadline days), which hold the client's deadline. save=true stores the original files in the shared documents folder as savedAs, e.g. to attach to a task. "
+        + ciencia.NOTICE
+        + ". Here that is the act of a communication whose ciência is pending, the documents attached to it, or any document of a process with a pending communication that has no document id; pje_get_process expedientes (cienciaDada empty) shows them before reading. The ciencia block says what the read did: estado 'nenhuma' (nothing pending read), 'dada' (a pending communication was read: its ciência may be registered and deadline started; see intimacoes) or 'desconhecida' (the expedientes could not be read in full, motivo says why: a pending one may have been read), with an aviso: unless 'nenhuma', tell the user and note it in the task.",
+        # A read may register the ciência and start a deadline, and save=true writes a file.
         annotations=MAY_GIVE_CIENCIA,
     )
     def read_documents_tool(
@@ -348,10 +343,10 @@ def create_server():
         ] = False,
         acknowledgeCiencia: Annotated[
             bool | None,
-            Field(description=ciencia.ACKNOWLEDGE),
+            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
         ] = None,
     ) -> dict[str, Any]:
-        # A repeat after an expired session only re-runs the search and the ciência check: read_documents does not
+        # A repeat after an expired session only re-runs the search and the expedientes: read_documents does not
         # report an expiry once documents are being opened.
         with tool_errors("PJe"):
             require_own_number(portal, processNumber)
@@ -364,10 +359,9 @@ def create_server():
                     portal=portal,
                     session=session,
                     save=save,
-                    acknowledge_ciencia=_allow_ciencia(acknowledgeCiencia),
                 ),
             )
-        result = _answered(result)
+        result = ciencia.ignored(_answered(result), acknowledgeCiencia)
         reads = [read for document in result.get("documents", []) for read in (document, *document.get("anexos", []))]
         if fit_texts(reads, offset=offset, limit=textLimit):
             result["note"] = (
@@ -379,9 +373,9 @@ def create_server():
     @server.tool(
         name="pje_read_expediente_ato",
         title="Read the act behind a PJe expediente",
-        description="Open the act of one communication from the process Expedientes (pje_get_process expedientes or pje_list_intimacoes): the expediente box (recipient, days, deadline, closed), the act's full text and its attached documents (documentId, title; read them with pje_read_documents). Acts whose ciência is registered open by default. Opening a pending one may register the party's ciência and start the deadline, so it is refused (ato.error) without acknowledgeCiencia. "
-        + ciencia.AUTHORIZATION
-        + ". settings.toml [pje] ciencia_on_read = 'allow' opens them by default. The ciencia block: estado 'nenhuma' (already registered, or nothing opened), 'dada' (a pending one opened now: its ciência may be registered and deadline started) or 'pendente' (pending, not opened), with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task.",
+        description="Open the act of one communication from the process Expedientes (pje_get_process expedientes or pje_list_intimacoes): the expediente box (recipient, days, deadline, closed), the act's full text and its attached documents (documentId, title; read them with pje_read_documents). "
+        + ciencia.NOTICE
+        + ": here, opening the act of an expediente without cienciaDada (cienciaPendente in pje_list_intimacoes). The ciencia block says what the call did: estado 'nenhuma' (already registered, or nothing opened), 'dada' (a pending one opened now: its ciência may be registered and deadline started) or 'pendente' (pending, not opened because the act could not be read; ato.error says why), with intimacoes and an aviso: unless 'nenhuma', tell the user and note it in the task.",
         # Opening a pending act registers the ciência and starts a deadline: not a read-only, repeatable call.
         annotations=MAY_GIVE_CIENCIA,
     )
@@ -398,7 +392,7 @@ def create_server():
         textLimit: Annotated[int, Field(ge=200, le=100000, description="Max characters of the act text.")] = 20000,
         acknowledgeCiencia: Annotated[
             bool | None,
-            Field(description=ciencia.ACKNOWLEDGE),
+            Field(description=ciencia.ACKNOWLEDGE_IGNORED),
         ] = None,
     ) -> dict[str, Any]:
         # An expired session shows up before the act is served, so a repeat never opens it twice.
@@ -413,16 +407,15 @@ def create_server():
                     session=session,
                     ato_expediente=expedienteId,
                     ato_text_limit=textLimit,
-                    ato_allow_pending=_allow_ciencia(acknowledgeCiencia),
                 ),
             )
         if result.get("success") and result.get("ato") is None:
-            # The expedientes could not be read, so the ciência state of this one is unknown: nothing was opened.
+            # The act's link comes from the expedientes: without them it cannot be found, so nothing was opened.
             result["ato"] = {
                 "expedienteId": expedienteId,
                 "error": "the process' expedientes could not be read, so the act was not opened; try again later",
             }
-        return _answered(
+        answer = _answered(
             {k: result[k] for k in ("success", "source", "portal", "processNumber", "ato", "ciencia", "diagnostics")}
             | {
                 "expediente": next(
@@ -435,6 +428,7 @@ def create_server():
                 )
             },
         )
+        return ciencia.ignored(answer, acknowledgeCiencia)
 
     @server.tool(
         name="pje_get_counters",
@@ -459,7 +453,7 @@ def create_server():
     @server.tool(
         name="pje_list_intimacoes",
         title="List PJe Expedientes inbox rows",
-        description="List the communications in one PJe panel bucket, inbox by inbox, up to maxPages of 40 rows each. Each row: expediente id, type, recipient, channel, expedition date, cienciaDada ({por, em}: who gave the ciência and when; ciencia is its old name, kept for one cycle) and cienciaPendente, days, PJe's deadline (limite), process number, last movement; read the act with pje_read_expediente_ato. "
+        description="List the communications in one PJe panel bucket, inbox by inbox, up to maxPages of 40 rows each. Each row: expediente id, type, recipient, channel, expedition date, cienciaDada ({por, em}: who gave the ciência and when; ciencia is its old name, kept for one cycle) and cienciaPendente, days, PJe's deadline (limite), process number, last movement; read the act with pje_read_expediente_ato (on a cienciaPendente row, opening it may register the ciência and start the deadline). "
         + intimacao.DESCRIPTION
         + " In PJe the default bucket (0, Pendentes de ciência ou de resposta) is that list: awaiting ciência, ciência given with the deadline running, and no deadline. The others (see pje_get_counters): 1 only awaiting ciência (a Diário/DJEN row there is aguardando_publicacao: PJe shows no Tomar ciência button for it), 2 and 3 ciência given by the recipient or by the system/Diário, deadline running, 4 deadline ended in the last 10 days with no answer (prazo_vencido; outside the default, ask for it), 5 no deadline, 6 answered in the last 10 days. PJe counts as answered only a reply made through Responder: a petition filed through Juntar documentos leaves the expediente pending an answer. processNumber, expedidoDe/expedidoAte and expedienteId run the inbox's own search. inboxes[].complete is true only when every row PJe reports was read. Rows stay in their inboxes; "
         + ENVELOPE

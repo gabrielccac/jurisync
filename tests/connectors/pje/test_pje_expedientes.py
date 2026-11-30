@@ -118,7 +118,7 @@ def test_parse_ato_extracts_box_attachments_and_text():
     assert "PERÍCIA SOCIAL" in ato["texto"] and "var x" not in ato["texto"]
 
 
-def test_ato_of_a_pending_communication_opens_only_with_permission():
+def test_ato_of_a_pending_communication_opens_and_reports_the_ciencia():
     from unittest.mock import Mock, patch
 
     item = {
@@ -129,10 +129,7 @@ def test_ato_of_a_pending_communication_opens_only_with_permission():
     session = Mock()
     session.get.return_value = Mock(status_code=200, content=b"<html>Ato</html>", headers={})
     with patch.object(expedientes.jsf, "get", return_value=session.get.return_value) as get:
-        with pytest.raises(expedientes.PendingNotice):
-            expedientes.fetch_ato(session, item, "https://pje1g.trf5.jus.br/pje/x")
-        get.assert_not_called()
-        ato = expedientes.fetch_ato(session, item, "https://pje1g.trf5.jus.br/pje/x", allow_pending=True)
+        ato = expedientes.fetch_ato(session, item, "https://pje1g.trf5.jus.br/pje/x")
         get.assert_called_once()
     assert "ciencia" not in ato
     given = expedientes.ato_ciencia(item, opened=True)
@@ -187,8 +184,6 @@ def test_pending_notice_covers_unlinked_communications_and_documents_of_the_same
     assert expedientes.pending_notice(linked, ["12"], timeline) == []
     # 13 is not in the loaded timeline: it cannot be told apart from an attachment of the pending act.
     assert [i["expedienteId"] for i in expedientes.pending_notice(linked, ["12", "13"], timeline)] == ["1"]
-    assert "ciência not checked" in expedientes.unchecked_message("unavailable")
-    assert issubclass(expedientes.NoticeUnchecked, expedientes.PendingNotice)
 
 
 def test_pending_notice_matches_only_requested_documents_without_ciencia():
@@ -240,7 +235,8 @@ def test_a_row_without_header_still_counts_for_the_ciencia_check():
     assert expedientes.pending_notice(items, ["140000000"], timeline) == []
     blocked = expedientes.pending_notice(items, ["150000001"], timeline)
     assert blocked == [headless]
-    assert "sem id, documento 150000001" in expedientes.pending_message(blocked)
+    (listed,) = expedientes.ciencia_report("dada", blocked)["intimacoes"]
+    assert (listed["expedienteId"], listed["tipo"]) == (None, "Citaçao")
 
 
 def test_a_row_with_neither_expediente_nor_document_id_keeps_the_tab_incomplete():

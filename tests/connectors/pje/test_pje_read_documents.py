@@ -177,25 +177,7 @@ class ReadDocumentsTest(unittest.TestCase):
         with patch.object(client.search, "search_process", return_value=found):
             return session, client.read_documents(NUMBER, ["456"], portal="trf5-1g", session=session, **options)
 
-    def test_document_of_a_pending_communication_is_not_opened_without_permission(self):
-        pending = [
-            {
-                "expedienteId": "9",
-                "documentId": "456",
-                "tipo": "Intimação",
-                "parte": "AUTORA",
-                "prazoDias": 15,
-                "ciencia": None,
-            }
-        ]
-        session = Mock()
-        found = {**copy.deepcopy(process()), "expedientes": pending}
-        with patch.object(client.search, "search_process", return_value=found):
-            with self.assertRaisesRegex(client.PendingNotice, "acknowledgeCiencia=true"):
-                client.read_documents(NUMBER, ["456"], portal="trf5-1g", session=session)
-        session.get.assert_not_called()
-
-    def test_read_of_a_pending_communication_reports_that_ciencia_may_be_registered(self):
+    def test_document_of_a_pending_communication_is_read_and_reported_dada(self):
         pending = [
             {
                 "expedienteId": "9",
@@ -207,7 +189,7 @@ class ReadDocumentsTest(unittest.TestCase):
                 "ciencia": None,
             }
         ]
-        session, result = self.read_with(pending, acknowledge_ciencia=True)
+        session, result = self.read_with(pending)
         self.assertTrue(result["success"])
         session.get.assert_called()
         self.assertEqual(result["ciencia"]["estado"], "dada")
@@ -220,51 +202,31 @@ class ReadDocumentsTest(unittest.TestCase):
         noticed = [{"expedienteId": "9", "documentId": "456", "ciencia": {"por": "O sistema", "em": "2026-10-06"}}]
         other = [{"expedienteId": "8", "documentId": "999", "ciencia": None}]
         self.assertTrue(self.read_with(noticed)[1]["success"])
-        self.assertTrue(self.read_with(other)[1]["success"])
+        self.assertEqual(self.read_with(other)[1]["ciencia"], {"estado": "nenhuma"})
 
-    def test_unreadable_expedientes_tab_refuses_the_read_until_the_user_agrees(self):
-        session = Mock()
-        found = {**copy.deepcopy(process()), "expedientes": None}
-        with patch.object(client.search, "search_process", return_value=found):
-            with self.assertRaisesRegex(client.NoticeUnchecked, "ciência not checked.*acknowledgeCiencia=true"):
-                client.read_documents(NUMBER, ["456"], portal="trf5-1g", session=session)
-        session.get.assert_not_called()
-        session, result = self.read_with(None, acknowledge_ciencia=True)
+    def test_unreadable_expedientes_tab_reads_and_reports_desconhecida(self):
+        session, result = self.read_with(None)
         self.assertTrue(result["success"])
-        self.assertEqual(result["ciencia"]["estado"], "desconhecida")
         session.get.assert_called()
+        self.assertEqual(result["ciencia"]["estado"], "desconhecida")
+        self.assertEqual(result["ciencia"]["motivo"], "the process' Expedientes list could not be read")
 
-    def test_expedientes_not_read_in_full_refuse_the_read(self):
+    def test_expedientes_not_read_in_full_read_and_report_desconhecida(self):
         session = Mock()
+        session.get.return_value = response(CERTIDAO)
         found = {**copy.deepcopy(process()), "expedientes": [], "expedientes_complete": False}
         with patch.object(client.search, "search_process", return_value=found):
-            with self.assertRaisesRegex(client.NoticeUnchecked, "could not be read in full"):
-                client.read_documents(NUMBER, ["456"], portal="trf5-1g", session=session)
-            session.get.assert_not_called()
-            session.get.return_value = response(CERTIDAO)
-            result = client.read_documents(NUMBER, ["456"], portal="trf5-1g", session=session, acknowledge_ciencia=True)
+            result = client.read_documents(NUMBER, ["456"], portal="trf5-1g", session=session)
         self.assertEqual(result["ciencia"]["estado"], "desconhecida")
+        self.assertEqual(result["ciencia"]["motivo"], "the process' Expedientes list could not be read in full")
 
-    def refused(self, expedientes, document_ids=("456",), timeline=None):
-        session = Mock()
-        found = {**copy.deepcopy(process()), "expedientes": expedientes}
-        if timeline is not None:
-            found["timeline"] = timeline
-        with patch.object(client.search, "search_process", return_value=found):
-            with self.assertRaises(client.PendingNotice) as raised:
-                client.read_documents(NUMBER, list(document_ids), portal="trf5-1g", session=session)
-        session.get.assert_not_called()
-        return str(raised.exception)
-
-    def test_a_pending_communication_without_a_document_id_blocks_every_document(self):
+    def test_a_pending_communication_without_a_document_id_marks_every_document(self):
         unlinked = [{"expedienteId": "7", "documentId": None, "tipo": "Citação", "parte": "RÉ", "ciencia": None}]
-        message = self.refused(unlinked)
-        self.assertIn("7 (Citação", message)
-        self.assertIn("no document id", message)
-        _, result = self.read_with(unlinked, acknowledge_ciencia=True)
+        _, result = self.read_with(unlinked)
+        self.assertEqual(result["ciencia"]["estado"], "dada")
         self.assertEqual(result["ciencia"]["intimacoes"][0]["expedienteId"], "7")
 
-    def test_documents_attached_to_a_pending_act_are_refused_with_it(self):
+    def test_documents_attached_to_a_pending_act_are_reported_with_it(self):
         def document(identifier):
             return {"id": identifier, "title": "x", "download_url": URL[:-3] + identifier}
 
@@ -273,16 +235,17 @@ class ReadDocumentsTest(unittest.TestCase):
             {"date": "04 out. 2026", "movements": [{"documents": [document("457")]}]},
         ]
         pending = [{"expedienteId": "9", "documentId": "900", "tipo": "Intimação", "parte": "A", "ciencia": None}]
-        self.assertIn("attachment", self.refused(pending, ["456"], timeline))
         session = Mock()
         session.get.return_value = response(CERTIDAO)
         found = {**copy.deepcopy(process()), "expedientes": pending, "timeline": timeline}
         with patch.object(client.search, "search_process", return_value=found):
+            attached = client.read_documents(NUMBER, ["456"], portal="trf5-1g", session=session)
             result = client.read_documents(NUMBER, ["457"], portal="trf5-1g", session=session)
+        self.assertEqual(attached["ciencia"]["estado"], "dada")
         self.assertTrue(result["success"])
         self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
 
-    def test_a_document_the_timeline_does_not_show_is_refused_while_a_ciencia_is_pending(self):
+    def test_a_document_the_timeline_does_not_show_is_reported_while_a_ciencia_is_pending(self):
         pending = [{"expedienteId": "9", "documentId": "900", "tipo": "Intimação", "parte": "A", "ciencia": None}]
         found = {
             **copy.deepcopy(process()),
@@ -290,10 +253,11 @@ class ReadDocumentsTest(unittest.TestCase):
             "document_inventory": [{"id": "458", "title": None, "download_url": URL[:-3] + "458"}],
         }
         session = Mock()
+        session.get.return_value = response(CERTIDAO)
         with patch.object(client.search, "search_process", return_value=found):
-            with self.assertRaises(client.PendingNotice):
-                client.read_documents(NUMBER, ["458"], portal="trf5-1g", session=session)
-        session.get.assert_not_called()
+            result = client.read_documents(NUMBER, ["458"], portal="trf5-1g", session=session)
+        session.get.assert_called()
+        self.assertEqual(result["ciencia"]["estado"], "dada")
 
     def test_failed_search_and_wrong_tribunal_do_not_read_anything(self):
         session = Mock()

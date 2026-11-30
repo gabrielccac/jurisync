@@ -240,14 +240,6 @@ def parse_ato(html, text_limit=20000):
     }
 
 
-class PendingNotice(ValueError):
-    """Opening this would register the party's ciência, which starts the deadline."""
-
-
-class NoticeUnchecked(PendingNotice):
-    """Whether a ciência is pending could not be determined, so the read is refused."""
-
-
 def _siblings(timeline):
     """document id -> ids listed in the same timeline entry (an act and the documents attached to it)."""
     groups = {}
@@ -285,21 +277,11 @@ UNCHECKED = {
 }
 
 
-def unchecked_message(reason):
-    return (
-        f"ciência not checked: {UNCHECKED[reason]}, so it is unknown whether this document belongs to a communication "
-        "whose ciência is still pending. Nothing was opened. Try again later (pje_get_process shows the expedientes "
-        "when they can be read). Opening it anyway may register the party's ciência and start the deadline. "
-        f"{ciencia.AUTHORIZATION}."
-    )
-
-
 AVISOS = {
     ciencia.GIVEN: "Ler este conteúdo pode ter registrado a ciência da parte e iniciado o prazo; informe o usuário.",
     ciencia.PENDING: (
-        "A ciência desta comunicação está pendente e o ato não foi aberto: abri-lo registra a ciência da parte e "
-        "inicia o prazo. Só com autorização do usuário, dada agora ou antes (por exemplo, na instrução de uma rotina "
-        "agendada): acknowledgeCiencia=true."
+        "A ciência desta comunicação está pendente e o ato não foi aberto: abri-lo pode registrar a ciência da parte "
+        "e iniciar o prazo."
     ),
     ciencia.UNKNOWN: (
         "Não foi possível verificar se havia ciência pendente: ler este conteúdo pode ter registrado a ciência da "
@@ -324,41 +306,15 @@ def ato_ciencia(item, opened):
     return ciencia_report(ciencia.GIVEN if opened else ciencia.PENDING, [item])
 
 
-def pending_message(items):
-    shown = ", ".join(
-        f"{item.get('expedienteId') or 'sem id, documento ' + str(item.get('documentId'))} "
-        f"({item.get('tipo')}, {item.get('parte')}, "
-        f"{item['prazoDias'] if item.get('prazoDias') is not None else 'sem'} dias)"
-        for item in items[:5]
-    )
-    unlinked = (
-        " At least one of them has no document id, so any document of this process may be its act."
-        if any(not item.get("documentId") for item in items)
-        else ""
-    )
-    return (
-        "ciência not yet registered for: "
-        + shown
-        + "."
-        + unlinked
-        + " Opening the act, its document or an attachment may register the party's ciência and start the deadline. "
-        + ciencia.AUTHORIZATION
-        + "."
-    )
+def fetch_ato(session, item, detail_url, text_limit=20000):
+    """Open the act of one communication.
 
-
-def fetch_ato(session, item, detail_url, text_limit=20000, *, allow_pending=False):
-    """Open the act of one communication. Refused while PJe has no notice, unless allowed.
-
-    Opening an act whose notice is still pending can make the party count as notified, which
-    starts its deadline. Only communications that already show a notice date are opened unless
-    the caller passes ``allow_pending`` after the user agreed to it.
+    Opening an act whose notice is still pending can make the party count as notified, which starts its deadline;
+    the caller reports it (``ato_ciencia``) instead of refusing: the client's agent decides whether to open it.
     """
     path = item.get("atoPath")
     if not path:
         raise ValueError("this expediente has no readable act link")
-    if not item.get("ciencia") and not allow_pending:
-        raise PendingNotice(pending_message([item]))
     response = jsf.get(session, base_url(detail_url) + path, label="PJe expediente act", referer=detail_url)
     return parse_ato(response_html(response), text_limit)
 

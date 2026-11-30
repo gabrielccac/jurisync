@@ -158,7 +158,6 @@ def search_process(
     portal,
     ato_expediente=None,
     ato_text_limit=20000,
-    ato_allow_pending=False,
 ):
     config = portals.pje(portal)
     if config.kz:
@@ -169,7 +168,6 @@ def search_process(
             portal=portal,
             ato_expediente=ato_expediente,
             ato_text_limit=ato_text_limit,
-            ato_allow_pending=ato_allow_pending,
         )
     parts = parse_process_number(process_number)
     number = "{}-{}.{}.{}.{}.{}".format(*parts)
@@ -192,7 +190,6 @@ def search_process(
         page=page,
         ato_expediente=ato_expediente,
         ato_text_limit=ato_text_limit,
-        ato_allow_pending=ato_allow_pending,
     )
 
 
@@ -307,7 +304,6 @@ def _read_detail(
     page=None,
     ato_expediente=None,
     ato_text_limit=20000,
-    ato_allow_pending=False,
 ):
     """Read the detail page of a process found by the search (or the Acervo), its timeline and its expedientes.
 
@@ -369,7 +365,7 @@ def _read_detail(
             ato = {"expedienteId": str(ato_expediente)}
             try:
                 item = ato_item(expedientes, ato_expediente)
-                ato.update(fetch_ato(session, item, detail_url, ato_text_limit, allow_pending=ato_allow_pending))
+                ato.update(fetch_ato(session, item, detail_url, ato_text_limit))
             except SessionExpired:
                 raise  # the portal did not serve the act, so nothing was opened: safe to repeat after a new login
             except (RuntimeError, ValueError) as error:
