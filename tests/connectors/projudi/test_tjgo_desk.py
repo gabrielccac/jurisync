@@ -612,6 +612,14 @@ class GuardedServerTest(unittest.TestCase):
         self.assertEqual((result["success"], result["ciencia"]["estado"]), (True, "dada"))
         self.assertEqual(result["ciencia"]["intimacoes"][0]["id"], "700000002")
         self.assertEqual(result["documents"][0]["extractionStatus"], "extracted")
+        for acknowledge in (True, False):
+            with self.subTest(acknowledgeCiencia=acknowledge):
+                same = self.call(
+                    "projudi_read_documents",
+                    {"process_number": NUMBER, "document_ids": ["100"], "acknowledgeCiencia": acknowledge},
+                )
+                self.assertFalse(same.is_error)
+                self.assertEqual(same.structured_content["ciencia"]["estado"], "dada")
 
     def test_a_read_repeated_after_a_new_login_keeps_the_first_ciencia_check(self):
         """The first try may have opened the pending intimação: the repeat must still say so."""
