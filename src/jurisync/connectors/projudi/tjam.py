@@ -46,9 +46,9 @@ from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, parsers, tjgo_desk
-from jurisync.connectors.projudi.legacy import HumanVerificationRequired, MissingCredentials
+from jurisync.connectors.projudi.legacy import HumanVerificationRequired
 from jurisync.core import cnj, intimacao
-from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
+from jurisync.core.http import REDIRECTS, TIMEOUT, impersonate_for, log_request, require_url
 from jurisync.core.session_pool import LoginRejected, SessionExpired
 
 LOGIN_PATH = "usuario/logon.do"
@@ -131,54 +131,31 @@ LIST_PAGES = {
     "citacao/citacaoAdvogado.do",
 }
 INTIMACOES, CITACOES = "Intimações", "Citações"
-# key: (menu section, menu label). "novas" is the only list whose rows still await reading (ciência).
-INTIMATION_LISTS = {
-    "novas": (INTIMACOES, "Novas (Aguardando Leitura)"),
-    "ultimoDia": (INTIMACOES, "Último Dia Para Cumprimento"),
-    "prazoDecorrendo": (INTIMACOES, "Lidas e Com Prazo Decorrendo"),
-    "lidasSemPrazo": (INTIMACOES, "Já Lidas e Sem Prazo para Cumprimento"),
-    "cumpridas": (INTIMACOES, "Já Cumpridas"),
-    "prazoPerdido30": (INTIMACOES, "Prazo Perdido (Últimos 30 dias)"),
-    "prazoPerdido90": (INTIMACOES, "Prazo Perdido (Últimos 90 dias)"),
-    "prazoPerdido180": (INTIMACOES, "Prazo Perdido (Últimos 180 dias)"),
-    "citacoesPrazoAguardandoInicio": (CITACOES, "Já Lidas e com Prazo Aguardando Início"),
-    "citacoesPrazoDecorrendo": (CITACOES, "Lidas e Com Prazo Decorrendo"),
-    "citacoesUltimoDia": (CITACOES, "Último Dia Para Cumprimento"),
-    "citacoesLidasSemPrazo": (CITACOES, "Já Lidas e Sem Prazo para Cumprimento"),
-    "citacoesCumpridas": (CITACOES, "Já Cumpridas"),
-    "citacoesPrazoPerdido30": (CITACOES, "Prazo Perdido (Últimos 30 dias)"),
-    "citacoesPrazoPerdido90": (CITACOES, "Prazo Perdido (Últimos 90 dias)"),
-    "citacoesPrazoPerdido180": (CITACOES, "Prazo Perdido (Últimos 180 dias)"),
+# key: (menu section, menu label, the situation (core.intimacao) the list stands for). "novas" is the only list whose
+# rows still await reading (ciência). The lists' "Prazo" column is a duration ("15 dias úteis"), not an end date: only
+# "Último Dia Para Cumprimento" says when the deadline ends (today); the desk has the dates.
+_INTIMATION_SPECS = {
+    "novas": (INTIMACOES, "Novas (Aguardando Leitura)", intimacao.AWAITING_CIENCIA),
+    "ultimoDia": (INTIMACOES, "Último Dia Para Cumprimento", intimacao.RUNNING),
+    "prazoDecorrendo": (INTIMACOES, "Lidas e Com Prazo Decorrendo", intimacao.RUNNING),
+    "lidasSemPrazo": (INTIMACOES, "Já Lidas e Sem Prazo para Cumprimento", intimacao.NO_DEADLINE),
+    "cumpridas": (INTIMACOES, "Já Cumpridas", intimacao.ANSWERED),
+    "prazoPerdido30": (INTIMACOES, "Prazo Perdido (Últimos 30 dias)", intimacao.EXPIRED),
+    "prazoPerdido90": (INTIMACOES, "Prazo Perdido (Últimos 90 dias)", intimacao.EXPIRED),
+    "prazoPerdido180": (INTIMACOES, "Prazo Perdido (Últimos 180 dias)", intimacao.EXPIRED),
+    "citacoesPrazoAguardandoInicio": (CITACOES, "Já Lidas e com Prazo Aguardando Início", intimacao.RUNNING),
+    "citacoesPrazoDecorrendo": (CITACOES, "Lidas e Com Prazo Decorrendo", intimacao.RUNNING),
+    "citacoesUltimoDia": (CITACOES, "Último Dia Para Cumprimento", intimacao.RUNNING),
+    "citacoesLidasSemPrazo": (CITACOES, "Já Lidas e Sem Prazo para Cumprimento", intimacao.NO_DEADLINE),
+    "citacoesCumpridas": (CITACOES, "Já Cumpridas", intimacao.ANSWERED),
+    "citacoesPrazoPerdido30": (CITACOES, "Prazo Perdido (Últimos 30 dias)", intimacao.EXPIRED),
+    "citacoesPrazoPerdido90": (CITACOES, "Prazo Perdido (Últimos 90 dias)", intimacao.EXPIRED),
+    "citacoesPrazoPerdido180": (CITACOES, "Prazo Perdido (Últimos 180 dias)", intimacao.EXPIRED),
 }
-# The situation (core.intimacao) each list stands for. The lists' "Prazo" column is a duration ("15 dias úteis"), not
-# an end date: only "Último Dia Para Cumprimento" says when the deadline ends (today); the desk has the dates.
-LIST_SITUATIONS = {
-    "novas": intimacao.AWAITING_CIENCIA,
-    "ultimoDia": intimacao.RUNNING,
-    "prazoDecorrendo": intimacao.RUNNING,
-    "lidasSemPrazo": intimacao.NO_DEADLINE,
-    "cumpridas": intimacao.ANSWERED,
-    "prazoPerdido30": intimacao.EXPIRED,
-    "prazoPerdido90": intimacao.EXPIRED,
-    "prazoPerdido180": intimacao.EXPIRED,
-    "citacoesPrazoAguardandoInicio": intimacao.RUNNING,
-    "citacoesPrazoDecorrendo": intimacao.RUNNING,
-    "citacoesUltimoDia": intimacao.RUNNING,
-    "citacoesLidasSemPrazo": intimacao.NO_DEADLINE,
-    "citacoesCumpridas": intimacao.ANSWERED,
-    "citacoesPrazoPerdido30": intimacao.EXPIRED,
-    "citacoesPrazoPerdido90": intimacao.EXPIRED,
-    "citacoesPrazoPerdido180": intimacao.EXPIRED,
-}
+INTIMATION_LISTS = {key: (section, label) for key, (section, label, _situation) in _INTIMATION_SPECS.items()}
+LIST_SITUATIONS = {key: situation for key, (_section, _label, situation) in _INTIMATION_SPECS.items()}
 LAST_DAY_LISTS = ("ultimoDia", "citacoesUltimoDia")
-DEFAULT_INTIMATION_LISTS = (
-    "novas",
-    "ultimoDia",
-    "prazoDecorrendo",
-    "citacoesPrazoAguardandoInicio",
-    "citacoesPrazoDecorrendo",
-    "citacoesUltimoDia",
-)
+DEFAULT_INTIMATION_LISTS = tuple(key for key, situation in LIST_SITUATIONS.items() if situation in intimacao.ATTENTION)
 PROCESS_SECTIONS = {"1": "Ações 1º Grau", "2": "Ações 2º Grau"}
 PROCESS_LISTS = {
     "todos": ("Processos (Todos)", "Recursos (Todos)"),
@@ -250,17 +227,14 @@ class NotFoundError(ValueError):
 _state = weakref.WeakKeyDictionary()
 
 
+def _login(value):
+    username = "".join(value.split())
+    return re.sub(r"\D", "", username) if re.fullmatch(r"[\d.\-/]+", username) else username
+
+
 def login_credentials(config):
     """``(login, password)``: a ``UF000`` login or a CPF/CNPJ. Raises before any request when one is missing."""
-    username = "".join(config.env("USERNAME").split())
-    if re.fullmatch(r"[\d.\-/]+", username):
-        username = re.sub(r"\D", "", username)
-    password = config.env("PASSWORD")
-    missing = [config.env_name(name) for name, value in (("USERNAME", username), ("PASSWORD", password)) if not value]
-    if missing:
-        raise MissingCredentials(
-            f"precisa de login e senha da cliente: set {' and '.join(missing)} (Projudi {config.tribunal})"
-        )
+    username, password = legacy.require_credentials(config, _login)
     if not USERNAME_PATTERN.fullmatch(username) or len(password) > 30:
         raise ValueError(f"{config.env_name('USERNAME')} must be a UF000 login or a CPF/CNPJ; password up to 30 chars")
     return username, password
@@ -435,21 +409,7 @@ def hearings_form(html, config):
     split = urllib.parse.urlsplit(action)
     if split.path.removeprefix(config.root) != HEARINGS_PAGE or "actionType=listar" not in split.query:
         raise base.ProjudiParseError("Projudi hearings form posts somewhere other than its own list")
-    fields = {}
-    for field in form.find_all(["input", "select"]):
-        name, kind = field.get("name"), (field.get("type") or "").lower()
-        if not name or kind in {"button", "submit", "image", "reset", "checkbox"}:
-            continue
-        if kind == "radio":
-            if field.has_attr("checked"):
-                fields[name] = field.get("value", "")
-            continue
-        if field.name == "select":
-            chosen = field.find_all("option", selected=True) or field.find_all("option")[:1]
-            fields[name] = chosen[-1].get("value", "") if chosen else ""
-        else:
-            fields[name] = field.get("value", "")
-    return action, fields
+    return action, dict(_form_fields(form))
 
 
 def list_form(html, config):
@@ -467,6 +427,11 @@ def list_form(html, config):
         "listar"
     ):
         raise base.ProjudiParseError("TJAM list form posts somewhere other than its own list")
+    return action, _form_fields(form)
+
+
+def _form_fields(form):
+    """``[(name, value)]`` a browser posts for ``form``: no button, row checkbox or unchecked radio."""
     fields = []
     for field in form.find_all(["input", "select"]):
         name, kind = field.get("name"), (field.get("type") or "").lower()
@@ -479,7 +444,7 @@ def list_form(html, config):
             fields.append((name, chosen[-1].get("value", "") if chosen else ""))
         else:
             fields.append((name, field.get("value", "")))
-    return action, fields
+    return fields
 
 
 def desk_counts(html):
@@ -728,15 +693,8 @@ def pending_intimations(html):
 
 class TjamAdapter(legacy.LegacyAdapter):
     flavor = "legacy-local"
-
-    def _follow(self, session, config, response):
-        return follow_redirects(
-            session,
-            response,
-            check=lambda url: require_url(url, hosts={config.host}, label="Projudi login redirect"),
-            rewrite=legacy.strip_path_params,
-            impersonate=impersonate_for(config),
-        )
+    refresh_path = DESK
+    logged_in = staticmethod(is_logged_in_page)
 
     def _state(self, session):
         try:
@@ -798,31 +756,19 @@ class TjamAdapter(legacy.LegacyAdapter):
             self._state(session)["entries"] = menu_entries(text)
         return session
 
-    def refresh(self, portal, session):
-        config = portals.projudi(portal)
-        try:
-            response = session.get(
-                config.url(DESK), impersonate=impersonate_for(config), allow_redirects=False, timeout=TIMEOUT
-            )
-        except RequestException:
-            return None
-        if response.status_code != 200:
-            return None
-        return session if is_logged_in_page(parsers.decode(response.content)) else None
-
     # Reads ------------------------------------------------------------------------------------------------------------
 
     def _menu(self, session, portal):
         state = self._state(session)
         if not state.get("menu"):
-            _url, html = self._get_page(session, portal, portals.projudi(portal).url(POST_LOGON))
+            _url, html = self._load_page(session, portal, portals.projudi(portal).url(POST_LOGON))
             state["menu"] = menu_links(html)
         return state["menu"]
 
     def _entries(self, session, portal):
         state = self._state(session)
         if not state.get("entries"):
-            _url, html = self._get_page(session, portal, portals.projudi(portal).url(POST_LOGON))
+            _url, html = self._load_page(session, portal, portals.projudi(portal).url(POST_LOGON))
             state["entries"] = menu_entries(html)
         return state["entries"]
 
@@ -835,14 +781,14 @@ class TjamAdapter(legacy.LegacyAdapter):
             raise base.ProjudiParseError(f"Projudi menu has no '{section} / {label}' list for this session")
         if urllib.parse.urlsplit(path).path.lstrip("/") not in LIST_PAGES:
             raise base.ProjudiParseError(f"Projudi menu link '{label}' is not a list page")
-        _url, html = self._get_page(session, portal, config.url(path))
+        _url, html = self._load_page(session, portal, config.url(path))
         page = parse_list_page(html)
         action, fields = list_form(html, config)
         if instance != "1":
             if not any(name == "instancia" for name, _ in fields):
                 raise ValueError(f"the '{label}' list has no instance choice")
             fields = [(n, INSTANCES[instance] if n == "instancia" else v) for n, v in fields]
-            html = self._post_list(session, portal, action, fields)
+            _url, html = self._load_page(session, portal, action, "POST", "list page", data=fields)
             page = parse_list_page(html)
         rows = list(page["rows"])
         size = next((int(v) for n, v in fields if n.endswith("PageSize") and v.isdigit()), 0) or len(rows) or 1
@@ -850,7 +796,8 @@ class TjamAdapter(legacy.LegacyAdapter):
         pages = max(1, math.ceil(total / size))
         for number in range(2, min(pages, max_pages) + 1):
             fields = [(n, str(number) if n.endswith("PageNumber") else v) for n, v in fields]
-            rows.extend(parse_list_page(self._post_list(session, portal, action, fields))["rows"])
+            _url, html = self._load_page(session, portal, action, "POST", "list page", data=fields)
+            rows.extend(parse_list_page(html)["rows"])
         return {
             "section": section,
             "label": label,
@@ -861,13 +808,6 @@ class TjamAdapter(legacy.LegacyAdapter):
             "pages": pages,
             "rows": rows,
         }
-
-    def _post_list(self, session, portal, action, fields):
-        config = portals.projudi(portal)
-        response = self.request(session, portal, "POST", action[len(config.base_url) :], data=fields)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi list page failed (HTTP {response.status_code})")
-        return parsers.decode(response.content)
 
     def _awaiting(self, session, portal):
         """Process numbers with an intimação awaiting ciência, and whether that is all of them."""
@@ -918,7 +858,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         path = next((p for s, lbl, p in self._entries(session, portal) if (s, lbl) == HEARINGS_MENU), None)
         if path is None or urllib.parse.urlsplit(path).path.lstrip("/") != HEARINGS_PAGE:
             raise base.ProjudiParseError("Projudi menu has no 'Audiências / Listagem' for this session")
-        _url, html = self._get_page(session, portal, config.url(path))
+        _url, html = self._load_page(session, portal, config.url(path))
         action, fields = hearings_form(html, config)
         groups = []
         for instance in instances:
@@ -932,7 +872,8 @@ class TjamAdapter(legacy.LegacyAdapter):
             rows, total = [], 0
             for number in range(1, max_pages + 1):
                 fields["audienciaPageNumber"] = str(number)
-                page = parse_hearings_page(self._post_list(session, portal, action, list(fields.items())))
+                _url, html = self._load_page(session, portal, action, "POST", "list page", data=list(fields.items()))
+                page = parse_hearings_page(html)
                 total = page["total"]
                 rows.extend(page["rows"])
                 if not page["rows"] or len(rows) >= total:
@@ -957,9 +898,7 @@ class TjamAdapter(legacy.LegacyAdapter):
             response = self.request(
                 session, portal, "POST", RECENT_MOVEMENTS, data={**RECENT_FIELDS, "pageNumber": str(number)}
             )
-            if response.status_code != 200:
-                raise RuntimeError(f"Projudi desk movements failed (HTTP {response.status_code})")
-            page = parse_recent_movements(parsers.decode(response.content))
+            page = parse_recent_movements(parsers.decode(base.ok(response, "desk movements").content))
             total, window = page["total"], page["window"] or window
             if page["first"] is not None and page["first"] != len(rows) + 1:
                 break
@@ -989,7 +928,7 @@ class TjamAdapter(legacy.LegacyAdapter):
                 self._read_list(session, portal, PROCESS_SECTIONS[instance], label, max_pages=max_pages)
                 | {"instance": instance}
             )
-        _url, desk = self._get_page(session, portal, portals.projudi(portal).url(DESK))
+        _url, desk = self._load_page(session, portal, portals.projudi(portal).url(DESK))
         for group in groups:
             group["processes"] = group.pop("rows")
         return {
@@ -1021,17 +960,14 @@ class TjamAdapter(legacy.LegacyAdapter):
         if not path:
             missing = NotFoundError if menu_label == APPEAL_SEARCH_MENU else base.ProjudiParseError
             raise missing(f"Projudi menu has no '{menu_label}' search for this session")
-        url, html = self._get_page(session, portal, config.url(path))
+        url, html = self._load_page(session, portal, config.url(path))
         form = legacy.soup(html).find("form", attrs={"name": SEARCH_FORM})
         if form is None:
             raise base.ProjudiParseError("Projudi search page has no process search form")
         action = legacy.strip_path_params(urllib.parse.urljoin(url, form.get("action") or ""))
-        base.require_portal_url(config, action)
         data = {**legacy.hidden_fields(form), "filtroAdvogado": "qualquerAdvogado", **fields}
-        response = self.request(session, portal, "POST", action[len(config.base_url) :], data=data)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi process search failed (HTTP {response.status_code})")
-        return parsers.decode(response.content), response.url or action
+        result_url, result = self._load_page(session, portal, action, "POST", "process search", data=data)
+        return result, result_url
 
     def _found(self, portal, result, result_url, process_number, page):
         """The result's link to ``page`` whose text is the number (a recurso's adds its class, "... AI")."""
@@ -1056,18 +992,13 @@ class TjamAdapter(legacy.LegacyAdapter):
             SEARCH_MENU,
             {"numeroProcesso": re.sub(r"\D", "", process_number), "flagNumeroProcessoUnico": "true"},
         )
-        page_url, page = self._get_page(
+        page_url, page = self._load_page(
             session, portal, self._found(portal, result, url, process_number, "processo.do")
         )
         process, files = parse_process_page(page, process_number)
         process["instance"] = "1"
-        process["parties"] = self._parties(session, portal, page_url, page)
-        self._state(session)["process"] = {
-            "number": process_number,
-            "files": files,
-            "intimacoes": intimation_sources(page),
-            "page": (page_url, page),
-        }
+        process["parties"] = self._tab(session, portal, page_url, page, "tabPartes", parse_parties) or []
+        self._opened(session, process_number, files, page, (page_url, page))
         return process
 
     def _open_appeal(self, session, portal, process_number):
@@ -1078,19 +1009,23 @@ class TjamAdapter(legacy.LegacyAdapter):
             APPEAL_SEARCH_MENU,
             {"numeroRecurso": re.sub(r"\D", "", process_number), "opcao": "ambos", "tipoCompetencia": ""},
         )
-        page_url, page = self._get_page(session, portal, self._found(portal, result, url, process_number, APPEAL_PAGE))
+        page_url, page = self._load_page(session, portal, self._found(portal, result, url, process_number, APPEAL_PAGE))
         process, files = parse_process_page(page, process_number)
         appeal = parse_appeal_page(page)
         for name, value in appeal.pop("fields").items():
             process["fields"].setdefault(name, value)
         process.update(instance="2", **appeal)
+        self._opened(session, process_number, files, page, None)
+        return process
+
+    def _opened(self, session, process_number, files, page, tabs):
+        """Keep the opened process: its file and intimação addresses and, for a 1º grau page, its tabs' page."""
         self._state(session)["process"] = {
             "number": process_number,
             "files": files,
             "intimacoes": intimation_sources(page),
-            "page": None,
+            "page": tabs,
         }
-        return process
 
     def process_details(self, session, portal, process, *, intimations=True):
         """What ``projudi_get_process`` adds to the opened process: the 1º grau "Dados do Processo" tab (valor da
@@ -1099,7 +1034,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         state = self._process_files(session)
         if state.get("page"):
             page_url, page = state["page"]
-            for name, value in self._tab(session, portal, page_url, page, "tabDadosProcesso").items():
+            for name, value in (self._tab(session, portal, page_url, page, "tabDadosProcesso") or {}).items():
                 process["fields"].setdefault(name, value)
             additional = self._tab(session, portal, page_url, page, "tabDadosAdicionais")
             if additional:
@@ -1111,17 +1046,18 @@ class TjamAdapter(legacy.LegacyAdapter):
                     movement["intimacoes"] = self.movement_intimations(session, portal, path)
         return process
 
-    def _tab(self, session, portal, page_url, page, tab):
-        """``{label: value}`` of one tab of the process page: its form posted with ``selectedIcon`` (navigation)."""
+    def _tab(self, session, portal, page_url, page, tab, parse=tab_fields):
+        """``parse`` of one tab of the process page: its form posted with ``selectedIcon`` (navigation). Best effort:
+        None when the page has no such form or the portal does not answer 200."""
         config = portals.projudi(portal)
         form = legacy.soup(page).find("form", id="processoForm")
         if form is None:
-            return {}
+            return None
         action = legacy.strip_path_params(urllib.parse.urljoin(page_url, form.get("action") or ""))
         base.require_portal_url(config, action)
         fields = {**legacy.hidden_fields(form), "selectedIcon": tab}
         response = self.request(session, portal, "POST", action[len(config.base_url) :], data=fields)
-        return tab_fields(parsers.decode(response.content)) if response.status_code == 200 else {}
+        return parse(parsers.decode(response.content)) if response.status_code == 200 else None
 
     def movement_intimations(self, session, portal, path):
         """One movement's intimações (``movimentacao.do``, a list with no action; see ``INTIMATIONS_SCRIPT``)."""
@@ -1130,21 +1066,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         response = self.request(
             session, portal, "POST", path.removeprefix(portals.projudi(portal).root), data={"tipoLayout": "1"}
         )
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi movement intimações failed (HTTP {response.status_code})")
-        return parse_movement_intimations(parsers.decode(response.content))
-
-    def _parties(self, session, portal, page_url, page):
-        """The parties tab: the process form posted with ``selectedIcon=tabPartes``. Best effort: [] when it differs."""
-        config = portals.projudi(portal)
-        form = legacy.soup(page).find("form", id="processoForm")
-        if form is None:
-            return []
-        action = legacy.strip_path_params(urllib.parse.urljoin(page_url, form.get("action") or ""))
-        base.require_portal_url(config, action)
-        fields = {**legacy.hidden_fields(form), "selectedIcon": "tabPartes"}
-        response = self.request(session, portal, "POST", action[len(config.base_url) :], data=fields)
-        return parse_parties(parsers.decode(response.content)) if response.status_code == 200 else []
+        return parse_movement_intimations(parsers.decode(base.ok(response, "movement intimações").content))
 
     def _process_files(self, session):
         process = self._state(session).get("process")
@@ -1159,9 +1081,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         response = self.request(
             session, portal, "POST", path.removeprefix(portals.projudi(portal).root), data={"tipoLayout": "1"}
         )
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi movement files failed (HTTP {response.status_code})")
-        return parse_movement_files(parsers.decode(response.content), str(movement_id))
+        return parse_movement_files(parsers.decode(base.ok(response, "movement files").content), str(movement_id))
 
     def fetch_index(self, session, portal):
         """One entry per movement with files, newest first, as the page lists them (one POST per movement)."""
