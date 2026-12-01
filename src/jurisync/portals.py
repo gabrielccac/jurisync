@@ -109,11 +109,18 @@ class Portal:
     def url(self, path=""):
         return self.base_url + path.lstrip("/")
 
-    def env(self, name, default=""):
-        """Read ``<PREFIX>_<name>``, falling back to legacy prefixes and legacy variable names."""
+    @property
+    def env_prefixes(self):
+        """``PREFIX_`` of the portal's variables, the current prefix first, then the earlier ones."""
+        return tuple(f"{prefix}_" for prefix in (self.env_prefix, *self.legacy_env_prefixes) if prefix)
+
+    def env(self, name, default="", source=None):
+        """Read ``<PREFIX>_<name>``, falling back to legacy prefixes and legacy variable names; from ``source`` (a
+        parsed env file, values taken as they are) instead of the environment when given."""
         for prefix in (self.env_prefix, *self.legacy_env_prefixes):
             for candidate in (name, *LEGACY_NAMES.get(name, ())):
-                value = credentials.env(f"{prefix}_{candidate}").strip()
+                key = f"{prefix}_{candidate}"
+                value = credentials.env(key).strip() if source is None else source.get(key)
                 if value:
                     return value
         return default

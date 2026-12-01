@@ -16,6 +16,7 @@ key is read from JURISYNC_VAULT_KEY and is never written there. Portal credentia
 """
 
 import argparse
+import datetime
 import getpass
 import io
 import os
@@ -25,6 +26,8 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from jurisync import customers, portals, registry
+from jurisync.hosted import access
+from jurisync.hosted import provision as provisioning
 from jurisync.hosted.store import Store
 from jurisync.hosted.vault import Vault, generate_key, load_key, require_tenant_id
 from jurisync.install import credentials_bundle
@@ -78,13 +81,9 @@ def wanted_names(portal_keys, customer):
     portal_keys = [key for key in portal_keys if key not in SERVICE_NAMES]
     if not customer:
         # No customer profile: every variable the portal registry gives this portal, plus the office's A1.
-        from jurisync.hosted import access
-
         for key in portal_keys:
             names |= access.portal_names(portals.get(key)) | {access.A1_FILE, access.A1_PIN}
         return names
-    from jurisync.hosted import access
-
     setups = customers.load_setup(customer)
     for key in portal_keys:
         setup = setups.get(key)
@@ -184,19 +183,15 @@ def import_bundle(args, say):
 def keep_renewed(current, values, replace=False):
     """``values`` with the vault's ``current`` value of each name the server renews (ADVBOX device id): a bundle
     carries the one the office's machine had, older than the server's. ``replace`` keeps the bundle's."""
-    from jurisync.hosted.access import SERVER_RENEWED
-
     if replace:
         return dict(values)
-    return {**values, **{name: current[name] for name in SERVER_RENEWED if current.get(name)}}
+    return {**values, **{name: current[name] for name in access.SERVER_RENEWED if current.get(name)}}
 
 
 def forget_changed_sessions(office, before, after):
     """Drop the session a login keeps on disk (tjnet) when the import changed that portal's credentials. Both
     accounts' files go, the one before the change and the one after: a new CPF must not leave the old one's session
     behind, nor open an old session of its own. ``before``/``after`` are ``(values, files)`` of the vault."""
-    from jurisync.hosted import access
-
     for key in portals.keys("tjnet"):
         names = access.portal_names(portals.get(key))
         if any(before[0].get(name) != after[0].get(name) for name in names):
@@ -213,8 +208,6 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
     current_values.update(values)
     current_files.update(files)
     if check:
-        from jurisync.hosted import access
-
         targets = [key for key in portal_keys or () if key in access.check_targets()]
         if not targets:
             raise SystemExit(
@@ -251,7 +244,6 @@ def run_check(store, office, portal, values, files, say, ask_code=None, vault=No
     from jurisync.core.login_refusals import duration
     from jurisync.core.mcp import sanitize_diagnostics
     from jurisync.core.session_pool import EXPLANATIONS, login_reason
-    from jurisync.hosted import access
 
     tenant = office["id"]
     say(f"Testando o login em {portal}...")
@@ -283,16 +275,12 @@ def run_check(store, office, portal, values, files, say, ask_code=None, vault=No
 
 
 def forget(office, values, files, portal_keys):
-    from jurisync.hosted import access
-
     with access.tenant_scope(office, values, files):
         for key in portal_keys:
             access.forget(key)
 
 
 def certificate_remove(args, say):
-    from jurisync.hosted import access
-
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
@@ -313,9 +301,6 @@ def certificate_remove(args, say):
 
 
 def portal_list(args, say):
-    from jurisync.hosted import access
-    from jurisync.hosted.provision import NO_DEVICE
-
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
@@ -358,24 +343,19 @@ def portal_list(args, say):
                 device = registry.get(service).device
                 status = result(service)
                 if device and not values.get(device):
-                    status = NO_DEVICE + ("" if service not in checks else f" (último teste: {status})")
+                    status = provisioning.NO_DEVICE + ("" if service not in checks else f" (último teste: {status})")
                 say(f"{service:<16} {registry.label(service):<9} {methods[access.PASSWORD]:<16} {'':<9}{status}")
 
 
 def served_now(office, values, files, keys):
     """Which of ``keys`` the server offers this office right now (its profile and the login in its vault)."""
-    from jurisync.hosted import access
-    from jurisync.hosted.app import offered_portals
-
     with access.tenant_scope(office, values, files):
-        offered = {name: offered_portals(name) for name in {portals.get(key).system for key in keys}}
+        offered = {name: access.offered_portals(name) for name in {portals.get(key).system for key in keys}}
     return {key for key in keys if key in (offered[portals.get(key).system] or ())}
 
 
 def office_portals(office, values, checks=()):
     """The office's portals: its customer profile's, else those with a value in its vault or a login check."""
-    from jurisync.hosted import access
-
     served = access.served_portals()
     if office["customer"] and (customers.customer_dir(office["customer"]) / "portals.toml").is_file():
         return [key for key in customers.load_setup(office["customer"]) if key in served]
@@ -400,8 +380,6 @@ def portal_check(args, say, ask=None):
 
 
 def portal_remove(args, say):
-    from jurisync.hosted import access
-
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
@@ -419,8 +397,6 @@ def portal_remove(args, say):
 def history(args, say):
     with open_store() as store:
         tenant = require_existing(store, args.tenant)["id"]
-        import datetime
-
         for row in store.history(tenant, args.limit):
             moment = datetime.datetime.fromtimestamp(row["at"]).strftime("%d/%m/%Y %H:%M")
             say(f"{moment}  {row['actor']:<10} {row['action']}" + (f": {row['detail']}" if row["detail"] else ""))
@@ -429,8 +405,6 @@ def history(args, say):
 def calls(args, say):
     with open_store() as store:
         tenant = require_existing(store, args.tenant)["id"]
-        import datetime
-
         for row in store.calls(tenant, args.limit):
             moment = datetime.datetime.fromtimestamp(row["at"]).strftime("%d/%m/%Y %H:%M:%S")
             result = (
@@ -513,8 +487,6 @@ REPLACE_RENEWED_HELP = "grava o ADVBOX_DEVICE_ID do pacote mesmo quando o servid
 def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     parser = argparse.ArgumentParser(prog="jurisync-hosted", description="Servidor remoto do Jurisync.")
     commands = parser.add_subparsers(dest="command", required=True)
-    from jurisync.hosted import access as _access
-
     commands.add_parser("init", help="cria a pasta de dados e mostra uma chave nova para o cofre")
 
     tenant = commands.add_parser("tenant", help="escritórios").add_subparsers(dest="action", required=True)
@@ -535,7 +507,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     from_bundle = secrets.add_parser("import-bundle", help="lê um pacote .jurisync (jurisync-setup export)")
     from_bundle.add_argument("tenant")
     from_bundle.add_argument("bundle")
-    from_bundle.add_argument("--portal", nargs="*", choices=_access.check_targets())
+    from_bundle.add_argument("--portal", nargs="*", choices=access.check_targets())
     from_bundle.add_argument("--check", action="store_true", help="só grava se o login nos portais e serviços entrar")
     from_bundle.add_argument("--passphrase-file", help="arquivo (0600) com a senha do pacote, em vez de digitá-la")
     from_bundle.add_argument("--replace-renewed", action="store_true", help=REPLACE_RENEWED_HELP)
@@ -556,13 +528,13 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
         help="testa o login de um portal, advbox ou juridiq; no terminal, pede o código que o portal envia por e-mail",
     )
     portal_check_parser.add_argument("tenant")
-    portal_check_parser.add_argument("portal", choices=_access.check_targets())
+    portal_check_parser.add_argument("portal", choices=access.check_targets())
     portal_check_parser.add_argument(
         "--no-wait", action="store_true", help="tenta agora, mesmo com a espera de uma recusa anterior ainda em curso"
     )
     portal_remove_parser = portal.add_parser("remove")
     portal_remove_parser.add_argument("tenant")
-    portal_remove_parser.add_argument("portal", choices=_access.served_portals())
+    portal_remove_parser.add_argument("portal", choices=access.served_portals())
 
     log = commands.add_parser("history", help="histórico de alterações do escritório")
     log.add_argument("tenant")
@@ -691,14 +663,10 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     elif args.command == "calls":
         calls(args, say)
     elif args.command == "provision" and args.action == "export":
-        from jurisync.hosted import provision as provisioning
-
         if args.customers_dir:
             os.environ["JURISYNC_CUSTOMERS_DIR"] = str(Path(args.customers_dir).expanduser().resolve())
         provisioning.export(args.out, args.passphrase_file, only=args.customer, say=say)
     elif args.command == "provision" and args.action == "apply":
-        from jurisync.hosted import provision as provisioning
-
         provisioning.apply(
             args.plan,
             args.passphrase_file,

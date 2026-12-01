@@ -243,7 +243,7 @@ class Monitor:
             systems.append(
                 {
                     "sistema": name,
-                    "nome": registry.label(name) if name in registry.CONNECTORS else name,
+                    "nome": registry.label(name),
                     "escritorios": sum(name in office["connectors"] for office in offices),
                     "portais": len(keys),
                     "portais_no_ar": sum(self.reachable(key)["estado"] == UP for key in keys),
@@ -269,9 +269,11 @@ class Monitor:
         }
 
     def portal_list(self):
-        calls, logins = {}, {}
-        for row in self.store.last_portal_calls():
-            calls.setdefault(row["portal"], []).append(row)
+        calls = {
+            (row["portal"], row["tenant"]): {"em": row["at"], "ferramenta": row["tool"], "ok": bool(row["ok"])}
+            for row in self.store.last_portal_calls()
+        }
+        logins = {}
         for row in self.store.logins_since(self._clock() - LOGIN_HOURS * 3600):
             logins.setdefault(row["portal"], []).append(row)
         checks = {office["id"]: self.store.checks(office["id"]) for office in self.store.tenants()}
@@ -294,14 +296,7 @@ class Monitor:
                         {
                             "escritorio": office,
                             "ultimo_teste": self._check(checks[office].get(key)),
-                            "ultima_chamada": next(
-                                (
-                                    {"em": row["at"], "ferramenta": row["tool"], "ok": bool(row["ok"])}
-                                    for row in calls.get(key, [])
-                                    if row["tenant"] == office
-                                ),
-                                None,
-                            ),
+                            "ultima_chamada": calls.get((key, office)),
                         }
                         for office in offices
                     ],

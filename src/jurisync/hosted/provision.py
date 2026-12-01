@@ -224,13 +224,7 @@ def vault_content(plan, values):
         optional = customers.extra_variables(plan.customer)[1]
         wanted |= {name for name in optional if values.get(name)}
         wanted |= {"DJEN_SEARCHES"} & set(values)
-    prefixes = tuple(
-        f"{prefix}_"
-        for key in plan.portals
-        if key not in SERVICES
-        for prefix in (portals.get(key).env_prefix, *portals.get(key).legacy_env_prefixes)
-        if prefix
-    )
+    prefixes = tuple(prefix for key in plan.portals if key not in SERVICES for prefix in portals.get(key).env_prefixes)
     # Settings of a planned portal (method, TOTP profile, cache identity) or a service; nothing of a skipped portal,
     # nothing the profile pins (it wins on the server, so a copy would only go stale).
     picked = {
