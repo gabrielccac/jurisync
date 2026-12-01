@@ -158,7 +158,7 @@ def test_each_keycloak_connector_reads_the_pages_from_core(system):
 
 
 # eproc/auth.py is the browser login (CSS selectors, no payload). The others move to answer_otp in their own PRs.
-NOT_YET_ON_ANSWER_OTP = {"eproc/a3.py", "eproc/certificate.py"}
+NOT_YET_ON_ANSWER_OTP: set[str] = set()
 
 
 def test_no_connector_posts_the_keycloak_code_itself():
