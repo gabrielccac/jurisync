@@ -27,8 +27,6 @@ class RecaptchaError(RuntimeError):
 
 
 def _encode_varint(value):
-    if value < 0:
-        value += 1 << 64
     out = bytearray()
     while value >= 0x80:
         out.append((value & 0x7F) | 0x80)
@@ -37,21 +35,18 @@ def _encode_varint(value):
     return bytes(out)
 
 
-def _field(field, wire, payload):
-    tag = _encode_varint((field << 3) | wire)
-    if wire == 2:
-        return tag + _encode_varint(len(payload)) + payload
-    return tag + payload
+def _field(field, payload):
+    return _encode_varint((field << 3) | 2) + _encode_varint(len(payload)) + payload
 
 
 def encode_reload_body(*, v, c, k, action, reason="q"):
     body = bytearray()
-    body += _field(1, 2, v.encode())
-    body += _field(2, 2, c.encode())
-    body += _field(6, 2, reason.encode())
+    body += _field(1, v.encode())
+    body += _field(2, c.encode())
+    body += _field(6, reason.encode())
     if action:
-        body += _field(8, 2, action.encode())
-    body += _field(14, 2, k.encode())
+        body += _field(8, action.encode())
+    body += _field(14, k.encode())
     return bytes(body)
 
 
@@ -80,8 +75,7 @@ def encode_origin(origin):
     """Google's ``co`` form: base64 of ``scheme://host:port``, padded with ``.`` instead of ``=``."""
     parts = urllib.parse.urlsplit(origin)
     port = parts.port or (443 if parts.scheme == "https" else 80)
-    raw = base64.b64encode(f"{parts.scheme}://{parts.hostname}:{port}".encode()).decode()
-    return raw.rstrip("=") + "." * (len(raw) - len(raw.rstrip("=")))
+    return base64.b64encode(f"{parts.scheme}://{parts.hostname}:{port}".encode()).decode().replace("=", ".")
 
 
 def anchor_url(sitekey, origin, version):

@@ -113,25 +113,12 @@ def captcha_uuid(session, config, application):
 
 def token_page(session, portal, url):
     """A consultation page fetched with an HTTP-minted v3 token appended: no browser, same exchange the page runs."""
-    from jurisync.connectors.esaj import recaptcha
-
-    config = portals.esaj(portal)
-    common.require_portal_url(config, url)
+    common.require_portal_url(portals.esaj(portal), url)
     parts = urllib.parse.urlsplit(url)
-    start = common.request(session, portal, "GET", f"{parts.path.split('/')[1]}/open.do")
-    try:
-        sitekey, action = recaptcha.sitekey_and_action(start.text)
-    except recaptcha.RecaptchaError as error:
-        raise common.EsajBlocked(f"Consultation requires CAPTCHA: {error}", "captcha_required") from None
-    identifier = captcha_uuid(session, config, parts.path.split("/")[1])
-    if not identifier:
-        raise common.EsajBlocked("Consultation requires CAPTCHA", "captcha_required")
-    try:
-        token = recaptcha.mint_token(session, sitekey, f"https://{config.host}", action, timeout=TIMEOUT)
-    except recaptcha.RecaptchaError as error:
-        raise common.EsajBlocked(f"Consultation requires CAPTCHA: {error}", "captcha_required") from None
+    application = parts.path.split("/")[1]
+    start = common.request(session, portal, "GET", f"{application}/open.do")
     query = dict(urllib.parse.parse_qsl(parts.query))
-    query.update({"recaptcha_response_token": token, "uuidCaptcha": identifier})
+    query.update(token_fields(session, portal, application, start))
     return consult(session, portal, parts.path + "?" + urllib.parse.urlencode(query))
 
 
@@ -152,6 +139,16 @@ def token_fields(session, portal, application, open_page):
     except recaptcha.RecaptchaError as error:
         raise common.EsajBlocked(f"Consultation requires CAPTCHA: {error}", "captcha_required") from None
     return {"recaptcha_response_token": token, "uuidCaptcha": identifier}
+
+
+def detail_link(response, application):
+    """``(link, detail page or None)`` of a consultation answer; ``(None, None)`` without a single process."""
+    from jurisync.connectors.esaj import parsers
+
+    if "/show.do" in urllib.parse.urlsplit(response.url).path:
+        return response.url, response
+    links = parsers.process_links(response.content, application)
+    return (urllib.parse.urljoin(response.url, links[0]), None) if len(links) == 1 else (None, None)
 
 
 def token_search(session, portal, adapter, number, open_page):

@@ -12,16 +12,11 @@ from jurisync.connectors.esaj import common, dashboard, intimacoes, search
 def consultation_code(session, portal, number):
     """``(code, detail)``: the process code the first-instance consultation shows, and its detail page when the search
     landed on it (None otherwise)."""
-    from jurisync.connectors.esaj import parsers
-
     adapter = common.adapter_for(portal)
     response, _source = search.consultation_search(session, portal, adapter, number)
-    link, detail = response.url, response
-    if "/show.do" not in urllib.parse.urlsplit(link).path:
-        links = parsers.process_links(response.content, adapter.CONSULTATION)
-        if len(links) != 1:
-            return None, None
-        link, detail = urllib.parse.urljoin(response.url, links[0]), None
+    link, detail = search.detail_link(response, adapter.CONSULTATION)
+    if link is None:
+        return None, None
     code = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query).get("processo.codigo", [""])[0]
     return (code, detail) if dashboard.PROCESS_CODE.fullmatch(code) else (None, detail)
 

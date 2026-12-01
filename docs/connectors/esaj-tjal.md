@@ -18,7 +18,7 @@ O conector recusa qualquer URL que não seja https; agora `esaj.base.upgrade_sch
 - Leituras: `esaj_get_session`, `intimacoes` (19 itens), `audiencias` (1), `peticoes` (2) e caixa postal (20 itens): ok.
 - Leitura de processo (`load_process`, consulta `cpopg`): ok em um 4º login, autorizado só para isso. Um processo da
   conta (de uma intimação) foi lido por HTTP puro (`consultationSource: http`), sem CAPTCHA: campos, 2 partes e 51
-  movimentações. Nenhum documento foi aberto e nenhuma ciência foi dada. O adaptador `tjal.py` (`cpopg`, como o TJSP)
+  movimentações. Nenhum documento foi aberto e nenhuma ciência foi dada. O adaptador do TJAL (`cpopg`, como o TJSP)
   não precisou de mudança; a rota extra de movimentações do TJSP (`carregarMovimentacoesAjax`) não é usada no TJAL.
   Documentos (inventário/PDF) seguem não validados.
 - 2º grau (`cposg`) não está cadastrado.

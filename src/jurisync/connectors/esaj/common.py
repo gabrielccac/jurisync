@@ -6,6 +6,7 @@ as ``EsajBlocked`` and never worked around.
 
 import re
 import urllib.parse
+from dataclasses import dataclass, field
 
 from jurisync import portals
 from jurisync.core import cnj
@@ -87,23 +88,13 @@ def request(session, portal, method, path, *, accept=(), **kwargs):
     kwargs.setdefault("timeout", TIMEOUT)
     response = session.request(method, url, impersonate=IMPERSONATE, allow_redirects=False, **kwargs)
     log_request(method, url, response.status_code)
-    if kwargs.get("stream"):
-        for _ in range(10):
-            if response.status_code not in REDIRECTS or not response.headers.get("Location"):
-                break
-            target = upgrade_scheme(config)(urllib.parse.urljoin(response.url, response.headers["Location"]))
-            try:
-                require_portal_url(config, target, "e-SAJ redirect")
-            finally:
-                response.close()
-            response = session.get(target, impersonate=IMPERSONATE, allow_redirects=False, stream=True, timeout=TIMEOUT)
-    else:
-        response = follow_redirects(
-            session,
-            response,
-            check=lambda target: require_portal_url(config, target, "e-SAJ redirect"),
-            rewrite=upgrade_scheme(config),
-        )
+    response = follow_redirects(
+        session,
+        response,
+        check=lambda target: require_portal_url(config, target, "e-SAJ redirect"),
+        rewrite=upgrade_scheme(config),
+        stream=bool(kwargs.get("stream")),
+    )
     if kwargs.get("stream") and (is_cas_login_page(response) or response.status_code in (401, 403, *REDIRECTS)):
         response.close()
     if is_cas_login_page(response) or response.status_code == 401:
@@ -137,7 +128,26 @@ def process_number(value, portal):
     return value
 
 
-def adapter_for(portal):
-    from jurisync.connectors.esaj import tjal, tjam, tjms, tjsp
+@dataclass(frozen=True, eq=False)
+class Adapter:
+    """A court's e-SAJ consultation routes: the first instance, the consultations by OAB beyond it (``APPEALS``) and
+    whether the first instance answers with a CAPTCHA (a process is then looked up in the account panel first)."""
 
-    return {tjsp.PORTAL: tjsp, tjms.PORTAL: tjms, tjal.PORTAL: tjal, tjam.PORTAL: tjam}[portals.esaj(portal).key]
+    CONSULTATION: str = "cpopg"
+    APPEALS: dict = field(default_factory=dict)
+    CAPTCHA: bool = False
+
+
+# TJSP's second instance and Colégio Recursal of the Juizados use the first instance's form with ``dePesquisa`` instead
+# of ``dadosConsulta.*`` (seen live, 2026-11-27); the cposg5 of TJMS (without a CAPTCHA) and TJAL is the form of TJSP's
+# cposg (seen live, 2026-11-30). TJAL (www2.tjal.jus.br) has TJSP's layout; TJAM's e-SAJ holds the old case stock.
+ADAPTERS = {
+    "tjsp-esaj": Adapter(APPEALS={"2g": "cposg", "colegio_recursal": "cposgcr"}),
+    "tjms-esaj": Adapter(CONSULTATION="cpopg5", APPEALS={"2g": "cposg5"}, CAPTCHA=True),
+    "tjal-esaj": Adapter(APPEALS={"2g": "cposg5"}),
+    "tjam-esaj": Adapter(),
+}
+
+
+def adapter_for(portal):
+    return ADAPTERS[portals.esaj(portal).key]
