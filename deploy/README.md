@@ -145,16 +145,25 @@ git archive --format=tar.gz -o jurisync-previous.tar.gz "$PREVIOUS_COMMIT"
 scp jurisync-previous.tar.gz deploy/install.sh "$VPS:"
 ```
 
-On the VPS, stop the quick tunnel if installed, then stop the hosted service and backups. Stop any additional
-units that can start the app. Restore the pre-upgrade SQLite snapshot while the service is stopped. Set
-`STAMP` to that backup's timestamp. Adjust the store and backup paths if you configured different directories.
+On the VPS, stop any additional units that can start the app. Set `STAMP` to the pre-upgrade backup's
+timestamp and run this block together. It stops the quick tunnel if present, stops the hosted service and
+backups, and requires the hosted service to be inactive before touching the store. Adjust the store and backup
+paths if you configured different directories.
 
 ```bash
-# Run this first command if the quick tunnel unit is installed.
-sudo systemctl stop jurisync-quicktunnel.service
-sudo systemctl stop jurisync-hosted.service jurisync-backup.timer jurisync-backup.service
 (
-  set -e
+  set -euo pipefail
+  : "${STAMP:?Set STAMP to the backup timestamp}"
+  tunnel=$(sudo systemctl list-units --all --full --plain --no-legend jurisync-quicktunnel.service)
+  if [[ -n "$tunnel" ]]; then
+    sudo systemctl stop jurisync-quicktunnel.service
+  fi
+  sudo systemctl stop jurisync-hosted.service jurisync-backup.timer jurisync-backup.service
+  state=$(sudo systemctl is-active jurisync-hosted.service) || test "$?" -eq 3
+  if [[ "$state" != inactive ]]; then
+    echo "Expected jurisync-hosted.service to be inactive, got: $state" >&2
+    exit 1
+  fi
   restore=$(mktemp -d)
   trap 'rm -rf "$restore"' EXIT
   sudo tar -xOf "/var/backups/jurisync/jurisync-$STAMP.tar.gz" "jurisync-$STAMP/store.sqlite" >"$restore/store.sqlite"

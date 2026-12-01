@@ -12,14 +12,19 @@ import pytest
 DEPLOY = Path(__file__).parents[2] / "deploy"
 
 
-@pytest.mark.parametrize(("proxy", "migration_ok"), [("quick", True), ("none", True), ("quick", False)])
-def test_installer_quiesces_quick_tunnel_before_replacing_code_and_migrating(proxy, migration_ok):
+def bash_path():
     bash = shutil.which("bash")
     if os.name == "nt":
         git = shutil.which("git")
         bash = str(Path(git).resolve().parents[1] / "bin" / "bash.exe") if git else None
     if not bash or not Path(bash).is_file():
-        pytest.skip("Bash is required to run the installer")
+        pytest.skip("Bash is required to run the deployment commands")
+    return bash
+
+
+@pytest.mark.parametrize(("proxy", "migration_ok"), [("quick", True), ("none", True), ("quick", False)])
+def test_installer_quiesces_quick_tunnel_before_replacing_code_and_migrating(proxy, migration_ok):
+    bash = bash_path()
 
     script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
     # Run the installer phases with a tunnel that may restart the app during migration if left running.
@@ -78,6 +83,53 @@ jurisync-admin() {
 def test_quick_tunnel_leaves_a_stopped_hosted_service_down():
     script = (DEPLOY / "quick-tunnel.sh").read_text(encoding="utf-8")
     assert "systemctl try-restart jurisync-hosted.service" in script.splitlines()
+
+
+@pytest.mark.parametrize("failure", ["tunnel", "stop", "active", "status", "integrity", "none", "no-tunnel"])
+def test_rollback_restores_sqlite_only_after_quiescing_the_service(failure, tmp_path):
+    bash = bash_path()
+    readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
+    rollback = readme.split("### Roll back an application version", 1)[1]
+    commands = re.findall(r"```bash\n(.*?)```", rollback, re.S)[1]
+    stubs = r"""
+systemctl() {
+    case "$1:$2" in
+        list-units:*) if [[ "$FAILURE" != no-tunnel ]]; then echo jurisync-quicktunnel.service; fi ;;
+        stop:jurisync-quicktunnel.service) echo tunnel >&2; [[ "$FAILURE" != tunnel ]] ;;
+        stop:jurisync-hosted.service) echo stop >&2; [[ "$FAILURE" != stop ]] ;;
+        is-active:jurisync-hosted.service)
+            echo status >&2
+            if [[ "$FAILURE" == active ]]; then echo active; return 0; fi
+            if [[ "$FAILURE" == status ]]; then return 1; fi
+            echo inactive
+            return 3 ;;
+    esac
+}
+sudo() { "$@"; }
+mktemp() { echo .; }
+tar() { :; }
+sqlite3() { echo ok; [[ "$FAILURE" != integrity ]]; }
+rm() { if [[ "$1" == -f ]]; then echo remove-wal >&2; fi; }
+install() { echo replace-store >&2; }
+"""
+    result = subprocess.run(
+        [bash, "-s"],
+        input=f"FAILURE={failure} STAMP=mock\n{stubs}\n{commands}".encode(),
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=15,
+        check=False,
+    )
+    events = result.stdout.decode().splitlines()
+    if failure in {"none", "no-tunnel"}:
+        assert result.returncode == 0, events
+        expected = ["stop", "status", "remove-wal", "replace-store"]
+        assert events == (["tunnel", *expected] if failure == "none" else expected)
+    else:
+        assert result.returncode != 0, events
+        assert "remove-wal" not in events
+        assert "replace-store" not in events
 
 
 def block(text, opening):
