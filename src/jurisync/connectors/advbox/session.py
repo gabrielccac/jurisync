@@ -25,7 +25,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from curl_cffi import CurlMime, requests
 
 from jurisync.connectors.advbox.parsers import (
-    BASE_URL,
+    base_url,
     parse_csrf_token,
     parse_hidden_inputs,
     parse_verification_form,
@@ -176,7 +176,7 @@ def session_file():
     if tenant:
         # Hosted: each office's cookie lives in its own folder; the server-wide override does not apply.
         return STATE_DIR / "data" / "tenants" / tenant / name
-    return Path(os.environ.get("ADVBOX_SESSION_FILE") or STATE_DIR / "data" / name)
+    return Path(credentials.env("ADVBOX_SESSION_FILE") or STATE_DIR / "data" / name)
 
 
 def _ok(response):
@@ -204,7 +204,7 @@ class AdvboxSession:
 
     @property
     def timeout(self):
-        return float(os.environ.get("ADVBOX_TIMEOUT_SECONDS") or 60)
+        return float(credentials.machine("ADVBOX_TIMEOUT_SECONDS") or 60)
 
     def close(self):
         self.http.close()
@@ -246,12 +246,15 @@ class AdvboxSession:
         if not device:
             raise AdvboxDeviceMissing()
         self.jar = {}
-        page, _ = self._send_following(f"{BASE_URL}/login")
+        page, _ = self._send_following(f"{base_url()}/login")
         if not _ok(page):
             raise RuntimeError(f"ADVBOX login page returned HTTP {page.status_code}")
         body = urlencode({**parse_hidden_inputs(page.text), "email": email, "password": password, "_device": device})
         response, final_url = self._send_following(
-            f"{BASE_URL}/login", method="POST", data=body, headers={"Content-Type": "application/x-www-form-urlencoded"}
+            f"{base_url()}/login",
+            method="POST",
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         pathname = urlsplit(final_url).path
         if pathname.startswith("/user/2fa"):
@@ -455,7 +458,7 @@ class AdvboxSession:
         label = _label("GET", request_path)
         response = self._read(
             "GET",
-            f"{BASE_URL}{request_path}",
+            f"{base_url()}{request_path}",
             label,
             headers={"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest"},
         )
@@ -464,12 +467,14 @@ class AdvboxSession:
 
     def get_html(self, request_path):
         label = _label("GET", request_path)
-        response = self._read("GET", f"{BASE_URL}{request_path}", label, headers={"X-Requested-With": "XMLHttpRequest"})
+        response = self._read(
+            "GET", f"{base_url()}{request_path}", label, headers={"X-Requested-With": "XMLHttpRequest"}
+        )
         self._check(response, label)
         return response.text
 
     def _post(self, request_path, body, headers, retry_429):
-        url, label = f"{BASE_URL}{request_path}", _label("POST", request_path)
+        url, label = f"{base_url()}{request_path}", _label("POST", request_path)
         headers = {
             "X-Requested-With": "XMLHttpRequest",
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
@@ -497,7 +502,7 @@ class AdvboxSession:
         if self.csrf and not force:
             return self.csrf
         label = "ADVBOX GET /posts"
-        response = self._read("GET", f"{BASE_URL}/posts", label)
+        response = self._read("GET", f"{base_url()}/posts", label)
         self._check(response, label)
         token = parse_csrf_token(response.text)
         if not token:
@@ -548,7 +553,7 @@ class AdvboxSession:
                             form.addpart(name=key, data=str(item).encode())
                 response = self._send(
                     "POST",
-                    f"{BASE_URL}{request_path}",
+                    f"{base_url()}{request_path}",
                     multipart=form,
                     headers={"Accept": "*/*", "X-CSRF-TOKEN": token, "X-Requested-With": "XMLHttpRequest"},
                 )

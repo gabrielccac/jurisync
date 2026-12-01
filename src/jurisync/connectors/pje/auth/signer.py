@@ -3,10 +3,9 @@
 import argparse
 import base64
 import json
-import os
 from pathlib import Path
 
-from jurisync.core import certificate
+from jurisync.core import certificate, credentials
 from jurisync.core.certificate import issuer_path, java_pkipath64, sign_mensagem
 from jurisync.core.http import IMPERSONATE
 from jurisync.core.session_pool import LoginRejected
@@ -16,7 +15,7 @@ SSO_CALLBACK = "https://sso.cloud.pje.jus.br/auth/realms/pje/pjeoffice-rest"
 
 def a1_path():
     """The A1 file configured for this customer (PJE_A1_P12), for a local install."""
-    path = os.environ.get("PJE_A1_P12")
+    path = credentials.env("PJE_A1_P12")
     if not path:
         raise RuntimeError("Set PJE_A1_P12 to the A1 .p12/.pfx file")
     return Path(path.strip().strip('"')).expanduser()
@@ -77,7 +76,7 @@ def post_result(session, payload):
 def main():
     parser = argparse.ArgumentParser(description="Preview a native PJe SSO signature offline")
     parser.add_argument("--p12", type=Path, default=None)
-    parser.add_argument("--pin", default=os.environ.get("PJE_A1_PIN"))
+    parser.add_argument("--pin", default=credentials.env("PJE_A1_PIN"))
     parser.add_argument("--mensagem", required=True)
     parser.add_argument("--token", required=True)
     args = parser.parse_args()

@@ -9,11 +9,12 @@ service account and cached until shortly before it expires. These are server set
 
 import base64
 import json
-import os
 import threading
 import time
 import urllib.parse
 import urllib.request
+
+from jurisync.core import credentials
 
 UPSTREAM = "https://comunicaapi.pje.jus.br"
 TOKEN_HEADER = "X-Jurisync-Token"
@@ -25,7 +26,7 @@ _lock = threading.Lock()
 
 
 def bridge_url():
-    return os.environ.get("DJEN_BRIDGE_URL", "").strip().rstrip("/")
+    return credentials.machine("DJEN_BRIDGE_URL").strip().rstrip("/")
 
 
 def _b64(raw):
@@ -59,7 +60,7 @@ def identity_token(audience, *, clock=time.time, send=None):
         now = clock()
         if _cache["token"] and _cache["audience"] == audience and now < _cache["expires"] - REFRESH_MARGIN:
             return _cache["token"]
-        path = os.environ.get("DJEN_BRIDGE_SA_FILE", "").strip()
+        path = credentials.machine("DJEN_BRIDGE_SA_FILE").strip()
         if not path:
             raise RuntimeError("DJEN_BRIDGE_SA_FILE is not set; the DJEN bridge needs a service account key")
         with open(path, encoding="utf-8") as handle:
@@ -89,5 +90,5 @@ def request(url, headers):
         return urllib.request.Request(url, headers=headers)
     routed = dict(headers)
     routed["Authorization"] = f"Bearer {identity_token(base)}"
-    routed[TOKEN_HEADER] = os.environ.get("DJEN_BRIDGE_TOKEN", "")
+    routed[TOKEN_HEADER] = credentials.machine("DJEN_BRIDGE_TOKEN")
     return urllib.request.Request(base + url[len(UPSTREAM) :], headers=routed)

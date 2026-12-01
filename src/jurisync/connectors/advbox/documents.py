@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
 from curl_cffi.requests.exceptions import RequestException
 
 from jurisync.connectors.advbox.client import UnconfirmedWriteError, _plain, positive_integer
-from jurisync.connectors.advbox.parsers import BASE_URL, parse_file_tree, parse_uploaded_file
+from jurisync.connectors.advbox.parsers import base_url, parse_file_tree, parse_uploaded_file
 from jurisync.connectors.advbox.session import SessionExpiredError, require_writes
 from jurisync.core import credentials
 from jurisync.core.documents_dir import FOLDER_FILE_PATTERN, save_folder_file
@@ -49,11 +49,11 @@ def _same_path(left, right):
 
 
 def _max_download_bytes():
-    return int(os.environ.get("ADVBOX_MAX_DOWNLOAD_BYTES") or 50 * 1024 * 1024)
+    return int(credentials.machine("ADVBOX_MAX_DOWNLOAD_BYTES") or 50 * 1024 * 1024)
 
 
 def _max_text_chars():
-    return int(os.environ.get("ADVBOX_MAX_PDF_TEXT_CHARS") or 500_000)
+    return int(credentials.machine("ADVBOX_MAX_PDF_TEXT_CHARS") or 500_000)
 
 
 def _origin(url):
@@ -70,7 +70,7 @@ def _traverses(text):
 def is_download_url(value):
     try:
         parts = urlsplit(value)
-        if _origin(value) != _origin(BASE_URL) or _traverses(parts.path):
+        if _origin(value) != _origin(base_url()) or _traverses(parts.path):
             return False
         if parts.path == "/file/download":
             return not any(_traverses(path) for path in parse_qs(parts.query).get("path", []))
@@ -109,7 +109,7 @@ def download_filename(content_disposition, fallback):
 
 
 def folder_zip_url(customer_id, folder_path):
-    return f"{BASE_URL}/file/download?{urlencode({'customer': customer_id, 'path': folder_path}, quote_via=lambda value, *_: quote(value, safe="!'()*"))}"
+    return f"{base_url()}/file/download?{urlencode({'customer': customer_id, 'path': folder_path}, quote_via=lambda value, *_: quote(value, safe="!'()*"))}"
 
 
 class AdvboxDocuments:
@@ -364,7 +364,7 @@ class AdvboxDocuments:
                         raise SessionExpiredError(f"ADVBOX session expired while downloading {label}")
                     current = urljoin(current, location)
                     # Signed S3 targets carry their own auth; drop session cookies off-origin.
-                    use_cookies = _origin(current) == _origin(BASE_URL)
+                    use_cookies = _origin(current) == _origin(base_url())
                     continue
                 if response.status_code == 401:
                     raise SessionExpiredError(f"ADVBOX session expired while downloading {label}")

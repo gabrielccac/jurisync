@@ -1,7 +1,6 @@
 """Parse ADVBOX HTML pages and DataTables payloads."""
 
 import json
-import os
 import re
 from datetime import date, datetime
 from html import unescape
@@ -9,7 +8,19 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
-BASE_URL = os.environ.get("ADVBOX_BASE_URL", "https://app.advbox.com.br")
+from jurisync.core import credentials
+
+DEFAULT_BASE_URL = "https://app.advbox.com.br"
+
+
+def base_url():
+    """The ADVBOX address for this account: ADVBOX_BASE_URL (the office's own setting when hosted), else the default.
+
+    Read on every call, not at import, so a hosted office never inherits another's (or the server's) address.
+    """
+    return credentials.env("ADVBOX_BASE_URL").strip() or DEFAULT_BASE_URL
+
+
 _ENTITIES = (
     (r"&nbsp;|&#160;", " "),
     (r"&bull;|&#8226;", "•"),
@@ -299,7 +310,7 @@ def parse_file_tree(html):
         file = re.search(r'<a[^>]*href="((?:files|posts-file)/[^"]+)"[^>]*class="item open-new-page"', chunk)
         if file:
             parts = [part.strip() for part in meta.split("•")]
-            url = urljoin(BASE_URL + "/", file[1])
+            url = urljoin(base_url() + "/", file[1])
             file_id = _group(r'data-type="file"[^>]*data-item="(\d+)"', chunk)
             if file_id is None:
                 file_id = (parse_qs(urlsplit(url).query).get("f") or [None])[0]
