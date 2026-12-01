@@ -452,6 +452,7 @@ def portal_check(args, say, ask=None):
     """``ask`` (a terminal's ``input``) reads the code a login mails to the lawyer; the code is never recorded."""
 
     def ask_code(emails):
+        assert ask is not None  # handed on only when there is someone to ask
         return ask(f"Código enviado para {', '.join(emails)} (vazio para desistir): ").strip()
 
     with open_store() as store:

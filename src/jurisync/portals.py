@@ -490,9 +490,9 @@ def tjnet(key):
     return get(key, "tjnet")
 
 
-def get(key, system=None):
+def get(key: "str | Portal | None", system: str | None = None):
     """Resolve a key (or pass through a Portal) for a wired portal of this system."""
-    portal = key if isinstance(key, Portal) else PORTALS.get(ALIASES.get(key, key))
+    portal = key if isinstance(key, Portal) else PORTALS.get(ALIASES.get(key, key)) if key else None
     if portal is None or not portal.wired or (system and portal.system != system):
         choices = ", ".join(keys(system))
         raise ValueError(f"portal must be one of {choices}")
@@ -557,7 +557,7 @@ def hosts(system):
     return {PORTALS[key].host for key in keys(system)}
 
 
-def for_host(host, path=""):
+def for_host(host: str, path: str = ""):
     """The portal serving this host (or a subdomain of it), if any.
 
     Portals that share a host (TJPE's 1G and 2G) are told apart by the application path of the link.

@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import unicodedata
 from pathlib import Path
+from typing import Any
 
 from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.pdf import analyze_document, available_path
@@ -272,7 +273,7 @@ def _prepare_row(entry, index, directory, unlabeled_petition, seen_hashes, profi
     content = Path(file["path"]).read_bytes()
     sha256 = _sha256(content)
     ambiguous = document_kind(entry["name"], profile.document_rules) in ("decision", "medical", "unknown")
-    analysis = (
+    analysis: dict[str, Any] = (
         analyze_document(content, entry["name"]) if ambiguous and len(content) <= PJE_LIMIT and _is_pdf(content) else {}
     )
     if entry is unlabeled_petition:

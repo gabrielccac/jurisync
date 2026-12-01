@@ -187,7 +187,7 @@ def portal_account(portal, accounts):
     )
 
 
-def configured_account(portal, missing=MissingLogin, *, data=None):
+def configured_account(portal, missing: type[Exception] | None = MissingLogin, *, data=None):
     """This portal's account from ``<PREFIX>_2FA_DATA`` (or ``data``), else from the ``<PREFIX>_2FA_QR`` image.
 
     Neither set: ``missing`` is raised before any request, or None is returned when ``missing`` is None.

@@ -312,6 +312,14 @@ class Provider:
     async def revoke_token(self, token):
         await limits.in_control(self.store.delete_pair, token.token)
 
+    async def exchange_identity_assertion(self, client, params):
+        # The SDK's protocol asks for it; the grant (SEP-990) is not enabled here, so the token endpoint never calls it.
+        # Same refusal as the SDK's default.
+        raise TokenError(
+            error="unsupported_grant_type",
+            error_description="The JWT bearer grant is not supported by this authorization server",
+        )
+
 
 class BrowserBinding:
     """Wraps the SDK's ``/authorize`` endpoint: its redirect to the sign-in page also sets that request's cookie.

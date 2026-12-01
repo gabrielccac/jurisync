@@ -291,7 +291,8 @@ def ignored_credentials(name, shared):
     office's own file: the loader skips them, so the portals that need them show as missing. Names only."""
     from jurisync.core.mcp import env_file_pairs, is_machine_name
 
-    if credentials.is_office_file(shared, name) and not credentials.customer_env_path(name).exists():
+    own_file = credentials.customer_env_path(name)
+    if credentials.is_office_file(shared, name) and not (own_file and own_file.exists()):
         return []
     own = {key for key, value in env_file_pairs(credentials.customer_env_path(name)) if value}
     there = {key for key, value in env_file_pairs(shared) if value and not is_machine_name(key)}
