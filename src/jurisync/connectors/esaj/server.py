@@ -107,11 +107,10 @@ def call(portal, read):
         return {"success": True, "portal": key, **value, "notice": UNTRUSTED}
 
 
-def public_call(portal, read, anonymous, fit=False):
+def public_call(portal, read, anonymous):
     """``read`` on the account's session; when there is no login (``MissingLogin``, or a profile that declares the
     portal ``public``) or it fails, ``anonymous`` on a session without one, the answer carrying the ``acesso`` block
-    (public consultation, why, and what it leaves out). ``fit`` cuts that public answer to the answer budget
-    (``public.fit``), for a read that has no paging of its own."""
+    (public consultation, why, and what it leaves out)."""
     with tool_errors("e-SAJ"):
         config = portals.esaj(portal)
         reason, detail = "login_missing", ""
@@ -130,14 +129,13 @@ def public_call(portal, read, anonymous, fit=False):
             value = public.run(anonymous)
         except common.EsajBlocked as error:
             raise refusal(error) from None
-        answer = {
+        return {
             "success": True,
             "portal": config.key,
             **value,
             "acesso": public.access(reason, detail),
             "notice": UNTRUSTED,
         }
-        return public.fit(answer) if fit else answer
 
 
 def open_document(portal, read):
@@ -174,9 +172,10 @@ def read_document(portal, number, document_id, *, download=False):
     return open_document(portal, read)
 
 
-def get_process(portal, number, instancia="1g", code=None):
+def get_process(portal, number, instancia="1g", code=None, offset=0):
     """The process detail with the ``ciencia`` block of the panel, checked first and only reported: the detail is the
-    public consultation, which opens no intimação and no document, so the state never holds the read."""
+    public consultation, which opens no intimação and no document, so the state never holds the read. Login or not,
+    the answer is paged within the budget from ``offset`` (``process.page``)."""
 
     def read(session):
         state = intimacoes.check_ciencia(session, portal, number)
@@ -186,7 +185,7 @@ def get_process(portal, number, instancia="1g", code=None):
         detail = process.load_process(session, portal, number, instancia, code, public=True)
         return {**detail, "ciencia": public.ciencia_block()}
 
-    return public_call(portal, read, anonymous, fit=True)
+    return process.page(public_call(portal, read, anonymous), offset)
 
 
 def create_server(keys=None):
@@ -325,13 +324,13 @@ def create_server(keys=None):
         annotations=READ_ONLY,
         description=(
             "Read one e-SAJ process detail page. Opens no intimação or document, so no ciência. Read-only.\n"
-            "Cost: one page; instancia picks the consultation; several 2g entries with one number come as "
-            "alternatives (pass processCode).\n"
-            "Answer: fields (class, subject, court, judge, valor da ação; 2g: órgão julgador, relator, situação),"
-            " parties [{pole, role, name, advogados}], every movement, petições diversas, incidentes, apensos, "
-            "future audiências, 2g julgamentos; segundaInstancia on a 1g answer says the case is also there. "
-            "esaj_read_document takes the ids of esaj_list_documents. ciencia: 'nenhuma' (with an aviso when the "
-            "panel shows an open deadline) or 'desconhecida'. " + DATES + " " + PUBLIC_READ
+            "Cost: one page; instancia picks the consultation; 2g entries sharing a number come as alternatives "
+            "(pass processCode).\n"
+            "Answer: fields (class, subject, court, judge, valor; 2g: órgão julgador, relator, situação); then "
+            "the rows that fit, in order: parties [{pole, role, name, advogados}], movements, petições diversas, "
+            "incidentes, apensos, future audiências, 2g julgamentos; next.offset reads the rest. "
+            "segundaInstancia: also in 2g. Document ids: esaj_list_documents. ciencia: 'nenhuma' (aviso if "
+            "a deadline is open) or 'desconhecida'. " + DATES + " " + PUBLIC_READ
         ),
     )
     def esaj_get_process(
@@ -347,8 +346,9 @@ def create_server(keys=None):
                 description="Optional: the consultation's process code (codigo from esaj_list_processes).",
             ),
         ] = None,
+        offset: Annotated[int, Field(ge=0, description="From next.offset.")] = 0,
     ) -> dict[str, Any]:
-        return get_process(portal, processNumber, instancia, processCode)
+        return get_process(portal, processNumber, instancia, processCode, offset)
 
     @server.tool(
         title="Search e-SAJ processes",

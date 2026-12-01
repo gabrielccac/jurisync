@@ -197,7 +197,7 @@ Helpers em `jurisync.core.responses`:
   `pje_list_processes`, `eproc_list_intimacoes`, `eproc_list_processes` e as listas do menu do Eproc
   (`eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`), todas as
   listas do e-SAJ (`esaj_list_intimacoes`, `esaj_list_messages`, `esaj_list_tasks`, `esaj_list_processes`,
-  `esaj_list_documents`, `esaj_search_processes`) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
+  `esaj_list_documents`, `esaj_search_processes`; o `esaj_get_process`, com ou sem login, põe partes, movimentações e as seções da página numa só sequência, nessa ordem, com `next: {"offset": n}` para o que não coube, e corta texto acima de `account.FIELD_LIMIT` marcando `truncated: {shown, total}` no item) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
   `projudi_list_audiencias`; as linhas ficam nos grupos de antes, `lists`, `groups`, `categories`, `diario`, e o
   envelope conta todas) e as do STJ (`stj_list_intimacoes`, `stj_list_processes`, `stj_list_publicacoes`).
   `responses.ENVELOPE` é a frase curta da descrição; a regra inteira (`responses.ENVELOPE_RULE`) vai nas

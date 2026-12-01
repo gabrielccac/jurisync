@@ -27,7 +27,7 @@ from .test_signin_security import BASE
 CONNECTOR_CEILINGS = {
     "pje": 14582,
     "eproc": 16991,
-    "esaj": 13577,
+    "esaj": 13640,
     "projudi": 13311,
     "stj": 6525,
     "tucujuris": 6106,

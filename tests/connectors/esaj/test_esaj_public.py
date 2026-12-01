@@ -507,35 +507,113 @@ def test_the_truncated_summary_does_not_grow_with_the_parties_cut(monkeypatch):
     assert 0 < truncated["parties"]["shown"] < 3_000 and truncated["assunto"]["total"] == 70_000
 
 
-def test_get_process_without_a_login_stays_within_the_answer_budget(monkeypatch):
-    from jurisync.core.responses import BUDGET, compact
-
-    # Seen in review: 100 synthetic parties gave a 72.066-character public answer.
-    no_login(monkeypatch)
-    lawyer = {"name": "Advogado Exemplo " + "a" * 300, "oab": "SP000000"}
-    detail = {
+def worst_case():
+    """A process far over the answer budget: long texts everywhere, thousands of movements, many parties and lawyers."""
+    lawyer = "Advogado Exemplo " + "a" * 300
+    return {
         "instancia": "1g",
         "processNumber": NUMBER,
         "fields": {"classeProcesso": "c" * 90_000, "assuntoProcesso": "Assunto"},
         "parties": [
             {"pole": "passive", "role": "Reqdo", "name": f"Pessoa {index} " + "n" * 600, "advogados": [lawyer] * 50}
             for index in range(100)
+        ]
+        + [{"pole": "active", "role": "Reqte", "name": "Pessoa Longa", "advogados": ["b" * 5_000] * 3_000}],
+        "movements": [
+            {"date": "2026-11-27", "text": f"Movimento {index} " + "m" * (30_000 if index % 500 == 0 else 400)}
+            for index in range(5_000)
         ],
-        "movements": [{"date": "2026-11-27", "text": "Movimento " + "m" * 400} for _ in range(3_000)],
-        "incidentes": [{"numero": NUMBER, "classe": "i" * 300}] * 500,
+        "incidentes": [{"numero": NUMBER, "classe": f"Incidente {index} " + "i" * 300} for index in range(500)],
+        "audiencias": [{"data": "2027-01-10", "tipo": "Conciliação"}],
     }
+
+
+def logged_in(monkeypatch, detail):
+    def run(portal, read):
+        return {**detail, "ciencia": {"estado": "nenhuma"}}
+
+    monkeypatch.setattr(server.sessions, "run", run)
+    monkeypatch.setattr(public, "run", lambda read: pytest.fail("no public read with a working login"))
+
+
+def anonymous(monkeypatch, detail):
+    no_login(monkeypatch)
     monkeypatch.setattr(process, "load_process", lambda *a, **k: detail)
     monkeypatch.setattr(public, "run", lambda read: read(None))
+
+
+def follow(number=NUMBER):
+    """Every answer of esaj_get_process followed through next.offset until it ends."""
+    from jurisync.core.responses import BUDGET, compact
+
+    answers, offset = [], 0
+    while offset is not None:
+        result = server.get_process("tjsp-esaj", number, offset=offset)
+        assert len(compact(result)) <= BUDGET, len(compact(result))
+        answers.append(result)
+        assert len(answers) < 1_000
+        offset = result["next"] and result["next"]["offset"]
+    return answers
+
+
+@pytest.mark.parametrize("route", [logged_in, anonymous])
+def test_get_process_stays_within_the_budget_and_next_gives_every_row_once_in_order(monkeypatch, route):
+    # Seen in review: 100 synthetic parties gave a 72.066-character public answer; with a login, a process with many
+    # movements had no ceiling at all.
+    detail = worst_case()
+    route(monkeypatch, detail)
+    answers = follow()
+    assert len(answers) > 2
+    keys = list(process.ROWS)
+    given = [(key, row) for result in answers for key in keys for row in result.get(key) or []]
+    wanted = [(key, row) for key in keys for row in detail.get(key) or []]
+    assert len(given) == len(wanted) == answers[0]["total"] == sum(result["returned"] for result in answers)
+    # The same rows once each, in reading order: parties, then movements, then the sections.
+    assert [
+        (key, (row.get("name") or row.get("text") or row.get("classe") or row.get("tipo"))[:30]) for key, row in given
+    ] == [
+        (key, (row.get("name") or row.get("text") or row.get("classe") or row.get("tipo"))[:30]) for key, row in wanted
+    ]
+    for result in answers:
+        assert result["ciencia"]["estado"] == "nenhuma"
+        assert len(result["fields"]["classeProcesso"]) == account.FIELD_LIMIT
+        assert result["truncated"]["fields"] == {"classeProcesso": {"shown": account.FIELD_LIMIT, "total": 90_000}}
+        assert ("acesso" in result) == (route is anonymous)
+    movements = [row for _key, row in given if _key == "movements"]
+    assert movements[0]["truncated"] == {
+        "text": {"shown": account.FIELD_LIMIT, "total": len(detail["movements"][0]["text"])}
+    }
+    assert len(movements[0]["text"]) == account.FIELD_LIMIT and "truncated" not in movements[1]
+    assert movements[1] == detail["movements"][1]
+    # A party whose lawyers alone outgrow the answer keeps those that fit and says how many it had.
+    long = next(row for key, row in given if key == "parties" and row["name"] == "Pessoa Longa")
+    assert long["truncated"]["advogados"]["total"] == 3_000
+    assert 0 < long["truncated"]["advogados"]["shown"] == len(long["advogados"]) < 3_000
+    assert long["truncated"]["advogados"]["textFields"] == 3_000
+    assert "truncated" not in given[0][1]  # a name under FIELD_LIMIT stays whole
+
+
+@pytest.mark.parametrize("route", [logged_in, anonymous])
+def test_a_small_process_comes_whole_in_one_answer(monkeypatch, route):
+    detail = {
+        "instancia": "1g",
+        "processNumber": NUMBER,
+        "fields": {"classeProcesso": "Procedimento Comum Cível"},
+        "parties": [{"pole": "active", "role": "Reqte", "name": "Pessoa Exemplo", "advogados": []}],
+        "movements": [{"date": "2026-11-27", "text": "Conclusos para decisão", "documents": []}],
+    }
+    route(monkeypatch, detail)
     result = server.get_process("tjsp-esaj", NUMBER)
-    assert len(compact(result)) <= BUDGET, len(compact(result))
-    assert result["acesso"]["modo"] == "consulta_publica" and result["ciencia"]["estado"] == "nenhuma"
-    truncated = result["truncated"]
-    assert len(compact(truncated)) < 400 and truncated["textFields"] == 1
-    assert len(result["fields"]["classeProcesso"]) == account.FIELD_LIMIT
-    assert truncated["movements"]["total"] == 3_000 and truncated["movements"]["shown"] == len(result["movements"])
-    # A small answer passes untouched.
-    detail.update(fields={}, parties=[], movements=[], incidentes=[])
-    assert "truncated" not in server.get_process("tjsp-esaj", NUMBER)
+    assert result["returned"] == result["total"] == 2 and result["next"] is None and "truncated" not in result
+    assert result["parties"] == detail["parties"] and result["movements"] == detail["movements"]
+
+
+def test_movements_cut_by_the_portal_paging_leave_the_total_unknown(monkeypatch):
+    detail = {"instancia": "1g", "processNumber": NUMBER, "fields": {}, "parties": [], "movementsTruncated": True}
+    detail["movements"] = [{"date": "2026-11-27", "text": "Movimento"}]
+    logged_in(monkeypatch, detail)
+    result = server.get_process("tjsp-esaj", NUMBER)
+    assert result["total"] is None and result["returned"] == 1 and result["movementsTruncated"] is True
 
 
 def changing(monkeypatch, pages):

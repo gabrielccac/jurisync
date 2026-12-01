@@ -5,6 +5,8 @@ import urllib.parse
 
 from jurisync import portals
 from jurisync.connectors.esaj import common, dashboard, search
+from jurisync.connectors.esaj.account import FIELD_LIMIT
+from jurisync.core.responses import BUDGET, MARGIN, compact, slice_budget
 
 
 def load_process(session, portal, number, instancia="1g", code=None, public=False):
@@ -202,3 +204,129 @@ def paged_movements(session, portal, application, code, parameter="processo.codi
         if not cursor:
             return result, True
     return result, False
+
+
+# Row lists of a process answer, in reading order: one stream paged by ``offset`` (``page``).
+ROWS = (
+    "parties",
+    "movements",
+    "peticoesDiversas",
+    "incidentes",
+    "apensos",
+    "audiencias",
+    "numerosPrimeiraInstancia",
+    "composicaoJulgamento",
+    "julgamentos",
+)
+# Room for returned, total and next, added after the rows are measured.
+ENVELOPE_ROOM = 100
+
+
+def page(answer, offset=0):
+    """``answer`` (an esaj_get_process answer, login or public) within the answer budget, nothing left out silently.
+
+    A text longer than ``account.FIELD_LIMIT`` is cut and its item says so in ``truncated`` (``{shown, total}``; a list
+    inside the item whose texts were cut, such as a party's ``advogados``, as ``{shown, total, textFields}``; the
+    cover's ``fields`` under the answer's own ``truncated.fields``). The rows of ``ROWS`` then form one stream in
+    reading order (parties, movements, the page's sections): the rows from ``offset`` that fit stay, and the common
+    list envelope says how to read the rest (``returned``, ``total`` of the rows read, null when the portal's
+    movement pages were not read to the end, and ``next: {"offset": n}``). A row that alone outgrows the answer
+    keeps the first items of its inner lists that fit, counted in its ``truncated``.
+    """
+    result = dict(answer)
+    fields = result.get("fields")
+    if isinstance(fields, dict):
+        cut = {key: {"shown": FIELD_LIMIT, "total": len(value)} for key, value in fields.items() if _long(value)}
+        if cut:
+            result["fields"] = {key: _short(value) for key, value in fields.items()}
+            result["truncated"] = {**(result.get("truncated") or {}), "fields": cut}
+    rows = []
+    for key in ROWS:
+        if isinstance(result.get(key), list):
+            rows.extend((key, _row(item)) for item in result[key])
+            result[key] = []
+    room = BUDGET - MARGIN - ENVELOPE_ROOM
+    reserve = len(compact(result))
+    items = [_fit_row(item, room - reserve) for _key, item in rows]
+    shown = slice_budget(items, offset=offset, reserve=reserve + ENVELOPE_ROOM)
+    for (key, _item), item in zip(rows[offset : offset + len(shown)], shown, strict=True):
+        result[key].append(item)
+    more = offset + len(shown) < len(rows)
+    complete = not result.get("movementsTruncated")
+    result.update(
+        returned=len(shown),
+        total=len(rows) if complete else None,
+        next={"offset": offset + len(shown)} if more else None,
+    )
+    return result
+
+
+def _long(value):
+    return isinstance(value, str) and len(value) > FIELD_LIMIT
+
+
+def _short(value):
+    return value[:FIELD_LIMIT] if _long(value) else value
+
+
+def _texts(value):
+    """``(value with every long text cut, how many were cut)``, through nested dicts and lists."""
+    if _long(value):
+        return _short(value), 1
+    if isinstance(value, dict):
+        pairs = {key: _texts(item) for key, item in value.items()}
+        return {key: pair[0] for key, pair in pairs.items()}, sum(pair[1] for pair in pairs.values())
+    if isinstance(value, list):
+        pairs = [_texts(item) for item in value]
+        return [pair[0] for pair in pairs], sum(pair[1] for pair in pairs)
+    return value, 0
+
+
+def _row(item):
+    """A row with its long texts cut, each cut said in ``truncated``."""
+    if not isinstance(item, dict):
+        return _texts(item)[0]
+    row, cut = {}, dict(item.get("truncated") or {})
+    for key, value in item.items():
+        if key == "truncated":
+            continue
+        if _long(value):
+            cut[key] = {"shown": FIELD_LIMIT, "total": len(value)}
+            row[key] = _short(value)
+            continue
+        row[key], count = _texts(value)
+        if count:
+            size = len(value) if isinstance(value, list) else 1
+            cut[key] = {"shown": size, "total": size, "textFields": count}
+    if cut:
+        row["truncated"] = cut
+    return row
+
+
+def _fit_row(row, room):
+    """``row`` within ``room`` characters: its inner lists, largest first, keep the first items that fit; each list
+    cut says ``{shown, total}`` in the row's ``truncated``."""
+    if not isinstance(row, dict) or len(compact(row)) + 1 <= room:
+        return row
+    row = dict(row)
+    cut = dict(row.get("truncated") or {})
+    lists = sorted((key for key, value in row.items() if isinstance(value, list)), key=lambda k: -len(compact(row[k])))
+    for key in lists:
+        items, kept = row[key], []
+        row[key] = kept
+        cut[key] = {**cut.get(key, {}), "shown": 0, "total": len(items)}
+        row["truncated"] = cut
+        for item in items:
+            kept.append(item)
+            cut[key]["shown"] = len(kept)
+            if len(compact(row)) + 1 > room:
+                kept.pop()
+                cut[key]["shown"] = len(kept)
+                break
+        if len(kept) == len(items) and "textFields" not in cut[key]:
+            del cut[key]
+        if len(compact(row)) + 1 <= room:
+            break
+    if not cut:
+        row.pop("truncated", None)
+    return row
