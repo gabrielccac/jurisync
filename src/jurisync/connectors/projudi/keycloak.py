@@ -184,13 +184,27 @@ class KeycloakAdapter(legacy.LegacyAdapter):
             raise LoginRejected("Projudi did not accept the login and password")
         if state == "otp":
             account = otp_account(config)
-            form = soup(response.text).find("form", id=keycloak.OTP_FORM)
-            action = urllib.parse.urljoin(response.url, form.get("action") or "")
-            # One code is sent: never one about to expire.
-            response = self._post(session, config, action, {**hidden_fields(form), "otp": fresh_code(account)})
+
+            def post_code(url, data):
+                answer = self._post(session, config, url, data)
+                if self._classify(config, answer) in ("login", "otp"):
+                    raise LoginRejected("Projudi did not accept the authenticator code", reason="otp_refused")
+                return answer
+
+            # One code is sent, never one about to expire; with the form's hidden fields (no "trust this device").
+            response = keycloak.answer_otp(
+                response,
+                account,
+                post_code,
+                check=lambda url: url,  # _post checks the SSO host and realm path
+                label="Projudi",
+                hidden=True,
+                attempts=1,
+                first=lambda account: fresh_code(account),
+                empty_action=True,  # no action: the page's own URL, as a browser posts it
+                final=None,  # post_code already classified the answer
+            )
             state = self._classify(config, response)
-            if state in ("login", "otp"):
-                raise LoginRejected("Projudi did not accept the authenticator code", reason="otp_refused")
         if state != "app":
             raise RuntimeError("Projudi login did not return to the portal")
         if self.refresh(portal, session) is None:

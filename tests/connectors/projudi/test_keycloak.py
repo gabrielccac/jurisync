@@ -142,6 +142,26 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(waits, [4])
         self.assertEqual(len(session.posts()), 2)  # still exactly one code
 
+    def test_a_code_form_without_action_is_posted_to_the_page_itself(self):
+        # As a browser does: the form posts to the URL that served it, checked on the SSO host and realm.
+        for action in ('action=""', ""):
+            bare = OTP_PAGE.replace(f'action="{OTP_ACTION}"', action)
+            base_routes, answered = login_routes(), []
+
+            def routes(method, url, kwargs, bare=bare, answered=answered, base_routes=base_routes):
+                if url == LOGIN_ACTION and method == "POST":
+                    answered.append(kwargs["data"])
+                    if len(answered) == 1:
+                        return response(200, bare)
+                    return response(302, location=APP + "autenticacao.do?code=C&state=S")
+                return base_routes(method, url, kwargs)
+
+            session = FakeSession(routes)
+            with self.subTest(action=action):
+                self.assertIs(keycloak.ADAPTER.login(KEY, session=session), session)
+                self.assertEqual(len(answered), 2)
+                self.assertEqual(set(answered[1]), {"credentialId", "otp"})
+
     def test_login_without_a_totp_step_when_the_portal_does_not_ask(self):
         session = FakeSession(login_routes(credentials_result="app"))
         keycloak.ADAPTER.login(KEY, session=session)
