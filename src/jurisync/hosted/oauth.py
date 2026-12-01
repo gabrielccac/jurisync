@@ -472,35 +472,23 @@ EXPIRED = HTMLResponse(
 def login_routes(provider, throttle, address_throttle):
     checking = [0]  # password checks running in threads right now
 
+    def respond(template, request_id, error, status_code, **fields):
+        message = f"<p style='color:#b00020'>{html.escape(error)}</p>" if error else ""
+        content = template.format(request=html.escape(request_id, quote=True), error=message, **fields)
+        return HTMLResponse(content, status_code=status_code, headers=PAGE_HEADERS)
+
     def page(request_id, entry, error="", status_code=200):
         host, known = redirect_target(entry.params.redirect_uri)
         host = html.escape(host)
-        message = f"<p style='color:#b00020'>{html.escape(error)}</p>" if error else ""
-        return HTMLResponse(
-            PAGE.format(
-                client=client_label(entry.client),
-                host=host,
-                warning="" if known else WARNING.format(host=f"<strong>{host}</strong>"),
-                request=html.escape(request_id, quote=True),
-                error=message,
-            ),
-            status_code=status_code,
-            headers=PAGE_HEADERS,
+        warning = "" if known else WARNING.format(host=f"<strong>{host}</strong>")
+        return respond(
+            PAGE, request_id, error, status_code, client=client_label(entry.client), host=host, warning=warning
         )
 
     def change_page(request_id, email, error="", status_code=200):
-        message = f"<p style='color:#b00020'>{html.escape(error)}</p>" if error else ""
-        return HTMLResponse(
-            CHANGE_PAGE.format(
-                reason=FORCED if provider.store.must_change(email) else CHOSEN,
-                error=message,
-                request=html.escape(request_id, quote=True),
-                email=html.escape(email, quote=True),
-                minimum=MIN_PASSWORD,
-            ),
-            status_code=status_code,
-            headers=PAGE_HEADERS,
-        )
+        reason = FORCED if provider.store.must_change(email) else CHOSEN
+        email = html.escape(email, quote=True)
+        return respond(CHANGE_PAGE, request_id, error, status_code, reason=reason, email=email, minimum=MIN_PASSWORD)
 
     def finish(request_id, email, tenant):
         target = provider.complete(request_id, email, tenant)
