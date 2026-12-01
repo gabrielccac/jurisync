@@ -240,26 +240,45 @@ def parse_index(value, name):
         raise ValueError(f"{name} must be an integer") from None
 
 
-_WATCHERS = []  # lists ``generated_windows`` blocks collect into
+_WATCHERS = []  # the ``generated_windows`` blocks open, innermost last
+
+
+class WindowInUse(RuntimeError):
+    """A code was about to be made in a window ``generated_windows(refuse=...)`` refuses: it was not made."""
+
+
+class Windows(list):
+    """The windows a ``generated_windows`` block saw; ``refused`` is the window a code was not made in, if any."""
+
+    refused = None
 
 
 class _Totp(pyotp.TOTP):
     def generate_otp(self, input):  # noqa: A002 - pyotp's name
-        for seen in _WATCHERS:
+        for seen, refuse in _WATCHERS:
+            if input in refuse:
+                seen.refused = input
+                raise WindowInUse(f"a code of window {input} was already used")
+        for seen, _ in _WATCHERS:
             seen.append(input)
         return super().generate_otp(input)
 
 
 @contextmanager
-def generated_windows():
+def generated_windows(refuse=()):
     """The windows (``timecode``: time // period) of every code generated in this process during the block, in the
-    order generated: when a code was really made, not when the login that sent it began or ended."""
-    seen = []
-    _WATCHERS.append(seen)
+    order generated: when a code was really made, not when the login that sent it began or ended.
+
+    A code about to be made in a window of ``refuse`` is not made: ``WindowInUse`` is raised before anything is sent
+    and the window is kept in ``refused`` (a clock that moved back after the caller checked it)."""
+    seen = Windows()
+    watcher = (seen, frozenset(refuse))
+    _WATCHERS.append(watcher)
     try:
         yield seen
     finally:
-        _WATCHERS.remove(seen)
+        # By identity: two blocks with the same windows are equal lists, and the other one must stay.
+        del _WATCHERS[next(index for index, item in enumerate(_WATCHERS) if item[0] is seen)]
 
 
 def key_of(account):

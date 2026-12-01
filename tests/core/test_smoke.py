@@ -99,6 +99,56 @@ def test_a_clock_moving_back_never_sends_a_code_of_a_used_window_again():
     assert len(sent) == len(set(sent)) == 3
 
 
+def test_a_clock_moving_back_after_the_check_sends_no_code_of_a_used_window():
+    # The first code goes at 40 s (window 1) and the login ends at 61 s (window 2, free); the second login starts,
+    # the clock moves back to 45 s and its code would be of window 1 again: it is not made and the target is skipped.
+    clock = Clock(now=40.0)
+
+    def attempt(target):
+        if clock.tried:
+            clock.now = 45.0
+        clock.attempt(target)
+        clock.now = 61.0
+
+    with totp.generated_windows() as made:
+        results = smoke.run(
+            targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=attempt, wait=clock.wait, clock=clock
+        )
+    assert made == [1]
+    assert [(result.status, result.category) for result in results] == [("ok", "ok"), ("nao_testado", "não testado")]
+    assert "janela" in results[1].detail
+
+
+def test_a_clock_still_in_a_used_window_after_the_waits_skips_the_target():
+    clock = Clock(now=40.0)
+
+    def wait(_say, _period=30):
+        clock.waits.append(clock.now)
+        clock.now = 45.0  # every wait ends back in window 1
+
+    results = smoke.run(
+        targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=clock.attempt, wait=wait, clock=clock
+    )
+    assert clock.tried == ["trf1-1g"]
+    assert len(clock.waits) == smoke.WAITS
+    assert results[1].status == "nao_testado"
+
+
+def test_a_jpe_on_the_pdpj_route_shares_the_pdpj_pair_even_with_its_own_login_set(monkeypatch):
+    portal = portals.get("tjmg-jpe-2g")
+    monkeypatch.delenv("JURISYNC_CUSTOMER", raising=False)
+    for name, value in (("AUTH", "pdpj"), ("USERNAME", "00000000191"), ("PASSWORD", "Fict1cia-pdpj")):
+        monkeypatch.setenv(portal.env_name(name), value)
+    monkeypatch.setenv(portal.env_name("LOGIN"), "p1")
+    monkeypatch.setenv(portal.env_name("LOGIN_PASSWORD"), "Fict1cia-jpe")
+    pdpj = smoke.fingerprint("account", "00000000191", "Fict1cia-pdpj")
+    assert pdpj in smoke.credential_ids("jpe", "tjmg-jpe-2g", "password_totp")
+    monkeypatch.setenv(portal.env_name("AUTH"), "jpe")
+    ids = smoke.credential_ids("jpe", "tjmg-jpe-2g", "password")
+    assert smoke.fingerprint("account", "p1", "Fict1cia-jpe") in ids
+    assert pdpj not in ids
+
+
 def test_one_secret_written_two_ways_is_one_authenticator_account(monkeypatch):
     portal = portals.get("trf1-1g")
     monkeypatch.delenv(portal.env_name("2FA_QR"), raising=False)

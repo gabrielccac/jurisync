@@ -48,6 +48,7 @@ from jurisync.core.a3 import PinError
 from jurisync.core.session_pool import EXPLANATIONS, REFUSALS, login_reason
 
 TOTP_PERIOD = 30
+WAITS = 3  # waits for a new authenticator window before a target is skipped (a clock that keeps moving back)
 # What a refusal burns: the kind of credential (``credential_ids``) that is not sent to another portal in this run.
 # "not_registered" burns nothing: the tribunal lacks the lawyer's registration, the credential itself was accepted.
 BURNS = {
@@ -127,16 +128,26 @@ def credential_ids(system, key, method):
     elif method.startswith("certificate"):
         ids.append(fingerprint("certificate", credentials.env(certificate.credential_names(portal.env_prefix)[0])))
     else:
-        ids.append(
-            fingerprint(
-                "account",
-                portal.env("LOGIN") or portal.env("USERNAME"),
-                portal.env("LOGIN_PASSWORD") if portal.env("LOGIN") else portal.env("PASSWORD"),
-            )
-        )
+        ids.append(fingerprint("account", *account_pair(system, portal)))
     if method.endswith("_totp"):
         ids.append(otp_id(portal))
     return tuple(filter(None, ids))
+
+
+def account_pair(system, portal):
+    """The user and password the login sends: for the JPe, the pair of the route its connector selects
+    (``AUTH=pdpj`` sends USERNAME/PASSWORD even with its own LOGIN also set); elsewhere LOGIN/LOGIN_PASSWORD, else
+    USERNAME/PASSWORD."""
+    if system == "jpe":
+        from jurisync.connectors.jpe.client import MissingCredentials, login_pair
+
+        try:
+            return login_pair(portal)
+        except MissingCredentials:
+            return None, None
+    if portal.env("LOGIN"):
+        return portal.env("LOGIN"), portal.env("LOGIN_PASSWORD")
+    return portal.env("USERNAME"), portal.env("PASSWORD")
 
 
 def otp_account(portal):
@@ -348,7 +359,9 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code, clock=time.t
     tried (``BURNS``); the rest of the run is not tried only when the refused login's credentials are unknown.
 
     A login whose authenticator account already made a code in the current window waits for the next one; the
-    windows are the ones its codes were generated in (``core.totp.generated_windows``, or ``codes``)."""
+    windows are the ones its codes were generated in (``core.totp.generated_windows``, or ``codes``). The window is
+    checked again when the code is made (``codes(spent)`` refuses the used ones): a clock that moved back between the
+    wait and the code skips the target with nothing sent, as does a clock still in a used window after ``WAITS``."""
     from jurisync.core.mcp import sanitize_diagnostics
     from jurisync.core.totp import generated_windows
 
@@ -358,25 +371,36 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code, clock=time.t
     burned = {}  # credential id -> the target and reason that burned it
     if any(target.method.startswith("a3") for target in found):
         say("A3: responda a janela do certificado quando abrir (desktopID: PIN e e-token); uma vale para toda a rodada")
+
+    def skip(target, detail):
+        results.append(Result(target.key, target.method, "nao_testado", detail=detail, category="não testado"))
+        say(f"{target.key}: não testado ({detail})")
+
     for target in found:
         blocker = stopped or next((burned[item] for item in target.shares if item in burned), None)
         if blocker:
-            detail = f"parado após {blocker}" if stopped else f"mesma credencial de {blocker}"
-            results.append(Result(target.key, target.method, "nao_testado", detail=detail, category="não testado"))
-            say(f"{target.key}: não testado ({detail})")
+            skip(target, f"parado após {blocker}" if stopped else f"mesma credencial de {blocker}")
             continue
         accounts = otp_accounts(target)
-        for _ in range(3):  # a clock that keeps moving back is not waited on forever
-            if not any(int(clock() // target.period) in used.get(account, ()) for account in accounts):
+        spent = set().union(*(used.get(account, ()) for account in accounts))
+        for _ in range(WAITS):  # a clock that keeps moving back is not waited on forever
+            if int(clock() // target.period) not in spent:
                 break
             wait(say, target.period)
+        if int(clock() // target.period) in spent:
+            skip(target, "o relógio não saiu da janela do autenticador já usada")
+            continue
         say(f"{target.key}: login ({target.method})...")
         began = time.monotonic()
         windows = []
         try:
-            with codes() as windows:
+            with codes(spent) as windows:
                 attempt(target)
         except Exception as error:  # noqa: BLE001 - every failure is a result of the smoke test
+            if getattr(windows, "refused", None) is not None:
+                # The code was about to be made in a window already used (the clock moved back): nothing was sent.
+                skip(target, "o código seria gerado numa janela do autenticador já usada; não foi enviado")
+                continue
             reason = login_reason(error)
             detail = masked(sanitize_diagnostics(f"{type(error).__name__}: {str(error)[:200]}"))
             human = (isinstance(error, PinError) and not error.reason) or (needs_person(error) and reason != "captcha")

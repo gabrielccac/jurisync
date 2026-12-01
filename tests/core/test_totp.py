@@ -135,3 +135,28 @@ class AnswerCodeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeneratedWindowsTest(unittest.TestCase):
+    def test_nested_blocks_each_keep_their_own_windows(self):
+        from jurisync.core.totp import _WATCHERS, generated_windows
+
+        otp = totp({"secret": SECRET})
+        with generated_windows() as outer:
+            with generated_windows() as inner:
+                otp.at(30)  # both blocks see window 1: equal lists, and the inner one leaves first
+            otp.at(60)
+        self.assertEqual(inner, [1])
+        self.assertEqual(outer, [1, 2])
+        self.assertEqual(_WATCHERS, [])
+
+    def test_a_refused_window_makes_no_code(self):
+        from jurisync.core.totp import WindowInUse, generated_windows
+
+        otp = totp({"secret": SECRET})
+        with generated_windows() as made, generated_windows(refuse={1}) as seen:
+            with self.assertRaises(WindowInUse):
+                otp.at(45)
+            otp.at(60)
+        self.assertEqual(seen.refused, 1)
+        self.assertEqual(made, [2])
