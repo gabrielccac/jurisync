@@ -174,6 +174,6 @@ def test_eproc_a3_keycloak_otp_refusal_is_a_rejection():
         mock.patch.object(totp, "next_code", return_value="222222"),
         pytest.raises(LoginRejected) as raised,
     ):
-        a3._submit_otp(session, page, "tjrs-1g")
+        a3._submit_otp(session, page, "tjrs-1g", sso_host="sso.tjrs.jus.br")
     assert raised.value.reason == "otp_refused"
     assert session.post.call_count == 2

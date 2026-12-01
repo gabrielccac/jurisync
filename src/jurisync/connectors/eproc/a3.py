@@ -20,6 +20,7 @@ from jurisync import portals
 from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
 from jurisync.connectors.eproc.certificate import _choose_profile, _landing
 from jurisync.core import a3, keycloak, mtls
+from jurisync.core.http import require_url
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 
 MTLS_HOST = re.compile(r"document\.location\.host\s*=\s*'([a-z0-9.-]+)'", re.I)
@@ -91,10 +92,11 @@ def _keycloak_x509(session, page, mtls_host, signer):
     return session.post(action, data={"login": "Entrar"}, impersonate="chrome", timeout=60)
 
 
-def _submit_otp(session, response, portal):
+def _submit_otp(session, response, portal, *, sso_host):
     """Answer Keycloak's OTP form with the portal TOTP; one retry with the next code, as the browser login does.
 
-    The code goes to the form's own action, on the SSO host that served it (the redirects are followed by the client).
+    The code goes to the form's own action, only on the SSO host the login started on (``sso_host``, where the
+    certificate was confirmed); the redirects are followed by the client.
     """
 
     def post_code(url, data):
@@ -104,9 +106,10 @@ def _submit_otp(session, response, portal):
         response,
         lambda: portal_totp_account(portal),
         post_code,
-        check=lambda url: url,
+        check=lambda url: require_url(url, hosts={sso_host}, label="eproc Keycloak code form"),
         label="eproc",
         button="Entrar",
+        unescape=True,  # the theme escapes the action twice (``&amp;amp;``)
     )
 
 
@@ -132,7 +135,9 @@ def login(portal, *, signer=None):
 
         with a3.held_token(signer) as token:
             response = _keycloak_x509(session, page, host.group(1), token)
-        response = _choose_profile(session, config, _submit_otp(session, response, portal))
+        response = _choose_profile(
+            session, config, _submit_otp(session, response, portal, sso_host=urlsplit(page.url).hostname)
+        )
         if not _logged_in(response, config):
             require_up(response, f"{config.tribunal} eproc")
             reason = eproc_message(response.url, response.text) or _landing(response)

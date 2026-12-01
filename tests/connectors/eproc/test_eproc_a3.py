@@ -131,5 +131,49 @@ class KeycloakFlowChecks(unittest.TestCase):
             a3.login("tjsp-1g", signer=Mock())
 
 
+SSO_HOST = "keycloak-eks.tjrs.jus.br"
+OTP_AT = f"https://{SSO_HOST}/realms/eproc/login-actions/authenticate"
+
+
+@patch("jurisync.core.totp.FRESH_CODE_SECONDS", 0)
+class CodeStepChecks(unittest.TestCase):
+    def submit(self, first, answers):
+        session = Mock()
+        session.post.side_effect = answers
+        with (
+            patch.object(a3, "portal_totp_account", return_value={"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}),
+            patch("jurisync.core.totp.next_code", return_value="222222"),
+            patch("jurisync.core.totp.time.sleep"),
+        ):
+            try:
+                return a3._submit_otp(session, first, "tjrs-1g", sso_host=SSO_HOST)
+            finally:
+                self.posted = [call.args[0] for call in session.post.call_args_list]
+
+    def test_an_action_escaped_twice_reaches_the_post_unescaped(self):
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x?a=1&amp;amp;b=2"></form>')
+        self.submit(form, [page(PANEL, "painel")])
+        self.assertEqual(self.posted, [f"https://{SSO_HOST}/realms/eproc/x?a=1&b=2"])
+
+    def test_a_form_without_action_after_both_codes_is_otp_refused(self):
+        from jurisync.core.session_pool import LoginRejected
+
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x"></form>')
+        bare = page(OTP_AT, '<form id="kc-otp-login-form"></form>')
+        with self.assertRaises(LoginRejected) as raised:
+            self.submit(form, [form, bare])
+        self.assertEqual(raised.exception.reason, "otp_refused")
+        self.assertEqual(len(self.posted), 2)
+
+    def test_the_code_goes_only_to_the_sso_host_the_login_started_on(self):
+        from jurisync.core.http import UnsafeUrlError
+
+        for action in ("https://elsewhere.example/realms/eproc/x", "http://keycloak-eks.tjrs.jus.br/realms/eproc/x"):
+            form = page(OTP_AT, f'<form id="kc-otp-login-form" action="{action}"></form>')
+            with self.subTest(action=action), self.assertRaises(UnsafeUrlError):
+                self.submit(form, [page(PANEL, "painel")])
+            self.assertEqual(self.posted, [])
+
+
 if __name__ == "__main__":
     unittest.main()

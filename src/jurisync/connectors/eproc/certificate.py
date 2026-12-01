@@ -453,6 +453,7 @@ def _otp_step(session, config, response, account):
         label="eproc",
         button="Sign In",
         pause=1,
+        final="target",  # a form still shown is a refusal only on an accepted destination
     )
 
 
