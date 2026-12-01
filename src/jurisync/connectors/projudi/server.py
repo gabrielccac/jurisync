@@ -5,11 +5,11 @@ before anything is opened and the answer reports what the read may have done (th
 agent decides (Gabriel's rule of 2026-11-30, the same in every portal).
 
 ``portals.Portal.flavor`` picks the adapter (login flow, routes, parsers); the tools are the same for every portal.
-TJGO (``tjgo-servlet``), TJAM (``legacy-local``) and TJPR (``legacy-keycloak``) have adapters. TJBA (``cnj-servlet``) has one whose login flow
-(Tencent CAPTCHA + form) was observed live only up to the portal's refusal, so its portal stays unwired. TJRR,
-of TJPR's generation, is recognized in ``portals.py``. Every
-unwired portal answers "not implemented yet"; what is known about each is in ``docs/connectors/projudi-mapping.md``. Add one as an ``Adapter`` subclass in its own module only
-after a live smoke proves login + process + one document.
+TJGO (``tjgo-servlet``), TJAM (``legacy-local``), TJPR and TJRR (``legacy-keycloak``) are wired; each is described in
+its ``docs/connectors/projudi-<court>.md``. TJBA (``cnj-servlet``) has an adapter whose login flow (Tencent CAPTCHA +
+form) was observed live only up to the portal's refusal, so its portal stays unwired. Every unwired portal answers "not
+implemented yet"; what is known about each is in ``docs/connectors/projudi-mapping.md``. Add one as an ``Adapter``
+subclass in its own module only after a live smoke proves login + process + one document.
 The authenticated session of each portal stays in memory; when Projudi sends it back to the login page, the call logs
 in again once and repeats. A repeated document read keeps the ciência check of its first try: what that try opened
 may no longer be pending.
