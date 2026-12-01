@@ -8,7 +8,10 @@ CONNECTORS = pathlib.Path(__file__).resolve().parents[2] / "src" / "jurisync" / 
 
 
 def imports(path):
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    source = path.read_text(encoding="utf-8")
+    if "jurisync.connectors" not in source:  # the only imports checked below; skips parsing most files
+        return
+    for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and node.module:
             yield node.lineno, node.module, [alias.name for alias in node.names]
         elif isinstance(node, ast.Import):
