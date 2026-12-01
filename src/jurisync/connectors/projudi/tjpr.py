@@ -231,13 +231,7 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
         entries = menu_entries(html, config.root) or tjam.menu_entries(html)
         if not entries:
             raise RuntimeError("Projudi login did not open the lawyer menu")
-        state = self._state(session)
-        state["entries"] = entries
-        state["menu"] = {label: path for _section, label, path in reversed(entries)}
-
-    def _menu(self, session, portal):
-        self._entries(session, portal)
-        return self._state(session)["menu"]
+        self._state(session)["entries"] = entries
 
     def _entries(self, session, portal):
         entries = self._state(session).get("entries")

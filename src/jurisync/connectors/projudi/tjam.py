@@ -58,7 +58,6 @@ REJECTED = ("usuário ou senha inválidos", "usuario ou senha invalidos", "bloqu
 ERROR_PAGE = "erro de acesso ao projudi"
 POST_LOGON = "usuario/postLogon.do?actionType=iniciar"
 DESK = "usuario/mesaAdvogado.do?actionType=listaInicio"
-MENU_ITEM = re.compile(r'add_menu\(\s*"([^"]*)"\s*,\s*"(/[^"]+)"')
 SEARCH_MENU = "Processos 1º Grau"
 SEARCH_FORM = "buscaProcessosQualquerInstanciaForm"
 APPEAL_SEARCH_MENU = "Processos 2º Grau"
@@ -248,14 +247,6 @@ def login_key(salt, username):
 def is_logged_in_page(html):
     """An authenticated Projudi page: no login form and a logout link."""
     return "formlogin" not in html.casefold() and "actionType=logout" in html
-
-
-def menu_links(html):
-    """``{label: path}`` of the frameset's ``add_menu`` script calls (paths start at the application root)."""
-    links = {}
-    for label, path in MENU_ITEM.findall(html or ""):
-        links.setdefault(" ".join(label.split()), path)
-    return links
 
 
 def menu_entries(html):
@@ -759,20 +750,14 @@ class TjamAdapter(legacy.LegacyAdapter):
             raise RuntimeError("Projudi answered a generic access error to the login")
         if self.refresh(portal, session) is None:
             raise RuntimeError("Projudi login did not reach an authenticated page")
-        menu = menu_links(text)
-        if menu:
-            self._state(session)["menu"] = menu
-            self._state(session)["entries"] = menu_entries(text)
+        self._state(session)["entries"] = menu_entries(text)
         return session
 
     # Reads ------------------------------------------------------------------------------------------------------------
 
     def _menu(self, session, portal):
-        state = self._state(session)
-        if not state.get("menu"):
-            _url, html = self._load_page(session, portal, portals.projudi(portal).url(POST_LOGON))
-            state["menu"] = menu_links(html)
-        return state["menu"]
+        """``{label: path}`` of the menu; the first link of a repeated label wins."""
+        return {label: path for _section, label, path in reversed(self._entries(session, portal))}
 
     def _entries(self, session, portal):
         state = self._state(session)
