@@ -58,10 +58,16 @@ def configured_portals():
     return customers.profile_portals((portal.key,) if ready else ())
 
 
-def call(read):
+def call(read, portal=True, untrusted=False):
+    """The tool's answer: ``success``, the portal unless told otherwise, what ``read(session)`` returns and the notice."""
     with tool_errors("JPe"):
-        key = client.config().key
-        return sessions.run(key, read)
+        result = sessions.run(client.config().key, read)
+        return {
+            "success": True,
+            **({"portal": client.PORTAL} if portal else {}),
+            **result,
+            **({"notice": UNTRUSTED} if untrusted else {}),
+        }
 
 
 def create_server():
@@ -82,7 +88,7 @@ def create_server():
         annotations=READ_ONLY,
     )
     def jpe_get_counters() -> dict[str, Any]:
-        return call(lambda session: {"success": True, "portal": client.PORTAL, **process.counters(session)})
+        return call(process.counters)
 
     @server.tool(
         name="jpe_list_intimacoes",
@@ -100,14 +106,7 @@ def create_server():
             Field(),
         ] = "pendentes_leitura",
     ) -> dict[str, Any]:
-        return call(
-            lambda session: {
-                "success": True,
-                "portal": client.PORTAL,
-                **process.communications(session, status),
-                "notice": UNTRUSTED,
-            }
-        )
+        return call(lambda session: process.communications(session, status), untrusted=True)
 
     @server.tool(
         name="jpe_list_processes",
@@ -118,9 +117,7 @@ def create_server():
     def jpe_list_processes(
         query: Annotated[str | None, Field(description="Number digits or any listed text.")] = None,
     ) -> dict[str, Any]:
-        return call(
-            lambda session: {"success": True, "portal": client.PORTAL, **process.list_processes(session, query)}
-        )
+        return call(lambda session: process.list_processes(session, query))
 
     @server.tool(
         name="jpe_get_process",
@@ -136,14 +133,7 @@ def create_server():
         process_number: Annotated[str, number_field],
         include_documents: Annotated[bool, Field()] = True,
     ) -> dict[str, Any]:
-        return call(
-            lambda session: {
-                "success": True,
-                "portal": client.PORTAL,
-                **process.get_process(session, process_number, include_documents),
-                "notice": UNTRUSTED,
-            }
-        )
+        return call(lambda session: process.get_process(session, process_number, include_documents), untrusted=True)
 
     @server.tool(
         name="jpe_read_documents",
@@ -163,16 +153,9 @@ def create_server():
     ) -> dict[str, Any]:
         def read(session):
             number, documents, block = process.read_documents(session, process_number, document_ids)
-            return {
-                "success": True,
-                "number": number,
-                "documents": documents,
-                **fitted(documents),
-                "ciencia": block,
-                "notice": UNTRUSTED,
-            }
+            return {"number": number, "documents": documents, **fitted(documents), "ciencia": block}
 
-        return call(read)
+        return call(read, portal=False, untrusted=True)
 
     @server.tool(
         name="jpe_download_document",
@@ -187,10 +170,7 @@ def create_server():
         process_number: Annotated[str, number_field],
         document_id: Annotated[str, Field(pattern=r"^[0-9]{1,20}$")],
     ) -> dict[str, Any]:
-        result = call(
-            lambda session: {"success": True, **process.download_document(session, process_number, document_id)}
-        )
-        return result
+        return call(lambda session: process.download_document(session, process_number, document_id), portal=False)
 
     return server
 
