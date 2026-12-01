@@ -42,9 +42,9 @@ class FormatTest(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertEqual(common.pole(role), pole)
 
-    def test_a_list_row_gets_iso_dates_parties_and_keeps_the_old_text(self):
+    def test_a_list_row_gets_iso_dates_and_structured_parties(self):
         row = common.row(desk_row(1, distribuicao="03/01/2026", arquivamento=""))
-        self.assertEqual((row["postagem"], row["postagemText"]), ("2026-01-02", "02/01/2026"))
+        self.assertEqual(row["postagem"], "2026-01-02")
         self.assertIsNone(row["dataIntimacao"])
         self.assertNotIn("dataIntimacaoText", row)
         self.assertEqual((row["distribuicao"], row["arquivamento"]), ("2026-01-03", None))
@@ -55,7 +55,8 @@ class FormatTest(unittest.TestCase):
                 {"pole": "passive", "role": "Promovido", "name": "Ré Ficticia"},
             ],
         )
-        self.assertEqual(row["partes"][0]["names"], ["Autora Ficticia"])
+        self.assertNotIn("partes", row)
+        self.assertNotIn("postagemText", row)
 
     def test_a_flag_is_not_a_date(self):
         row = common.dates({"leituraAutomatica": True, "dataLeitura": "05/01/2026 10:30"})
@@ -83,7 +84,7 @@ class FormatTest(unittest.TestCase):
                 "intimacoes": [{"dataLeitura": "03/01/2026"}],
             }
         )
-        self.assertEqual((result["processNumber"], result["shortNumber"]), (result["number"], "0000001-23"))
+        self.assertEqual((result["processNumber"], result["shortNumber"]), ("0000001-23.2026.8.09.0001", "0000001-23"))
         self.assertEqual(
             result["parties"][0],
             {"pole": "active", "role": "Polo Ativo | Autor", "name": "Autora Ficticia", "lawyers": "Adv"},
@@ -187,7 +188,7 @@ class EnvelopeTest(unittest.TestCase):
         self.assertEqual((answer["returned"], answer["total"], answer["next"]), (3, 3, None))
         first, waiting = answer["diario"]
         self.assertEqual((first["processNumber"], first["shortNumber"]), ("5908387-98", "5908387-98"))
-        self.assertEqual((first["publication"], first["publicationText"]), ("2026-01-05", "05/01/2026"))
+        self.assertEqual(first["publication"], "2026-01-05")
         self.assertEqual([first["cienciaPendente"], waiting["cienciaPendente"]], [False, True])
         self.assertIsNone(waiting["movementDate"])
         self.assertTrue(answer["portalPending"][0]["cienciaPendente"])

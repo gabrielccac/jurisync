@@ -59,7 +59,7 @@ Regras:
   ganham `returned`, `total` e `next`: `{"maxPages": n}` quando uma lista parou em `maxPages` com páginas sobrando
   (antes o TJPR cortava em 200 linhas sem avisar) e `{"offset": n}` quando as linhas lidas não cabem nos 60k da
   resposta. Toda linha traz `processNumber` (no TJGO, o número curto da lista, repetido em `shortNumber`), datas ISO
-  com `<campo>Text` por um ciclo e `null` no vazio, e `parties: [{pole, role, name}]` ao lado de `partes`. As linhas
+  com `null` no vazio, e `parties: [{pole, role, name}]`. As linhas
   do TJGO ganham `cienciaPendente`. O `projudi_get_process` traz `processNumber` (TJGO também `shortNumber`), partes
   com `pole` e datas ISO nos movimentos e nas tabelas do recurso.
 - **Ciência só informada** (regra do Gabriel, 30/11/2026, todos os portais): nenhuma tool recusa por ciência e não

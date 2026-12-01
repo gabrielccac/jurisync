@@ -84,7 +84,7 @@ def test_parties_group_every_lawyer_under_a_party(name):
 
 def test_cover_phases_and_index_of_the_process():
     cover = parsers.cover(next(answer for answer in answers("stj_cpe_processo.json", "") if isinstance(answer, dict)))
-    assert valid_number(cover["processNumber"]) and cover["cnj"] == cover["processNumber"]
+    assert valid_number(cover["processNumber"])
     assert REGISTRO.fullmatch(cover["registro"])
     assert cover["class"] and cover["classAbbreviation"] and cover["origin"]["abbreviation"]
     assert cover["rapporteurs"] and cover["subjects"] and cover["status"]

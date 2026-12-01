@@ -3,8 +3,7 @@
 The CPE answers JSON; these functions keep the fields a lawyer reads and drop the rest (party CPF/CNPJ, internal
 sequence numbers that only feed other CPE calls, the registration data of the logged-in lawyer).
 
-Dates go out in the common format (docs/padroes.md): ISO in Brasília time, null when empty, and for one cycle the
-portal's own text in ``<field>Text`` when the value changed. The lists stamp UTC (``2026-10-22T03:00:00.000+0000`` is
+Dates are ISO in Brasília time and null when empty. The lists stamp UTC (``2026-10-22T03:00:00.000+0000`` is
 midnight in Brasília), so a phase stamped after 21h is the next day in UTC; the cover and the phases send local time.
 """
 
@@ -67,7 +66,7 @@ def record(row):
         "registro": mask_registro(row.get("numeroRegistro")),
         "process": f"{row.get('siglaClasse', '')} {row.get('numeroProcessoClasse', '')}".strip(),
         "uf": row.get("uf"),
-        "cnj": mask_cnj(row.get("numeroUnico")),
+        "processNumber": mask_cnj(row.get("numeroUnico")),
     }
 
 
@@ -100,10 +99,8 @@ def local_date(value):
 
 
 def dated(item, key, value, convert=instant):
-    """Set ``item[key]`` to the converted date; the portal's text stays in ``<key>Text`` for one cycle when it differs."""
+    """Set the date in the item in the format selected by the caller."""
     item[key] = convert(value)
-    if value not in (None, "") and item[key] != value:
-        item[f"{key}Text"] = value
     return item
 
 
@@ -112,21 +109,18 @@ def party(pole, role, name):
 
 
 def process_row(row):
-    """One row of the "my processes" list. ``cnj``, ``plaintiff`` and ``defendant`` stay for one cycle."""
+    """One row of the "my processes" list."""
     number = mask_cnj(row.get("numeroUnico"))
     item = {
         "processNumber": number,
         "registro": mask_registro(row.get("numeroRegistro")),
         "process": row.get("processo"),
-        "cnj": number,
         "active": row.get("tramitando") == "S",
         "parties": [
             party(pole, None, row.get(key))
             for pole, key in (("active", "nomeParteAutora"), ("passive", "nomeParteRe"))
             if row.get(key)
         ],
-        "plaintiff": mask_cpf(row.get("nomeParteAutora")),
-        "defendant": mask_cpf(row.get("nomeParteRe")),
         "lastPhase": row.get("textoFase"),
         "court": row.get("orgaoJulgador"),
         "rapporteur": row.get("ministroRelator"),
@@ -161,7 +155,6 @@ def cover(data):
         "process": data.get("nomeCompleto") or data.get("nome"),
         "class": classe.get("nomeClasse"),
         "classAbbreviation": classe.get("sigla"),
-        "cnj": number,
         "origin": {
             "court": origin.get("nome"),
             "abbreviation": origin.get("sigla"),
@@ -192,14 +185,13 @@ def phase(row):
 
 
 def party_groups(rows):
-    """Parties as ``{pole, role, name, lawyers}`` (``side`` is the old name of ``pole``, kept for one cycle). The
-    CPE lists the lawyers right after the party, or the run of parties, they act for; every party of that run gets
+    """The CPE lists the lawyers right after the party, or run of parties, they act for. Every party of that run gets
     them. Lawyers listed before any party make an entry of their own, with pole ``other``."""
     groups, run, after_lawyer = [], [], False
     for row in rows or []:
         if row.get("tipo") == "Advogado":
             if not run:
-                run = [{**party("other", None, None), "side": None, "lawyers": []}]
+                run = [{**party("other", None, None), "lawyers": []}]
                 groups.append(run[0])
             for item in run:
                 item["lawyers"].append({"name": mask_cpf(row.get("nome")), "oab": row.get("codigoOAB")})
@@ -207,10 +199,9 @@ def party_groups(rows):
             continue
         if after_lawyer:
             run, after_lawyer = [], False
-        side = POLES.get(row.get("indicadorAutorReu"))
+        pole = POLES.get(row.get("indicadorAutorReu"), "other")
         item = {
-            **party(side or "other", row.get("descricaoTipoParte") or row.get("siglaTipoParte"), row.get("nome")),
-            "side": side,
+            **party(pole, row.get("descricaoTipoParte") or row.get("siglaTipoParte"), row.get("nome")),
             "lawyers": [],
         }
         groups.append(item)

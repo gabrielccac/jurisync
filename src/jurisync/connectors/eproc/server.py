@@ -41,7 +41,7 @@ from jurisync.core.mcp import (
     serve,
     tool_errors,
 )
-from jurisync.core.responses import DATES, ENVELOPE, dated, listing
+from jurisync.core.responses import DATES, ENVELOPE, iso_dates, listing
 from jurisync.core.session_pool import SessionExpired, SessionPool
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
@@ -116,7 +116,7 @@ def create_server(keys=None):
         With ``process_number`` only that process' rows stay (``filtros.by_process``)."""
         result, total = by_process(result, process_number)
         for item in result["items"]:
-            dated(item, *dates)
+            iso_dates(item, *dates)
         pagination = result.get("pagination") or {}
         pages = page_count(pagination) or 0
         more = None
@@ -230,7 +230,7 @@ def create_server(keys=None):
             ),
         )
         for hearing in result.get("audiencias") or []:
-            dated(hearing, "start", "end")
+            iso_dates(hearing, "start", "end")
         return result
 
     @server.tool(
@@ -491,20 +491,20 @@ def create_server(keys=None):
                 **context,
             ),
         )
-        dated((result.get("metadata") or {}).get("cover") or {}, "filedAt")
+        iso_dates((result.get("metadata") or {}).get("cover") or {}, "filedAt")
         for document in result.get("documentInventory") or []:
-            dated(document, "date")
+            iso_dates(document, "date")
         for event in result.get("timeline") or []:
-            dated(event, "dateTime")
+            iso_dates(event, "dateTime")
         for hearing in result.get("audiencias") or []:
-            dated(hearing, "start", "end")
+            iso_dates(hearing, "start", "end")
         for prazo in result.get("prazos") or []:
-            dated(prazo, "dateTime")
+            iso_dates(prazo, "dateTime")
         block = result.get("ciencia") or {}
         for row in block.get("intimacoes") or []:
-            dated(row, *QUEUE_DATES)
+            iso_dates(row, *QUEUE_DATES)
         for marker in block.get("eventos") or []:
-            dated(marker, "dateTime")
+            iso_dates(marker, "dateTime")
         return result
 
     return server

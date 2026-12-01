@@ -2,8 +2,8 @@
 
 The adapters keep the portal's own shapes, which their ciência checks read (Brazilian dates, ``partes`` by role, the
 short TJGO number). What a tool returns goes through here: ``processNumber`` on every item of a process (the CNJ; on
-TJGO lists, which show only the short number, that number, with ``shortNumber``), ISO dates with ``<field>Text``
-keeping the portal's text for one cycle, empty dates as null, parties as ``[{pole, role, name}]`` with any CPF masked,
+TJGO lists, which show only the short number, that number, with ``shortNumber``), ISO dates,
+empty dates as null, parties as ``[{pole, role, name}]`` with any CPF masked,
 and the list envelope (``returned``, ``total``, ``next``) within the answer budget.
 """
 
@@ -12,7 +12,7 @@ import re
 from jurisync.connectors.projudi import tjgo_desk
 from jurisync.core import cnj
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import compact, dated, slice_budget
+from jurisync.core.responses import compact, iso_dates, slice_budget
 
 # Every date a Projudi row or process carries, in any portal. A key holding something else (a flag, a duration) is
 # left alone: only text or null is converted.
@@ -77,8 +77,8 @@ def party(role, name, **extra):
 
 
 def dates(item):
-    """``item`` with its dates in ISO (``responses.dated``), nested intimações, sessions and publications included."""
-    dated(item, *(key for key in DATES if isinstance(item.get(key), str) or (key in item and item[key] is None)))
+    """``item`` with its dates in ISO (``responses.iso_dates``), nested intimações, sessions and publications included."""
+    iso_dates(item, *(key for key in DATES if isinstance(item.get(key), str) or (key in item and item[key] is None)))
     for key in NESTED:
         for nested in item.get(key) or []:
             if isinstance(nested, dict):
@@ -109,24 +109,23 @@ def short_number(number):
 
 
 def row(item):
-    """One list row in the common format: ``processNumber``, ISO dates and ``parties`` beside the portal's ``partes``
-    (kept for one cycle). TJGO rows name their process in ``process`` (Diário) or ``number`` (own processes)."""
+    """One list row in the common format: ``processNumber``, ISO dates and ``parties``."""
     item = dict(item)
+    number, process = item.pop("number", None), item.pop("process", None)
     if not item.get("processNumber"):
-        item.update(number_fields(item.get("process") or item.get("number")))
-    if isinstance(item.get("partes"), list):
-        item["parties"] = [
-            party(entry.get("role"), name) for entry in item["partes"] for name in entry.get("names") or []
-        ]
+        item.update(number_fields(process or number))
+    partes = item.pop("partes", None)
+    if isinstance(partes, list):
+        item["parties"] = [party(entry.get("role"), name) for entry in partes for name in entry.get("names") or []]
     elif isinstance(item.get("parties"), list):
         item["parties"] = [party(entry.get("role"), entry.get("name")) for entry in item["parties"]]
     return dates(item)
 
 
 def process(result):
-    """A process answer (``projudi_get_process``) in the common format: ``processNumber`` (``number`` kept for one
-    cycle), ``shortNumber`` on TJGO, parties with their pole and ISO dates in movements and in the recurso's lists."""
-    number = result.get("number")
+    """A process answer (``projudi_get_process``) in the common format: ``processNumber``,
+    ``shortNumber`` on TJGO, parties with their pole and ISO dates in movements and in the recurso's lists."""
+    number = result.pop("number", None)
     result["processNumber"] = number
     if result.get("portal") == "tjgo-1g":
         result["shortNumber"] = short_number(number)

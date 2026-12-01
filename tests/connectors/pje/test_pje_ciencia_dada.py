@@ -1,4 +1,4 @@
-"""The PJe {por, em} of each expediente is cienciaDada; ciencia stays for one cycle as its old name."""
+"""The PJe {por, em} of each expediente is cienciaDada."""
 
 import asyncio
 import unittest
@@ -16,13 +16,15 @@ class CienciaDadaTest(unittest.TestCase):
         with mock.patch.object(server.sessions, "run", return_value=result):
             answer = asyncio.run(server.create_server().call_tool("pje_list_intimacoes", {"portal": "trf5-1g"}))
         first, second = answer.structured_content["inboxes"][0]["rows"]
-        self.assertEqual((first["cienciaDada"], first["ciencia"]), (GIVEN, GIVEN))
+        self.assertEqual(first["cienciaDada"], GIVEN)
+        self.assertNotIn("ciencia", first)
         self.assertNotIn("cienciaDada", second)
 
     def test_process_expedientes_carry_ciencia_dada(self):
         items = [{"expedienteId": "1", "atoPath": None, "ciencia": GIVEN}]
         (item,) = process._expedientes(items)["items"]
-        self.assertEqual((item["cienciaDada"], item["ciencia"]), (GIVEN, GIVEN))
+        self.assertEqual(item["cienciaDada"], GIVEN)
+        self.assertNotIn("ciencia", item)
 
 
 if __name__ == "__main__":

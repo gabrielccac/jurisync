@@ -20,7 +20,7 @@ from jurisync.connectors.eproc.parsers import _href, _list_pagination, form_fiel
 from jurisync.core import cnj
 from jurisync.core.errors import InputError, PortalError
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import BUDGET, compact, dated, listing
+from jurisync.core.responses import BUDGET, compact, iso_dates, listing
 
 MAX_SEARCH_PAGES = 5
 FORM = "form#frmProcessoListaAjax"
@@ -208,7 +208,7 @@ def _row(headers, cells):
             (cnj.NUMBER.search(text(cell)) for cell in cells if cell.select_one('a[href*="processo_selecionar"]')), None
         )
         item["processNumber"] = link.group(0) if link else None
-    return dated(item, "filedAt", "lastEventAt") if item["processNumber"] else None
+    return iso_dates(item, "filedAt", "lastEventAt") if item["processNumber"] else None
 
 
 def _json_table(body):

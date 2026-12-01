@@ -283,7 +283,7 @@ class ReadTest(Base):
 
     def test_list_processes_keeps_active_and_archived_apart(self):
         active = server.list_processes(self.session, False, None)
-        self.assertEqual([item["number"] for item in active["processes"]], [N1, N2])
+        self.assertEqual([item["processNumber"] for item in active["processes"]], [N1, N2])
         first = active["processes"][0]
         self.assertEqual(first["court"], "1ª VARA CÍVEL DE MACAPÁ")
         self.assertEqual(first["nextDeadline"]["purpose"], "MANIFESTAÇÃO")
@@ -293,18 +293,18 @@ class ReadTest(Base):
         )
         self.assertNotIn("000.000.000-00", json.dumps(active, ensure_ascii=False))
         archived = server.list_processes(self.session, True, None)
-        self.assertEqual([item["number"] for item in archived["processes"]], [N3])
-        self.assertEqual(server.list_processes(self.session, False, "empresa ré")["count"], 2)
-        self.assertEqual(server.list_processes(self.session, False, "00002022220248030002")["count"], 1)
+        self.assertEqual([item["processNumber"] for item in archived["processes"]], [N3])
+        self.assertEqual(server.list_processes(self.session, False, "empresa ré")["returned"], 2)
+        self.assertEqual(server.list_processes(self.session, False, "00002022220248030002")["returned"], 1)
         self.assert_read_only()
 
     def test_list_processes_uses_the_common_envelope_and_iso_dates(self):
         active = server.list_processes(self.session, False, None)
-        self.assertEqual((active["returned"], active["total"], active["next"], active["count"]), (2, 2, None, 2))
+        self.assertEqual((active["returned"], active["total"], active["next"]), (2, 2, None))
         first = active["processes"][0]
-        self.assertEqual((first["processNumber"], first["number"]), (N1, N1))
+        self.assertEqual(first["processNumber"], N1)
         self.assertEqual(first["lastMovement"]["date"], "2026-11-10T14:22:00")
-        self.assertEqual(first["lastMovement"]["dateText"], "2026-11-10 14:22:00")
+        self.assertNotIn("dateText", first["lastMovement"])
         self.assertEqual(first["nextDeadline"]["date"], "2026-11-25T23:59:59")
         filtered = server.list_processes(self.session, False, "00002022220248030002")
         self.assertEqual(
@@ -317,7 +317,7 @@ class ReadTest(Base):
             self.assertEqual(
                 ([item["processNumber"] for item in first["processes"]], first["next"]), ([N1], {"offset": 1})
             )
-            self.assertEqual((first["returned"], first["count"]), (1, 2))  # count stays the old total for one cycle
+            self.assertEqual((first["returned"], first["total"]), (1, 2))
             rest = server.list_processes(self.session, False, None, **first["next"])
         self.assertEqual(([item["processNumber"] for item in rest["processes"]], rest["next"]), ([N2], None))
         self.assertEqual(rest["total"], 2)
@@ -325,7 +325,7 @@ class ReadTest(Base):
     def test_get_process_flags_the_movement_of_an_unread_comunicacao(self):
         data, files, pending = process.load_process(self.session, N1)
         result = server._public_process((data, files, pending), True)
-        self.assertEqual(result["number"], N1)
+        self.assertEqual(result["processNumber"], N1)
         self.assertEqual([m["movementId"] for m in result["movements"]], ["7003", "7002", "7001"])
         self.assertTrue(result["movements"][0]["pendingCiencia"])
         self.assertNotIn("pendingCiencia", result["movements"][1])  # its comunicação was read
@@ -564,7 +564,7 @@ class ServerTest(Base):
         http.routes[("GET", api("autos/buscar-autos-pesssoa-esta-envolvida"))] = [expired, "envolvido_0"]
         with mock.patch.object(server, "sessions", pool):
             result = server.call(lambda session: server.list_processes(session, False, None))
-        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["total"], 2)
         self.assertEqual(len(http.calls(api("publico/login"))), 2)
 
     def test_rejected_login_is_not_retried(self):

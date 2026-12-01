@@ -41,13 +41,10 @@ reconhece links de `processo.`, `ww2.` e `cpe.web.stj.jus.br` e o CNJ J=3 TR=00 
   `next`. Em processos, `total` é o `qtdTotalProcessos` do CPE e `next` é `{page}`; no DJe o CPE não dá total
   (`null`) e `next` aparece quando a página veio cheia.
 - **`processNumber`** (CNJ com pontuação) em processos, no `stj_get_process`, nas intimações e no DJe. O DJe só traz o
-  registro: o número vem dos primeiros 100 processos do advogado (uma requisição) e fica `null` fora deles. `cnj`
-  fica por um ciclo.
+  registro: o número vem dos primeiros 100 processos do advogado (uma requisição) e fica `null` fora deles.
 - **Datas** em ISO no horário de Brasília. As listas do CPE carimbam UTC (`...T03:00:00.000+0000` é meia-noite em
-  Brasília): uma fase depois das 21 h caía no dia seguinte. Capa e fases já vêm no horário local. O texto do portal
-  fica em `<campo>Text` por um ciclo quando o valor muda.
-- **Partes** `{pole, role, name}` com `mask_cpf` no nome. No processo, `lawyers` continua em cada parte e `side`
-  (nome antigo de `pole`) fica por um ciclo; na lista, `role` é `null` e `plaintiff`/`defendant` ficam por um ciclo.
+  Brasília): uma fase depois das 21 h caía no dia seguinte. Capa e fases já vêm no horário local.
+- **Partes** `{pole, role, name}` com `mask_cpf` no nome. Na consulta de processo, cada parte inclui `lawyers`. Na lista, `role` é `null`.
   CPF/CNPJ das partes continuam fora.
 - **Intimações**:
   - Vista em aberto no CPE: `desconhecida`, com `cienciaPendente: null` e uma `nota`. Nenhuma vista foi vista ao vivo,

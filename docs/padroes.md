@@ -188,7 +188,6 @@ Helpers em `jurisync.core.responses`:
   marca cada texto cortado com `truncated: {shown, total, nextOffset}`; a tool aceita `offset` para ler o resto
   (`pje_read_documents`). Tool sem `offset` usa `fitted`: um documento lido sozinho fica com o limite do conector e
   vários repartem `TEXT_BUDGET`, com uma `note` mandando ler menos documentos por chamada.
-  `textTruncated` continua para clientes antigos.
 - **Listas:** `listing(items, key=..., total=..., more=...)` dá `{<key>: [...], returned, total, next}`; `total` é o
   que o portal informa (ou `null`, também quando um filtro local o torna desconhecido) e `next` são os argumentos a
   trocar na mesma chamada, mantendo todos os outros como estavam, para ler o resto (`{"maxPages": 10}`), ou `null`
@@ -212,28 +211,21 @@ Helpers em `jurisync.core.responses`:
   `Office`. Antes de mexer em descrição, schema ou `instructions`, rode o eval de `tests/evals/tool_choice`.
 - **Número do processo:** todo item que é de um processo traz `processNumber` (CNJ com pontuação). As listas do
   Projudi TJGO só mostram o número curto (`0000000-00`): ali `processNumber` é esse número, repetido em `shortNumber`,
-  que as tools aceitam; o `projudi_get_process` do TJGO traz o CNJ e o `shortNumber`. Nas linhas do
-  Eproc (filas, Relação de Processos, pautas e audiências) `number` continua por um ciclo como cópia.
+  que as tools aceitam; o `projudi_get_process` do TJGO traz o CNJ e o `shortNumber`.
 - **Partes:** `parties: [{pole, role, name, taxId?}]`; `pole` é `active`, `passive` ou `other`,
   `role` o papel processual (ou `null` onde a lista só mostra os dois lados) e `taxId` sai com o CPF mascarado
-  (`core.redaction.mask_cpf`). No PJe, as listas mantêm `partes` (texto do painel) e o `pje_get_process` mantém o
-  dicionário antigo em `partiesByPole` por um ciclo. O Eproc já usa `role`, `name` e `taxId`; `pole` por enquanto só
-  na Relação de Processos.
+  (`core.redaction.mask_cpf`). No PJe, o Acervo e a consulta de processo usam `parties`. O Eproc usa `role`,
+  `name` e `taxId`; a Relação de Processos informa `pole` e devolve `role: null`.
 - **Ciência pendente:** linha de lista de intimações traz `cienciaPendente` (booleano), como no PJe e no Projudi; no
   Eproc é `true` nas filas `pending*` e `art334`. Vale para a linha; o bloco `ciencia` da leitura olha o processo
   inteiro, então uma linha `false` não garante que nenhum documento do processo esteja ligado a ciência pendente.
-- **camelCase:** chave de resposta é camelCase. No PJe, `responses.camel` renomeia as chaves snake_case. Exceção à
-  regra de duplicar por um ciclo: só as chaves do nível de cima e de objetos únicos (`metadata`, `pagination`...)
-  mantêm o nome antigo; dentro de coleções repetidas (`timeline`, `movementCandidates`, documentos) e numa chave
-  que guarda lista há só o nome novo, porque a cópia dobraria a resposta e estouraria o orçamento. Dicts cujas
-  chaves são dados (`partiesByPole`, `responses.DATA_KEYS`) não mudam. O orçamento e o `fit_texts` medem a
-  resposta já em camelCase. No `pje_get_process`, `filedAt`, `lastDistribution` e `timeline[].date`
-  saem em ISO, enquanto `filed_at`, `last_distribution` e `timeline[].dateText` guardam o valor antigo: o texto da
-  página no painel JSF ("19 jun. 2025") e, no PJe-JT (kz), o ISO que `filed_at` já trazia.
+- **camelCase:** chave de resposta é camelCase. No PJe, `responses.camel` converte chaves snake_case antes de medir
+  o orçamento e aplicar `fit_texts`. Em `pje_get_process`, `metadata.filedAt`, `metadata.lastDistribution`,
+  `timeline[].date` e `movementCandidates[].date` saem em ISO.
 - **Datas:** ISO 8601 (`AAAA-MM-DD` ou `AAAA-MM-DDTHH:MM:SS`) em todo campo estruturado, e `null` (nunca `""`) para
   vazio. `iso(valor)` converte a data do portal (`DD/MM/AAAA[ HH:MM[:SS]]`).
 - **`ciencia`** é só o bloco de estado (`core.ciencia.report`). Quem deu a ciência e quando, por expediente do PJe, é
-  `cienciaDada: {por, em}`; o `ciencia` antigo dessas linhas fica por um ciclo.
+  `cienciaDada: {por, em}`.
 - **JSON compacto:** o `JurisyncServer` troca a cópia em texto indentada do SDK pelo mesmo JSON sem espaços (25-33%
   menor), sem mudar o `structuredContent`.
 - Retorno de tool é um `dict` com `success`; texto vindo de portal leva o `notice` de evidência não confiável;

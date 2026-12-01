@@ -24,7 +24,7 @@ from jurisync.core.documents import file_format, validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import iso
+from jurisync.core.responses import capped_text, iso
 
 MAX_TEXT_CHARACTERS = 60_000
 DOCUMENT_ID = re.compile(r"[0-9]{1,20}(?:-[0-9]{1,3})?")
@@ -72,19 +72,11 @@ def _text(value):
 
 
 def _dated(item, *keys):
-    """``responses.dated`` for the portal's ``AAAA-MM-DD HH:MM:SS`` too: ISO with a ``T``, the portal's text kept in
-    ``<key>Text`` for one cycle (docs/padroes.md)."""
+    """Convert the portal's dates and space-separated timestamps to ISO."""
     for key in keys:
-        value = item.get(key)
-        if value is None:
-            continue
-        text = iso(value)
-        if text is None:  # blank text: nothing to convert (re.sub would fail on None)
-            continue
-        converted = PORTAL_DATETIME.sub(r"\1T\2", text)
-        if converted != value:
-            item[f"{key}Text"] = value
-        item[key] = converted
+        if key in item:
+            text = iso(item[key])
+            item[key] = PORTAL_DATETIME.sub(r"\1T\2", text) if text else None
     return item
 
 
@@ -122,7 +114,6 @@ def header(cabecalho):
         {
             "processId": _id(cabecalho.get("id")),
             "processNumber": _text(cabecalho.get("numero_cnj")),
-            "number": _text(cabecalho.get("numero_cnj")),
             "class": _text(cabecalho.get("classe")),
             "rite": _text(cabecalho.get("rito")),
             "district": _text(cabecalho.get("comarca")),
@@ -378,7 +369,6 @@ def load_process(session, process_number, documents=True):
         )
     process = header(detail.get("cabecalho"))
     process.setdefault("processNumber", number)
-    process.setdefault("number", number)
     process.setdefault("processId", autos_id)
     poles = {item["name"]: item.get("pole") for item in process.get("parties", []) if item.get("name")}
     cover_rows = [cover(row, poles) for row in detail.get("capa") or [] if isinstance(row, dict)]
@@ -447,7 +437,7 @@ def read_documents(session, process_number, document_ids):
         if content is None:
             result["extractionStatus"] = content_type
             continue
-        status, text = extract_document_text(content, content_type, process["number"], allow_unnumbered=True)
+        status, text = extract_document_text(content, content_type, process["processNumber"], allow_unnumbered=True)
         if status == "session_expired":
             raise client.TucujurisSessionExpired("Tucujuris answered its login page instead of a document")
         result.update(
@@ -456,11 +446,10 @@ def read_documents(session, process_number, document_ids):
                 "format": file_format(content, content_type),
                 "bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
-                "text": text[:MAX_TEXT_CHARACTERS],
-                "textTruncated": len(text) > MAX_TEXT_CHARACTERS,
+                **capped_text(text, MAX_TEXT_CHARACTERS),
             }
         )
-    return process["number"], results, ciencia_of(process, selected)
+    return process["processNumber"], results, ciencia_of(process, selected)
 
 
 def download_document(session, process_number, document_id):
@@ -476,7 +465,7 @@ def download_document(session, process_number, document_id):
     if content is None:
         return {**result, "saved": False, "reason": content_type}
     kind = file_format(content, content_type)
-    status, _ = extract_document_text(content, content_type, process["number"], allow_unnumbered=True)
+    status, _ = extract_document_text(content, content_type, process["processNumber"], allow_unnumbered=True)
     if status == "session_expired":
         raise client.TucujurisSessionExpired("Tucujuris answered its login page instead of a document")
     result.update(
@@ -492,7 +481,7 @@ def download_document(session, process_number, document_id):
     extension = {"pdf": "pdf", "html": "html"}.get(kind, (file["extension"] or "bin").lower()[:5])
     if not re.fullmatch(r"[a-z0-9]{1,5}", extension):
         extension = "bin"
-    result["savedAs"] = save_document(f"{_digits(process['number'])}_{file['id']}.{extension}", content)
+    result["savedAs"] = save_document(f"{_digits(process['processNumber'])}_{file['id']}.{extension}", content)
     result["saved"] = True
     return result
 

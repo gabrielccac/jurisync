@@ -75,7 +75,6 @@ def list_processes(session, archived, query, offset=0):
         "portal": client.PORTAL,
         "archived": archived,
         **listing(shown, key="processes", total=None if query else len(items), more=more),
-        "count": len(items),
     }
 
 
@@ -89,7 +88,6 @@ def list_documents(session, process_number, movement_id):
     return {
         "success": True,
         "processNumber": data["processNumber"],
-        "number": data["number"],
         "movementId": movement_id,
         "documents": [process.public_file(file, data) for file in files.values()],
         "pendingCienciaMovements": data["pendingCienciaMovements"],
@@ -106,9 +104,9 @@ def create_server():
         name="tucujuris_list_processes",
         title="List Tucujuris processes",
         description=(
-            "List the account's TJAP processes ('Meus processos'): processNumber (number is its old name, kept for one "
-            "cycle), class, court, parties ([{pole, role, name}]), involvement, last movement, next deadline. "
-            f"{ENVELOPE} count keeps, for one cycle, its old meaning: every process found (all pages). lastMovement.date and nextDeadline.date: {DATES} "
+            "List the account's TJAP processes ('Meus processos'): processNumber, class, court, parties "
+            "([{pole, role, name}]), involvement, last movement, next deadline. "
+            f"{ENVELOPE} lastMovement.date and nextDeadline.date: {DATES} "
             "Read-only."
         ),
         annotations=READ_ONLY,

@@ -69,9 +69,9 @@ class HearingListTest(unittest.TestCase):
         self.assertTrue(parsed["pagination"]["complete"])
         item = parsed["items"][0]
         self.assertEqual(
-            {key: item[key] for key in ("number", "court", "event", "location", "start", "end", "observation")},
+            {key: item[key] for key in ("processNumber", "court", "event", "location", "start", "end", "observation")},
             {
-                "number": "0000001-23.2026.8.13.0024",
+                "processNumber": "0000001-23.2026.8.13.0024",
                 "court": "5ª Vara Cível da Comarca de Exemplo",
                 "event": "Audiência de Instrução e Julgamento designada conduzida por Juiz(a)",
                 "location": "sala de audiências 5ª Vara Cível",
@@ -84,7 +84,7 @@ class HearingListTest(unittest.TestCase):
             item["parties"],
             [{"role": "AUTOR", "name": "FULANO DE TAL"}, {"role": "RÉU", "name": "BANCO EXEMPLO S.A."}],
         )
-        self.assertEqual(item["processNumber"], item["number"])
+        self.assertNotIn("number", item)
 
     def test_an_empty_list_is_complete_and_another_page_is_not(self):
         self.assertEqual(parse_hearing_list(page(), BASE)["pagination"]["totalItems"], 0)
@@ -167,10 +167,10 @@ class HearingSituationsTest(unittest.TestCase):
             (result["situation"], result["returned"], result["total"], result["next"]), ("held", 2, 2, None)
         )
         first = result["audiencias"][0]
-        self.assertEqual((first["kind"], first["processNumber"], first["number"]), ("conciliacao", SECOND, SECOND))
+        self.assertEqual((first["kind"], first["processNumber"]), ("conciliacao", SECOND))
         self.assertEqual(
-            (first["start"], first["startText"], first["end"], first["date"]),
-            ("2026-05-20T09:30:00", "20/05/2026 09:30:00", "2026-05-20T17:00:00", "2026-05-20"),
+            (first["start"], first["end"], first["date"]),
+            ("2026-05-20T09:30:00", "2026-05-20T17:00:00", "2026-05-20"),
         )
 
     def test_kind_and_process_number_narrow_the_read(self):

@@ -376,7 +376,8 @@ def test_the_push_tool_answers_in_the_common_format(monkeypatch):
         server.create_server().call_tool("pje_list_watched_processes", {"portal": "trf5-1g", "limit": 1})
     ).structured_content
     (row,) = answer["items"]
-    assert (row["registeredAt"], row["registeredAtText"]) == ("2026-11-10T09:30:00", "10/11/2026 09:30")
+    assert row["registeredAt"] == "2026-11-10T09:30:00"
+    assert "registeredAtText" not in row
     assert row["alternateEmail"] == "f***@example.com" and row["observation"] is None
     assert (answer["returned"], answer["total"], answer["next"]) == (1, 3, {"offset": 1})
 

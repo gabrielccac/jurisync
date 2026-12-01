@@ -35,8 +35,8 @@ class ProcessReportTests(unittest.TestCase):
     def test_report_has_distinct_columns_parties_and_pagination(self):
         result = parse_lawyer_process_report(REPORT, BASE)
         item = result["items"][0]
-        self.assertEqual(item["number"], "0000001-23.2026.4.06.3800")
-        self.assertEqual(item["processNumber"], item["number"])
+        self.assertEqual(item["processNumber"], "0000001-23.2026.4.06.3800")
+        self.assertNotIn("number", item)
         self.assertEqual(item["court"], "JUÍZO1")
         self.assertEqual(item["subject"], "Pessoa com deficiência")
         self.assertEqual(item["lastEventAt"], "13/10/2026 17:40:13")
@@ -44,9 +44,9 @@ class ProcessReportTests(unittest.TestCase):
         self.assertEqual(
             item["parties"],
             [
-                {"pole": "active", "role": "AUTOR", "name": "Autora Um"},
-                {"pole": "active", "role": "AUTOR", "name": "Autor Dois"},
-                {"pole": "passive", "role": "REU", "name": "INSS"},
+                {"pole": "active", "role": None, "name": "Autora Um"},
+                {"pole": "active", "role": None, "name": "Autor Dois"},
+                {"pole": "passive", "role": None, "name": "INSS"},
             ],
         )
         self.assertEqual(result["filters"], {"status": "Todos", "includeClosed": False, "prazo": None})
@@ -132,7 +132,7 @@ class ProcessReportTests(unittest.TestCase):
         session = Session(*[page(n, i) for i, n in enumerate(numbers)])
         result = report.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=5)
         self.assertTrue(result["success"])
-        self.assertEqual([item["number"] for item in result["items"]], numbers)
+        self.assertEqual([item["processNumber"] for item in result["items"]], numbers)
         self.assertEqual(result["pagination"]["totalItems"], 3)
         self.assertEqual(result["pagination"]["totalPages"], 3)
         self.assertEqual(result["pagination"]["pagesRead"], 3)

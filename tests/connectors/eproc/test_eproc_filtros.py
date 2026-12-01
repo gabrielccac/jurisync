@@ -149,7 +149,7 @@ class IntimationDateTests(unittest.TestCase):
         )
         self.assertEqual([method for method, *_ in session.calls], ["GET", "POST"])
         self.assertEqual(dict(session.calls[1][2])["dataInicioField"], "01/11/2026")
-        self.assertEqual([item["number"] for item in result["items"]], [FILTERED])
+        self.assertEqual([item["processNumber"] for item in result["items"]], [FILTERED])
 
 
 class ReportPagerTests(unittest.TestCase):
@@ -170,7 +170,7 @@ class ReportPagerTests(unittest.TestCase):
         numbers = [FIRST, FILTERED, "5000003-00.2026.4.06.3800"]
         session, result = self.read(*(self.report(number, i) for i, number in enumerate(numbers)))
         self.assertIsNone(result["pagination"]["totalPages"])
-        self.assertEqual([item["number"] for item in result["items"]], numbers)
+        self.assertEqual([item["processNumber"] for item in result["items"]], numbers)
         self.assertEqual([method for method, *_ in session.calls], ["GET", "POST", "POST"])
         self.assertEqual(dict(session.calls[2][2])["hdnInfraPaginaAtual"], "2")
         self.assertEqual((result["pagination"]["pagesRead"], result["pagination"]["complete"]), (3, True))

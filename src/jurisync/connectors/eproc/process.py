@@ -324,7 +324,7 @@ def fetch_process(
                 **{
                     key: value
                     for key, value in detail.items()
-                    if key not in {"parties", "events", "documents", "eventRequest"}
+                    if key not in {"number", "parties", "events", "documents", "eventRequest"}
                 },
                 # Counts cover every loaded event page, not just the first one.
                 "eventCount": len(events),

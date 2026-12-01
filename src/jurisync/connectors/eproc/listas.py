@@ -17,7 +17,7 @@ from jurisync.connectors.eproc.parsers import form_fields, parse_panel, text
 from jurisync.core import cnj
 from jurisync.core.errors import NotSupported, PortalError
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import dated, listing, slice_budget
+from jurisync.core.responses import iso_dates, listing, slice_budget
 
 MESSAGES_ACTION = "caixa_mensagem_listar"
 # The tool's status argument -> the value of the page's rdoFiltro radio.
@@ -94,7 +94,7 @@ def parse_messages(html):
         if len(cells) != 3:
             return None
         items.append(
-            dated(
+            iso_dates(
                 {"sentAt": text(cells[0]), "title": mask_cpf(text(cells[1])), "text": mask_cpf(text(cells[2]))},
                 "sentAt",
             )
@@ -203,7 +203,7 @@ def parse_paradas(html):
             if outage is not None:
                 reason, extended, start, end = (cells[index] for index in outage)
                 paradas.append(
-                    dated(
+                    iso_dates(
                         {
                             "description": reason,
                             "prorrogacao": _YES_NO.get(extended.casefold()),
@@ -216,7 +216,7 @@ def parse_paradas(html):
                 )
             else:
                 date, kind = (cells[index] for index in suspension)
-                suspensoes.append(dated({"date": date, "type": kind}, "date"))
+                suspensoes.append(iso_dates({"date": date, "type": kind}, "date"))
     counter = form.select_one('input[name="hdnInfraNroItens"]')
     total = int(counter["value"]) if counter and str(counter.get("value", "")).isdigit() else None
     return {
@@ -310,7 +310,7 @@ def parse_header_table(html, form):
             for header, value in zip(headers, values, strict=True)
             if header.casefold() not in _ACTION_COLUMNS
         }
-        items.append({**item, "columns": dated(columns, *columns)})
+        items.append({**item, "columns": iso_dates(columns, *columns)})
     total = _caption_total(table)
     return {
         "items": items,

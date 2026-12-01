@@ -22,7 +22,7 @@ class FitTextsTest(unittest.TestCase):
         self.assertEqual([len(read["text"]) for read in reads], [100, 24_950, 24_950])
         self.assertNotIn("truncated", reads[0])
         self.assertEqual(reads[1]["truncated"], {"shown": 24_950, "total": 40_000, "nextOffset": 24_950})
-        self.assertTrue(reads[1]["textTruncated"])
+        self.assertNotIn("textTruncated", reads[1])
 
     def test_the_offset_reads_the_rest(self):
         reads = [{"text": "0123456789"}]
@@ -30,10 +30,11 @@ class FitTextsTest(unittest.TestCase):
         self.assertEqual(reads[0]["text"], "456789")
 
     def test_without_an_offset_no_next_offset_is_promised_and_an_earlier_cut_is_kept(self):
-        reads = [{"text": "x" * 30_000, "textTruncated": True}, {"text": "y" * 30_000}, {"text": "z" * 30_000}]
+        reads = [responses.capped_text("x" * 40_000, 30_000), {"text": "y" * 30_000}, {"text": "z" * 30_000}]
         self.assertEqual(responses.fitted(reads)["note"][:16], "Texts were cut t")
         self.assertNotIn("nextOffset", reads[1]["truncated"])
-        self.assertTrue(reads[0]["textTruncated"])
+        self.assertEqual(reads[0]["truncated"], {"shown": len(reads[0]["text"]), "total": 40_000})
+        self.assertNotIn("textTruncated", reads[0])
 
     def test_a_list_has_the_common_envelope(self):
         self.assertEqual(
@@ -58,7 +59,7 @@ class SliceBudgetTest(unittest.TestCase):
 
 
 class CamelTest(unittest.TestCase):
-    def test_single_objects_keep_the_snake_name_and_collections_are_only_renamed(self):
+    def test_snake_case_keys_are_renamed_at_every_depth(self):
         value = {
             "numero_processo": "x",
             "pagination": {"loaded_pages": 2, "loadedPages": 3},
@@ -67,15 +68,14 @@ class CamelTest(unittest.TestCase):
         self.assertEqual(
             responses.camel(value),
             {
-                "numero_processo": "x",
                 "numeroProcesso": "x",
-                "pagination": {"loaded_pages": 2, "loadedPages": 3},
+                "pagination": {"loadedPages": 3},
                 "movementCandidates": [{"typeCode": 1, "nestedItem": {"entryType": "a"}}],
             },
         )
 
-    def test_other_keys_and_data_keyed_dicts_are_left_alone(self):
-        value = {"processNumber": "x", "_private": 1, "Polo_Ativo": 2, "partiesByPole": {"other_interested": []}}
+    def test_non_snake_keys_are_left_alone(self):
+        value = {"processNumber": "x", "_private": 1, "Polo_Ativo": 2}
         self.assertEqual(responses.camel(dict(value)), value)
 
     def test_an_existing_camel_key_wins_whatever_the_order(self):
@@ -84,14 +84,13 @@ class CamelTest(unittest.TestCase):
 
 
 class DatedTest(unittest.TestCase):
-    def test_dates_become_iso_and_the_portal_text_stays_for_a_cycle(self):
+    def test_dates_become_iso_without_an_extra_field(self):
         item = {"requestedAt": "05/11/2026 17:00:38", "deadlineStart": "", "deadlineEnd": "2026-12-02", "name": ""}
-        responses.dated(item, "requestedAt", "deadlineStart", "deadlineEnd", "filedAt")
+        responses.iso_dates(item, "requestedAt", "deadlineStart", "deadlineEnd", "filedAt")
         self.assertEqual(
             item,
             {
                 "requestedAt": "2026-11-05T17:00:38",
-                "requestedAtText": "05/11/2026 17:00:38",
                 "deadlineStart": None,
                 "deadlineEnd": "2026-12-02",
                 "name": "",

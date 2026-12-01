@@ -314,19 +314,20 @@ def _expedientes(items, limit=30, *, complete=True):
     """
     if items is None:
         return None
-    items = [
-        {
-            **{k: v for k, v in item.items() if k not in ("atoPath", "respostaPath")},
+    abertos = open_deadlines(items)
+
+    def public_item(item):
+        return {
+            **{k: v for k, v in item.items() if k not in ("atoPath", "respostaPath", "ciencia")},
             "temAto": bool(item["atoPath"]),
             **({"cienciaDada": item["ciencia"]} if "ciencia" in item else {}),
         }
-        for item in items
-    ]
+
     return {
         "total": len(items),
         "complete": complete,
-        "abertos": open_deadlines(items),
-        "items": items[:limit],
+        "abertos": [public_item(item) for item in abertos],
+        "items": [public_item(item) for item in items[:limit]],
         "truncated": len(items) > limit,
     }
 
@@ -359,8 +360,6 @@ def movement_candidates(result):
                     "originCode": movement.get("origin_code"),
                     "documents": documents,
                     "hasDocuments": bool(documents),
-                    # ponytail: attachment-only hint retained for compatibility; replace with semantic triage after real publication mapping.
-                    "needsContext": bool(documents),
                     "contextAssessment": "not_analyzed",
                 }
             )

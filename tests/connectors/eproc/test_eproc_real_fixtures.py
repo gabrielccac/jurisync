@@ -59,7 +59,7 @@ class TjscPendingNotices(RealProcessNumbers):
     def test_rows_carry_number_link_parties_and_request_date(self):
         for item in parsers.parse_process_list(self.html, TJSC):
             self.assert_cnj(item["processNumber"])
-            self.assertEqual(item["number"], item["processNumber"])
+            self.assertNotIn("number", item)
             self.assertTrue(item["url"].startswith(TJSC))
             self.assertEqual(query(item["url"])["acao"], ["processo_selecionar"])
             self.assertTrue(item["id"])
@@ -157,11 +157,9 @@ class Trf4Messages(unittest.TestCase):
         for item in items:
             self.assertTrue(item["title"] and item["text"])
             if item["sentAt"] is None:
-                # The portal leaves Data/Hora empty on some system messages: no date, and no text kept beside it.
-                self.assertNotIn("sentAtText", item)
                 continue
             self.assertRegex(item["sentAt"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
-            self.assertRegex(item["sentAtText"], STAMP)
+            self.assertNotIn("sentAtText", item)
             self.assertNotRegex(item["text"], r"\d{3}\.\d{3}\.\d{3}-\d{2}")
 
 

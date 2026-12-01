@@ -26,7 +26,7 @@ from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import MAX_DOCUMENTS, file_format, validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.mcp import READ_ONLY, SAVES_FILE, JurisyncServer, serve, tool_errors
-from jurisync.core.responses import DATES, ENVELOPE, fitted, listing
+from jurisync.core.responses import DATES, ENVELOPE, capped_text, fitted, listing
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 
@@ -134,7 +134,7 @@ def _known_pieces(session, reference, document_ids):
 
 def read_documents(session, reference, document_ids):
     registro, process, known = _known_pieces(session, reference, document_ids)
-    number = process.get("cnj") or ""
+    number = process.get("processNumber") or ""
     results = []
     for identifier in document_ids:
         piece = known[identifier]
@@ -161,8 +161,7 @@ def read_documents(session, reference, document_ids):
                 "format": file_format(content, content_type),
                 "bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
-                "text": text[:MAX_TEXT_CHARACTERS],
-                "textTruncated": len(text) > MAX_TEXT_CHARACTERS,
+                **capped_text(text, MAX_TEXT_CHARACTERS),
             }
         )
     return {
@@ -417,9 +416,12 @@ def create_server():
         name="stj_list_processes",
         title="List STJ processes",
         description=(
-            "List the lawyer's STJ processes: processNumber (CNJ; cnj is its old name, kept for one cycle), "
-            "registration, class and number, parties [{pole active/passive, role null, name}] (plaintiff and "
-            "defendant kept for one cycle), last phase, court, rapporteur. " + ENVELOPE + " " + DATES + " Read-only."
+            "List the lawyer's STJ processes: processNumber (CNJ), registration, class and number, "
+            "parties [{pole active/passive, role null, name}], last phase, court, rapporteur. "
+            + ENVELOPE
+            + " "
+            + DATES
+            + " Read-only."
         ),
         annotations=READ_ONLY,
     )
@@ -434,8 +436,8 @@ def create_server():
         name="stj_get_process",
         title="Get STJ process",
         description=(
-            "Read one STJ process: cover with processNumber, parties [{pole, role, name, lawyers}] (side is the old "
-            "name of pole, kept for one cycle), phases (newest first) and, with include_documents, the document ids. "
+            "Read one STJ process: cover with processNumber, parties [{pole, role, name, lawyers}], "
+            "phases (newest first) and, with include_documents, the document ids. "
             "Opens no document. ciencia.estado is always 'nenhuma': reading the CPE registers no ciência (STJ "
             "notices give it through the DJEN publication). " + DATES + " Read-only."
         ),

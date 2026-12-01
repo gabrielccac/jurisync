@@ -22,8 +22,7 @@ ENVELOPE_RULE = (
 )
 DATES = "Dates are ISO."
 DATES_RULE = (
-    "Dates: ISO in answers and arguments (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), never DD/MM/AAAA; an empty one is null. "
-    "For one cycle a date the portal wrote otherwise keeps that text in <field>Text."
+    "Dates: ISO in answers and arguments (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), never DD/MM/AAAA; an empty one is null."
 )
 BR_DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?")
 
@@ -84,8 +83,7 @@ def iso(value):
 
 
 def dated(item, *keys):
-    """Put the dates in ``keys`` of ``item`` in ISO (``iso``). A value whose text changes keeps the portal's text
-    under ``<key>Text`` for one cycle (docs/padroes.md), so a reader of the old format still finds it."""
+    """e-SAJ's date format, with the original portal text alongside the ISO date when it changes."""
     for key in keys:
         if key not in item:
             continue
@@ -96,34 +94,32 @@ def dated(item, *keys):
     return item
 
 
+def iso_dates(item, *keys):
+    """Convert the dates already present in the item to ISO."""
+    for key in keys:
+        if key in item:
+            item[key] = iso(item[key])
+    return item
+
+
 SNAKE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
-DATA_KEYS = frozenset({"partiesByPole"})
 
 
-def camel(value, *, single=True):
-    """Put the snake_case keys of ``value`` in camelCase, nested dicts and lists included (docs/padroes.md).
-
-    A key of a single object (the answer and the objects in it) keeps its snake_case name for one cycle beside the new
-    one. Items of a list and a key holding a list are only renamed: a repeated collection, such as a timeline, would
-    double the answer. A camelCase key already there wins. Dicts under ``DATA_KEYS``, whose keys are data (the
-    poles of partiesByPole), are left alone.
-    """
+def camel(value):
+    """Rename snake_case keys recursively. An existing camelCase key wins."""
     if isinstance(value, list):
         for item in value:
-            camel(item, single=False)
+            camel(item)
         return value
     if not isinstance(value, dict):
         return value
     renamed = {}
     for key, item in value.items():
-        if key not in DATA_KEYS:
-            camel(item, single=single and not isinstance(item, list))
-        if key in DATA_KEYS or not SNAKE.fullmatch(key):
+        camel(item)
+        if SNAKE.fullmatch(key):
+            renamed.setdefault(re.sub(r"_([a-z0-9])", lambda found: found[1].upper(), key), item)
+        else:
             renamed[key] = item
-            continue
-        if single and not isinstance(item, list):
-            renamed[key] = item
-        renamed.setdefault(re.sub(r"_([a-z0-9])", lambda found: found[1].upper(), key), item)
     value.clear()
     value.update(renamed)
     return value
@@ -149,11 +145,19 @@ def fitted(documents):
     return {}
 
 
+def capped_text(text, limit):
+    """Text capped by a connector without an offset."""
+    result: dict = {"text": text[:limit]}
+    if len(text) > limit:
+        result["truncated"] = {"shown": limit, "total": len(text)}
+    return result
+
+
 def fit_texts(reads, *, offset=0, limit=None, budget=TEXT_BUDGET, resumable=True):
     """Cut the ``text`` of each read (dict) from ``offset`` so all fit ``budget`` together, each at most ``limit``.
 
     A cut text gets ``truncated: {shown, total, nextOffset}`` (``nextOffset`` only when the tool takes an offset)
-    and ``textTruncated`` mirrors it for older clients. Returns whether any text was cut.
+    and keeps the original total if a connector already capped it. Returns whether this call cut any text.
     """
     texts = [read.get("text") or "" for read in reads]
     wanted = [len(text[offset:]) if limit is None else min(len(text[offset:]), limit) for text in texts]
@@ -163,9 +167,9 @@ def fit_texts(reads, *, offset=0, limit=None, budget=TEXT_BUDGET, resumable=True
             continue
         read["text"] = text[offset : offset + share]
         cut = offset + share < len(text)
-        read["textTruncated"] = cut or bool(read.get("textTruncated"))
         if cut:
-            read["truncated"] = {"shown": share, "total": len(text)}
+            total = read.get("truncated", {}).get("total", len(text))
+            read["truncated"] = {"shown": share, "total": total}
             if resumable:
                 read["truncated"]["nextOffset"] = offset + share
         cut_any = cut_any or cut
