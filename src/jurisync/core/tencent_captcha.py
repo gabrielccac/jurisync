@@ -26,7 +26,6 @@ The result is the answer JSON exactly as the page would put in its field, plus t
 host (the portal session the answer was given in), for the caller to post its login with its own HTTP session.
 """
 
-import base64
 import io
 import json
 import logging
@@ -35,8 +34,8 @@ import re
 import time
 import urllib.parse
 
-from jurisync.core import credentials
-from jurisync.core.awswaf import API, DEFAULT_MODEL, captcha_api_key
+from jurisync.core import captcha, credentials
+from jurisync.core.awswaf import DEFAULT_MODEL, captcha_api_key
 from jurisync.core.session_pool import LoginFailed
 
 log = logging.getLogger("jurisync.tencent_captcha")
@@ -168,33 +167,13 @@ def local_gap(background, piece, top, *, start=0):
     return peaks[0][1], confident, peaks
 
 
-def _png64(image, scale=1):
-    from PIL import Image
-
-    image = image.convert("RGB")
-    if scale != 1:
-        image = image.resize((int(image.width * scale), int(image.height * scale)), Image.Resampling.LANCZOS)
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return base64.b64encode(buffer.getvalue()).decode()
-
-
 def _ask_model(prompt, image, *, api_key, model, timeout=90):
-    from curl_cffi import requests
-
+    png = captcha.picture64(image.convert("RGB"), "PNG")
     content = [
         {"type": "text", "text": prompt},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + _png64(image)}},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}},
     ]
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": content}],
-        "max_tokens": 4096,
-        "reasoning": {"effort": "minimal"},
-    }
-    response = requests.post(API, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=timeout)
-    response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"] or ""
+    return captcha.ask(content, api_key=api_key, model=model, timeout=timeout)
 
 
 def model_gap(background, size, top, *, api_key, model):
@@ -471,8 +450,4 @@ def solve(
 
 def apply(session, cookies):
     """Copy the page's cookies (its session) from the browser into a curl_cffi session."""
-    for cookie in cookies:
-        session.cookies.set(
-            cookie["name"], cookie["value"], domain=cookie.get("domain") or "", path=cookie.get("path") or "/"
-        )
-    return session
+    return captcha.copy_cookies(session, cookies)

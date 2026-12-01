@@ -12,19 +12,17 @@ office on this computer, or else the office's own ``OPENROUTER_API_KEY``; ``JURI
 default model.
 """
 
-import base64
 import io
 import json
 import logging
 import re
 import time
 
-from jurisync.core import credentials
+from jurisync.core import captcha, credentials
 from jurisync.core.session_pool import LoginFailed
 
 log = logging.getLogger("jurisync.awswaf")
 
-API = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "meta/muse-spark-1.3"
 TOKEN_COOKIE = "aws-waf-token"
 MAX_PUZZLES = 6
@@ -82,32 +80,14 @@ def _tiles(png):
     return tiles
 
 
-def _jpeg64(image, scale=2):
-    from PIL import Image
-
-    image = image.resize((image.width * scale, image.height * scale), Image.Resampling.LANCZOS)
-    buffer = io.BytesIO()
-    image.save(buffer, format="JPEG", quality=90)
-    return base64.b64encode(buffer.getvalue()).decode()
-
-
 def pick_tiles(instruction, tiles, *, api_key, model, timeout=90):
     """Ask the vision model which of the 9 tiles match; return 0-based indices."""
-    from curl_cffi import requests
-
     content: list[dict] = [{"type": "text", "text": PROMPT.format(instruction=instruction)}]
     for index, tile in enumerate(tiles, 1):
+        jpeg = captcha.picture64(tile, "JPEG", scale=2, quality=90)
         content.append({"type": "text", "text": f"Tile {index}:"})
-        content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + _jpeg64(tile)}})
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": content}],
-        "max_tokens": 4096,
-        "reasoning": {"effort": "minimal"},
-    }
-    response = requests.post(API, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=timeout)
-    response.raise_for_status()
-    reply = response.json()["choices"][0]["message"]["content"] or ""
+        content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + jpeg}})
+    reply = captcha.ask(content, api_key=api_key, model=model, timeout=timeout)
     match = re.search(r"\[[\d,\s]*\]", reply)
     if not match:
         raise LoginFailed("CAPTCHA model reply has no tile list", reason="captcha")
@@ -197,10 +177,4 @@ def _token(driver):
 
 def apply(session, cookies):
     """Copy the WAF token cookie(s) from the browser into a curl_cffi session."""
-    for cookie in cookies:
-        if cookie.get("name") != TOKEN_COOKIE:
-            continue
-        session.cookies.set(
-            cookie["name"], cookie["value"], domain=cookie.get("domain") or "", path=cookie.get("path") or "/"
-        )
-    return session
+    return captcha.copy_cookies(session, [cookie for cookie in cookies if cookie.get("name") == TOKEN_COOKIE])

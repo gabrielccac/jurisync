@@ -24,8 +24,8 @@ import logging
 import re
 from typing import Any
 
-from jurisync.core import credentials
-from jurisync.core.awswaf import API, DEFAULT_MODEL, captcha_api_key
+from jurisync.core import captcha, credentials
+from jurisync.core.awswaf import DEFAULT_MODEL, captcha_api_key
 from jurisync.core.session_pool import LoginFailed
 
 log = logging.getLogger("jurisync.image_captcha")
@@ -92,16 +92,6 @@ def read_locally(image_bytes, length=4):
     return code_of(text, length)
 
 
-def _png64(image_bytes, scale=3):
-    from PIL import Image
-
-    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-    image = image.resize((image.width * scale, image.height * scale), Image.Resampling.LANCZOS)
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return base64.b64encode(buffer.getvalue()).decode()
-
-
 def parse_reply(reply, length=4):
     """The code in a model reply (``"Answer: aB3x"`` -> ``"aB3x"``), or ``UnreadableCaptcha``."""
     text = (reply or "").strip().strip("`'\"").strip()
@@ -115,7 +105,7 @@ def parse_reply(reply, length=4):
 
 def read_with_model(image_bytes, *, length=4, api_key=None, model=None, timeout=60):
     """The code as the vision model reads it."""
-    from curl_cffi import requests
+    from PIL import Image
 
     api_key = api_key or captcha_api_key()
     if not api_key:
@@ -123,19 +113,12 @@ def read_with_model(image_bytes, *, length=4, api_key=None, model=None, timeout=
             "The portal asks for an image CAPTCHA: set JURISYNC_CAPTCHA_API_KEY to solve it", reason="captcha"
         )
     model = model or credentials.machine("JURISYNC_CAPTCHA_MODEL") or DEFAULT_MODEL
+    png = captcha.picture64(Image.open(io.BytesIO(image_bytes)).convert("RGB"), "PNG", scale=3)
     content = [
         {"type": "text", "text": PROMPT.format(length=length)},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + _png64(image_bytes)}},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}},
     ]
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": content}],
-        "max_tokens": 4096,
-        "reasoning": {"effort": "minimal"},
-    }
-    response = requests.post(API, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=timeout)
-    response.raise_for_status()
-    return parse_reply(response.json()["choices"][0]["message"]["content"], length)
+    return parse_reply(captcha.ask(content, api_key=api_key, model=model, timeout=timeout), length)
 
 
 def solve(image_bytes, *, length=4, attempt=0, api_key=None, model=None):
