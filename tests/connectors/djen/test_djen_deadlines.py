@@ -1,7 +1,12 @@
 """The deadline calculator: generated base calendar, local court calendars and the CPC art. 220 suspension."""
 
+import json
+import runpy
+import sys
 import unittest
 from datetime import date
+
+import pytest
 
 from jurisync.connectors.djen import client, deadlines
 from jurisync.connectors.djen.deadlines import base_closure, calculate_deadline, easter, in_cpc_220
@@ -63,6 +68,21 @@ class Deadlines(unittest.TestCase):
         self.assertEqual(calculate_deadline("2026-10-27", 2, court="JFPE")["dueOn"], "2026-11-03")
         self.assertEqual(calculate_deadline("2026-10-27", 2, court="JFPB")["dueOn"], "2026-10-30")
 
+    def test_publication_skips_local_closure_weekend_and_national_holiday(self):
+        result = calculate_deadline("2026-10-29", 4, court="JFPE")
+        self.assertEqual(result["availableOn"], "2026-10-29")
+        self.assertEqual(result["publicationOn"], "2026-11-03")
+        self.assertEqual(result["startsOn"], "2026-11-04")
+        self.assertEqual(result["countedDates"], ["2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"])
+        self.assertEqual((result["dueOn"], result["dueOnBr"]), ("2026-11-09", "09/11/2026"))
+        self.assertTrue(result["calendarComplete"])
+
+    def test_one_day_term_starts_and_ends_after_holiday_weekend(self):
+        result = calculate_deadline("2026-10-08", 1, court="JFPE")
+        self.assertEqual(result["publicationOn"], "2026-10-09")
+        self.assertEqual((result["startsOn"], result["dueOn"]), ("2026-10-13", "2026-10-13"))
+        self.assertEqual(result["countedDates"], ["2026-10-13"])
+
     def test_term_crossing_the_year_skips_the_suspension(self):
         result = calculate_deadline("2026-12-07", 15, court="JFPE")
         self.assertEqual((result["publicationOn"], result["startsOn"]), ("2026-12-09", "2026-12-10"))  # 08/12 closed
@@ -110,6 +130,15 @@ class Deadlines(unittest.TestCase):
         self.assertTrue(any("Feriados locais e suspensões de expediente de TJSP" in w for w in result["warnings"]))
         self.assertTrue(any("não é da Justiça Federal" in w for w in result["warnings"]))
 
+    def test_term_before_local_calendar_coverage_warns_with_start_of_coverage(self):
+        result = calculate_deadline("2026-09-18", 2, court="JFPE")
+        self.assertEqual(result["publicationOn"], "2026-09-21")
+        self.assertEqual(result["countedDates"], ["2026-09-22", "2026-09-23"])
+        self.assertEqual(result["calendar"]["id"], "base")
+        self.assertFalse(result["calendarComplete"])
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("JFPE antes de 25/09/2026", result["warnings"][0])
+
     def test_no_court_falls_back_to_jfpe_and_says_so(self):
         result = calculate_deadline("2026-10-06", 10)
         self.assertEqual(result["court"], "JFPE")
@@ -123,10 +152,43 @@ class Deadlines(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate_deadline("2026-10-06", 5, court="../x")
 
+    def test_invalid_days_are_rejected(self):
+        for days in (True, 1.0, "1", -1, 366):
+            with self.subTest(days=days), self.assertRaisesRegex(ValueError, "days must be an integer from 1 to 365"):
+                calculate_deadline("2026-10-06", days)
+
+    def test_malformed_calendar_id_is_rejected_even_with_court(self):
+        with self.assertRaisesRegex(ValueError, "invalid calendar ID"):
+            calculate_deadline("2026-10-06", 5, calendar_id="../jfpe-2026-q4", court="JFPE")
+
     def test_local_calendar_agrees_with_the_base_layer(self):
         (calendar,) = deadlines.local_calendars("JFPE")
         only_local = [day for day in calendar["_closed"] if base_closure(day) is None]
         self.assertEqual(only_local, [date(2026, 10, 30)])
+
+
+def test_calendar_id_must_match_the_local_filename(tmp_path, monkeypatch):
+    (tmp_path / "jfpe-fixture.json").write_text(json.dumps({"id": "different"}), encoding="utf-8")
+    monkeypatch.setattr(deadlines, "CALENDARS", tmp_path)
+
+    with pytest.raises(ValueError, match="court calendar ID mismatch"):
+        calculate_deadline("2026-10-06", 1, court="JFPE")
+
+
+@pytest.mark.parametrize(("days", "exit_code"), [("1", 0), ("0", 1)])
+def test_deadline_cli_prints_json_and_sets_exit_code(monkeypatch, capsys, days, exit_code):
+    monkeypatch.setattr(sys, "argv", ["deadlines", "--available", "2026-10-08", "--days", days, "--court", "JFPE"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(deadlines.__file__, run_name="__main__")
+
+    assert exit_info.value.code == exit_code
+    result = json.loads(capsys.readouterr().out)
+    if exit_code == 0:
+        assert result["success"] is True
+        assert result["dueOn"] == "2026-10-13"
+    else:
+        assert result == {"success": False, "error": "days must be an integer from 1 to 365"}
 
 
 class SearchPageErrors(unittest.TestCase):

@@ -129,6 +129,66 @@ def local_calendars(court):
     return sorted(calendars, key=lambda calendar: calendar["_start"])
 
 
+def _local_calendar(day, calendars):
+    for calendar in calendars:
+        if calendar["_start"] <= day <= calendar["_end"]:
+            return calendar
+    return None
+
+
+def _next_open_day(day, calendars, federal, *, for_deadline=False):
+    uncovered = []
+    while True:
+        day += timedelta(days=1)
+        if for_deadline and in_cpc_220(day):
+            continue
+        calendar = _local_calendar(day, calendars)
+        if calendar is None:
+            uncovered.append(day)
+        if base_closure(day, federal) is None and not (calendar and day in calendar["_closed"]):
+            return day, uncovered
+
+
+def _count_business_days(publication, days, calendars, federal):
+    day, uncovered = _next_open_day(publication, calendars, federal, for_deadline=True)
+    counted = [day]
+    while len(counted) < days:
+        day, missing = _next_open_day(day, calendars, federal, for_deadline=True)
+        counted.append(day)
+        uncovered.extend(missing)
+    return counted, uncovered
+
+
+def _calendar_coverage_warning(court, federal, calendars, uncovered):
+    period = ""
+    if calendars:
+        after = max((calendar["_end"] for calendar in calendars if calendar["_end"] < uncovered[-1]), default=None)
+        if after:
+            period = f" após {_br(after)}"
+        else:
+            before = min(
+                (calendar["_start"] for calendar in calendars if calendar["_start"] > uncovered[0]), default=None
+            )
+            period = f" antes de {_br(before)}"
+    return (
+        f"Feriados locais e suspensões de expediente de {court}{period} não estão incluídos: o cálculo usa "
+        "apenas o calendário-base (fins de semana, feriados nacionais"
+        + (", Lei 5.010/66 art. 62" if federal else "")
+        + " e a suspensão do art. 220 do CPC). Confira o calendário do tribunal antes de fixar o prazo."
+    )
+
+
+def _calendar_summary(calendars, available, due, federal):
+    used = [calendar for calendar in calendars if calendar["_start"] <= due and calendar["_end"] >= available]
+    first = used[0] if used else None
+    return {
+        "id": first["id"] if first else "base",
+        "scope": first["scope"] if first else f"Calendário-base ({'Justiça Federal' if federal else 'nacional'})",
+        "sources": [source for calendar in used for source in calendar["sources"]] + BASE_SOURCES,
+        "note": first.get("note", "") if first else "",
+    }
+
+
 def calculate_deadline(available_on, days, calendar_id=None, court=None):
     """Return the publication, first counted day, and final judicial date.
 
@@ -160,61 +220,20 @@ def calculate_deadline(available_on, days, calendar_id=None, court=None):
             f"(Resolução CNJ 455/2022 art. 11) applies from {DJEN_RULE_START.isoformat()}"
         )
 
-    uncovered = []
+    # A publication can occur during the CPC art. 220 suspension.
+    publication, uncovered_through_publication = _next_open_day(available, calendars, federal)
+    counted, uncovered_during_term = _count_business_days(publication, days, calendars, federal)
+    start, due = counted[0], counted[-1]
 
-    def local(day):
-        for calendar in calendars:
-            if calendar["_start"] <= day <= calendar["_end"]:
-                return calendar
-        uncovered.append(day)
-        return None
-
-    def court_open(day):
-        calendar = local(day)
-        return base_closure(day, federal) is None and not (calendar and day in calendar["_closed"])
-
-    def next_day(day, counts):
-        day += timedelta(days=1)
-        while not counts(day):
-            day += timedelta(days=1)
-        return day
-
-    def runs(day):
-        return not in_cpc_220(day) and court_open(day)
-
-    # The publication is an act of the court, valid on any day it is open; the term itself only runs outside the
-    # CPC art. 220 suspension, so its first and last days are never inside it.
-    publication = next_day(available, court_open)
-    start = next_day(publication, runs)
-    counted = [start]
-    while len(counted) < days:
-        counted.append(next_day(counted[-1], runs))
-    due = counted[-1]
-
-    used = [calendar for calendar in calendars if calendar["_start"] <= due and calendar["_end"] >= available]
-    complete = not uncovered
-    if not complete:
-        after = max((calendar["_end"] for calendar in calendars if calendar["_end"] < uncovered[-1]), default=None)
-        before = min((calendar["_start"] for calendar in calendars if calendar["_start"] > uncovered[0]), default=None)
-        if not calendars:
-            period = ""
-        elif after and uncovered[-1] > after:
-            period = f" após {_br(after)}"
-        else:
-            period = f" antes de {_br(before)}"
-        warnings.append(
-            f"Feriados locais e suspensões de expediente de {court}{period} não estão incluídos: o cálculo usa "
-            "apenas o calendário-base (fins de semana, feriados nacionais"
-            + (", Lei 5.010/66 art. 62" if federal else "")
-            + " e a suspensão do art. 220 do CPC). Confira o calendário do tribunal antes de fixar o prazo."
-        )
+    uncovered = uncovered_through_publication + uncovered_during_term
+    if uncovered:
+        warnings.append(_calendar_coverage_warning(court, federal, calendars, uncovered))
     if not federal:
         warnings.append(
             f"{court} não é da Justiça Federal: Carnaval, quarta e quinta da Semana Santa, Corpus Christi e o "
             "recesso local não foram considerados dias sem expediente."
         )
     suspended = any(in_cpc_220(start + timedelta(days=n)) for n in range((due - start).days + 1))
-    first = used[0] if used else None
     return {
         "success": True,
         "availableOn": available.isoformat(),
@@ -224,14 +243,9 @@ def calculate_deadline(available_on, days, calendar_id=None, court=None):
         "dueOn": due.isoformat(),
         "dueOnBr": _br(due),
         "countedDates": [day.isoformat() for day in counted],
-        "calendar": {
-            "id": first["id"] if first else "base",
-            "scope": first["scope"] if first else f"Calendário-base ({'Justiça Federal' if federal else 'nacional'})",
-            "sources": [source for calendar in used for source in calendar["sources"]] + BASE_SOURCES,
-            "note": first.get("note", "") if first else "",
-        },
+        "calendar": _calendar_summary(calendars, available, due, federal),
         "court": court,
-        "calendarComplete": complete,
+        "calendarComplete": not uncovered,
         "localCalendars": [
             {"id": c["id"], "coverageStart": c["coverage_start"], "coverageEnd": c["coverage_end"]} for c in calendars
         ],
