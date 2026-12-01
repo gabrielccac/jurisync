@@ -44,34 +44,25 @@ def load_first_instance(session, portal, number, code=None):
             link = None  # only a second-instance entry (cposg): the first-instance consultation below finds the case
     if not link:
         response, source = search.consultation_search(session, portal, adapter, number)
-        if "/show.do" in urllib.parse.urlsplit(response.url).path:
-            detail_response, link = response, response.url
-        else:
-            links = parsers.process_links(response.content, adapter.CONSULTATION)
-            if len(links) != 1:
-                # The plain search answered without a result (form page): retry with an HTTP-minted token.
-                try:
-                    start = common.request(session, portal, "GET", f"{adapter.CONSULTATION}/open.do")
-                    response = search.token_search(session, portal, adapter, number, start)
-                    source = "http_token"
-                except common.EsajBlocked as error:
-                    if error.reason == "rate_limited":
-                        raise
-                    if parsers.not_found(response.content):
-                        raise common.EsajBlocked(
-                            "This e-SAJ has no process with this number (it may be on another system of the court)",
-                            "not_found",
-                        ) from None
-                    raise common.EsajBlocked("No unique process detail available to this account") from None
-                if "/show.do" in urllib.parse.urlsplit(response.url).path:
-                    detail_response, link = response, response.url
-                else:
-                    links = parsers.process_links(response.content, adapter.CONSULTATION)
-                    if len(links) != 1:
-                        raise common.EsajBlocked("No unique process detail available to this account")
-                    link = urllib.parse.urljoin(response.url, links[0])
-            else:
-                link = urllib.parse.urljoin(response.url, links[0])
+        link, detail_response = search.detail_link(response, adapter.CONSULTATION)
+        if link is None:
+            # The plain search answered without a result (form page): retry with an HTTP-minted token.
+            try:
+                start = common.request(session, portal, "GET", f"{adapter.CONSULTATION}/open.do")
+                response = search.token_search(session, portal, adapter, number, start)
+                source = "http_token"
+            except common.EsajBlocked as error:
+                if error.reason == "rate_limited":
+                    raise
+                if parsers.not_found(response.content):
+                    raise common.EsajBlocked(
+                        "This e-SAJ has no process with this number (it may be on another system of the court)",
+                        "not_found",
+                    ) from None
+                raise common.EsajBlocked("No unique process detail available to this account") from None
+            link, detail_response = search.detail_link(response, adapter.CONSULTATION)
+            if link is None:
+                raise common.EsajBlocked("No unique process detail available to this account")
     config = portals.esaj(portal)
     common.require_portal_url(config, link)
     parts = urllib.parse.urlsplit(link)

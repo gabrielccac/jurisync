@@ -141,6 +141,16 @@ def token_fields(session, portal, application, open_page):
     return {"recaptcha_response_token": token, "uuidCaptcha": identifier}
 
 
+def detail_link(response, application):
+    """``(link, detail page or None)`` of a consultation answer; ``(None, None)`` without a single process."""
+    from jurisync.connectors.esaj import parsers
+
+    if "/show.do" in urllib.parse.urlsplit(response.url).path:
+        return response.url, response
+    links = parsers.process_links(response.content, application)
+    return (urllib.parse.urljoin(response.url, links[0]), None) if len(links) == 1 else (None, None)
+
+
 def token_search(session, portal, adapter, number, open_page):
     """The consultation with a v3 token minted over plain HTTP: no browser, no solver, same exchange the page runs."""
     from jurisync.connectors.esaj import parsers
