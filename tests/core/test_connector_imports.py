@@ -9,7 +9,9 @@ CONNECTORS = pathlib.Path(__file__).resolve().parents[2] / "src" / "jurisync" / 
 
 def imports(path):
     source = path.read_text(encoding="utf-8")
-    if "jurisync.connectors" not in source:  # the only imports checked below; skips parsing most files
+    # The only imports checked below name the ``connectors`` package; a file without that word cannot have one (a dotted
+    # name may carry spaces around its dots, so "jurisync.connectors" itself is not a safe filter).
+    if "connectors" not in source:
         return
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and node.module:
@@ -41,3 +43,9 @@ def test_what_a_package_exports_is_used():
     from jurisync.connectors import djen
 
     assert callable(djen.fetch_page) and callable(djen.normalize_item)
+
+
+def test_a_dotted_import_with_spaces_is_still_read(tmp_path):
+    module = tmp_path / "m.py"
+    module.write_text("from jurisync . connectors . pje import x\n", encoding="utf-8")
+    assert list(imports(module)) == [(1, "jurisync.connectors.pje", ["x"])]
