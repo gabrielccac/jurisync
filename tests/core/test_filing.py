@@ -1,0 +1,324 @@
+"""Filing lifecycle against the real SQLite store and an offline adapter."""
+
+import hashlib
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+from pydantic import ValidationError
+
+from jurisync.core.errors import InputError, NotFound, NotSupported
+from jurisync.core.filing import (
+    FilingAdapter,
+    FilingAmbiguous,
+    FilingAttachment,
+    FilingCapabilities,
+    FilingDraft,
+    FilingReceipt,
+    FilingRejected,
+    FilingService,
+)
+from jurisync.hosted.store import Store
+from jurisync.hosted.vault import Vault
+
+
+class MemoryAdapter(FilingAdapter):
+    capabilities = FilingCapabilities(
+        filing_types=("peticao", "juntada"),
+        max_attachment_pages=20,
+        max_attachment_bytes=10_000,
+        required_signatures=("A1", "A3"),
+    )
+
+    def __init__(self, store):
+        self.store = store
+        self.prepared = {}
+        self.attached = set()
+        self.receipts = {}
+        self.calls = []
+        self.submit_error = None
+        self.verify_barrier = None
+
+    def prepare_draft(self, draft_id, draft):
+        self.calls.append("prepare")
+        if self.prepared.setdefault(draft_id, draft) != draft:
+            raise InputError("Draft is bound to a different snapshot")
+
+    def attach_documents(self, draft_id, draft):
+        self.calls.append("attach")
+        assert self.prepared[draft_id] == draft
+        self.attached.add(draft_id)
+
+    def verify_draft(self, draft_id, draft):
+        self.calls.append("verify")
+        if self.verify_barrier:
+            self.verify_barrier.wait()
+        return self.prepared.get(draft_id) == draft and draft_id in self.attached
+
+    def submit(self, draft_id, draft):
+        self.calls.append("submit")
+        job = self.store.filing_job(draft.tenant, draft_id)
+        assert job["state"] == "sending"
+        assert self.store.filing_audit(draft.tenant, draft_id)[-1]["event"] == "sending"
+        if isinstance(self.submit_error, FilingRejected):
+            raise self.submit_error
+        assert self.prepared.get(draft_id) == draft
+        receipt = FilingReceipt(draft_id=draft_id, receipt_ref="a" * 32, protocol_number="P1")
+        self.receipts[draft_id] = receipt
+        if self.submit_error:
+            raise self.submit_error
+        return receipt
+
+    def check_receipt(self, draft_id, draft):
+        self.calls.append("check")
+        if self.prepared.get(draft_id) == draft:
+            return self.receipts.get(draft_id)
+        return None
+
+
+@pytest.fixture
+def draft():
+    return FilingDraft(
+        tenant="office-a",
+        user="P1",
+        portal="portal-a",
+        court="court-a",
+        process_number="P1",
+        filing_type="juntada",
+        attachments=(FilingAttachment(artifact_id="P1", sha256="a" * 64, pages=2),),
+    )
+
+
+@pytest.fixture
+def filing(tmp_path, draft):
+    with Store(tmp_path / "store.sqlite") as store:
+        store.add_tenant(draft.tenant, "P1")
+        vault = Vault(tmp_path, bytes(32))
+        adapter = MemoryAdapter(store)
+        yield store, vault, adapter
+
+
+def authorized(*, tenant, user, portal):
+    return (tenant, portal) == ("office-a", "portal-a") and user in ("P1", "P2")
+
+
+def service(filing, **kwargs):
+    store, vault, adapter = filing
+    return FilingService(store, vault, {"portal-a": adapter}, can_file=authorized, **kwargs)
+
+
+def prepare_and_confirm(filing_service, draft, key="P1"):
+    draft_id = filing_service.prepare(draft, subject=draft.user, idempotency_key=key)
+    confirmation = filing_service.confirm(draft_id, draft, subject=draft.user)
+    return draft_id, confirmation.confirmation_token.get_secret_value()
+
+
+def test_strict_models_and_ordered_content_hash(draft):
+    with pytest.raises(ValidationError):
+        FilingAttachment(artifact_id="P1", sha256="a" * 64, pages="2")
+    with pytest.raises(ValidationError):
+        FilingAttachment(artifact_id="P1", sha256="a", pages=2)
+    with pytest.raises(ValidationError):
+        FilingDraft.model_validate({**draft.model_dump(), "unexpected": "P1"})
+    with pytest.raises(ValidationError):
+        FilingDraft.model_validate({**draft.model_dump(), "attachments": ()})
+    with pytest.raises(ValidationError):
+        FilingCapabilities(filing_types=("juntada",), required_signatures=("P1",))
+    assert FilingDraft.model_validate_json(draft.model_dump_json()) == draft
+    other = FilingAttachment(artifact_id="P2", sha256="b" * 64, pages=1)
+    ordered = draft.model_copy(update={"attachments": (*draft.attachments, other)})
+    reversed_draft = ordered.model_copy(update={"attachments": tuple(reversed(ordered.attachments))})
+    expected = '["P1","court-a","juntada",["' + "a" * 64 + '","' + "b" * 64 + '"]]'
+    assert ordered.draft_hash == hashlib.sha256(expected.encode("utf-8")).hexdigest()
+    assert ordered.draft_hash != reversed_draft.draft_hash
+
+
+def test_idempotent_prepare_and_one_time_submit_with_complete_audit(filing, draft):
+    store, vault, adapter = filing
+    worker = service(filing)
+    draft_id = worker.prepare(draft, subject=draft.user, idempotency_key="P1")
+    assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
+    assert adapter.calls == ["prepare", "attach", "verify"]
+    confirmation = worker.confirm(draft_id, draft, subject=draft.user)
+    assert confirmation.draft_hash == draft.draft_hash
+    token = confirmation.confirmation_token.get_secret_value()
+    assert token not in repr(confirmation)
+    with pytest.raises(InputError):
+        worker.confirm(draft_id, draft, subject=draft.user)
+    # A different worker can use the token. SQLite is the authority for consumption.
+    worker = service(filing)
+    receipt = worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == receipt
+    assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
+    with pytest.raises(InputError):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert adapter.calls.count("submit") == 1
+
+    job = store.filing_job(draft.tenant, draft_id)
+    assert job["draft_hash"] == draft.draft_hash
+    assert job["receipt_ref"] == receipt.receipt_ref
+    assert job["state"] == "submitted"
+    assert (job["process_hash"], job["process_key_id"]) == vault.filing_process_seal(
+        draft.tenant, draft.portal, draft.process_number
+    )
+    actor = vault.seal(f"filing-user:{draft.tenant}:{draft.user}")
+    events = store.filing_audit(draft.tenant, draft_id)
+    assert [(row["event"], row["detail"], row["actor"]) for row in events] == [
+        ("draft", "", actor),
+        ("ready", "draft", actor),
+        ("confirmed", "ready", actor),
+        ("sending", "confirmed", actor),
+        ("submitted", "sending", actor),
+    ]
+
+
+@pytest.mark.parametrize("attachment_change", [{"sha256": "b" * 64}, {"artifact_id": "P2"}, {"pages": 3}])
+def test_original_token_cannot_send_a_changed_attachment(filing, draft, attachment_change):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    changed = draft.model_copy(update={"attachments": (draft.attachments[0].model_copy(update=attachment_change),)})
+    assert (draft.draft_hash != changed.draft_hash) == ("sha256" in attachment_change)
+    if "sha256" in attachment_change:
+        with pytest.raises(InputError, match="idempotência"):
+            worker.prepare(changed, subject=changed.user, idempotency_key="P1")
+    with pytest.raises(InputError):
+        worker.submit(draft_id, changed, subject=draft.user, confirmation_token=token)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "confirmed"
+    assert "submit" not in adapter.calls
+
+
+def test_portal_change_after_confirmation_prevents_submit(filing, draft):
+    _, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    adapter.attached.clear()
+    with pytest.raises(InputError, match="conteúdo revisado"):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert "submit" not in adapter.calls
+
+
+def test_invalid_expired_cross_user_and_cross_draft_tokens(filing, draft):
+    store, _, adapter = filing
+    now = 10_000
+    worker = service(filing, clock=lambda: now)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    other_id, _ = prepare_and_confirm(worker, draft, key="P2")
+    with pytest.raises(InputError, match="Token"):
+        worker.submit(other_id, draft, subject=draft.user, confirmation_token=token)
+    with pytest.raises(InputError, match="Token"):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token + "0")
+    with pytest.raises(PermissionError):
+        worker.submit(draft_id, draft, subject="P2", confirmation_token=token)
+    other_user = draft.model_copy(update={"user": "P2"})
+    with pytest.raises(NotFound):
+        worker.submit(draft_id, other_user, subject=other_user.user, confirmation_token=token)
+    with pytest.raises(InputError, match="idempotência"):
+        worker.prepare(other_user, subject=other_user.user, idempotency_key="P1")
+    now = int(token.split(".")[0])
+    with pytest.raises(InputError, match="expirado"):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "confirmed"
+    assert "submit" not in adapter.calls
+
+
+@pytest.mark.parametrize("error", [TimeoutError, ConnectionError, RuntimeError])
+def test_uncertain_submit_blocks_retry_and_allows_read_only_receipt_lookup(filing, draft, error):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    adapter.submit_error = error("P2")
+    for _ in range(2):
+        with pytest.raises(FilingAmbiguous):
+            worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == adapter.receipts[draft_id]
+    with pytest.raises(FilingAmbiguous):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert adapter.calls.count("submit") == 1
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "ambiguous"
+    assert [row["event"] for row in store.filing_audit(draft.tenant, draft_id)] == [
+        "draft",
+        "ready",
+        "confirmed",
+        "sending",
+        "ambiguous",
+    ]
+
+
+def test_definitive_portal_refusal_is_failed(filing, draft):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    adapter.submit_error = FilingRejected("P2")
+    with pytest.raises(FilingRejected):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "failed"
+    assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == "failed"
+
+
+def test_receipt_commit_failure_leaves_durable_sending_state(filing, draft):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    store._run(
+        "create trigger reject_submitted_audit before insert on filing_audit "
+        "when new.event = 'submitted' begin select raise(abort, 'test'); end"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    worker = service(filing)
+    with pytest.raises(FilingAmbiguous):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == adapter.receipts[draft_id]
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "sending"
+    assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == "sending"
+    assert adapter.calls.count("submit") == 1
+
+
+def test_permissions_deny_by_default_and_are_rechecked_after_confirmation(filing, draft):
+    store, vault, adapter = filing
+    denied = FilingService(store, vault, {"portal-a": adapter})
+    with pytest.raises(PermissionError):
+        denied.prepare(draft, subject=draft.user, idempotency_key="P1")
+    assert adapter.calls == []
+    assert store._read("select id from filing_jobs") == []
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    with pytest.raises(PermissionError):
+        denied.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    with pytest.raises(PermissionError):
+        denied.check_receipt(draft_id, draft, subject=draft.user)
+    assert "submit" not in adapter.calls
+
+
+def test_capabilities_are_checked_before_creating_a_portal_draft(filing, draft):
+    _, _, adapter = filing
+    worker = service(filing)
+    with pytest.raises(NotSupported):
+        worker.prepare(draft.model_copy(update={"filing_type": "P2"}), subject=draft.user, idempotency_key="P1")
+    large = draft.model_copy(update={"attachments": (draft.attachments[0].model_copy(update={"pages": 21}),)})
+    with pytest.raises(InputError, match="páginas"):
+        worker.prepare(large, subject=draft.user, idempotency_key="P1")
+    assert adapter.calls == []
+
+
+def test_two_workers_cannot_submit_with_the_same_token(filing, draft):
+    store, vault, adapter = filing
+    first = service(filing)
+    draft_id, token = prepare_and_confirm(first, draft)
+
+    def submit(worker):
+        try:
+            return worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+        except ValueError:
+            return None
+
+    with Store(store.path) as other, ThreadPoolExecutor(2) as workers:
+        second = service((other, vault, adapter))
+        adapter.verify_barrier = Barrier(2, timeout=5)
+        receipts = list(workers.map(submit, [first, second]))
+    assert receipts.count(None) == 1
+    assert adapter.calls.count("submit") == 1
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "submitted"
