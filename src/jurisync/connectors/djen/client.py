@@ -120,7 +120,10 @@ def search_page(params, pagina=1, itens_por_pagina=DEFAULT_PAGE_SIZE, timeout=RE
             if status == 200 and isinstance(data, dict) and data.get("status") != "error":
                 items = data.get("items")
                 try:
-                    count = int(data.get("count"))
+                    raw_count = data.get("count")
+                    if raw_count is None:
+                        raise TypeError("count is null")
+                    count = int(raw_count)
                 except (TypeError, ValueError) as exc:
                     raise DjenError("DJEN response has no valid count") from exc
                 if (
@@ -226,9 +229,10 @@ def fetch_all_variants(
     if failures:
         detail = ", ".join(f"{numero_base}{variant}: {type(error).__name__}" for variant, error in failures)
         raise DjenError(f"DJEN OAB variants failed ({detail})") from failures[0][1]
+    pages = [result for _, result in results if not isinstance(result, Exception)]
     seen = {}
     total = 0
-    for _, (count, items) in results:
+    for count, items in pages:
         total += count
         for item in items:
             seen.setdefault(item["id"], item)

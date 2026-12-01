@@ -1,3 +1,5 @@
+from typing import get_args
+
 import pytest
 
 from jurisync.core import intimacao
@@ -21,3 +23,7 @@ def test_unknown_values_are_refused():
 
 def test_attention_is_a_subset_of_the_situations():
     assert set(intimacao.ATTENTION) <= set(intimacao.SITUATIONS)
+
+
+def test_the_situation_type_lists_the_situations_in_order():
+    assert get_args(intimacao.Situation) == intimacao.SITUATIONS

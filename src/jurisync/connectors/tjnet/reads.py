@@ -33,7 +33,10 @@ def menu(page, portal):
     """``[{label, url}]`` of the page's links the guard accepts, in page order, each URL once."""
     entries, seen = [], set()
     for anchor in soup_of(page.html).find_all("a", href=True):
-        href = anchor["href"].strip()
+        href = anchor["href"]
+        if not isinstance(href, str):
+            continue
+        href = href.strip()
         label = text_of(anchor)
         if not label or href.startswith(("javascript:", "#", "mailto:")):
             continue

@@ -34,7 +34,7 @@ def _b64(raw):
 
 def _signed_assertion(account, audience, now):
     from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
     header = {"alg": "RS256", "typ": "JWT", "kid": account.get("private_key_id", "")}
     claims = {
@@ -47,6 +47,8 @@ def _signed_assertion(account, audience, now):
     }
     signing_input = f"{_b64(json.dumps(header).encode())}.{_b64(json.dumps(claims).encode())}".encode()
     key = serialization.load_pem_private_key(account["private_key"].encode(), password=None)
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise TypeError("the DJEN bridge service account key must be an RSA key (RS256)")
     signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
     return f"{signing_input.decode()}.{_b64(signature)}"
 

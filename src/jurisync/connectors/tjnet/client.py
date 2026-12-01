@@ -135,7 +135,7 @@ class Page:
 
 @dataclass
 class Session:
-    http: object
+    http: requests.Session
     portal: object
     home: Page
     token: str | None = None  # the API's bearer token (``api_token``), never shown nor logged
@@ -147,7 +147,7 @@ class Session:
 
 @dataclass
 class Pending:
-    http: object
+    http: requests.Session
     cpf: str
     token: str
     emails: tuple

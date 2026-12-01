@@ -243,7 +243,9 @@ class TaskTemplateUpdate(Strict):
 
 
 class TaskTemplateCreate(TaskTemplateUpdate):
-    title: Text
+    # Pydantic makes the inherited field required here and keeps its place in the schema; pyright's dataclass
+    # rule wants a default for an override.
+    title: Text  # pyright: ignore[reportGeneralTypeIssues]
 
 
 class EventCreate(Strict):
@@ -260,7 +262,10 @@ class EventCreate(Strict):
 def _arguments():
     """The calling tool's own parameters. locals() would also return the closure's api and call, which the task
     filters reject."""
-    frame = inspect.currentframe().f_back
+    current = inspect.currentframe()
+    frame = current.f_back if current else None
+    if frame is None:
+        raise RuntimeError("_arguments needs the calling tool's frame")
     code = frame.f_code
     return {name: frame.f_locals[name] for name in code.co_varnames[: code.co_argcount + code.co_kwonlyargcount]}
 

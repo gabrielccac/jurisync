@@ -112,7 +112,7 @@ def load_process(session, reference, *, details=True, documents=True):
 def list_processes(session, status, page, page_size):
     rows = client.list_processes(session, parsers.STATUS[status], page, page_size)
     total = next((row.get("qtdTotalProcessos") for row in rows if row.get("qtdTotalProcessos")), None)
-    total = int(total) if str(total or "").isdigit() else (0 if not rows and page == 0 else None)
+    total = int(total) if total and str(total).isdigit() else (0 if not rows and page == 0 else None)
     more = {"page": page + 1} if total is not None and (page + 1) * page_size < total else None
     return {
         "success": True,
@@ -404,7 +404,7 @@ def create_server():
         days: Annotated[int, Field(ge=1, le=90, description="DJEN days back from today.")] = 30,
         include_text: Annotated[bool, Field(description="Include each notice's text (first 3000 chars).")] = False,
         situacao: Annotated[
-            list[Literal[intimacao.SITUATIONS]] | None,
+            list[intimacao.Situation] | None,
             Field(
                 description="Situations to return; empty: aguardando_ciencia, aguardando_publicacao, prazo_correndo, "
                 "desconhecida."

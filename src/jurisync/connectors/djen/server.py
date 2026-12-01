@@ -71,8 +71,9 @@ def run_search(params, pagina, itens, variants=True):
         return {**result, "count": count, "returned": len(result["items"]), "more": pagina * itens < count}
     base = re.sub(r"(?i)-[ABENOS]$", "", str(number))
     results = each_variant(lambda suffix: search_page({**params, "numeroOab": base + suffix}, pagina, itens))
-    if all(isinstance(page, Exception) for _, page in results):
-        raise results[0][1]
+    errors = [page for _, page in results if isinstance(page, Exception)]
+    if len(errors) == len(results):
+        raise errors[0]
     items, seen, report = [], set(), []
     for suffix, page in results:
         if isinstance(page, Exception):

@@ -293,6 +293,7 @@ class JuridiqApi:
                 return response
             settings["sessionFile"].unlink(missing_ok=True)
             token = self.token(force_refresh=True)
+        raise AssertionError("unreachable: the second attempt always returns")
 
     def json(self, path, method="GET", body=None):
         response = self.request(path, method, body)
@@ -378,7 +379,7 @@ class JuridiqApi:
     def all_unread_publications(self, *, limit=100, maxResults=None):
         return self.unread_publications(limit=limit, maxResults=maxResults, maxPages=None)["result"]
 
-    def unread_publications(self, *, limit=100, maxResults=None, maxPages=MAX_UNREAD_PAGES):
+    def unread_publications(self, *, limit=100, maxResults=None, maxPages: int | None = MAX_UNREAD_PAGES):
         """Unread publications from at most ``maxPages`` pages, saying when the cap cut the listing short."""
         results, truncated, pages = self._walk_pages(
             lambda page, size: payload_data(self.publication_page(page=page, limit=size)),

@@ -17,6 +17,8 @@ itself calls it an estimate. Without a filter, every ``list_intimacoes`` returns
 ``ATTENTION``.
 """
 
+from typing import Literal
+
 AWAITING_CIENCIA = "aguardando_ciencia"
 AWAITING_PUBLICATION = "aguardando_publicacao"
 RUNNING = "prazo_correndo"
@@ -25,6 +27,16 @@ NO_DEADLINE = "sem_prazo"
 ANSWERED = "respondido"
 UNKNOWN = "desconhecida"
 SITUATIONS = (AWAITING_CIENCIA, AWAITING_PUBLICATION, RUNNING, EXPIRED, NO_DEADLINE, ANSWERED, UNKNOWN)
+# SITUATIONS as a type, for the ``situacao`` filter of the tool signatures (same values, same order).
+Situation = Literal[
+    "aguardando_ciencia",
+    "aguardando_publicacao",
+    "prazo_correndo",
+    "prazo_vencido",
+    "sem_prazo",
+    "respondido",
+    "desconhecida",
+]
 # What a list returns without a filter: what still needs the lawyer.
 ATTENTION = (AWAITING_CIENCIA, AWAITING_PUBLICATION, RUNNING)
 DEADLINE_KINDS = ("portal", "estimado")

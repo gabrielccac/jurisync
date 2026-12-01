@@ -70,7 +70,7 @@ class StjAccessDenied(StjError):
 
 @dataclass
 class StjSession:
-    http: object
+    http: requests.Session
     token: str = field(repr=False)
     expires: float
     cpf: str
