@@ -1153,6 +1153,16 @@ def fetch_process(
     if scope not in ("latest", "page"):
         raise ValueError("scope must be latest or page")
     arvore.check(inventory, inventory_offset)
+
+    def fail(diagnostic):
+        return {
+            "success": False,
+            "source": "eproc",
+            "portal": portal,
+            "processNumber": process_number,
+            "diagnostics": [diagnostic],
+        }
+
     with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
@@ -1169,13 +1179,7 @@ def fetch_process(
         search_response, search_body = request(session, "POST", search_url, data=data, portal=portal)
         if search_response.status_code not in REDIRECTS:
             error = _response_error(search_response, search_body) or "process_search_failed"
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": [error],
-            }
+            return fail(error)
         location = search_response.headers.get("Location")
         if not location:
             raise RuntimeError("eproc process search redirect had no location")
@@ -1183,34 +1187,16 @@ def fetch_process(
         require_route(detail_url, READ_ACTIONS | {NOT_FOUND_ACTION}, portal=portal)
         if _route_action(detail_url) == NOT_FOUND_ACTION:
             # A number this instance does not hold sends the quick search to the Consulta Processual form.
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": ["process_not_found"],
-            }
+            return fail("process_not_found")
         if _route_action(detail_url) != "processo_selecionar":
             raise RuntimeError("Unexpected eproc process search redirect action")
         detail_response, detail_body = request(session, "GET", detail_url, portal=portal)
         error = _response_error(detail_response, detail_body)
         if error:
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": [error],
-            }
+            return fail(error)
         detail = parse_process_detail(detail_body, base_url)
         if detail.get("number") != process_number:
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": ["process_not_found"],
-            }
+            return fail("process_not_found")
         events, pagination, event_diagnostics = _event_pages(
             session, detail_url, detail, detail.get("events", []), portal=portal
         )
