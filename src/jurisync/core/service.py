@@ -90,7 +90,7 @@ def read_key(registration, name, arguments):
         payload = json.dumps(arguments, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     except (TypeError, ValueError, RecursionError):
         return None
-    return (credentials.tenant(), portal), registration, credentials.signature(), name, sha256(payload).digest()
+    return credentials.tenant(), portal, registration, credentials.signature(), name, sha256(payload).digest()
 
 
 def _objects(value):
@@ -176,26 +176,27 @@ class ReadCache:
         self._lock = Lock()
         self._results: OrderedDict[tuple, tuple[float, bytes]] = OrderedDict()
         self._size = 0
-        self._flights: dict[tuple[str, str], dict[tuple, _Flight]] = {}
+        self._flights: dict[str, dict[tuple, _Flight]] = {}
         self._flight_count = 0
 
     def _discard(self, key):
         self._size -= len(self._results.pop(key)[1])
 
-    def invalidate(self, portal):
-        scope = (credentials.tenant(), portal)
+    def invalidate(self, _portal):
+        # A panel can include counters from other portals in the same office.
+        tenant = credentials.tenant()
         with self._lock:
-            for key in [key for key in self._results if key[0] == scope]:
+            for key in [key for key in self._results if key[0] == tenant]:
                 self._discard(key)
             # Detach this generation so newer readers cannot join it and old leaders cannot publish.
-            self._flights.pop(scope, None)
+            self._flights.pop(tenant, None)
 
     async def run(self, key, ttl, invoke, meter):
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return await invoke()
-        scope = key[0]
+        tenant = key[0]
         while True:
             with self._lock:
                 now = self.clock()
@@ -206,13 +207,13 @@ class ReadCache:
                     self._results.move_to_end(key)
                     meter.source = "cache"
                     return CallToolResult.model_validate_json(payload)
-                generation = self._flights.get(scope)
+                generation = self._flights.get(tenant)
                 flight = generation.get(key) if generation is not None else None
                 if flight is None and self._flight_count < self.max_flights:
                     flight = Future()
                     # Cancelling one waiter must not cancel other calls' shared future.
                     flight.set_running_or_notify_cancel()
-                    generation = self._flights.setdefault(scope, {})
+                    generation = self._flights.setdefault(tenant, {})
                     generation[key] = flight
                     self._flight_count += 1
                     break
@@ -251,10 +252,10 @@ class ReadCache:
             with self._lock:
                 self._flight_count -= 1
                 generation.pop(key)
-                if self._flights.get(scope) is not generation:
+                if self._flights.get(tenant) is not generation:
                     outcome = "retry"
                 elif not generation:
-                    self._flights.pop(scope)
+                    self._flights.pop(tenant)
                 if retain and isinstance(outcome, bytes) and ttl:
                     if key in self._results:
                         self._discard(key)

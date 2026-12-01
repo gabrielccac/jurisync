@@ -101,9 +101,10 @@ cache, mesmo com `success: true`.
 Respostas com bloco `ciencia` ou acima do teto seguem o caminho ao vivo.
 
 Uma resposta com `ciencia.estado: dada` ou a conclusão de uma chamada `MAY_GIVE_CIENCIA`, inclusive
-com erro, invalida todas as entradas do escritório naquele portal. A invalidação troca a geração de
-leitura. Uma execução anterior só entrega seu resultado ao solicitante original. Quem aguardava esse
-resultado volta a consultar o cache ou participa de outra execução compartilhada.
+com erro, invalida o cache de leitura do escritório em todos os portais e tools. Um painel pode incluir
+contadores de outra instância, como a aba do 2º grau no Eproc de 1º grau do TJMG. A invalidação troca a
+geração de leitura do escritório. Uma execução anterior só entrega seu resultado ao solicitante original.
+Quem aguardava esse resultado volta a consultar o cache ou participa de outra execução compartilhada.
 
 O vencimento é fixado quando a resposta fica pronta. O limite por processo é de
 256 respostas e 8 MiB de conteúdo serializado, com descarte das expiradas na próxima leitura elegível

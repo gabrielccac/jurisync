@@ -217,7 +217,7 @@ def test_partial_success_retries_then_caches_recovered_read(cache, name, partial
         (MAY_GIVE_CIENCIA, None, True, False, True),
     ],
 )
-def test_ciencia_invalidates_all_namespaces_and_signatures_for_its_tenant_and_portal(
+def test_ciencia_invalidates_all_portals_namespaces_and_signatures_for_its_tenant(
     cache, annotations, state, failure, different_portal, invalidates
 ):
     pending = True
@@ -255,12 +255,42 @@ def test_ciencia_invalidates_all_namespaces_and_signatures_for_its_tenant_and_po
 
     assert (call(counters, portal=target) != counter_before) == invalidates
     assert (call(notices, portal=target, name="pje_list_intimacoes", signature="old") != notices_before) == invalidates
-    assert call(counters, portal=other) == other_portal
+    assert (call(counters, portal=other) != other_portal) == invalidates
     assert call(counters, tenant="office-p2", portal=target) == other_tenant
     assert cache._size == sum(len(payload) for _, payload in cache._results.values())
 
 
-def test_read_from_before_ciencia_cannot_overwrite_cache_or_take_new_followers(cache):
+def test_eproc_first_degree_counters_refresh_after_second_degree_ciencia(cache, monkeypatch):
+    monkeypatch.delenv("JURISYNC_READ_CACHE_TTL_EPROC_GET_COUNTERS", raising=False)
+    pending = 1
+    name = "eproc_get_counters"
+    counters = server_for(
+        lambda portal, *_: {
+            "success": True,
+            "portal": portal,
+            "instances": [{"instance": "2g", "current": False, "counters": {"pending": pending}}],
+        },
+        name,
+    )
+    opening = JurisyncServer("Eproc")
+
+    @opening.tool(name="eproc_get_process", annotations=MAY_GIVE_CIENCIA)
+    def open_process(portal: str) -> dict[str, Any]:
+        nonlocal pending
+        pending = 0
+        return {"success": True, "portal": portal, "ciencia": {"estado": "dada"}}
+
+    before = call(counters, name=name, portal="tjmg-1g")
+    assert before.structured_content["instances"][0]["counters"]["pending"] == 1
+    assert call(counters, name=name, portal="tjmg-1g") == before
+
+    call(opening, name="eproc_get_process", portal="tjmg-2g")
+
+    after = call(counters, name=name, portal="tjmg-1g")
+    assert after.structured_content["instances"][0]["counters"]["pending"] == 0
+
+
+def test_read_from_before_ciencia_in_another_portal_cannot_overwrite_cache_or_take_new_followers(cache):
     async def scenario():
         reading = asyncio.Event()
         finish = asyncio.Event()
@@ -286,7 +316,7 @@ def test_read_from_before_ciencia_cannot_overwrite_cache_or_take_new_followers(c
         follower = asyncio.create_task(server.call_tool(READ, {}))
         await asyncio.sleep(0)
         try:
-            await server.call_tool(OPEN, {})
+            await server.call_tool(OPEN, {"portal": "p2-1g"})
             after = await asyncio.wait_for(server.call_tool(READ, {}), timeout=3)
             assert after.structured_content["pending"] is False
         finally:
