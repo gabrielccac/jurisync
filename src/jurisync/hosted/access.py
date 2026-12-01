@@ -149,13 +149,6 @@ def without_portal(values, config):
 # Login check
 
 
-def pool_login(pool, portal, login):
-    """``login(portal)`` under the pool's rules, outside its pooled sessions: nothing is sent while the wait after a
-    refused login runs, the login takes one of the process's login slots, and a refusal starts or lengthens that wait
-    for this office and portal. Changed credentials, a login that gets in and ``forget`` end it."""
-    return pool.fresh_login(portal, login)
-
-
 def fresh_pje_login(portal):
     from jurisync.connectors.pje.auth.sessions import auth_method
 
@@ -175,7 +168,7 @@ def check_login(portal):
     from jurisync.connectors.pje.auth.sessions import is_authenticated
     from jurisync.connectors.pje.server import sessions
 
-    session = pool_login(sessions, portal, fresh_pje_login)
+    session = sessions.fresh_login(portal, fresh_pje_login)
     try:
         if not is_authenticated(session, portal):
             raise RuntimeError("o login terminou mas a consulta de processos não abriu")
@@ -220,7 +213,7 @@ def check(target, ask_code=None):
         # The login keeps its session on disk (client.save_session): the server's next call opens the panel with it
         # instead of mailing the lawyer another code.
         client.forget_session(target)
-        pool_login(server.sessions, target, lambda key: client.login(key, ask_code=ask_code)).close()
+        server.sessions.fresh_login(target, lambda key: client.login(key, ask_code=ask_code)).close()
         return None
     if target in served_portals():
         return registry.of_portal(target).sessions().check(target)
