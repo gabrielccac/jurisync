@@ -34,7 +34,7 @@ stay for older setups.
 | Credential scope | `src/jurisync/core/credentials.py` | Where connectors read accounts. Hosted: the tenant's values only, never the server environment. Local: `os.environ`. Files (A1) are bytes in memory. |
 | Session pool | `src/jurisync/core/session_pool.py` | One portal login per `(tenant, portal)`. |
 | Vault | `src/jurisync/hosted/vault.py` | One AES-256-GCM file per tenant; the tenant id is authenticated data; master key in `JURISYNC_VAULT_KEY`. |
-| Store | `src/jurisync/hosted/store.py` | SQLite: tenants, users (scrypt passwords), OAuth clients, codes and tokens (SHA-256 hashes only). |
+| Store | `src/jurisync/hosted/store.py` | SQLite: tenants, users (scrypt passwords), OAuth clients, pending sign-ins, and hashes of authorization codes and tokens. |
 | OAuth | `src/jurisync/hosted/oauth.py` | The SDK's `OAuthAuthorizationServerProvider`: dynamic client registration, PKCE, a sign-in page, rotating refresh tokens. |
 | App | `src/jurisync/hosted/app.py` | OAuth endpoints at the root; `/tribunais/mcp`, `/<connector>/mcp` and the deprecated `/mcp` behind a bearer token; `TenantGate` opens the tenant's credential scope per request; `Office` lists and calls only the office's connectors and records each call. |
 | CLI | `src/jurisync/hosted/cli.py` | `jurisync-hosted`: init, tenants, vault import, users, call log, serve. |
@@ -46,15 +46,20 @@ stay for older setups.
    authorization server, registers itself and sends the user to `/authorize`. Registration accepts redirect URIs only
    on Claude's and ChatGPT's hosts (https), on localhost, or on an https host listed in `JURISYNC_OAUTH_REDIRECT_HOSTS`
    (comma separated; the sign-in page still warns about those). Any other client is refused, also one registered before.
-2. `/authorize` parks the request and redirects to `/login`. The user signs in with an office e-mail and password; the
-   code records the user's tenant. No user is forced to replace a password the operator set (`user add`,
+2. `/authorize` parks the request in SQLite for ten minutes and redirects to `/login`. The browser keeps a cookie
+   tied to that request. The store keeps the state, PKCE challenge and any verified password-change step, with hashes
+   of the request ID and cookie. A sign-in can continue after a restart or on another worker that uses the same store.
+   Completing it consumes the request and issues a code for the user's tenant in one transaction. No user is forced
+   to replace a password the operator set (`user add`,
    `user password`, `provision apply`); any user may tick "Quero trocar minha senha" to choose a new one there. A new
    password ends the user's other sign-ins and any authorization code not redeemed yet. A code issued before the
    upgrade that added this (no `subject` stored) survives a password change; it lives five minutes, so this is a
    window of the deploy only. `/register` takes 60
    requests per address in 15 minutes, then answers 429 and logs `registration limit reached for address ...` in the
    journal (Claude and ChatGPT register from a few addresses of their own, so an onboarding wave shows there first).
-3. `/token` exchanges the code (PKCE checked by the SDK) for a one-hour access token and a 30-day refresh token.
+3. `/token` exchanges an unexpired code (PKCE checked by the SDK) for a one-hour access token and a 30-day refresh
+   token. The code lasts five minutes and its redemption and both token inserts share a transaction, so two workers
+   can redeem it only once. The store clears expired OAuth state at startup and during regular housekeeping.
    A refresh token rotates on use; a rotated one presented again is refused. More than
    `JURISYNC_REFRESH_REUSE_GRACE_SECONDS` (120) after its rotation, the office's history also gets one
    `refresh token reutilizado` line (client, seconds since the rotation; never the token) and the journal a warning.
@@ -126,8 +131,8 @@ stay for older setups.
 - A stop or a restart (a deploy) is graceful: on SIGTERM the server takes no new connection and gives the calls in
   progress up to `JURISYNC_SHUTDOWN_SECONDS` (90) to end, then cancels the rest; the unit waits `TimeoutStopSec=120`
   before it kills the process. Refused logins survive the restart (store); what is still lost is in memory only: open
-  portal sessions (the next call logs in again), pending OAuth sign-ins (the user starts the sign-in again), the
-  sign-in throttle, and codes waiting for a person (tjnet, ADVBOX). Deploy outside office hours when possible.
+  portal sessions (the next call logs in again), the sign-in throttle, and codes waiting for a person (tjnet, ADVBOX).
+  Deploy outside office hours when possible.
 - The store is SQLite in WAL mode with `synchronous=normal`: a commit no longer syncs the disk on every tool call (a
   crash of the machine may lose the last call-log lines, never the file's consistency). Writes share one connection;
   the lookups of every request (office, token, user) have a read connection of their own and the operator's lists and
@@ -296,8 +301,6 @@ Run for every office before it uses the server for real. Each step names what pr
 
 ## Known limits of the pilot
 
-- Pending sign-in requests live in memory: run one process (the systemd unit does). Move them to the store before
-  running several workers.
 - PJe draft writes stay off; ADVBOX and Juridiq writes follow the office's `*_ALLOW_WRITES`.
 - The master key encrypts every tenant. A KMS or Vault transit key (per-tenant data keys) replaces it in production.
 - Portal access comes from the server's IP. GOV.BR and some PJe deployments may challenge datacenter IPs.

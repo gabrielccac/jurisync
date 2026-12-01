@@ -74,14 +74,18 @@ class SignInCase(unittest.TestCase):
 
             return made
 
-        servers = {"fake": server("fake"), "other": server("other")}
+        self.servers = {"fake": server("fake"), "other": server("other")}
+        self.app = self.build(self.store)
+
+    def build(self, store):
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", **self.environment}))
             for name, value in self.patches.items():
                 stack.enter_context(mock.patch(f"jurisync.hosted.app.{name}", value))
-            self.app, _ = build_app(
-                BASE, self.store, self.vault, list(servers), load=lambda name: (servers[name], None)
+            app, _ = build_app(
+                BASE, store, self.vault, list(self.servers), load=lambda name: (self.servers[name], None)
             )
+            return app
 
     def register(self, client, redirect_uri=CALLBACK, name="Claude"):
         body = {
@@ -144,6 +148,34 @@ class SignInCase(unittest.TestCase):
 
 
 class BrowserBindingTest(SignInCase):
+    def test_sign_in_and_code_exchange_survive_restarts(self):
+        path = self.store.path
+        verifier, challenge = pkce()
+        with TestClient(self.app, base_url=BASE) as browser:
+            client_id = self.register(browser)
+            request_id, _ = self.authorize(browser, client_id, challenge)
+            cookies = browser.cookies
+        self.store.close()
+
+        with Store(path) as store, TestClient(self.build(store), base_url=BASE, cookies=cookies) as browser:
+            self.assertEqual(browser.get(f"/login?request={request_id}").status_code, 200)
+            done = self.submit(browser, request_id)
+            self.assertEqual(done.status_code, 302, done.text)
+            query = parse_qs(urlsplit(done.headers["location"]).query)
+            self.assertEqual(query["state"], ["s1"])
+            code = query["code"][0]
+
+        with Store(path) as store, TestClient(self.build(store), base_url=BASE, cookies=cookies) as browser:
+            self.assertEqual(self.submit(browser, request_id).status_code, 400)
+            self.assertNotIn(code, store._read("select record from codes")[0]["record"])
+            self.assertEqual(self.exchange(browser, client_id, code, verifier + "x").status_code, 400)
+            self.assertEqual(self.exchange(browser, client_id, code, verifier).status_code, 200)
+
+        with Store(path) as store, TestClient(self.build(store), base_url=BASE) as browser:
+            reused = self.exchange(browser, client_id, code, verifier)
+            self.assertEqual(reused.status_code, 400)
+            self.assertEqual(reused.json()["error"], "invalid_grant")
+
     def test_authorize_sets_a_cookie_only_for_the_sign_in_page(self):
         client = TestClient(self.app, base_url=BASE)
         request_id, response = self.authorize(client, self.register(client), pkce()[1])
@@ -189,6 +221,8 @@ class BrowserBindingTest(SignInCase):
             expired, _ = self.authorize(client, client_id, pkce()[1])
         self.assertEqual(client.get(f"/login?request={expired}").status_code, 400)
         self.assertEqual(self.submit(client, expired).status_code, 400)
+        self.store.purge()
+        self.assertFalse(self.store._read("select 1 from oauth_pending"))
 
     def test_pending_requests_are_capped_dropping_the_oldest(self):
         client = TestClient(self.app, base_url=BASE)
@@ -646,6 +680,19 @@ class PasswordChangeTest(SignInCase):
     def change(self, client, request_id, password, confirm=None):
         data = {"request": request_id, "email": self.EMAIL, "new_password": password, "confirm": confirm or password}
         return client.post("/login", data=data, follow_redirects=False)
+
+    def test_the_verified_password_change_step_survives_a_restart(self):
+        path = self.store.path
+        with TestClient(self.app, base_url=BASE) as browser:
+            client_id, verifier, request_id, response = self.start(browser, change="1")
+            self.assertEqual(response.status_code, 200)
+            cookies = browser.cookies
+        self.store.close()
+        with Store(path) as store, TestClient(self.build(store), base_url=BASE, cookies=cookies) as browser:
+            done = self.change(browser, request_id, self.NEW)
+            self.assertEqual(done.status_code, 302, done.text)
+            code = parse_qs(urlsplit(done.headers["location"]).query)["code"][0]
+            self.assertEqual(self.exchange(browser, client_id, code, verifier).status_code, 200)
 
     def test_an_operator_set_password_is_changed_before_the_code_is_issued(self):
         self.store.set_password(self.EMAIL, PASSWORD, must_change=True)

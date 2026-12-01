@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from jurisync.hosted.vault import require_tenant_id
@@ -45,6 +46,18 @@ create table if not exists codes (
     expires real not null,
     subject text not null default ''
 );
+create table if not exists oauth_pending (
+    digest text primary key,
+    browser_digest text not null,
+    client_id text not null,
+    client_name text,
+    params text not null,
+    expires real not null,
+    verified_email text,
+    verified_tenant text,
+    credential_digest text
+);
+create index if not exists oauth_pending_by_expiry on oauth_pending (expires);
 drop table if exists web_sessions;
 create table if not exists audit (
     id integer primary key autoincrement,
@@ -162,7 +175,19 @@ class Store:
         # call-log lines, never the file's consistency. FULL synced the disk once per tool call.
         self._db.execute("pragma synchronous = normal")
         self._db.execute("pragma foreign_keys = on")
-        self._db.executescript(SCHEMA)
+        self._lock = threading.RLock()
+        with self._db:
+            self._db.executescript("begin immediate;\n" + SCHEMA)
+            self._migrate()
+        # Reads have their own connections: with the WAL a reader never waits for the writer. One answers the lookups
+        # of every request (office, token, user), the other the operator's lists and counts, so checking a token queues
+        # neither behind a call being logged nor behind a report over 90 days of calls.
+        self._reader, self._read_lock = self._read_only(), threading.Lock()
+        self._reports, self._report_lock = self._read_only(), threading.Lock()
+        self._reports.execute("pragma temp_store = memory")
+        self.path.chmod(0o600)
+
+    def _migrate(self):
         for table, column, definition in (
             ("tenants", "mode", "text not null default 'hosted'"),  # stores created before local-only offices existed
             ("tenants", "reason", "text not null default ''"),
@@ -176,19 +201,14 @@ class Store:
         ):
             if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
                 self._db.execute(f"alter table {table} add column {column} {definition}")
-        if self._db.execute("pragma user_version").fetchone()[0] < 1:
+        version = self._db.execute("pragma user_version").fetchone()[0]
+        if version < 1:
             # Once: an earlier version marked every existing user, and every new one, for a forced change. No user is
             # forced to change the password any more.
             self._db.execute("update users set must_change = 0")
-            self._db.execute("pragma user_version = 1")
-        self._lock = threading.Lock()
-        # Reads have their own connections: with the WAL a reader never waits for the writer. One answers the lookups
-        # of every request (office, token, user), the other the operator's lists and counts, so checking a token queues
-        # neither behind a call being logged nor behind a report over 90 days of calls.
-        self._reader, self._read_lock = self._read_only(), threading.Lock()
-        self._reports, self._report_lock = self._read_only(), threading.Lock()
-        self._reports.execute("pragma temp_store = memory")
-        self.path.chmod(0o600)
+        if version < 2:
+            self._db.execute("update codes set record = json_remove(record, '$.code') where json_valid(record)")
+            self._db.execute("pragma user_version = 2")
 
     def _read_only(self):
         connection = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
@@ -215,6 +235,13 @@ class Store:
     def _run(self, sql, *args):
         with self._lock:
             return self._db.execute(sql, args).fetchall()
+
+    @contextmanager
+    def transaction(self):
+        """Group writes on this connection. BEGIN IMMEDIATE serializes them with writers in other processes."""
+        with self._lock, self._db:
+            self._db.execute("begin immediate")
+            yield
 
     def _read(self, sql, *args):
         """A lookup on its read connection: it sees every statement already committed by ``_run``."""
@@ -379,7 +406,7 @@ class Store:
         self._run("delete from tokens where subject = ?", email)
         self._run("delete from codes where subject = ?", email)
 
-    # OAuth clients, codes and tokens
+    # OAuth clients, pending sign-ins, codes and tokens
 
     def save_client(self, client_id, info_json):
         self._run(
@@ -411,8 +438,63 @@ class Store:
             self._run("delete from clients where client_id = ?", row["client_id"])
         return len(idle)
 
+    def save_pending(self, request_id, browser, client_id, client_name, params, ttl, cap):
+        with self.transaction():
+            now = time.time()
+            self._run("delete from oauth_pending where expires < ?", now)
+            self._run(
+                "insert into oauth_pending (digest, browser_digest, client_id, client_name, params, expires) "
+                "values (?, ?, ?, ?, ?, ?)",
+                digest(request_id),
+                digest(browser),
+                client_id,
+                client_name,
+                params,
+                now + ttl,
+            )
+            self._run(
+                "delete from oauth_pending where rowid in "
+                "(select rowid from oauth_pending order by rowid desc limit -1 offset ?)",
+                cap,
+            )
+
+    def pending(self, request_id):
+        rows = self._read(
+            "select p.*, u.password as current from oauth_pending p "
+            "left join users u on u.email = p.verified_email and u.tenant = p.verified_tenant "
+            "where p.digest = ? and p.expires >= ?",
+            digest(request_id),
+            time.time(),
+        )
+        return rows[0] if rows else None
+
+    def verify_pending(self, request_id, email, tenant, current):
+        return bool(
+            self._run(
+                "update oauth_pending set verified_email = ?, verified_tenant = ?, credential_digest = ? "
+                "where digest = ? and expires >= ? returning digest",
+                email,
+                tenant,
+                digest(current),
+                digest(request_id),
+                time.time(),
+            )
+        )
+
+    def finish_pending(self, request_id, code, tenant, record, expires):
+        with self.transaction():
+            if not self._run(
+                "delete from oauth_pending where digest = ? and expires >= ? returning digest",
+                digest(request_id),
+                time.time(),
+            ):
+                return False
+            self.save_code(code, tenant, record, expires)
+            return True
+
     def save_code(self, code, tenant, record, expires):
         """``record["subject"]`` (the user's e-mail) is kept beside the code, so a new password can end it."""
+        record = {key: value for key, value in record.items() if key != "code"}
         self._run(
             "insert into codes (digest, tenant, record, expires, subject) values (?, ?, ?, ?, ?)",
             digest(code),
@@ -428,9 +510,16 @@ class Store:
             return None
         return rows[0]["tenant"], json.loads(rows[0]["record"])
 
-    def delete_code(self, code):
-        """Whether this call removed the code: of two redemptions only one gets True."""
-        return bool(self._run("delete from codes where digest = ? returning digest", digest(code)))
+    def take_code(self, code, client_id):
+        """Consume an unexpired code belonging to this client and return its record to the sole winner."""
+        rows = self._run(
+            "delete from codes where digest = ? and expires >= ? and json_extract(record, '$.client_id') = ? "
+            "returning tenant, record",
+            digest(code),
+            time.time(),
+            client_id,
+        )
+        return (rows[0]["tenant"], json.loads(rows[0]["record"])) if rows else None
 
     def save_token(self, token, *, kind, client_id, tenant, subject, scopes, resource, expires, pair, family=""):
         """``family``: the id every token descending from one sign-in carries, through each rotation; a token saved
@@ -714,6 +803,7 @@ class Store:
 
     def purge(self):
         now = time.time()
+        self._run("delete from oauth_pending where expires < ?", now)
         self._run("delete from codes where expires < ?", now)
         self._run("delete from tokens where expires < ?", int(now))
         self._run("delete from calls where at < ?", int(now) - CALLS_KEPT)
