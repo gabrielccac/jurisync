@@ -4,6 +4,7 @@ import json
 import pytest
 
 from jurisync import portals
+from jurisync.core import totp
 from jurisync.core.session_pool import REASONS, LoginFailed, LoginRejected, SessionPool
 from jurisync.install import smoke
 
@@ -12,31 +13,45 @@ def targets(*keys):
     return [smoke.Target("pje", key, "password_totp") for key in keys]
 
 
+ACCOUNT = {"secret": "JBSWY3DPEHPK3PXP", "period": 30}  # the public example secret
+
+
+class Clock:
+    """A fake clock; ``attempt(target)`` makes a login that sends a real code (``core.totp``) at the current time."""
+
+    def __init__(self, now=0.0, takes=0.0, account=ACCOUNT):
+        self.now, self.takes, self.account, self.waits, self.tried = now, takes, account, [], []
+
+    def __call__(self):
+        return self.now
+
+    def attempt(self, target):
+        self.tried.append(target.key)
+        if target.method.endswith("_totp"):
+            totp.totp(self.account).at(self.now)
+        self.now += self.takes
+
+    def wait(self, _say, period=30):
+        self.waits.append(self.now)
+        self.now += period - self.now % period + 1
+
+
 def test_one_attempt_each_and_a_wait_between_portal_logins():
-    tried, waits = [], []
+    clock = Clock()
     results = smoke.run(
         [*targets("trf1-1g", "trf1-2g"), smoke.Target("advbox", "advbox", "password")],
         say=lambda _line: None,
-        attempt=lambda target: tried.append(target.key),
-        wait=waits.append,
-        clock=lambda: 0.0,
+        attempt=clock.attempt,
+        wait=clock.wait,
+        clock=clock,
     )
-    assert tried == ["trf1-1g", "trf1-2g", "advbox"]
-    assert len(waits) == 1  # before the second authenticator login; a service asks no code
+    assert clock.tried == ["trf1-1g", "trf1-2g", "advbox"]
+    assert len(clock.waits) == 1  # before the second authenticator login; a service asks no code
     assert [result.status for result in results] == ["ok", "ok", "ok"]
 
 
 def test_only_a_second_code_of_the_same_account_in_the_same_window_waits():
-    now = [0.0]
-    waits = []
-
-    def attempt(_target):
-        now[0] += 5  # each login takes 5 s
-
-    def wait(_say):
-        waits.append(now[0])
-        now[0] += 30 - now[0] % 30  # the next window
-
+    clock = Clock(takes=5)
     found = [
         shared("trf1-1g", "otp:a"),
         shared("tjto-1g", "otp:b"),  # another account: no wait
@@ -44,9 +59,74 @@ def test_only_a_second_code_of_the_same_account_in_the_same_window_waits():
         shared("trf1-2g", "otp:a"),  # account a again in the same window: waits
         shared("trf5-1g", "otp:a"),  # account a again, its last code was in the new window: waits again
     ]
-    results = smoke.run(found, say=lambda _line: None, attempt=attempt, wait=wait, clock=lambda: now[0])
+    results = smoke.run(found, say=lambda _line: None, attempt=clock.attempt, wait=clock.wait, clock=clock)
     assert [result.status for result in results] == ["ok"] * 5
-    assert waits == [15.0, 35.0]
+    assert clock.waits == [15.0, 36.0]
+
+
+def test_the_window_is_the_one_the_code_was_made_in_not_the_one_the_login_ended_in():
+    # The code goes at 25 s (window 0) and the login ends at 35 s (window 1): the next login of the same account, at
+    # 35 s, sends a code of window 1, which no one used, so it does not wait.
+    clock = Clock(now=25.0, takes=10)
+    smoke.run(
+        targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=clock.attempt, wait=clock.wait, clock=clock
+    )
+    assert clock.waits == []
+
+
+def test_the_wait_follows_the_accounts_own_period():
+    # A 60 s account: 40 s is still the window of the code sent at 10 s; a 30 s rule would have gone straight on.
+    clock = Clock(now=10.0, takes=30, account={**ACCOUNT, "period": 60})
+    found = [smoke.Target("pje", key, "password_totp", ("otp:a",), 60) for key in ("trf1-1g", "trf1-2g")]
+    smoke.run(found, say=lambda _line: None, attempt=clock.attempt, wait=clock.wait, clock=clock)
+    assert clock.waits == [40.0]
+    assert clock.now == 61.0 + 30
+
+
+def test_a_clock_moving_back_never_sends_a_code_of_a_used_window_again():
+    sent = []
+    clock = Clock(now=40.0)  # the first code goes in window 1
+
+    def attempt(target):
+        with totp.generated_windows() as windows:
+            clock.attempt(target)
+        sent.extend(windows)
+        clock.now = 28.0  # then the clock moves back to the end of window 0
+
+    smoke.run(
+        targets("trf1-1g", "trf1-2g", "trf5-1g"), say=lambda _line: None, attempt=attempt, wait=clock.wait, clock=clock
+    )
+    assert len(sent) == len(set(sent)) == 3
+
+
+def test_one_secret_written_two_ways_is_one_authenticator_account(monkeypatch):
+    portal = portals.get("trf1-1g")
+    monkeypatch.delenv(portal.env_name("2FA_QR"), raising=False)
+    ids = []
+    for data in ("JBSWY3DPEHPK3PXP", "otpauth://totp/PDPJ?secret=jbswy3dpehpk3pxp"):
+        monkeypatch.setenv(portal.env_name("2FA_DATA"), data)
+        ids.append(smoke.otp_id(portal))
+    assert ids[0] == ids[1]
+    monkeypatch.setenv(portal.env_name("2FA_DATA"), "otpauth://totp/PDPJ?secret=jbswy3dpehpk3pxp&period=60")
+    assert smoke.otp_id(portal) != ids[0]  # another period makes other codes
+    assert smoke.period_of("pje", "trf1-1g", "password_totp") == 60
+
+
+@pytest.mark.parametrize(
+    ("auth", "declared", "expected"),
+    [
+        ("pdpj", "certificate_mtls", "password_totp"),  # AUTH decides before the method portals.toml declares
+        ("certificado", None, "certificate_challenge"),  # the A1 asks no code
+        ("jpe", None, "password"),
+    ],
+)
+def test_the_jpe_method_is_the_one_its_login_takes(monkeypatch, auth, declared, expected):
+    portal = portals.get("tjmg-jpe-2g")
+    monkeypatch.setenv(portal.env_name("AUTH"), auth)
+    monkeypatch.setattr(smoke.customers, "declared_method", lambda _portal: declared)
+    method = smoke.method_of("jpe", "tjmg-jpe-2g")
+    assert method == expected
+    assert bool(smoke.otp_accounts(smoke.Target("jpe", "tjmg-jpe-2g", method))) == (expected == "password_totp")
 
 
 def test_spread_spaces_one_accounts_logins_between_the_others():
@@ -61,6 +141,11 @@ def test_spread_spaces_one_accounts_logins_between_the_others():
     assert all(not (first.startswith("a") and second.startswith("a")) for first, second in itertools.pairwise(order))
 
 
+def test_spread_interleaves_whenever_an_order_allows_it():
+    found = [shared(key, f"otp:{key[0]}") for key in ("a0", "a1", "a2", "b0", "c0", "d0")]
+    assert [target.key for target in smoke.spread(found)] == ["a0", "b0", "a1", "c0", "a2", "d0"]
+
+
 def test_a_refusal_stops_the_run_and_the_rest_is_not_tried():
     tried = []
 
@@ -69,7 +154,7 @@ def test_a_refusal_stops_the_run_and_the_rest_is_not_tried():
         if target.key == "trf1-1g":
             raise LoginRejected("password Fict1cia-123 refused at https://pje1g.example/login", reason="otp_refused")
 
-    results = smoke.run(targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=attempt, wait=lambda _say: None)
+    results = smoke.run(targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=attempt, wait=lambda *_: None)
     assert tried == ["trf1-1g"]
     assert [(result.status, result.reason) for result in results] == [("falha", "otp_refused"), ("nao_testado", "")]
     assert "https://" not in results[0].detail
@@ -81,7 +166,7 @@ def test_the_detail_carries_no_secret_cpf_or_e_mail(monkeypatch):
     def attempt(_target):
         raise LoginRejected("password Fict1cia-123 user 12345678909 (ficticia@example.com) refused")
 
-    (result,) = smoke.run(targets("trf1-1g"), say=lambda _line: None, attempt=attempt, wait=lambda _say: None)
+    (result,) = smoke.run(targets("trf1-1g"), say=lambda _line: None, attempt=attempt, wait=lambda *_: None)
     for value in ("Fict1cia-123", "12345678909", "ficticia@example.com"):
         assert value not in result.detail
 
@@ -99,7 +184,7 @@ def run_with(found, failures):
         if target.key in failures:
             raise failures[target.key]
 
-    results = smoke.run(found, say=lambda _line: None, attempt=attempt, wait=lambda _say: None)
+    results = smoke.run(found, say=lambda _line: None, attempt=attempt, wait=lambda *_: None)
     return tried, {result.target: result for result in results}
 
 
@@ -364,7 +449,7 @@ def test_a_device_code_needs_a_person_stops_nothing_and_no_e_mail_is_shown():
         [smoke.Target("advbox", "advbox", "password"), smoke.Target("juridiq", "juridiq", "password")],
         say=lambda _line: None,
         attempt=attempt,
-        wait=lambda _say: None,
+        wait=lambda *_: None,
     )
     assert [(result.status, result.category) for result in results] == [("falha", "requer humano"), ("ok", "ok")]
     assert "@" not in results[0].detail

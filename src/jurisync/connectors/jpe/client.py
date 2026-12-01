@@ -62,6 +62,8 @@ ROUTES = {
     "pdpj": "sso", "sso": "sso", "jpe": "jpe", "proprio": "jpe", "own": "jpe",
     "certificado": "certificate", "certificate": "certificate", "a1": "certificate",
 }  # fmt: skip
+# The login each route makes, by the registry's method names: the A1 signs a challenge and asks no code.
+ROUTE_METHODS = {"certificate": "certificate_challenge", "jpe": "password", "sso": "password_totp"}
 CERTIFICATE_METHODS = {"certificate_challenge", "certificate_totp", "certificate_mtls"}
 # What PJeOffice sends in its ``versao`` header (the PJe connector's legacy login sends the same).
 PJEOFFICE_VERSION = "2.5.16"
@@ -159,6 +161,11 @@ def auth_route(portal):
         f"{portal.env_name('USERNAME')} (CPF), {portal.env_name('PASSWORD')} and {portal.env_name('2FA_DATA')}/"
         f"{portal.env_name('2FA_QR')} (PDPJ)"
     )
+
+
+def auth_method(key=PORTAL):
+    """The login method ``login`` makes for the portal (``auth_route``), by the registry's method names."""
+    return ROUTE_METHODS[auth_route(portals.jpe(key))]
 
 
 def otp_account(portal):

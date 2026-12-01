@@ -13,6 +13,7 @@ import base64
 import hashlib
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -239,8 +240,37 @@ def parse_index(value, name):
         raise ValueError(f"{name} must be an integer") from None
 
 
+_WATCHERS = []  # lists ``generated_windows`` blocks collect into
+
+
+class _Totp(pyotp.TOTP):
+    def generate_otp(self, input):  # noqa: A002 - pyotp's name
+        for seen in _WATCHERS:
+            seen.append(input)
+        return super().generate_otp(input)
+
+
+@contextmanager
+def generated_windows():
+    """The windows (``timecode``: time // period) of every code generated in this process during the block, in the
+    order generated: when a code was really made, not when the login that sent it began or ended."""
+    seen = []
+    _WATCHERS.append(seen)
+    try:
+        yield seen
+    finally:
+        _WATCHERS.remove(seen)
+
+
+def key_of(account):
+    """What makes an account's codes: the key bytes (however the secret was written: Base32 in any case, with or
+    without padding, from a URI or an export), the algorithm, the digits and the period."""
+    otp = totp(account)
+    return otp.byte_secret(), otp.digest().name.lower(), otp.digits, otp.interval
+
+
 def totp(account):
-    return pyotp.TOTP(
+    return _Totp(
         account["secret"],
         digits=account.get("digits", 6),
         interval=account.get("period", 30),
