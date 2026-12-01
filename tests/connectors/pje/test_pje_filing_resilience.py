@@ -571,3 +571,20 @@ class AuthorEditorPartialPanelTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             AuthorMixin._enter_address_before_insert(client, "<html></html>", {}, address)
         client.ajax.assert_not_called()
+
+    def test_subject_link_without_action_is_a_runtime_error_even_in_a_form_without_id(self):
+        from bs4 import BeautifulSoup
+
+        from jurisync.connectors.pje.filing import subjects
+
+        row = BeautifulSoup(
+            '<form><table><tr><td><a onclick="return false">x</a></td></tr></table></form>', "html.parser"
+        ).tr
+        client = SimpleNamespace(ajax=mock.Mock(), _query_subjects=lambda html, soup, search, page: "<html></html>")
+        subject = {"code": "1", "name": "Assunto", "search": "Assunto"}
+        with (
+            mock.patch.object(subjects, "subject_rows", return_value=[(row, "1", "Assunto", None)]),
+            self.assertRaises(RuntimeError),
+        ):
+            subjects.SubjectsMixin.add_subject(client, "draft", subject, page="<html></html>")
+        client.ajax.assert_not_called()

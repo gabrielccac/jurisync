@@ -87,7 +87,8 @@ class SubjectsMixin:
         form = link.find_parent("form") if link else None
         if form is None:
             raise RuntimeError("PJe did not render the subject selection action")
-        html = self.submit(UPDATE_URL, html, jsf.form_fields(html, form["id"]), link)
+        container, action = jsf.ajax_event(link)  # before the form id, as on main: no A4J action is a RuntimeError
+        html = self.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
         associated = BeautifulSoup(html, "html.parser").find(id="l_processoAssuntoListList")
         if not has_subject_code(associated, subject["code"]):
             raise RuntimeError("PJe did not show the subject on the draft")
