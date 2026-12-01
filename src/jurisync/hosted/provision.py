@@ -57,6 +57,10 @@ CODE_BY_EMAIL = (
 WRITE_GRANTS = tuple(connector.write_grant for connector in registry.CONNECTORS.values() if connector.write_grant)
 # Portals whose login meets a CAPTCHA the server answers with JURISYNC_CAPTCHA_API_KEY (or the captcha-ocr extra).
 CAPTCHA_PORTALS = {"tjes-1g": "AWS WAF"}
+# A portal declared without a login (method "public"): offered, nothing to store or to check.
+PUBLIC_NOTE = (
+    "sem login: só a consulta pública (capa, partes, movimentações e buscas; sem autos, documentos e intimações)"
+)
 
 
 @dataclass
@@ -160,6 +164,10 @@ def plan_office(customer, values, *, name=None):
     browsers, switched = 0, []
     for key, setup in setups.items():
         config = portals.get(key)
+        if setup.method == customers.PUBLIC:
+            plan.portals.append(key)
+            plan.notes.append(f"{key}: {PUBLIC_NOTE}")
+            continue
         if is_a3(setup):
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
             continue

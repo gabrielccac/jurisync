@@ -1,0 +1,223 @@
+"""The e-SAJ's public consultation, for an office without a login (JURI-52).
+
+The real fixtures are TJSP pages served without login on 2026-12-01, anonymised with tools/anonymize.py: a cumprimento de
+sentença (an incident page, whose class sits in its heading), a process under seal (only the password dialog) and the
+answer to a search term that matches too much. Every number, code and name in them is invented.
+"""
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from jurisync import customers, portals
+from jurisync.connectors.esaj import account, common, dashboard, parsers, process, public, search, server
+from jurisync.core import credentials
+from jurisync.core.session_pool import LoginRejected, MissingLogin
+from jurisync.hosted import provision
+
+FIXTURES = Path(__file__).parent / "fixtures"
+REAL = FIXTURES / "real"
+HOST = "https://esaj.tjsp.jus.br"
+NUMBER = "0000001-00.2026.8.26.0001"
+INCIDENT = "4043854-06.2026.8.26.0053"
+SEALED = "0892303-71.2026.8.26.0007"
+
+
+def page(name):
+    return (REAL / name).read_bytes()
+
+
+def reply(content, url=f"{HOST}/x", status=200):
+    data = content if isinstance(content, bytes) else content.encode()
+    return SimpleNamespace(
+        status_code=status, url=url, text=data.decode("utf-8", "replace"), content=data, json=lambda: json.loads(data)
+    )
+
+
+def test_an_incident_page_gives_its_class_from_the_heading():
+    result = parsers.process(page("tjsp_cpopg_show_cumprimento.html"), INCIDENT)
+    assert result["fields"]["classeProcesso"] == "Cumprimento de Sentença contra a Fazenda Pública"
+    assert "Vara de" in result["fields"]["varaProcesso"]
+    assert len(result["parties"]) == 2
+
+
+def test_a_page_with_its_own_class_keeps_it_and_is_not_sealed():
+    html = (FIXTURES / "cpopg_show.html").read_text(encoding="utf-8")
+    node = parsers.soup(html).find(id="classeProcesso")
+    assert node is not None
+    shown = node.get_text(" ", strip=True)
+    assert parsers.process(html, NUMBER)["fields"]["classeProcesso"] == " ".join(shown.split())
+    assert not parsers.secret_process(html)
+
+
+def test_a_sealed_process_is_refused_as_such_not_as_an_unexpected_page():
+    sealed = page("tjsp_cpopg_show_sigiloso.html")
+    assert parsers.secret_process(sealed)
+    assert not parsers.secret_process(page("tjsp_cpopg_show_cumprimento.html"))
+    with pytest.raises(common.EsajBlocked) as raised:
+        process.detail(sealed, SEALED)
+    assert raised.value.reason == "password_required"
+    assert "segredo de justiça" in str(raised.value)
+
+
+def test_an_unexpected_page_is_still_a_parse_error():
+    with pytest.raises(common.EsajParseError):
+        process.detail(page("tjsp_cpopg_muitos_processos.html"), SEALED)
+
+
+def test_a_public_read_asks_no_panel_and_reads_the_consultation(monkeypatch):
+    monkeypatch.setattr(dashboard, "dashboard_process", lambda *a, **k: pytest.fail("no panel without a login"))
+    detail = reply(page("tjsp_cpopg_show_cumprimento.html"), url=f"{HOST}/cpopg/show.do?processo.codigo=AB1&x=1")
+    monkeypatch.setattr(search, "consultation_search", lambda *a: (detail, "http"))
+    monkeypatch.setattr(process, "paged_movements", lambda *a, **k: ([{"date": "2026-11-27", "text": "x"}], True))
+    result = process.load_process(None, "tjsp-esaj", INCIDENT, public=True)
+    assert result["fields"]["classeProcesso"].startswith("Cumprimento de Sentença")
+    assert result["movements"] == [{"date": "2026-11-27", "text": "x"}]
+    assert result["consultationSource"] == "http"
+
+
+def no_login(monkeypatch):
+    def missing(portal, read):
+        raise MissingLogin("Set TJSP_ESAJ_USERNAME and TJSP_ESAJ_PASSWORD in .env")
+
+    monkeypatch.setattr(server.sessions, "run", missing)
+
+
+def test_get_process_without_a_login_is_public_and_says_what_it_leaves_out(monkeypatch):
+    no_login(monkeypatch)
+    loaded = []
+
+    def load(session, portal, number, instancia, code, public=False):
+        loaded.append(public)
+        return {"instancia": instancia, "fields": {}, "movements": []}
+
+    monkeypatch.setattr(process, "load_process", load)
+    monkeypatch.setattr(public, "run", lambda read: read(None))
+    result = server.get_process("tjsp-esaj", NUMBER)
+    assert loaded == [True]
+    assert result["acesso"]["modo"] == "consulta_publica" and result["acesso"]["motivo"] == "login_missing"
+    assert "autos e documentos (pasta digital)" in result["acesso"]["foraDoAlcance"]
+    assert result["ciencia"]["estado"] == "nenhuma" and "não registra ciência" in result["ciencia"]["aviso"]
+
+
+def test_a_failed_login_falls_back_to_the_public_read_and_says_why(monkeypatch):
+    def refused(portal, read):
+        raise LoginRejected("e-SAJ accepted the password and sent a validation code", reason="unexpected")
+
+    monkeypatch.setattr(server.sessions, "run", refused)
+    monkeypatch.setattr(public, "run", lambda read: read(None))
+    monkeypatch.setattr(process, "load_process", lambda *a, **k: {"instancia": "1g", "fields": {}})
+    result = server.get_process("tjsp-esaj", NUMBER)
+    assert result["acesso"]["motivo"] == "unexpected"
+    assert "validation code" in result["acesso"]["aviso"]
+
+
+def test_with_a_login_nothing_changes(monkeypatch):
+    monkeypatch.setattr(
+        server.sessions, "run", lambda portal, read: {"instancia": "1g", "ciencia": {"estado": "nenhuma"}}
+    )
+    monkeypatch.setattr(public, "run", lambda read: pytest.fail("no public read with a working login"))
+    result = server.get_process("tjsp-esaj", NUMBER)
+    assert "acesso" not in result and result["success"] is True
+
+
+def test_a_tool_that_needs_the_login_keeps_its_error_and_names_the_public_reads(monkeypatch):
+    def missing(portal, read):
+        raise MissingLogin("Set TJSP_ESAJ_USERNAME and TJSP_ESAJ_PASSWORD in .env")
+
+    monkeypatch.setattr(server.sessions, "run", missing)
+    with pytest.raises(ToolError) as raised:
+        server.call("tjsp-esaj", lambda session: {})
+    text = str(raised.value)
+    assert text.startswith("[login_missing]") and "esaj_search_processes" in text
+    with pytest.raises(ToolError) as raised:
+        server.open_document("tjsp-esaj", lambda session: {})
+    assert "esaj_get_process" in str(raised.value)
+
+
+def test_a_sealed_process_is_a_refusal_in_the_public_read(monkeypatch):
+    no_login(monkeypatch)
+    sealed = reply(page("tjsp_cpopg_show_sigiloso.html"), url=f"{HOST}/cpopg/show.do?processo.codigo=AB1")
+    monkeypatch.setattr(search, "consultation_search", lambda *a: (sealed, "http"))
+    monkeypatch.setattr(public, "run", lambda read: read(None))
+    with pytest.raises(ToolError) as raised:
+        server.get_process("tjsp-esaj", SEALED)
+    assert str(raised.value).startswith("[password_required]")
+
+
+def test_search_by_party_sends_its_key_and_reads_every_page_asked(monkeypatch):
+    rows = (REAL / "tjal_cpopg_lista.html").read_bytes()
+    sent = []
+
+    def consult(session, portal, path, params=None, **kwargs):
+        sent.append((path, params))
+        return reply(rows, url=f"{HOST}/cpopg/search.do")
+
+    monkeypatch.setattr(search, "consult", consult)
+    monkeypatch.setattr(account, "LIST_PAUSE", 0)
+    result = account.search_processes(None, "tjsp-esaj", "parte", "  Pessoa   Exemplo ", "1g", 1)
+    path, params = sent[0]
+    assert path == "cpopg/search.do"
+    assert (params["cbPesquisa"], params["dadosConsulta.valorConsulta"]) == ("NMPARTE", "Pessoa Exemplo")
+    assert result["returned"] == len(result["items"]) > 0 and result["instancia"] == "1g"
+
+
+def test_search_in_the_second_instance_uses_its_form(monkeypatch):
+    sent = []
+
+    def consult(session, portal, path, params=None, **kwargs):
+        sent.append((path, params))
+        return reply((FIXTURES / "cposg_lista.html").read_bytes(), url=f"{HOST}/cposg/search.do")
+
+    monkeypatch.setattr(search, "consult", consult)
+    result = account.search_processes(None, "tjsp-esaj", "oab", "123.456/SP", "2g")
+    assert sent[0][0] == "cposg/search.do"
+    assert (sent[0][1]["cbPesquisa"], sent[0][1]["dePesquisa"]) == ("NUMOAB", "123456SP")
+    assert result["consultation"] == "cposg"
+
+
+def test_a_too_broad_term_asks_to_refine_and_keys_of_the_first_instance_stay_there(monkeypatch):
+    monkeypatch.setattr(search, "consult", lambda *a, **k: reply(page("tjsp_cpopg_muitos_processos.html")))
+    monkeypatch.setattr(common, "request", lambda *a, **k: pytest.fail("no CAPTCHA path for a too broad term"))
+    with pytest.raises(ValueError, match="too many"):
+        account.search_processes(None, "tjsp-esaj", "parte", "Instituto Exemplo", "1g")
+    monkeypatch.setattr(search, "consult", lambda *a, **k: pytest.fail("refused before any request"))
+    for by, term, instancia in (("cda", "123456", "2g"), ("parte", "ab", "1g"), ("nome", "Pessoa", "1g")):
+        with pytest.raises(ValueError):
+            account.search_processes(None, "tjsp-esaj", by, term, instancia)
+
+
+@pytest.fixture
+def office(tmp_path):
+    folder = tmp_path / "acme"
+    folder.mkdir()
+    (folder / "portals.toml").write_text('[tjsp-esaj]\nmethod = "public"\n', encoding="utf-8")
+    with mock.patch.dict(os.environ, {"JURISYNC_CUSTOMERS_DIR": str(tmp_path), "JURISYNC_CUSTOMER": "acme"}):
+        yield tmp_path
+
+
+def test_an_office_may_declare_the_e_saj_without_a_login(office):
+    config = portals.esaj("tjsp-esaj")
+    assert customers.declared_method(config) == customers.PUBLIC
+    assert server.configured_portals() == ("tjsp-esaj",)
+    with pytest.raises(MissingLogin, match="without a login"):
+        server.cas.login("tjsp-esaj")
+
+
+def test_public_is_refused_where_no_connector_serves_it(office):
+    (office / "acme" / "portals.toml").write_text('[trf1-1g]\nmethod = "public"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="public"):
+        customers.load_setup("acme")
+
+
+def test_the_hosted_plan_offers_a_public_portal_with_nothing_to_store_or_check(office):
+    with credentials.scope("acme", {"JURISYNC_CUSTOMER": "acme"}):
+        plan = provision.plan_office("acme", {})
+    assert plan.portals == ["tjsp-esaj"] and plan.checks == [] and plan.skipped == {}
+    assert "esaj" in plan.connectors
+    assert f"tjsp-esaj: {provision.PUBLIC_NOTE}" in plan.notes

@@ -30,6 +30,10 @@ from jurisync.paths import REPO_ROOT
 # Methods a customer may declare. Connectors decide how each one logs in. "a3_totp" is the A3 (a token, or a cloud A3
 # such as Certisign's desktopID through PJE_A3_MODULE) plus the portal's TOTP, on PJe and Eproc.
 # "password_email" is a password whose second factor is a code mailed to the lawyer (TJSE tjnet).
+# "public" is no login at all: the portal's public consultation only (process detail and searches, no documents or
+# intimações), served by the systems in PUBLIC_SYSTEMS.
+PUBLIC = "public"
+PUBLIC_SYSTEMS = ("esaj",)
 METHODS = (
     "password_totp",
     "password_email",
@@ -38,6 +42,7 @@ METHODS = (
     "certificate_challenge",
     "browser_totp",
     "a3_totp",
+    PUBLIC,
 )
 # Systems whose portals switch to the A1 login with <PREFIX>_CERT (Portal.uses_certificate), and the methods that mean
 # it. The switch only acts where an A1 is configured: an A3 login (PJE_AUTH/EPROC_AUTH=a3) is chosen before it.
@@ -89,6 +94,8 @@ def load_setup(name):
             raise ValueError(f"{name}/{key}: method must be one of {', '.join(METHODS)}")
         if method == "a3_totp" and portal.system not in CERTIFICATE_SYSTEMS:
             raise ValueError(f"{name}/{key}: a3_totp is a PJe or Eproc login")
+        if method == PUBLIC and portals.get(key).system not in PUBLIC_SYSTEMS:
+            raise ValueError(f"{name}/{key}: public (no login) is served only by {', '.join(PUBLIC_SYSTEMS)}")
         secrets = entry.get("secrets", [])
         if not isinstance(secrets, list) or not all(isinstance(item, str) and item for item in secrets):
             raise ValueError(f"{name}/{key}: secrets must be a list of variable names")
