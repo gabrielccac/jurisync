@@ -29,12 +29,13 @@ host (the portal session the answer was given in), for the caller to post its lo
 import io
 import json
 import logging
+import os
 import random
 import re
 import time
 import urllib.parse
 
-from jurisync.core import captcha, credentials
+from jurisync.core import browser_worker, captcha, credentials
 from jurisync.core.awswaf import DEFAULT_MODEL, captcha_api_key
 from jurisync.core.session_pool import LoginFailed
 
@@ -403,11 +404,38 @@ def solve(
     posts nothing. ``attempts`` (a list) receives one record per puzzle answered: kind, source, accepted.
     Raises ``LoginFailed(reason="captcha")`` when no answer was accepted.
     """
-    from seleniumbase import Driver
-
     api_key = api_key or captcha_api_key()
     model = model or credentials.machine("JURISYNC_CAPTCHA_MODEL") or DEFAULT_MODEL
-    attempts = attempts if attempts is not None else []
+    return browser_worker.run(
+        _solve_recorded,
+        page_url,
+        capture,
+        show,
+        max_puzzles,
+        api_key,
+        model,
+        os.path.abspath(debug_dir) if debug_dir else None,
+        len(attempts) if attempts is not None else None,
+        callback=attempts.append if attempts is not None else None,
+        timeout=90 + 135 * max(0, max_puzzles),
+        failure=TimeoutError("Timed out waiting for the Tencent CAPTCHA browser worker"),
+    )
+
+
+def _solve_recorded(page_url, capture, show, max_puzzles, api_key, model, debug_dir, previous_attempts):
+    # The caller's diagnostics include an incomplete last puzzle when the browser itself raises.
+    attempts = []
+    try:
+        return _solve(page_url, capture, show, max_puzzles, api_key, model, debug_dir, previous_attempts or 0, attempts)
+    finally:
+        if previous_attempts is not None:
+            for record in attempts:
+                browser_worker.call_parent(record)
+
+
+def _solve(page_url, capture, show, max_puzzles, api_key, model, debug_dir, previous_attempts, attempts):
+    from seleniumbase import Driver
+
     driver = Driver(uc=True, headless=True, locale="pt-BR")
     try:
         driver.set_window_size(1280, 900)
@@ -439,7 +467,7 @@ def solve(
             time.sleep(1.5)  # the widget shows its error, then draws a new puzzle
         raw = widget.answer()
         if not raw:
-            raise LoginFailed(f"TCaptcha refused {len(attempts)} answer(s)", reason="captcha")
+            raise LoginFailed(f"TCaptcha refused {previous_attempts + len(attempts)} answer(s)", reason="captcha")
         answer = accepted_answer(raw)
         host = urllib.parse.urlsplit(page_url).hostname
         cookies = [cookie for cookie in driver.get_cookies() if (cookie.get("domain") or "").lstrip(".") == host]

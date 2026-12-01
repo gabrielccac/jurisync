@@ -119,6 +119,7 @@ class LayoutTest(unittest.TestCase):
         driver = mock.MagicMock()
         driver.execute_script.return_value = False
         with (
+            mock.patch.dict("os.environ", {"JURISYNC_BROWSER_MODE": "in-process"}),
             mock.patch("seleniumbase.Driver", return_value=driver),
             mock.patch.object(tc, "_wait", return_value=False),
             self.assertRaises(LoginFailed) as raised,

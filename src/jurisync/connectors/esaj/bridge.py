@@ -10,7 +10,7 @@ browser is available the caller keeps reporting ``captcha_required``.
 
 The session cookies of one lawyer are put in that browser, so each mode keeps them apart from the next call:
 ``launch`` always opens a Chrome of its own on a temporary profile and a debugging port Chrome picks, and removes the
-profile afterwards; ``attach`` uses the Chrome the operator runs and deletes the cookies it injected when it is done;
+profile afterwards; ``attach`` uses a tab in the operator's profile from the calling process;
 ``auto`` attaches when one is reachable and launches otherwise. A read without login (``isolated``) always launches:
 the operator's Chrome may be logged in on the court, and a public read must not see that login.
 
@@ -34,7 +34,7 @@ import websocket
 
 from jurisync import portals
 from jurisync.connectors.esaj.base import consultation
-from jurisync.core import credentials
+from jurisync.core import browser_worker, credentials
 
 TOKEN_INPUT = "#id_recaptcha_response_token"
 UUID_INPUT = "#uuidCaptcha"
@@ -156,7 +156,7 @@ class BrowserBridge:
         if hosted:
             endpoint, profile = DEFAULT_ENDPOINT, DEFAULT_PROFILE
         self.endpoint = (endpoint or _env("ESAJ_BRIDGE_CDP", DEFAULT_ENDPOINT)).rstrip("/")
-        self.profile = Path(os.path.expanduser(profile or _env("ESAJ_BRIDGE_PROFILE", DEFAULT_PROFILE)))
+        self.profile = Path(os.path.expanduser(profile or _env("ESAJ_BRIDGE_PROFILE", DEFAULT_PROFILE))).absolute()
         self.timeout = float(timeout or _env("ESAJ_BRIDGE_TIMEOUT", DEFAULT_TIMEOUT))
         self.max_bytes = int(max_bytes or _env("ESAJ_BRIDGE_MAX_BYTES", DEFAULT_MAX_BYTES))
         self.headless = hosted or _env("ESAJ_BRIDGE_HEADLESS", "true").lower() not in ("0", "false", "no", "off")
@@ -195,6 +195,12 @@ class BrowserBridge:
         port = recorded_port(self.profile)
         return f"http://127.0.0.1:{port}" if port and self._reachable(f"http://127.0.0.1:{port}") else None
 
+    def _attach(self):
+        endpoint = self.endpoint_of_running_browser()
+        if endpoint:
+            self._endpoint, self._attached = endpoint, True
+        return endpoint
+
     def chrome_command(self, profile):
         """The command of the Chrome the bridge opens: headless by default, because it mints the token too."""
         chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
@@ -218,10 +224,8 @@ class BrowserBridge:
         if self._endpoint:
             return self._endpoint
         if self.mode in ("attach", "auto"):
-            running = self.endpoint_of_running_browser()
-            if running:
-                self._endpoint, self._attached = running, True
-                return running
+            if endpoint := self._attach():
+                return endpoint
             if self.mode == "attach":
                 raise BrowserBridgeError("No Chrome with remote debugging is reachable")
         self._endpoint = self._launch()
@@ -255,6 +259,7 @@ class BrowserBridge:
                 self._process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self._process.kill()
+                self._process.wait()
             self._process = None
         if self._temporary_profile is not None:
             shutil.rmtree(self._temporary_profile, ignore_errors=True)
@@ -272,29 +277,55 @@ class BrowserBridge:
         """
         endpoint = self.start()
         host, prefix = config.host, prefix or consultation(config.key)
-        target = _json(f"{endpoint}/json/new?{urllib.parse.quote(f'https://{host}/{prefix}/open.do')}", "PUT")
-        tab = CdpTarget(target["webSocketDebuggerUrl"], timeout=self.timeout)
-        injected = []
+        url = urllib.parse.quote(f"https://{host}/{prefix}/open.do")
+        target = _json(f"{endpoint}/json/new?{url}", "PUT")
         try:
-            tab.call("Page.enable")
-            tab.call("Runtime.enable")
-            if cookies:
-                injected = tab.set_cookies(cookies, host)
-            yield tab
-        finally:
+            tab = CdpTarget(target["webSocketDebuggerUrl"], timeout=self.timeout)
+            injected = []
             try:
-                if self._attached and injected:
-                    tab.delete_cookies(injected, host)
+                tab.call("Page.enable")
+                tab.call("Runtime.enable")
+                if cookies:
+                    injected = tab.set_cookies(cookies, host)
+                yield tab
             finally:
-                tab.close()
+                try:
+                    if self._attached and injected:
+                        tab.delete_cookies(injected, host)
+                finally:
+                    tab.close()
+        finally:
             self._close(endpoint, target)
 
     # --- search --------------------------------------------------------------------------------------------------
+
+    def _run_task(self, operation, portal, value, cookies):
+        self.mode = "launch"
+        with self:
+            return operation(portal, value, cookies)
+
+    def _run(self, operation, portal, value, cookies):
+        if not browser_worker.enabled() or self._endpoint or self.mode == "attach":
+            return operation(portal, value, cookies)
+        if self.mode == "auto" and self._attach():
+            return operation(portal, value, cookies)
+        return browser_worker.run(
+            self._run_task,
+            operation,
+            portal,
+            value,
+            list(cookies),
+            timeout=45 + 2 * self.timeout,
+            failure=TimeoutError("Timed out waiting for the e-SAJ browser worker"),
+        )
 
     def search(self, portal, params, cookies=()):
         """Run the consultation search inside the browser and return ``{status, url, html}``."""
         if not self.enabled:
             raise BrowserBridgeError("Browser bridge is off")
+        return self._run(self._search, portal, params, cookies)
+
+    def _search(self, portal, params, cookies):
         config = portals.esaj(portal)
         prefix = consultation(config.key)
         with self._tab(config, cookies, prefix) as tab:
@@ -317,6 +348,9 @@ class BrowserBridge:
 
     def fetch(self, portal, url, cookies=()):
         """A portal page loaded in the browser, for pages the portal serves only to a browser (behind its CAPTCHA)."""
+        return self._run(self._fetch, portal, url, cookies)
+
+    def _fetch(self, portal, url, cookies):
         config = portals.esaj(portal)
         self._check_address(config, url, "Browser bridge received a URL outside the portal's consultation")
         with self._tab(config, cookies) as tab:

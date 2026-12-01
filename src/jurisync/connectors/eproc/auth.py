@@ -10,9 +10,9 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from jurisync import portals
-from jurisync.core import keycloak
+from jurisync.core import browser_worker, keycloak
 from jurisync.core.session_pool import LoginFailed, LoginRejected
-from jurisync.core.totp import answer_code, configured_account
+from jurisync.core.totp import answer_code, configured_account, fresh_code, next_code
 
 log = logging.getLogger(__name__)
 
@@ -278,7 +278,7 @@ fetch(url, {method: 'POST', body, redirect: 'manual', credentials: 'include',
 """
 
 
-def _classic_cert_login(driver, config):
+def _classic_cert_login(driver):
     """Classic eproc asks for the client certificate at priv/login_cert.php after the password.
 
     Headless Chrome cannot answer the certificate picker, so: the password is posted from inside the page (keeping
@@ -287,21 +287,16 @@ def _classic_cert_login(driver, config):
     """
     from urllib.parse import parse_qsl, urlsplit
 
-    from jurisync.core import a3, mtls
-
-    cert_url = config.url("priv/login_cert.php?acao_origem=")
     cookies = {c["name"]: c["value"] for c in driver.get_cookies()}
-    with a3.held_token() as token:
-        cert = mtls.fetch(cert_url, signer=token, cookies=cookies)
-    if not cert.certificate_sent:
+    sent, target, status, cert_cookies = browser_worker.call_parent("certificate", cookies)
+    if not sent:
         raise RuntimeError("eproc did not ask for the certificate at login_cert.php")
-    target = cert.location
     if not target:
-        raise RuntimeError(f"login_cert.php answered HTTP {cert.status} without a redirect")
+        raise RuntimeError(f"login_cert.php answered HTTP {status} without a redirect")
     query = dict(parse_qsl(urlsplit(target).query))
     if "erro" in query:
         raise RuntimeError(f"eproc refused the login at the certificate step (erro={query['erro']}; password or A3)")
-    for name, value in cert.cookies().items():
+    for name, value in cert_cookies.items():
         try:
             driver.add_cookie({"name": name, "value": value, "path": "/"})
         except Exception as error:  # noqa: BLE001 - continue the certificate login if a cookie cannot be added
@@ -311,14 +306,16 @@ def _classic_cert_login(driver, config):
     return wait_for_step(driver)
 
 
-def _answer_otp(driver, step, account):
+def _answer_otp(driver, step):
     """The step after the portal's code screen, when ``step`` is it: the current code, then the next window's."""
     return answer_code(
         step,
-        account,
+        None,
         lambda current: current if current == "otp" else None,
         lambda _step, _otp, code: _submit_otp(driver, code),
         label="eproc",
+        first=lambda _account: browser_worker.call_parent("fresh_otp"),
+        then=lambda _account: browser_worker.call_parent("next_otp"),
     )
 
 
@@ -326,6 +323,35 @@ def login(username, password, account, *, portal, certificate=False):
     if account["type"] != "totp":
         raise ValueError("Selected authenticator account is not TOTP")
 
+    def caller(action, cookies=None):
+        # Keep OTP window guards and the shared A3 token in the caller's credential scope.
+        if action == "fresh_otp":
+            return fresh_code(account)
+        if action == "next_otp":
+            return next_code(account)
+        if action == "certificate" and certificate:
+            from jurisync.core import a3, mtls
+
+            url = portals.eproc(portal).url("priv/login_cert.php?acao_origem=")
+            with a3.held_token() as token:
+                cert = mtls.fetch(url, signer=token, cookies=cookies)
+            return cert.certificate_sent, cert.location, cert.status, cert.cookies()
+        raise ValueError("Unknown Eproc browser callback")
+
+    cookies, page, url = browser_worker.run(
+        _browser_login,
+        username,
+        password,
+        portal,
+        certificate,
+        callback=caller,
+        timeout=300,
+        failure=TimeoutError("Timed out waiting for the next eproc login step"),
+    )
+    return session_from_cookies(cookies), page, url
+
+
+def _browser_login(username, password, portal, certificate):
     from seleniumbase import Driver  # imported here: server start and certificate-only tenants never pay for it
 
     config = portals.eproc(portal)
@@ -341,7 +367,7 @@ def login(username, password, account, *, portal, certificate=False):
             )
             if not str(result).startswith("opaqueredirect"):
                 raise RuntimeError(f"Unexpected answer to the eproc password step: {result}")
-            step = _answer_otp(driver, _classic_cert_login(driver, config), account)
+            step = _answer_otp(driver, _classic_cert_login(driver))
             if step != "panel":
                 raise RuntimeError(f"Unexpected eproc login step after the certificate: {step}")
         else:
@@ -362,16 +388,15 @@ def login(username, password, account, *, portal, certificate=False):
                 hint = page_hint(driver)
                 raise LoginRejected("eproc rejected the username/password" + (f" (page: {hint})" if hint else ""))
             if step == "otp":
-                step = _answer_otp(driver, step, account)
+                step = _answer_otp(driver, step)
                 if step == "login":
                     raise RuntimeError("eproc returned to login after OTP submission")
 
             if step != "panel":
                 raise RuntimeError(f"Unexpected eproc login step: {step}")
-        session = session_from_cookies(driver.get_cookies())
-        if not any(cookie.name == "PHPSESSID" for cookie in session.cookies.jar):
-            session.close()
+        cookies = driver.get_cookies()
+        if not any(cookie.get("name") == "PHPSESSID" for cookie in cookies):
             raise RuntimeError("Authenticated panel loaded without a PHPSESSID cookie")
-        return session, driver.page_source, driver.get_current_url()
+        return cookies, driver.page_source, driver.get_current_url()
     finally:
         driver.quit()

@@ -1,6 +1,7 @@
 """The first-instance consultation pages: throttling, and the CAPTCHA paths (HTTP-minted token, browser bridge)."""
 
 import time
+import urllib.error
 import urllib.parse
 
 from jurisync import portals
@@ -67,6 +68,8 @@ def bridge_search(session, portal, number):
             if not browser.enabled:
                 raise bridge.BrowserBridgeError("Browser bridge is off")
             page = browser.search(portal, consultation_params(number), bridge.bridge_cookies(session, portal))
+    except (urllib.error.HTTPError, TimeoutError):
+        raise  # the portal or the browser endpoint is down, not a CAPTCHA: the tool reports portal_unavailable
     except (bridge.BrowserBridgeError, OSError, ValueError) as error:
         raise common.EsajBlocked(
             f"Consultation requires CAPTCHA and the browser bridge failed: {error}", "captcha_required"
