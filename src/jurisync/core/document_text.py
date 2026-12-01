@@ -1,11 +1,14 @@
 """Small, portal-neutral document body extractor."""
 
+import logging
 from io import BytesIO
 
 from bs4 import BeautifulSoup
 
 from jurisync.core import ocr
 from jurisync.core.transcription import transcribe_bytes
+
+log = logging.getLogger(__name__)
 
 MAX_EXTRACTED_CHARACTERS = 1_000_000
 
@@ -33,8 +36,8 @@ def _html_status(body):
             token in title for token in ("login", "entrar", "sessão expirada", "sessao expirada")
         ):
             return "session_expired"
-    except Exception:  # noqa: BLE001 - a heuristic: unparsable HTML is just not a login page
-        pass
+    except Exception as error:  # noqa: BLE001 - a failed probe leaves the HTML status undetermined
+        log.debug("HTML login-page detection failed (%s)", type(error).__name__)
     return None
 
 
@@ -69,7 +72,8 @@ def _pdf_has_images(reader):
             for value in xobjects.values():
                 if value.get_object().get("/Subtype") == "/Image":
                     return True
-        except Exception:  # noqa: BLE001 - a heuristic: a broken page has no image to count
+        except Exception as error:  # noqa: BLE001 - broken page resources need not stop scanning other pages
+            log.debug("PDF page image detection failed (%s)", type(error).__name__)
             continue
     return False
 

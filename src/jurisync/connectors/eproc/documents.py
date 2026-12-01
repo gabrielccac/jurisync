@@ -2,6 +2,7 @@
 
 import hashlib
 import html
+import logging
 import re
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -14,6 +15,8 @@ from jurisync.core.documents import MAX_DOCUMENT_BYTES, read_limited, validate_d
 from jurisync.core.documents_dir import save_document
 from jurisync.core.html_pdf import html_to_pdf
 from jurisync.core.http import REDIRECTS, UnsafeUrlError, require_url
+
+log = logging.getLogger(__name__)
 
 
 def _read_response(response):
@@ -194,8 +197,8 @@ def read_selected_documents(process, document_ids, *, session, portal, save=Fals
             for reply in replies:
                 try:
                     reply.close()
-                except Exception:  # noqa: BLE001 - closing a reply must not lose the result
-                    pass
+                except Exception as error:  # noqa: BLE001 - closing a reply must not lose the result
+                    log.debug("Eproc document response could not be closed (%s)", type(error).__name__)
         results.append(result)
     return results
 
