@@ -259,8 +259,6 @@ def test_esaj_process_contract(monkeypatch, esaj_server, unresolved_panel):
     check_ciencia(block)
     assert block["estado"] == (ciencia.UNKNOWN if unresolved_panel else ciencia.NONE)
     if unresolved_panel:
-        if "motivo" not in block:
-            pytest.xfail("esaj/intimacoes.py: the unresolved TJMS panel yields desconhecida without motivo")
         nonempty_text(block["motivo"])
 
 
