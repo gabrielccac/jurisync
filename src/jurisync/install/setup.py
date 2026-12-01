@@ -55,15 +55,6 @@ def is_machine_name(name):
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in MACHINE_NAMES)
 
 
-def portal_prefixes(keys=None):
-    """``PREFIX_`` of each registered portal (current and earlier names), for every portal or the given keys."""
-    found = []
-    for key in keys if keys is not None else portals.PORTALS:
-        portal = portals.get(key) if keys is not None else portals.PORTALS[key]
-        found += [f"{prefix}_" for prefix in (portal.env_prefix, *portal.legacy_env_prefixes) if prefix]
-    return tuple(found)
-
-
 def bundle_names(customer):
     """Extra names a bundle for this customer may set: what its portals.toml declares, when this machine has it."""
     try:
@@ -75,7 +66,8 @@ def bundle_names(customer):
 
 def accepted_values(values, customer, say):
     """The bundle variables that may be written: registry, system or declared names, with single-line values."""
-    declared, prefixes, refused = bundle_names(customer), portal_prefixes(), []
+    prefixes = tuple(prefix for portal in portals.PORTALS.values() for prefix in portal.env_prefixes)
+    declared, refused = bundle_names(customer), []
     for name, value in values.items():
         known = name in SYSTEM_NAMES or name in declared or name.startswith(prefixes)
         if not VARIABLE_NAME.match(name) or is_machine_name(name) or not known:
@@ -149,16 +141,6 @@ def portal_keys(requested, customer):
     return [portals.eproc(key).key for key in keys]
 
 
-def stored(values, portal, name):
-    """A portal variable from a parsed env file, under its canonical or earlier (Portuguese/legacy) name."""
-    for prefix in (portal.env_prefix, *portal.legacy_env_prefixes):
-        for candidate in (name, *portals.LEGACY_NAMES.get(name, ())):
-            value = values.get(f"{prefix}_{candidate}")
-            if value:
-                return value
-    return ""
-
-
 def describe(accounts):
     return [f"{n}: {a['issuer'] or '-'} | {a['name'] or '-'}" for n, a in enumerate(accounts, 1)]
 
@@ -171,7 +153,7 @@ def collect(keys, current, *, qr, ask, ask_secret, say):
         say(f"\n== {key} ({portal.host}) ==")
 
         def have(name, portal=portal):
-            return stored(current, portal, name) or portal.env(name)
+            return portal.env(name, source=current) or portal.env(name)
 
         if not have("USERNAME"):
             updates[portal.env_name("USERNAME")] = ask("Usuário (CPF ou login): ").strip()
@@ -523,7 +505,7 @@ def export_main(argv, *, ask_secret, say):
         setups = {key: setups[key] for key in keys}
     own, fallback = customer_values(args.customer)
     names, optional = declared_names(args.customer, list(setups) if args.portals else None)
-    prefixes = portal_prefixes(list(setups))
+    prefixes = tuple(prefix for key in setups for prefix in portals.get(key).env_prefixes)
     wanted = set(names) | set(optional)
     # The customer's own .env: every declared name plus anything under its portals' prefixes.
     selected = {name: value for name, value in own.items() if value and (name in wanted or name.startswith(prefixes))}
