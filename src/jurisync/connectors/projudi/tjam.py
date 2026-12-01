@@ -48,7 +48,7 @@ from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, parsers, tjgo_desk
 from jurisync.connectors.projudi.legacy import HumanVerificationRequired, MissingCredentials
 from jurisync.core import cnj, intimacao
-from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
+from jurisync.core.http import REDIRECTS, TIMEOUT, impersonate_for, log_request, require_url
 from jurisync.core.session_pool import LoginRejected, SessionExpired
 
 LOGIN_PATH = "usuario/logon.do"
@@ -728,15 +728,8 @@ def pending_intimations(html):
 
 class TjamAdapter(legacy.LegacyAdapter):
     flavor = "legacy-local"
-
-    def _follow(self, session, config, response):
-        return follow_redirects(
-            session,
-            response,
-            check=lambda url: require_url(url, hosts={config.host}, label="Projudi login redirect"),
-            rewrite=legacy.strip_path_params,
-            impersonate=impersonate_for(config),
-        )
+    refresh_path = DESK
+    logged_in = staticmethod(is_logged_in_page)
 
     def _state(self, session):
         try:
@@ -797,18 +790,6 @@ class TjamAdapter(legacy.LegacyAdapter):
             self._state(session)["menu"] = menu
             self._state(session)["entries"] = menu_entries(text)
         return session
-
-    def refresh(self, portal, session):
-        config = portals.projudi(portal)
-        try:
-            response = session.get(
-                config.url(DESK), impersonate=impersonate_for(config), allow_redirects=False, timeout=TIMEOUT
-            )
-        except RequestException:
-            return None
-        if response.status_code != 200:
-            return None
-        return session if is_logged_in_page(parsers.decode(response.content)) else None
 
     # Reads ------------------------------------------------------------------------------------------------------------
 

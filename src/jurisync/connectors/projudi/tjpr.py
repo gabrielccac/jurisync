@@ -213,6 +213,9 @@ def desk_fields(key, page_number, lists=DESK_LISTS):
 
 
 class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
+    refresh_path = tjam.DESK
+    logged_in = staticmethod(tjam.is_logged_in_page)
+
     def _entry_url(self, session, config):
         for path in ("", "home.do"):  # the frameset, then the page it shows
             page = session.get(
@@ -231,9 +234,6 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
         state = self._state(session)
         state["entries"] = entries
         state["menu"] = {label: path for _section, label, path in reversed(entries)}
-
-    def refresh(self, portal, session):
-        return tjam.TjamAdapter.refresh(self, portal, session)
 
     def _menu(self, session, portal):
         self._entries(session, portal)

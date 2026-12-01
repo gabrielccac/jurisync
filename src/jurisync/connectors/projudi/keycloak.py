@@ -24,10 +24,9 @@ import urllib.parse
 from dataclasses import dataclass
 
 from curl_cffi import requests
-from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
-from jurisync.connectors.projudi import legacy, parsers
+from jurisync.connectors.projudi import legacy
 from jurisync.connectors.projudi.legacy import (  # noqa: F401 - re-exported: callers import them from here
     DocumentsBlocked,
     HumanVerificationRequired,
@@ -38,7 +37,7 @@ from jurisync.connectors.projudi.legacy import (  # noqa: F401 - re-exported: ca
     visible_text,
 )
 from jurisync.core import keycloak
-from jurisync.core.http import TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
+from jurisync.core.http import TIMEOUT, impersonate_for, log_request, require_url
 from jurisync.core.session_pool import LoginRejected
 from jurisync.core.totp import configured_account, fresh_code
 
@@ -128,20 +127,11 @@ def is_logged_in_page(html):
 
 class KeycloakAdapter(legacy.LegacyAdapter):
     flavor = "legacy-keycloak"
+    refresh_path = "home.do"
+    logged_in = staticmethod(is_logged_in_page)
 
     def _hosts(self, config):
         return {config.host, sso_for(config).host}
-
-    def _follow(self, session, config, response, *, cert=None):
-        hosts = self._hosts(config)
-        return follow_redirects(
-            session,
-            response,
-            check=lambda url: require_url(url, hosts=hosts, label="Projudi login redirect"),
-            rewrite=strip_path_params,
-            cert=cert,
-            impersonate=impersonate_for(config),
-        )
 
     def _post(self, session, config, url, data):
         sso = sso_for(config)
@@ -213,18 +203,6 @@ class KeycloakAdapter(legacy.LegacyAdapter):
             raise RuntimeError("Projudi login did not reach an authenticated page")
         self._logged_in(session, config, response)
         return session
-
-    def refresh(self, portal, session):
-        config = portals.projudi(portal)
-        try:
-            response = session.get(
-                config.url("home.do"), impersonate=impersonate_for(config), allow_redirects=False, timeout=TIMEOUT
-            )
-        except RequestException:
-            return None
-        if response.status_code != 200:
-            return None
-        return session if is_logged_in_page(parsers.decode(response.content)) else None
 
 
 ADAPTER = KeycloakAdapter()

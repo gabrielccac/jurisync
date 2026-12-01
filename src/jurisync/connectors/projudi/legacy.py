@@ -16,11 +16,12 @@ import re
 import urllib.parse
 
 from bs4 import BeautifulSoup
+from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, parsers
 from jurisync.core.errors import NotSupported
-from jurisync.core.http import REDIRECTS
+from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, require_url
 from jurisync.core.session_pool import MissingLogin
 
 # The page the portal serves for a dropped session says "A sessao expirou". Every logged-in TJAM page also carries
@@ -139,9 +140,44 @@ def parse_process(html, number):
 
 
 class LegacyAdapter(base.Adapter):
-    """Shared reads; a subclass supplies ``login``, ``refresh`` and ``menu_labels``."""
+    """Shared reads; a subclass supplies ``login``, ``menu_labels`` and, for ``refresh``, the page a live session
+    opens (``refresh_path``) and how it looks (``logged_in``)."""
 
     menu_labels = ("Busca Processual Simples",)
+    refresh_path = ""
+
+    def logged_in(self, html):
+        raise NotImplementedError
+
+    def _hosts(self, config):
+        """The hosts a login redirect may lead to."""
+        return {config.host}
+
+    def _follow(self, session, config, response, *, cert=None):
+        hosts = self._hosts(config)
+        return follow_redirects(
+            session,
+            response,
+            check=lambda url: require_url(url, hosts=hosts, label="Projudi login redirect"),
+            rewrite=strip_path_params,
+            cert=cert,
+            impersonate=impersonate_for(config),
+        )
+
+    def refresh(self, portal, session):
+        config = portals.projudi(portal)
+        try:
+            response = session.get(
+                config.url(self.refresh_path),
+                impersonate=impersonate_for(config),
+                allow_redirects=False,
+                timeout=TIMEOUT,
+            )
+        except RequestException:
+            return None
+        if response.status_code != 200 or not self.logged_in(parsers.decode(response.content)):
+            return None
+        return session
 
     def is_login_redirect(self, response):
         """Any redirect off the portal host (an SSO) or to a login entry means the session is gone."""
