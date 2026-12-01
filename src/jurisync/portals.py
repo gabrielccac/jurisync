@@ -30,6 +30,19 @@ ENV_PREFIX_EXCEPTIONS = {
 LEGACY_NAMES = {"USERNAME": ("USUARIO",), "PASSWORD": ("SENHA",), "2FA_DATA": ("EXPORT_DATA",)}
 
 
+# Login page of each system, under the portal's root; Projudi's depends on its flavor (Portal.login_url).
+LOGIN_PATHS = {
+    "pje": "login.seam",
+    "esaj": "sajcas/login",
+    "tucujuris": "pages/login/login.html",  # a static page; the login itself is a JSON POST to /api/
+    "jpe": "portaljus/intranet/principal.rupe?contexto=jpe",
+    "tjnet": "portaldoadvogado/",  # public page with the CPF/CAPTCHA form; the login is a JSON POST
+    # The Eproc root redirects to the SSO login. The externo_controlador.php
+    # path is 403-blocked on some deployments (e.g. TJRS behind Cloudflare).
+    "eproc": "",
+}
+
+
 @dataclass(frozen=True)
 class Portal:
     key: str  # unique within its system: "trf1-1g", "trf4-1g-sc"
@@ -84,26 +97,10 @@ class Portal:
 
     @property
     def login_url(self):
-        if self.system == "pje":
-            return self.url("login.seam")
-        if self.system == "esaj":
-            return self.url("sajcas/login")
         if self.system == "projudi":
             entry = {"tjgo-servlet": "LogOn", "legacy-keycloak": "autenticacao.do"}  # the Keycloak entry starts the SSO
             return self.url(self.login_path or entry.get(self.flavor, "usuario/logon.do?actionType=inicio"))
-        if self.system == "tucujuris":
-            return self.url("pages/login/login.html")  # a static page; the login itself is a JSON POST to /api/
-        if self.system == "jpe":
-            return self.url("portaljus/intranet/principal.rupe?contexto=jpe")
-        if self.system == "tjnet":
-            return self.url(
-                "portaldoadvogado/"
-            )  # public page with the CPF/CAPTCHA form; the login is a JSON POST  # public page holding all three logins
-        if self.system == "eproc":
-            # The Eproc root redirects to the SSO login. The externo_controlador.php
-            # path is 403-blocked on some deployments (e.g. TJRS behind Cloudflare).
-            return self.base_url
-        return self.url("externo_controlador.php")
+        return self.url(LOGIN_PATHS.get(self.system, "externo_controlador.php"))
 
     @property
     def search_url(self):
