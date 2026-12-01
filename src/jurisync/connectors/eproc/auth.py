@@ -346,7 +346,7 @@ def login(username, password, account, *, portal, certificate=False):
         certificate,
         callback=caller,
         timeout=300,
-        failure=RuntimeError("Timed out waiting for the next eproc login step"),
+        failure=TimeoutError("Timed out waiting for the next eproc login step"),
     )
     return session_from_cookies(cookies), page, url
 

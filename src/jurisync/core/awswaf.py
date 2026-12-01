@@ -126,7 +126,7 @@ def solve(url, *, api_key=None, model=None, max_puzzles=MAX_PUZZLES, debug_dir=N
         max_puzzles,
         os.path.abspath(debug_dir) if debug_dir else None,
         timeout=90 + 120 * max(0, max_puzzles),
-        failure=LoginFailed("AWS WAF CAPTCHA was not accepted", reason="captcha"),
+        failure=TimeoutError("Timed out waiting for the AWS WAF browser worker"),
     )
 
 

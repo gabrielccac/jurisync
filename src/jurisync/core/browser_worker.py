@@ -12,22 +12,29 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from concurrent.futures import Future
-from contextlib import contextmanager
+from concurrent.futures import Future, wait
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar, copy_context
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
+
+from anyio import NoEventLoopError, from_thread
 
 from jurisync.core import credentials
+from jurisync.core.errors import PortalUnavailable
+from jurisync.core.session_pool import SessionBusy
 
 _READY = threading.Condition()
 _WAITING: deque[object] = deque()
 _ACTIVE = 0
 _MIB = 1024**2
+_CALLBACK_DRAIN_SECONDS = 60
+_CANCEL_POLL_SECONDS = 0.2
 _CALLBACK: ContextVar[Callable[..., Any] | None] = ContextVar("browser_callback", default=None)
 
-# Browser/OS settings only. Portal credentials, API keys and the vault key are not inherited.
+# Browser/OS settings only. Proxy URLs can contain credentials, so inherit only the bypass list.
 _BROWSER_ENV = frozenset(
     [
         "PATH",
@@ -63,9 +70,6 @@ _BROWSER_ENV = frozenset(
         "SSL_CERT_DIR",
         "REQUESTS_CA_BUNDLE",
         "CURL_CA_BUNDLE",
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
         "NO_PROXY",
         "PYTHONPATH",
     ]
@@ -84,21 +88,29 @@ def _positive_setting(name, default):
     return value if value > 0 and math.isfinite(value) else default
 
 
+def _remaining(deadline):
+    with suppress(NoEventLoopError):
+        from_thread.check_cancelled()
+    return deadline - time.monotonic()
+
+
 @contextmanager
-def _slot(limit, deadline, failure):
+def _slot(limit, deadline, failure, exchange_done):
     # Bound both running jobs and waiting callers. Admission is FIFO within this process.
     global _ACTIVE
     with _READY:
         if len(_WAITING) >= limit * 2:
-            raise failure
+            raise SessionBusy("A fila de tarefas de navegador está cheia. Tente de novo em um minuto.")
         ticket = object()
         _WAITING.append(ticket)
         try:
-            while limit <= _ACTIVE or _WAITING[0] is not ticket:
-                remaining = deadline - time.monotonic()
+            while True:
+                remaining = _remaining(deadline)
                 if remaining <= 0:
                     raise failure
-                _READY.wait(remaining)
+                if limit > _ACTIVE and _WAITING[0] is ticket:
+                    break
+                _READY.wait(min(remaining, _CANCEL_POLL_SECONDS))
             _ACTIVE += 1
         finally:
             _WAITING.remove(ticket)
@@ -106,9 +118,19 @@ def _slot(limit, deadline, failure):
     try:
         yield
     finally:
-        with _READY:
-            _ACTIVE -= 1
-            _READY.notify_all()
+        # A native callback may outlive the killed browser. Hold its slot even after the caller stops waiting.
+        try:
+            if not exchange_done.cancel():
+                wait((exchange_done,), timeout=_CALLBACK_DRAIN_SECONDS)
+        finally:
+            exchange_done.add_done_callback(_release_slot)
+
+
+def _release_slot(_done):
+    global _ACTIVE
+    with _READY:
+        _ACTIVE -= 1
+        _READY.notify_all()
 
 
 def run[T](
@@ -119,7 +141,7 @@ def run[T](
     callback: Callable[..., Any] | None = None,
     **kwargs: Any,
 ) -> T:
-    """Run an importable function on private pipes. The caller supplies its existing failure on a hard stop."""
+    """Run an importable function on private pipes. Use the caller's failure only when the deadline expires."""
     if not enabled():
         token = _CALLBACK.set(callback)
         try:
@@ -130,16 +152,16 @@ def run[T](
     deadline = time.monotonic() + timeout
     limit = _positive_setting("JURISYNC_BROWSER_MAX_WORKERS", 2)
     memory = _positive_setting("JURISYNC_BROWSER_MEMORY_MB", 2048) * _MIB
-    with _slot(limit, deadline, failure):
+    exchange_done: Future[None] = Future()
+    with _slot(limit, deadline, failure, exchange_done):
         with tempfile.TemporaryDirectory(prefix="jurisync-browser-", ignore_cleanup_errors=True) as temporary:
             try:
-                result = _run(task, args, kwargs, callback, deadline, memory, temporary)
-            except (OSError, TimeoutError, subprocess.TimeoutExpired, EOFError, pickle.PickleError):
+                result = _run(task, args, kwargs, callback, deadline, memory, temporary, exchange_done)
+            except subprocess.TimeoutExpired:
                 raise failure from None
-    succeeded, value = result
-    if not succeeded:
-        raise value
-    return value
+            except EOFError:
+                raise PortalUnavailable("The browser worker exited without returning a result") from None
+    return _unwrap(result)
 
 
 def call_parent(*args):
@@ -149,12 +171,12 @@ def call_parent(*args):
     return callback(*args)
 
 
-def _run(task, args, kwargs, callback, deadline, memory, temporary):
+def _run(task, args, kwargs, callback, deadline, memory, temporary, exchange_done):
     # None of the payload is written until the platform's process containment is in place.
     payload = pickle.dumps((task, args, kwargs))
     env = {key: value for key, value in os.environ.items() if key.upper() in _BROWSER_ENV or key.startswith("LC_")}
     env.update(TEMP=temporary, TMP=temporary, TMPDIR=temporary)
-    remaining = deadline - time.monotonic()
+    remaining = _remaining(deadline)
     command = [sys.executable, "-m", "jurisync.core.browser_worker", str(os.getpid()), str(memory)]
     if remaining <= 0:
         raise subprocess.TimeoutExpired(command, remaining)
@@ -168,23 +190,39 @@ def _run(task, args, kwargs, callback, deadline, memory, temporary):
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as process:
         job = None
+        stopping = threading.Event()
         try:
             if os.name == "nt":
                 job = _WindowsJob(memory)
             assert process.stdin is not None and process.stdout is not None
             future = Future()
             context = copy_context()
-            thread = threading.Thread(
-                target=context.run,
-                args=(_exchange, process.stdin, process.stdout, payload, callback, future, job),
-                daemon=True,
-            )
-            thread.start()
-            result = future.result(timeout=max(0, deadline - time.monotonic()))
-            if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+            request, reply = process.stdin, process.stdout
+
+            def exchange():
+                if not exchange_done.set_running_or_notify_cancel():
+                    return
+                try:
+                    future.set_result(context.run(_exchange, request, reply, payload, callback, job, stopping))
+                except BaseException as error:  # noqa: BLE001 - forward interruptions from the exchange thread too
+                    future.set_exception(error)
+                finally:
+                    exchange_done.set_result(None)
+
+            threading.Thread(target=exchange, daemon=True).start()
+            while not future.done():
+                remaining = _remaining(deadline)
+                if remaining <= 0:
+                    if process.poll() is not None:
+                        raise EOFError
+                    raise subprocess.TimeoutExpired(command, remaining)
+                wait((future,), timeout=min(remaining, _CANCEL_POLL_SECONDS))
+            result = future.result()
+            if process.wait(timeout=max(0, _remaining(deadline))) != 0:
                 raise EOFError
             return result
         finally:
+            stopping.set()
             if job is not None:
                 job.close()
             if process.poll() is None:
@@ -194,33 +232,54 @@ def _run(task, args, kwargs, callback, deadline, memory, temporary):
                 _signal_group(process.pid, signal.SIGKILL)
 
 
-def _exchange(request, reply, payload, callback, future, job):
-    try:
-        kind, pid = pickle.load(reply)
-        if kind != "ready":
+def _exchange(request, reply, payload, callback, job, stopping):
+    kind, pid = pickle.load(reply)
+    if kind != "ready":
+        raise EOFError
+    if job is not None:
+        job.assign(pid)
+    request.write(payload)
+    request.flush()
+    while True:
+        kind, value = pickle.load(reply)
+        if kind == "result":
+            return value
+        if kind != "callback" or callback is None or stopping.is_set():
             raise EOFError
-        if job is not None:
-            job.assign(pid)
-        request.write(payload)
+        pickle.dump(_outcome(callback, *value), request)
         request.flush()
-        while True:
-            kind, value = pickle.load(reply)
-            if kind == "result":
-                future.set_result(value)
-                return
-            if kind != "callback" or callback is None:
-                raise EOFError
-            pickle.dump(_outcome(callback, *value), request)
-            request.flush()
-    except Exception as error:  # noqa: BLE001 - pass IPC errors back to the waiting caller
-        future.set_exception(error)
 
 
 def _outcome(task, *args, **kwargs):
     try:
-        return True, task(*args, **kwargs)
+        return "value", task(*args, **kwargs)
+    except HTTPError as error:
+        # HTTPError owns a live response stream and its constructor cannot be called with Exception.args.
+        return "http_error", (error.url, error.code, error.msg, error.headers)
     except Exception as error:  # noqa: BLE001 - transfer the original exception across the boundary
-        return False, error
+        name = f"{type(error).__module__}.{type(error).__qualname__}"
+        try:
+            encoded = pickle.dumps(error)
+        except Exception:  # noqa: BLE001 - native exceptions can carry state that pickle cannot serialize
+            encoded = None
+        return "error", (name, str(error), encoded)
+
+
+def _unwrap(outcome):
+    kind, value = outcome
+    if kind == "value":
+        return value
+    if kind == "http_error":
+        raise HTTPError(*value, fp=None)
+    name, message, encoded = value
+    if encoded is not None:
+        try:
+            error = pickle.loads(encoded)
+        except Exception:  # noqa: BLE001 - some exception constructors cannot round-trip through pickle
+            pass
+        else:
+            raise error
+    raise RuntimeError(f"{name}: {message}")
 
 
 def _signal_group(pid, sig):
@@ -267,10 +326,7 @@ def _worker():
         def callback(*values):
             pickle.dump(("callback", values), reply)
             reply.flush()
-            succeeded, value = pickle.load(request)
-            if not succeeded:
-                raise value
-            return value
+            return _unwrap(pickle.load(request))
 
         token = _CALLBACK.set(callback)
         try:

@@ -1,9 +1,13 @@
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import pytest
 
 from jurisync.connectors.esaj import base, bridge, common, dashboard, documents, parsers, search
+from tests.core.browser_worker_fakes import LoopbackBridge
 
 NUMBER = "0000001-00.2026.8.12.0001"
 HTML = f"<html><body><div id='numeroProcesso'>{NUMBER}</div><table id='tabelaTodasMovimentacoes'></table></body></html>"
@@ -305,13 +309,17 @@ def test_attach_reuses_the_operators_chrome_and_deletes_the_injected_cookies(fak
 
 def test_a_public_read_never_attaches_to_the_operators_chrome(fake_browser, monkeypatch):
     # The operator's Chrome may be logged in on the court: a read without login launches one of its own instead.
+    monkeypatch.setenv("JURISYNC_BROWSER_MODE", "worker")
     monkeypatch.setenv("ESAJ_BRIDGE_CDP", "http://127.0.0.1:9222")
+    worker = Mock(side_effect=lambda task, *args, **_kwargs: task(*args))
+    monkeypatch.setattr(bridge.browser_worker, "run", worker)
     for mode in ("attach", "auto"):
         FakeChrome.started.clear()
         with bridge.BrowserBridge(mode=mode, isolated=True) as browser:
             browser.fetch("tjms-esaj", PAGE)
         assert len(FakeChrome.started) == 1 and not FakeChrome.started[0].profile.exists()
-    assert not [url for url in fake_browser if url.startswith("http://127.0.0.1:9222/json/new")]
+    assert worker.call_count == 2
+    assert not [url for url in fake_browser if url.startswith("http://127.0.0.1:9222/")]
 
 
 def test_search_and_page_reads_of_a_public_read_ask_for_an_isolated_bridge(monkeypatch):
@@ -528,31 +536,52 @@ def test_bridge_status_does_not_look_for_a_running_browser_in_launch_mode(fake_b
     assert bridge.bridge_status()["available"] is True
 
 
-def test_worker_attaches_in_a_context_that_chrome_disposes_on_disconnect(fake_browser, monkeypatch):
-    browser_ws = "ws://127.0.0.1:9222/devtools/browser/operator"
+@pytest.mark.parametrize("mode", ["attach", "auto"])
+def test_attaching_uses_existing_profile_cookies_with_workers_enabled(fake_browser, monkeypatch, mode):
+    monkeypatch.setenv("JURISYNC_BROWSER_MODE", "worker")
+    start_worker = Mock(side_effect=AssertionError("Attaching must use the caller's browser context"))
+    monkeypatch.setattr(bridge.browser_worker, "run", start_worker)
 
-    class ContextTab(FakeTab):
-        def call(self, method, params=None):
-            super().call(method, params)
-            if method == "Target.createBrowserContext":
-                return {"browserContextId": "private"}
-            if method == "Target.createTarget":
-                return {"targetId": "dedicated"}
-            return {}
+    class ProfileTab(FakeTab):
+        def evaluate(self, expression):
+            if expression == bridge._SNAPSHOT and self.url.endswith("/page/tab1"):
+                # A normal CDP tab sees this existing profile cookie without any Network.setCookie call.
+                return {"url": PAGE, "html": "<html>operator_session=fixture</html>"}
+            return super().evaluate(expression)
 
-    monkeypatch.setattr(bridge, "CdpTarget", ContextTab)
-    monkeypatch.setattr(bridge.BrowserBridge, "_version", lambda *_: {"webSocketDebuggerUrl": browser_ws})
-    browser = bridge.BrowserBridge(mode="attach")
-    browser._run_task(browser._fetch, "tjms-esaj", PAGE, COOKIES)
-    controller, tab = FakeTab.opened
-    assert controller.calls[0] == ("Target.createBrowserContext", {"disposeOnDetach": True})
-    assert controller.calls[1][1]["browserContextId"] == "private"
-    assert tab.url == "ws://127.0.0.1:9222/devtools/page/dedicated"
-    assert any(method == "Network.setCookie" for method, _ in tab.calls)
-    assert controller.closed and tab.closed and not FakeChrome.started
+    monkeypatch.setattr(bridge, "CdpTarget", ProfileTab)
+    with bridge.BrowserBridge(mode=mode) as browser:
+        assert browser.fetch("tjms-esaj", PAGE)["html"] == "<html>operator_session=fixture</html>"
+    (tab,) = FakeTab.opened
+    assert tab.closed and not FakeChrome.started
+    assert not any(method == "Network.setCookie" for method, _ in tab.calls)
+    start_worker.assert_not_called()
 
 
 def test_worker_preserves_bridge_address_error(monkeypatch):
     monkeypatch.setenv("JURISYNC_BROWSER_MODE", "worker")
     with pytest.raises(bridge.BrowserBridgeError, match="^Browser bridge received a URL outside the portal"):
         bridge.BrowserBridge(mode="launch").fetch("tjms-esaj", "https://example.test/")
+
+
+def test_worker_preserves_cdp_http_error_during_search(monkeypatch):
+    monkeypatch.setenv("JURISYNC_BROWSER_MODE", "worker")
+
+    class Unavailable(BaseHTTPRequestHandler):
+        def do_PUT(self):
+            self.send_error(503, "CDP temporarily unavailable")
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Unavailable) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            endpoint = f"http://127.0.0.1:{server.server_port}"
+            with pytest.raises(HTTPError, match="HTTP Error 503: CDP temporarily unavailable") as raised:
+                LoopbackBridge(mode="launch", endpoint=endpoint).search("tjms-esaj", {})
+            assert raised.value.status == 503 and raised.value.url.startswith(f"{endpoint}/json/new?")
+        finally:
+            server.shutdown()
+            thread.join()

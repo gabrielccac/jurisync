@@ -10,7 +10,7 @@ browser is available the caller keeps reporting ``captcha_required``.
 
 The session cookies of one lawyer are put in that browser, so each mode keeps them apart from the next call:
 ``launch`` always opens a Chrome of its own on a temporary profile and a debugging port Chrome picks, and removes the
-profile afterwards; ``attach`` uses a private context in the Chrome the operator runs, disposed on disconnect;
+profile afterwards; ``attach`` uses a tab in the operator's profile from the calling process;
 ``auto`` attaches when one is reachable and launches otherwise. A read without login (``isolated``) always launches:
 the operator's Chrome may be logged in on the court, and a public read must not see that login.
 
@@ -164,7 +164,6 @@ class BrowserBridge:
         self._temporary_profile = None
         self._endpoint = None
         self._attached = False
-        self._worker_task = False
 
     def __enter__(self):
         return self
@@ -196,6 +195,12 @@ class BrowserBridge:
         port = recorded_port(self.profile)
         return f"http://127.0.0.1:{port}" if port and self._reachable(f"http://127.0.0.1:{port}") else None
 
+    def _attach(self):
+        endpoint = self.endpoint_of_running_browser()
+        if endpoint:
+            self._endpoint, self._attached = endpoint, True
+        return endpoint
+
     def chrome_command(self, profile):
         """The command of the Chrome the bridge opens: headless by default, because it mints the token too."""
         chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")
@@ -219,10 +224,8 @@ class BrowserBridge:
         if self._endpoint:
             return self._endpoint
         if self.mode in ("attach", "auto"):
-            running = self.endpoint_of_running_browser()
-            if running:
-                self._endpoint, self._attached = running, True
-                return running
+            if endpoint := self._attach():
+                return endpoint
             if self.mode == "attach":
                 raise BrowserBridgeError("No Chrome with remote debugging is reachable")
         self._endpoint = self._launch()
@@ -267,26 +270,6 @@ class BrowserBridge:
     # --- targets -------------------------------------------------------------------------------------------------
 
     @contextlib.contextmanager
-    def _target(self, endpoint, url):
-        if self._attached and self._worker_task:
-            # The browser belongs to the operator. Chrome disposes the private context even if the worker is killed.
-            version = self._version(endpoint)
-            browser_url = version["webSocketDebuggerUrl"]
-            control = CdpTarget(browser_url, timeout=self.timeout)
-            try:
-                context = control.call("Target.createBrowserContext", {"disposeOnDetach": True})["browserContextId"]
-                target = control.call("Target.createTarget", {"url": url, "browserContextId": context})["targetId"]
-                yield f"{browser_url.rsplit('/', 2)[0]}/page/{target}"
-            finally:
-                control.close()
-            return
-        target = _json(f"{endpoint}/json/new?{urllib.parse.quote(url)}", "PUT")
-        try:
-            yield target["webSocketDebuggerUrl"]
-        finally:
-            self._close(endpoint, target)
-
-    @contextlib.contextmanager
     def _tab(self, config, cookies, prefix=None):
         """A tab of our own on the court host (the user's tabs are never navigated), with the session cookies in it.
 
@@ -294,8 +277,10 @@ class BrowserBridge:
         """
         endpoint = self.start()
         host, prefix = config.host, prefix or consultation(config.key)
-        with self._target(endpoint, f"https://{host}/{prefix}/open.do") as websocket_url:
-            tab = CdpTarget(websocket_url, timeout=self.timeout)
+        url = urllib.parse.quote(f"https://{host}/{prefix}/open.do")
+        target = _json(f"{endpoint}/json/new?{url}", "PUT")
+        try:
+            tab = CdpTarget(target["webSocketDebuggerUrl"], timeout=self.timeout)
             injected = []
             try:
                 tab.call("Page.enable")
@@ -305,20 +290,24 @@ class BrowserBridge:
                 yield tab
             finally:
                 try:
-                    if self._attached and not self._worker_task and injected:
+                    if self._attached and injected:
                         tab.delete_cookies(injected, host)
                 finally:
                     tab.close()
+        finally:
+            self._close(endpoint, target)
 
     # --- search --------------------------------------------------------------------------------------------------
 
     def _run_task(self, operation, portal, value, cookies):
-        self._worker_task = True
+        self.mode = "launch"
         with self:
             return operation(portal, value, cookies)
 
-    def _run(self, operation, portal, value, cookies, failure):
-        if not browser_worker.enabled() or self._endpoint:
+    def _run(self, operation, portal, value, cookies):
+        if not browser_worker.enabled() or self._endpoint or self.mode == "attach":
+            return operation(portal, value, cookies)
+        if self.mode == "auto" and self._attach():
             return operation(portal, value, cookies)
         return browser_worker.run(
             self._run_task,
@@ -327,14 +316,14 @@ class BrowserBridge:
             value,
             list(cookies),
             timeout=45 + 2 * self.timeout,
-            failure=BrowserBridgeError(failure),
+            failure=TimeoutError("Timed out waiting for the e-SAJ browser worker"),
         )
 
     def search(self, portal, params, cookies=()):
         """Run the consultation search inside the browser and return ``{status, url, html}``."""
         if not self.enabled:
             raise BrowserBridgeError("Browser bridge is off")
-        return self._run(self._search, portal, params, cookies, "The reCAPTCHA token did not appear in the page")
+        return self._run(self._search, portal, params, cookies)
 
     def _search(self, portal, params, cookies):
         config = portals.esaj(portal)
@@ -359,7 +348,7 @@ class BrowserBridge:
 
     def fetch(self, portal, url, cookies=()):
         """A portal page loaded in the browser, for pages the portal serves only to a browser (behind its CAPTCHA)."""
-        return self._run(self._fetch, portal, url, cookies, "The page did not finish loading")
+        return self._run(self._fetch, portal, url, cookies)
 
     def _fetch(self, portal, url, cookies):
         config = portals.esaj(portal)

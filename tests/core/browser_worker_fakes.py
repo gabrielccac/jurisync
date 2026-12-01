@@ -6,6 +6,13 @@ import sys
 import time
 from pathlib import Path
 
+from jurisync.connectors.esaj.bridge import BrowserBridge
+
+
+class LoopbackBridge(BrowserBridge):
+    def _launch(self):
+        return self.endpoint
+
 
 def fake_browser(marker, release=None, *, fail=False, hang=False, consume_memory=False):
     chrome = subprocess.Popen(
@@ -27,6 +34,17 @@ def fake_browser(marker, release=None, *, fail=False, hang=False, consume_memory
 
 def eproc_hangs(marker, _password, _portal, _certificate):
     return fake_browser(marker, hang=True)
+
+
+def eproc_calls_certificate(marker, _password, _portal, _certificate):
+    from jurisync.core import browser_worker
+
+    Path(marker).write_text(str(os.getpid()), encoding="ascii")
+    return browser_worker.call_parent("certificate", {})
+
+
+def proxy_environment():
+    return sorted(key for key in os.environ if key.upper() in {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"})
 
 
 def eproc_authenticates(_name, _password, _portal, _certificate):

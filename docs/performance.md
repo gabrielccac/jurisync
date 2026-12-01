@@ -61,10 +61,9 @@ also receive the updated code. This repository change alone does not update thos
 
 ## Browser workers
 
-The Eproc browser login, AWS WAF and Tencent CAPTCHA flows, and the e-SAJ browser bridge run in a fresh
-process for each task. Concurrent requests share the machine's worker limit. The waiting queue holds twice
-that limit and serves requests in arrival order. A full queue or an expired deadline returns the connector's
-existing error for a browser task that could not finish.
+The Eproc browser login, AWS WAF and Tencent CAPTCHA flows, and e-SAJ launches run in a fresh process for
+each task. Concurrent requests share the server's worker limit. The waiting queue holds twice that limit
+and serves requests in arrival order. A full queue returns `busy`. A task that reaches its deadline returns a timeout.
 
 | Machine environment variable | Default | Effect |
 | --- | --- | --- |
@@ -75,9 +74,13 @@ existing error for a browser task that could not finish.
 
 The Windows Job Object and the Linux supervisor terminate owned browser processes when a task ends.
 Each task uses its own temporary directory for Chrome profiles and SeleniumBase working files.
-Local e-SAJ `attach` uses a private context in the operator's running Chrome. It receives the connector's
-cookies and closes when the worker disconnects. Eproc generates OTPs and uses the shared A3 token in
-the caller, passing only the code or the certificate step's result over the private process channel.
+Local e-SAJ `attach` and `auto` with an available Chrome open a tab from the calling process, using the
+operator's existing Chrome profile and cookies. Public e-SAJ reads use a fresh profile in the worker.
+Eproc generates OTPs and uses the shared A3 token in the caller, passing only the code or the certificate step's
+result over the private process channel. A deadline or a cancelled call stops the browser. The caller then waits up
+to 60 more seconds for a callback already in progress. The callback holds the worker slot until it finishes.
+Workers omit `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` from the inherited environment, including lowercase
+variants. They retain `NO_PROXY`. A deployment that needs those proxy URLs can use `JURISYNC_BROWSER_MODE=in-process`.
 
 ## Measured
 

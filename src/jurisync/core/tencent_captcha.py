@@ -418,7 +418,7 @@ def solve(
         len(attempts) if attempts is not None else None,
         callback=attempts.append if attempts is not None else None,
         timeout=90 + 135 * max(0, max_puzzles),
-        failure=LoginFailed("TCaptcha puzzle did not load", reason="captcha"),
+        failure=TimeoutError("Timed out waiting for the Tencent CAPTCHA browser worker"),
     )
 
 
