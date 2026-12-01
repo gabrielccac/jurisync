@@ -2,8 +2,8 @@
 
 import unittest
 
-from jurisync.connectors.eproc import client
 from jurisync.connectors.eproc.parsers import parse_panel, report_filter_request
+from jurisync.connectors.eproc.report import list_processes
 from tests.connectors.eproc.fakes import Session
 
 BASE = "https://eproc1g.tjmg.jus.br/eproc/"
@@ -45,7 +45,7 @@ def report(prazo="T", archived=False):
 
 def listing(**filters):
     portal = Session(route=lambda method, url, data: report("A", archived=True) if method == "POST" else report())
-    result = client.list_processes(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g", **filters)
+    result = list_processes(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g", **filters)
     return result, portal.calls
 
 

@@ -6,8 +6,9 @@ from unittest import mock
 
 from mcp.client.client import Client
 
-from jurisync.connectors.eproc import client, server
+from jurisync.connectors.eproc import client, hearings, server
 from jurisync.connectors.eproc.parsers import parse_hearing_list
+from jurisync.core import responses
 from jurisync.core.session_pool import SessionExpired
 from tests.connectors.eproc.fakes import by_hash
 
@@ -92,7 +93,7 @@ class HearingListTest(unittest.TestCase):
 
     def test_both_lists_come_together_soonest_first(self):
         portal = by_hash(a=HEARINGS, c=CONCILIATIONS)
-        result = client.list_hearings(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
+        result = hearings.list_hearings(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
         self.assertTrue(result["success"])
         self.assertEqual(result["situation"], "upcoming")
         self.assertEqual(
@@ -108,7 +109,7 @@ class HearingListTest(unittest.TestCase):
 
     def test_a_panel_without_the_conciliation_list_says_so(self):
         panel = PANEL.split('<a href="controlador.php?acao=audiencia_futura_conciliacao')[0]
-        result = client.list_hearings(
+        result = hearings.list_hearings(
             session=by_hash(a=page()), panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertTrue(result["success"])
@@ -118,7 +119,7 @@ class HearingListTest(unittest.TestCase):
     def test_a_login_page_expires_the_session(self):
         portal = by_hash(a='<input name="username">', c=CONCILIATIONS)
         with self.assertRaises(SessionExpired):
-            client.list_hearings(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
+            hearings.list_hearings(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
 
 
 HELD_PANEL = (
@@ -146,7 +147,7 @@ def paged(rows, *, page_index, pages, action="audiencia_realizada_listar", total
 
 
 def held(session, **kwargs):
-    return client.list_hearings(
+    return hearings.list_hearings(
         "held", session=session, panel_html=HELD_PANEL, panel_url=PANEL_URL, portal="tjmg-1g", **kwargs
     )
 
@@ -178,7 +179,7 @@ class HearingSituationsTest(unittest.TestCase):
         self.assertEqual(len(portal.urls), 1)
         self.assertEqual([item["processNumber"] for item in result["audiencias"]], [SECOND])
         self.assertEqual(result["total"], 1)
-        not_held = client.list_hearings(
+        not_held = hearings.list_hearings(
             "not_held", "conciliacao", session=by_hash(), panel_html=HELD_PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertEqual(
@@ -202,13 +203,13 @@ class HearingSituationsTest(unittest.TestCase):
         self.assertIsNone(result["next"])
 
     def test_an_answer_over_the_budget_is_cut_with_an_offset_to_go_on(self):
-        rows = [row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * (client.BUDGET // 10))] * 30
+        rows = [row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * (responses.BUDGET // 10))] * 30
         portal_page = page(*rows)
         result = held(by_hash(r=portal_page), kind="audiencia")
         seen = result["returned"]
         self.assertLess(seen, 30)
         while result["next"]:
-            self.assertLess(len(client.compact(result)), client.BUDGET)
+            self.assertLess(len(responses.compact(result)), responses.BUDGET)
             result = held(by_hash(r=portal_page), kind="audiencia", offset=result["next"]["offset"])
             seen += result["returned"]
         self.assertEqual(seen, 30)
@@ -222,7 +223,7 @@ class HearingSituationsTest(unittest.TestCase):
         self.assertEqual((filtered["returned"], filtered["total"]), (1, None))
 
     def test_one_item_over_the_budget_comes_alone_and_next_moves_on(self):
-        huge = row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * client.BUDGET)
+        huge = row(FIRST, "10/03/2026 14:00:00").replace("Sala 1", "Sala " + "x" * responses.BUDGET)
         rows = page(huge, row(SECOND, "11/03/2026 14:00:00"))
         result = held(by_hash(r=rows), kind="audiencia")
         self.assertEqual(result["returned"], 1)
@@ -237,7 +238,7 @@ class HearingSituationsTest(unittest.TestCase):
         rows = page(undated, row(SECOND, "11/03/2026 14:00:00"), row(FIRST, "12/03/2026 14:00:00"))
         result = held(by_hash(r=rows), kind="audiencia")
         self.assertEqual([item["date"] for item in result["audiencias"]], ["2026-03-12", "2026-03-11", None])
-        upcoming = client.list_hearings(
+        upcoming = hearings.list_hearings(
             "upcoming", "audiencia", session=by_hash(a=rows), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertEqual([item["date"] for item in upcoming["audiencias"]], ["2026-03-11", "2026-03-12", None])
@@ -250,7 +251,7 @@ class HearingSituationsTest(unittest.TestCase):
     def test_bad_arguments_are_refused_before_any_request(self):
         for arguments in ({"situation": "all"}, {"kind": "pericia"}, {"process_number": "123"}, {"max_pages": 0}):
             with self.assertRaises(ValueError):
-                client.list_hearings(
+                hearings.list_hearings(
                     session=by_hash(), panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g", **arguments
                 )
 

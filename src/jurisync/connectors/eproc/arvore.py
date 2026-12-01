@@ -1,6 +1,6 @@
 """Árvore de documentos (``arvore_documento_listar``): every document of the case, listed without opening any.
 
-The timeline of eproc_get_process is read up to ``client.MAX_EVENT_PAGES`` pages, so the documents of older events may be
+The timeline of eproc_get_process is read up to ``process.MAX_EVENT_PAGES`` pages, so the documents of older events may be
 missing from its inventory. The "Árvore" button of the process page lists every document of the case. On a live portal
 (TJRJ 1G, 30/11/2026) its page holds no document: its script posts to ``carregar_eventos_arvore_documentos``, which
 answers the jsTree as JSON (``arvore.children``: one node per event, "(N) - description - date", whose children are
@@ -8,7 +8,7 @@ the documents, each an acessar_documento link with ``doc=``). A page without tha
 before.
 
 Reading the tree requests only ``arvore_documento_listar`` and that call. A document found there is opened only through
-``documents.read_selected_documents``, after the ciência check of ``client.fetch_process``, like any other.
+``documents.read_selected_documents``, after the ciência check of ``process.fetch_process``, like any other.
 """
 
 import html as html_lib

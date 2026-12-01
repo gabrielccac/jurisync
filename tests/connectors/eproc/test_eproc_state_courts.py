@@ -118,7 +118,7 @@ class TjspQueueTests(unittest.TestCase):
     def run_queue(self, queue):
         import json
 
-        from jurisync.connectors.eproc import client
+        from jurisync.connectors.eproc import notices
 
         base = "https://eproc1g.tjsp.jus.br/eproc/"
 
@@ -141,7 +141,7 @@ class TjspQueueTests(unittest.TestCase):
                 return Response("<html><body>Nenhum registro encontrado.</body></html>")
 
         session = Session()
-        result = client.list_notices(
+        result = notices.list_notices(
             queue, session=session, panel_html=TJSP_PANEL, panel_url=base + "controlador.php", portal="tjsp-1g"
         )
         return result, session.urls

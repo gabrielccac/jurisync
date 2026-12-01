@@ -20,7 +20,7 @@ def reply(body, status=200, content_type="text/html"):
 
 
 def read_selected_documents(*args, **kwargs):
-    """The reader as ``client.fetch_process`` calls it, after its ciência gate."""
+    """The reader as ``process.fetch_process`` calls it, after its ciência gate."""
     return documents.read_selected_documents(*args, ciencia_checked=True, **kwargs)
 
 

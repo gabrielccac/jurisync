@@ -14,7 +14,7 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.eproc import client
+from jurisync.connectors.eproc import client, report
 from jurisync.connectors.eproc.filtros import page_count
 from jurisync.connectors.eproc.parsers import _href, _list_pagination, form_fields, parse_panel, text
 from jurisync.core import cnj
@@ -353,7 +353,7 @@ def _search(session, body, page_url, term, include_closed, max_pages, portal):
     total, pages = pagination.get("totalItems"), pagination.get("totalPages")
     while (total is None or len(items) < total) and page + 1 < max_pages and (not pages or page + 1 < pages):
         if len(compact(items)) > BUDGET:
-            notes.append(client.BUDGET_NOTE)
+            notes.append(report.BUDGET_NOTE)
             break
         data = [*fields, *hidden, ("hdnInfraPaginaAtual", str(page + 1))]
         answer, error = client.fetch(session, "POST", url, data=data, ajax=True, portal=portal, actions=lookup)

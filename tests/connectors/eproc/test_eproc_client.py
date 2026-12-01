@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from jurisync.connectors.eproc import client
+from jurisync.connectors.eproc import client, notices, process
 from tests.connectors.eproc.fakes import Response, Session
 
 NUMBER = "0000001-23.2026.4.04.7207"
@@ -31,7 +31,7 @@ class EprocClientTests(unittest.TestCase):
         )
         with (
             patch.object(
-                client,
+                process,
                 "parse_panel",
                 return_value={
                     "quickSearch": {
@@ -46,7 +46,7 @@ class EprocClientTests(unittest.TestCase):
                 },
             ),
             patch.object(
-                client,
+                process,
                 "parse_process_detail",
                 return_value={
                     "number": NUMBER,
@@ -60,9 +60,11 @@ class EprocClientTests(unittest.TestCase):
                     },
                 },
             ),
-            patch.object(client, "parse_event_response", return_value={"events": [], "pagination": {"complete": True}}),
+            patch.object(
+                process, "parse_event_response", return_value={"events": [], "pagination": {"complete": True}}
+            ),
         ):
-            result = client.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
+            result = process.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertTrue(result["success"])
         self.assertEqual(result["processNumber"], NUMBER)
         self.assertNotIn("hash", str(result))
@@ -85,8 +87,8 @@ class EprocClientTests(unittest.TestCase):
                 "returnValue": "live_target",
             }
         }
-        with patch.object(client, "parse_panel", return_value=panel), self.assertRaises(RuntimeError):
-            client.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
+        with patch.object(process, "parse_panel", return_value=panel), self.assertRaises(RuntimeError):
+            process.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertEqual(
             session.calls[0][2],
             {"live_number": NUMBER, "live_submit": "Pesquisar", "live_return": "live_target"},
@@ -95,11 +97,11 @@ class EprocClientTests(unittest.TestCase):
     def test_http_200_login_body_is_session_expiry(self):
         session = Session('<form id="login"><input name="username"></form>')
         with patch.object(
-            client,
+            notices,
             "parse_panel",
             return_value={"queues": {"pending": "controlador.php?acao=citacao_intimacao_pendente_listar&hash=x"}},
         ):
-            result = client.list_notices("pending", session=session, panel_html="", panel_url=BASE, portal="jfsc")
+            result = notices.list_notices("pending", session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertFalse(result["success"])
         self.assertEqual(result["diagnostics"], ["session_expired"])
 
@@ -120,14 +122,14 @@ class EprocClientTests(unittest.TestCase):
             }
         }
         with (
-            patch.object(client, "parse_panel", return_value=panel),
+            patch.object(process, "parse_panel", return_value=panel),
             patch.object(
-                client,
+                process,
                 "parse_process_detail",
                 return_value={"number": "0000002-23.2026.4.04.7207", "events": [], "documents": []},
             ),
         ):
-            result = client.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
+            result = process.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertFalse(result["success"])
         self.assertEqual(result["diagnostics"], ["process_not_found"])
 
@@ -146,8 +148,8 @@ class EprocClientTests(unittest.TestCase):
                 "returnValue": "p",
             }
         }
-        with patch.object(client, "parse_panel", return_value=panel):
-            result = client.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
+        with patch.object(process, "parse_panel", return_value=panel):
+            result = process.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertFalse(result["success"])
         self.assertEqual(result["diagnostics"], ["process_not_found"])
         self.assertEqual(len(session.calls), 1)  # the search form itself is never opened
@@ -158,12 +160,12 @@ class EprocClientTests(unittest.TestCase):
         session = Session("queue")
         with (
             patch.object(
-                client,
+                notices,
                 "parse_panel",
                 return_value={"queues": {"pending": "controlador.php?acao=citacao_intimacao_pendente_listar&hash=x"}},
             ),
             patch.object(
-                client,
+                notices,
                 "parse_process_list_page",
                 return_value={
                     "items": [{"number": NUMBER, "url": "https://eproc.jfsc.jus.br/private?hash=x"}],
@@ -171,7 +173,7 @@ class EprocClientTests(unittest.TestCase):
                 },
             ),
         ):
-            result = client.list_notices("pending", session=session, panel_html="", panel_url=BASE, portal="jfsc")
+            result = notices.list_notices("pending", session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertFalse(result["pagination"]["complete"])
         self.assertNotIn("url", str(result))
 
@@ -212,11 +214,11 @@ class EprocClientTests(unittest.TestCase):
             },
         ]
         with (
-            patch.object(client, "parse_panel", return_value=panel),
-            patch.object(client, "parse_process_detail", return_value=detail),
-            patch.object(client, "parse_event_response", side_effect=parsed),
+            patch.object(process, "parse_panel", return_value=panel),
+            patch.object(process, "parse_process_detail", return_value=detail),
+            patch.object(process, "parse_event_response", side_effect=parsed),
         ):
-            result = client.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
+            result = process.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertEqual([item["id"] for item in result["timeline"]], ["1", "2"])
         self.assertTrue(result["pagination"]["complete"])
         self.assertEqual(result["pagination"]["loadedPages"], 2)
@@ -254,12 +256,12 @@ class EprocClientTests(unittest.TestCase):
             "eventRequest": None,
         }
         with (
-            patch.object(client, "parse_panel", return_value=panel),
-            patch.object(client, "parse_process_detail", return_value=detail),
-            patch.object(client, "pending_notices", return_value=([], None)),
-            patch.object(client, "read_selected_documents", return_value=[{"id": old_document}]) as read,
+            patch.object(process, "parse_panel", return_value=panel),
+            patch.object(process, "parse_process_detail", return_value=detail),
+            patch.object(process, "pending_notices", return_value=([], None)),
+            patch.object(process, "read_selected_documents", return_value=[{"id": old_document}]) as read,
         ):
-            result = client.fetch_process(
+            result = process.fetch_process(
                 NUMBER, "latest", [old_document], session=session, panel_html="", panel_url=BASE, portal="jfsc"
             )
         self.assertEqual([event["id"] for event in result["timeline"]], ["2"])
@@ -302,21 +304,21 @@ class EprocClientTests(unittest.TestCase):
             "eventRequest": None,
         }
         with (
-            patch.object(client, "parse_panel", return_value=panel),
-            patch.object(client, "parse_process_detail", return_value=detail),
-            patch.object(client, "read_selected_documents", return_value=[]),
+            patch.object(process, "parse_panel", return_value=panel),
+            patch.object(process, "parse_process_detail", return_value=detail),
+            patch.object(process, "read_selected_documents", return_value=[]),
         ):
-            result = client.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
+            result = process.fetch_process(NUMBER, session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertEqual(result["documentInventory"], [{"id": "9"}])
 
     def test_http_200_single_quote_login_form_is_session_expiry(self):
         session = Session("<form><input name='username'></form>")
         with patch.object(
-            client,
+            notices,
             "parse_panel",
             return_value={"queues": {"pending": "controlador.php?acao=citacao_intimacao_pendente_listar&hash=x"}},
         ):
-            result = client.list_notices("pending", session=session, panel_html="", panel_url=BASE, portal="jfsc")
+            result = notices.list_notices("pending", session=session, panel_html="", panel_url=BASE, portal="jfsc")
         self.assertEqual(result["diagnostics"], ["session_expired"])
 
     def test_require_route_accepts_ajax_allowlist_only(self):
@@ -362,7 +364,7 @@ class QueueKindsTest(unittest.TestCase):
 
     def test_unknown_kind_is_rejected(self):
         with self.assertRaises(ValueError):
-            client.list_notices("bogus", session=Session(), panel_html="", panel_url=BASE, portal="jfsc")
+            notices.list_notices("bogus", session=Session(), panel_html="", panel_url=BASE, portal="jfsc")
 
     def test_panel_endpoint_without_advertised_action_raises(self):
         with self.assertRaises(RuntimeError):
@@ -378,8 +380,8 @@ class ProcessNumberKeyTest(unittest.TestCase):
         queues = [
             ("pending", [{"processNumber": self.NUMBER}, {"processNumber": "0000002-00.2026.4.04.7200"}], True, None)
         ]
-        with patch.object(client, "pending_queues", return_value=queues):
-            rows, problem = client.pending_notices(None, {}, self.NUMBER, panel_url=BASE, portal="jfsc")
+        with patch.object(notices, "pending_queues", return_value=queues):
+            rows, problem = notices.pending_notices(None, {}, self.NUMBER, panel_url=BASE, portal="jfsc")
         self.assertEqual((rows, problem), ([{"processNumber": self.NUMBER, "queue": "pending"}], None))
 
     def test_the_attention_list_dedupes_by_process_number(self):
@@ -387,8 +389,8 @@ class ProcessNumberKeyTest(unittest.TestCase):
         other = {**row, "processNumber": "0000002-00.2026.4.04.7200"}
         queues = [("pending", [row, other], True, None), ("pending_urgent", [dict(row)], True, None)]
         with (
-            patch.object(client, "pending_queues", return_value=queues),
-            patch.object(client, "_queue_endpoint", return_value=None),
+            patch.object(notices, "pending_queues", return_value=queues),
+            patch.object(notices, "_queue_endpoint", return_value=None),
         ):
-            result = client._attention(None, {}, panel_url=BASE, portal="jfsc")
+            result = notices._attention(None, {}, panel_url=BASE, portal="jfsc")
         self.assertEqual([item["processNumber"] for item in result["items"]], [self.NUMBER, other["processNumber"]])

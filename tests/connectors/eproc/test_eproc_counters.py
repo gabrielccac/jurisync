@@ -7,7 +7,7 @@ from unittest import mock
 
 from mcp.client.client import Client
 
-from jurisync.connectors.eproc import client, server
+from jurisync.connectors.eproc import counters, server
 from jurisync.connectors.eproc.parsers import parse_panel, parse_panel_counters
 from jurisync.core.session_pool import SessionExpired
 from tests.connectors.eproc.fakes import Session
@@ -79,7 +79,7 @@ class CountersTest(unittest.TestCase):
 
     def test_counters_tolerate_a_failing_fieldset_and_instance(self):
         portal = counters_session()
-        result = client.read_counters(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
+        result = counters.read_counters(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
         self.assertTrue(result["success"])
         panel = {entry["fieldset"]: entry for entry in result["panel"]}
         self.assertEqual(
@@ -103,11 +103,11 @@ class CountersTest(unittest.TestCase):
     def test_a_login_page_expires_the_session(self):
         portal = counters_session(fieldsets={**FIELDSETS, "fldAudiencia": '<form><input name="username"></form>'})
         with self.assertRaises(SessionExpired):
-            client.read_counters(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
+            counters.read_counters(session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
 
     def test_a_panel_without_the_counter_call_still_reads_the_instances(self):
         panel = PANEL.split("<script>")[0]
-        result = client.read_counters(
+        result = counters.read_counters(
             session=counters_session(), panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertEqual(result["panel"], [])
@@ -125,13 +125,13 @@ class CountersTest(unittest.TestCase):
 
         with (
             mock.patch.object(server.sessions, "_login", return_value=(counters_session(), PANEL, PANEL_URL)),
-            mock.patch.object(server, "read_counters", wraps=client.read_counters) as counters,
+            mock.patch.object(server, "read_counters", wraps=counters.read_counters) as wrapped,
         ):
             tool, result = asyncio.run(run())
         server.sessions.close()
         self.assertTrue(tool.annotations.read_only_hint)
         self.assertFalse(result.is_error)
-        self.assertEqual(counters.call_args.kwargs["portal"], "tjmg-1g")
+        self.assertEqual(wrapped.call_args.kwargs["portal"], "tjmg-1g")
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 import unittest
 
-from jurisync.connectors.eproc import client
+from jurisync.connectors.eproc import notices
 from jurisync.core import intimacao
 from tests.connectors.eproc.fakes import by_hash
 
@@ -44,7 +44,7 @@ OPEN = queue(
 
 def listing(queue_name=None, **pages):
     portal = by_hash(**pages)
-    result = client.list_notices(queue_name, session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
+    result = notices.list_notices(queue_name, session=portal, panel_html=PANEL, panel_url=PANEL_URL, portal="tjmg-1g")
     return result, portal.urls
 
 
@@ -60,7 +60,7 @@ class SituationTest(unittest.TestCase):
         ]
         for item, queue_name, expected in cases:
             with self.subTest(queue=queue_name):
-                found = client.situation(item, queue_name)
+                found = notices.situation(item, queue_name)
                 self.assertEqual((found["situacao"], found["prazoFinal"], found["prazoFinalTipo"]), expected)
 
 
@@ -118,7 +118,7 @@ class AttentionListTest(unittest.TestCase):
         expired = queue(row("0000004-75.2026.8.13.0024", "", "", "07/10/2026 23:59:59", expired=True), expired=True)
         panel = PANEL + '<a href="controlador.php?acao=citacao_intimacao_decurso_prazo_listar&amp;hash=d">67</a>'
         portal = by_hash(d=expired)
-        result = client.list_notices(
+        result = notices.list_notices(
             "expired_deadline", session=portal, panel_html=panel, panel_url=PANEL_URL, portal="tjmg-1g"
         )
         self.assertEqual(
