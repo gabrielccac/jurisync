@@ -99,8 +99,13 @@ def _origin(url=None):
     scheme's default port is left out, so ``https://host`` and ``https://host:443`` are the same origin."""
     parts = urlsplit(url or base_url())
     scheme = parts.scheme.lower()
-    port = parts.port if parts.port not in (None, DEFAULT_PORTS.get(scheme)) else None
-    return f"{scheme}://{(parts.hostname or '').lower()}{f':{port}' if port else ''}"
+    host = (parts.hostname or "").lower()
+    if ":" in host:
+        host = f"[{host}]"
+    port = parts.port
+    if port is None or port == DEFAULT_PORTS.get(scheme):
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
 
 
 def _same_origin(url, *, redirect=False):
@@ -396,12 +401,13 @@ class AdvboxSession:
         if not force_login:
             try:
                 cache = json.loads(session_file().read_text(encoding="utf-8"))
+                cached_origin = (cache or {}).get("origin")
+                cached_origin = _origin(cached_origin) if cached_origin else None
             except (OSError, ValueError):
-                cache = None
-            # A cache from before the address was recorded may be of any address ADVBOX_BASE_URL named then: its
-            # origin is unknown, so it is never used (a new login writes one with its origin).
-            cached_origin = (cache or {}).get("origin")
-            if cache and cached_origin and _origin(cached_origin) == origin and not is_expired_session(cache):
+                cache, cached_origin = None, None
+            # Old caches can lack an origin or contain an ambiguous unbracketed IPv6 address. A fresh login
+            # replaces them with a cache whose origin can be checked.
+            if cache and cached_origin == origin and not is_expired_session(cache):
                 self.jar = {name: {"value": value} for name, value in cache["cookies"]}
                 self.origin = origin
                 return

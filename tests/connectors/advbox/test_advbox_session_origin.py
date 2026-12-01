@@ -93,6 +93,30 @@ class SessionOriginTest(unittest.TestCase):
             advbox_session._origin("HTTPS://Host.Example.invalid:8443/x"), "https://host.example.invalid:8443"
         )
 
+    def test_the_origin_keeps_port_zero(self):
+        self.assertEqual(advbox_session._origin("https://host.example.invalid:0/x"), "https://host.example.invalid:0")
+
+    def test_the_ipv6_origin_is_bracketed_and_reusable(self):
+        for url, origin in (
+            ("https://[2001:DB8::1]:443/x", "https://[2001:db8::1]"),
+            ("https://[2001:DB8::1]:8443/x", "https://[2001:db8::1]:8443"),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(advbox_session._origin(url), origin)
+                self.assertEqual(advbox_session._origin(origin), origin)
+
+    def test_an_old_unbracketed_ipv6_cache_triggers_a_new_login(self):
+        base = "https://[2001:db8::1]:8443"
+        self.cache.write_text(
+            json.dumps({"cookies": [["advbox_session", "old"]], "origin": "https://2001:db8::1:8443"}),
+            encoding="utf-8",
+        )
+        with credentials.scope("office", {**ACCOUNT, "ADVBOX_BASE_URL": base}):
+            self.session()._obtain()
+            self.session()._obtain()
+        self.assertEqual(self.logins, [base])
+        self.assertEqual(json.loads(self.cache.read_text(encoding="utf-8"))["origin"], base)
+
 
 class Headers(dict):
     def __init__(self, values, cookies=()):
