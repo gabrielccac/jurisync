@@ -87,7 +87,7 @@ TOOL_CODES = frozenset(
         # The refusals the planned tools raise with a fixed reason: e-SAJ's (``esaj.common.EsajBlocked``: its
         # default, captcha, password, receipt, access limit, timeout, rate) and the PJe ciência check.
         "flow_required", "captcha_required", "password_required", "receipt_required", "access_limit",
-        "portal_timeout", "rate_limited", "ciencia_unchecked",
+        "portal_timeout", "rate_limited", "results_changed", "ciencia_unchecked",
     }
 )  # fmt: skip
 OWN_CODES = frozenset(
