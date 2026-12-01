@@ -16,6 +16,7 @@ state of the page.
 
 import math
 import re
+from contextlib import contextmanager
 from datetime import date
 from html import unescape
 
@@ -26,7 +27,7 @@ from jurisync.connectors.pje import jsf, kz, legacy
 from jurisync.connectors.pje.acervo import CNJ_FIELDS, PANEL_SUFFIX
 from jurisync.connectors.pje.expedientes import NOTICE, PRAZO
 from jurisync.connectors.pje.parsers import response_html
-from jurisync.connectors.pje.process import login_portal
+from jurisync.connectors.pje.process import portal_session
 from jurisync.core import cnj, intimacao
 
 CONTAINER = "conteudoAbaExpedientes"
@@ -773,27 +774,12 @@ def _read_pages(panel, node, path, max_pages, filters=None):
 
 def _kz_call(portal, session, read):
     """Run a PJe-JT REST read on the supplied session, or on a fresh login that is closed afterwards."""
-    owned = session is None
-    if owned:
-        session, _ = login_portal(portal)
-    try:
+    with portal_session(portal, session) as session:
         return read(session)
-    finally:
-        if owned:
-            session.close()
 
 
-class _panel:
+@contextmanager
+def _panel(portal, session):
     """A panel on the supplied session, or on a fresh login that is closed afterwards."""
-
-    def __init__(self, portal, session):
-        self.portal, self.session, self.owned = portal, session, session is None
-
-    def __enter__(self):
-        if self.owned:
-            self.session, _ = login_portal(self.portal)
-        return Panel(self.session, self.portal)
-
-    def __exit__(self, *exc):
-        if self.owned and self.session is not None:
-            self.session.close()
+    with portal_session(portal, session) as session:
+        yield Panel(session, portal)
