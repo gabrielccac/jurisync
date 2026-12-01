@@ -60,6 +60,11 @@ echo "== code"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 tar -C "$WORK" -xzf "$ARCHIVE"
+# Quiesce the old code before it can write to the upgraded store.
+existing_unit=$(systemctl list-units --all --full --plain --no-legend jurisync-hosted.service)
+if [ -n "$existing_unit" ]; then
+  systemctl stop jurisync-hosted.service
+fi
 # Runtime state (ADVBOX session cookies, downloads) lives in $STATE (JURISYNC_STATE_DIR); an older install kept it in
 # the code folder: move it once.
 for dir in data downloaded_files; do
@@ -112,7 +117,7 @@ fi
 systemctl daemon-reload
 
 echo "== store"
-jurisync-admin init >/dev/null 2>&1 || true   # creates the data folder; the key it prints is discarded
+jurisync-admin init >/dev/null   # discard the generated key on stdout, but surface migration errors
 install -d -m 0700 -o jurisync -g jurisync "$STATE/hosted"
 
 echo "== reverse proxy: $PROXY"
@@ -147,7 +152,7 @@ esac
 
 echo "== services"
 systemctl enable jurisync-hosted.service jurisync-backup.timer
-systemctl restart jurisync-hosted.service
+systemctl start jurisync-hosted.service
 systemctl start jurisync-backup.timer
 [ "$PROXY" = quick ] && systemctl restart jurisync-quicktunnel.service
 sleep 3

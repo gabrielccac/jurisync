@@ -62,6 +62,7 @@ class ConnectionTest(StoreCase):
 
     def test_a_lookup_waits_neither_for_the_writer_nor_for_a_report(self):
         self.store.add_tenant("office-a", "A")
+        self.store.add_user("u@a.test", "office-a", "senha-bem-longa")
         self.store.save_token(
             "token-ficticio",
             kind="access",

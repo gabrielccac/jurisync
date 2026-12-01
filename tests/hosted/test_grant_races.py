@@ -26,9 +26,9 @@ class GrantRaceTest(unittest.TestCase):
         self.store.add_user("user@office-a.test", "office-a", "senha-bem-longa")
         self.provider = Provider(self.store, "https://jurisync.example.test")
 
-    def code(self):
+    def code(self, value="codigo-ficticio"):
         record = AuthorizationCode(
-            code="codigo-ficticio",
+            code=value,
             scopes=["jurisync"],
             expires_at=time.time() + 300,
             client_id="cliente",
@@ -101,23 +101,30 @@ class GrantRaceTest(unittest.TestCase):
         self.store.purge()
         self.assertFalse(self.store._read("select 1 from codes"))
 
-    def test_legacy_code_remains_redeemable_after_migration_removes_the_plaintext(self):
+    def test_migration_revokes_legacy_grants_and_scrubs_plaintext(self):
         record = self.code()
+        first = self.provider._issue("cliente", "office-a", "user@office-a.test", ["jurisync"], None)
         self.store._run("update codes set record = ? where digest = ?", record.model_dump_json(), digest(record.code))
         self.store._run("pragma user_version = 1")
         self.store._run("pragma wal_checkpoint(truncate)")
-        self.assertTrue(record.code.encode() in self.store.path.read_bytes())
+        self.assertIn(record.code.encode(), self.store.path.read_bytes())
         with Store(self.store.path) as store:
-            self.assertNotIn("code", store.code(record.code)[1])
-            self.assertFalse(record.code.encode() in store.path.read_bytes())
-            wal = store.path.with_name(store.path.name + "-wal")
-            self.assertFalse(wal.exists() and record.code.encode() in wal.read_bytes())
             provider = Provider(store, "https://jurisync.example.test")
             client = OAuthClientInformationFull(client_id="cliente")
-            loaded = asyncio.run(provider.load_authorization_code(client, record.code))
-            self.assertEqual(loaded, record)
-            issued = provider._exchange_code("cliente", loaded)
-            self.assertIsNotNone(store.token(issued.access_token, "access"))
+            with self.subTest(grant="code"):
+                self.assertIsNone(asyncio.run(provider.load_authorization_code(client, record.code)))
+            with self.subTest(grant="access"):
+                self.assertIsNone(asyncio.run(provider.load_access_token(first.access_token)))
+            with self.subTest(grant="refresh"):
+                self.assertIsNone(asyncio.run(provider.load_refresh_token(client, first.refresh_token)))
+            self.assertNotIn(record.code.encode(), store.path.read_bytes())
+            wal = store.path.with_name(store.path.name + "-wal")
+            self.assertFalse(wal.exists() and record.code.encode() in wal.read_bytes())
+            fresh_code = self.code("novo-codigo-ficticio")
+            issued = provider._exchange_code("cliente", fresh_code)
+        with Store(self.store.path) as reopened:
+            self.assertIsNotNone(reopened.token(issued.access_token, "access"))
+            self.assertIsNotNone(reopened.token(issued.refresh_token, "refresh"))
 
     def test_code_loaded_before_the_user_loses_the_office_is_refused(self):
         record = self.code()

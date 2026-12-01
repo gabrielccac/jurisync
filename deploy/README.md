@@ -37,6 +37,11 @@ deploy/push.sh ubuntu@<vps> --proxy caddy --domain mcp.<dominio>.com.br    # dom
 deploy/push.sh ubuntu@<vps> --proxy tunnel --domain mcp.<dominio>.com.br   # domain on Cloudflare, then cloudflared/
 ```
 
+On updates, the installer stops the old `jurisync-hosted` service before replacing the code, runs
+`jurisync-admin init` to migrate the SQLite store, and starts the service after migration succeeds. For a manual
+update, stop every process serving the old version before upgrading and running `jurisync-admin init` with the new
+code. Start the new service only after that command succeeds. The quick tunnel only restarts a running service.
+
 Then on the VPS:
 
 ```bash
@@ -120,7 +125,8 @@ sudo tar -xzf /var/backups/jurisync/jurisync-<stamp>.tar.gz -C /tmp
 sudo rm -f /var/lib/jurisync/hosted/store.sqlite-wal /var/lib/jurisync/hosted/store.sqlite-shm  # the old WAL is not the backup's
 sudo rsync -a /tmp/jurisync-<stamp>/store.sqlite /tmp/jurisync-<stamp>/vault /var/lib/jurisync/hosted/
 sudo rsync -a /tmp/jurisync-<stamp>/customers/ /var/lib/jurisync/customers/
-sudo chown -R jurisync:jurisync /var/lib/jurisync && sudo systemctl start jurisync-hosted
+sudo chown -R jurisync:jurisync /var/lib/jurisync
+sudo jurisync-admin init >/dev/null && sudo systemctl start jurisync-hosted
 ```
 
 On a new VPS, after `install.sh` (which generates a fresh key when none exists), put the saved key back before

@@ -187,7 +187,7 @@ class Store:
                 raise sqlite3.OperationalError(
                     "OAuth code cleanup needs a WAL checkpoint; close other readers and retry"
                 )
-            self._db.execute("pragma user_version = 3")
+            self._db.execute("pragma user_version = 4")
         # Reads have their own connections: with the WAL a reader never waits for the writer. One answers the lookups
         # of every request (office, token, user), the other the operator's lists and counts, so checking a token queues
         # neither behind a call being logged nor behind a report over 90 days of calls.
@@ -237,12 +237,11 @@ class Store:
             # Once: an earlier version marked every existing user, and every new one, for a forced change. No user is
             # forced to change the password any more.
             self._db.execute("update users set must_change = 0")
-        if version < 3:
-            self._db.execute("delete from codes where subject = '' or not json_valid(record)")
-            self._db.execute(
-                "update codes set record = json_remove(record, '$.code') where json_type(record, '$.code') is not null"
-            )
-        return version < 3
+        if version < 4:
+            # Earlier code and token writes could race with password changes or removal of a user.
+            self._db.execute("delete from codes")
+            self._db.execute("delete from tokens")
+        return version < 4
 
     def _run(self, sql, *args):
         with self._lock:
@@ -559,7 +558,13 @@ class Store:
         )
 
     def token(self, token, kind):
-        rows = self._read("select * from tokens where digest = ? and kind = ?", digest(token), kind)
+        rows = self._read(
+            "select * from tokens where digest = ? and kind = ? "
+            "and (kind <> 'access' or exists ("
+            "select 1 from users where email = tokens.subject and tenant = tokens.tenant))",
+            digest(token),
+            kind,
+        )
         if not rows or rows[0]["expires"] < time.time():
             return None
         row = dict(rows[0])

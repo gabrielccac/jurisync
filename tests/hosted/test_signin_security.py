@@ -618,6 +618,20 @@ class TokenLifecycleTest(SignInCase):
             self.assertEqual(self.refresh(client, other, second["refresh_token"]).status_code, 400)
             self.assertEqual(ping(client, second["access_token"]).status_code, 200)
 
+    def test_access_token_requires_the_current_user_and_office_on_every_request(self):
+        with TestClient(self.app, base_url=BASE) as client:
+            _, issued = self.issue(client)
+            access = issued["access_token"]
+            self.assertEqual(ping(client, access).status_code, 200)
+            with Store(self.store.path) as writer:
+                # Keep the token row while modeling a legacy or out-of-band change.
+                writer._run("update users set tenant = ? where email = ?", "office-b", "user@office-a.test")
+                with self.subTest(user="moved"):
+                    self.assertEqual(ping(client, access).status_code, 401)
+                writer._run("delete from users where email = ?", "user@office-a.test")
+                with self.subTest(user="removed"):
+                    self.assertEqual(ping(client, access).status_code, 401)
+
     def test_revoke_ends_the_access_and_refresh_token_together(self):
         # client_secret="": the SDK's /revoke form declares it without a default, so even a public client sends it.
         with TestClient(self.app, base_url=BASE) as client:

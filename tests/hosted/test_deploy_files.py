@@ -7,6 +7,21 @@ from pathlib import Path
 DEPLOY = Path(__file__).parents[2] / "deploy"
 
 
+def test_installer_stops_existing_service_before_replacing_code_and_migrating():
+    script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    lines = [line.partition("#")[0].rstrip() for line in script.splitlines()]
+    stop = lines.index("  systemctl stop jurisync-hosted.service")
+    copy = next(i for i, line in enumerate(lines) if line.startswith("rsync "))
+    migrate = lines.index("jurisync-admin init >/dev/null")
+    start = lines.index("systemctl start jurisync-hosted.service")
+    assert stop < copy < migrate < start
+
+
+def test_quick_tunnel_leaves_a_stopped_hosted_service_down():
+    script = (DEPLOY / "quick-tunnel.sh").read_text(encoding="utf-8")
+    assert "systemctl try-restart jurisync-hosted.service" in script.splitlines()
+
+
 def block(text, opening):
     """The body of the first ``<opening> {`` block, braces balanced."""
     start = text.index(opening + " {") + len(opening) + 2

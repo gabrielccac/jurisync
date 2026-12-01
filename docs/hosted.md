@@ -14,6 +14,11 @@ tools stay hidden and refused on `/tribunais/mcp` for an office without that gra
 
 Deployment (VPS install, systemd, HTTPS, backups, smoke test): `deploy/README.md`.
 
+**OAuth upgrade.** The SQLite migration revokes all authorization codes, access tokens and refresh tokens issued by
+the previous schema. Each MCP client must sign in again once. Existing offices, user accounts and client registrations
+are kept. The migration rebuilds the database with `VACUUM` and truncates the WAL to remove plaintext legacy codes.
+If another reader prevents the checkpoint, close it and retry the migration before starting the service.
+
 Connectors an office adds in Claude or ChatGPT (`registry.endpoints`, also in each office's `plan.json`):
 
 | Connector | URL | Serves |
@@ -66,7 +71,8 @@ stay for older setups.
    audit shows how Claude and ChatGPT behave in production (a client that retries late, or several workers sharing
    one token, would otherwise lose the whole connection). A refresh is refused once the user was removed or belongs to
    another office. Rotation and issuance share a transaction so that a concurrent revocation also ends the new pair.
-4. On each MCP request the SDK validates the token; `TenantGate` checks the tenant still exists and the token was
+4. On each MCP request the OAuth verifier checks that the user still exists and belongs to the office the token was
+   issued for. `TenantGate` checks the tenant still exists and the token was
    issued for this resource (a token for `/tribunais/mcp` works only there, one for `/advbox/mcp` only there), then
    opens `credentials.scope(tenant, vault values)`. A URL answers 403 when none of its connectors is enabled for the
    tenant; `tools/list` shows only the enabled connectors' tools and a call to another one returns an error.
@@ -137,10 +143,6 @@ stay for older setups.
   counts another, so checking a token waits neither for a call being logged nor for a `/monitor/usage` over 90 days.
   The monitor's numbers are counted by SQLite (`Store.call_groups`, one row per office, system, portal, tool and
   user): the calls themselves never come into the server's memory.
-- The OAuth code migration discards legacy codes without a user, removes plaintext from the remaining code records,
-  rebuilds the database with `VACUUM` and forces `wal_checkpoint(TRUNCATE)` to clear old frames and flush the clean
-  pages to `store.sqlite`. If another reader prevents the checkpoint, close it and retry the startup. The migration
-  is marked complete only after the checkpoint succeeds.
 - What only changes with an office's vault entry or profile is worked out once and kept in memory
   (`access.OfficeCache`): the credentials scope, reused while the vault file (modification time, size, file id) and
   the profile's `portals.toml`/`settings.toml` (modification time, size) are the ones it was read under, and the
