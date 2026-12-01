@@ -1,5 +1,4 @@
-# Natalia's portal access. Method and secret names only; the values go in the
-# gitignored customers/natalia/.env. "A|B" means either variable is enough.
+# Natalia's portal access. Method and secret names only; values in the gitignored customers/natalia/.env.
 # Unified login (CPF + password) for all portals; TOTP from the two export QRs
 # (QR_Natalia_1de2.png = 10 profiles, QR_Natalia_2de2.png = Eproc/TJMG).
 # QR 1de2 profiles: PDPJ/PJE, Eproc/TRF6, GERID/INSS, Eproc/TJM, Eproc/TJRJ,
