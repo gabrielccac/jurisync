@@ -273,6 +273,12 @@ class DjenServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.is_error)
         self.assertIn("outside the verified court calendar", result.content[0].text)
 
+    async def test_deadline_beyond_date_range_is_input_error(self):
+        result = await self.call("djen_calculate_deadline", {"availableOn": "9999-12-31", "days": 1, "court": "JFPE"})
+        self.assertTrue(result.is_error)
+        self.assertIn("[invalid_input]", result.content[0].text)
+        self.assertIn("31/12/9999", result.content[0].text)
+
     async def test_deadline_takes_a_court_and_the_legacy_calendar(self):
         legacy = await self.call(
             "djen_calculate_deadline", {"availableOn": "2026-10-01", "days": 5, "calendar": "jfpe-2026-q4"}

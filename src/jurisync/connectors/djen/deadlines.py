@@ -15,6 +15,8 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+from jurisync.core.errors import InputError
+
 CALENDARS = Path(__file__).with_name("calendars")
 DEFAULT_COURT = "JFPE"
 # Resolução CNJ 455/2022 art. 11, as amended by Resolução CNJ 569/2024: deadlines count from the DJEN publication
@@ -139,6 +141,8 @@ def _local_calendar(day, calendars):
 def _next_open_day(day, calendars, federal, *, for_deadline=False):
     uncovered = []
     while True:
+        if day == date.max:
+            raise InputError("A data de disponibilização e a duração do prazo exigem avançar além de 31/12/9999.")
         day += timedelta(days=1)
         if for_deadline and in_cpc_220(day):
             continue
@@ -162,17 +166,23 @@ def _count_business_days(publication, days, calendars, federal):
 def _calendar_coverage_warning(court, federal, calendars, uncovered):
     period = ""
     if calendars:
-        after = max((calendar["_end"] for calendar in calendars if calendar["_end"] < uncovered[-1]), default=None)
-        if after:
-            period = f" após {_br(after)}"
-        else:
-            before = min(
-                (calendar["_start"] for calendar in calendars if calendar["_start"] > uncovered[0]), default=None
-            )
-            period = f" antes de {_br(before)}"
+        gaps = []
+        for day in uncovered:
+            after = max((calendar["_end"] for calendar in calendars if calendar["_end"] < day), default=None)
+            before = next((calendar["_start"] for calendar in calendars if calendar["_start"] > day), None)
+            if after is None:
+                gap = f"antes de {_br(before)}"
+            elif before is None:
+                gap = f"após {_br(after)}"
+            else:
+                gap = f"de {_br(after + timedelta(days=1))} a {_br(before - timedelta(days=1))}"
+            if not gaps or gap != gaps[-1]:
+                gaps.append(gap)
+        period = " " + " e ".join(gaps)
+    scope = " nesses períodos" if period else ""
     return (
-        f"Feriados locais e suspensões de expediente de {court}{period} não estão incluídos: o cálculo usa "
-        "apenas o calendário-base (fins de semana, feriados nacionais"
+        f"Feriados locais e suspensões de expediente de {court}{period} não estão incluídos: "
+        f"o cálculo usa{scope} apenas o calendário-base (fins de semana, feriados nacionais"
         + (", Lei 5.010/66 art. 62" if federal else "")
         + " e a suspensão do art. 220 do CPC). Confira o calendário do tribunal antes de fixar o prazo."
     )

@@ -139,6 +139,14 @@ class Deadlines(unittest.TestCase):
         self.assertEqual(len(result["warnings"]), 1)
         self.assertIn("JFPE antes de 25/09/2026", result["warnings"][0])
 
+    def test_deadline_with_uncovered_publication_and_due_date_warns_about_both_gaps(self):
+        result = calculate_deadline("2026-09-22", 100, court="JFPE")
+        self.assertEqual((result["publicationOn"], result["startsOn"]), ("2026-09-23", "2026-09-24"))
+        self.assertEqual(result["dueOn"], "2027-03-29")
+        self.assertFalse(result["calendarComplete"])
+        (warning,) = result["warnings"]
+        self.assertIn("JFPE antes de 25/09/2026 e após 19/12/2026", warning)
+
     def test_no_court_falls_back_to_jfpe_and_says_so(self):
         result = calculate_deadline("2026-10-06", 10)
         self.assertEqual(result["court"], "JFPE")
@@ -175,6 +183,26 @@ def test_calendar_id_must_match_the_local_filename(tmp_path, monkeypatch):
         calculate_deadline("2026-10-06", 1, court="JFPE")
 
 
+def test_deadline_warning_includes_gap_between_local_calendars(monkeypatch):
+    (calendar,) = deadlines.local_calendars("JFPE")
+    next_calendar = {
+        "id": "jfpe-fixture",
+        "coverage_start": "2027-01-25",
+        "coverage_end": "2027-02-28",
+        "_start": date(2027, 1, 25),
+        "_end": date(2027, 2, 28),
+        "_closed": set(),
+        "sources": [],
+    }
+    monkeypatch.setattr(deadlines, "local_calendars", lambda _: [calendar, next_calendar])
+
+    result = calculate_deadline("2026-09-22", 100, court="JFPE")
+
+    assert not result["calendarComplete"]
+    (warning,) = result["warnings"]
+    assert "antes de 25/09/2026 e de 20/12/2026 a 24/01/2027 e após 28/02/2027" in warning
+
+
 @pytest.mark.parametrize(("days", "exit_code"), [("1", 0), ("0", 1)])
 def test_deadline_cli_prints_json_and_sets_exit_code(monkeypatch, capsys, days, exit_code):
     monkeypatch.setattr(sys, "argv", ["deadlines", "--available", "2026-10-08", "--days", days, "--court", "JFPE"])
@@ -189,6 +217,21 @@ def test_deadline_cli_prints_json_and_sets_exit_code(monkeypatch, capsys, days, 
         assert result["dueOn"] == "2026-10-13"
     else:
         assert result == {"success": False, "error": "days must be an integer from 1 to 365"}
+
+
+@pytest.mark.parametrize(("available", "days"), [("9999-12-31", "1"), ("9999-12-16", "5")])
+def test_deadline_cli_prints_json_when_date_range_is_exhausted(monkeypatch, capsys, available, days):
+    monkeypatch.setattr(sys, "argv", ["deadlines", "--available", available, "--days", days, "--court", "JFPE"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(deadlines.__file__, run_name="__main__")
+
+    assert exit_info.value.code == 1
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result["success"] is False
+    assert "31/12/9999" in result["error"]
+    assert not captured.err
 
 
 class SearchPageErrors(unittest.TestCase):
