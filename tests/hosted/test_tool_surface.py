@@ -32,7 +32,7 @@ CONNECTOR_CEILINGS = {
     "stj": 6525,
     "tucujuris": 6106,
     "jpe": 4662,
-    "tjnet": 2234,
+    "tjnet": 3263,
     "djen": 7183,
     "advbox": 25948,
     "juridiq": 49367,

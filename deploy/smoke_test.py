@@ -37,7 +37,7 @@ PROBES = {
     "stj": "stj_get_process",
     "tucujuris": "tucujuris_list_processes",
     "jpe": "jpe_list_processes",
-    "tjnet": "tjnet_list_processes",
+    "tjnet": "tjnet_get_panel",
     "advbox": "advbox_list_members",
     "juridiq": "juridiq_list_users",
 }
