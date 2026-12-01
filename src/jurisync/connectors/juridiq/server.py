@@ -226,22 +226,6 @@ class TaskSubtask(Strict):
     responsiblesId: list[UUID] | None = None
 
 
-class TaskTemplateCreate(Strict):
-    title: Text
-    description: str | None = None
-    points: int | float | None = None
-    columnId: UUID | None = None
-    priority: TaskPriority | None = None
-    daysForDue: Annotated[int, Field(ge=0)] | None = None
-    daysForStart: Annotated[int, Field(ge=0)] | None = None
-    isBusinessDay: bool | None = None
-    createSheet: bool | None = None
-    estimatedTimeMinutes: Annotated[int, Field(ge=0)] | None = None
-    tags: list[UUID] | None = None
-    responsiblesId: list[UUID] | None = None
-    subtasks: list[TaskSubtask] | None = None
-
-
 class TaskTemplateUpdate(Strict):
     title: Text | None = None
     description: str | None = None
@@ -256,6 +240,10 @@ class TaskTemplateUpdate(Strict):
     tags: list[UUID] | None = None
     responsiblesId: list[UUID] | None = None
     subtasks: list[TaskSubtask] | None = None
+
+
+class TaskTemplateCreate(TaskTemplateUpdate):
+    title: Text
 
 
 class EventCreate(Strict):
