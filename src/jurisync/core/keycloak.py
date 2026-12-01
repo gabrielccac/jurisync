@@ -2,13 +2,21 @@
 pages look like, in one place. The form ids of each step, where each theme puts the message of a refused step, which
 wording is a refusal (password, expired password, blocked account) and which is only a broken flow, and the username
 the PDPJ theme expects. Connectors keep their own requests and their own route checks; they read the pages here.
+
+It also holds the step every one of those logins shares (the end of this module): answer the code form
+(``kc-otp-login-form``) with one code, or with two in two windows. A connector hands in how a step is sent (``post``:
+its own client, fingerprint, redirect following and what it checks on the answer) and which addresses a form may post
+to (``check``); what differs per court stays in the connector, beside its comments.
 """
 
 import re
+import time
+from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
 from jurisync.core.session_pool import LoginFailed, LoginRejected
+from jurisync.core.totp import answer_code
 
 PDPJ_SSO_HOST = "sso.cloud.pje.jus.br"  # the national SSO of the PDPJ (realm pje)
 LOGIN_FORM = "kc-form-login"  # user and password (PDPJ, Eproc, Projudi themes)
@@ -191,3 +199,79 @@ def login_form_id(html):
 def credentials_form(username, password, form_id):
     """What the SSO's login form posts: the user and password, the PJeOffice fields empty."""
     return {"username": sso_username(username, form_id), "password": password, "pjeoffice-code": "", "phrase": ""}
+
+
+# --- The steps of a Keycloak login -----------------------------------------------------------------------------------
+
+
+# A field that would make the court remember the device or the choice ("remember me", "trust this device", eproc's
+# "liberar dispositivo", "definir como padrão"): a login never sends it.
+PERSISTENT_CHOICE = re.compile(r"remember|trust|device|liberar|padrao|padr[aã]o", re.I)
+
+
+def hidden_fields(form):
+    """The hidden inputs of a form (what a browser posts besides the fields the user fills), never a persistent
+    choice (``PERSISTENT_CHOICE``)."""
+    return {
+        field["name"]: field.get("value", "")
+        for field in form.find_all("input", attrs={"type": "hidden"})
+        if field.get("name") and not PERSISTENT_CHOICE.search(field["name"])
+    }
+
+
+def otp_form(page):
+    """The code form (``kc-otp-login-form``) of a response, when it carries one with an action; else None."""
+    form = find_form(getattr(page, "text", "") or "", OTP_FORM)
+    return form if form is not None and form.get("action") else None
+
+
+def answer_otp(
+    page,
+    account,
+    post,
+    *,
+    check,
+    label,
+    button=None,
+    hidden=False,
+    attempts=2,
+    pause=0,
+    first=None,
+    then=None,
+    refused=None,
+    on_retry=None,
+    clock=time.time,
+    sleep=time.sleep,
+):
+    """Answer Keycloak's code form and return the response after it (``page`` itself when no code is asked).
+
+    The code is posted as ``otp`` to the form's own action (resolved against the page and passed through ``check``)
+    with ``post(url, data)``, which sends it the connector's way and may raise on the answer. ``button`` is the value
+    of the form's ``login`` submit, as the court's theme names it ("Validar", "Entrar", "Sign In"; None: not sent);
+    ``hidden`` adds the form's hidden inputs. ``attempts=1`` sends one code only; with two, a form shown again gets the
+    next window's code (``core.totp.answer_code``, which also takes ``pause``, ``first``, ``then``, ``refused``
+    and ``on_retry``). A form still shown after the last code is ``LoginRejected`` (``otp_refused``).
+    """
+
+    def submit(current, form, code):
+        data = hidden_fields(form) if hidden else {}
+        data["otp"] = code
+        if button is not None:
+            data["login"] = button
+        return post(check(urljoin(current.url, form["action"])), data)
+
+    return answer_code(
+        page,
+        account,
+        otp_form,
+        submit,
+        label=label,
+        pause=pause,
+        attempts=attempts,
+        first=first,
+        then=then,
+        refused=refused,
+        on_retry=on_retry,
+        clock=clock,
+        sleep=sleep,
+    )

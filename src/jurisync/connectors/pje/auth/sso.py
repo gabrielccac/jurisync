@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from jurisync import portals
+from jurisync.core import keycloak
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request, require_url
 from jurisync.core.keycloak import (
     EXPIRED_PASSWORD,
@@ -123,24 +124,34 @@ def _login_once(username, password, account, app_url, expected_app_host, portal)
     )
     log_request("POST", login_url, response.status_code)
     try:
-        otp_url = form_action(response.text, response.url, OTP_FORM)
+        form_action(response.text, response.url, OTP_FORM)
     except RuntimeError as error:
         raise credential_refusal(response.text, detail=str(error)) from None
-    otp = fresh_code(account)  # one code is sent: never one about to expire
 
-    response = session.post(
-        otp_url,
-        data={"otp": otp, "login": "Validar"},
-        allow_redirects=False,
-        impersonate=IMPERSONATE,
+    def post_code(url, data):
+        response = session.post(url, data=data, allow_redirects=False, impersonate=IMPERSONATE)
+        log_request("POST", url, response.status_code)
+        if response.status_code not in REDIRECTS:
+            raise LoginRejected(
+                "OTP submission did not redirect; the code may be invalid or expired", reason="otp_refused"
+            )
+        return response
+
+    # One code is sent (never one about to expire): a refused code is not answered again.
+    response = keycloak.answer_otp(
+        response,
+        account,
+        post_code,
+        check=require_allowed_url,
+        label="PJe SSO",
+        button="Validar",
+        attempts=1,
+        first=lambda account: fresh_code(account),
     )
-    log_request("POST", otp_url, response.status_code)
-    if response.status_code not in {301, 302, 303, 307, 308}:
-        raise LoginRejected("OTP submission did not redirect; the code may be invalid or expired", reason="otp_refused")
 
     for _ in range(8):
         location = response.headers.get("Location")
-        if response.status_code not in {301, 302, 303, 307, 308} or not location:
+        if response.status_code not in REDIRECTS or not location:
             break
         response = get_with_log(session, https_pje(urljoin(response.url, location)))
 

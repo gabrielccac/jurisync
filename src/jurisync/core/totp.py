@@ -270,7 +270,22 @@ def fresh_code(account, *, clock=time.time, sleep=time.sleep):
     return totp(account).at(now)
 
 
-def answer_code(page, account, form_of, submit, *, label, pause=0, clock=time.time, sleep=time.sleep):
+def answer_code(
+    page,
+    account,
+    form_of,
+    submit,
+    *,
+    label,
+    pause=0,
+    attempts=2,
+    first=None,
+    then=None,
+    refused=None,
+    on_retry=None,
+    clock=time.time,
+    sleep=time.sleep,
+):
     """Answer a code form with the current code (``fresh_code``: the next window's when the current one is about to
     end) and, when the form comes back, once with the next window's (a recent login may have spent the current one).
     Still asked after both: ``LoginRejected`` (``otp_refused``).
@@ -278,16 +293,31 @@ def answer_code(page, account, form_of, submit, *, label, pause=0, clock=time.ti
     ``form_of(page)`` is the code form, None when no code is asked (``page`` is then returned as is);
     ``submit(page, form, code)`` sends it and returns the next page. ``account`` may be a callable, read only
     when a code is asked.
+
+    ``pause`` is slept before the second code (``None``: not even a zero sleep).
+    ``attempts=1`` sends one code only (portals where a second code risks the account). ``first(account)`` gives the
+    first code instead of ``fresh_code``, ``then(account)`` the second instead of ``next_code``; ``on_retry(page)``
+    runs before the second code; ``refused(page, previous)`` is the exception raised when the form is still asked
+    (``previous`` is the page the last code answered).
     """
-    for attempt in range(2):
+    previous = page
+    for attempt in range(attempts):
         form = form_of(page)
         if form is None:
             return page
         account = account() if callable(account) else account
         if attempt:
-            sleep(pause)
-        page = submit(page, form, next_code(account) if attempt else fresh_code(account, clock=clock, sleep=sleep))
+            if on_retry is not None:
+                on_retry(page)
+            if pause is not None:
+                sleep(pause)
+            code = then(account) if then is not None else next_code(account, sleep=sleep, now=clock())
+        else:
+            code = first(account) if first is not None else fresh_code(account, clock=clock, sleep=sleep)
+        previous, page = page, submit(page, form, code)
     if form_of(page) is not None:
+        if refused is not None:
+            raise refused(page, previous)
         raise LoginRejected(f"{label} rejected the OTP", reason="otp_refused")
     return page
 

@@ -157,6 +157,83 @@ def test_each_keycloak_connector_reads_the_pages_from_core(system):
     assert re.search(r"jurisync\.core\.keycloak|from jurisync\.core import [^\n]*\bkeycloak\b", text)
 
 
+def test_no_connector_posts_the_keycloak_code_itself():
+    """The code form is answered by ``keycloak.answer_otp`` only: no connector builds the ``otp`` payload of its own."""
+    found = [
+        path.relative_to(CONNECTORS).as_posix()
+        for path, text in sources()
+        if path.relative_to(CONNECTORS).as_posix() != "eproc/auth.py"  # the browser login: CSS selectors, no payload
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "otp" for k in node.keys)
+    ]
+    assert not found, found
+
+
+class Answer:
+    def __init__(self, text="", url="https://sso.example/auth/realms/x/login-actions/authenticate"):
+        self.text, self.url = text, url
+
+
+OTP_PAGE = (
+    f'<form id="{keycloak.OTP_FORM}" action="/auth/realms/x/login-actions/authenticate?execution=e">'
+    '<input type="hidden" name="credentialId" value="c1"><input type="hidden" name="rememberDevice" value="on">'
+    '<input name="otp"></form>'
+)
+ACCOUNT = {"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}
+
+
+def test_answer_otp_posts_the_code_to_the_checked_action_with_the_themes_button():
+    sent, checked = [], []
+    landed = Answer(url="https://portal.example/")
+    result = keycloak.answer_otp(
+        Answer(OTP_PAGE),
+        ACCOUNT,
+        lambda url, data: sent.append((url, data)) or landed,
+        check=lambda url: checked.append(url) or url,
+        label="x",
+        button="Validar",
+        first=lambda account: "123456",
+    )
+    assert result is landed
+    url = "https://sso.example/auth/realms/x/login-actions/authenticate?execution=e"
+    assert checked == [url] and sent == [(url, {"otp": "123456", "login": "Validar"})]
+
+
+def test_answer_otp_hidden_fields_never_carry_a_persistent_choice():
+    sent = []
+    keycloak.answer_otp(
+        Answer(OTP_PAGE),
+        ACCOUNT,
+        lambda url, data: sent.append(data) or Answer(),
+        check=lambda url: url,
+        label="x",
+        hidden=True,
+        first=lambda account: "123456",
+    )
+    assert sent == [{"credentialId": "c1", "otp": "123456"}]
+
+
+def test_answer_otp_sends_one_code_when_asked_and_refuses_after_it():
+    sent = []
+    with pytest.raises(LoginRejected, match="x rejected the OTP") as raised:
+        keycloak.answer_otp(
+            Answer(OTP_PAGE),
+            ACCOUNT,
+            lambda url, data: sent.append(data) or Answer(OTP_PAGE),
+            check=lambda url: url,
+            label="x",
+            attempts=1,
+            first=lambda account: "123456",
+        )
+    assert raised.value.reason == "otp_refused" and len(sent) == 1
+
+
+def test_answer_otp_without_a_code_form_sends_nothing():
+    page = Answer("<html>painel</html>")
+    reading = pytest.fail  # the account is read only when a code is asked
+    assert keycloak.answer_otp(page, reading, pytest.fail, check=pytest.fail, label="x") is page
+
+
 def test_the_eproc_keycloak_message_masks_identifiers():
     from jurisync.connectors.eproc.a3 import eproc_message
 
