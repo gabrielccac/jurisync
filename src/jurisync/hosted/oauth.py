@@ -180,7 +180,7 @@ class Provider:
             bool(user and row["change_password"]),
         )
 
-    def complete(self, request_id, entry, email, tenant, current, new_password=None, mfa_code=None):
+    def complete(self, request_id, entry, email, tenant, current, address, new_password=None, mfa_code=None):
         """Issue the authorization code for a signed-in user and return where to send the browser.
 
         A request is used once: None when it is gone (expired, or completed by a parallel submit).
@@ -209,6 +209,7 @@ class Provider:
             record.expires_at,
             new_password=new_password,
             mfa_code=mfa_code,
+            address=address,
         )
         if isinstance(result, MfaFailure):
             return result
@@ -563,7 +564,7 @@ def login_routes(provider, throttle, address_throttle):
         finally:
             checking[0] -= 1
 
-    async def complete(request_id, entry, user, form):
+    async def complete(request_id, entry, user, form, address):
         email, tenant, current = user
         status = await limits.in_control(provider.store.mfa_status, email)
         if status == "missing":
@@ -585,25 +586,28 @@ def login_routes(provider, throttle, address_throttle):
             if error:
                 return await step_page(request_id, entry, email, status, error, status_code)
         mfa_code = str(form.get("mfa_code", "")) if "mfa_code" in form else None
-        completed = await checked(provider.complete, request_id, entry, email, tenant, current, password, mfa_code)
+        completed = await checked(
+            provider.complete, request_id, entry, email, tenant, current, address, password, mfa_code
+        )
         if completed is None:
             return await step_page(
                 request_id, entry, email, status, "Servidor ocupado. Tente de novo em instantes.", 503
             )
         target = completed[0]
         if isinstance(target, MfaFailure):
+            if target.reason == "exhausted":
+                return EXPIRED
             if target.reason == "missing":
                 return await step_page(request_id, entry, email, "missing")
             if target.reason == "required":
                 return await step_page(request_id, entry, email, "enrolled")
             if target.reason == "unavailable":
                 return await step_page(request_id, entry, email, "enrolled", "Autenticador indisponível.", 503)
-            error = f"Aguarde {target.wait} s antes de tentar de novo."
-            if target.reason == "invalid":
-                error = "Código inválido ou já utilizado. " + error
-            return await step_page(
-                request_id, entry, email, "enrolled", error, 429 if target.reason == "blocked" else 400
-            )
+            invalid = target.reason == "invalid"
+            error = "Código inválido ou já utilizado." if invalid else ""
+            if target.wait:
+                error = f"{error} Aguarde {target.wait} s antes de tentar de novo.".strip()
+            return await step_page(request_id, entry, email, "enrolled", error, 400 if invalid else 429)
         return finish(request_id, target)
 
     async def parked(request: Request, request_id):
@@ -627,12 +631,12 @@ def login_routes(provider, throttle, address_throttle):
         entry = await parked(request, request_id)
         if entry is None:
             return EXPIRED
+        address = request_address(request)
         if entry.user is not None:
-            return await complete(request_id, entry, entry.user, form)
+            return await complete(request_id, entry, entry.user, form, address)
         if "new_password" in form or "mfa_code" in form:
             return EXPIRED
         email = str(form.get("email", "")).strip().lower()
-        address = request_address(request)
         if throttle.blocked(email) or address_throttle.blocked(address):
             return page(request_id, entry, "Muitas tentativas. Aguarde 15 minutos e tente de novo.", 429)
         # scrypt takes a while by design: off the event loop, so tool calls keep flowing meanwhile.
@@ -653,7 +657,7 @@ def login_routes(provider, throttle, address_throttle):
         if change:
             status = await limits.in_control(provider.store.mfa_status, email)
             return await step_page(request_id, entry, email, status)
-        return await complete(request_id, entry, (email, tenant, current), form)
+        return await complete(request_id, entry, (email, tenant, current), form, address)
 
     return [
         Route(LOGIN_PATH, show, methods=["GET"]),
