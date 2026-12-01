@@ -120,6 +120,8 @@ def process(html, number):
         value = labelled(page, label)
         if value:
             fields[name] = value
+    if "classeProcesso" not in fields and (heading := incident_class(page, number)):
+        fields["classeProcesso"] = heading
     parties = []
     for row in page.select("#tablePartesPrincipais tr, #tablePartesSecundarias tr"):
         cells = row.find_all("td", recursive=False)
@@ -141,6 +143,32 @@ def process(html, number):
         if key:
             result[key] = rows
     return result
+
+
+def incident_class(page, number):
+    """The class of an incident's page (a cumprimento de sentença), which has no ``#classeProcesso``: its heading reads
+    "Cumprimento de Sentença contra a Fazenda Pública (<number>)" under a label such as "Execução de Sentença"."""
+    for node in page.select(".unj-larger"):
+        text = " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
+        if text.endswith(f"({number})"):
+            return sanitize_diagnostics(text[: -len(number) - 2].strip()) or None
+    return None
+
+
+SECRET = re.compile(rb"popupSenha\s*:\s*\{\s*mostrar\s*:\s*'true'")
+
+
+def secret_process(html):
+    """A process under seal (segredo de justiça): the page opens only the process-password dialog
+    (``popupSenha: { mostrar: 'true' == 'true'``) and shows no cover, parties or movements."""
+    return SECRET.search(html if isinstance(html, bytes) else html.encode("utf-8")) is not None
+
+
+def too_many(html):
+    """The consultation's answer to a term that matches too much ("Foram encontrados muitos processos ... refine sua
+    busca"), instead of a list."""
+    text = " ".join(soup(html).get_text(" ", strip=True).split()).lower()
+    return "muitos processos para os parâmetros informados" in text
 
 
 def party_text(text):
