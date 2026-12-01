@@ -101,7 +101,7 @@ class UnsafeRequest(RuntimeError):
 
 @dataclass
 class Session:
-    http: object
+    http: requests.Session
     token: str
     portal: object
     passe: str | None = None
@@ -251,7 +251,7 @@ def login(portal_key=PORTAL, *, http_factory=requests.Session, clock=time.time, 
         except TucujurisError as error:
             raise LoginRejected(f"Tucujuris refused the login: {error}") from None
         token = (data or {}).get("token") if isinstance(data, dict) else None
-        if not isinstance(token, str) or not TOKEN.fullmatch(token):
+        if not isinstance(data, dict) or not isinstance(token, str) or not TOKEN.fullmatch(token):
             raise TucujurisError("Tucujuris login answered without a session token")
         if data.get("requer_trocar_senha"):
             raise LoginRejected(

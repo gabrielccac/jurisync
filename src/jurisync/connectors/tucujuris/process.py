@@ -32,7 +32,7 @@ PERIODS = ("hoje", "ontem", "ultimos10dias")
 MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
 PORTAL_DATETIME = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)")
 SITUATIONS = ("naolidas", "lidas")
-POLES = {0: "active", 1: "passive"}
+POLES: dict[object, str] = {0: "active", 1: "passive"}
 CIENCIA_PENDING = (
     "Este processo tem comunicação não lida no Tucujuris; os arquivos do movimento dela não foram abertos, mas abrir "
     "os autos ou esses arquivos pode contar como ciência e iniciar o prazo. A ciência só é registrada no portal quando "
@@ -78,7 +78,10 @@ def _dated(item, *keys):
         value = item.get(key)
         if value is None:
             continue
-        converted = PORTAL_DATETIME.sub(r"\1T\2", iso(value))
+        text = iso(value)
+        if text is None:  # blank text: nothing to convert (re.sub would fail on None)
+            continue
+        converted = PORTAL_DATETIME.sub(r"\1T\2", text)
         if converted != value:
             item[f"{key}Text"] = value
         item[key] = converted
@@ -382,7 +385,8 @@ def load_process(session, process_number, documents=True):
     if cover_rows:
         process["parties"] = cover_rows
     process["movements"] = [movement(item) for item in movements or [] if isinstance(item, dict)]
-    pending = {_id(item.get("id_movimento_origem")) for item in unread} - {None}
+    origins = (_id(item.get("id_movimento_origem")) for item in unread)
+    pending = {movement for movement in origins if movement is not None}
     files, suppressed = {}, None
     if documents:
         data = _consulta(session, "publico/buscar-anexos-processo-consulta-publica", autos_id, key)
