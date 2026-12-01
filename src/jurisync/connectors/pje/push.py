@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.pje import jsf, kz
+from jurisync.connectors.pje import acervo, jsf, kz
 from jurisync.connectors.pje.parsers import parse_process_number, response_html
 from jurisync.connectors.pje.process import login_portal
 from jurisync.core import cnj
@@ -23,7 +23,6 @@ from jurisync.core.http import IMPERSONATE, UnsafeUrlError, enable_request_loggi
 from jurisync.core.redaction import url_shape
 from jurisync.core.session_pool import SessionExpired
 
-PANEL_SUFFIX = "Painel/painel_usuario/advogado.seam"
 PUSH_SUFFIX = "Push/listView.seam?iframe=true"
 PROCESS_RE = re.compile(rf"\b{cnj.TEXT}(?!\d)")
 # TJBA 2G lists appeals' incidents as "<number>R1.1.EDCiv": the registration is of that incident, under the same number.
@@ -64,13 +63,6 @@ def _safe_url(value, *, host=None, path_prefix="/pje/", path_exact=None):
     except UnsafeUrlError:
         raise RuntimeError("Unsafe PJe URL rejected") from None
     return url_shape(value)
-
-
-def _portal_url(name, path):
-    config = portals.pje(name)
-    value = f"https://{config.host}{path}"
-    _safe_url(value, host=config.host, path_exact=urlsplit(value).path)
-    return value
 
 
 def _known_host(value):
@@ -424,8 +416,8 @@ def _first_page(session, name, config):
     """The registry's first page as a walk: its ``result`` and where the datascroller turns next (``resume``)."""
     if config.kz:
         return {"result": kz.read_push(session, name, needed=1), "resume": None}
-    panel_url = _portal_url(name, f"{config.root}{PANEL_SUFFIX}")
-    push_url = _portal_url(name, f"{config.root}{PUSH_SUFFIX}")
+    panel_url = config.url(acervo.PANEL_SUFFIX)
+    push_url = config.url(PUSH_SUFFIX)
     push = session.get(
         push_url,
         headers={"Referer": panel_url},
@@ -450,7 +442,7 @@ def _first_page(session, name, config):
             form_id, scroller = found
             fields = jsf.form_fields(html, form_id)
             fields["javax.faces.ViewState"] = jsf.view_state(html, "PJe Push list")
-            page_url = _portal_url(config.key, f"{config.root}Push/listView.seam")
+            page_url = config.url("Push/listView.seam")
             resume = {"url": page_url, "fields": fields, "scroller": scroller, "page": pagination["current_page"] or 1}
     _, related = _registry(html)
     result = {
