@@ -31,11 +31,17 @@ precatórios.
 - `esaj_get_process` e `esaj_search_processes` tentam o login do escritório; sem login (`login_missing`) ou com o login
   recusado, leem a consulta pública numa sessão nova, sem login, e a resposta traz `acesso`: `modo`
   (`consulta_publica`), `motivo` (o código do login), `aviso` e `foraDoAlcance`. O bloco `ciencia` é `nenhuma`: a
-  consulta pública não abre intimação nem documento, e os prazos do painel não são conferidos.
+  consulta pública não abre intimação nem documento, e os prazos do painel não são conferidos. A resposta pública de
+  `esaj_get_process` fica dentro de 60 mil caracteres: texto acima de 2.000 é cortado e as listas maiores perdem os
+  últimos itens; `truncated` resume em contagens (`textFields`, cada lista cortada como `{shown, total}`).
 - `esaj_search_processes` devolve as linhas no envelope de lista, com `parties` no formato comum. Lê a partir de
   `page` (linha `offset`) até `maxPages` páginas de 25. Cada linha é medida antes de entrar: uma página que não cabe
   inteira no orçamento da resposta é cortada por linhas, e `next` traz `{"page": n, "offset": k}`, a primeira linha
-  não entregue, para a próxima chamada seguir exatamente dali (nenhuma linha perdida nem repetida). A regra de termo
+  não entregue, para a próxima chamada seguir exatamente dali (nenhuma linha perdida nem repetida). Um processo que o
+  portal repete em qualquer página depois é entregue uma vez só; a chamada que começa depois da página 1 relê as
+  páginas anteriores para saber o que já saiu (o `next` não carrega dado de processo). A busca só termina no fim do
+  portal (página vazia ou a contagem atingida), nunca porque uma página só repetiu. Texto acima de 2.000 caracteres é
+  cortado e `truncated` de cada linha só resume (contagens), sem crescer com o corte. A regra de termo
   amplo demais (recusa pedindo refinar) vale só para esta busca; `esaj_list_processes` segue como antes.
 - As outras tools continuam exigindo login e respondem o mesmo erro de login, com o próximo passo citando as duas tools
   públicas. Com o portal declarado `public`, elas recusam antes de pegar sessão do pool: uma sessão de um login feito
@@ -58,7 +64,9 @@ method = "public"
 Sem `secrets`. O método vale só para portais e-SAJ. No hospedado, o provisionamento oferece o portal sem guardar
 nada no cofre (usuário, senha ou ajustes do portal que tenham sobrado no `.env` ficam fora, mesmo listados em
 `[env].optional`, e `secrets import-bundle --portal` também não os leva) e sem `portal check` (não
-há login a testar); no plano sai a nota "sem login: só a consulta pública".
+há login a testar); no plano sai a nota "sem login: só a consulta pública". Um escritório que passou do login para
+`public` perde, no próximo `secrets import-bundle`, o que o cofre guardava desse portal (usuário, senha, A1, PIN,
+ajustes), e `--check --portal` com o portal público só avisa que não há login a validar e grava o resto.
 Localmente, sem nenhuma credencial do e-SAJ, todos os portais já ficam disponíveis e as duas tools leem a consulta
 pública.
 

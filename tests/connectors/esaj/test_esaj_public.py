@@ -361,8 +361,8 @@ def test_a_long_search_stops_within_the_answer_budget_and_says_where_to_go_on(mo
     # next.page goes on from there; the last page ends the search.
     asked.clear()
     result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20, page=19)
-    # The page before is read again only to know the rows it already gave.
-    assert asked == [18, 19, 20] and result["next"] is None and result["returned"] == 50
+    # The pages before are read again only to know the processes they already gave.
+    assert asked == list(range(1, 21)) and result["next"] is None and result["returned"] == 50
 
 
 def walk(monkeypatch, pages, max_pages):
@@ -429,12 +429,30 @@ def test_a_page_of_repeats_only_does_not_end_the_search(monkeypatch):
 
 def test_a_page_the_portal_answers_again_past_the_end_ends_the_search(monkeypatch):
     def answer(session, portal, adapter, term, page, application, kind, **options):
-        return rows(1), None if page == 1 else 999, None
+        return (rows(1) if page == 1 else rows(2, count=5)), 30, None
 
     monkeypatch.setattr(account, "oab_answer", answer)
     monkeypatch.setattr(account, "LIST_PAUSE", 0)
-    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 5, page=2)
+    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 5, page=3)
     assert result["returned"] == 0 and result["next"] is None
+
+
+def test_a_page_the_portal_repeats_does_not_hide_the_pages_after_it(monkeypatch):
+    # Seen in review: pages A, A, B ended at the second page and lost B.
+    first, third = rows(1), rows(3)
+    pages = {1: first, 2: [dict(row) for row in first], 3: third}
+    for max_pages in (1, 2, 3):
+        answers = walk(monkeypatch, pages, max_pages)
+        assert given(answers) == expected({1: first, 3: third}), max_pages
+
+
+def test_a_process_given_two_pages_before_is_not_given_again(monkeypatch):
+    # Seen in review: pages A, B, A gave the processes of A twice (only the page before was looked at).
+    first, second = rows(1), rows(2)
+    pages = {1: first, 2: second, 3: [dict(row) for row in first]}
+    for max_pages in (1, 2, 3):
+        answers = walk(monkeypatch, pages, max_pages)
+        assert given(answers) == expected({1: first, 2: second}), max_pages
 
 
 def test_no_single_row_outgrows_the_answer(monkeypatch):
@@ -456,6 +474,56 @@ def test_no_single_row_outgrows_the_answer(monkeypatch):
     assert len(items[0]["assunto"]) == account.FIELD_LIMIT
     assert items[1]["truncated"]["classe"]["total"] == 70_000
     assert 0 < items[1]["truncated"]["parties"]["shown"] < 80 == items[1]["truncated"]["parties"]["total"]
+
+
+def test_the_truncated_summary_does_not_grow_with_the_parties_cut(monkeypatch):
+    from jurisync.core.responses import BUDGET, compact
+
+    # Seen in review: a row of parties with long names gave 73.108 characters with no party shown, the cuts of the
+    # parties left out still listed one by one in truncated.
+    huge = rows(1, count=1)
+    huge[0]["partes"] = [
+        {"pole": "passive", "role": "R" * 2_500, "name": f"Pessoa {index} " + "n" * 2_500} for index in range(3_000)
+    ]
+    for field in ("classe", "assunto", "local", "recebidoEm", "foro"):
+        huge[0][field] = field[0] * 70_000
+    answers = walk(monkeypatch, {1: huge}, 1)
+    assert len(answers) == 1 and len(compact(answers[0])) <= BUDGET
+    truncated = answers[0]["items"][0]["truncated"]
+    assert len(compact(truncated)) < 500
+    assert truncated["parties"]["total"] == 3_000 and truncated["parties"]["textFields"] == 6_000
+    assert 0 < truncated["parties"]["shown"] < 3_000 and truncated["assunto"]["total"] == 70_000
+
+
+def test_get_process_without_a_login_stays_within_the_answer_budget(monkeypatch):
+    from jurisync.core.responses import BUDGET, compact
+
+    # Seen in review: 100 synthetic parties gave a 72.066-character public answer.
+    no_login(monkeypatch)
+    lawyer = {"name": "Advogado Exemplo " + "a" * 300, "oab": "SP000000"}
+    detail = {
+        "instancia": "1g",
+        "processNumber": NUMBER,
+        "fields": {"classeProcesso": "c" * 90_000, "assuntoProcesso": "Assunto"},
+        "parties": [
+            {"pole": "passive", "role": "Reqdo", "name": f"Pessoa {index} " + "n" * 600, "advogados": [lawyer] * 50}
+            for index in range(100)
+        ],
+        "movements": [{"date": "2026-11-27", "text": "Movimento " + "m" * 400} for _ in range(3_000)],
+        "incidentes": [{"numero": NUMBER, "classe": "i" * 300}] * 500,
+    }
+    monkeypatch.setattr(process, "load_process", lambda *a, **k: detail)
+    monkeypatch.setattr(public, "run", lambda read: read(None))
+    result = server.get_process("tjsp-esaj", NUMBER)
+    assert len(compact(result)) <= BUDGET, len(compact(result))
+    assert result["acesso"]["modo"] == "consulta_publica" and result["ciencia"]["estado"] == "nenhuma"
+    truncated = result["truncated"]
+    assert len(compact(truncated)) < 400 and truncated["textFields"] == 1
+    assert len(result["fields"]["classeProcesso"]) == account.FIELD_LIMIT
+    assert truncated["movements"]["total"] == 3_000 and truncated["movements"]["shown"] == len(result["movements"])
+    # A small answer passes untouched.
+    detail.update(fields={}, parties=[], movements=[], incidentes=[])
+    assert "truncated" not in server.get_process("tjsp-esaj", NUMBER)
 
 
 def test_an_offset_out_of_a_page_is_refused():
@@ -540,3 +608,76 @@ def test_import_bundle_of_a_public_portal_keeps_none_of_its_settings_or_certific
         cli.import_bundle(args, print)
         values, files = merged[0]
         assert not any(name.startswith(("TJSP_ESAJ_", "ESAJ_", "PJE_A1_")) for name in values | files), portal
+
+
+class FakeVault:
+    def __init__(self, values, files):
+        self.values, self.files = dict(values), dict(files)
+
+    def get(self, tenant):
+        return dict(self.values), dict(self.files)
+
+    def put(self, tenant, values, files=None):
+        self.values, self.files = dict(values), dict(files or {})
+
+    def locked(self, tenant):
+        import contextlib
+
+        return contextlib.nullcontext()
+
+
+def import_into(monkeypatch, tmp_path, vault, env, portal=None, check=False):
+    import contextlib
+
+    from jurisync.hosted import cli
+
+    monkeypatch.setattr(cli, "open_store", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(cli, "open_vault", lambda: vault)
+    monkeypatch.setattr(
+        cli, "require_existing", lambda store, tenant: {"id": "acme", "customer": "acme", "mode": "vault"}
+    )
+    monkeypatch.setattr(cli.credentials_bundle, "unseal", lambda text, passphrase: {"env": env, "file_vars": {}})
+    monkeypatch.setattr(cli, "run_check", lambda *a, **k: pytest.fail("a portal without a login has no login to check"))
+    bundle, secret = tmp_path / "pacote.txt", tmp_path / "senha.txt"
+    bundle.write_text("selado", encoding="utf-8")
+    secret.write_text("senha-ficticia", encoding="utf-8")
+    said = []
+    args = mock.Mock(
+        tenant="acme",
+        passphrase_file=str(secret),
+        bundle=str(bundle),
+        portal=portal,
+        check=check,
+        replace_renewed=False,
+    )
+    cli.import_bundle(args, said.append)
+    return said
+
+
+def test_import_bundle_drops_what_the_vault_kept_of_a_portal_now_public(office, monkeypatch, tmp_path):
+    # Seen in review: an office moving from the login to "public" kept its old e-SAJ password in the vault.
+    (office / "acme" / "portals.toml").write_text(ONLY_PUBLIC, encoding="utf-8")
+    vault = FakeVault(
+        {
+            "TJSP_ESAJ_USERNAME": "usuario-ficticio",
+            "TJSP_ESAJ_PASSWORD": "senha-ficticia",
+            "TJSP_ESAJ_CERT": "true",
+            "ESAJ_A1_PIN": "pin-ficticio",
+            "ESCRITORIO_CPF": "00000000000",
+        },
+        {"ESAJ_A1_P12": b"certificado-ficticio"},
+    )
+    for portal in (["tjsp-esaj"], None):
+        said = import_into(monkeypatch, tmp_path, vault, {"ESCRITORIO_CPF": "00000000000"}, portal)
+        assert vault.values == {"ESCRITORIO_CPF": "00000000000"} and vault.files == {}, portal
+    assert not any("removidos" in line for line in said)  # the second import has nothing left to remove
+
+
+def test_import_bundle_check_of_a_public_portal_writes_without_a_login_to_check(office, monkeypatch, tmp_path):
+    # Seen in review: --check --portal tjsp-esaj tried to validate a login on the public portal and stopped.
+    (office / "acme" / "portals.toml").write_text(ONLY_PUBLIC, encoding="utf-8")
+    vault = FakeVault({"TJSP_ESAJ_PASSWORD": "senha-ficticia"}, {})
+    said = import_into(monkeypatch, tmp_path, vault, {"ESCRITORIO_CPF": "00000000000"}, ["tjsp-esaj"], check=True)
+    assert vault.values == {"ESCRITORIO_CPF": "00000000000"}
+    assert any("tjsp-esaj: sem login" in line for line in said)
+    assert any("removidos do cofre (portal sem login): TJSP_ESAJ_PASSWORD" in line for line in said)

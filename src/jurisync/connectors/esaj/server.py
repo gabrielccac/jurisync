@@ -107,10 +107,11 @@ def call(portal, read):
         return {"success": True, "portal": key, **value, "notice": UNTRUSTED}
 
 
-def public_call(portal, read, anonymous):
+def public_call(portal, read, anonymous, fit=False):
     """``read`` on the account's session; when there is no login (``MissingLogin``, or a profile that declares the
     portal ``public``) or it fails, ``anonymous`` on a session without one, the answer carrying the ``acesso`` block
-    (public consultation, why, and what it leaves out)."""
+    (public consultation, why, and what it leaves out). ``fit`` cuts that public answer to the answer budget
+    (``public.fit``), for a read that has no paging of its own."""
     with tool_errors("e-SAJ"):
         config = portals.esaj(portal)
         reason, detail = "login_missing", ""
@@ -129,13 +130,14 @@ def public_call(portal, read, anonymous):
             value = public.run(anonymous)
         except common.EsajBlocked as error:
             raise refusal(error) from None
-        return {
+        answer = {
             "success": True,
             "portal": config.key,
             **value,
             "acesso": public.access(reason, detail),
             "notice": UNTRUSTED,
         }
+        return public.fit(answer) if fit else answer
 
 
 def open_document(portal, read):
@@ -184,7 +186,7 @@ def get_process(portal, number, instancia="1g", code=None):
         detail = process.load_process(session, portal, number, instancia, code, public=True)
         return {**detail, "ciencia": public.ciencia_block()}
 
-    return public_call(portal, read, anonymous)
+    return public_call(portal, read, anonymous, fit=True)
 
 
 def create_server(keys=None):

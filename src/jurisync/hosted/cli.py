@@ -107,6 +107,12 @@ def wanted_names(portal_keys, customer):
     return {name for name in names if not public(name)}
 
 
+def public_portals(customer):
+    """The portals ``customer`` declares without a login (method "public")."""
+    setups = customers.load_setup(customer) if customer else {}
+    return {key for key, setup in setups.items() if setup.method == customers.PUBLIC}
+
+
 def public_portal_name(customer):
     """A test of whether a variable configures only portals the customer declares without a login (method
     "public"): their user, password, certificate, PIN or TOTP, under the portal's prefix or its system's
@@ -202,12 +208,15 @@ def import_bundle(args, say):
             values[variable] = name
             files[variable] = opened["files"][name]
         wanted = wanted_names(args.portal, tenant["customer"]) if args.portal else None
+        # Nothing of a portal declared without a login, with or without --portal: not from the bundle, and what the
+        # vault kept of it from an earlier login goes.
+        public = public_portal_name(tenant["customer"])
         merge(
             vault,
             tenant,
-            # Nothing of a portal declared without a login, with or without --portal.
-            *normalize(values, files, wanted, public_portal_name(tenant["customer"])),
+            *normalize(values, files, wanted, public),
             say,
+            dropped=public,
             portal_keys=args.portal,
             check=args.check,
             store=store,
@@ -235,15 +244,25 @@ def forget_changed_sessions(office, before, after):
                     access.forget(key)
 
 
-def merge(vault, office, values, files, say, *, portal_keys=None, check=False, store=None, replace_renewed=False):
-    """Add ``values``/``files`` to the office's vault (a store row); with ``check``, only after each login gets in."""
+def merge(
+    vault, office, values, files, say, *, portal_keys=None, check=False, store=None, replace_renewed=False, dropped=None
+):
+    """Add ``values``/``files`` to the office's vault (a store row); with ``check``, only after each login gets in.
+    ``dropped`` (a test on the name, ``public_portal_name``) removes from the vault what an earlier import stored for
+    a portal now declared without a login: an office that moved to the public consultation keeps no old password."""
     tenant, customer = office["id"], office["customer"]
     current_values, current_files = vault.get(tenant)
     values = keep_renewed(current_values, values, replace_renewed)
     current_values.update(values)
     current_files.update(files)
     if check:
-        targets = [key for key in portal_keys or () if key in access.check_targets()]
+        public = public_portals(customer)
+        for key in [key for key in portal_keys or () if key in public]:
+            say(f"{key}: sem login (só a consulta pública), nada a validar")
+        targets = [key for key in portal_keys or () if key in access.check_targets() and key not in public]
+        if not targets and any(key in public for key in portal_keys or ()):
+            check = False
+    if check:
         if not targets:
             raise SystemExit(
                 f"--check precisa de --portal com ao menos um portal ou serviço ({', '.join(SERVICE_NAMES)})"
@@ -259,10 +278,18 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         values = keep_renewed(current_values, values, replace_renewed)
         current_values.update(values)
         current_files.update(files)
+        removed = sorted(name for name in [*current_values, *current_files] if dropped is not None and dropped(name))
+        for name in removed:
+            current_values.pop(name, None)
+            current_files.pop(name, None)
         vault.put(tenant, current_values, current_files)
     forget_changed_sessions(office, before, (current_values, current_files))
     if store is not None:
         store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
+        if removed:
+            store.log(tenant, "operador", "credenciais removidas", ", ".join(removed))
+    if removed:
+        say(f"{tenant}: removidos do cofre (portal sem login): {', '.join(removed)}")
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
     say("Nomes no cofre: " + ", ".join(sorted(current_values) + sorted(current_files)))
     for portal, groups in missing_groups(portal_keys, customer, current_values, current_files).items():
