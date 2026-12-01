@@ -13,24 +13,11 @@ from pydantic import Field
 
 from jurisync import customers, portals
 from jurisync.connectors.eproc.auth import is_panel
-from jurisync.connectors.eproc.client import (
-    BUDGET_NOTE,
-    MAX_HEARING_PAGES,
-    MAX_REPORT_PAGES,
-    PRAZO_FILTER,
-    QUEUE_KINDS,
-    _response_error,
-    auth_method,
-    authenticate,
-    fetch_process,
-    list_hearings,
-    list_notices,
-    list_processes,
-    read_counters,
-    request,
-)
+from jurisync.connectors.eproc.client import QUEUE_KINDS, _response_error, auth_method, authenticate, request
 from jurisync.connectors.eproc.consulta import MAX_SEARCH_PAGES, search_processes, search_term
+from jurisync.connectors.eproc.counters import read_counters
 from jurisync.connectors.eproc.filtros import by_process, intimation_dates, page_count, process_digits
+from jurisync.connectors.eproc.hearings import MAX_HEARING_PAGES, list_hearings
 from jurisync.connectors.eproc.listas import (
     CUSTAS,
     MAX_MESSAGE_PAGES,
@@ -41,6 +28,10 @@ from jurisync.connectors.eproc.listas import (
     list_paradas,
     list_prepared,
 )
+from jurisync.connectors.eproc.notices import list_notices
+from jurisync.connectors.eproc.parsers import PRAZO_FILTER
+from jurisync.connectors.eproc.process import fetch_process
+from jurisync.connectors.eproc.report import BUDGET_NOTE, MAX_REPORT_PAGES, list_processes
 from jurisync.core import certificate, ciencia, credentials, intimacao
 from jurisync.core.mcp import (
     MAY_GIVE_CIENCIA,

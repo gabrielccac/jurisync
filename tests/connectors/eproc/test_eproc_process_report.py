@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from mcp.client.client import Client
 
-from jurisync.connectors.eproc import client, server
+from jurisync.connectors.eproc import client, report, server
 from jurisync.connectors.eproc.parsers import parse_lawyer_process_report
 from tests.connectors.eproc.fakes import Session
 
@@ -81,7 +81,7 @@ class ProcessReportTests(unittest.TestCase):
     def test_client_reuses_session_and_redacts_signed_links(self):
         session = report_session()
         with patch.object(client, "authenticate") as login:
-            result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g")
+            result = report.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g")
         login.assert_not_called()
         self.assertTrue(result["success"])
         self.assertEqual(len(session.calls), 1)
@@ -93,7 +93,7 @@ class ProcessReportTests(unittest.TestCase):
     def test_client_closes_owned_session_even_on_unrecognized_response(self):
         session = report_session("<html>Unexpected</html>")
         with patch.object(client, "authenticate", return_value=(session, PANEL, BASE)):
-            result = client.list_processes(portal="trf6-1g")
+            result = report.list_processes(portal="trf6-1g")
         self.assertFalse(result["success"])
         self.assertTrue(session.closed)
 
@@ -104,7 +104,7 @@ class ProcessReportTests(unittest.TestCase):
         ):
             session = report_session()
             with self.assertRaises(RuntimeError):
-                client.list_processes(session=session, panel_html=panel, panel_url=BASE, portal="trf6-1g")
+                report.list_processes(session=session, panel_html=panel, panel_url=BASE, portal="trf6-1g")
             self.assertFalse(session.calls)
 
     def test_report_pages_are_posted_like_the_pager_and_counted_truthfully(self):
@@ -130,7 +130,7 @@ class ProcessReportTests(unittest.TestCase):
         numbers = ["0000001-23.2026.4.06.3800", "0000002-23.2026.4.06.3800", "0000003-23.2026.4.06.3800"]
 
         session = Session(*[page(n, i) for i, n in enumerate(numbers)])
-        result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=5)
+        result = report.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=5)
         self.assertTrue(result["success"])
         self.assertEqual([item["number"] for item in result["items"]], numbers)
         self.assertEqual(result["pagination"]["totalItems"], 3)
@@ -149,21 +149,21 @@ class ProcessReportTests(unittest.TestCase):
 
         # maxPages stops early and says so; the list is not complete.
         session = Session(*[page(n, i) for i, n in enumerate(numbers)])
-        result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=2)
+        result = report.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=2)
         self.assertEqual(result["pagination"]["itemCount"], 2)
         self.assertFalse(result["pagination"]["complete"])
         self.assertEqual(result["notes"], ["stopped at maxPages=2 of 3"])
 
         # A page that answers another page number (the portal reset the criteria) is not mixed in.
         session = Session(page(numbers[0], 0), page(numbers[0], 0))
-        result = client.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=3)
+        result = report.list_processes(session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=3)
         self.assertEqual(result["pagination"]["itemCount"], 1)
         self.assertEqual(result["pagination"]["pagesRead"], 1)
         self.assertFalse(result["pagination"]["complete"])
         self.assertEqual(result["notes"], ["report_page_2_mismatch"])
 
         with self.assertRaises(ValueError):
-            client.list_processes(
+            report.list_processes(
                 session=report_session(), panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=0
             )
 

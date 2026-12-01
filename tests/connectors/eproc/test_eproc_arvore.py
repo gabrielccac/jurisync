@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest import mock
 
-from jurisync.connectors.eproc import arvore, client
+from jurisync.connectors.eproc import arvore, client, notices, process
 from jurisync.core.session_pool import SessionExpired
 from tests.connectors.eproc.fakes import Response
 from tests.connectors.eproc.test_eproc_ciencia import (
@@ -119,7 +119,7 @@ def portal(*, timeline_complete=False, tree=TREE, **pages):
 
 
 def read(fake, document_ids=None, **kwargs):
-    return client.fetch_process(
+    return process.fetch_process(
         NUMBER, "page", document_ids, session=fake, panel_html=PANEL, panel_url=PANEL_URL, portal="jfsc", **kwargs
     )
 
@@ -361,7 +361,7 @@ class TreeInventoryTest(unittest.TestCase):
 
     def test_a_tree_document_read_checks_the_queues_again_instead_of_the_memo(self):
         fake = portal()
-        with mock.patch.object(client, "clock", return_value=1000.0):
+        with mock.patch.object(notices, "clock", return_value=1000.0):
             read(fake)
             fake.pages["citacao_intimacao_pendente_listar"] = queue(NUMBER)
             self.assertEqual(read(fake, ["70"])["ciencia"]["estado"], "dada")

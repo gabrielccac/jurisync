@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from mcp.client.client import Client
 
-from jurisync.connectors.eproc import client, consulta, server
+from jurisync.connectors.eproc import client, consulta, report, server
 from jurisync.core.errors import InputError
 from tests.connectors.eproc.fakes import Session
 
@@ -377,7 +377,7 @@ class SearchResultTests(unittest.TestCase):
         with patch.object(consulta, "BUDGET", 10):
             session, result = search(*bodies, max_pages=5)
         self.assertEqual(len(session.calls), 2)
-        self.assertEqual((result["next"], result["notes"]), (None, [client.BUDGET_NOTE]))
+        self.assertEqual((result["next"], result["notes"]), (None, [report.BUDGET_NOTE]))
 
     def test_other_reads_never_reach_the_search_routes(self):
         for url, ajax in (

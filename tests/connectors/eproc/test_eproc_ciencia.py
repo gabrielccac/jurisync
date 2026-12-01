@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest import mock
 
-from jurisync.connectors.eproc import ciencia, client
+from jurisync.connectors.eproc import ciencia, client, notices, process
 from jurisync.core.session_pool import SessionExpired
 from tests.connectors.eproc.fakes import Response, Session
 
@@ -89,7 +89,7 @@ class Portal(Session):
 
 
 def read(portal, document_ids, *, panel=PANEL, **kwargs):
-    return client.fetch_process(
+    return process.fetch_process(
         NUMBER, "page", document_ids, session=portal, panel_html=panel, panel_url=PANEL_URL, portal="jfsc", **kwargs
     )
 
@@ -143,7 +143,7 @@ class CienciaNoticeTest(unittest.TestCase):
         def reads():
             return portal.actions.count("citacao_intimacao_pendente_listar")
 
-        with mock.patch.object(client, "clock", return_value=1000.0):
+        with mock.patch.object(notices, "clock", return_value=1000.0):
             for _ in range(3):
                 self.assertEqual(read(portal, None)["ciencia"]["estado"], "pendente")
             self.assertEqual(reads(), 1)
@@ -155,7 +155,7 @@ class CienciaNoticeTest(unittest.TestCase):
             other = Portal(citacao_intimacao_pendente_listar=queue())
             read(other, None)  # another session (portal or office) reads its own
             self.assertEqual(other.actions.count("citacao_intimacao_pendente_listar"), 1)
-        with mock.patch.object(client, "clock", return_value=1000.0 + client.PENDING_TTL):
+        with mock.patch.object(notices, "clock", return_value=1000.0 + notices.PENDING_TTL):
             read(portal, None)
         self.assertEqual(reads(), 4)
         # A failed reading is not kept: the next call tries again.
@@ -170,7 +170,7 @@ class CienciaNoticeTest(unittest.TestCase):
         def reads():
             return portal.actions.count("citacao_intimacao_pendente_listar")
 
-        with mock.patch.object(client, "clock", return_value=1000.0):
+        with mock.patch.object(notices, "clock", return_value=1000.0):
             read(portal, None)
             read(portal, None)
             self.assertEqual(reads(), 1)
@@ -504,7 +504,7 @@ class CliTest(unittest.TestCase):
 
         argv = ["eproc", "process", "--portal", "trf4-1g-sc", "--process-number", NUMBER, "--document-id", "9"]
         with (
-            mock.patch.object(client, "fetch_process", side_effect=fetch),
+            mock.patch.object(process, "fetch_process", side_effect=fetch),
             mock.patch.object(client, "load_env_file"),
             mock.patch.object(client, "enable_request_logging"),
             mock.patch("builtins.print"),
@@ -514,11 +514,11 @@ class CliTest(unittest.TestCase):
             self.assertEqual(seen["args"], (NUMBER, "page", ["9"]))
             self.assertNotIn("acknowledge_ciencia", seen)
             with (
-                mock.patch.object(client, "list_notices", return_value={"success": True}) as notices,
+                mock.patch.object(notices, "list_notices", return_value={"success": True}) as listed,
                 mock.patch("sys.argv", ["eproc", "queue", "--portal", "trf4-1g-sc", "--queue", "hearing_notice"]),
             ):
                 client.main()
-            notices.assert_called_once_with("hearing_notice", portal="trf4-1g-sc")
+            listed.assert_called_once_with("hearing_notice", portal="trf4-1g-sc")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from jurisync import portals
+from jurisync.connectors.eproc.client import send
 from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import MAX_DOCUMENT_BYTES, read_limited, validate_document_ids
 from jurisync.core.documents_dir import save_document
@@ -108,11 +109,9 @@ def read_selected_documents(process, document_ids, *, session, portal, save=Fals
     """Read 1-5 IDs already present in the freshly parsed process inventory.
 
     Opening the document of a pending intimação may register its ciência, so the caller must have read the pending
-    queues to tell the user (``client.fetch_process`` does) and say so with ``ciencia_checked``; without it nothing is
+    queues to tell the user (``process.fetch_process`` does) and say so with ``ciencia_checked``; without it nothing is
     opened.
     """
-    from jurisync.connectors.eproc.client import send  # the client imports this module
-
     if ciencia_checked is not True:
         raise ValueError("eproc documents are opened only after the ciência check; read them through fetch_process")
     portal = portals.eproc(portal).key

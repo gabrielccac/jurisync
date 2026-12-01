@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from mcp.client.client import Client
 
-from jurisync.connectors.eproc import client, filtros, server
+from jurisync.connectors.eproc import filtros, report, server
 from jurisync.connectors.eproc.parsers import report_filter_request
 from jurisync.core.errors import InputError
 from tests.connectors.eproc.fakes import Session
@@ -144,7 +144,7 @@ class IntimationDateTests(unittest.TestCase):
 
     def test_client_posts_the_dates_and_reads_the_answer(self):
         session = Session(page(), page(FILTERED))
-        result = client.list_processes(
+        result = report.list_processes(
             session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", date_from="01/11/2026"
         )
         self.assertEqual([method for method, *_ in session.calls], ["GET", "POST"])
@@ -161,7 +161,7 @@ class ReportPagerTests(unittest.TestCase):
 
     def read(self, *bodies, max_pages=5):
         session = Session(*bodies)
-        result = client.list_processes(
+        result = report.list_processes(
             session=session, panel_html=PANEL, panel_url=BASE, portal="trf6-1g", max_pages=max_pages
         )
         return session, result
@@ -190,10 +190,10 @@ class ReportPagerTests(unittest.TestCase):
         self.assertEqual(len(result["items"]), 1)
 
     def test_the_answer_budget_stops_the_read(self):
-        with patch.object(client, "BUDGET", 100):
+        with patch.object(report, "BUDGET", 100):
             session, result = self.read(self.report(FIRST, 0), self.report(FILTERED, 1))
         self.assertEqual(len(session.calls), 1)
-        self.assertEqual(result["notes"], [client.BUDGET_NOTE])
+        self.assertEqual(result["notes"], [report.BUDGET_NOTE])
 
     def test_the_tool_offers_no_next_when_the_budget_cut_the_read(self):
         def listed(notes):
@@ -216,7 +216,7 @@ class ReportPagerTests(unittest.TestCase):
                 server.sessions.close()
 
         self.assertEqual(listed(["stopped at maxPages=1"])["next"], {"maxPages": 3})
-        self.assertIsNone(listed([client.BUDGET_NOTE])["next"])
+        self.assertIsNone(listed([report.BUDGET_NOTE])["next"])
 
 
 if __name__ == "__main__":
