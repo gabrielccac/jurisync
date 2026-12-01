@@ -244,6 +244,70 @@ class LocalOfficeTest(ProvisionCase):
 
 
 class ApplyTest(ProvisionCase):
+    def test_apply_checks_every_bundle_before_updating_any_office(self):
+        self.export("alfa", "beta")
+        (self.out / "alfa.jurisync").unlink()
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P2", customer="beta", connectors=["pje"])
+            target = self.root / "server" / "customers" / "beta" / "portals.toml"
+            target.parent.mkdir(parents=True)
+            target.write_text("# original profile\n", encoding="utf-8")
+            vault = cli.open_vault()
+            vault.put("beta", {"ORIGINAL": "P2"})
+
+            with self.assertRaises(FileNotFoundError):
+                provision.apply(self.out, self.passphrase, say=self.said.append)
+
+            self.assertIsNone(store.tenant("alfa"))
+            self.assertFalse((target.parent.parent / "alfa").exists())
+            self.assertEqual(store.tenant("beta")["connectors"], ["pje"])
+            self.assertEqual(target.read_text(encoding="utf-8"), "# original profile\n")
+            self.assertEqual(vault.names("beta"), (["ORIGINAL"], []))
+
+    def test_apply_checks_later_profiles_before_applying_the_first_office(self):
+        self.export("alfa", "beta")
+        (self.out / "profiles" / "beta" / "portals.toml").write_text(
+            '[trf4-1g-sc]\nmethod = "invalid"\n', encoding="utf-8"
+        )
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            with self.assertRaisesRegex(ValueError, "method"):
+                provision.apply(self.out, self.passphrase, say=self.said.append)
+            self.assertEqual(store.tenants(), [])
+            self.assertFalse((self.root / "server" / "customers").exists())
+
+    def test_failure_rolls_back_only_the_office_in_progress(self):
+        self.export("alfa", "beta")
+        old_log = Store.log
+
+        def fail_on_beta_user(store, tenant, actor, action, detail=""):
+            if tenant == "beta" and detail == "advogada@beta.test":
+                raise OSError("simulated audit failure")
+            old_log(store, tenant, actor, action, detail)
+
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P2", customer="beta", connectors=["pje"])
+            target = self.root / "server" / "customers" / "beta" / "portals.toml"
+            target.parent.mkdir(parents=True)
+            target.write_text("# original profile\n", encoding="utf-8")
+            vault = cli.open_vault()
+            vault.put("beta", {"ORIGINAL": "P2"})
+            store.save_check("beta", "trf1-1g", True, "OK")
+
+            with mock.patch.object(Store, "log", fail_on_beta_user), self.assertRaisesRegex(OSError, "audit failure"):
+                self.apply()
+
+            self.assertEqual(store.tenant("alfa")["connectors"], ["pje", "djen", "advbox"])
+            [passwords] = Path(self.server()["JURISYNC_HOSTED_DIR"]).glob("new-user-passwords-*.txt")
+            [row] = passwords.read_text(encoding="utf-8").splitlines()
+            email, tenant, password = row.split("\t")
+            self.assertEqual(store.authenticate(email, password), tenant)
+            self.assertEqual(store.tenant("beta")["connectors"], ["pje"])
+            self.assertEqual(target.read_text(encoding="utf-8"), "# original profile\n")
+            self.assertEqual(vault.names("beta"), (["ORIGINAL"], []))
+            self.assertEqual(set(store.checks("beta")), {"trf1-1g"})
+            self.assertEqual(store.users("beta"), [])
+            self.assertEqual(store.history("beta"), [])
+
     def test_apply_rejects_a_reserved_id_before_any_office_is_written(self):
         self.export("alfa", "beta")
         with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
