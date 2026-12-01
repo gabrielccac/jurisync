@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from jurisync.core import certificate
-from jurisync.core.certificate import issuer_path, java_pkipath64, pkipath_encode, sign_mensagem
+from jurisync.core.certificate import issuer_path, java_pkipath64, sign_mensagem
 from jurisync.core.http import IMPERSONATE
 from jurisync.core.session_pool import LoginRejected
 
@@ -28,11 +28,7 @@ def certificate_chain64(cert, chain):
     Matches signer4j ``Certificates.toByteArray`` (``PkiPath`` encoding),
     NOT raw DER concatenation.
     """
-    from cryptography.hazmat.primitives.serialization import Encoding
-
-    blobs = [cert.public_bytes(Encoding.DER)]
-    blobs.extend(c.public_bytes(Encoding.DER) for c in chain)
-    return base64.b64encode(pkipath_encode(blobs)).decode("ascii")
+    return certificate.pkipath64([cert, *chain])
 
 
 class A1Signer:

@@ -14,12 +14,12 @@ Reading the tree requests only ``arvore_documento_listar`` and that call. A docu
 import html as html_lib
 import json
 import re
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.eproc.parsers import process_links, text
+from jurisync.connectors.eproc.parsers import _query, process_links, text
 from jurisync.core.session_pool import SessionExpired
 
 TREE_ACTION = "arvore_documento_listar"
@@ -34,10 +34,6 @@ _NOT_LABEL = re.compile(r"controlador|\.(?:gif|png|jpe?g|svg)\b|^_|^ifr|^\d*$", 
 _TREE_DATA = re.compile(r"controlador_ajax\.php\?acao_ajax=" + TREE_DATA_ACTION + r"[^'\"\s<>]*")
 _DOCUMENT_LINK = re.compile(r"(?:https?://[^'\"\s<>]*?)?controlador\.php\?acao=" + DOCUMENT_ACTION + r"[^'\"\s<>]*")
 _EVENT_HEADING = re.compile(r"^\((\d+)\)\s*-\s*(.*?)(?:\s*-\s*(" + _DATE.pattern + r"))?$")
-
-
-def _query(url):
-    return parse_qs(urlsplit(url).query, keep_blank_values=True)
 
 
 def tree_url(detail_html, base_url, process_number):
