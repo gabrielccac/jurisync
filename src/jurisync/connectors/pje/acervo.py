@@ -48,7 +48,6 @@ TENCENT = re.compile(r"executarTencentCaptcha\s*\(|tencentCaptchaTicket")
 MAX_NODES = 60
 BOX = re.compile(r"^formAbaAcervo:trAc:([^:]+):([^:]+)::cxItem$")
 SCROLLER = re.compile(rf"^{LISTING}:tbProcessos:sc\w+$")
-TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 PROCESS = cnj.WORD
 ROW = re.compile(rf"^{LISTING}:tbProcessos:(\d+):")
 DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
@@ -66,13 +65,6 @@ def captcha_guarded(html):
 def captcha_refused(html):
     """Whether a process search answered with PJe's reCAPTCHA refusal instead of results."""
     return bool(CAPTCHA_REFUSED.search(unescape(html or "")))
-
-
-def _state(html, current):
-    match = re.search(r'name="javax\.faces\.ViewState"[^>]*value="([^"]*)"', html) or re.search(
-        r'value="([^"]*)"[^>]*name="javax\.faces\.ViewState"', html
-    )
-    return match.group(1) if match else current
 
 
 def parse_nodes(html):
@@ -157,7 +149,7 @@ class Tab:
 
     def _post(self, body, label):
         html = response_html(jsf.post(self.session, self.url, body, label=label))
-        self.state = _state(html, self.state)
+        self.state = jsf.latest_state(html, self.state)
         return html
 
     def open(self):
@@ -176,23 +168,15 @@ class Tab:
 
     def node(self, node):
         """Open a jurisdiction: its boxes, or (no boxes) its listing."""
-        control = node["control"]
-        body = [
-            ("AJAXREQUEST", node["container"]),
-            ("formAbaAcervo", "formAbaAcervo"),
-            ("autoScroll", ""),
-            ("javax.faces.ViewState", self.state),
-            (control, control),
-            ("ajaxSingle", control),
-            ("selectedTab", TAB),
-            ("AJAX:EVENTS_COUNT", "1"),
-        ]
-        return self._post(body, "PJe Acervo jurisdiction")
+        return self._open(node, "PJe Acervo jurisdiction")
 
     def box(self, box):
-        control = box["control"]
+        return self._open(box, "PJe Acervo box")
+
+    def _open(self, item, label):
+        control = item["control"]
         body = [
-            ("AJAXREQUEST", box["container"]),
+            ("AJAXREQUEST", item["container"]),
             ("formAbaAcervo", "formAbaAcervo"),
             ("autoScroll", ""),
             ("javax.faces.ViewState", self.state),
@@ -201,7 +185,7 @@ class Tab:
             ("selectedTab", TAB),
             ("AJAX:EVENTS_COUNT", "1"),
         ]
-        return self._post(body, "PJe Acervo box")
+        return self._post(body, label)
 
     def search(self, listing, process_number=None):
         """The listing's Pesquisar with its current filters (the CNJ number filled in when given)."""
@@ -323,7 +307,7 @@ def parse_listing(html):
     body = soup.find(id=f"{LISTING}:tbProcessos:tb")
     rows = [parse_row(row) for row in body.find_all("tr", recursive=False)] if body else []
     footer = soup.find(id=f"{LISTING}:tbProcessos")
-    total = TOTAL.search(_clean(footer)) if footer else None
+    total = jsf.TOTAL.search(_clean(footer)) if footer else None
     scroller = None
     for node in soup.find_all(id=SCROLLER):
         script = node.find("script")
