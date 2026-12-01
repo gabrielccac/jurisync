@@ -10,6 +10,7 @@ from jurisync import customers, portals
 from jurisync.connectors.eproc import client as eproc
 from jurisync.connectors.esaj import base as esaj
 from jurisync.connectors.esaj import cas
+from jurisync.connectors.jpe import client as jpe
 from jurisync.connectors.pje.auth import sessions as pje
 from jurisync.core.session_pool import MissingLogin
 
@@ -25,6 +26,13 @@ def login_method(key):
         return eproc.auth_method(key)
     if portal.system == "esaj":
         return "password_totp" if esaj.uses_password(portal) else "certificate_challenge"
+    if portal.system == "jpe":
+        # The test's fake USERNAME is not a CPF, which the password routes refuse: that is still a password login.
+        try:
+            route = jpe.auth_route(portal)
+        except jpe.MissingCredentials:
+            return "password_totp"
+        return "certificate_challenge" if route == "certificate" else "password_totp"
     return portal.auth
 
 
