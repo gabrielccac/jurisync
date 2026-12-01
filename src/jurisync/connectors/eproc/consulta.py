@@ -309,10 +309,7 @@ def search_processes(term, *, session=None, panel_html=None, panel_url=None, por
     portal = portals.eproc(portal).key
     if not isinstance(max_pages, int) or isinstance(max_pages, bool) or not 1 <= max_pages <= MAX_SEARCH_PAGES:
         raise ValueError(f"max_pages must be between 1 and {MAX_SEARCH_PAGES}")
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = client.authenticate(portal)
-    try:
+    with client.session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         page_url = parse_panel(panel_html, base_url)["actions"].get(client.SEARCH_ACTION)
         if not page_url:
@@ -335,9 +332,6 @@ def search_processes(term, *, session=None, panel_html=None, panel_url=None, por
             "notes": parsed["notes"],
             "diagnostics": parsed["diagnostics"],
         }
-    finally:
-        if owned:
-            session.close()
 
 
 def _search(session, body, page_url, term, include_closed, max_pages, portal):

@@ -12,7 +12,7 @@ import sys
 import time
 import warnings
 import weakref
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
@@ -316,6 +316,19 @@ def authenticate(portal):
     return login(username, password, account, portal=portal, certificate=certificate)
 
 
+@contextmanager
+def session_context(session, panel_html, panel_url, *, portal):
+    """``(session, panel_html, panel_url)``: the caller's, or a login of its own closed when the block ends."""
+    if session is not None:
+        yield session, panel_html, panel_url
+        return
+    session, panel_html, panel_url = authenticate(portal)
+    try:
+        yield session, panel_html, panel_url
+    finally:
+        session.close()
+
+
 def _first(mapping, *keys):
     if not isinstance(mapping, dict):
         return None
@@ -478,10 +491,7 @@ def list_notices(queue=None, *, session=None, panel_html=None, panel_url=None, p
     portal = portals.eproc(portal).key  # aliases in, current key out
     if queue is not None and queue not in QUEUE_KINDS:
         raise ValueError(f"queue must be one of {', '.join(QUEUE_KINDS)}")
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         if queue is None:
@@ -511,9 +521,6 @@ def list_notices(queue=None, *, session=None, panel_html=None, panel_url=None, p
             "pagination": _redact(parsed.get("pagination", {})),
             "diagnostics": [],
         }
-    finally:
-        if owned:
-            session.close()
 
 
 def _attention(session, panel, *, panel_url, portal):
@@ -713,10 +720,7 @@ def read_counters(*, session=None, panel_html=None, panel_url=None, portal):
     """The panel's counters: every fieldset the panel fills by ajax, and the citações/intimações counters of each
     instance tab. A fieldset or instance the portal fails to answer is reported in its own entry; the others stand."""
     portal = portals.eproc(portal).key
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         diagnostics = []
@@ -738,9 +742,6 @@ def read_counters(*, session=None, panel_html=None, panel_url=None, portal):
             "dueToday": panel.get("dueTodayCount"),
             "diagnostics": diagnostics,
         }
-    finally:
-        if owned:
-            session.close()
 
 
 def _ajax(session, url, *, portal, data=None):
@@ -841,10 +842,7 @@ def list_hearings(
         raise ValueError(f"max_pages must be between 1 and {MAX_HEARING_PAGES}")
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         raise ValueError("offset must be 0 or more")
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         items, lists, problems = [], [], []
@@ -900,9 +898,6 @@ def list_hearings(
                 diagnostics=problems,
             )
         )
-    finally:
-        if owned:
-            session.close()
 
 
 MAX_REPORT_PAGES = 20
@@ -939,10 +934,7 @@ def list_processes(
         raise ValueError(f"max_pages must be between 1 and {MAX_REPORT_PAGES}")
     if prazo is not None and prazo not in PRAZO_FILTER:
         raise ValueError(f"prazo must be one of {', '.join(PRAZO_FILTER)}")
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         notes = []
@@ -985,9 +977,6 @@ def list_processes(
                 **parsed,
             }
         )
-    finally:
-        if owned:
-            session.close()
 
 
 def _report_pages(session, body, first, endpoint, *, max_pages, portal):
@@ -1189,10 +1178,7 @@ def fetch_process(
     if scope not in ("latest", "page"):
         raise ValueError("scope must be latest or page")
     arvore.check(inventory, inventory_offset)
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         search = _search_endpoint(panel_html, panel)
@@ -1328,9 +1314,6 @@ def fetch_process(
             "ciencia": block,
         }
         return _redact(result)
-    finally:
-        if owned:
-            session.close()
 
 
 def main():
