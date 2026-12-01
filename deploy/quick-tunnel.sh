@@ -21,6 +21,7 @@ done
 
 umask 022
 printf 'JURISYNC_BASE_URL=%s\n' "$URL" >/etc/jurisync/base-url.env
+# A tunnel starting on its own must leave a stopped hosted service down.
 systemctl try-restart jurisync-hosted.service
 echo "Endereço temporário: ${URL}/tribunais/mcp (e ${URL}/advbox/mcp, ${URL}/juridiq/mcp; o conector do Claude/ChatGPT usa estes endereços até o domínio existir)"
 wait "$PID"

@@ -1,21 +1,78 @@
 """What the deployment files promise about secrets in logs, checked as text (no proxy runs in the tests)."""
 
+import os
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
+
+import pytest
 
 DEPLOY = Path(__file__).parents[2] / "deploy"
 
 
-def test_installer_stops_existing_service_before_replacing_code_and_migrating():
+@pytest.mark.parametrize(("proxy", "migration_ok"), [("quick", True), ("none", True), ("quick", False)])
+def test_installer_quiesces_quick_tunnel_before_replacing_code_and_migrating(proxy, migration_ok):
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        git = shutil.which("git")
+        bash = str(Path(git).resolve().parents[1] / "bin" / "bash.exe") if git else None
+    if not bash or not Path(bash).is_file():
+        pytest.skip("Bash is required to run the installer")
+
     script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
-    lines = [line.partition("#")[0].rstrip() for line in script.splitlines()]
-    stop = lines.index("  systemctl stop jurisync-hosted.service")
-    copy = next(i for i, line in enumerate(lines) if line.startswith("rsync "))
-    stop_before_migration = lines.index("systemctl stop jurisync-hosted.service")
-    migrate = lines.index("jurisync-admin init >/dev/null")
-    start = lines.index("systemctl start jurisync-hosted.service")
-    assert stop < copy < stop_before_migration < migrate < start
+    # Run the installer phases with a tunnel that may restart the app during migration if left running.
+    code = script.split('tar -C "$WORK" -xzf "$ARCHIVE"\n', 1)[1].split("# Runtime state", 1)[0]
+    copy = next(line for line in script.splitlines() if line.startswith("rsync "))
+    migrate = script.split('echo "== store"\n', 1)[1].split('echo "== reverse proxy:', 1)[0]
+    start = script.split('echo "== services"\n', 1)[1].split("sleep 3", 1)[0]
+    stubs = r"""
+set -eu
+WORK=/mock/work APP=/mock/app STATE=/mock/state
+tunnel=active
+systemctl() {
+    case "$1" in
+        list-units) echo "${@: -1}" ;;
+        show) echo "$tunnel" ;;
+        stop|start|restart)
+            echo "$1 $2"
+            if [[ "$2" == jurisync-quicktunnel.service ]]; then
+                tunnel=inactive
+            fi ;;
+    esac
+}
+rsync() { echo "copy"; }
+install() { :; }
+sed() { echo 8080; }
+curl() { echo "health check" >&2; }
+jurisync-admin() {
+    echo "migrate" >&2
+    if [[ "$tunnel" == active ]]; then
+        systemctl restart jurisync-hosted.service >&2
+    fi
+    "$MIGRATION_OK"
+}
+"""
+    setup = f"PROXY={proxy} MIGRATION_OK={str(migration_ok).lower()}"
+    result = subprocess.run(
+        [bash, "-s"],
+        input="\n".join((setup, stubs, code, copy, migrate, start)).encode(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=15,
+        check=False,
+    )
+    expected = ["stop jurisync-quicktunnel.service", "stop jurisync-hosted.service", "copy", "migrate"]
+    if migration_ok:
+        expected += [
+            "start jurisync-hosted.service",
+            "start jurisync-backup.timer",
+            "health check",
+            "start jurisync-quicktunnel.service",
+        ]
+    assert result.stdout.decode().splitlines() == expected
+    assert result.returncode == (0 if migration_ok else 1)
 
 
 def test_quick_tunnel_leaves_a_stopped_hosted_service_down():

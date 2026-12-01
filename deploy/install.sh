@@ -60,10 +60,21 @@ echo "== code"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 tar -C "$WORK" -xzf "$ARCHIVE"
-# Quiesce the old code before it can write to the upgraded store.
-existing_unit=$(systemctl list-units --all --full --plain --no-legend jurisync-hosted.service)
-if [ -n "$existing_unit" ]; then
-  systemctl stop jurisync-hosted.service
+# Stop the old quick tunnel first: it can queue a restart of the hosted service as it discovers its URL.
+QUICK_STATE=
+for unit in jurisync-quicktunnel.service jurisync-hosted.service; do
+  existing_unit=$(systemctl list-units --all --full --plain --no-legend "$unit")
+  if [ -n "$existing_unit" ]; then
+    if [ "$unit" = jurisync-quicktunnel.service ] && [ "$PROXY" = none ]; then
+      QUICK_STATE=$(systemctl show --property=ActiveState --value "$unit")
+    fi
+    systemctl stop "$unit"
+  fi
+done
+if [ "$PROXY" = none ]; then
+  case "$QUICK_STATE" in
+    active|activating|reloading) PROXY=quick ;;
+  esac
 fi
 # Runtime state (ADVBOX session cookies, downloads) lives in $STATE (JURISYNC_STATE_DIR); an older install kept it in
 # the code folder: move it once.
@@ -117,8 +128,6 @@ fi
 systemctl daemon-reload
 
 echo "== store"
-# An older quick-tunnel unit may have requested a restart while the code was being installed.
-systemctl stop jurisync-hosted.service
 jurisync-admin init >/dev/null   # discard the generated key on stdout, but surface migration errors
 install -d -m 0700 -o jurisync -g jurisync "$STATE/hosted"
 
@@ -156,7 +165,12 @@ echo "== services"
 systemctl enable jurisync-hosted.service jurisync-backup.timer
 systemctl start jurisync-hosted.service
 systemctl start jurisync-backup.timer
-[ "$PROXY" = quick ] && systemctl restart jurisync-quicktunnel.service
+if [ "$PROXY" = quick ]; then
+  PORT=$(sed -n 's/^JURISYNC_PORT=//p' /etc/jurisync/jurisync.env)
+  curl --noproxy '*' -fsS --retry 30 --retry-connrefused --retry-delay 1 --retry-max-time 30 --max-time 2 \
+    "http://127.0.0.1:${PORT:-8080}/healthz" >/dev/null
+  systemctl start jurisync-quicktunnel.service
+fi
 sleep 3
 systemctl --no-pager --lines=0 status jurisync-hosted.service || true
 echo
