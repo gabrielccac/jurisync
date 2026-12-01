@@ -134,11 +134,22 @@ def credential_ids(system, key, method):
     return tuple(filter(None, ids))
 
 
+# Systems whose certificate logins (``certificate_mtls`` / ``certificate_a3``) may still ask for a TOTP code when an
+# authenticator is configured for the portal (e.g. Eproc after A1, PJe SSO, Projudi Keycloak).
+CODE_AFTER_CERTIFICATE_SYSTEMS = frozenset({"eproc", "pje", "projudi"})
+CODE_AFTER_CERTIFICATE_METHODS = frozenset({"certificate_mtls", "certificate_a3"})
+
+
 def asks_code(portal, method):
-    """Whether this login may send an authenticator code: a ``*_totp`` method, or any other method on a portal with an
-    authenticator account configured (``<PREFIX>_2FA_DATA`` or ``_2FA_QR``), which its connector reads when the portal
-    asks a code (the Eproc after the certificate, the PJe SSO after the A1)."""
-    return method.endswith("_totp") or bool(portal.env("2FA_DATA") or portal.env("2FA_QR"))
+    """Whether this login may send an authenticator code: a ``*_totp`` method (including JPe's PDPJ/SSO route), or a
+    certificate login (``certificate_mtls`` / ``certificate_a3``) on a system that may ask a code after the certificate
+    when an authenticator account is configured (``<PREFIX>_2FA_DATA`` or ``_2FA_QR``). Methods that never send a TOTP
+    code (such as JPe's own login with ``AUTH=jpe`` or plain ``password``) return False."""
+    if method.endswith("_totp"):
+        return True
+    if portal.system in CODE_AFTER_CERTIFICATE_SYSTEMS and method in CODE_AFTER_CERTIFICATE_METHODS:
+        return bool(portal.env("2FA_DATA") or portal.env("2FA_QR"))
+    return False
 
 
 def account_pair(system, portal):

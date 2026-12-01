@@ -400,6 +400,63 @@ def test_a_certificate_login_on_a_portal_with_an_authenticator_shares_its_accoun
     assert smoke.period_of("eproc", "tjsc-1g", "certificate_mtls") == 60
 
 
+def test_jpe_own_password_login_does_not_share_totp_even_with_2fa_data_set(monkeypatch):
+    """JPe with AUTH=jpe uses its own password login (never TOTP): an otp_refused on PJe with the same _2FA_DATA must
+    not leave JPe untried."""
+    for name in list(smoke.os.environ):
+        if name.startswith(("TRF1_", "TJMG_JPE_2G_", "PJE_", "JURISYNC_CUSTOMER")):
+            monkeypatch.delenv(name)
+    export = "otpauth://totp/PDPJ?secret=JBSWY3DPEHPK3PXP&period=60"
+    monkeypatch.setenv("TRF1_1G_USERNAME", "000.000.001-91")
+    monkeypatch.setenv("TRF1_1G_PASSWORD", "Fict1cia-123")
+    monkeypatch.setenv("TRF1_1G_2FA_DATA", export)
+    monkeypatch.setenv("TJMG_JPE_2G_AUTH", "jpe")
+    monkeypatch.setenv("TJMG_JPE_2G_LOGIN", "mg123456")
+    monkeypatch.setenv("TJMG_JPE_2G_LOGIN_PASSWORD", "SenhaJpe-123")
+    monkeypatch.setenv("TJMG_JPE_2G_2FA_DATA", export)
+
+    pje_method = smoke.method_of("pje", "trf1-1g")
+    jpe_method = smoke.method_of("jpe", "tjmg-jpe-2g")
+    assert pje_method == "password_totp"
+    assert jpe_method == "password"
+
+    pje_target = smoke.Target(
+        "pje",
+        "trf1-1g",
+        pje_method,
+        smoke.credential_ids("pje", "trf1-1g", pje_method),
+        smoke.period_of("pje", "trf1-1g", pje_method),
+    )
+    jpe_target = smoke.Target(
+        "jpe",
+        "tjmg-jpe-2g",
+        jpe_method,
+        smoke.credential_ids("jpe", "tjmg-jpe-2g", jpe_method),
+        smoke.period_of("jpe", "tjmg-jpe-2g", jpe_method),
+    )
+    assert smoke.otp_accounts(pje_target) != ()
+    assert smoke.otp_accounts(jpe_target) == ()
+    assert not [item for item in jpe_target.shares if item.startswith("otp:")]
+    assert jpe_target.period == smoke.TOTP_PERIOD
+
+    tried, results = run_with([pje_target, jpe_target], {"trf1-1g": LoginFailed("otp", reason="otp_refused")})
+    assert tried == ["trf1-1g", "tjmg-jpe-2g"]
+    assert results["trf1-1g"].status == "falha"
+    assert results["trf1-1g"].reason == "otp_refused"
+    assert results["tjmg-jpe-2g"].status == "ok"
+
+    # Switching JPe to PDPJ/SSO selects password_totp and shares the authenticator account with PJe.
+    monkeypatch.setenv("TJMG_JPE_2G_AUTH", "pdpj")
+    monkeypatch.setenv("TJMG_JPE_2G_USERNAME", "000.000.001-91")
+    monkeypatch.setenv("TJMG_JPE_2G_PASSWORD", "Fict1cia-123")
+    jpe_sso_method = smoke.method_of("jpe", "tjmg-jpe-2g")
+    assert jpe_sso_method == "password_totp"
+    jpe_sso_target = smoke.Target(
+        "jpe", "tjmg-jpe-2g", jpe_sso_method, smoke.credential_ids("jpe", "tjmg-jpe-2g", jpe_sso_method)
+    )
+    assert smoke.otp_accounts(jpe_sso_target) == smoke.otp_accounts(pje_target) != ()
+
+
 def test_the_summary_groups_every_result_by_category():
     results = [
         smoke.Result("trf1-1g", "password_totp", "ok", category="ok"),
