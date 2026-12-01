@@ -142,7 +142,8 @@ class AuthorMixin:
             raise RuntimeError("PJe did not show the requested author address number")
         if not selected:
             form = link.find_parent("form")
-            html = self.submit(UPDATE_URL, html, jsf.form_fields(html, form["id"]), link)
+            container, action = jsf.ajax_event(link)  # before the form id, as the editor link above
+            html = self.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
             rows = self._address_rows(html, cep)
             if len(rows) != 1 or not rows[0][1]:
                 raise RuntimeError("PJe did not select the requested author address")
@@ -287,7 +288,8 @@ class AuthorMixin:
             raise RuntimeError("PJe did not show the requested author address number after Incluir")
         if not selected:
             form = link.find_parent("form")
-            html = self.submit(UPDATE_URL, html, jsf.form_fields(html, form["id"]), link)
+            container, action = jsf.ajax_event(link)  # before the form id, as the editor link above
+            html = self.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
             rows = self._address_rows(html, cep)
             if len(rows) != 1 or not rows[0][1]:
                 raise RuntimeError("PJe did not select the requested author address")

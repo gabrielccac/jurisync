@@ -554,3 +554,20 @@ class AuthorEditorPartialPanelTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             AuthorMixin._author_address_editor(client, "draft", "000.000.001-91", "Autora Exemplo", html)
         client.ajax.assert_not_called()
+
+    def test_address_link_without_action_is_a_runtime_error_even_in_a_form_without_id(self):
+        # The inline address step falls back to the separate address step on RuntimeError (add_author).
+        from bs4 import BeautifulSoup
+
+        from jurisync.connectors.pje.filing.author import AuthorMixin
+
+        link = BeautifulSoup("<form><a>selecionar</a></form>", "html.parser").a
+        client = SimpleNamespace(
+            ajax=mock.Mock(),
+            _insert_form_fields=lambda html: {},
+            _address_rows=lambda html, cep: [(link, False, "10")],
+        )
+        address = {"cep": "01001-000", "numero": "10"}
+        with self.assertRaises(RuntimeError):
+            AuthorMixin._enter_address_before_insert(client, "<html></html>", {}, address)
+        client.ajax.assert_not_called()
