@@ -25,6 +25,8 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
+import pyotp
+
 from jurisync import customers, portals, registry
 from jurisync.hosted import access
 from jurisync.hosted import provision as provisioning
@@ -45,6 +47,28 @@ def open_store():
 
 def open_vault():
     return Vault(data_dir() / "vault", load_key())
+
+
+def user_mfa(args, say, ask_secret):
+    email = args.email.strip().lower()
+    try:
+        with open_store() as store:
+            if args.action == "mfa-reset":
+                store.reset_mfa(email)
+                say("MFA redefinido. Os códigos de recuperação e as conexões anteriores foram revogados.")
+                return
+            if say is print and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+                raise ValueError("Use um terminal interativo para cadastrar MFA")
+            enrollment = store.mfa_enrollment(email)
+            secret = pyotp.random_base32()
+            say("Adicione este URI ao autenticador da pessoa. Ele será exibido uma única vez.")
+            say(pyotp.TOTP(secret).provisioning_uri(name=email, issuer_name="Jurisync"))
+            codes = store.enroll_mfa(email, enrollment, secret, ask_secret("Código do autenticador: "))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    say("Guarde estes oito códigos de recuperação em local seguro. Cada um pode ser usado uma vez.")
+    for code in codes:
+        say(code)
 
 
 def qr_text(raw):
@@ -588,6 +612,9 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     set_connectors.add_argument("connectors", nargs="+", choices=list(registry.CONNECTORS))
     remove = tenant.add_parser("remove")
     remove.add_argument("tenant")
+    tenant_mfa = tenant.add_parser("mfa", help="define se MFA é obrigatório para todos no escritório")
+    tenant_mfa.add_argument("tenant")
+    tenant_mfa.add_argument("policy", choices=("required", "optional"))
 
     secrets = commands.add_parser("secrets", help="credenciais no cofre").add_subparsers(dest="action", required=True)
     from_bundle = secrets.add_parser("import-bundle", help="lê um pacote .jurisync (jurisync-setup export)")
@@ -636,7 +663,13 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     user_add = user.add_parser("add")
     user_add.add_argument("email")
     user_add.add_argument("--tenant", required=True)
+    user_add.add_argument("--admin", action="store_true", help="cadastra como administrador com MFA obrigatório")
     user.add_parser("password", help="troca a senha de um usuário").add_argument("email")
+    user_role = user.add_parser("role", help="define o papel do usuário no escritório")
+    user_role.add_argument("email")
+    user_role.add_argument("role", choices=("admin", "member"))
+    user.add_parser("mfa-enroll", help="cadastra o autenticador de um usuário").add_argument("email")
+    user.add_parser("mfa-reset", help="redefine o MFA e revoga os acessos de um usuário").add_argument("email")
     user_list = user.add_parser("list")
     user_list.add_argument("--tenant")
     user_remove = user.add_parser("remove")
@@ -705,6 +738,13 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
             store.remove_tenant(args.tenant)
         open_vault().delete(args.tenant)
         say(f"Escritório {args.tenant}, usuários, tokens e cofre removidos.")
+    elif args.command == "tenant" and args.action == "mfa":
+        with open_store() as store:
+            try:
+                store.set_mfa_policy(args.tenant, args.policy == "required")
+            except ValueError as error:
+                raise SystemExit(str(error)) from None
+        say(f"Política de MFA de {args.tenant}: {args.policy}.")
     elif args.command == "secrets" and args.action == "import-bundle":
         import_bundle(args, say)
     elif args.command == "secrets" and args.action == "list":
@@ -717,7 +757,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
             raise SystemExit("As senhas não conferem")
         try:
             with open_store() as store:
-                store.add_user(args.email, args.tenant, password)
+                store.add_user(args.email, args.tenant, password, admin=args.admin)
         except ValueError as error:
             raise SystemExit(str(error)) from None
         say(f"Usuário {args.email.strip().lower()} pode entrar em {args.tenant}.")
@@ -732,7 +772,17 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
         with open_store() as store:
             rows = store.users(args.tenant)
         for row in rows:
-            say(f"{row['email']}\t{row['tenant']}")
+            role = "admin" if row["admin"] else "member"
+            say(f"{row['email']}\t{row['tenant']}\t{role}")
+    elif args.command == "user" and args.action == "role":
+        with open_store() as store:
+            try:
+                store.set_user_role(args.email.strip().lower(), args.role == "admin")
+            except ValueError as error:
+                raise SystemExit(str(error)) from None
+        say(f"Papel de {args.email.strip().lower()}: {args.role}.")
+    elif args.command == "user" and args.action in ("mfa-enroll", "mfa-reset"):
+        user_mfa(args, say, ask_secret)
     elif args.command == "user" and args.action == "remove":
         with open_store() as store:
             store.remove_user(args.email)

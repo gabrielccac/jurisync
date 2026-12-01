@@ -52,7 +52,7 @@ stay for older setups.
    on Claude's and ChatGPT's hosts (https), on localhost, or on an https host listed in `JURISYNC_OAUTH_REDIRECT_HOSTS`
    (comma separated; the sign-in page still warns about those). Any other client is refused, also one registered before.
 2. `/authorize` parks the request in SQLite for ten minutes and redirects to `/login`. The browser keeps a cookie
-   tied to that request. The store keeps the state, PKCE challenge and any verified password-change step, with hashes
+   tied to that request. The store keeps the state, PKCE challenge and any password-verified login step, with hashes
    of the request ID and cookie. A sign-in can continue after a restart or on another worker that uses the same store.
    Completing it checks the current callback allowlist, then verifies the account, office and password hash in the
    same transaction that consumes the request and issues the code. Any user may tick "Quero trocar minha senha"
@@ -295,6 +295,29 @@ the last hop of `X-Forwarded-For` (the one the proxy on the server adds; what a 
 count), or the header named in `JURISYNC_CLIENT_IP_HEADER` (`CF-Connecting-IP` when every request comes through
 Cloudflare), read only when the connection comes from this host. `jurisync-hosted user password <e-mail>` changes a Jurisync user's password and ends that user's
 sessions, tokens and pending authorization codes.
+
+### MFA for Jurisync sign-ins
+
+Administrators must enroll an authenticator before OAuth can authorize a connector. Other users can enroll
+voluntarily by default. To require MFA for everyone in an office, first enroll the office's users, then run
+`jurisync-admin tenant mfa <office> required`. Use `optional` to return to the default. Enrolled users still
+enter a code and administrators still need MFA under the optional policy.
+
+- `jurisync-admin user add <email> --tenant <office> --admin` creates an administrator.
+  `jurisync-admin user role <email> admin` promotes an existing user, and `member` returns them to the member role.
+  Existing accounts start as members.
+- `jurisync-admin user mfa-enroll <email>` runs in a private interactive terminal. Add the displayed
+  `otpauth://` URI to the user's authenticator and confirm with its code. The CLI then shows eight single-use
+  recovery codes once. Give them to that user securely. Use the next authenticator code to sign in.
+- `jurisync-admin user mfa-reset <email>` revokes the user's OAuth grants and recovery codes and records the reset
+  in the office's history. Enroll a replacement authenticator before the next login when the policy requires MFA.
+
+After the password, enter a TOTP or recovery code on the same OAuth sign-in page. When choosing a new password,
+submit it together with the code. The vault encrypts the TOTP secret and SQLite stores only the hashes of
+recovery codes. Each TOTP time step and each recovery code can be accepted once, even across concurrent
+sign-ins. Each invalid code increases the user's wait from 2 seconds up to 5 minutes. MFA enrollment,
+reset, and changes of role or office policy revoke affected OAuth grants. Court portal authenticators have
+their own setup.
 
 ## Temporary artifacts
 

@@ -691,6 +691,8 @@ class OldStoreMigrationTest(unittest.TestCase):
             store.close()
             old = sqlite3.connect(path)
             old.execute("alter table users drop column must_change")
+            old.execute("alter table users drop column admin")
+            old.execute("alter table users drop column mfa_epoch")
             old.execute("insert into users values ('u@a.test', 'office-a', 'scrypt$00$00', 0)")
             old.execute("pragma user_version = 0")
             old.commit()

@@ -28,7 +28,7 @@ import os
 import secrets
 import time
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 from mcp.server.auth.provider import (
@@ -47,7 +47,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route, request_response
 
 from jurisync.hosted import limits
-from jurisync.hosted.store import MIN_PASSWORD, client_name, digest
+from jurisync.hosted.store import MIN_PASSWORD, MfaFailure, client_name, digest
 from jurisync.hosted.throttle import WINDOW, request_address
 
 log = logging.getLogger(__name__)
@@ -88,7 +88,8 @@ class Pending:
     client_id: str
     client_name: str | None
     params: AuthorizationParams
-    user: tuple[str, str, str] | None  # e-mail, tenant, stored hash when a verified password change is due
+    user: tuple[str, str, str] | None  # e-mail, tenant, stored hash once the password matched
+    change_password: bool = False
 
 
 def login_cookie(request_id):
@@ -172,10 +173,14 @@ class Provider:
         if row["current"] and hmac.compare_digest(row["credential_digest"], digest(row["current"])):
             user = (row["verified_email"], row["verified_tenant"], row["current"])
         return Pending(
-            row["client_id"], row["client_name"], AuthorizationParams.model_validate_json(row["params"]), user
+            row["client_id"],
+            row["client_name"],
+            AuthorizationParams.model_validate_json(row["params"]),
+            user,
+            bool(user and row["change_password"]),
         )
 
-    def complete(self, request_id, entry, email, tenant, current, new_password=None):
+    def complete(self, request_id, entry, email, tenant, current, new_password=None, mfa_code=None):
         """Issue the authorization code for a signed-in user and return where to send the browser.
 
         A request is used once: None when it is gone (expired, or completed by a parallel submit).
@@ -195,7 +200,7 @@ class Provider:
             resource=params.resource,
             subject=email,
         )
-        if not self.store.finish_pending(
+        result = self.store.finish_pending(
             request_id,
             code,
             tenant,
@@ -203,7 +208,11 @@ class Provider:
             record.model_dump(mode="json"),
             record.expires_at,
             new_password=new_password,
-        ):
+            mfa_code=mfa_code,
+        )
+        if isinstance(result, MfaFailure):
+            return result
+        if not result:
             return None
         return construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state, iss=self.issuer)
 
@@ -454,8 +463,26 @@ CHANGE_PAGE = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta n
  minlength="{minimum}" autofocus autocomplete="new-password" style="width:100%;padding:.6rem;font-size:1rem"></label></p>
 <p><label>Repita a senha nova<br><input name="confirm" type="password" required minlength="{minimum}"
  autocomplete="new-password" style="width:100%;padding:.6rem;font-size:1rem"></label></p>
+{mfa}
 <p><button style="padding:.6rem 1.2rem;font-size:1rem">Salvar senha e autorizar</button></p>
 </form></body></html>"""
+
+MFA_INPUT = """<p><label>Código do autenticador ou código de recuperação<br>
+<input name="mfa_code" type="text" required autocomplete="one-time-code" maxlength="32"
+ style="width:100%;padding:.6rem;font-size:1rem"></label></p>"""
+MFA_PAGE = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Jurisync</title>
+<body style="font-family:system-ui;max-width:26rem;margin:4rem auto;padding:0 1rem">
+<h1>Verificação em duas etapas</h1>
+{error}
+{form}
+</body></html>"""
+MFA_FORM = """
+<form method="post" action="/login">
+<input type="hidden" name="request" value="{request}">
+{mfa}
+<p><button style="padding:.6rem 1.2rem;font-size:1rem">Confirmar e autorizar</button></p>
+</form>"""
 
 FORCED = (
     "A sua senha foi definida pelo administrador do Jurisync. Para continuar, escolha uma senha que só você conheça."
@@ -500,10 +527,24 @@ def login_routes(provider, throttle, address_throttle):
             PAGE, request_id, error, status_code, client=client_label(entry.client_name), host=host, warning=warning
         )
 
-    def change_page(request_id, email, error="", status_code=200):
-        reason = FORCED if provider.store.must_change(email) else CHOSEN
-        email = html.escape(email, quote=True)
-        return respond(CHANGE_PAGE, request_id, error, status_code, reason=reason, email=email, minimum=MIN_PASSWORD)
+    async def step_page(request_id, entry, email, status, error="", status_code=200):
+        if status == "missing":
+            return respond(MFA_PAGE, request_id, "Peça ao administrador para cadastrar seu autenticador.", 403, form="")
+        mfa = MFA_INPUT if status == "enrolled" else ""
+        if entry.change_password:
+            reason = FORCED if await limits.in_control(provider.store.must_change, email) else CHOSEN
+            return respond(
+                CHANGE_PAGE,
+                request_id,
+                error,
+                status_code,
+                reason=reason,
+                email=html.escape(email, quote=True),
+                minimum=MIN_PASSWORD,
+                mfa=mfa,
+            )
+        form = MFA_FORM.format(request=html.escape(request_id, quote=True), mfa=mfa)
+        return respond(MFA_PAGE, request_id, error, status_code, form=form)
 
     def finish(request_id, target):
         if target is None:
@@ -522,25 +563,48 @@ def login_routes(provider, throttle, address_throttle):
         finally:
             checking[0] -= 1
 
-    async def change(request_id, entry, form):
-        """Second step: the user whose password matched sets a new one, then the code is issued."""
-        if entry.user is None:
-            return EXPIRED
-        email, tenant, current = entry.user
-        password = str(form.get("new_password", ""))
-        if password != str(form.get("confirm", "")):
-            return change_page(request_id, email, "As duas senhas não conferem.")
-        if len(password) < MIN_PASSWORD:
-            return change_page(request_id, email, f"Use pelo menos {MIN_PASSWORD} caracteres.")
-        same = await checked(provider.store.authenticate, email, password)
-        if same is None:
-            return change_page(request_id, email, "Servidor ocupado. Tente de novo em instantes.", 503)
-        if same[0] is not None:
-            return change_page(request_id, email, "Escolha uma senha diferente da atual.")
-        completed = await checked(provider.complete, request_id, entry, email, tenant, current, password)
+    async def complete(request_id, entry, user, form):
+        email, tenant, current = user
+        status = await limits.in_control(provider.store.mfa_status, email)
+        if status == "missing":
+            return await step_page(request_id, entry, email, status)
+        password = None
+        if entry.change_password:
+            password = str(form.get("new_password", ""))
+            error, status_code = "", 200
+            if password != str(form.get("confirm", "")):
+                error = "As duas senhas não conferem."
+            elif len(password) < MIN_PASSWORD:
+                error = f"Use pelo menos {MIN_PASSWORD} caracteres."
+            else:
+                same = await checked(provider.store.authenticate, email, password)
+                if same is None:
+                    error, status_code = "Servidor ocupado. Tente de novo em instantes.", 503
+                elif same[0] is not None:
+                    error = "Escolha uma senha diferente da atual."
+            if error:
+                return await step_page(request_id, entry, email, status, error, status_code)
+        mfa_code = str(form.get("mfa_code", "")) if "mfa_code" in form else None
+        completed = await checked(provider.complete, request_id, entry, email, tenant, current, password, mfa_code)
         if completed is None:
-            return change_page(request_id, email, "Servidor ocupado. Tente de novo em instantes.", 503)
-        return finish(request_id, completed[0])
+            return await step_page(
+                request_id, entry, email, status, "Servidor ocupado. Tente de novo em instantes.", 503
+            )
+        target = completed[0]
+        if isinstance(target, MfaFailure):
+            if target.reason == "missing":
+                return await step_page(request_id, entry, email, "missing")
+            if target.reason == "required":
+                return await step_page(request_id, entry, email, "enrolled")
+            if target.reason == "unavailable":
+                return await step_page(request_id, entry, email, "enrolled", "Autenticador indisponível.", 503)
+            error = f"Aguarde {target.wait} s antes de tentar de novo."
+            if target.reason == "invalid":
+                error = "Código inválido ou já utilizado. " + error
+            return await step_page(
+                request_id, entry, email, "enrolled", error, 429 if target.reason == "blocked" else 400
+            )
+        return finish(request_id, target)
 
     async def parked(request: Request, request_id):
         return await limits.in_control(provider.pending, request_id, request.cookies.get(login_cookie(request_id)))
@@ -548,7 +612,14 @@ def login_routes(provider, throttle, address_throttle):
     async def show(request: Request):
         request_id = request.query_params.get("request", "")
         entry = await parked(request, request_id)
-        return page(request_id, entry) if entry else EXPIRED
+        if entry is None:
+            return EXPIRED
+        if entry.user is not None:
+            email = entry.user[0]
+            status = await limits.in_control(provider.store.mfa_status, email)
+            if entry.change_password or status != "optional":
+                return await step_page(request_id, entry, email, status)
+        return page(request_id, entry)
 
     async def submit(request: Request):
         form = await request.form()
@@ -556,8 +627,10 @@ def login_routes(provider, throttle, address_throttle):
         entry = await parked(request, request_id)
         if entry is None:
             return EXPIRED
-        if "new_password" in form:
-            return await change(request_id, entry, form)
+        if entry.user is not None:
+            return await complete(request_id, entry, entry.user, form)
+        if "new_password" in form or "mfa_code" in form:
+            return EXPIRED
         email = str(form.get("email", "")).strip().lower()
         address = request_address(request)
         if throttle.blocked(email) or address_throttle.blocked(address):
@@ -572,11 +645,15 @@ def login_routes(provider, throttle, address_throttle):
             address_throttle.fail(address)
             return page(request_id, entry, "E-mail ou senha incorretos.")
         throttle.clear(email)
-        if form.get("change") or await limits.in_control(provider.store.must_change, email):
-            verified = await limits.in_control(provider.store.verify_pending, request_id, email, tenant, current)
-            return change_page(request_id, email) if verified else EXPIRED
-        target = await limits.in_control(provider.complete, request_id, entry, email, tenant, current)
-        return finish(request_id, target)
+        change = bool(form.get("change") or await limits.in_control(provider.store.must_change, email))
+        verified = await limits.in_control(provider.store.verify_pending, request_id, email, tenant, current, change)
+        if not verified:
+            return EXPIRED
+        entry = replace(entry, change_password=change)
+        if change:
+            status = await limits.in_control(provider.store.mfa_status, email)
+            return await step_page(request_id, entry, email, status)
+        return await complete(request_id, entry, (email, tenant, current), form)
 
     return [
         Route(LOGIN_PATH, show, methods=["GET"]),
