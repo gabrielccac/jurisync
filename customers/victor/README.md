@@ -9,31 +9,10 @@ Follow "Installing on an office's machine" in the repository README: `jurisync-s
 and `jurisync-setup skills --customer victor` installs `victor-pje-filing` into
 `~/.claude/skills` (and writes its zip for Cowork).
 
-## DJEN to ADVBOX tasks
-
-The standalone DJEN `--poll` command only discovers new or cancelled
-communications. It saves their IDs as seen immediately after a complete fetch;
-that state is not proof that the POP decision or ADVBOX task creation happened.
-The scheduled task workflow must not use this seen state as its completion marker.
-
-For a JFPE notice with an explicit procedural period in days, calculate the
-judicial due date from DJEN availability before creating its ADVBOX task:
-
-```bash
-.venv/bin/python -m jurisync.connectors.djen.deadlines --available 2026-10-06 --days 10
-```
-
-The same calculator is exposed as `djen_calculate_deadline` in the DJEN MCP.
-It returns publication, first counted day, all counted business days and
-the fatal date as `dueOnBr` (DD/MM/AAAA, the format ADVBOX takes). Its sourced JFPE calendar currently covers 25 Sep through
-19 Dec 2026 and rejects dates outside that window. The agent must check that
-the extracted period applies to the represented party; calendar days,
-conditional periods and missing periods require separate handling.
-
 ## PJe filing preparation
 
 `skills/victor-pje-filing/SKILL.md` guides the preparation and PJe MCP stages for
-Claude. It does not submit **Protocolar**. See "Installing the skills" below.
+Claude. It does not submit **Protocolar**. See "Installing the skills" above.
 
 `filing-profile.json` holds the office defaults the generic filing tools
 (`src/jurisync/workflows/filing`) use to prepare a TRF5 draft payload from a folder of documents. For Victor
@@ -216,27 +195,7 @@ multiple subjects, general versus specific codes, and alternative claims
 before selecting them automatically. The private read-only comparison is at
 `~/.local/share/jurisync/pje-benefit-validation-20261005/`.
 
-## Validation on 2026-10-05
-
-- Ten live Advbox `00-PROTOCOLAR` folders were listed. Their filenames covered
-  the known rules and the expected review cases (`INFBEN`, `DESPACHO`, prior
-  process numbers, medical bundles, and decision letters). One folder uses a
-  trailing space in its folder name; lookup handles it.
-- A full read-only preparation of an eight-file folder classified the decision
-  as Carta de Indeferimento and routed the other seven PDFs by filename. It
-  withheld the PJe payload because case facts and the private attorney CPF
-  were not supplied.
-- An eleven-file folder converted a DOCX petition to PDF and flagged a cessation
-  letter, an unfamiliar despacho, and a medical PDF without readable text.
-- Of eight previously captured real PJe decision PDFs, content extraction
-  routed four denials and one grant. Two cessation/non-extension letters and
-  one unreadable decision remained for review. Live OpenRouter Jev calls
-  classified one readable individual medical report as Laudo Médico at 0.94
-  confidence. An unfamiliar despacho scored 0.63, and the unreadable decision
-  produced no usable type. Both now use the flagged fallback if submitted;
-  medical bundles do too because extraction may cover only part of them.
-
-### Comparison with historic PJe submissions
+## Comparison with historic PJe submissions
 
 The ten PJe process numbers saved in `docs/connectors/pje-trf5-filing.md` were
 searched in Advbox. Nine resolved to exact lawsuit records and customer folders.
@@ -266,19 +225,6 @@ preparation splits eligible unsigned supporting PDFs into reviewed volumes;
 it still does not infer unreadable pages.
 
 ## Portal access
-
-`portals.toml` lists, per portal, the login method and the environment variables it
-needs (no values). The values go in the gitignored `customers/victor/.env`, copied from
-`.env.example`. Servers pick the customer with `JURISYNC_CUSTOMER=victor` (in
-the root `.env` of the checkout, read by every server in `.mcp.json`); the customer `.env` loads before the shared `.env`, and variables already
-in the environment win. Check a setup without printing secrets:
-
-```bash
-uv run python -m jurisync.customers victor
-```
-
-A new customer is a new directory with its own `portals.toml` and `.env`; a new portal
-is one row in `src/jurisync/portals.py` plus one section per customer that uses it.
 
 ### PJe portals on the A1 certificate (validated 2026-10-20 and 2026-10-22)
 

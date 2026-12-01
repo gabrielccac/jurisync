@@ -3,7 +3,7 @@
 Notes from the first hosted test (2026-10-30, Victor, server in Nuremberg), plus measured connector changes.
 The options below remain proposals unless explicitly recorded as implemented.
 
-State on 23/11/2026 (code on `chore/hardening`): already done from the options below are the `bucket` argument of
+State on 23/11/2026 (code on `chore/hardening`): already done are the `bucket` argument of
 the counters (one bucket instead of `regions=true`), skipping inboxes counted empty, Push pagination
 (`limit`/`offset`/`processNumber`), saved DJEN searches in parallel, the process search kept 180 s per PJe session
 (`get_process` → `read_documents` → `read_expediente_ato` in 1–2 requests; the Expedientes tab is always re-read),
@@ -26,9 +26,8 @@ sessions, sync and the HTTP API are in `service-layer-design.md` (later); order 
 - **ADVBOX OCR bounded:** at most `JURISYNC_OCR_MAX_PAGES` pages per PDF, `JURISYNC_OCR_SECONDS` per folder call,
   offline models only, off with `JURISYNC_OCR=off`; skipped files keep their text layer and say why
   (`ocrSkipped`).
-- **State files:** DJEN poll and publication pipeline state are locked between processes and age out (DJEN IDs
-  31 days before the window, completed publications after 90 days); the per-session process memo keeps at most
-  20 unexpired processes.
+- **State files:** the DJEN poll state is locked between processes and ages out (IDs 31 days before the window);
+  the per-session process memo keeps at most 20 unexpired processes.
 
 ## Implemented: shared Eproc password login (2026-11-04)
 
@@ -134,18 +133,6 @@ layer, which both share; the MCP layer decides how much data reaches the model a
 
 ### Earlier options (first round)
 
-#### Code (small, low risk)
-
-| Change | Where | Expected effect |
-|---|---|---|
-| Skip inboxes whose count is zero when no filter depends on them | `pje.inbox.read_inbox` | 2 requests saved per empty inbox |
-| Reuse the expanded jurisdiction tree for a few minutes on the pooled session | PJe panel | Up to 13 requests saved on the next panel call |
-| Short per-office cache (2 to 5 min) for repeated reads: counters, ADVBOX members and workflows, court lists | all connectors | Repeated reads in one conversation return at once |
-| Run saved DJEN searches in parallel (stateless public API) | `djen_search_saved` | N searches in the time of one |
-| Progress notifications from long tools ("inbox 5 of 14") | PJe, ADVBOX | No speed-up, but the caller sees progress instead of a silent wait |
-| Timing per tool call and per portal request in the server log | all | Data to choose what to optimize |
-| Leaner results (field selection, compact mode) | PJe, ADVBOX | Less text for the model to read; faster and cheaper answers |
-
 #### Infrastructure
 
 | Change | Expected effect |
@@ -163,12 +150,3 @@ at once with an "as of" time; a live read happens only when asked (`refresh=true
 - Gains: sub-second answers, less load on the portals (lower risk of being blocked), and the base for new-expediente
   alerts (in `roadmap.md`, "Pendências conhecidas").
 - Costs: one more moving part, and data a few minutes old, acceptable for daily routines.
-
-## Suggested order
-
-1. Complete request logging with durations (Push and filing included) and strip paths from diagnostics.
-2. Process cache (id, page, Expedientes tab) and per-bucket counters: the largest measured savings.
-3. Push pagination and output budgets, so every tool's answer fits the model's context.
-4. Progress notifications in the MCP; asynchronous jobs and pagination in the HTTP API.
-5. Skip empty inboxes, parallel DJEN searches.
-6. Then a Brazilian server and, with more offices, the background sync.

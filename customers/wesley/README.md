@@ -4,14 +4,6 @@ Portal and tool access for Wesley (`wmsadvocacia`).
 
 ## Portal access
 
-`portals.toml` lists the court portals and the environment variables each login
-needs (no values). The values go in the gitignored `customers/wesley/.env`,
-copied from `.env.example`. Select him with `JURISYNC_CUSTOMER=wesley`.
-
-```bash
-JURISYNC_CUSTOMER=wesley uv run python -m jurisync.customers wesley
-```
-
 | Portal | Key | Method | Credential | Notes |
 | --- | --- | --- | --- | --- |
 | PJe TRF1 1º grau | `trf1-1g` | `certificate_totp` (`PJE_1G_CERT=true`) | A1 e-CPF (no TOTP asked) | validated 2026-10-19 |
@@ -25,8 +17,6 @@ JURISYNC_CUSTOMER=wesley uv run python -m jurisync.customers wesley
 | PJe TRF5 1º grau/JEF | `trf5-1g` | `certificate_totp` | A1 e-CPF + authenticator | validated 2026-10-19 |
 | PJe TJAP 1º grau | `tjap-1g` | — | A1 e-CPF would be `TJAP_1G_CERT=true` | not declared in `portals.toml`: not credentialed, the SSO returns `ssoCadastroCallback.seam` |
 
-TRF6 validation (2026-10-21): the 1G panel's **Relação de Processos** returned seven lawyer-linked cases with default filters (status Todos, baixados excluded). The shared `eproc_list_processes` MCP tool and `client processes` CLI now expose this report; the implementation was replayed against the saved live response and returned all seven cases. It reads one page with the portal defaults and reports whether pagination is complete. Existing process utilities read `6200127-00.2025.4.06.3800` (39 events, 31 documents), `6000128-00.2026.4.06.3800` (4 events), and `6100129-00.2026.4.06.3800` (5 events) using the same authenticated session. Selected HTML and PDF documents from the first case yielded 7,007 and 64,798 text characters. The expired-deadline queue required a shared parser correction for its seven-column layout and caption count; 45 Eproc tests passed after adding the process report tool. Private captures are under `data/eproc-smoke/trf6-search/`. No process changes or acknowledgment actions were performed.
-
 The PDPJ password account is rejected on `trf1-2g`/`trf5-1g`, but the A1
 certificate logs in on all three TRF portals. The authenticator is the `PDPJ`
 profile from `QR_Wesley.jpeg` (migration URI), reused as `PJE_2G_2FA_DATA` and
@@ -35,15 +25,7 @@ certificate session is accepted.
 
 ## Juridiq
 
-Not a court portal, so it is declared in the reserved `[env]` table of
-`portals.toml` (variables that belong to no portal); the values live in `.env`:
-
-```toml
-[env]
-secrets = ["JURIDIQ_EMAIL", "JURIDIQ_PASSWORD"]
-```
-
-Login validated 2026-10-15.
+Not a court portal, so it is declared in the reserved `[env]` table of `portals.toml`. Login validated 2026-10-15.
 
 ## Eproc and the A1 certificate
 

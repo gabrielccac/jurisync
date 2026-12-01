@@ -1,5 +1,4 @@
-# Wesley's portal access. Method and secret names only; values are in the
-# gitignored customers/wesley/.env. Select him with JURISYNC_CUSTOMER=wesley.
+# Wesley's portal access. Method and secret names only; values in the gitignored customers/wesley/.env.
 # Secret prefix = portal key uppercased. PJe logs in with the A1 certificate (+ TOTP).
 
 [trf1-1g]

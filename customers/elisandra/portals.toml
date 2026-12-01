@@ -1,5 +1,4 @@
-# Elisandra's portal access. Method and secret names only; values are in the
-# gitignored customers/elisandra/.env. "A|B" means either variable is enough.
+# Elisandra's portal access. Method and secret names only; values in the gitignored customers/elisandra/.env.
 # Eproc logins are browser_totp: user, password and the TOTP export (or profile match).
 # Secret prefix = portal key uppercased; names USERNAME, PASSWORD, 2FA_DATA (legacy USUARIO/SENHA/EXPORT_DATA and JFSC_*/JFRS_*/JRFS_* prefixes still read).
 

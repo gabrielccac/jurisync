@@ -1,5 +1,4 @@
-# Jean's portal access. Method and secret names only; the values go in the gitignored
-# customers/jean/.env (or the shared repository .env). "A|B" means either variable is enough.
+# Jean's portal access. Method and secret names only; values in the gitignored customers/jean/.env.
 
 [trf1-1g]
 method = "password_totp"
