@@ -26,7 +26,7 @@ def load_process(session, portal, number, instancia="1g", code=None):
 
 
 def load_first_instance(session, portal, number, code=None):
-    from jurisync.connectors.esaj import parsers, tjsp
+    from jurisync.connectors.esaj import parsers
 
     adapter = common.adapter_for(portal)
     detail_response = None
@@ -84,7 +84,7 @@ def load_first_instance(session, portal, number, code=None):
             raise common.EsajBlocked("Consultation requires CAPTCHA", "captcha_required")
     result = parsers.process(response.content, number)
     code = urllib.parse.parse_qs(parts.query).get("processo.codigo", [""])[0]
-    if code and (adapter is tjsp or parsers.movements_on_demand(response.content)):
+    if code and (adapter is common.ADAPTERS["tjsp-esaj"] or parsers.movements_on_demand(response.content)):
         movements, complete = paged_movements(session, portal, adapter.CONSULTATION, code)
         if movements:
             result["movements"] = movements

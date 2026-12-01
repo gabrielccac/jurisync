@@ -6,6 +6,7 @@ as ``EsajBlocked`` and never worked around.
 
 import re
 import urllib.parse
+from dataclasses import dataclass, field
 
 from jurisync import portals
 from jurisync.core import cnj
@@ -137,7 +138,26 @@ def process_number(value, portal):
     return value
 
 
-def adapter_for(portal):
-    from jurisync.connectors.esaj import tjal, tjam, tjms, tjsp
+@dataclass(frozen=True, eq=False)
+class Adapter:
+    """A court's e-SAJ consultation routes: the first instance, the consultations by OAB beyond it (``APPEALS``) and
+    whether the first instance answers with a CAPTCHA (a process is then looked up in the account panel first)."""
 
-    return {tjsp.PORTAL: tjsp, tjms.PORTAL: tjms, tjal.PORTAL: tjal, tjam.PORTAL: tjam}[portals.esaj(portal).key]
+    CONSULTATION: str = "cpopg"
+    APPEALS: dict = field(default_factory=dict)
+    CAPTCHA: bool = False
+
+
+# TJSP's second instance and Colégio Recursal of the Juizados use the first instance's form with ``dePesquisa`` instead
+# of ``dadosConsulta.*`` (seen live, 2026-11-27); the cposg5 of TJMS (without a CAPTCHA) and TJAL is the form of TJSP's
+# cposg (seen live, 2026-11-30). TJAL (www2.tjal.jus.br) has TJSP's layout; TJAM's e-SAJ holds the old case stock.
+ADAPTERS = {
+    "tjsp-esaj": Adapter(APPEALS={"2g": "cposg", "colegio_recursal": "cposgcr"}),
+    "tjms-esaj": Adapter(CONSULTATION="cpopg5", APPEALS={"2g": "cposg5"}, CAPTCHA=True),
+    "tjal-esaj": Adapter(APPEALS={"2g": "cposg5"}),
+    "tjam-esaj": Adapter(),
+}
+
+
+def adapter_for(portal):
+    return ADAPTERS[portals.esaj(portal).key]
