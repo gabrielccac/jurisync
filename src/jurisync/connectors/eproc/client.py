@@ -12,7 +12,7 @@ import sys
 import time
 import warnings
 import weakref
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
@@ -153,9 +153,7 @@ def require_route(value, actions=READ_ACTIONS, *, ajax=False, portal):
         label="eproc",
         allow_fragment=False,
     )
-    query = parse_qs(urlsplit(value).query)
-    key = "acao_ajax" if ajax else "acao"
-    action = query.get(key, [""])[0]
+    action = _route_action(value, ajax=ajax)
     if action not in actions:
         raise RuntimeError(f"Unexpected eproc read action: {action or 'missing'}")
     return value
@@ -243,6 +241,15 @@ def request(session, method, url, *, data=None, ajax=False, portal, actions=None
     return response, _decode(response)
 
 
+def fetch(session, method, url, *, data=None, ajax=False, portal, actions=None):
+    """``(body, error)`` of one read; a login page expires the session (nothing was opened: the read can be repeated)."""
+    response, body = request(session, method, url, data=data, ajax=ajax, portal=portal, actions=actions)
+    error = _response_error(response, body)
+    if error == "session_expired":
+        raise SessionExpired("eproc session expired")
+    return body, error
+
+
 def _credentials(portal):
     config = portals.eproc(portal)
     username, password = config.env("USERNAME"), config.env("PASSWORD")
@@ -307,39 +314,27 @@ def authenticate(portal):
     return login(username, password, account, portal=portal, certificate=certificate)
 
 
-def _first(mapping, *keys):
-    if not isinstance(mapping, dict):
-        return None
-    for key in keys:
-        value = mapping.get(key)
-        if value:
-            return value
-    return None
+@contextmanager
+def session_context(session, panel_html, panel_url, *, portal):
+    """``(session, panel_html, panel_url)``: the caller's, or a login of its own closed when the block ends."""
+    if session is not None:
+        yield session, panel_html, panel_url
+        return
+    session, panel_html, panel_url = authenticate(portal)
+    try:
+        yield session, panel_html, panel_url
+    finally:
+        session.close()
 
 
 def _panel_endpoint(panel, queue):
     action = QUEUE_KINDS.get(queue)
     if action is None:
         raise ValueError(f"queue must be one of {', '.join(QUEUE_KINDS)}")
-    if isinstance(panel, dict):
-        queues = _first(panel, "queues", "filas", "queueUrls", "queue_urls") or {}
-        value = queues.get(queue) if isinstance(queues, dict) else None
-        if isinstance(value, dict):
-            value = _first(value, "url", "href")
-        if value:
-            return value
-        advertised = panel.get("actions") or panel.get("queueActions") or {}
-        value = advertised.get(action) if isinstance(advertised, dict) else None
-        if isinstance(value, dict):
-            value = _first(value, "url", "href")
-        if value:
-            return value
-        value = panel.get(action)
-        if isinstance(value, dict):
-            value = _first(value, "url", "href")
-        if value:
-            return value
-    raise RuntimeError(f"Authenticated panel did not expose the {queue} queue")
+    endpoint = (panel.get("queues") or {}).get(queue) or (panel.get("actions") or {}).get(action)
+    if not endpoint:
+        raise RuntimeError(f"Authenticated panel did not expose the {queue} queue")
+    return endpoint
 
 
 def _state_endpoint(session, panel, queue, *, panel_url, portal):
@@ -357,7 +352,6 @@ def _state_links(session, panel, *, panel_url, portal):
     if not endpoint:
         return None
     target = urljoin(panel_url or portals.eproc(portal).base_url, endpoint)
-    require_route(target, AJAX_ACTIONS, ajax=True, portal=portal)
     response, body = request(session, "GET", target, ajax=True, portal=portal)
     if _response_error(response, body):
         return None
@@ -470,10 +464,7 @@ def list_notices(queue=None, *, session=None, panel_html=None, panel_url=None, p
     portal = portals.eproc(portal).key  # aliases in, current key out
     if queue is not None and queue not in QUEUE_KINDS:
         raise ValueError(f"queue must be one of {', '.join(QUEUE_KINDS)}")
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         if queue is None:
@@ -481,7 +472,6 @@ def list_notices(queue=None, *, session=None, panel_html=None, panel_url=None, p
         endpoint = _queue_endpoint(session, panel, queue, panel_url=panel_url, portal=portal)
         if endpoint is None:
             raise RuntimeError(f"Authenticated panel did not expose the {queue} queue")
-        require_route(urljoin(panel_url or base_url, endpoint), portal=portal)
         response, body = request(session, "GET", urljoin(panel_url or base_url, endpoint), portal=portal)
         error = _response_error(response, body)
         if error:
@@ -504,9 +494,6 @@ def list_notices(queue=None, *, session=None, panel_html=None, panel_url=None, p
             "pagination": _redact(parsed.get("pagination", {})),
             "diagnostics": [],
         }
-    finally:
-        if owned:
-            session.close()
 
 
 def _attention(session, panel, *, panel_url, portal):
@@ -518,11 +505,7 @@ def _attention(session, panel, *, panel_url, portal):
         queues.append(("open_deadlines", [], False, "the panel did not expose the open_deadlines queue"))
     else:
         url = urljoin(panel_url or base_url, endpoint)
-        require_route(url, {QUEUE_KINDS["open_deadlines"]}, portal=portal)
-        response, body = request(session, "GET", url, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")
+        body, error = fetch(session, "GET", url, portal=portal, actions={QUEUE_KINDS["open_deadlines"]})
         if error:
             queues.append(("open_deadlines", [], False, f"the open_deadlines queue answered {error}"))
         else:
@@ -580,8 +563,7 @@ def pending_queues(session, panel, *, panel_url, portal):
                     queues.append((queue, [], False, "the panel did not expose the pending queue"))
                 continue
             url = urljoin(panel_url or base_url, endpoint)
-            require_route(url, {QUEUE_KINDS[queue]}, portal=portal)
-            response, body = request(session, "GET", url, portal=portal)
+            response, body = request(session, "GET", url, portal=portal, actions={QUEUE_KINDS[queue]})
         except RuntimeError:
             queues.append((queue, [], False, f"the {queue} queue request failed"))
             continue
@@ -711,10 +693,7 @@ def read_counters(*, session=None, panel_html=None, panel_url=None, portal):
     """The panel's counters: every fieldset the panel fills by ajax, and the citações/intimações counters of each
     instance tab. A fieldset or instance the portal fails to answer is reported in its own entry; the others stand."""
     portal = portals.eproc(portal).key
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         diagnostics = []
@@ -736,18 +715,11 @@ def read_counters(*, session=None, panel_html=None, panel_url=None, portal):
             "dueToday": panel.get("dueTodayCount"),
             "diagnostics": diagnostics,
         }
-    finally:
-        if owned:
-            session.close()
 
 
 def _ajax(session, url, *, portal, data=None):
     """One panel ajax read; the body, or None when the portal answered an error. A login page expires the session."""
-    require_route(url, AJAX_ACTIONS, ajax=True, portal=portal)
-    response, body = request(session, "POST" if data is not None else "GET", url, data=data, ajax=True, portal=portal)
-    error = _response_error(response, body)
-    if error == "session_expired":
-        raise SessionExpired("eproc session expired")
+    body, error = fetch(session, "POST" if data is not None else "GET", url, data=data, ajax=True, portal=portal)
     return None if error else body
 
 
@@ -783,11 +755,7 @@ def _hearing_pages(session, url, action, *, max_pages, portal):
     """``(items, entry)`` of one audiência list, following its pager up to ``max_pages`` pages; ``entry`` is its
     ``lists[]`` line (count, complete, totalPages, problem when it could not be read)."""
     base_url = portals.eproc(portal).base_url
-    require_route(url, {action}, portal=portal)
-    response, body = request(session, "GET", url, portal=portal)
-    error = _response_error(response, body)
-    if error == "session_expired":
-        raise SessionExpired("eproc session expired")
+    body, error = fetch(session, "GET", url, portal=portal, actions={action})
     if error:
         return [], {"count": 0, "complete": False, "problem": error}
     parsed = parse_hearing_list(body, base_url)
@@ -804,11 +772,7 @@ def _hearing_pages(session, url, action, *, max_pages, portal):
             problem = "pager not found"
             break
         page_url, fields = following
-        require_route(page_url, {action}, portal=portal)
-        response, body = request(session, "POST", page_url, data=fields, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")
+        body, error = fetch(session, "POST", page_url, data=fields, portal=portal, actions={action})
         parsed = None if error else parse_hearing_list(body, base_url)
         if parsed is None or parsed["pagination"].get("page") != page:
             problem = f"page {page + 1} {error or 'did not match'}"  # stop rather than mix lists
@@ -851,10 +815,7 @@ def list_hearings(
         raise ValueError(f"max_pages must be between 1 and {MAX_HEARING_PAGES}")
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         raise ValueError("offset must be 0 or more")
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         items, lists, problems = [], [], []
@@ -910,9 +871,6 @@ def list_hearings(
                 diagnostics=problems,
             )
         )
-    finally:
-        if owned:
-            session.close()
 
 
 MAX_REPORT_PAGES = 20
@@ -949,10 +907,7 @@ def list_processes(
         raise ValueError(f"max_pages must be between 1 and {MAX_REPORT_PAGES}")
     if prazo is not None and prazo not in PRAZO_FILTER:
         raise ValueError(f"prazo must be one of {', '.join(PRAZO_FILTER)}")
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         notes = []
@@ -965,8 +920,7 @@ def list_processes(
         if not endpoint:
             raise RuntimeError("Authenticated panel did not expose Relação de Processos")
         endpoint = urljoin(panel_url or base_url, endpoint)
-        require_route(endpoint, {PROCESS_REPORT_ACTION}, portal=portal)
-        response, body = request(session, "GET", endpoint, portal=portal)
+        response, body = request(session, "GET", endpoint, portal=portal, actions={PROCESS_REPORT_ACTION})
         error = _response_error(response, body)
         if not error and (include_archived is not None or prazo is not None or date_from or date_to):
             filtered = report_filter_request(
@@ -976,8 +930,7 @@ def list_processes(
                 raise RuntimeError("Relação de Processos did not show its filter form")
             url, fields = filtered
             url = urljoin(endpoint, url)
-            require_route(url, {PROCESS_REPORT_ACTION}, portal=portal)
-            response, body = request(session, "POST", url, data=fields, portal=portal)
+            response, body = request(session, "POST", url, data=fields, portal=portal, actions={PROCESS_REPORT_ACTION})
             error = _response_error(response, body)
         if error:
             parsed = {"items": [], "pagination": {}, "diagnostics": [error]}
@@ -997,9 +950,6 @@ def list_processes(
                 **parsed,
             }
         )
-    finally:
-        if owned:
-            session.close()
 
 
 def _report_pages(session, body, first, endpoint, *, max_pages, portal):
@@ -1027,11 +977,7 @@ def _report_pages(session, body, first, endpoint, *, max_pages, portal):
             break
         url, fields = following
         url = urljoin(endpoint, url)
-        require_route(url, {PROCESS_REPORT_ACTION}, portal=portal)
-        response, body = request(session, "POST", url, data=fields, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")  # a list read can be repeated
+        body, error = fetch(session, "POST", url, data=fields, portal=portal, actions={PROCESS_REPORT_ACTION})
         parsed = {"diagnostics": [error]} if error else parse_lawyer_process_report(body, base_url)
         if parsed["diagnostics"]:
             notes.append(f"report_page_{page + 2}_failed")
@@ -1117,7 +1063,6 @@ def _event_pages(session, detail_url, detail, initial_events, *, portal):
             for page in range(1, min(total, MAX_EVENT_PAGES)):
                 page_url = urljoin(event_url, next_url)
                 page_ajax = "acao_ajax=" in page_url
-                require_route(page_url, AJAX_ACTIONS if page_ajax else READ_ACTIONS, ajax=page_ajax, portal=portal)
                 page_data = dict(data)
                 page_data["pagina"] = str(page)
                 page_response, page_body = request(
@@ -1154,11 +1099,9 @@ def _process_extras(session, detail_body, detail_url, *, portal):
 
     def read(url, data, action, name):
         url = urljoin(detail_url, url)
-        require_route(url, {action}, portal=portal)
-        response, body = request(session, "POST" if data is not None else "GET", url, data=data, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")
+        body, error = fetch(
+            session, "POST" if data is not None else "GET", url, data=data, portal=portal, actions={action}
+        )
         if error:
             diagnostics.append(f"{name}_failed")
             return None
@@ -1208,10 +1151,17 @@ def fetch_process(
     if scope not in ("latest", "page"):
         raise ValueError("scope must be latest or page")
     arvore.check(inventory, inventory_offset)
-    owned = session is None
-    if owned:
-        session, panel_html, panel_url = authenticate(portal)
-    try:
+
+    def fail(diagnostic):
+        return {
+            "success": False,
+            "source": "eproc",
+            "portal": portal,
+            "processNumber": process_number,
+            "diagnostics": [diagnostic],
+        }
+
+    with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
         search = _search_endpoint(panel_html, panel)
@@ -1227,13 +1177,7 @@ def fetch_process(
         search_response, search_body = request(session, "POST", search_url, data=data, portal=portal)
         if search_response.status_code not in REDIRECTS:
             error = _response_error(search_response, search_body) or "process_search_failed"
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": [error],
-            }
+            return fail(error)
         location = search_response.headers.get("Location")
         if not location:
             raise RuntimeError("eproc process search redirect had no location")
@@ -1241,34 +1185,16 @@ def fetch_process(
         require_route(detail_url, READ_ACTIONS | {NOT_FOUND_ACTION}, portal=portal)
         if _route_action(detail_url) == NOT_FOUND_ACTION:
             # A number this instance does not hold sends the quick search to the Consulta Processual form.
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": ["process_not_found"],
-            }
+            return fail("process_not_found")
         if _route_action(detail_url) != "processo_selecionar":
             raise RuntimeError("Unexpected eproc process search redirect action")
         detail_response, detail_body = request(session, "GET", detail_url, portal=portal)
         error = _response_error(detail_response, detail_body)
         if error:
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": [error],
-            }
+            return fail(error)
         detail = parse_process_detail(detail_body, base_url)
         if detail.get("number") != process_number:
-            return {
-                "success": False,
-                "source": "eproc",
-                "portal": portal,
-                "processNumber": process_number,
-                "diagnostics": ["process_not_found"],
-            }
+            return fail("process_not_found")
         events, pagination, event_diagnostics = _event_pages(
             session, detail_url, detail, detail.get("events", []), portal=portal
         )
@@ -1347,9 +1273,6 @@ def fetch_process(
             "ciencia": block,
         }
         return _redact(result)
-    finally:
-        if owned:
-            session.close()
 
 
 def main():
