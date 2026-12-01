@@ -13,7 +13,7 @@ PANEL = "https://eproc1g.tjrs.jus.br/eproc/controlador.php?acao=painel_adv_lista
 
 
 def page(url, text):
-    return SimpleNamespace(url=url, text=text, status_code=200)
+    return SimpleNamespace(url=url, text=text, status_code=200, headers={})
 
 
 class SelectionChecks(unittest.TestCase):
@@ -129,6 +129,170 @@ class KeycloakFlowChecks(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "did not reach the panel: .*Termo de uso"),
         ):
             a3.login("tjsp-1g", signer=Mock())
+
+
+SSO_HOST = "keycloak-eks.tjrs.jus.br"
+OTP_AT = f"https://{SSO_HOST}/realms/eproc/login-actions/authenticate"
+
+
+@patch("jurisync.core.totp.FRESH_CODE_SECONDS", 0)
+class CodeStepChecks(unittest.TestCase):
+    def submit(self, first, answers):
+        session = Mock()
+        session.post.side_effect = answers
+        with (
+            patch.object(a3, "portal_totp_account", return_value={"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}),
+            patch("jurisync.core.totp.next_code", return_value="222222"),
+            patch("jurisync.core.totp.time.sleep"),
+        ):
+            try:
+                return a3._submit_otp(session, first, "tjrs-1g", sso_host=SSO_HOST)
+            finally:
+                self.posted = [call.args[0] for call in session.post.call_args_list]
+
+    def test_an_action_escaped_twice_reaches_the_post_unescaped(self):
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x?a=1&amp;amp;b=2"></form>')
+        self.submit(form, [page(PANEL, "painel")])
+        self.assertEqual(self.posted, [f"https://{SSO_HOST}/realms/eproc/x?a=1&b=2"])
+
+    def test_a_form_without_action_after_both_codes_is_otp_refused(self):
+        from jurisync.core.session_pool import LoginRejected
+
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x"></form>')
+        bare = page(OTP_AT, '<form id="kc-otp-login-form"></form>')
+        with self.assertRaises(LoginRejected) as raised:
+            self.submit(form, [form, bare])
+        self.assertEqual(raised.exception.reason, "otp_refused")
+        self.assertEqual(len(self.posted), 2)
+
+    def test_the_code_goes_only_to_the_sso_host_the_login_started_on(self):
+        from jurisync.core.http import UnsafeUrlError
+
+        for action in ("https://elsewhere.example/realms/eproc/x", "http://keycloak-eks.tjrs.jus.br/realms/eproc/x"):
+            form = page(OTP_AT, f'<form id="kc-otp-login-form" action="{action}"></form>')
+            with self.subTest(action=action), self.assertRaises(UnsafeUrlError):
+                self.submit(form, [page(PANEL, "painel")])
+            self.assertEqual(self.posted, [])
+
+    def test_an_empty_action_posts_the_code_to_the_page_itself(self):
+        form = page(OTP_AT + "?execution=e", '<form id="kc-otp-login-form" action=""></form>')
+        self.assertEqual(self.submit(form, [page(PANEL, "painel")]).url, PANEL)
+        self.assertEqual(self.posted, [OTP_AT + "?execution=e"])
+
+    def test_an_empty_action_shown_again_after_both_codes_is_otp_refused(self):
+        from jurisync.core.session_pool import LoginRejected
+
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action=""></form>')
+        with self.assertRaises(LoginRejected) as raised:
+            self.submit(form, [form, form])
+        self.assertEqual(raised.exception.reason, "otp_refused")
+        self.assertEqual(self.posted, [OTP_AT, OTP_AT])
+
+    def test_the_code_post_does_not_follow_redirects_by_itself(self):
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x"></form>')
+        session = Mock()
+        session.post.return_value = page(PANEL, "painel")
+        with (
+            patch.object(a3, "portal_totp_account", return_value={"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}),
+            patch("jurisync.core.totp.time.sleep"),
+        ):
+            a3._submit_otp(session, form, "tjrs-1g", sso_host=SSO_HOST)
+        self.assertIs(session.post.call_args.kwargs["allow_redirects"], False)
+
+    def test_a_redirect_after_the_code_to_another_host_is_not_followed(self):
+        from jurisync.core.http import UnsafeUrlError
+
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x"></form>')
+        moved = SimpleNamespace(
+            url=f"https://{SSO_HOST}/realms/eproc/x", status_code=307, headers={"Location": "https://evil.example/x"}
+        )
+        session = Mock()
+        session.post.return_value = moved
+        with (
+            patch.object(a3, "portal_totp_account", return_value={"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}),
+            patch("jurisync.core.totp.time.sleep"),
+            self.assertRaises(UnsafeUrlError),
+        ):
+            a3._submit_otp(session, form, "tjrs-1g", sso_host=SSO_HOST)
+        self.assertEqual(session.post.call_count, 1)
+        session.get.assert_not_called()
+
+    def test_redirects_after_the_code_on_the_court_hosts_reach_the_panel(self):
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x"></form>')
+        moved = SimpleNamespace(url=f"https://{SSO_HOST}/realms/eproc/x", status_code=302, headers={"Location": PANEL})
+        session = Mock()
+        session.post.return_value = moved
+        session.get.return_value = page(PANEL, "painel")
+        with (
+            patch.object(a3, "portal_totp_account", return_value={"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}),
+            patch("jurisync.core.totp.time.sleep"),
+        ):
+            self.assertEqual(a3._submit_otp(session, form, "tjrs-1g", sso_host=SSO_HOST).url, PANEL)
+        self.assertEqual(session.get.call_args.args[0], PANEL)
+        self.assertIs(session.get.call_args.kwargs["allow_redirects"], False)
+
+    def code_session(self, *answers):
+        session = Mock()
+        session.post.side_effect = list(answers)
+        session.get.return_value = page(PANEL, "painel")
+        return session
+
+    def post_code(self, session):
+        form = page(OTP_AT, '<form id="kc-otp-login-form" action="/realms/eproc/x"></form>')
+        with (
+            patch.object(a3, "portal_totp_account", return_value={"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}),
+            patch("jurisync.core.totp.time.sleep"),
+        ):
+            return a3._submit_otp(session, form, "tjrs-1g", sso_host=SSO_HOST)
+
+    def test_a_307_or_308_on_the_sso_keeps_the_post_and_its_body(self):
+        for status in (307, 308):
+            moved = SimpleNamespace(
+                url=f"https://{SSO_HOST}/realms/eproc/x", status_code=status, headers={"Location": "/realms/eproc/y"}
+            )
+            session = self.code_session(moved, page(PANEL, "painel"))
+            with self.subTest(status=status):
+                self.assertEqual(self.post_code(session).url, PANEL)
+                first, second = session.post.call_args_list
+                self.assertEqual(second.args[0], f"https://{SSO_HOST}/realms/eproc/y")
+                self.assertEqual(second.kwargs["data"], first.kwargs["data"])
+                self.assertEqual(second.kwargs["data"]["otp"], first.kwargs["data"]["otp"])
+                self.assertIs(second.kwargs["allow_redirects"], False)
+                session.get.assert_not_called()
+
+    def test_a_307_to_the_portal_is_refused_without_resending_the_code(self):
+        from jurisync.core.http import UnsafeUrlError
+
+        moved = SimpleNamespace(url=f"https://{SSO_HOST}/realms/eproc/x", status_code=307, headers={"Location": PANEL})
+        session = self.code_session(moved)
+        with self.assertRaises(UnsafeUrlError):
+            self.post_code(session)
+        self.assertEqual(session.post.call_count, 1)
+        session.get.assert_not_called()
+
+    def test_a_301_302_or_303_after_the_code_becomes_a_get(self):
+        for status in (301, 302, 303):
+            moved = SimpleNamespace(
+                url=f"https://{SSO_HOST}/realms/eproc/x", status_code=status, headers={"Location": "/realms/eproc/y"}
+            )
+            session = self.code_session(moved)
+            with self.subTest(status=status):
+                self.assertEqual(self.post_code(session).url, PANEL)
+                self.assertEqual(session.post.call_count, 1)
+                self.assertEqual(session.get.call_args.args[0], f"https://{SSO_HOST}/realms/eproc/y")
+
+    def test_a_code_form_without_the_action_attribute_fails_and_sends_nothing(self):
+        bare = page(OTP_AT, '<form id="kc-otp-login-form"></form>')
+        session = Mock()
+        with (
+            patch.object(a3, "portal_totp_account", return_value={"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}),
+            self.assertRaisesRegex(RuntimeError, "code form has no action") as raised,
+        ):
+            a3._submit_otp(session, bare, "tjrs-1g", sso_host=SSO_HOST)
+        from jurisync.core.session_pool import login_reason
+
+        self.assertEqual(login_reason(raised.exception), "unexpected")
+        session.post.assert_not_called()
 
 
 if __name__ == "__main__":

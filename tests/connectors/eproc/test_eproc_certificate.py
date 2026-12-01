@@ -924,3 +924,46 @@ class TjseTests(unittest.TestCase):
         with self.assertRaises(certificate.LoginRejected) as raised:
             LoginFlowTest.run_login(self, "tjse-1g", steps, {})
         self.assertEqual(raised.exception.reason, "not_registered")
+
+
+TJPR_SSO = "https://sso.tjpr.jus.br/auth/realms/eproc/login-actions/authenticate"
+
+
+def otp_page(action):
+    return page(TJPR_SSO, f'<form id="kc-otp-login-form" action="{action}"><input name="otp"></form>')
+
+
+class KeycloakCodeStepTest(unittest.TestCase):
+    """The A1 Keycloak code step keeps its order: the destination is checked before any code is made or waited for."""
+
+    def step(self, first, answers):
+        session = mock.Mock()
+        session.post.side_effect = answers
+        sleep = mock.Mock()
+        with (
+            mock.patch("jurisync.core.totp.fresh_code", return_value="111111") as fresh,
+            mock.patch("jurisync.core.totp.next_code", return_value="222222") as following,
+            mock.patch("jurisync.core.totp.time.sleep", sleep),
+        ):
+            try:
+                return certificate._otp_step(session, portals.eproc("tjpr-1g"), first, {"secret": "x"})
+            finally:
+                self.made = fresh.call_count + following.call_count
+                self.slept = sleep.call_count
+                self.posts = session.post.call_count
+
+    def test_a_form_to_another_host_is_refused_before_the_code(self):
+        with self.assertRaises(UnsafeUrlError):
+            self.step(otp_page("https://elsewhere.example/otp"), [])
+        self.assertEqual((self.made, self.posts), (0, 0))
+
+    def test_a_form_shown_again_to_another_host_is_refused_before_the_wait(self):
+        with self.assertRaises(UnsafeUrlError):
+            self.step(otp_page(TJPR_SSO + "?s=1"), [otp_page("https://elsewhere.example/otp")])
+        self.assertEqual((self.made, self.slept, self.posts), (1, 0, 1))
+
+    def test_a_refused_destination_after_both_codes_stays_an_unsafe_url(self):
+        answers = [otp_page(TJPR_SSO + "?s=2"), otp_page("https://elsewhere.example/otp")]
+        with self.assertRaises(UnsafeUrlError):
+            self.step(otp_page(TJPR_SSO + "?s=1"), answers)
+        self.assertEqual((self.made, self.posts), (2, 2))

@@ -166,7 +166,7 @@ def test_stj_without_registration_is_not_registered():
 
 def test_eproc_a3_keycloak_otp_refusal_is_a_rejection():
     form = '<form id="kc-otp-login-form" action="/realms/eproc/login-actions/authenticate"></form>'
-    page = SimpleNamespace(url="https://sso.tjrs.jus.br/realms/eproc/", text=form)
+    page = SimpleNamespace(url="https://sso.tjrs.jus.br/realms/eproc/", text=form, status_code=200, headers={})
     session = mock.Mock()
     session.post.return_value = page
     with (
@@ -174,6 +174,6 @@ def test_eproc_a3_keycloak_otp_refusal_is_a_rejection():
         mock.patch.object(totp, "next_code", return_value="222222"),
         pytest.raises(LoginRejected) as raised,
     ):
-        a3._submit_otp(session, page, "tjrs-1g")
+        a3._submit_otp(session, page, "tjrs-1g", sso_host="sso.tjrs.jus.br")
     assert raised.value.reason == "otp_refused"
     assert session.post.call_count == 2
