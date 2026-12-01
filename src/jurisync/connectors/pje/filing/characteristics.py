@@ -9,14 +9,7 @@ from jurisync.connectors.pje.filing.payload import claim_amount, validate_charac
 
 class CharacteristicsMixin:
     def characteristics_panel(self, draft_url):
-        html = self.get(draft_url)
-        return self.ajax(
-            UPDATE_URL,
-            jsf.view_state(html),
-            {},
-            "_viewRoot",
-            {"processoPrioridadeProcesso": "processoPrioridadeProcesso", "ajaxSingle": "processoPrioridadeProcesso"},
-        )
+        return self.open_tab(draft_url, "processoPrioridadeProcesso")
 
     def save_characteristics(self, draft_url, characteristics):
         claim_value = validate_characteristics(characteristics)
@@ -37,8 +30,7 @@ class CharacteristicsMixin:
         )
         if not already_saved:
             save = jsf.field(soup, "salvaCaracteristicaProcessoButton")
-            container, action = jsf.ajax_event(save)
-            self.ajax(UPDATE_URL, jsf.view_state(html), fields, container, action)
+            self.submit(UPDATE_URL, html, fields, save)
             html = self.characteristics_panel(draft_url)
             soup = BeautifulSoup(html, "html.parser")
         saved = jsf.form_fields(html, "formAdicionarCaracteristicasProcesso")
@@ -62,10 +54,8 @@ class CharacteristicsMixin:
                 priority_fields = jsf.form_fields(html, "formAddPrioridadeProcesso")
                 priority_fields[selector["name"]] = value
                 save_priority = jsf.field(soup, "formAddPrioridadeProcesso:save")
-                container, action = jsf.ajax_event(selector)
-                html = self.ajax(UPDATE_URL, jsf.view_state(html), priority_fields, container, action)
-                container, action = jsf.ajax_event(save_priority)
-                html = self.ajax(UPDATE_URL, jsf.view_state(html), priority_fields, container, action)
+                html = self.submit(UPDATE_URL, html, priority_fields, selector)
+                html = self.submit(UPDATE_URL, html, priority_fields, save_priority)
                 priority_added = True
                 html = self.characteristics_panel(draft_url)
                 if priority_label not in BeautifulSoup(html, "html.parser").get_text(" ", strip=True):

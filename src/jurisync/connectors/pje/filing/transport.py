@@ -7,6 +7,7 @@ from urllib.parse import urlencode, urlsplit
 from bs4 import BeautifulSoup
 from curl_cffi.const import CurlHttpVersion
 
+from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.constants import PORTAL, UPDATE_URL
 from jurisync.connectors.pje.filing.names import upload_name
 from jurisync.connectors.pje.filing.retry import retrying
@@ -114,6 +115,16 @@ class Transport:
             {"AJAXREQUEST": container, **fields, "javax.faces.ViewState": state, **action, "AJAX:EVENTS_COUNT": "1"},
             retry=retry,
         )
+
+    def submit(self, url, html, fields, element):
+        """Post fields with the A4J action of element (its onchange/onclick) and the page's ViewState."""
+        container, action = jsf.ajax_event(element)
+        return self.ajax(url, jsf.view_state(html), fields, container, action)
+
+    def open_tab(self, draft_url, tab, *, retry=False):
+        """Open the draft and switch to one of its tabs (tabPartes, novoAnexo, ...)."""
+        html = self.get(draft_url)
+        return self.ajax(UPDATE_URL, jsf.view_state(html), {}, "_viewRoot", {tab: tab, "ajaxSingle": tab}, retry=retry)
 
     @staticmethod
     def _html(response):

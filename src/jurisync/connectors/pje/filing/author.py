@@ -31,16 +31,17 @@ class AuthorMixin:
         add_button = toolbar.find(id="addParteA")
         if add_button is None or add_button.find_parent(attrs={"onclick": True}) is None:
             raise RuntimeError("PJe active-party action was not rendered")
-        container, action = jsf.ajax_event(add_button.find_parent(attrs={"onclick": True}))
-        html = self.ajax(
-            UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, "formVincularPoloAtivo"), container, action
+        html = self.submit(
+            UPDATE_URL,
+            html,
+            jsf.form_fields(html, "formVincularPoloAtivo"),
+            add_button.find_parent(attrs={"onclick": True}),
         )
         soup = BeautifulSoup(html, "html.parser")
         person = jsf.field(soup, "tipoPessoa:0")
         fields = jsf.form_fields(html, "preCadastroPessoaFisicaForm")
         fields[person["name"]] = "F"
-        container, action = jsf.ajax_event(person)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), fields, container, action)
+        html = self.submit(UPDATE_URL, html, fields, person)
         soup = BeautifulSoup(html, "html.parser")
         fields = {key: value for key, value in fields.items() if "isOrgaoPublico1" not in key}
         fields.update(
@@ -51,16 +52,14 @@ class AuthorMixin:
         fields[brazilian["name"]] = "true"
         fields[cpf["name"]] = cpf_mask
         search = jsf.field(soup, "pesquisarDocumentoPrincipal")
-        container, action = jsf.ajax_event(search)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), fields, container, action)
+        html = self.submit(UPDATE_URL, html, fields, search)
         soup = BeautifulSoup(html, "html.parser")
         registry_name = jsf.field(soup, "dsNomeCivil").get("value", "")
         if not name_matches(registry_name, expected_name):
             raise RuntimeError("Author CPF lookup did not match the expected name")
         fields = jsf.form_fields(html, "preCadastroPessoaFisicaForm")
         confirm = jsf.field(soup, "btnConfirmarCadastro")
-        container, action = jsf.ajax_event(confirm)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), fields, container, action)
+        html = self.submit(UPDATE_URL, html, fields, confirm)
         soup = BeautifulSoup(html, "html.parser")
         details = soup.find("form", id="formInserirParteProcesso")
         if details is None:
@@ -74,8 +73,7 @@ class AuthorMixin:
         insert = jsf.field(details, "btnInserirParteProcesso")
         detail_fields = jsf.form_fields(html, "formInserirParteProcesso")
         address_tab = jsf.field(soup, "enderecoUsuario_shifted", tag="table")
-        container, action = jsf.ajax_event(address_tab)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), detail_fields, container, action)
+        html = self.submit(UPDATE_URL, html, detail_fields, address_tab)
         inline = None
         if address is not None and inline_address:
             try:
@@ -85,15 +83,11 @@ class AuthorMixin:
                 log.warning("Inline author address failed (%s); using the separate address step", error)
                 return self.add_author(draft_url, author_cpf, expected_name, address, inline_address=False)
         address_fields = inline if inline is not None else self._author_form_fields(html, detail_fields)
-        container, action = jsf.ajax_event(insert)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), address_fields, container, action)
+        html = self.submit(UPDATE_URL, html, address_fields, insert)
         soup = BeautifulSoup(html, "html.parser")
         active = soup.find(id="poloAtivoDatalistDiv")
         if active is None:
-            html = self.get(draft_url)
-            html = self.ajax(
-                UPDATE_URL, jsf.view_state(html), {}, "_viewRoot", {"tabPartes": "tabPartes", "ajaxSingle": "tabPartes"}
-            )
+            html = self.open_tab(draft_url, "tabPartes")
             active = BeautifulSoup(html, "html.parser").find(id="poloAtivoDatalistDiv")
         if active is None or not name_matches(active.get_text(" ", strip=True), expected_name):
             raise RuntimeError("PJe did not render the author in the active-party list")
@@ -148,8 +142,7 @@ class AuthorMixin:
             raise RuntimeError("PJe did not show the requested author address number")
         if not selected:
             form = link.find_parent("form")
-            container, action = jsf.ajax_event(link)
-            html = self.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
+            html = self.submit(UPDATE_URL, html, jsf.form_fields(html, form["id"]), link)
             rows = self._address_rows(html, cep)
             if len(rows) != 1 or not rows[0][1]:
                 raise RuntimeError("PJe did not select the requested author address")
@@ -173,8 +166,7 @@ class AuthorMixin:
             raise RuntimeError(f"Expected one editable author matching name and CPF, got {len(matches)}")
         link = matches[0]
         form = link.find_parent("form")
-        container, action = jsf.ajax_event(link)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
+        html = self.submit(UPDATE_URL, html, jsf.form_fields(html, form["id"]), link)
         soup = BeautifulSoup(html, "html.parser")
         details = soup.find("form", id="formInserirParteProcesso")
         if details is None or not name_matches(
@@ -185,8 +177,7 @@ class AuthorMixin:
         update = jsf.field(soup, "btnAtualizarParte")
         update_action = jsf.ajax_event(update)
         tab = jsf.field(soup, "enderecoUsuario_shifted", tag="table")
-        container, action = jsf.ajax_event(tab)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), fields, container, action)
+        html = self.submit(UPDATE_URL, html, fields, tab)
         address_fields = {
             key: value
             for key, value in jsf_data(html)[1].items()
@@ -284,8 +275,7 @@ class AuthorMixin:
         ):
             fields[jsf.field(soup, suffix)["name"]] = value
         save = jsf.field(soup, "cadastroPartePessoaEnderecobtnGravarEndereco")
-        container_id, action = jsf.ajax_event(save)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), fields, container_id, action)
+        html = self.submit(UPDATE_URL, html, fields, save)
         rows = self._address_rows(html, cep)
         fields.update({key: value for key, value in jsf_data(html)[1].items() if key in fields})
         return html, rows
@@ -310,8 +300,7 @@ class AuthorMixin:
             raise RuntimeError("PJe did not show the requested author address number after Incluir")
         if not selected:
             form = link.find_parent("form")
-            container, action = jsf.ajax_event(link)
-            html = self.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
+            html = self.submit(UPDATE_URL, html, jsf.form_fields(html, form["id"]), link)
             rows = self._address_rows(html, cep)
             if len(rows) != 1 or not rows[0][1]:
                 raise RuntimeError("PJe did not select the requested author address")
