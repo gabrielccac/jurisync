@@ -33,8 +33,7 @@ class PendingMixin:
                 raise RuntimeError("PJe did not render the CPF selection")
             fields[radios[0]["name"]] = "false"
         search = jsf.field(soup, "consultaProcessoNaoProtocoladoForm:consulta")
-        container, action = jsf.ajax_event(search)
-        return self.ajax(PENDING_URL, jsf.view_state(html), fields, container, action)
+        return self.submit(PENDING_URL, html, fields, search)
 
     def search_pending_drafts(self, *, name=None, cpf=None):
         html = self._pending_results(name, cpf)

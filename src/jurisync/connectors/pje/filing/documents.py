@@ -54,10 +54,7 @@ def documents_diff(listed, expected):
 
 class DocumentsMixin:
     def documents_panel(self, draft_url):
-        html = self.get(draft_url)
-        html = self.ajax(
-            UPDATE_URL, jsf.view_state(html), {}, "_viewRoot", {"novoAnexo": "novoAnexo", "ajaxSingle": "novoAnexo"}
-        )
+        html = self.open_tab(draft_url, "novoAnexo")
         soup = BeautifulSoup(html, "html.parser")
         pdf = soup.find("input", attrs={"name": "raTipoDocPrincipal", "value": "PDF"})
         if pdf is None:
@@ -66,8 +63,7 @@ class DocumentsMixin:
             return html
         fields = jsf.form_fields(html, "formularioUpload")
         fields["raTipoDocPrincipal"] = "PDF"
-        container, action = jsf.ajax_event(pdf)
-        refreshed = self.ajax(UPDATE_URL, jsf.view_state(html), fields, container, action)
+        refreshed = self.submit(UPDATE_URL, html, fields, pdf)
         replacement = BeautifulSoup(refreshed, "html.parser").find(id="divArquivos")
         original = soup.find(id="divArquivos")
         if replacement is None or original is None:
@@ -82,15 +78,7 @@ class DocumentsMixin:
         return str(soup)
 
     def review_documents(self, draft_url):
-        html = self.get(draft_url)
-        html = self.ajax(
-            UPDATE_URL,
-            jsf.view_state(html),
-            {},
-            "_viewRoot",
-            {"informativo": "informativo", "ajaxSingle": "informativo"},
-            retry=True,
-        )
+        html = self.open_tab(draft_url, "informativo", retry=True)
         table = BeautifulSoup(html, "html.parser").find(id="processoDocumentoGridList")
         if table is None:
             raise RuntimeError("PJe did not render the draft document list")
@@ -421,8 +409,7 @@ class DocumentsMixin:
         fields[select["name"]] = kind
         fields[prefix + ":descDoc"] = item.get("description", path.stem)
         fields[prefix + ":numeroDoc"] = item.get("number", "")
-        container_id, action = jsf.ajax_event(select)
-        html = self.ajax(UPDATE_URL, jsf.view_state(html), fields, container_id, action)
+        html = self.submit(UPDATE_URL, html, fields, select)
         fields["javax.faces.ViewState"] = jsf.view_state(html)
         upload_url = PORTAL.base_url + "seam/resource/upload?cid=" + cid
         response = self.multipart(upload_url, fields, "file[]", path, resource=True)
@@ -438,10 +425,8 @@ class DocumentsMixin:
         if update is None or save is None:
             raise RuntimeError(f"PJe did not render row actions for {path.name}")
         fields.pop("javax.faces.ViewState")
-        container_id, action = jsf.ajax_event(update)
-        self.ajax(UPDATE_URL, jsf.view_state(html), fields, container_id, action)
-        container_id, action = jsf.ajax_event(save)
-        return self.ajax(UPDATE_URL, jsf.view_state(html), fields, container_id, action)
+        self.submit(UPDATE_URL, html, fields, update)
+        return self.submit(UPDATE_URL, html, fields, save)
 
     def add_documents(self, draft_url, documents, timeline=None, progress=None):
         """Upload what is missing: the main petition, then the supporting files in rounds (see add_supporting_documents).

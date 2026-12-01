@@ -15,44 +15,28 @@ class ClassificationMixin:
         state = jsf.view_state(html)
         soup = BeautifulSoup(html, "html.parser")
         include = jsf.field(soup, "incluiProcessoButton")["name"]
-        area, area_value, area_count = jsf.select_option(soup, "areaDireitoCombo", classification["area"])
-        fields[area["name"]] = area_value
-        container, action = jsf.ajax_event(area)
-        html = self.post(
-            REGISTER_URL,
-            {**fields, "AJAXREQUEST": container, "javax.faces.ViewState": state, "AJAX:EVENTS_COUNT": "1", **action},
-        )
-        state = jsf.view_state(html)
-        soup = BeautifulSoup(html, "html.parser")
-        jurisdiction, jurisdiction_value, jurisdiction_count = jsf.select_option(
-            soup, "jurisdicaoCombo", classification["jurisdiction"]
-        )
-        fields[jurisdiction["name"]] = jurisdiction_value
-        container, action = jsf.ajax_event(jurisdiction)
-        html = self.post(
-            REGISTER_URL,
-            {**fields, "AJAXREQUEST": container, "javax.faces.ViewState": state, "AJAX:EVENTS_COUNT": "1", **action},
-        )
-        state = jsf.view_state(html)
-        soup = BeautifulSoup(html, "html.parser")
-        judicial_class, class_value, class_count = jsf.select_option(
-            soup, "classeJudicialCombo", classification["judicialClass"]
-        )
-        fields[judicial_class["name"]] = class_value
-        container, action = jsf.ajax_event(judicial_class)
-        html = self.post(
-            REGISTER_URL,
-            {**fields, "AJAXREQUEST": container, "javax.faces.ViewState": state, "AJAX:EVENTS_COUNT": "1", **action},
-        )
-        jsf.view_state(html)
-        options = {
-            "area": classification["area"],
-            "areaOptions": area_count,
-            "jurisdiction": classification["jurisdiction"],
-            "jurisdictionOptions": jurisdiction_count,
-            "judicialClass": classification["judicialClass"],
-            "classOptions": class_count,
-        }
+        options = {}
+        for key, combo, count_key in (
+            ("area", "areaDireitoCombo", "areaOptions"),
+            ("jurisdiction", "jurisdicaoCombo", "jurisdictionOptions"),
+            ("judicialClass", "classeJudicialCombo", "classOptions"),
+        ):
+            selector, value, count = jsf.select_option(soup, combo, classification[key])
+            fields[selector["name"]] = value
+            container, action = jsf.ajax_event(selector)
+            html = self.post(
+                REGISTER_URL,
+                {
+                    **fields,
+                    "AJAXREQUEST": container,
+                    "javax.faces.ViewState": state,
+                    "AJAX:EVENTS_COUNT": "1",
+                    **action,
+                },
+            )
+            state = jsf.view_state(html)
+            soup = BeautifulSoup(html, "html.parser")
+            options.update({key: classification[key], count_key: count})
         return html, fields, include, options
 
     def classification_options(self, classification):
