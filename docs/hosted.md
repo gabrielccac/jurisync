@@ -180,16 +180,22 @@ All three outcomes are terminal. SQLite serializes competing transitions, and ea
 with its audit event. Filing writes sync the WAL at commit so that `sending` can be recorded durably before a portal
 request.
 
-The caller normalizes the process number for its portal and passes
-`vault.seal(f"filing-process:{tenant}:{portal}:{process_number}")` as `process_hash`. The keyed hash allows matching
-within one office and portal and prevents guesses against a copy of SQLite without the vault key. The caller keeps
-the original process number in its scoped workflow. User and actor references are likewise produced by
+The caller normalizes the process number for its portal and uses
+`vault.filing_process_seal(tenant, portal, process_number)` to get `process_hash` and `process_key_id` for the job.
+The keyed hash allows matching within one office and portal and prevents guesses against a copy of SQLite without
+the vault key. Rotating the vault key changes both the HMAC and its key ID. During the future rotation, use the stored
+key ID to look up HMACs under each retained key, or recompute them from the authorized process numbers before retiring
+the old key. The HMAC alone cannot be rekeyed. Existing jobs keep their HMAC and have a NULL key ID until the key
+that produced it can be verified. The caller keeps the original process number in its scoped workflow.
+User and actor references are likewise produced by
 `vault.seal(f"filing-user:{tenant}:{subject}")` using the signed-in subject. Use opaque IDs for idempotency keys
 and a 32-character lowercase hexadecimal identifier for each receipt reference.
 
 `filing_audit` stores the job, event, actor reference, time and previous state as the detail. The initial event has
 an empty detail. SQLite blocks updates, deletes and replacements of audit rows. Both the job and its audit survive
-tenant removal for traceability. `Store.filing_job` and `Store.filing_audit` read records within the supplied tenant.
+tenant removal for traceability. Removed office IDs stay reserved permanently so their histories and idempotency keys
+keep their original owner. The migration reserves IDs of already removed offices with existing jobs.
+`Store.filing_job` and `Store.filing_audit` can still read those archived records by the original ID.
 This schema and API are the foundation for future hosted court filing tools.
 
 ## Provisioning every office

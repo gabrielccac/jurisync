@@ -31,12 +31,15 @@ def actor(tenant, subject="P1"):
     return seal(f"filing-user:{tenant}:{subject}")
 
 
-def create(store, tenant="office-a", key="P1-key", process_hash=None):
+def create(store, tenant="office-a", key="P1-key", process_hash=None, vault=None):
+    vault = vault if vault is not None else Vault(".", bytes(32))
+    sealed, key_id = vault.filing_process_seal(tenant, PORTAL, "P1")
     return store.create_filing_job(
         tenant,
         user=actor(tenant),
         portal=PORTAL,
-        process_hash=process_hash if process_hash is not None else seal(f"filing-process:{tenant}:{PORTAL}:P1"),
+        process_hash=process_hash if process_hash is not None else sealed,
+        process_key_id=key_id,
         idempotency_key=key,
     )
 
@@ -98,6 +101,50 @@ def test_idempotency_and_isolation_are_scoped_to_the_office(store):
     assert store.filing_job("office-a", first["id"]) == ready
     with pytest.raises(ValueError, match="vault seals"):
         create(store, key="P2-key", process_hash="P1")
+
+
+def test_a_removed_office_id_cannot_be_assigned_again(store):
+    job = create(store)
+    store.remove_tenant("office-a")
+    with Store(store.path) as operator:
+        with pytest.raises(ValueError, match="reserved"):
+            operator.add_tenant("office-a", "P2")
+        with pytest.raises(ValueError, match="hosted tenant"):
+            create(operator)
+        assert operator.filing_job("office-a", job["id"]) == job
+        assert len(operator.filing_audit("office-a", job["id"])) == 1
+
+
+def test_migration_reserves_removed_office_ids_and_preserves_legacy_jobs(store):
+    removed, active = create(store), create(store, "office-b")
+    with closing(sqlite3.connect(store.path, autocommit=True)) as old:
+        old.execute("drop trigger if exists reserve_removed_tenant_id")
+        old.execute("drop table if exists retired_tenant_ids")
+        if "process_key_id" in {column[1] for column in old.execute("pragma table_info(filing_jobs)")}:
+            old.execute("alter table filing_jobs drop column process_key_id")
+        old.execute("delete from tenants where id = 'office-a'")
+    with Store(store.path) as upgraded:
+        with pytest.raises(ValueError, match="reserved"):
+            upgraded.add_tenant("office-a", "P2")
+        for job in (removed, active):
+            migrated = upgraded.filing_job(job["tenant"], job["id"])
+            assert migrated == {**job, "process_key_id": None}
+            assert len(upgraded.filing_audit(job["tenant"], job["id"])) == 1
+        assert create(upgraded, "office-b")["id"] == active["id"]
+
+
+def test_process_seals_store_the_id_of_the_key_that_created_them(store):
+    first_vault, rotated_vault = Vault(".", bytes(32)), Vault(".", bytes([1]) * 32)
+    first_hash = first_vault.seal(f"filing-process:office-a:{PORTAL}:P1")
+    rotated_hash = rotated_vault.seal(f"filing-process:office-a:{PORTAL}:P1")
+    assert first_vault.filing_process_seal("office-a", PORTAL, "P1")[0] == first_hash
+    assert rotated_vault.filing_process_seal("office-a", PORTAL, "P1")[0] == rotated_hash
+    before = create(store, key="P1-key", vault=first_vault)
+    after = create(store, key="P2-key", vault=rotated_vault)
+    assert before["process_hash"] != after["process_hash"]
+    assert before["process_key_id"] != after["process_key_id"]
+    assert create(store, key="P3-key", vault=first_vault)["process_key_id"] == before["process_key_id"]
+    assert store.filing_job("office-a", after["id"])["process_key_id"] == after["process_key_id"]
 
 
 def test_two_workers_create_one_draft_and_only_one_enters_sending(store):

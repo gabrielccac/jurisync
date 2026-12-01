@@ -7,6 +7,7 @@ from unittest import mock
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from jurisync.core import calls
 from jurisync.core import mcp as core_mcp
 from jurisync.core.session_pool import LoginRejected, SessionExpired, SessionPool
 from templates.connector import client, server
@@ -61,10 +62,15 @@ class TemplateTest(unittest.TestCase):
 
     def test_a_portal_failure_is_a_sanitized_tool_error(self):
         failure = ValueError("refused at https://portal.exemplo.jus.br/api?token=abc")
-        with mock.patch.object(client, "intimacoes", side_effect=failure), self.assertRaises(ToolError) as raised:
+        with (
+            mock.patch.object(calls, "new_id", return_value="c-abc00000"),
+            mock.patch.object(client, "intimacoes", side_effect=failure),
+            self.assertRaises(ToolError) as raised,
+        ):
             call("exemplo_list_intimacoes")
-        self.assertNotIn("https://", str(raised.exception))
-        self.assertNotIn("abc", str(raised.exception))
+        message = str(raised.exception).splitlines()
+        self.assertTrue(message[0].endswith("[invalid_request] Exemplo: refused at [url]"))
+        self.assertTrue(message[-1].endswith("ref=c-abc00000"))
 
 
 class LoginTest(unittest.TestCase):
