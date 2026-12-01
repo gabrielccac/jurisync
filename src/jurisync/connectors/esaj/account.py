@@ -380,10 +380,9 @@ CHECK_LENGTH = 12
 
 def results_changed():
     return InputError(
-        "The portal's results changed since the call that gave next (a process left or came in before it): going "
-        "on would skip or repeat a process",
+        "The portal's results changed or could not be confirmed up to next: going on could skip or repeat rows",
         code="results_changed",
-        next_step="refaça a busca do início, sem page, offset e check.",
+        next_step="refaça a consulta do início, sem os argumentos de next.",
     )
 
 

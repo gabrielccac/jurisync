@@ -75,7 +75,9 @@ def test_a_public_read_asks_no_panel_and_reads_the_consultation(monkeypatch):
     monkeypatch.setattr(dashboard, "dashboard_process", lambda *a, **k: pytest.fail("no panel without a login"))
     detail = reply(page("tjsp_cpopg_show_cumprimento.html"), url=f"{HOST}/cpopg/show.do?processo.codigo=AB1&x=1")
     monkeypatch.setattr(search, "consultation_search", lambda *a: (detail, "http"))
-    monkeypatch.setattr(process, "paged_movements", lambda *a, **k: ([{"date": "2026-11-27", "text": "x"}], True))
+    monkeypatch.setattr(
+        process, "paged_movements", lambda *a, **k: process.MovementWindow([{"date": "2026-11-27", "text": "x"}], True)
+    )
     result = process.load_process(None, "tjsp-esaj", INCIDENT, public=True)
     assert result["fields"]["classeProcesso"].startswith("Cumprimento de Sentença")
     assert result["movements"] == [{"date": "2026-11-27", "text": "x"}]
@@ -543,16 +545,16 @@ def anonymous(monkeypatch, detail):
 
 
 def follow(number=NUMBER):
-    """Every answer of esaj_get_process followed through next.offset until it ends."""
+    """Every answer of esaj_get_process followed through next until it ends."""
     from jurisync.core.responses import BUDGET, compact
 
-    answers, offset = [], 0
-    while offset is not None:
-        result = server.get_process("tjsp-esaj", number, offset=offset)
+    answers, arguments = [], {}
+    while arguments is not None:
+        result = server.get_process("tjsp-esaj", number, **arguments)
         assert len(compact(result)) <= BUDGET, len(compact(result))
         answers.append(result)
         assert len(answers) < 1_000
-        offset = result["next"] and result["next"]["offset"]
+        arguments = result["next"]
     return answers
 
 

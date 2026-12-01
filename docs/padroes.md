@@ -197,11 +197,16 @@ Helpers em `jurisync.core.responses`:
   `pje_list_processes`, `eproc_list_intimacoes`, `eproc_list_processes` e as listas do menu do Eproc
   (`eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`), todas as
   listas do e-SAJ (`esaj_list_intimacoes`, `esaj_list_messages`, `esaj_list_tasks`, `esaj_list_processes`,
-  `esaj_list_documents`, `esaj_search_processes`; o `esaj_get_process`, com ou sem login, põe partes, movimentações e as seções da página numa só sequência, nessa ordem, com `next: {"offset": n}` para o que não coube, e corta texto acima de `account.FIELD_LIMIT` marcando `truncated: {shown, total}` no item) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
+  `esaj_list_documents`, `esaj_search_processes`) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
   `projudi_list_audiencias`; as linhas ficam nos grupos de antes, `lists`, `groups`, `categories`, `diario`, e o
   envelope conta todas) e as do STJ (`stj_list_intimacoes`, `stj_list_processes`, `stj_list_publicacoes`).
   `responses.ENVELOPE` é a frase curta da descrição; a regra inteira (`responses.ENVELOPE_RULE`) vai nas
   `instructions`.
+- **Detalhe do e-SAJ:** `esaj_get_process` limita o JSON final a 60 mil caracteres com ou sem login. Pagina partes,
+  movimentações, seções, etiquetas e alternativas com `next: {"offset": n, "check": h}`. `check` valida a continuação
+  e `results_changed` pede para recomeçar se os dados relidos divergirem. O teto de páginas AJAX também gera
+  continuação. Uma falha em qualquer página de movimentações deixa `total: null` e gera um aviso. Textos sanitizados
+  acima de 2.000 caracteres têm o corte indicado em `truncated`.
 - **Descrições (JURI-37 S2):** cada descrição tem três blocos curtos, nesta ordem: o que a tool faz e quando usar
   (com `Read-only` ou a nota de ciência); `Cost:` os parâmetros que mudam o custo; `Answer:` o que a resposta traz.
   Teto de 800 caracteres por descrição (`tests/hosted/test_tool_surface.py`). O que toda tool repetiria é dito uma

@@ -172,20 +172,26 @@ def read_document(portal, number, document_id, *, download=False):
     return open_document(portal, read)
 
 
-def get_process(portal, number, instancia="1g", code=None, offset=0):
+def get_process(portal, number, instancia="1g", code=None, offset=0, check=None):
     """The process detail with the ``ciencia`` block of the panel, checked first and only reported: the detail is the
     public consultation, which opens no intimação and no document, so the state never holds the read. Login or not,
     the answer is paged within the budget from ``offset`` (``process.page``)."""
 
+    scope = (portal, number, instancia, code)
+    with tool_errors("e-SAJ"):
+        checkpoint = process.continuation(scope, offset, check)
+    resume = {"resume": checkpoint.boundary} if checkpoint else {}
+
     def read(session):
         state = intimacoes.check_ciencia(session, portal, number)
-        return {**process.load_process(session, portal, number, instancia, code), "ciencia": state}
+        return {**process.load_process(session, portal, number, instancia, code, **resume), "ciencia": state}
 
     def anonymous(session):
-        detail = process.load_process(session, portal, number, instancia, code, public=True)
+        detail = process.load_process(session, portal, number, instancia, code, public=True, **resume)
         return {**detail, "ciencia": public.ciencia_block()}
 
-    return process.page(public_call(portal, read, anonymous), offset)
+    with tool_errors("e-SAJ"):
+        return process.page(public_call(portal, read, anonymous), scope, offset, check, checkpoint)
 
 
 def create_server(keys=None):
@@ -323,14 +329,11 @@ def create_server(keys=None):
         title="Get e-SAJ process context",
         annotations=READ_ONLY,
         description=(
-            "Read one e-SAJ process detail page. Opens no intimação or document, so no ciência. Read-only.\n"
-            "Cost: one page; instancia picks the consultation; 2g entries sharing a number come as alternatives "
-            "(pass processCode).\n"
-            "Answer: fields (class, subject, court, judge, valor; 2g: órgão julgador, relator, situação); then "
-            "the rows that fit, in order: parties [{pole, role, name, advogados}], movements, petições diversas, "
-            "incidentes, apensos, future audiências, 2g julgamentos; next.offset reads the rest. "
-            "segundaInstancia: also in 2g. Document ids: esaj_list_documents. ciencia: 'nenhuma' (aviso if "
-            "a deadline is open) or 'desconhecida'. " + DATES + " " + PUBLIC_READ
+            "Read one e-SAJ process. Opens no intimação or document, so no ciência. Read-only.\n"
+            "Cost: detail and movement pages; instancia selects the consultation.\n"
+            "Answer: cover fields, paged parties, movements, sections, tags and 2g alternatives (use processCode). "
+            "Pass next.offset and next.check together to continue. total is null for an incomplete history. "
+            "segundaInstancia links 2g. Document ids: esaj_list_documents. " + DATES + " " + PUBLIC_READ
         ),
     )
     def esaj_get_process(
@@ -347,8 +350,9 @@ def create_server(keys=None):
             ),
         ] = None,
         offset: Annotated[int, Field(ge=0, description="From next.offset.")] = 0,
+        check: Annotated[str | None, Field(pattern=r"^[0-9a-f]{12}$", description="From next.check.")] = None,
     ) -> dict[str, Any]:
-        return get_process(portal, processNumber, instancia, processCode, offset)
+        return get_process(portal, processNumber, instancia, processCode, offset, check)
 
     @server.tool(
         title="Search e-SAJ processes",

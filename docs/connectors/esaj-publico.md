@@ -31,9 +31,21 @@ precatórios.
 - `esaj_get_process` e `esaj_search_processes` tentam o login do escritório; sem login (`login_missing`) ou com o login
   recusado, leem a consulta pública numa sessão nova, sem login, e a resposta traz `acesso`: `modo`
   (`consulta_publica`), `motivo` (o código do login), `aviso` e `foraDoAlcance`. O bloco `ciencia` é `nenhuma`: a
-  consulta pública não abre intimação nem documento, e os prazos do painel não são conferidos. A resposta pública de
-  `esaj_get_process` fica dentro de 60 mil caracteres: texto acima de 2.000 é cortado e as listas maiores perdem os
-  últimos itens; `truncated` resume em contagens (`textFields`, cada lista cortada como `{shown, total}`).
+  consulta pública não abre intimação nem documento, e os prazos do painel não são conferidos.
+- Com ou sem login, o JSON de `esaj_get_process` cabe em 60 mil caracteres. A capa acompanha cada resposta. Partes,
+  movimentações, seções, etiquetas (`tags`) e alternativas de 2º grau (`alternatives`) entram na mesma paginação.
+  Passe `next.offset` e `next.check` juntos, preservando os demais argumentos. O `check` é um hash curto das linhas
+  entregues até o `offset`. Quando a releitura diverge, `[results_changed]` pede para recomeçar. Depois de atingir
+  o teto de 200 páginas AJAX numa chamada, o servidor guarda a posição no histórico por escritório e confere as partes,
+  a primeira página de movimentações e a última página da janela anterior ao retomar. Se essa posição expirar
+  (por reinício do servidor ou descarte do cache), a tool pede para recomeçar.
+- `returned` conta as linhas desta resposta e `total` conta as linhas do processo quando o histórico foi lido até o
+  fim. Enquanto houver páginas de movimentação a buscar, `total` vem `null` e `next` permite continuar. Se uma página
+  falhar, `total` vem `null` com `movementsTruncated` e `movementsAviso`. Se a primeira página AJAX falhar, a
+  resposta pode trazer a amostra da capa. O aviso pede uma nova consulta desde o início.
+- `truncated` informa os comprimentos `{shown, total}` de textos sanitizados cortados em 2.000 caracteres.
+  Os avisos da capa ficam em `truncated.fields`, e os de `tags` ficam em `truncated.tags` com `index` na lista da
+  resposta. Linhas muito grandes podem ter listas ou campos internos reduzidos, com contagem no próprio item.
 - `esaj_search_processes` devolve as linhas no envelope de lista, com `parties` no formato comum. Lê a partir de
   `page` (linha `offset`) até `maxPages` páginas de 25. Cada linha é medida antes de entrar: uma página que não cabe
   inteira no orçamento da resposta é cortada por linhas, e `next` traz `{"page": n, "offset": k, "check": h}`, a
@@ -55,7 +67,6 @@ precatórios.
   mesmo com `ESAJ_BRIDGE_MODE=attach`/`auto`: o Chrome do operador pode estar logado no tribunal. Toda página da ponte
   é conferida onde terminou (origem exata do portal: https, host e porta padrão; e só `open.do`, `search.do` e
   `show.do` da consulta de 1º grau), com endereço e HTML lidos na mesma avaliação, não só onde foi pedida.
-- Com login funcionando, nada muda: mesmas tools, mesmos campos, sem `acesso`.
 
 ## Escritório sem login no tribunal (local e hospedado)
 

@@ -1,20 +1,26 @@
 """One process's detail page and its on-demand movements, in the first instance or (where the court has them) the
 second instance and the Colégio Recursal."""
 
+import re
 import urllib.parse
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import Any
+
+from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
-from jurisync.connectors.esaj import common, dashboard, search
-from jurisync.connectors.esaj.account import FIELD_LIMIT
-from jurisync.core.responses import BUDGET, MARGIN, compact, slice_budget
+from jurisync.connectors.esaj import account, common, dashboard, search
+from jurisync.connectors.esaj.account import CHECK_LENGTH, FIELD_LIMIT, results_changed, walked_check
+from jurisync.core.errors import InputError
+from jurisync.core.responses import BUDGET, MARGIN, compact
+from jurisync.core.tenant_local import TenantLocal
 
 
-def load_process(session, portal, number, instancia="1g", code=None, public=False):
+def load_process(session, portal, number, instancia="1g", code=None, public=False, *, resume=None):
     """The process detail of ``instancia`` ("1g", or one of the court's ``APPEALS``); ``code`` (the consultation's
     process code, e.g. a ``codigo`` of esaj_list_processes) picks the entry directly. The page must show ``number``.
     ``public``: a session without login, so the account panel is not asked first."""
-    from jurisync.connectors.esaj import account
-
     number = common.process_number(number, portal)
     if code is not None and not (isinstance(code, str) and dashboard.PROCESS_CODE.fullmatch(code)):
         raise ValueError("processCode must be the consultation's process code (letters and digits)")
@@ -22,13 +28,15 @@ def load_process(session, portal, number, instancia="1g", code=None, public=Fals
     if instancia not in available:
         raise ValueError(f"instancia must be among {', '.join(available)} on this portal")
     if instancia == "1g":
-        result = load_first_instance(session, portal, number, code, public)
+        result = load_first_instance(session, portal, number, code, public, resume)
     else:
-        result = load_appeal(session, portal, number, available[instancia], code)
+        result = load_appeal(session, portal, number, available[instancia], code, public, resume)
+    if resume is not None and "_movementWindow" not in result:
+        raise results_changed()
     return {"instancia": instancia, **result}
 
 
-def load_first_instance(session, portal, number, code=None, public=False):
+def load_first_instance(session, portal, number, code=None, public=False, resume=None):
     from jurisync.connectors.esaj import parsers
 
     adapter = common.adapter_for(portal)
@@ -88,11 +96,8 @@ def load_first_instance(session, portal, number, code=None, public=False):
     result = detail(response.content, number)
     code = urllib.parse.parse_qs(parts.query).get("processo.codigo", [""])[0]
     if code and (adapter is common.ADAPTERS["tjsp-esaj"] or parsers.movements_on_demand(response.content)):
-        movements, complete = paged_movements(session, portal, adapter.CONSULTATION, code)
-        if movements:
-            result["movements"] = movements
-            if not complete:
-                result["movementsTruncated"] = True
+        params = {"processo.codigo": code}
+        load_movements(result, session, portal, adapter.CONSULTATION, params, public, resume)
     if parsers.second_instance_link(response.content, adapter.CONSULTATION, number):
         result["segundaInstancia"] = "The page links this case in the second instance: instancia=2g reads it there."
     result["consultationSource"] = source
@@ -132,12 +137,12 @@ def appeal_search_params(number):
     }
 
 
-def load_appeal(session, portal, number, application, code=None):
+def load_appeal(session, portal, number, application, code=None, public=False, resume=None):
     """The second-instance (or Colégio Recursal) detail: by ``code``, or by number. A single match is answered with the
     detail page itself; several (an appeal and an interlocutory appeal share the number) list as ``alternatives`` and
     the first is read. Its movements come from ``carregarMovimentacoesAjax.do?cdProcesso=`` (not ``processo.codigo``).
     """
-    from jurisync.connectors.esaj import account, parsers
+    from jurisync.connectors.esaj import parsers
 
     if code:
         response = search.consult(session, portal, f"{application}/show.do", params={"processo.codigo": code})
@@ -148,10 +153,14 @@ def load_appeal(session, portal, number, application, code=None):
     alternatives = []
     if not account.is_detail(response, application):
         try:
-            items, _total = parsers.process_listing(response.content, application)
+            items, _total = parsers.process_listing(response.content, application, full_class=True)
         except common.EsajParseError:
             items = []
-        items = [item for item in items if item["processNumber"] == number and item["codigo"]]
+        items = [
+            item
+            for item in items
+            if item["processNumber"] == number and dashboard.PROCESS_CODE.fullmatch(item["codigo"] or "")
+        ]
         if not items:
             raise common.EsajBlocked(
                 f"The {application} consultation has no process with this number for this account", "not_found"
@@ -163,11 +172,9 @@ def load_appeal(session, portal, number, application, code=None):
     result = detail(response.content, number)
     code = parsers.hidden_process_code(response.content)
     if code and dashboard.PROCESS_CODE.fullmatch(code):
-        movements, complete = paged_movements(session, portal, application, code, parameter="cdProcesso")
-        if movements:
-            result["movements"] = movements
-            if not complete:
-                result["movementsTruncated"] = True
+        load_movements(result, session, portal, application, {"cdProcesso": code}, public, resume)
+    else:
+        code = None
     if alternatives:
         result["alternatives"] = alternatives
     result["processCode"] = code or None
@@ -175,35 +182,112 @@ def load_appeal(session, portal, number, application, code=None):
     return result
 
 
-# Pages of the on-demand movements list (TJSP serves 5 movements a page); a longer history is reported as truncated.
+# The cap includes the pages reread to verify a continuation.
 MAX_MOVEMENT_PAGES = 200
+MOVEMENTS_WARNING = (
+    "Leitura incompleta das movimentações. Refaça a consulta do início para tentar ler o histórico completo."
+)
 
 
-def paged_movements(session, portal, application, code, parameter="processo.codigo"):
-    """``(movements, complete)``: every page of ``carregarMovimentacoesAjax.do``, as the page's "Mais" link reads them.
+@dataclass(frozen=True)
+class MovementBoundary:
+    identity: tuple[str, str, bool]
+    head: str
+    cursor: str
+    last_page: str
 
-    The first answer holds the first page and an opaque cursor; each next page brings the cursor of the one after it,
-    and the last brings none. The process page must have been opened in this session first. The second instance
-    names the code ``cdProcesso`` and sends no cursor on the first call, as its page does.
-    """
+
+@dataclass
+class MovementWindow:
+    rows: list[dict[str, Any]]
+    complete: bool = False
+    boundary: MovementBoundary | None = None
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    offset: int
+    check: str
+    boundary: MovementBoundary
+
+
+checkpoints = TenantLocal(OrderedDict)
+
+
+def load_movements(answer, session, portal, application, params, public, resume):
+    window = paged_movements(session, portal, application, params, public, answer["parties"], resume)
+    if window.complete or window.rows or resume is not None:
+        answer["movements"] = window.rows
+    if not window.complete and window.boundary is None:
+        answer["movementsTruncated"] = True
+        answer["movementsAviso"] = MOVEMENTS_WARNING
+    if window.boundary is not None or resume is not None:
+        answer["_movementWindow"] = window
+
+
+def movement_answer(session, portal, application, params, cursor):
     from jurisync.connectors.esaj import parsers
 
-    result, cursor = [], ""
-    for _ in range(MAX_MOVEMENT_PAGES):
-        params = {parameter: code}
-        if cursor or parameter == "processo.codigo":
-            params["cursor"] = cursor
+    if cursor or "processo.codigo" in params:
+        params = {**params, "cursor": cursor}
+    try:
         response = common.request(session, portal, "GET", f"{application}/carregarMovimentacoesAjax.do", params=params)
-        if response.status_code != 200:
-            return result, False
-        try:
-            page, cursor = parsers.movement_page(response.content)
-        except common.EsajParseError:
-            return result, False
-        result.extend(page)
+        if response.status_code == 200:
+            return parsers.movement_page(response.content)
+    except (common.EsajParseError, common.EsajBlocked, RequestException):
+        return None
+    return None
+
+
+def paged_movements(session, portal, application, params, public=False, parties=(), resume=None):
+    """Read a bounded window. On resumption, check the current head and the last page of the preceding window."""
+    identity = (application, next(iter(params.values())), public)
+    if resume is not None and identity != resume.identity:
+        raise results_changed()
+    window = MovementWindow([])
+    first = movement_answer(session, portal, application, params, "")
+    if first is None:
+        return window
+    rows, cursor = first
+    head = walked_check("movements", "", "", [("parties", compact(parties)), ("first", compact(rows))])
+    remaining = MAX_MOVEMENT_PAGES - 1
+    last_cursor, last_rows = "", rows
+    if resume is None:
+        window.rows.extend(rows)
+    else:
+        if head != resume.head:
+            raise results_changed()
+        last = movement_answer(session, portal, application, params, resume.cursor)
+        if last is None:
+            return window
+        last_rows, cursor = last
+        if not cursor or walked_check("movements", "", "", [("last", compact(last_rows))]) != resume.last_page:
+            raise results_changed()
+        last_cursor = resume.cursor
+        remaining -= 1
+
+    seen = {"", last_cursor}
+    for _ in range(remaining):
         if not cursor:
-            return result, True
-    return result, False
+            window.complete = True
+            return window
+        if cursor in seen:
+            return window
+        received = movement_answer(session, portal, application, params, cursor)
+        if received is None:
+            return window
+        seen.add(cursor)
+        last_cursor = cursor
+        last_rows, cursor = received
+        if cursor and cursor in seen:
+            return window
+        window.rows.extend(last_rows)
+
+    if cursor and cursor not in seen and window.rows:
+        last_page = walked_check("movements", "", "", [("last", compact(last_rows))])
+        window.boundary = MovementBoundary(identity, head, last_cursor, last_page)
+    window.complete = not cursor
+    return window
 
 
 # Row lists of a process answer, in reading order: one stream paged by ``offset`` (``page``).
@@ -217,47 +301,84 @@ ROWS = (
     "numerosPrimeiraInstancia",
     "composicaoJulgamento",
     "julgamentos",
+    "tags",
+    "alternatives",
 )
-# Room for returned, total and next, added after the rows are measured.
-ENVELOPE_ROOM = 100
 
 
-def page(answer, offset=0):
-    """``answer`` (an esaj_get_process answer, login or public) within the answer budget, nothing left out silently.
+def continuation(scope, offset, check):
+    if type(offset) is not int or offset < 0:
+        raise InputError("offset must be a non-negative integer")
+    if (offset or check is not None) and not (
+        offset and isinstance(check, str) and re.fullmatch(rf"[0-9a-f]{{{CHECK_LENGTH}}}", check)
+    ):
+        raise InputError("Use offset and check from the same next")
+    return checkpoints.get().get((scope, offset, check)) if check else None
 
-    A text longer than ``account.FIELD_LIMIT`` is cut and its item says so in ``truncated`` (``{shown, total}``; a list
-    inside the item whose texts were cut, such as a party's ``advogados``, as ``{shown, total, textFields}``; the
-    cover's ``fields`` under the answer's own ``truncated.fields``). The rows of ``ROWS`` then form one stream in
-    reading order (parties, movements, the page's sections): the rows from ``offset`` that fit stay, and the common
-    list envelope says how to read the rest (``returned``, ``total`` of the rows read, null when the portal's
-    movement pages were not read to the end, and ``next: {"offset": n}``). A row that alone outgrows the answer
-    keeps the first items of its inner lists that fit, counted in its ``truncated``.
-    """
+
+def page(answer, scope, offset, check, checkpoint):
+    """Fit the final answer and verify the rows before the offset against the previous call."""
     result = dict(answer)
+    window = result.pop("_movementWindow", None)
+    boundary = window.boundary if window else None
+    failed = result.get("movementsTruncated")
     fields = result.get("fields")
     if isinstance(fields, dict):
-        cut = {key: {"shown": FIELD_LIMIT, "total": len(value)} for key, value in fields.items() if _long(value)}
+        fields = _fit_row(_row(fields), BUDGET // 2)
+        cut = fields.pop("truncated", None)
+        result["fields"] = fields
         if cut:
-            result["fields"] = {key: _short(value) for key, value in fields.items()}
-            result["truncated"] = {**(result.get("truncated") or {}), "fields": cut}
+            result["truncated"] = {"fields": cut}
     rows = []
+    start = checkpoint.offset if checkpoint else 0
+    active = ("parties", "movements") if boundary else ROWS
     for key in ROWS:
         if isinstance(result.get(key), list):
-            rows.extend((key, _row(item)) for item in result[key])
+            if key in active and (checkpoint is None or key != "parties"):
+                rows.extend((key, item) for item in result[key])
             result[key] = []
-    room = BUDGET - MARGIN - ENVELOPE_ROOM
-    reserve = len(compact(result))
-    items = [_fit_row(item, room - reserve) for _key, item in rows]
-    shown = slice_budget(items, offset=offset, reserve=reserve + ENVELOPE_ROOM)
-    for (key, _item), item in zip(rows[offset : offset + len(shown)], shown, strict=True):
+
+    def prefix(count):
+        keys = [(key, compact(item)) for key, item in rows[:count]]
+        return walked_check("process", compact(scope), checkpoint.check if checkpoint else "", keys)
+
+    index = offset - start
+    if failed and (index > len(rows) or checkpoint and not window.rows):
+        rows = []  # A missing page prevented this offset from being verified.
+    elif check:
+        expected = checkpoint.check if checkpoint and not index else prefix(index)
+        if index > len(rows) or (boundary and index == len(rows)) or expected != check:
+            raise results_changed()
+
+    result.update(returned=0, total=None if failed or boundary else start + len(rows), next=None)
+    room = BUDGET - MARGIN - len(compact(result))
+    used, returned = 0, 0
+    for key, value in rows[index:]:
+        item = _fit_row(_row({"text": value} if key == "tags" else value), room)
+        used += len(compact(item)) + 1
+        if returned and used > room:
+            break
+        if key == "tags":
+            if cut := item.get("truncated"):
+                result.setdefault("truncated", {}).setdefault("tags", []).append(
+                    {"index": len(result[key]), **cut["text"]}
+                )
+            item = item["text"]
         result[key].append(item)
-    more = offset + len(shown) < len(rows)
-    complete = not result.get("movementsTruncated")
-    result.update(
-        returned=len(shown),
-        total=len(rows) if complete else None,
-        next={"offset": offset + len(shown)} if more else None,
-    )
+        returned += 1
+    result["returned"] = returned
+    end = index + returned
+    if returned and (end < len(rows) or boundary is not None):
+        next_offset, next_check = start + end, prefix(end)
+        result["next"] = {"offset": next_offset, "check": next_check}
+        if boundary is not None and end == len(rows):
+            checkpoint = Checkpoint(next_offset, next_check, boundary)
+        if checkpoint is not None:
+            saved = checkpoints.get()
+            saved[(scope, next_offset, next_check)] = checkpoint
+            if len(saved) > 32:
+                saved.popitem(last=False)
+    assert len(compact(result)) <= BUDGET
     return result
 
 
@@ -329,4 +450,22 @@ def _fit_row(row, room):
             break
     if not cut:
         row.pop("truncated", None)
-    return row
+    if len(compact(row)) + 1 <= room:
+        return row
+
+    # Section columns come from the portal's headings, so even the keys can exceed the budget.
+    kept = {"truncated": {"fields": {"shown": 0, "total": len(row) - ("truncated" in row)}}}
+    kept_cut = kept["truncated"]
+    for key, value in row.items():
+        if key == "truncated":
+            continue
+        kept[key] = value
+        if key in cut and key != "fields":
+            kept_cut[key] = cut[key]
+        kept_cut["fields"]["shown"] += 1
+        if len(compact(kept)) + 1 > room:
+            del kept[key]
+            if key != "fields":
+                kept_cut.pop(key, None)
+            kept_cut["fields"]["shown"] -= 1
+    return kept
