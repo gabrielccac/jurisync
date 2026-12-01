@@ -26,7 +26,7 @@ from curl_cffi.requests.exceptions import RequestException
 from jurisync import portals
 from jurisync.connectors.pje.parsers import parse_process_number
 from jurisync.core.document_text import extract_document_text
-from jurisync.core.documents import MAX_DOCUMENT_BYTES, validate_document_ids
+from jurisync.core.documents import MAX_DOCUMENT_BYTES
 from jurisync.core.documents_dir import save_document
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request
 from jurisync.core.session_pool import SessionExpired
@@ -1006,19 +1006,11 @@ def fetch_document(api, process_id, document_id):
 
 
 def read_documents(process, document_ids, *, session, save=False):
-    """``documents.read_selected_documents`` for a KZ portal; ``process`` is the successful ``search_process`` result."""
+    """``documents.read_selected_documents`` for a KZ portal, which has already validated ``process`` and the ids."""
     from jurisync.connectors.pje.documents import _saved_name
 
     portal = process.get("portal")
-    config = portals.pje(portal)
     number = process.get("numero_processo")
-    if (
-        process.get("success") is not True
-        or not isinstance(number, str)
-        or not config.owns_number(parse_process_number(number))
-    ):
-        raise ValueError("A successful supported PJe process result is required")
-    validate_document_ids(document_ids)
     process_id = process.get("processo_id")
     if not isinstance(process_id, str) or not re.fullmatch(r"[0-9]+", process_id):
         raise ValueError("The adapter's numeric process ID is required")
