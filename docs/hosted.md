@@ -296,6 +296,40 @@ count), or the header named in `JURISYNC_CLIENT_IP_HEADER` (`CF-Connecting-IP` w
 Cloudflare), read only when the connection comes from this host. `jurisync-hosted user password <e-mail>` changes a Jurisync user's password and ends that user's
 sessions, tokens and pending authorization codes.
 
+## Temporary artifacts
+
+Remote clients can upload filing PDFs and download files produced by the server. Both routes require the same
+`Authorization: Bearer <access_token>` as MCP. Use a token for a configured MCP endpoint enabled for the office.
+Tokens issued without a resource follow `JURISYNC_REQUIRE_TOKEN_RESOURCE`, as on MCP. The server takes the office
+from the token and shares artifacts among its users. Missing, expired and foreign IDs all return `404`.
+
+| Request | Result |
+|---|---|
+| `POST /artifacts` with `Content-Type: application/pdf` and the PDF as the raw body | `201` JSON with `id`, `name`, `size` (bytes), `pages`, `sha256` and `expiresAt` (UTC ISO 8601). Set `X-Filename` to an optional UTF-8 percent-encoded filename. The server drops directory components and sanitizes the display name, using `artifact.pdf` by default. |
+| `GET /artifacts/{id}` | Streams the original bytes as an attachment with `Cache-Control: no-store`. |
+
+Uploads are opened with `pypdf` in strict mode and their page tree is read. Invalid, corrupt, encrypted or empty
+PDFs return `400`. An unsupported media type returns `415`, a file over the global limit returns `413` and an
+upload over the office's remaining quota returns `507`. The global ceiling is shared by all courts.
+
+| Server environment variable | Default |
+|---|---|
+| `JURISYNC_ARTIFACT_TTL_SECONDS` | `86400` (24 hours from storage) |
+| `JURISYNC_ARTIFACT_MAX_BYTES` | `52428800` (50 MiB per file) |
+| `JURISYNC_ARTIFACT_TENANT_BYTES` | `268435456` (256 MiB of payloads per office) |
+
+Payloads and their metadata are stored under `$JURISYNC_STATE_DIR/artifacts`, in a private directory per office
+with random artifact IDs. Unix directories and files are created with modes `0700` and `0600`. On Windows, use a
+state directory whose ACL restricts it to the service account. Exclude this temporary directory from backups.
+Expired artifacts become inaccessible immediately. The server runs cleanup at startup, every minute and before
+it calculates an office's available quota for a new file.
+
+Server code uses `core.artifacts.ArtifactStore.put/get/stat/delete` with an explicit tenant. `put` takes a binary
+stream, validates PDFs by default and accepts other file types from trusted server producers with `pdf=False`
+(served as `application/octet-stream`). `get` returns metadata and an open stream the caller closes.
+`artifact.resource_link(base_url)` returns a native MCP `resource_link` with the hosted HTTPS download URL. The
+client sends its bearer when fetching the link.
+
 ## Monitoring API (internal)
 
 `src/jurisync/hosted/monitor.py`, read-only JSON at `/monitor`, served only when the service has `JURISYNC_MONITOR_TOKEN` (systemd

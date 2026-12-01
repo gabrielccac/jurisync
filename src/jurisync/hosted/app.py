@@ -20,7 +20,8 @@ import logging
 import os
 import time
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from urllib.parse import urlsplit
+from io import BytesIO
+from urllib.parse import quote, unquote, urlsplit
 
 import anyio
 from mcp.server.auth.handlers.metadata import MetadataHandler
@@ -44,11 +45,12 @@ from pydantic import AnyHttpUrl, ConfigDict, TypeAdapter
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
-from starlette.responses import JSONResponse
-from starlette.routing import BaseRoute, Mount, Route
+from starlette.requests import ClientDisconnect
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.routing import BaseRoute, Mount, Route, request_response
 
 from jurisync import registry
-from jurisync.core import calls, credentials, errors, guide, names
+from jurisync.core import artifacts, calls, credentials, errors, file_lock, guide, names
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, limits
@@ -498,6 +500,93 @@ async def healthz(_request):
     return JSONResponse({"ok": True})
 
 
+class ArtifactDownload(StreamingResponse):
+    def __init__(self, artifact, payload):
+        self.payload = payload
+        super().__init__(
+            iter(lambda: payload.read(artifacts.CHUNK_SIZE), b""),
+            media_type=artifact.mime_type,
+            headers={
+                "Content-Length": str(artifact.size),
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.name, safe='')}",
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    async def __call__(self, scope, receive, send):
+        with self.payload:
+            if scope["method"] == "HEAD":
+                await Response(headers=self.headers)(scope, receive, send)
+            else:
+                await super().__call__(scope, receive, send)
+
+
+async def upload_artifact(request, files, tenant):
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != artifacts.PDF:
+        return JSONResponse({"error": "expected_application_pdf"}, status_code=415)
+    with BytesIO() as body:
+        async for chunk in request.stream():
+            if body.tell() + len(chunk) > files.max_bytes:
+                raise artifacts.FileTooLarge
+            body.write(chunk)
+        body.seek(0)
+        filename = unquote(request.headers.get("x-filename", ""))
+        artifact = await anyio.to_thread.run_sync(files.put, tenant, filename, body)
+    return JSONResponse(artifact.metadata(), status_code=201, headers={"Cache-Control": "no-store"})
+
+
+def artifact_routes(base_url, store, files, audiences, require_resource):
+    upload_slots = anyio.CapacityLimiter(4)
+
+    async def dispatch(request):
+        user = request.user
+        assert isinstance(user, AuthenticatedUser)
+        token = user.access_token
+        audience = (token.resource or "").rstrip("/")
+        tenant_id = (token.claims or {}).get("tenant")
+        if not tenant_id or (audience not in audiences if audience else require_resource):
+            return JSONResponse({"error": "invalid_token"}, status_code=401)
+        tenant = await limits.in_control(store.tenant, tenant_id)
+        if tenant is None:
+            return JSONResponse({"error": "invalid_token"}, status_code=401)
+        served = audiences.get(audience)
+        if tenant["mode"] != "hosted" or (served is not None and not set(served) & set(tenant["connectors"])):
+            return JSONResponse({"error": "insufficient_scope"}, status_code=403)
+        try:
+            if request.method == "POST":
+                async with upload_slots:
+                    return await upload_artifact(request, files, tenant_id)
+            artifact, payload = await anyio.to_thread.run_sync(files.get, tenant_id, request.path_params["artifact_id"])
+            return ArtifactDownload(artifact, payload)
+        except (artifacts.InvalidPDF, ClientDisconnect):
+            return JSONResponse({"error": "invalid_pdf"}, status_code=400)
+        except artifacts.FileTooLarge:
+            return JSONResponse({"error": "file_too_large"}, status_code=413)
+        except artifacts.QuotaExceeded:
+            return JSONResponse({"error": "storage_quota_exceeded"}, status_code=507)
+        except FileNotFoundError:
+            return JSONResponse({"error": "artifact_not_found"}, status_code=404)
+        except file_lock.LockBusy:
+            return JSONResponse({"error": "artifact_storage_busy"}, status_code=503)
+
+    metadata = build_resource_metadata_url(AnyHttpUrl(f"{base_url}/mcp"))
+    protected = RequireAuthMiddleware(request_response(dispatch), [SCOPE], metadata)
+    return [
+        Route(artifacts.URL_PATH, endpoint=protected, methods=["POST"]),
+        Route(f"{artifacts.URL_PATH}/{{artifact_id}}", endpoint=protected, methods=["GET"]),
+    ]
+
+
+async def expire_artifacts(files):
+    while True:
+        try:
+            await anyio.to_thread.run_sync(files.sweep)
+        except OSError:
+            log.warning("Could not clean up expired artifacts")
+        await anyio.sleep(60)
+
+
 def flag(name):
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -614,11 +703,13 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         None,
     )
     apps = {}
+    audiences = {}
     security = transport_security(base_url)
     require_resource = flag(REQUIRE_RESOURCE_FLAG)
     for name, (office, served) in offices.items():
         path = f"/{name}/mcp" if name else "/mcp"
         resource = base_url + path
+        audiences[resource] = served
         routes += create_protected_resource_routes(
             resource_url=AnyHttpUrl(resource),
             authorization_servers=[issuer],
@@ -642,6 +733,9 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         endpoint = gate if open_tenant else RequireAuthMiddleware(gate, [SCOPE], metadata)
         routes.append(Mount(f"/{name}", app=endpoint) if name else Route("/mcp", endpoint=endpoint))
 
+    files = artifacts.ArtifactStore()
+    routes += artifact_routes(base_url, store, files, audiences, require_resource)
+
     @asynccontextmanager
     async def lifespan(_app):
         limits.size_tool_threads()
@@ -649,7 +743,12 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             for sub in apps.values():
                 await stack.enter_async_context(sub.router.lifespan_context(sub))
             await stack.enter_async_context(monitor.running())
-            yield
+            async with anyio.create_task_group() as background:
+                background.start_soon(expire_artifacts, files)
+                try:
+                    yield
+                finally:
+                    background.cancel_scope.cancel()
 
     middleware = [
         Middleware(AuthenticationMiddleware, backend=BearerAuthBackend(verifier)),
@@ -657,4 +756,5 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
     ]
     app = Starlette(routes=routes, middleware=middleware, lifespan=lifespan)
     app.state.monitor = monitor
+    app.state.artifacts = files
     return app, closers
