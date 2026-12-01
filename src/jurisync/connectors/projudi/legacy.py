@@ -199,25 +199,24 @@ class LegacyAdapter(base.Adapter):
                 raise base.ProjudiParseError("Projudi rejected a navigation link (_tj) for this session")
         return response
 
-    def _get_page(self, session, portal, url):
+    def _load_page(self, session, portal, url, method="GET", label="page", **kwargs):
+        """``(final url, page)`` of a portal URL that must answer 200."""
         config = portals.projudi(portal)
         base.require_portal_url(config, url)
-        response = self.request(session, portal, "GET", url[len(config.base_url) :])
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi page failed (HTTP {response.status_code})")
+        response = base.ok(self.request(session, portal, method, url[len(config.base_url) :], **kwargs), label)
         return response.url or url, parsers.decode(response.content)
 
     def _frame_pages(self, session, portal):
         """The portal root and the frames it points at, as ``[(url, html)]``."""
         config = portals.projudi(portal)
-        pages = [self._get_page(session, portal, config.base_url)]
+        pages = [self._load_page(session, portal, config.base_url)]
         for frame in soup(pages[0][1]).find_all(["frame", "iframe"], src=True):
             if len(pages) >= MAX_FRAME_PAGES:
                 break
             url = strip_path_params(urllib.parse.urljoin(pages[0][0], frame["src"]))
             if not url.startswith(config.base_url) or FORBIDDEN_LINK.search(url):
                 continue
-            pages.append(self._get_page(session, portal, url))
+            pages.append(self._load_page(session, portal, url))
         return pages
 
     def _menu_page(self, session, portal, labels):
@@ -225,7 +224,7 @@ class LegacyAdapter(base.Adapter):
         for page_url, html in self._frame_pages(session, portal):
             for text, url in page_links(html, page_url):
                 if url.startswith(config.base_url) and any(label.casefold() in text.casefold() for label in labels):
-                    return self._get_page(session, portal, url)
+                    return self._load_page(session, portal, url)
         raise base.ProjudiParseError(f"Projudi menu has none of the links {', '.join(labels)} for this session")
 
     def open_process(self, session, portal, process_number):
@@ -240,13 +239,11 @@ class LegacyAdapter(base.Adapter):
         base.require_portal_url(config, action)
         arguments = {"data": fields} if method == "post" else {"params": fields}
         response = self.request(session, portal, method.upper(), action[len(config.base_url) :], **arguments)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi process search failed (HTTP {response.status_code})")
-        result = parsers.decode(response.content)
+        result = parsers.decode(base.ok(response, "process search").content)
         if not DATE.search(result):  # a result list: open the one entry that carries this number, once
             for text, link in page_links(result, response.url or url):
                 if process_number in text and link.startswith(config.base_url):
-                    result = self._get_page(session, portal, link)[1]
+                    result = self._load_page(session, portal, link)[1]
                     break
         return parse_process(result, process_number)
 

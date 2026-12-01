@@ -253,9 +253,7 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
         rows, total, number = [], None, 1
         while True:
             path, fields = desk_fields(key, number, lists)
-            response = self.request(session, portal, "POST", path, data=fields)
-            if response.status_code != 200:
-                raise RuntimeError(f"Projudi desk list failed (HTTP {response.status_code})")
+            response = base.ok(self.request(session, portal, "POST", path, data=fields), "desk list")
             page = parse_desk_page(parsers.decode(response.content), kind)
             if any(page["checked"].get(name) != value for name, value in radios.items()):
                 raise base.ProjudiParseError("Projudi desk answered another filter than the one asked")

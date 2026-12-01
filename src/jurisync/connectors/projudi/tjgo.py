@@ -292,9 +292,7 @@ class TjgoAdapter(base.Adapter):
 
     def _page(self, response, label):
         """The decoded page of a 200 answer; a login form or "sessão expirada" means the session is gone."""
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi {label} failed (HTTP {response.status_code})")
-        html = parsers.decode(response.content)
+        html = parsers.decode(base.ok(response, label).content)
         if LOGIN_FIELDS.search(html) or tjgo_desk.is_expired(html):
             raise base.ProjudiSessionExpired("Projudi session expired")
         return html
@@ -563,18 +561,14 @@ class TjgoAdapter(base.Adapter):
         response = self.request(
             session, portal, "GET", "BuscaProcesso?PaginaAtual=9&PassoBusca=5&AJAX=AJAX", headers=XHR
         )
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi document index failed (HTTP {response.status_code})")
-        return parsers.parse_index(response.content)
+        return parsers.parse_index(base.ok(response, "document index").content)
 
     def movement_files(self, session, portal, movement_id):
         if not base.DOCUMENT_ID.fullmatch(movement_id or ""):
             raise ValueError("movement_id must be a numeric movement id from projudi_get_process")
         query = urllib.parse.urlencode({"AJAX": "ajax", "PaginaAtual": "8", "Id_Movimentacao": movement_id})
         response = self.request(session, portal, "GET", f"MovimentacaoArquivo?{query}", headers=XHR)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi movement files failed (HTTP {response.status_code})")
-        return parsers.parse_movement_files(response.content)
+        return parsers.parse_movement_files(base.ok(response, "movement files").content)
 
     def align_index(self, index, movements):
         return parsers.align_index(index, movements)

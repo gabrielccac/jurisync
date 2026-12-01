@@ -796,14 +796,14 @@ class TjamAdapter(legacy.LegacyAdapter):
     def _menu(self, session, portal):
         state = self._state(session)
         if not state.get("menu"):
-            _url, html = self._get_page(session, portal, portals.projudi(portal).url(POST_LOGON))
+            _url, html = self._load_page(session, portal, portals.projudi(portal).url(POST_LOGON))
             state["menu"] = menu_links(html)
         return state["menu"]
 
     def _entries(self, session, portal):
         state = self._state(session)
         if not state.get("entries"):
-            _url, html = self._get_page(session, portal, portals.projudi(portal).url(POST_LOGON))
+            _url, html = self._load_page(session, portal, portals.projudi(portal).url(POST_LOGON))
             state["entries"] = menu_entries(html)
         return state["entries"]
 
@@ -816,14 +816,14 @@ class TjamAdapter(legacy.LegacyAdapter):
             raise base.ProjudiParseError(f"Projudi menu has no '{section} / {label}' list for this session")
         if urllib.parse.urlsplit(path).path.lstrip("/") not in LIST_PAGES:
             raise base.ProjudiParseError(f"Projudi menu link '{label}' is not a list page")
-        _url, html = self._get_page(session, portal, config.url(path))
+        _url, html = self._load_page(session, portal, config.url(path))
         page = parse_list_page(html)
         action, fields = list_form(html, config)
         if instance != "1":
             if not any(name == "instancia" for name, _ in fields):
                 raise ValueError(f"the '{label}' list has no instance choice")
             fields = [(n, INSTANCES[instance] if n == "instancia" else v) for n, v in fields]
-            html = self._post_list(session, portal, action, fields)
+            _url, html = self._load_page(session, portal, action, "POST", "list page", data=fields)
             page = parse_list_page(html)
         rows = list(page["rows"])
         size = next((int(v) for n, v in fields if n.endswith("PageSize") and v.isdigit()), 0) or len(rows) or 1
@@ -831,7 +831,8 @@ class TjamAdapter(legacy.LegacyAdapter):
         pages = max(1, math.ceil(total / size))
         for number in range(2, min(pages, max_pages) + 1):
             fields = [(n, str(number) if n.endswith("PageNumber") else v) for n, v in fields]
-            rows.extend(parse_list_page(self._post_list(session, portal, action, fields))["rows"])
+            _url, html = self._load_page(session, portal, action, "POST", "list page", data=fields)
+            rows.extend(parse_list_page(html)["rows"])
         return {
             "section": section,
             "label": label,
@@ -842,13 +843,6 @@ class TjamAdapter(legacy.LegacyAdapter):
             "pages": pages,
             "rows": rows,
         }
-
-    def _post_list(self, session, portal, action, fields):
-        config = portals.projudi(portal)
-        response = self.request(session, portal, "POST", action[len(config.base_url) :], data=fields)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi list page failed (HTTP {response.status_code})")
-        return parsers.decode(response.content)
 
     def _awaiting(self, session, portal):
         """Process numbers with an intimação awaiting ciência, and whether that is all of them."""
@@ -899,7 +893,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         path = next((p for s, lbl, p in self._entries(session, portal) if (s, lbl) == HEARINGS_MENU), None)
         if path is None or urllib.parse.urlsplit(path).path.lstrip("/") != HEARINGS_PAGE:
             raise base.ProjudiParseError("Projudi menu has no 'Audiências / Listagem' for this session")
-        _url, html = self._get_page(session, portal, config.url(path))
+        _url, html = self._load_page(session, portal, config.url(path))
         action, fields = hearings_form(html, config)
         groups = []
         for instance in instances:
@@ -913,7 +907,8 @@ class TjamAdapter(legacy.LegacyAdapter):
             rows, total = [], 0
             for number in range(1, max_pages + 1):
                 fields["audienciaPageNumber"] = str(number)
-                page = parse_hearings_page(self._post_list(session, portal, action, list(fields.items())))
+                _url, html = self._load_page(session, portal, action, "POST", "list page", data=list(fields.items()))
+                page = parse_hearings_page(html)
                 total = page["total"]
                 rows.extend(page["rows"])
                 if not page["rows"] or len(rows) >= total:
@@ -938,9 +933,7 @@ class TjamAdapter(legacy.LegacyAdapter):
             response = self.request(
                 session, portal, "POST", RECENT_MOVEMENTS, data={**RECENT_FIELDS, "pageNumber": str(number)}
             )
-            if response.status_code != 200:
-                raise RuntimeError(f"Projudi desk movements failed (HTTP {response.status_code})")
-            page = parse_recent_movements(parsers.decode(response.content))
+            page = parse_recent_movements(parsers.decode(base.ok(response, "desk movements").content))
             total, window = page["total"], page["window"] or window
             if page["first"] is not None and page["first"] != len(rows) + 1:
                 break
@@ -970,7 +963,7 @@ class TjamAdapter(legacy.LegacyAdapter):
                 self._read_list(session, portal, PROCESS_SECTIONS[instance], label, max_pages=max_pages)
                 | {"instance": instance}
             )
-        _url, desk = self._get_page(session, portal, portals.projudi(portal).url(DESK))
+        _url, desk = self._load_page(session, portal, portals.projudi(portal).url(DESK))
         for group in groups:
             group["processes"] = group.pop("rows")
         return {
@@ -1002,17 +995,14 @@ class TjamAdapter(legacy.LegacyAdapter):
         if not path:
             missing = NotFoundError if menu_label == APPEAL_SEARCH_MENU else base.ProjudiParseError
             raise missing(f"Projudi menu has no '{menu_label}' search for this session")
-        url, html = self._get_page(session, portal, config.url(path))
+        url, html = self._load_page(session, portal, config.url(path))
         form = legacy.soup(html).find("form", attrs={"name": SEARCH_FORM})
         if form is None:
             raise base.ProjudiParseError("Projudi search page has no process search form")
         action = legacy.strip_path_params(urllib.parse.urljoin(url, form.get("action") or ""))
-        base.require_portal_url(config, action)
         data = {**legacy.hidden_fields(form), "filtroAdvogado": "qualquerAdvogado", **fields}
-        response = self.request(session, portal, "POST", action[len(config.base_url) :], data=data)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi process search failed (HTTP {response.status_code})")
-        return parsers.decode(response.content), response.url or action
+        result_url, result = self._load_page(session, portal, action, "POST", "process search", data=data)
+        return result, result_url
 
     def _found(self, portal, result, result_url, process_number, page):
         """The result's link to ``page`` whose text is the number (a recurso's adds its class, "... AI")."""
@@ -1037,7 +1027,7 @@ class TjamAdapter(legacy.LegacyAdapter):
             SEARCH_MENU,
             {"numeroProcesso": re.sub(r"\D", "", process_number), "flagNumeroProcessoUnico": "true"},
         )
-        page_url, page = self._get_page(
+        page_url, page = self._load_page(
             session, portal, self._found(portal, result, url, process_number, "processo.do")
         )
         process, files = parse_process_page(page, process_number)
@@ -1059,7 +1049,7 @@ class TjamAdapter(legacy.LegacyAdapter):
             APPEAL_SEARCH_MENU,
             {"numeroRecurso": re.sub(r"\D", "", process_number), "opcao": "ambos", "tipoCompetencia": ""},
         )
-        page_url, page = self._get_page(session, portal, self._found(portal, result, url, process_number, APPEAL_PAGE))
+        page_url, page = self._load_page(session, portal, self._found(portal, result, url, process_number, APPEAL_PAGE))
         process, files = parse_process_page(page, process_number)
         appeal = parse_appeal_page(page)
         for name, value in appeal.pop("fields").items():
@@ -1111,9 +1101,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         response = self.request(
             session, portal, "POST", path.removeprefix(portals.projudi(portal).root), data={"tipoLayout": "1"}
         )
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi movement intimações failed (HTTP {response.status_code})")
-        return parse_movement_intimations(parsers.decode(response.content))
+        return parse_movement_intimations(parsers.decode(base.ok(response, "movement intimações").content))
 
     def _parties(self, session, portal, page_url, page):
         """The parties tab: the process form posted with ``selectedIcon=tabPartes``. Best effort: [] when it differs."""
@@ -1140,9 +1128,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         response = self.request(
             session, portal, "POST", path.removeprefix(portals.projudi(portal).root), data={"tipoLayout": "1"}
         )
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi movement files failed (HTTP {response.status_code})")
-        return parse_movement_files(parsers.decode(response.content), str(movement_id))
+        return parse_movement_files(parsers.decode(base.ok(response, "movement files").content), str(movement_id))
 
     def fetch_index(self, session, portal):
         """One entry per movement with files, newest first, as the page lists them (one POST per movement)."""
