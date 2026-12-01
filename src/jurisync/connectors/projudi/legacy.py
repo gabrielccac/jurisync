@@ -64,6 +64,18 @@ class DocumentsBlocked(NotSupported):
     )
 
 
+def require_credentials(config, normalize=lambda value: "".join(value.split())):
+    """``(login, password)``, the login as ``normalize`` writes it; raises before any request when one is missing."""
+    username = normalize(config.env("USERNAME"))
+    password = config.env("PASSWORD")
+    missing = [config.env_name(name) for name, value in (("USERNAME", username), ("PASSWORD", password)) if not value]
+    if missing:
+        raise MissingCredentials(
+            f"precisa de login e senha da cliente: set {' and '.join(missing)} (Projudi {config.tribunal})"
+        )
+    return username, password
+
+
 def session_expired(html):
     """Whether a 200 page is the portal's "A sessao expirou" answer (visible text only, never script contents)."""
     text = " ".join(BeautifulSoup(SCRIPTS.sub(" ", COMMENT.sub(" ", html)), "html.parser").get_text(" ").split())

@@ -46,7 +46,7 @@ from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, parsers, tjgo_desk
-from jurisync.connectors.projudi.legacy import HumanVerificationRequired, MissingCredentials
+from jurisync.connectors.projudi.legacy import HumanVerificationRequired
 from jurisync.core import cnj, intimacao
 from jurisync.core.http import REDIRECTS, TIMEOUT, impersonate_for, log_request, require_url
 from jurisync.core.session_pool import LoginRejected, SessionExpired
@@ -227,17 +227,14 @@ class NotFoundError(ValueError):
 _state = weakref.WeakKeyDictionary()
 
 
+def _login(value):
+    username = "".join(value.split())
+    return re.sub(r"\D", "", username) if re.fullmatch(r"[\d.\-/]+", username) else username
+
+
 def login_credentials(config):
     """``(login, password)``: a ``UF000`` login or a CPF/CNPJ. Raises before any request when one is missing."""
-    username = "".join(config.env("USERNAME").split())
-    if re.fullmatch(r"[\d.\-/]+", username):
-        username = re.sub(r"\D", "", username)
-    password = config.env("PASSWORD")
-    missing = [config.env_name(name) for name, value in (("USERNAME", username), ("PASSWORD", password)) if not value]
-    if missing:
-        raise MissingCredentials(
-            f"precisa de login e senha da cliente: set {' and '.join(missing)} (Projudi {config.tribunal})"
-        )
+    username, password = legacy.require_credentials(config, _login)
     if not USERNAME_PATTERN.fullmatch(username) or len(password) > 30:
         raise ValueError(f"{config.env_name('USERNAME')} must be a UF000 login or a CPF/CNPJ; password up to 30 chars")
     return username, password

@@ -35,7 +35,6 @@ from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, parsers
-from jurisync.connectors.projudi.legacy import MissingCredentials
 from jurisync.core import tencent_captcha
 from jurisync.core.http import REDIRECTS, TIMEOUT, impersonate_for, log_request
 from jurisync.core.session_pool import LoginFailed, LoginRejected
@@ -56,13 +55,7 @@ CAPTCHA_ALERT = re.compile(r"captcha|verifica[cç][aã]o", re.I)
 
 def login_credentials(config):
     """``(login, password)``; raises before any request when one is missing."""
-    username = "".join(config.env("USERNAME").split())
-    password = config.env("PASSWORD")
-    missing = [config.env_name(name) for name, value in (("USERNAME", username), ("PASSWORD", password)) if not value]
-    if missing:
-        raise MissingCredentials(
-            f"precisa de login e senha da cliente: set {' and '.join(missing)} (Projudi {config.tribunal})"
-        )
+    username, password = legacy.require_credentials(config)
     if len(username) > MAX_FIELD or len(password) > MAX_FIELD:
         raise ValueError(f"{config.env_name('USERNAME')} and the password must have up to {MAX_FIELD} characters")
     return username, password

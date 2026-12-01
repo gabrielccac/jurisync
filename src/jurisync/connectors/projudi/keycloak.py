@@ -84,13 +84,7 @@ def sso_for(config):
 
 def login_credentials(config):
     """``(username, password)`` from the customer's configuration; raises before any request when one is missing."""
-    username = re.sub(r"[.\-/\s]", "", config.env("USERNAME")).upper()
-    password = config.env("PASSWORD")
-    missing = [config.env_name(name) for name, value in (("USERNAME", username), ("PASSWORD", password)) if not value]
-    if missing:
-        raise MissingCredentials(
-            f"precisa de login e senha da cliente: set {' and '.join(missing)} (Projudi {config.tribunal})"
-        )
+    username, password = legacy.require_credentials(config, lambda value: re.sub(r"[.\-/\s]", "", value).upper())
     if not USERNAME_PATTERN.fullmatch(username):
         raise ValueError(f"{config.env_name('USERNAME')} must be a CPF (11 digits) or a CNPJ")
     return username, password
