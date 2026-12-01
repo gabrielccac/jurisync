@@ -87,11 +87,6 @@ def config():
 # --- Login ----------------------------------------------------------------------------------------------------------
 
 
-def load_certificate(*, pin=None, p12_path=None):
-    """``(key, cert, chain)`` of the A1: ``STJ_A1_P12``/``STJ_A1_PIN`` when set, otherwise the shared PJe A1."""
-    return certificate.load_configured(config().env_prefix, pin=pin, p12_path=p12_path)
-
-
 def holder_cpf(cert):
     """The CPF of an ICP-Brasil e-CPF: the digits after ``:`` in its common name."""
     from cryptography.x509.oid import NameOID
@@ -136,7 +131,7 @@ def check_registered(http, cpf):
 
 def login(*, pin=None, p12_path=None, http=None):
     """Log in with the A1 over mutual TLS and return a ``StjSession``. Never proceeds to the CPE registration."""
-    key, cert, chain = load_certificate(pin=pin, p12_path=p12_path)
+    key, cert, chain = certificate.load_configured(config().env_prefix, pin=pin, p12_path=p12_path)
     cpf = holder_cpf(cert)
     http = http or requests.Session()
     headers = {"Accept": "application/json, text/plain, */*", "Origin": CPE, "Referer": f"{CPE}/"}
@@ -233,10 +228,6 @@ def list_processes(session, status="T", page=0, page_size=20):
     return get_json(session, "/api/advogados/processosFiltro", method="POST", body=body, empty=[]) or []
 
 
-def records_by_cnj(session, digits):
-    return get_json(session, "/api/processo/getNumeroRegistroByNumeroUnico", params={"numeroUnico": digits}, empty=[])
-
-
 def records_by_class(session, sigla, numero):
     """Registrations of a class and number. The CPE app sends the class upper-cased (``ARESP``) and gets back a
     registration string or a list of them."""
@@ -250,20 +241,8 @@ def records_by_class(session, sigla, numero):
     return [row if isinstance(row, dict) else {"numeroRegistro": str(row)} for row in found]
 
 
-def process(session, registro):
-    return get_json(session, f"/api/processo/{registro}", params={"chaveDeAcesso": ""})
-
-
-def phases(session, registro):
-    return get_json(session, f"/api/processo/{registro}/faseprocessoext", params={"chaveDeAcesso": ""}, empty=[])
-
-
 def parties(session, registro):
     return get_json(session, f"/api/processo/{registro}/partesadvogados", params={"chaveDeAcesso": ""}, empty=[])
-
-
-def index(session, registro):
-    return get_json(session, f"/api/processo/{registro}/indiceprocesso", empty=[])
 
 
 def oabs(session):
@@ -285,18 +264,6 @@ def oab_key(code):
     return (match[1], int(match[2]), match[3]) if match else code
 
 
-def tramitacao_counts(session, oab):
-    """``GET /advogados/{oab}/qtdprocessotramitacao``: ``[{"tramitando": "S"|"N", "qtd": n}]``."""
-    return get_json(session, f"/api/advogados/{oab}/qtdprocessotramitacao", empty=[]) or []
-
-
-def interest_processes(session, oab, page=1, page_size=20):
-    """The processes the lawyer follows without being a party's lawyer ("Meus interesses")."""
-    return get_json(
-        session, f"/api/advogados/{oab}/processosInteresse", params={"page": page, "offset": page_size}, empty=[]
-    )
-
-
 def open_vistas(session, registro, seqs):
     """``GET /processo/{registro}/vistasEmAberto``: open vistas (the lawyer's deadline to answer) for the parties
     ``seqs`` (the ``seq`` of each party, not ``seqParteProcesso``). Reading it records nothing."""
@@ -304,15 +271,6 @@ def open_vistas(session, registro, seqs):
         return []
     values = ",".join(str(seq) for seq in seqs)
     return get_json(session, f"/api/processo/{registro}/vistasEmAberto", params={"values": values}, empty=[]) or []
-
-
-def next_message(session):
-    """The portal's next unread notice to the lawyer, or ``None``. Marking it read is a POST this module refuses."""
-    return get_json(session, "/api/mensagens/proxima", empty=None)
-
-
-def publications(session, oab, page=1, page_size=20):
-    return get_json(session, f"/api/advogados/{oab}/publicacoes", params={"page": page, "offset": page_size}, empty=[])
 
 
 def download_piece(session, registro, sequencial_peca):

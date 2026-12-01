@@ -23,7 +23,7 @@ from jurisync.connectors.stj import client, parsers
 from jurisync.core import certificate, intimacao
 from jurisync.core.ciencia import NONE, report
 from jurisync.core.document_text import extract_document_text
-from jurisync.core.documents import MAX_DOCUMENTS, validate_document_ids
+from jurisync.core.documents import MAX_DOCUMENTS, file_format, validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.mcp import READ_ONLY, SAVES_FILE, JurisyncServer, serve, tool_errors
 from jurisync.core.responses import DATES, ENVELOPE, fitted, listing
@@ -74,7 +74,12 @@ def resolve(session, reference):
     kind, value = parsers.classify(reference)
     if kind == "registro":
         return value, []
-    rows = client.records_by_cnj(session, value) if kind == "cnj" else client.records_by_class(session, *value)
+    if kind == "cnj":
+        rows = client.get_json(
+            session, "/api/processo/getNumeroRegistroByNumeroUnico", params={"numeroUnico": value}, empty=[]
+        )
+    else:
+        rows = client.records_by_class(session, *value)
     rows = [row for row in rows or [] if isinstance(row, dict) and row.get("numeroRegistro")]
     if not rows:
         raise ValueError(f"No STJ process for {reference!r}")
@@ -84,7 +89,7 @@ def resolve(session, reference):
 
 def load_process(session, reference, *, details=True, documents=True):
     registro, related = resolve(session, reference)
-    data = client.process(session, registro)
+    data = client.get_json(session, f"/api/processo/{registro}", params={"chaveDeAcesso": ""})
     if not isinstance(data, dict) or not data.get("numeroRegistro"):
         raise ValueError(f"No STJ process for {reference!r}")
     result = {"success": True, **parsers.cover(data)}
@@ -92,9 +97,13 @@ def load_process(session, reference, *, details=True, documents=True):
         result["relatedRecords"] = related
     if details:
         result["parties"] = parsers.party_groups(client.parties(session, registro))
-        result["phases"] = [parsers.phase(row) for row in client.phases(session, registro) or []]
+        phases = client.get_json(
+            session, f"/api/processo/{registro}/faseprocessoext", params={"chaveDeAcesso": ""}, empty=[]
+        )
+        result["phases"] = [parsers.phase(row) for row in phases or []]
     if documents:
-        result["documents"] = parsers.pieces(client.index(session, registro))
+        index = client.get_json(session, f"/api/processo/{registro}/indiceprocesso", empty=[])
+        result["documents"] = parsers.pieces(index)
     result["ciencia"] = report(NONE)
     result["notice"] = UNTRUSTED
     return registro, result
@@ -123,12 +132,6 @@ def _known_pieces(session, reference, document_ids):
     return registro, process, known
 
 
-def _file_format(content, content_type):
-    if content.lstrip().startswith(b"%PDF-") or "pdf" in (content_type or "").casefold():
-        return "pdf"
-    return "html" if "html" in (content_type or "").casefold() else "other"
-
-
 def read_documents(session, reference, document_ids):
     registro, process, known = _known_pieces(session, reference, document_ids)
     number = process.get("cnj") or ""
@@ -155,7 +158,7 @@ def read_documents(session, reference, document_ids):
         result.update(
             {
                 "extractionStatus": status,
-                "format": _file_format(content, content_type),
+                "format": file_format(content, content_type),
                 "bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
                 "text": text[:MAX_TEXT_CHARACTERS],
@@ -180,7 +183,7 @@ def download_document(session, reference, document_id):
     if content is None:
         return {"success": True, "id": document_id, "type": piece["type"], "saved": False, "reason": content_type,
                 "ciencia": report(NONE)}  # fmt: skip
-    kind = _file_format(content, content_type)
+    kind = file_format(content, content_type)
     extension = {"pdf": "pdf", "html": "html"}.get(kind, "bin")
     return {
         "success": True,
@@ -204,7 +207,8 @@ def list_publications(session, oab, page, page_size):
     elif not codes:
         raise ValueError("The logged-in lawyer has no OAB registered in the STJ CPE")
     oab = oab or codes[0]
-    rows = client.publications(session, oab, page, page_size) or []
+    params = {"page": page, "offset": page_size}
+    rows = client.get_json(session, f"/api/advogados/{oab}/publicacoes", params=params, empty=[]) or []
     numbers = {}
     if rows:
         for row in client.list_processes(session, "T", 0, NUMBERS_PAGE):
@@ -239,10 +243,14 @@ def get_counters(session):
     codes = client.oabs(session)
     if not codes:
         raise ValueError("The logged-in lawyer has no OAB registered in the STJ CPE")
-    per_oab = [{"oab": code, **parsers.tramitacao(client.tramitacao_counts(session, code))} for code in codes]
+    per_oab = []
+    for code in codes:
+        counts = client.get_json(session, f"/api/advogados/{code}/qtdprocessotramitacao", empty=[]) or []
+        per_oab.append({"oab": code, **parsers.tramitacao(counts)})
     rows = _active_rows(session)
-    interest = client.interest_processes(session, codes[0]) or []
-    message = client.next_message(session)
+    path = f"/api/advogados/{codes[0]}/processosInteresse"
+    interest = client.get_json(session, path, params={"page": 1, "offset": 20}, empty=[]) or []
+    message = client.get_json(session, "/api/mensagens/proxima")
     vistas = _vistas_of(session, rows, codes[0])
     return {
         "success": True,
