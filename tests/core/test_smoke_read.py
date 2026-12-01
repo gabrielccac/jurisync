@@ -293,3 +293,92 @@ def test_every_fixed_code_is_known():
         pending += current.__subclasses__()
     assert {cls.code for cls in classes} | set(REASONS) <= smoke_read.KNOWN_CODES
     assert smoke_read.code("[busy] outra chamada", "tool_error") == "busy"
+
+
+def fixed_codes_in_the_code():
+    """Every code the connectors of the planned systems (and ``core``) raise with, read from their source: a
+    ``code=``/``reason=`` keyword, a ``code`` class attribute, the ``reason``/``code`` default of an ``__init__``, the reason given to
+    ``EsajBlocked`` and a ``"[code] text"`` literal."""
+    import ast
+    import re
+    from pathlib import Path
+
+    import jurisync
+
+    root = Path(jurisync.__file__).parent
+    found = set()
+    folders = [root / "core", *(root / "connectors" / system for system in smoke_read.PLANS)]
+    for path in (path for folder in folders for path in folder.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            values = []
+            if isinstance(node, ast.Call):
+                values += [item.value for item in node.keywords if item.arg in ("code", "reason")]
+                name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if name == "EsajBlocked" and len(node.args) > 1:
+                    values.append(node.args[1])
+            elif isinstance(node, ast.Assign) and any(getattr(item, "id", "") == "code" for item in node.targets):
+                values.append(node.value)
+            elif isinstance(node, ast.FunctionDef) and node.name == "__init__":  # an error's default reason
+                spec = node.args
+                positional = [*spec.posonlyargs, *spec.args][
+                    len(spec.posonlyargs) + len(spec.args) - len(spec.defaults) :
+                ]
+                pairs = [
+                    *zip(positional, spec.defaults, strict=True),
+                    *zip(spec.kwonlyargs, spec.kw_defaults, strict=True),
+                ]
+                values += [value for item, value in pairs if value is not None and item.arg in ("code", "reason")]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if match := re.match(r"\[([a-z0-9_]+)\] \S", node.value):
+                    found.add(match.group(1))
+            found |= {item.value for item in values if isinstance(item, ast.Constant) and isinstance(item.value, str)}
+    return found - {""}
+
+
+def test_every_code_the_planned_connectors_raise_with_is_known():
+    found = fixed_codes_in_the_code()
+    assert {"captcha_required", "flow_required", "otp_refused", "not_available"} <= found  # the scan reads them
+    assert found - smoke_read.KNOWN_CODES == set()
+
+
+def test_esaj_captcha_and_flow_refusals_keep_their_own_codes():
+    from jurisync.connectors.esaj import common, server
+
+    for reason in ("captcha_required", "flow_required"):
+        text = str(server.refusal(common.EsajBlocked("Fulana de Tal, OAB 12345", reason)))
+        assert smoke_read.code(text, "tool_error") == reason
+        assert (
+            smoke_read.saved(smoke_read.Read("esaj_list_processes", "falha", smoke_read.code(text, "x")))["code"]
+            == reason
+        )
+
+
+def test_the_pje_counters_keep_the_bucket_counts_by_fixed_keys_only():
+    answer = {
+        "success": True,
+        "portal": "trf1-1g",
+        "panel_url": "https://pje1g.trf1.jus.br/painel?Fulana",
+        "buckets": [
+            {"index": "0", "label": "Pendentes de ciência ou de resposta", "count": 5, "situacao": None},
+            {"index": "1", "label": "Apenas pendentes de ciência", "count": 3, "situacao": "aguardando_ciencia"},
+            {"index": "2", "label": "Prazo vencido Fulana", "count": 2, "situacao": "prazo_vencido"},
+            {"index": "3", "label": "Sem prazo", "count": 0, "situacao": "sem_prazo"},
+            {"index": "4", "label": "Rótulo livre", "count": "12"},
+        ],
+        "notifications": [],
+    }
+    read = smoke_read.Read("pje_get_counters", "ok", "", 1.0, smoke_read.counts(answer))
+    saved = smoke_read.saved(read)
+    assert saved["counts"] == {
+        "buckets": 5,
+        "bucket:total": 10,
+        "bucket:sem_situacao": 5,
+        "bucket:aguardando_ciencia": 3,
+        "bucket:prazo_vencido": 2,
+        "bucket:sem_prazo": 0,
+    }
+    text = json.dumps(saved, ensure_ascii=False)
+    for portal_text in ("Pendentes", "Fulana", "Rótulo", "pje1g", "label"):
+        assert portal_text not in text
+    hostile = smoke_read.Read("pje_get_counters", "ok", "", 1.0, {"bucket:Fulana": 3, "bucket:total": "x"})
+    assert smoke_read.saved(hostile)["counts"] == {}

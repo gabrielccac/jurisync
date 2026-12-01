@@ -67,17 +67,26 @@ COUNT_KEYS = frozenset(
     {
         "returned", "total", "count", "active", "closed", "dueToday",
         "items", "counters", "movements", "communications", "processes", "intimacoes", "instances", "lists", "oabs",
-        "panel", "menu",
+        "panel", "menu", "buckets",
     }
 )  # fmt: skip
+# The keys a read derives from the PJe counters (``buckets``: the portal's label of each is dropped): the items summed
+# over every bucket (``bucket:total``) and by the situação the bucket's rows have (``bucket:<situacao>``, names of
+# ``core.intimacao.SITUATIONS``; ``bucket:sem_situacao`` for a bucket whose rows differ).
+BUCKET_KEYS = frozenset({"total", "sem_situacao", *intimacao.SITUATIONS})
 # The codes a read may keep, all fixed by Jurisync: the login reasons (``session_pool.REASONS``), the tool error codes
-# (``core.errors``: its classes, ``describe`` and the codes connectors raise with) and this module's own. Any other
+# (``core.errors``: its classes, ``describe`` and the codes connectors raise with, read from their code by
+# tests/core/test_smoke_read.py) and this module's own. Any other
 # text in the shape of a code (``[x] y``) may be a portal's or a name: it becomes the step's fixed fallback.
 TOOL_CODES = frozenset(
     {
         "request_failed", "invalid_input", "not_found", "portal_error", "not_supported", "portal_unavailable",
         "not_configured", "not_enabled", "writes_disabled", "not_available", "device_verified", "busy", "refused",
         "local_error", "invalid_request", "process_not_found",
+        # The refusals the planned tools raise with a fixed reason: e-SAJ's (``esaj.common.EsajBlocked``: its
+        # default, captcha, password, receipt, access limit, timeout, rate) and the PJe ciência check.
+        "flow_required", "captcha_required", "password_required", "receipt_required", "access_limit",
+        "portal_timeout", "rate_limited", "ciencia_unchecked",
     }
 )  # fmt: skip
 OWN_CODES = frozenset(
@@ -130,7 +139,8 @@ def _number(value):
 def counts(answer):
     """The counts of an answer, only under ``COUNT_KEYS``: how many items a top-level list has, a top-level number, or
     a group of numbers summed; and, over the items of the lists, how many are in each ``situacao``
-    (``situacao:<name>``, names of ``core.intimacao.SITUATIONS`` only). No other key and no text is kept."""
+    (``situacao:<name>``, names of ``core.intimacao.SITUATIONS`` only); for the PJe counters, the items of the buckets
+    by ``BUCKET_KEYS`` (``bucket:<name>``). No other key and no text is kept."""
     found = {}
     for key, value in (answer or {}).items() if isinstance(answer, dict) else ():
         if key not in COUNT_KEYS:
@@ -139,7 +149,11 @@ def counts(answer):
             found[key] = len(value)
             for item in value:
                 situation = item.get("situacao") if isinstance(item, dict) else None
-                if situation in intimacao.SITUATIONS:
+                if key == "buckets":
+                    if isinstance(item, dict) and _number(item.get("count")):
+                        for name in ("total", situation if situation in intimacao.SITUATIONS else "sem_situacao"):
+                            found[f"bucket:{name}"] = found.get(f"bucket:{name}", 0) + item["count"]
+                elif situation in intimacao.SITUATIONS:
                     found[f"situacao:{situation}"] = found.get(f"situacao:{situation}", 0) + 1
         elif _number(value):
             found[key] = value
@@ -236,7 +250,10 @@ def saved(item):
         "seconds": item.seconds,
         "counts": counts(item.counts) | {
             key: value for key, value in item.counts.items()
-            if key.startswith("situacao:") and key[9:] in intimacao.SITUATIONS and _number(value)
+            if _number(value) and (
+                (key.startswith("situacao:") and key[9:] in intimacao.SITUATIONS)
+                or (key.startswith("bucket:") and key[7:] in BUCKET_KEYS)
+            )
         },
         "ciencia": [state for state in item.ciencia if state in ciencia.STATES],
     }  # fmt: skip
