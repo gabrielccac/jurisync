@@ -1,11 +1,15 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from threading import Event
 from unittest import mock
 
+import anyio
 from pypdf import PdfWriter
+from starlette.requests import Request
 from starlette.testclient import TestClient
 
+from jurisync.hosted import app as hosted
 from jurisync.hosted.app import DEV_FLAG, REQUIRE_RESOURCE_FLAG, build_app
 
 from .test_office_endpoint import OfficeCase
@@ -99,6 +103,73 @@ class ArtifactRoutesTest(OfficeCase):
             self.assertEqual(too_large.status_code, 413)
             self.assertEqual(client.post(PATH, content=self.data, headers=headers).status_code, 201)
             self.assertEqual(client.post(PATH, content=self.data, headers=headers).status_code, 507)
+
+    def pause_upload_body(self, reached, resume):
+        original = Request.stream
+        data = self.data
+
+        async def stream(request):
+            if request.url.path == PATH and request.headers.get("x-test-pause"):
+                yield data[:100]
+                reached.set()
+                while not resume.is_set():
+                    await anyio.sleep(0.01)
+                yield data[100:]
+            else:
+                async for chunk in original(request):
+                    yield chunk
+
+        return mock.patch.object(Request, "stream", stream)
+
+    def test_upload_streams_to_disk_and_removes_partial_body_after_deadline(self):
+        reached, resume = Event(), Event()
+        with (
+            self.pause_upload_body(reached, resume),
+            mock.patch.object(hosted, "UPLOAD_BODY_TIMEOUT", 1, create=True),
+            TestClient(self.app, base_url=BASE) as client,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            owner = {**self.bearer(client), **PDF_HEADERS}
+            upload = pool.submit(client.post, PATH, headers={**owner, "X-Test-Pause": "1"})
+            try:
+                self.assertTrue(reached.wait(3))
+                self.files.sweep()
+                paths = list(self.files.root.glob("*/upload-*/file"))
+                self.assertEqual([path.read_bytes() for path in paths], [self.data[:100]])
+                response = upload.result(timeout=3)
+                self.assertEqual((response.status_code, response.json()), (408, {"error": "upload_timeout"}))
+                self.assertFalse(list(self.files.root.glob("*/*/file")))
+                self.assertEqual(client.post(PATH, content=self.data, headers=owner).status_code, 201)
+            finally:
+                resume.set()
+
+    def test_upload_slots_are_bounded_by_office_and_global_deadlines(self):
+        reached, resume = Event(), Event()
+        for global_slots, other_status in ((2, 201), (1, 429)):
+            with (
+                self.subTest(global_slots=global_slots),
+                self.pause_upload_body(reached, resume),
+                mock.patch.object(hosted, "OFFICE_UPLOAD_SLOTS", 1, create=True),
+                mock.patch.object(hosted, "GLOBAL_UPLOAD_SLOTS", global_slots, create=True),
+                mock.patch.object(hosted, "UPLOAD_SLOT_TIMEOUT", 0.2, create=True),
+                mock.patch.dict("os.environ", {REQUIRE_RESOURCE_FLAG: ""}),
+            ):
+                app, _ = build_app(BASE, self.store, self.vault, ())
+                app.state.artifacts.root = self.files.root
+                with TestClient(app, base_url=BASE) as client, ThreadPoolExecutor(max_workers=1) as pool:
+                    owner = {**self.bearer(client, resource=None), **PDF_HEADERS}
+                    other = {**self.bearer(client, tenant="office-b", resource=None), **PDF_HEADERS}
+                    upload = pool.submit(client.post, PATH, headers={**owner, "X-Test-Pause": "1"})
+                    try:
+                        self.assertTrue(reached.wait(3))
+                        retry = client.post(PATH, content=self.data, headers=owner)
+                        self.assertEqual((retry.status_code, retry.json()), (429, {"error": "upload_busy"}))
+                        self.assertEqual(client.post(PATH, content=self.data, headers=other).status_code, other_status)
+                    finally:
+                        resume.set()
+                    self.assertEqual(upload.result(timeout=5).status_code, 201)
+                reached.clear()
+                resume.clear()
 
     def test_hosted_lifespan_cleans_up_expired_payloads(self):
         now = 1_000

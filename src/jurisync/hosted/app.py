@@ -19,8 +19,8 @@ import inspect
 import logging
 import os
 import time
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from io import BytesIO
+from collections import Counter
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, suppress
 from urllib.parse import quote, unquote, urlsplit
 
 import anyio
@@ -522,22 +522,53 @@ class ArtifactDownload(StreamingResponse):
                 await super().__call__(scope, receive, send)
 
 
+OFFICE_UPLOAD_SLOTS = 2
+GLOBAL_UPLOAD_SLOTS = 8
+UPLOAD_SLOT_TIMEOUT = 2
+UPLOAD_BODY_TIMEOUT = 60
+
+
 async def upload_artifact(request, files, tenant):
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != artifacts.PDF:
         return JSONResponse({"error": "expected_application_pdf"}, status_code=415)
-    with BytesIO() as body:
-        async for chunk in request.stream():
-            if body.tell() + len(chunk) > files.max_bytes:
-                raise artifacts.FileTooLarge
-            body.write(chunk)
-        body.seek(0)
+    cleanup = ExitStack()
+    try:
+        upload = await anyio.to_thread.run_sync(cleanup.enter_context, files.stage(tenant))
+        with anyio.move_on_after(UPLOAD_BODY_TIMEOUT) as deadline:
+            async for chunk in request.stream():
+                if chunk:
+                    await anyio.to_thread.run_sync(upload.write, chunk)
+        if deadline.cancel_called:
+            return JSONResponse({"error": "upload_timeout"}, status_code=408)
         filename = unquote(request.headers.get("x-filename", ""))
-        artifact = await anyio.to_thread.run_sync(files.put, tenant, filename, body)
+        artifact = await anyio.to_thread.run_sync(files.commit, upload, filename)
+    finally:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(cleanup.close)
     return JSONResponse(artifact.metadata(), status_code=201, headers={"Cache-Control": "no-store"})
 
 
 def artifact_routes(base_url, store, files, audiences, require_resource):
-    upload_slots = anyio.CapacityLimiter(4)
+    global_slots = anyio.CapacityLimiter(GLOBAL_UPLOAD_SLOTS)
+    office_slots: dict[str, anyio.CapacityLimiter] = {}
+    office_requests: Counter[str] = Counter()
+
+    async def upload(request, tenant_id):
+        if tenant_id not in office_slots:
+            office_slots[tenant_id] = anyio.CapacityLimiter(OFFICE_UPLOAD_SLOTS)
+        office_requests[tenant_id] += 1
+        try:
+            async with AsyncExitStack() as slots:
+                with anyio.move_on_after(UPLOAD_SLOT_TIMEOUT) as deadline:
+                    await slots.enter_async_context(office_slots[tenant_id])
+                    await slots.enter_async_context(global_slots)
+                if deadline.cancel_called:
+                    return JSONResponse({"error": "upload_busy"}, status_code=429, headers={"Retry-After": "2"})
+                return await upload_artifact(request, files, tenant_id)
+        finally:
+            office_requests[tenant_id] -= 1
+            if office_requests[tenant_id] == 0:
+                del office_requests[tenant_id], office_slots[tenant_id]
 
     async def dispatch(request):
         user = request.user
@@ -555,10 +586,11 @@ def artifact_routes(base_url, store, files, audiences, require_resource):
             return JSONResponse({"error": "insufficient_scope"}, status_code=403)
         try:
             if request.method == "POST":
-                async with upload_slots:
-                    return await upload_artifact(request, files, tenant_id)
+                return await upload(request, tenant_id)
             artifact, payload = await anyio.to_thread.run_sync(files.get, tenant_id, request.path_params["artifact_id"])
             return ArtifactDownload(artifact, payload)
+        except artifacts.PDFValidationFailed:
+            return JSONResponse({"error": "pdf_validation_failed"}, status_code=422)
         except (artifacts.InvalidPDF, ClientDisconnect):
             return JSONResponse({"error": "invalid_pdf"}, status_code=400)
         except artifacts.FileTooLarge:
@@ -569,6 +601,8 @@ def artifact_routes(base_url, store, files, audiences, require_resource):
             return JSONResponse({"error": "artifact_not_found"}, status_code=404)
         except file_lock.LockBusy:
             return JSONResponse({"error": "artifact_storage_busy"}, status_code=503)
+        except OSError:
+            return JSONResponse({"error": "artifact_storage_unavailable"}, status_code=503)
 
     metadata = build_resource_metadata_url(AnyHttpUrl(f"{base_url}/mcp"))
     protected = RequireAuthMiddleware(request_response(dispatch), [SCOPE], metadata)
