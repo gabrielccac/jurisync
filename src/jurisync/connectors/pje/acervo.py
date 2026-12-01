@@ -48,7 +48,6 @@ TENCENT = re.compile(r"executarTencentCaptcha\s*\(|tencentCaptchaTicket")
 MAX_NODES = 60
 BOX = re.compile(r"^formAbaAcervo:trAc:([^:]+):([^:]+)::cxItem$")
 SCROLLER = re.compile(rf"^{LISTING}:tbProcessos:sc\w+$")
-TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 PROCESS = cnj.WORD
 ROW = re.compile(rf"^{LISTING}:tbProcessos:(\d+):")
 DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
@@ -323,7 +322,7 @@ def parse_listing(html):
     body = soup.find(id=f"{LISTING}:tbProcessos:tb")
     rows = [parse_row(row) for row in body.find_all("tr", recursive=False)] if body else []
     footer = soup.find(id=f"{LISTING}:tbProcessos")
-    total = TOTAL.search(_clean(footer)) if footer else None
+    total = jsf.TOTAL.search(_clean(footer)) if footer else None
     scroller = None
     for node in soup.find_all(id=SCROLLER):
         script = node.find("script")

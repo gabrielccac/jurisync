@@ -23,6 +23,7 @@ LOGIN_LOCATION = re.compile(r"login|/auth/realms/", re.I)  # PJe's own login.sea
 
 
 NO_PERMISSION = re.compile(r"sem\s+permiss[ãa]o\s+para\s+acessar\s+a\s+p[áa]gina", re.I)
+TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 
 
 class Redirected(RuntimeError):
@@ -63,6 +64,11 @@ def view_state(html, label="PJe response"):
     return page_state(html, label)[0]
 
 
+def node_text(node):
+    """A node's text with its whitespace, non-breaking spaces included, collapsed to single spaces."""
+    return " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
+
+
 def form_fields(html, form_id):
     """The form's submittable fields, minus buttons and JS-only link helpers."""
     form = BeautifulSoup(html, "html.parser").find("form", id=form_id)
@@ -77,6 +83,19 @@ def form_fields(html, form_id):
     fields[form_id] = form_id
     fields["autoScroll"] = ""
     return fields
+
+
+def navbar_tab_request(detail_html, control):
+    """The AJAX form body that opens the process page's tab ``control``, as the browser sends it."""
+    fields = form_fields(detail_html, "navbar")
+    state, _ = page_state(detail_html, "PJe process page")
+    return {
+        "AJAXREQUEST": "_viewRoot",
+        **fields,
+        "javax.faces.ViewState": state,
+        control: control,
+        "AJAX:EVENTS_COUNT": "1",
+    }
 
 
 def field(soup, suffix, tag="input"):
