@@ -3,7 +3,7 @@
 import unittest
 from decimal import Decimal
 
-from jurisync.workflows.petitions import calc
+from jurisync.workflows.filing import calc
 
 
 class MoneyTest(unittest.TestCase):

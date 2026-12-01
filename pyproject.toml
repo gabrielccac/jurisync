@@ -11,6 +11,7 @@ dependencies = [
   "beautifulsoup4==4.15.0",
   "cryptography==50.0.2",
   "curl_cffi==0.16.2",
+  "defusedxml==0.7.1",
   "mcp==2.3.0",
   "pdf-inspector==1.25.2",
   "keyring==25.7.0",

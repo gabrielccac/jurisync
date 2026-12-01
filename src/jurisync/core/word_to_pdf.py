@@ -10,7 +10,9 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from xml.dom import Node, minidom
+from xml.dom import Node
+
+from defusedxml import minidom
 
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 VOLATILE = re.compile(r"^\s*(?:DATE|TIME)\b", re.I)
@@ -28,7 +30,7 @@ def _text(node):
 
 
 def freeze_xml(data):
-    document = minidom.parseString(data)
+    document = minidom.parseString(data, forbid_dtd=True)
     stack = []
     remove = []
     simple = []

@@ -25,8 +25,8 @@ from typing import Any
 from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.pdf import analyze_document, available_path
 from jurisync.core.word_to_pdf import convert_word_to_pdf
-from jurisync.workflows.petitions.calc import digits, money
 
+from .calc import digits, money
 from .classify import claim_value_candidates, classify_document, cpf_candidates, document_kind, needs_review
 from .profile import load_profile
 from .split import split_pdf
