@@ -173,6 +173,7 @@ def get_process(portal, number, instancia="1g", code=None, offset=0, check=None)
     scope = (portal, number, instancia, code)
     with tool_errors("e-SAJ"):
         process.validate_continuation(offset, check)
+    budget = process.MovementBudget()
 
     def read(session):
         state = intimacoes.check_ciencia(session, portal, number)
@@ -183,7 +184,9 @@ def get_process(portal, number, instancia="1g", code=None, offset=0, check=None)
         detail = process.load_process(session, portal, number, instancia, code, public=True, defer_movements=True)
         return {**detail, "ciencia": public.ciencia_block()}
 
-    return public_call(portal, read, anonymous, render=lambda answer: process.page(answer, scope, offset, check))
+    return public_call(
+        portal, read, anonymous, render=lambda answer: process.page(answer, scope, offset, check, budget=budget)
+    )
 
 
 def create_server(keys=None):

@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync.connectors.esaj import base, common, intimacoes, parsers, process, public, search, server
 from jurisync.core.responses import BUDGET, compact
-from jurisync.core.session_pool import MissingLogin
+from jurisync.core.session_pool import MissingLogin, SessionPool
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NUMBER = "0000001-00.2026.8.26.0001"
@@ -345,7 +345,7 @@ def movement_history(monkeypatch, pages, *, text=lambda i: f"Movimento {i}"):
     monkeypatch.setattr(search, "consult", lambda *a, **k: reply(f'<span id="numeroProcesso">{NUMBER}</span>'))
     asked = []
 
-    def request(*a, params):
+    def request(*a, params, **kwargs):
         page = int(params["cursor"].removeprefix("opaque-") or "1")
         asked.append(page)
         rows, next_page = pages[page]
@@ -422,6 +422,68 @@ def test_a_history_larger_than_the_ajax_limit_ends_with_a_portal_warning(monkeyp
     result = get_process(code="X1")
     assert asked == [1, 2, 3]
     assert [row["text"] for row in result["movements"]] == [f"Movimento {i}" for i in range(15)]
+    assert result["total"] is None and result["next"] is None and result["movementsTruncated"]
+    assert "restante no portal" in result["movementsAviso"]
+
+
+@pytest.mark.parametrize(("expires_on", "login_delay", "remaining"), [(2, 0, 2), (4, 0, 0), (2, 90, 0)])
+def test_a_401_shares_the_ajax_and_time_budgets_after_login(monkeypatch, expires_on, login_delay, remaining):
+    monkeypatch.setattr(process, "MAX_MOVEMENT_PAGES", 4)
+    now = 0.0
+    monkeypatch.setattr(process, "monotonic", lambda: now)
+    request = common.request
+    asked = movement_history(monkeypatch, numbered_pages(5))
+    page_response = common.request
+    logins = []
+
+    def login(_portal):
+        nonlocal now
+
+        def ajax(_method, url, **kwargs):
+            if not renewed and len(asked) + 1 == expires_on:
+                asked.append(expires_on)
+                return reply("", url=url, status=401)
+            return page_response(**kwargs)
+
+        renewed = bool(logins)
+        if renewed:
+            now += login_delay
+        logins.append(renewed)
+        return SimpleNamespace(request=ajax)
+
+    monkeypatch.setattr(common, "request", request)
+    monkeypatch.setattr(server, "sessions", SessionPool(login, lambda _portal, s: s, lambda _s: None))
+    result = get_process(code="X1")
+    assert logins == [False, True]
+    assert asked == list(range(1, expires_on + 1)) + list(range(1, remaining + 1))
+    assert [row["text"] for row in result["movements"]] == [f"Movimento {i}" for i in range(5 * remaining)]
+    assert result["total"] is None and result["next"] is None and result["movementsTruncated"]
+    assert "restante no portal" in result["movementsAviso"]
+
+
+@pytest.mark.parametrize("expires_on", [4, 8])
+def test_a_continuation_stops_on_time_and_returns_only_verified_rows(monkeypatch, expires_on):
+    now = 0.0
+    monkeypatch.setattr(process, "monotonic", lambda: now)
+    asked = movement_history(monkeypatch, numbered_pages(12), text=lambda i: f"Movimento {i} " + "x" * 1_980)
+    first = get_process(code="X1")
+    offset = first["next"]["offset"]
+    assert 20 < offset < 40
+    asked.clear()
+    request = common.request
+
+    def slow_request(*args, **kwargs):
+        nonlocal now
+        assert kwargs["timeout"] == min(common.TIMEOUT, 90 - now)
+        response = request(*args, **kwargs)
+        now += 90 / expires_on
+        return response
+
+    monkeypatch.setattr(common, "request", slow_request)
+    result = get_process(code="X1", **first["next"])
+    assert asked == list(range(1, expires_on + 1))
+    given = first["movements"] + result["movements"]
+    assert [row["text"].split()[1] for row in given] == [str(i) for i in range(max(offset, 5 * expires_on))]
     assert result["total"] is None and result["next"] is None and result["movementsTruncated"]
     assert "restante no portal" in result["movementsAviso"]
 

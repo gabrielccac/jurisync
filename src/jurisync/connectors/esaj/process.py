@@ -6,6 +6,7 @@ import urllib.parse
 from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
+from time import monotonic
 from typing import Any
 
 from curl_cffi.requests.exceptions import RequestException
@@ -14,6 +15,7 @@ from jurisync import portals
 from jurisync.connectors.esaj import account, common, dashboard, search
 from jurisync.connectors.esaj.account import CHECK_LENGTH, FIELD_LIMIT
 from jurisync.core.errors import InputError
+from jurisync.core.http import TIMEOUT
 from jurisync.core.responses import BUDGET, MARGIN, compact
 
 
@@ -185,6 +187,7 @@ def load_appeal(session, portal, number, application, code=None):
 
 # The TJSP first-instance fixtures show five movements per AJAX page, or about 2,000 movements at this cap.
 MAX_MOVEMENT_PAGES = 400
+MAX_MOVEMENT_SECONDS = 90  # Wall-clock budget for AJAX pagination, including time spent before and between attempts.
 MOVEMENTS_WARNING = (
     "Leitura incompleta das movimentações. Refaça a consulta do início para tentar ler o histórico completo."
 )
@@ -192,9 +195,15 @@ MOVEMENTS_CYCLE_WARNING = (
     "O portal repetiu uma página do histórico de movimentações. Consulte o restante no portal ou nos autos."
 )
 MOVEMENTS_LIMIT_WARNING = (
-    "O histórico de movimentações é maior do que esta ferramenta consegue ler. Consulte o restante no portal "
-    "ou nos autos/documentos do processo."
+    "A leitura das movimentações atingiu o limite de tempo ou de páginas. Consulte o restante no portal "
+    "ou nos autos do processo."
 )
+
+
+class MovementBudget:
+    def __init__(self):
+        self.pages_left = MAX_MOVEMENT_PAGES
+        self.deadline = monotonic() + MAX_MOVEMENT_SECONDS
 
 
 @dataclass
@@ -204,9 +213,9 @@ class MovementHistory:
     warning: str | None = None
 
 
-def load_movements(answer, read, enough=None):
-    history = read(enough=enough)
-    if history.complete or history.rows:
+def load_movements(answer, read, enough=None, *, budget=None):
+    history = read(enough=enough, budget=budget)
+    if history.complete or history.rows or history.warning == MOVEMENTS_LIMIT_WARNING:
         answer["movements"] = history.rows
     if history.warning:
         answer["movementsTruncated"] = True
@@ -214,13 +223,15 @@ def load_movements(answer, read, enough=None):
     return history
 
 
-def movement_answer(session, portal, application, params, cursor):
+def movement_answer(session, portal, application, params, cursor, *, timeout):
     from jurisync.connectors.esaj import parsers
 
     if cursor or "processo.codigo" in params:
         params = {**params, "cursor": cursor}
     try:
-        response = common.request(session, portal, "GET", f"{application}/carregarMovimentacoesAjax.do", params=params)
+        response = common.request(
+            session, portal, "GET", f"{application}/carregarMovimentacoesAjax.do", params=params, timeout=timeout
+        )
         if response.status_code == 200:
             return parsers.movement_page(response.content)
     except (common.EsajParseError, common.EsajBlocked, RequestException):
@@ -228,14 +239,19 @@ def movement_answer(session, portal, application, params, cursor):
     return None
 
 
-def paged_movements(session, portal, application, params, *, enough=None):
+def paged_movements(session, portal, application, params, *, enough=None, budget=None):
     """Read from the start until the end, the response is full, or the portal cannot be followed further."""
+    budget = budget or MovementBudget()
     movements, seen_cursors, seen_pages = [], set(), set()
     cursor = ""
-    for page_number in range(1, MAX_MOVEMENT_PAGES + 1):
+    while budget.pages_left and (time_left := budget.deadline - monotonic()) >= 0.001:
         seen_cursors.add(cursor)
-        received = movement_answer(session, portal, application, params, cursor)
+        # A 401 still costs a request, even when the pool restarts the read with a fresh login.
+        budget.pages_left -= 1
+        received = movement_answer(session, portal, application, params, cursor, timeout=min(TIMEOUT, time_left))
         if received is None:
+            if monotonic() >= budget.deadline:
+                break
             return MovementHistory(movements, warning=MOVEMENTS_WARNING)
         rows, cursor = received
         signature = sha256(compact(rows).encode("utf-8")).digest()
@@ -243,15 +259,15 @@ def paged_movements(session, portal, application, params, *, enough=None):
             return MovementHistory(movements, warning=MOVEMENTS_CYCLE_WARNING)
         seen_pages.add(signature)
         movements.extend(rows)
+        if monotonic() >= budget.deadline:
+            break
         if not cursor:
             return MovementHistory(movements, complete=True)
         if cursor in seen_cursors:
             return MovementHistory(movements, warning=MOVEMENTS_CYCLE_WARNING)
-        if page_number == MAX_MOVEMENT_PAGES:
-            return MovementHistory(movements, warning=MOVEMENTS_LIMIT_WARNING)
-        if enough is not None and enough(rows):
+        if budget.pages_left and enough is not None and enough(rows) and monotonic() < budget.deadline:
             return MovementHistory(movements)
-    raise AssertionError("unreachable")
+    return MovementHistory(movements, warning=MOVEMENTS_LIMIT_WARNING)
 
 
 # Row lists of a process answer, in reading order: one stream paged by ``offset`` (``page``).
@@ -279,7 +295,7 @@ def validate_continuation(offset, check):
         raise InputError("Use offset and check from the same next")
 
 
-def page(answer, scope, offset, check):
+def page(answer, scope, offset, check, *, budget):
     """Fit the final answer and verify the rows before the offset against the previous call."""
     result = dict(answer)
     read_movements = result.pop("_loadMovements", None)
@@ -312,9 +328,9 @@ def page(answer, scope, offset, check):
             return False
 
         partial_history = True
-        if not enough(answer["parties"]):
+        if not enough(answer["parties"]) or monotonic() >= budget.deadline:
             result["movements"] = answer["movements"]
-            history = load_movements(result, read_movements, enough)
+            history = load_movements(result, read_movements, enough, budget=budget)
             answer = {**answer, "movements": result["movements"]}
             result["movements"] = []
             partial_history = not history.complete
@@ -332,7 +348,7 @@ def page(answer, scope, offset, check):
             digest.update(f"\n{key}|{compact(item)}".encode())
         return digest.hexdigest()[:CHECK_LENGTH]
 
-    unavailable = result.get("movementsAviso") == MOVEMENTS_WARNING
+    unavailable = result.get("movementsAviso") in (MOVEMENTS_WARNING, MOVEMENTS_LIMIT_WARNING)
     unverified = unavailable and offset > len(rows) - unverified_sample
     if unverified:
         rows = []
