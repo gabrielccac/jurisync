@@ -682,7 +682,9 @@ def test_main_runs_the_targets_and_saves_without_values(monkeypatch, tmp_path):
     monkeypatch.setattr(smoke, "load_env", loaded.append)
     monkeypatch.setattr(smoke, "targets", lambda only, services=False: targets("trf1-1g"))
     monkeypatch.setattr(smoke, "missing", lambda customer, found, only: [])
-    monkeypatch.setattr(smoke, "run", lambda found, say: [smoke.Result("trf1-1g", "password_totp", "ok", seconds=1.0)])
+    monkeypatch.setattr(
+        smoke, "run", lambda found, say, attempt: [smoke.Result("trf1-1g", "password_totp", "ok", seconds=1.0)]
+    )
     saved = tmp_path / "antes.json"
     assert smoke.main(["victor", "--save", str(saved)], say=lambda _line: None) == 0
     assert loaded == ["victor"]

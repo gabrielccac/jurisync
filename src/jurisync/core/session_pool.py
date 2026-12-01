@@ -388,6 +388,31 @@ class SessionPool:
             self._close(value)
 
     @contextmanager
+    def kept(self, portal, login=None):
+        """``verify``, then that session serves the block's calls on the portal. While the block runs the pool logs in
+        nowhere: a call that finds the session gone fails instead of sending the credentials (or a code) again. The
+        session is closed at the end. For ``jurisync-smoke --read``, never for a running server."""
+        value = self.fresh_login(portal, login)
+        try:
+            checked = self._refresh(portal, value)
+            if checked is None:
+                raise LoginFailed(f"{portal}: the login finished but the portal does not show a logged-in session")
+        except BaseException:
+            self._close(value)
+            raise
+        key = (credentials.tenant(), portal)
+        with self._held(key):
+            self._discard(key)
+            self._entries[key] = (checked, self._clock(), credentials.signature())
+        self._touch(key)
+        only, self._only = self._only, ()
+        try:
+            yield
+        finally:
+            self._only = only
+            self._drop(portal)
+
+    @contextmanager
     def session(self, portal):
         key = (credentials.tenant(), portal)
         signature = credentials.signature()
