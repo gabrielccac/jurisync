@@ -7,8 +7,22 @@ State on 23/11/2026 (code on `chore/hardening`): already done are the `bucket` a
 the counters (one bucket instead of `regions=true`), skipping inboxes counted empty, Push pagination
 (`limit`/`offset`/`processNumber`), saved DJEN searches in parallel, the process search kept 180 s per PJe session
 (`get_process` → `read_documents` → `read_expediente_ato` in 1–2 requests; the Expedientes tab is always re-read),
-the Eproc pending queues kept 120 s per session, and the draft tools removed from the hosted server. Caches across
-sessions, sync and the HTTP API are in `service-layer-design.md` (later); order in `roadmap.md`.
+the Eproc pending queues kept 120 s per session, and the draft tools removed from the hosted server.
+
+## Implemented: short MCP read cache and single-flight (wave 4, A2)
+
+- An offline test sends six simultaneous MCP calls from separate threads, through the SDK and `SessionPool`.
+  For identical eligible reads, the test records one portal request and one login, even with response retention
+  disabled. A repeated call within the TTL uses the same response and makes zero portal requests or logins.
+- The initial allowlist covers PJe and Eproc counters and inbox listings, e-SAJ mailbox listings, and Projudi
+  inbox listings. Each entry lasts 30 seconds by default. Process and document opens, writes and tools returning
+  a `ciencia` block run live. The cache is tenant- and credential-scoped, with a process-wide limit of 256
+  responses and 8 MiB of serialized payloads.
+- The MCP `call` log includes elapsed milliseconds, instrumented portal requests, pooled login attempts and
+  whether the response came from a live call, the TTL cache or an in-flight read. Counts cover the HTTP events
+  already emitted by connectors. Requests that bypass the shared HTTP logger are absent.
+- `JURISYNC_READ_CACHE=off` disables both mechanisms. See the
+  [service-layer design](service-layer-design.md#41-implementado-na-onda-4) for per-tool TTLs and cache limits.
 
 ## Implemented: connector performance front F5 (2026-11-26)
 
