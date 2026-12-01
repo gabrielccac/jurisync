@@ -385,7 +385,6 @@ def create_server(keys=None):
 
     listed = tuple(key for key in LISTS if key in keys)
     if listed:
-        list_portal = Field(description=PORTAL_HELP)
         Listed = Literal[listed]  # noqa: N806 - a type built from the configured portals
         desk_pages = Field(
             ge=1,
@@ -403,6 +402,8 @@ def create_server(keys=None):
             given = {name: value for name, value in options.items() if value is not None}
             if given and portals.projudi(portal).key not in MESA:
                 raise ValueError(f"{', '.join(given)} do not apply to {portal}: it has no desk lists")
+            if "instances" in given:
+                given["instances"] = tuple(dict.fromkeys(given["instances"]))
             return given
 
         @server.tool(
@@ -425,7 +426,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_intimacoes(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             lists: Annotated[
                 list[Literal[tuple(tjam.INTIMATION_LISTS)]] | None,
                 Field(
@@ -440,8 +441,6 @@ def create_server(keys=None):
             offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, lists=lists, instances=instances, max_pages=maxPages)
-            if "instances" in options:
-                options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
                 result = adapter.list_intimations(session, portal, **options)
@@ -464,7 +463,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_processes(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             situation: Annotated[
                 Literal[tuple(tjam.PROCESS_LISTS)] | None,
                 Field(description="Desk-list portals: situation list; default 'ativos'."),
@@ -474,8 +473,6 @@ def create_server(keys=None):
             offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, situation=situation, instances=instances, max_pages=maxPages)
-            if "instances" in options:
-                options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
                 result = adapter.list_processes(session, portal, **options)
@@ -496,7 +493,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_audiencias(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             situation: Annotated[
                 Literal[tuple(tjam.HEARING_SITUATIONS)] | None,
                 Field(description="Desk-list portals: 'aguardando' (default) or 'movimentadas'."),
@@ -506,8 +503,6 @@ def create_server(keys=None):
             offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, situation=situation, instances=instances, max_pages=maxPages)
-            if "instances" in options:
-                options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
                 result = adapter.list_hearings(session, portal, **options)
@@ -528,7 +523,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_movimentacoes(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             maxPages: Annotated[
                 int | None, Field(ge=1, le=MAX_PAGES, description="Pages of 20 rows; default 10.")
             ] = None,  # noqa: N803 - same name as the other list tools
