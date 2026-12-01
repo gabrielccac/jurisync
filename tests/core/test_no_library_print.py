@@ -34,6 +34,18 @@ def _is_main_guard(node):
     )
 
 
+def _is_print(func):
+    """``print(...)`` or ``builtins.print(...)``."""
+    if isinstance(func, ast.Name):
+        return func.id == "print"
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "print"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "builtins"
+    )
+
+
 def _library_prints(path, relative):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     found = []
@@ -43,8 +55,9 @@ def _library_prints(path, relative):
             # Decorators, defaults and annotations run when the module is imported; only the body is the CLI.
             for child in [*node.decorator_list, node.args, *([node.returns] if node.returns else [])]:
                 visit(child, allowed)
-            # ``main`` counts only as a module-level function: a method or nested ``main`` is ordinary library code.
-            cli = allowed or (top and node.name == "main") or (relative, node.name) in CLI_FUNCTIONS
+            # ``main`` and the listed CLI functions count only at module level: a method or nested function of the same
+            # name is ordinary library code.
+            cli = allowed or (top and (node.name == "main" or (relative, node.name) in CLI_FUNCTIONS))
             for child in node.body:
                 visit(child, cli)
             return
@@ -55,7 +68,7 @@ def _library_prints(path, relative):
             for child in node.orelse:
                 visit(child, allowed)
             return
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print" and not allowed:
+        if isinstance(node, ast.Call) and _is_print(node.func) and not allowed:
             found.append(f"{relative}:{node.lineno}")
         for child in ast.iter_child_nodes(node):
             visit(child, allowed, top=isinstance(node, ast.Module))
@@ -116,3 +129,19 @@ def test_only_a_module_level_main_is_a_command_line(tmp_path):
     module = tmp_path / "m.py"
     module.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
     assert _library_prints(module, "m.py") == ["m.py:3"]
+
+
+def test_a_listed_cli_name_counts_only_at_module_level(tmp_path):
+    lines = [
+        "import builtins",
+        "class Lib:",
+        "    def _check(self):",
+        "        print('method')",
+        "def _check():",
+        "    print('cli')",
+        "builtins.print('import')",
+    ]
+    module = tmp_path / "core" / "a3.py"
+    module.parent.mkdir()
+    module.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
+    assert _library_prints(module, "core/a3.py") == ["core/a3.py:4", "core/a3.py:7"]
