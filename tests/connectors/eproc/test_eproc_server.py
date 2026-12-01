@@ -40,6 +40,16 @@ class EprocServerTest(unittest.TestCase):
         portal = asyncio.run(schema())
         self.assertEqual(portal.get("enum", [portal.get("const")]), ["trf4-1g-sc"])
 
+    def test_a_certificate_portal_is_offered_with_the_a1_alone(self):
+        # Its authenticator is read only if the portal asks for a code after the certificate (TJSE does not).
+        a1 = {"PJE_A1_P12": "/a1.p12", "PJE_A1_PIN": "pin", "TJSE_1G_CERT": "true"}
+        with mock.patch.dict(os.environ, a1, clear=True):
+            self.assertIn("tjse-1g", server.configured_portals())
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn("tjse-1g", server.configured_portals())
+        with mock.patch.dict(os.environ, {"JFSC_USUARIO": "u", "JFSC_SENHA": "p"}, clear=True):
+            self.assertNotIn("trf4-1g-sc", server.configured_portals())  # a password login still needs its codes
+
     def test_main_offers_and_logs_in_only_where_a_login_is_set(self):
         served = []
         env = {"JFSC_USUARIO": "u", "JFSC_SENHA": "p", "JFSC_EXPORT_DATA": "JBSWY3DPEHPK3PXP"}

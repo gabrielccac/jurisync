@@ -12,6 +12,7 @@ Either way, a user with several profiles (one per OAB registration) lands on "Se
 named by ``<PREFIX>_USER_PROFILE`` is picked; a single lawyer profile is picked without it.
 """
 
+import functools
 import re
 import time
 import urllib.parse
@@ -498,7 +499,7 @@ def _local_certificate_login(session, config, key, cert, chain, account):
         fields = {i["name"]: i.get("value", "") for i in form.select('input[type="hidden"][name]')}
         fields.pop("chkLiberarDispositivo", None)
         fields.update(hdnAcao=action_match[1])
-        fields[field["name"]] = totp(account).now()
+        fields[field["name"]] = totp(account() if callable(account) else account).now()
         response = _follow(
             session,
             config,
@@ -526,7 +527,8 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
     """Return ``(session, panel_html, panel_url)`` like the browser login, using the A1 certificate."""
     config = portals.eproc(portal)
     key, cert, chain = load_configured(pin=pin, p12_path=p12_path)
-    account = portal_totp_account(config)
+    # Read only when the portal asks for a code: some courts (TJSE) open the panel with the certificate alone.
+    account = functools.partial(portal_totp_account, config)
     session = session or requests.Session()
     if config.key in LOCAL_CERTIFICATE:
         return _local_certificate_login(session, config, key, cert, chain, account)
@@ -556,8 +558,9 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
                 config,
                 session.post(action, data=fields, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT),
             )
-        elif _form(response.text, response.url, config, keycloak.OTP_FORM)[0] is None:
-            # TJPR skips the "Continue" form and asks the code at once; anything else is a refusal.
+        elif _form(response.text, response.url, config, keycloak.OTP_FORM)[0] is None and not is_panel(response.url):
+            # TJPR skips the "Continue" form and asks the code at once, and a court without a second factor may open
+            # the panel at once; anything else is a refusal.
             if X509_UNKNOWN_USER.search(response.text or ""):
                 raise LoginRejected(
                     f"{config.key}: the SSO accepted the certificate but has no user with its CPF (Invalid user); the "
