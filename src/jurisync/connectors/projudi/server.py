@@ -5,11 +5,11 @@ before anything is opened and the answer reports what the read may have done (th
 agent decides (Gabriel's rule of 2026-11-30, the same in every portal).
 
 ``portals.Portal.flavor`` picks the adapter (login flow, routes, parsers); the tools are the same for every portal.
-TJGO (``tjgo-servlet``), TJAM (``legacy-local``) and TJPR (``legacy-keycloak``) have adapters. TJBA (``cnj-servlet``) has one whose login flow
-(Tencent CAPTCHA + form) was observed live only up to the portal's refusal, so its portal stays unwired. TJRR,
-of TJPR's generation, is recognized in ``portals.py``. Every
-unwired portal answers "not implemented yet"; what is known about each is in ``docs/connectors/projudi-mapping.md``. Add one as an ``Adapter`` subclass in its own module only
-after a live smoke proves login + process + one document.
+TJGO (``tjgo-servlet``), TJAM (``legacy-local``), TJPR and TJRR (``legacy-keycloak``) are wired; each is described in
+its ``docs/connectors/projudi-<court>.md``. TJBA (``cnj-servlet``) has an adapter whose login flow (Tencent CAPTCHA +
+form) was observed live only up to the portal's refusal, so its portal stays unwired. Every unwired portal answers "not
+implemented yet"; what is known about each is in ``docs/connectors/projudi-mapping.md``. Add one as an ``Adapter``
+subclass in its own module only after a live smoke proves login + process + one document.
 The authenticated session of each portal stays in memory; when Projudi sends it back to the login page, the call logs
 in again once and repeats. A repeated document read keeps the ciência check of its first try: what that try opened
 may no longer be pending.
@@ -136,34 +136,19 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
 
 def list_documents(adapter, session, portal, process_number, movement_id, *, ciencia):
     process, index = base.load_process(adapter, session, portal, process_number)
-    number = process["number"]
+    answer = {"success": True, "processNumber": process["number"], "number": process["number"]}
     ciencia = base.opened_block(process, ciencia)
     if movement_id:
         known = {movement["movementId"] for movement in process["movements"] if movement.get("movementId")}
         if movement_id not in known:
             raise ValueError("movement_id is not a movement of this process")
         files = [public_file(file) for file in adapter.movement_files(session, portal, movement_id)]
-        return {
-            "success": True,
-            "processNumber": number,
-            "number": number,
-            "movementId": movement_id,
-            "files": files,
-            "ciencia": ciencia,
-            "notice": UNTRUSTED,
-        }
+        return {**answer, "movementId": movement_id, "files": files, "ciencia": ciencia, "notice": UNTRUSTED}
     if all("files" in movement for movement in process["movements"]):
         movements = [common.dates(_public_movement(movement)) for movement in process["movements"] if movement["files"]]
     else:
         movements = [entry for entry in _documents(index) if entry["files"]]
-    return {
-        "success": True,
-        "processNumber": number,
-        "number": number,
-        "movements": movements,
-        "ciencia": ciencia,
-        "notice": UNTRUSTED,
-    }
+    return {**answer, "movements": movements, "ciencia": ciencia, "notice": UNTRUSTED}
 
 
 MAX_PAGES = 50
@@ -186,11 +171,7 @@ def intimations_answer(result, max_pages, offset=0):
         deeper = common.more_pages(result.get("desk") or [], pages, MAX_PAGES)
         return common.envelope(result, [(result, "items")], offset=offset, total=result.get("total"), deeper=deeper)
     if "lists" in result:
-        for group in result["lists"]:
-            group["rows"] = [common.row(row) for row in group["rows"]]
-        owners = [(group, "rows") for group in result["lists"]]
-        deeper = common.more_pages(result["lists"], pages, MAX_PAGES)
-        return common.envelope(result, owners, offset=offset, total=_total(result["lists"]), deeper=deeper)
+        return grouped_answer(result, "rows", max_pages, offset)
     keys = ("portalPending", "awaitingPublicationNotOnHome", "diario")
     for key in keys:
         rows = [common.row(item) for item in result.get(key) or []]
@@ -211,9 +192,10 @@ def movements_answer(result, max_pages, offset=0):
 
 
 def grouped_answer(result, key, max_pages, offset=0):
-    """A list of groups (``groups`` on desk-list portals, TJGO's ``categories``) whose rows are under ``key``, in
-    the common format and within the answer budget. TJGO's hearings answer only counts (``supported=false``)."""
-    groups = result.get("groups", result.get("categories"))
+    """A list of groups (``groups`` on desk-list portals, TJGO's ``categories``, the intimação menu ``lists``) whose
+    rows are under ``key``, in the common format and within the answer budget. TJGO's hearings answer only counts
+    (``supported=false``)."""
+    groups = result.get("groups", result.get("categories", result.get("lists")))
     if groups is None:
         result[key] = []
         return common.envelope(result, [(result, key)], offset=offset)
@@ -385,7 +367,6 @@ def create_server(keys=None):
 
     listed = tuple(key for key in LISTS if key in keys)
     if listed:
-        list_portal = Field(description=PORTAL_HELP)
         Listed = Literal[listed]  # noqa: N806 - a type built from the configured portals
         desk_pages = Field(
             ge=1,
@@ -403,6 +384,8 @@ def create_server(keys=None):
             given = {name: value for name, value in options.items() if value is not None}
             if given and portals.projudi(portal).key not in MESA:
                 raise ValueError(f"{', '.join(given)} do not apply to {portal}: it has no desk lists")
+            if "instances" in given:
+                given["instances"] = tuple(dict.fromkeys(given["instances"]))
             return given
 
         @server.tool(
@@ -425,7 +408,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_intimacoes(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             lists: Annotated[
                 list[Literal[tuple(tjam.INTIMATION_LISTS)]] | None,
                 Field(
@@ -440,8 +423,6 @@ def create_server(keys=None):
             offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, lists=lists, instances=instances, max_pages=maxPages)
-            if "instances" in options:
-                options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
                 result = adapter.list_intimations(session, portal, **options)
@@ -464,7 +445,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_processes(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             situation: Annotated[
                 Literal[tuple(tjam.PROCESS_LISTS)] | None,
                 Field(description="Desk-list portals: situation list; default 'ativos'."),
@@ -474,8 +455,6 @@ def create_server(keys=None):
             offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, situation=situation, instances=instances, max_pages=maxPages)
-            if "instances" in options:
-                options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
                 result = adapter.list_processes(session, portal, **options)
@@ -496,7 +475,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_audiencias(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             situation: Annotated[
                 Literal[tuple(tjam.HEARING_SITUATIONS)] | None,
                 Field(description="Desk-list portals: 'aguardando' (default) or 'movimentadas'."),
@@ -506,8 +485,6 @@ def create_server(keys=None):
             offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             options = desk_only(portal, situation=situation, instances=instances, max_pages=maxPages)
-            if "instances" in options:
-                options["instances"] = tuple(dict.fromkeys(options["instances"]))
 
             def read(adapter, session):
                 result = adapter.list_hearings(session, portal, **options)
@@ -528,7 +505,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_movimentacoes(
-            portal: Annotated[Listed, list_portal] = listed[0],
+            portal: Annotated[Listed, portal_field] = listed[0],
             maxPages: Annotated[
                 int | None, Field(ge=1, le=MAX_PAGES, description="Pages of 20 rows; default 10.")
             ] = None,  # noqa: N803 - same name as the other list tools
