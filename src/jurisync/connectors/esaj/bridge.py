@@ -14,6 +14,7 @@ profile afterwards; ``attach`` uses the Chrome the operator runs and deletes the
 ``auto`` attaches when one is reachable and launches otherwise.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -171,22 +172,19 @@ class BrowserBridge:
     def _version(self, endpoint):
         return _json(f"{endpoint}/json/version")
 
+    def _reachable(self, endpoint):
+        try:
+            self._version(endpoint)
+        except (OSError, ValueError):
+            return False
+        return True
+
     def endpoint_of_running_browser(self):
         """The endpoint of a Chrome the operator runs: the configured one, or the one its profile recorded."""
-        try:
-            self._version(self.endpoint)
+        if self._reachable(self.endpoint):
             return self.endpoint
-        except (OSError, ValueError):
-            pass
         port = recorded_port(self.profile)
-        if port:
-            endpoint = f"http://127.0.0.1:{port}"
-            try:
-                self._version(endpoint)
-                return endpoint
-            except (OSError, ValueError):
-                return None
-        return None
+        return f"http://127.0.0.1:{port}" if port and self._reachable(f"http://127.0.0.1:{port}") else None
 
     def chrome_command(self, profile):
         """The command of the Chrome the bridge opens: headless by default, because it mints the token too."""
@@ -231,14 +229,10 @@ class BrowserBridge:
                 while time.monotonic() < deadline:
                     if self._process.poll() is not None:
                         raise BrowserBridgeError("Chrome exited before opening its debugging port")
+                    # The port is recorded a moment before Chrome answers on it.
                     port = recorded_port(self._temporary_profile)
-                    if port:
-                        endpoint = f"http://127.0.0.1:{port}"
-                        try:
-                            self._version(endpoint)
-                            return endpoint
-                        except (OSError, ValueError):
-                            pass  # the port is recorded a moment before Chrome answers on it
+                    if port and self._reachable(f"http://127.0.0.1:{port}"):
+                        return f"http://127.0.0.1:{port}"
                     time.sleep(0.2)
                 raise BrowserBridgeError("Chrome did not open its debugging port")
             except BaseException:
@@ -261,9 +255,29 @@ class BrowserBridge:
 
     # --- targets -------------------------------------------------------------------------------------------------
 
-    def _target(self, endpoint, host, prefix):
-        """A tab of our own on the court host: the user's tabs are never navigated."""
-        return _json(f"{endpoint}/json/new?{urllib.parse.quote(f'https://{host}/{prefix}/open.do')}", "PUT")
+    @contextlib.contextmanager
+    def _tab(self, host, prefix, cookies):
+        """A tab of our own on the court host (the user's tabs are never navigated), with the session cookies in it.
+
+        Leaving it closes the tab; in a browser that outlives the call, the session cookies are deleted first.
+        """
+        endpoint = self.start()
+        target = _json(f"{endpoint}/json/new?{urllib.parse.quote(f'https://{host}/{prefix}/open.do')}", "PUT")
+        tab = CdpTarget(target["webSocketDebuggerUrl"], timeout=self.timeout)
+        injected = []
+        try:
+            tab.call("Page.enable")
+            tab.call("Runtime.enable")
+            if cookies:
+                injected = tab.set_cookies(cookies, host)
+            yield tab
+        finally:
+            try:
+                if self._attached and injected:
+                    tab.delete_cookies(injected, host)
+            finally:
+                tab.close()
+            self._close(endpoint, target)
 
     # --- search --------------------------------------------------------------------------------------------------
 
@@ -273,18 +287,15 @@ class BrowserBridge:
             raise BrowserBridgeError("Browser bridge is off")
         config = portals.esaj(portal)
         prefix = consultation(config.key)
-        endpoint = self.start()
-        target = self._target(endpoint, config.host, prefix)
-        tab = CdpTarget(target["webSocketDebuggerUrl"], timeout=self.timeout)
-        injected = []
-        try:
-            tab.call("Page.enable")
-            tab.call("Runtime.enable")
-            if cookies:
-                injected = tab.set_cookies(cookies, config.host)
-            open_url = f"https://{config.host}/{prefix}/open.do"
-            tab.call("Page.navigate", {"url": open_url})
-            self._wait_for_token(tab)
+        with self._tab(config.host, prefix, cookies) as tab:
+            tab.call("Page.navigate", {"url": f"https://{config.host}/{prefix}/open.do"})
+            self._wait_until(
+                tab,
+                f"document.querySelector('{TOKEN_INPUT}')?.value?.length || 0",
+                bool,
+                0.5,
+                "The reCAPTCHA token did not appear in the page",
+            )
             result = tab.evaluate(self._script(prefix, params))
             if not isinstance(result, dict) or result.get("status") != 200:
                 raise BrowserBridgeError("The consultation page did not answer the search")
@@ -295,9 +306,6 @@ class BrowserBridge:
             if len(html.encode("utf-8")) > self.max_bytes:
                 raise BrowserBridgeError("The consultation page is larger than the bridge limit")
             return {"status": 200, "url": result["url"], "html": html}
-        finally:
-            self._release(tab, injected, config.host)
-            self._close(endpoint, target)
 
     def fetch(self, portal, url, cookies=()):
         """A portal page loaded in the browser, for pages the portal serves only to a browser (behind its CAPTCHA)."""
@@ -307,32 +315,15 @@ class BrowserBridge:
             raise BrowserBridgeError("Browser bridge received a URL outside the portal")
         if not parts.path.endswith(_ALLOWED_SUFFIXES):
             raise BrowserBridgeError("Browser bridge received an unexpected endpoint")
-        endpoint = self.start()
-        target = self._target(endpoint, config.host, consultation(config.key))
-        tab = CdpTarget(target["webSocketDebuggerUrl"], timeout=self.timeout)
-        injected = []
-        try:
-            tab.call("Page.enable")
-            tab.call("Runtime.enable")
-            if cookies:
-                injected = tab.set_cookies(cookies, config.host)
+        with self._tab(config.host, consultation(config.key), cookies) as tab:
             tab.call("Page.navigate", {"url": url})
-            self._wait_for_load(tab)
+            self._wait_until(
+                tab, "document.readyState", lambda state: state == "complete", 0.3, "The page did not finish loading"
+            )
             html = tab.evaluate("document.documentElement.outerHTML") or ""
             if len(html.encode("utf-8")) > self.max_bytes:
                 raise BrowserBridgeError("The page is larger than the bridge limit")
             return {"status": 200, "url": url, "html": html}
-        finally:
-            self._release(tab, injected, config.host)
-            self._close(endpoint, target)
-
-    def _release(self, tab, injected, host):
-        """Close our tab; in a browser that outlives the call, first delete the session cookies put in it."""
-        try:
-            if self._attached and injected:
-                tab.delete_cookies(injected, host)
-        finally:
-            tab.close()
 
     @staticmethod
     def _close(endpoint, target):
@@ -341,22 +332,13 @@ class BrowserBridge:
         except (OSError, ValueError, KeyError):
             pass
 
-    def _wait_for_load(self, tab):
+    def _wait_until(self, tab, expression, done, pause, failure):
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
-            if tab.evaluate("document.readyState") == "complete":
+            if done(tab.evaluate(expression)):
                 return
-            time.sleep(0.3)
-        raise BrowserBridgeError("The page did not finish loading")
-
-    def _wait_for_token(self, tab):
-        deadline = time.monotonic() + self.timeout
-        while time.monotonic() < deadline:
-            length = tab.evaluate(f"document.querySelector('{TOKEN_INPUT}')?.value?.length || 0") or 0
-            if length:
-                return
-            time.sleep(0.5)
-        raise BrowserBridgeError("The reCAPTCHA token did not appear in the page")
+            time.sleep(pause)
+        raise BrowserBridgeError(failure)
 
     @staticmethod
     def _script(prefix, params):
