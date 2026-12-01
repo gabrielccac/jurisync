@@ -163,7 +163,46 @@ stay for older setups.
   values override a vault value of the same name. `serve`, `portal list`, `portal check` and `import-bundle --check`
   read the same values (`access.tenant_values`).
 
+## Hosted court filing store
+
+`filing_jobs` keeps the office, user, portal, state, draft hash, receipt reference and timestamps of a filing.
+`Store.create_filing_job` scopes the idempotency key to the office and stores its digest. Repeating it returns
+the original job and leaves its audit trail intact. Jobs start as `draft`. `Store.transition_filing_job` permits
+these transitions:
+
+```text
+draft → ready → confirmed → sending → submitted | ambiguous | failed
+```
+
+`ready` records the SHA-256 digest of the reviewed draft and `submitted` records an opaque receipt ID.
+`ambiguous` means the portal may have received the filing and calls for reconciliation before another attempt.
+All three outcomes are terminal. SQLite serializes competing transitions, and each creation or transition commits
+with its audit event. Filing writes sync the WAL at commit so that `sending` can be recorded durably before a portal
+request.
+
+The caller normalizes the process number for its portal and uses
+`vault.filing_process_seal(tenant, portal, process_number)` to get `process_hash` and `process_key_id` for the job.
+The keyed hash allows matching within one office and portal and prevents guesses against a copy of SQLite without
+the vault key. Rotating the vault key changes both the HMAC and its key ID. During the future rotation, use the stored
+key ID to look up HMACs under each retained key, or recompute them from the authorized process numbers before retiring
+the old key. The HMAC alone cannot be rekeyed. Existing jobs keep their HMAC and have a NULL key ID until the key
+that produced it can be verified. The caller keeps the original process number in its scoped workflow.
+User and actor references are likewise produced by
+`vault.seal(f"filing-user:{tenant}:{subject}")` using the signed-in subject. Use opaque IDs for idempotency keys
+and a 32-character lowercase hexadecimal identifier for each receipt reference.
+
+`filing_audit` stores the job, event, actor reference, time and previous state as the detail. The initial event has
+an empty detail. SQLite blocks updates, deletes and replacements of audit rows. Both the job and its audit survive
+tenant removal for traceability. Removed office IDs stay reserved permanently so their histories and idempotency keys
+keep their original owner. SQLite rejects inserts and ID changes that would reassign a reserved ID.
+The migration reserves IDs of already removed offices with existing jobs.
+`Store.filing_job` and `Store.filing_audit` can still read those archived records by the original ID.
+This schema and API are the foundation for future hosted court filing tools.
+
 ## Provisioning every office
+
+`provision apply` checks all selected office IDs for reservations before writing profiles, creating office records
+or importing credentials. Manual creation with `tenant add` commits the office with its administration history event.
 
 `customers/<name>/portals.toml` is the source of each office's portals; the commands, in order, are in
 `deploy/README.md`, section 2.
@@ -274,7 +313,7 @@ throttled per address, and without the variable the paths answer 404.
 Reachability is an anonymous GET of each portal's entry page every `JURISYNC_PROBE_SECONDS` (600; `0` off): `no ar`, `recusando` (403/429,
 usually a WAF) or `fora do ar`. A portal that answers may still refuse a login, which `logins_24h` shows. Each call row
 also keeps the portal key and the login failure reason, and each login a pool tries is one row (`logins`); both are
-purged after 90 days. Arguments, results and process numbers are never stored.
+purged after 90 days. These monitoring tables store no arguments, results or process numbers.
 
 ## Validation per office
 

@@ -143,6 +143,10 @@ class Vault:
         (their signature) without holding anything a copy of the store could be searched for."""
         return hmac.new(self._key, b"jurisync-seal:" + text.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
+    def filing_process_seal(self, tenant, portal, process_number):
+        """Return the process HMAC and its key ID. A rotation changes both."""
+        return self.seal(f"filing-process:{tenant}:{portal}:{process_number}"), self.seal("filing-process-key")
+
     def stamp(self, tenant):
         """What changes whenever the tenant's entry is written (a new file each time): modification time, size and file
         id, without reading or decrypting it. None when the tenant has nothing stored."""

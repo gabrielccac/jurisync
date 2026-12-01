@@ -34,11 +34,16 @@ import json
 import os
 import secrets
 import shutil
+import tempfile
 import time
+import tomllib
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from jurisync import customers, portals, registry
+from jurisync.hosted.store import Store
+from jurisync.hosted.vault import require_tenant_id
 from jurisync.install import credentials_bundle
 
 PLAN = "plan.json"
@@ -388,20 +393,92 @@ def summary(plan, values=None, files=None):
     return "\n".join(lines)
 
 
-def install_profile(source, customer):
-    """Copy a customer's portals.toml/settings.toml into JURISYNC_CUSTOMERS_DIR on the server."""
-    if not os.environ.get("JURISYNC_CUSTOMERS_DIR"):
-        if (customers.customer_dir(customer) / "portals.toml").is_file():
-            return False
-        raise SystemExit(
-            f"Perfil customers/{customer} não existe aqui: defina JURISYNC_CUSTOMERS_DIR (os perfis vão para lá)"
-        )
+class ProvisionStore(Store):
+    @contextmanager
+    def transaction(self):
+        # add_user uses its own transaction elsewhere and joins the office transaction here.
+        with self._lock:
+            if self._db.in_transaction:
+                yield
+            else:
+                with super().transaction():
+                    yield
+
+
+def prepare_profile(directory, office, local):
+    customer = office["customer"]
     target = customers.customer_dir(customer)
-    target.mkdir(parents=True, exist_ok=True)
-    for file_name in PROFILE_FILES:
-        if (source / file_name).is_file():
-            shutil.copyfile(source / file_name, target / file_name)
-    return True
+    source = directory / "profiles" / customer
+    managed = bool(os.environ.get("JURISYNC_CUSTOMERS_DIR"))
+    files, tables = {}, {}
+    for name in PROFILE_FILES:
+        if managed:
+            try:
+                files[target / name] = (source / name).read_bytes()
+            except FileNotFoundError:
+                pass
+        data = files.get(target / name)
+        if data is None:
+            try:
+                data = (target / name).read_bytes()
+            except FileNotFoundError:
+                if name == "settings.toml":
+                    continue
+                if managed:
+                    raise
+                raise SystemExit(
+                    f"Perfil customers/{customer} não existe aqui: defina JURISYNC_CUSTOMERS_DIR (os perfis vão para lá)"
+                ) from None
+        tables[name] = tomllib.loads(data.decode("utf-8"))
+    settings = tables.get("settings.toml", {}).get("hosted", {})
+    if settings.get("mode", "hosted") not in customers.HOSTED_MODES:
+        raise ValueError(f"{customer}: modo inválido em settings.toml [hosted]")
+
+    setups, _ = customers.validate_profile(customer, tables["portals.toml"])
+    if not local and (unknown := set(office["portals"]) - SERVICES.keys() - setups.keys()):
+        raise ValueError(f"{customer}: portais do plano ausentes do perfil ({', '.join(sorted(unknown))})")
+    return files
+
+
+def read_bundle(directory, tenant, customer, passphrase):
+    opened = credentials_bundle.unseal((directory / f"{tenant}.jurisync").read_text(encoding="utf-8"), passphrase)
+    if opened["customer"] != customer:
+        raise SystemExit(f"{tenant}.jurisync é de {opened['customer']}, não de {customer}")
+    values = dict(opened["env"])
+    files = {}
+    for variable, name in opened["file_vars"].items():
+        values.pop(variable, None)
+        files[variable] = opened["files"][name]
+    return values, files
+
+
+def write_atomic(path, data, mode=0o600):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def _restore_file(backup, path):
+    os.replace(backup, path)
+    # The rename can be a no-op when the failed write left the original link in place.
+    backup.unlink(missing_ok=True)
+
+
+def remember_file(undo, backups, path):
+    backup = path.with_name(f".{path.name}.{secrets.token_hex(8)}.bak")
+    try:
+        os.link(path, backup)
+    except FileNotFoundError:
+        undo.callback(path.unlink, missing_ok=True)
+    else:
+        undo.callback(_restore_file, backup, path)
+        backups.append(backup)
 
 
 def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace_renewed=False, say=print):
@@ -410,74 +487,134 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
     directory = Path(directory).expanduser()
     plan = json.loads((directory / PLAN).read_text(encoding="utf-8"))
     passphrase = rollout_passphrase(passphrase_file, create=False)
-    with cli.open_store() as store:
+    stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    user_passwords = Path(user_passwords or cli.data_dir() / f"new-user-passwords-{stamp}.txt").expanduser()
+    if user_passwords.exists():
+        raise SystemExit(f"{user_passwords} já existe: entregue e apague as senhas anteriores ou escolha outro arquivo")
+
+    offices = [office for office in plan["offices"] if not only or office["tenant"] in only]
+    for office in offices:
+        require_tenant_id(office["tenant"])
+    prepared = []
+    for office in offices:
+        tenant, customer = office["tenant"], office["customer"]
+        mode = office.get("mode", "hosted")
+        if mode not in customers.HOSTED_MODES:
+            raise ValueError(f"{tenant}: modo inválido no plano")
+        local = mode == "local"
+        if not isinstance(office["name"], str) or (
+            not local and any(connector not in SYSTEM_ORDER for connector in office["connectors"])
+        ):
+            raise ValueError(f"{tenant}: nome ou conectores inválidos no plano")
+        users = [] if local else [email.strip().lower() for email in office.get("users", [])]
+        bundle = None if local else read_bundle(directory, tenant, customer, passphrase)
+        prepared.append((office, prepare_profile(directory, office, local), bundle, users))
+
+    with ProvisionStore(cli.data_dir() / "store.sqlite") as store:
         vault = cli.open_vault()
-        stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
-        user_passwords = Path(user_passwords or cli.data_dir() / f"new-user-passwords-{stamp}.txt").expanduser()
-        if user_passwords.exists():
-            raise SystemExit(
-                f"{user_passwords} já existe: entregue e apague as senhas anteriores ou escolha outro arquivo"
-            )
+        for office in offices:
+            store.require_available_tenant_id(office["tenant"])
         created_users = []
-        for office in plan["offices"]:
-            if only and office["tenant"] not in only:
-                continue
-            tenant, customer = office["tenant"], office["customer"]
-            if install_profile(directory / "profiles" / customer, customer):
-                say(f"{tenant}: perfil instalado em {customers.customer_dir(customer)}")
-            if office.get("mode", "hosted") == "local":
-                apply_local(store, vault, office, say)
-                continue
-            if store.tenant(tenant) is None:
-                store.add_tenant(tenant, office["name"], customer=customer, connectors=office["connectors"])
-                say(f"{tenant}: escritório criado ({', '.join(office['connectors'])})")
-            else:
-                store.update_tenant(
-                    tenant, name=office["name"], connectors=office["connectors"], mode="hosted", reason=""
+        try:
+            for office, profile, bundle, users in prepared:
+                tenant = office["tenant"]
+                notes, new_users, backups, changed = [], [], [], None
+                with vault.locked(tenant), ExitStack() as undo:
+                    with store.transaction():
+                        store.require_available_tenant_id(tenant)
+                        for path, data in profile.items():
+                            if not path.parent.exists():
+                                path.parent.mkdir(parents=True)
+                                undo.callback(path.parent.rmdir)
+                            remember_file(undo, backups, path)
+                            write_atomic(path, data)
+                        if profile:
+                            notes.append(f"{tenant}: perfil instalado em {customers.customer_dir(office['customer'])}")
+                        install_office(store, office, bundle is None, notes.append)
+                        remember_file(undo, backups, vault._path(tenant))
+                        if bundle is None:
+                            clear_local_access(store, vault, office, notes.append)
+                        else:
+                            values, files = bundle
+                            changed = replace_vault(
+                                store,
+                                vault,
+                                tenant,
+                                values,
+                                files,
+                                office["portals"],
+                                office["customer"],
+                                notes.append,
+                                replace_renewed,
+                                locked=True,
+                            )
+                            for email in users:
+                                if store.user_tenant(email) is not None:
+                                    continue
+                                password = secrets.token_urlsafe(15)
+                                store.add_user(email, tenant, password)
+                                store.log(tenant, "operador", "usuário criado", email)
+                                new_users.append(f"{email}\t{tenant}\t{password}")
+                                notes.append(f"{tenant}: usuário {email} criado")
+                            for key, reason in office.get("skipped", {}).items():
+                                notes.append(f"{tenant}: {key} fora do servidor ({reason})")
+                        if new_users:
+                            if user_passwords.exists() and not created_users:
+                                raise SystemExit(f"{user_passwords} já existe")
+                            remember_file(undo, backups, user_passwords)
+                            write_atomic(user_passwords, ("\n".join(created_users + new_users) + "\n").encode("utf-8"))
+                    undo.pop_all()
+                    created_users.extend(new_users)
+                    for backup in backups:
+                        backup.unlink(missing_ok=True)
+                if changed is not None:
+                    cli.forget_changed_sessions(store.tenant(tenant), *changed)
+                for note in notes:
+                    say(note)
+        finally:
+            if created_users:
+                say(
+                    f"Senhas iniciais dos {len(created_users)} usuário(s) novos em {user_passwords} (0600, não impressas)"
                 )
-                say(f"{tenant}: conectores atualizados ({', '.join(office['connectors'])})")
-            opened = credentials_bundle.unseal(
-                (directory / f"{tenant}.jurisync").read_text(encoding="utf-8"), passphrase
-            )
-            if opened["customer"] != customer:
-                raise SystemExit(f"{tenant}.jurisync é de {opened['customer']}, não de {customer}")
-            values, files = dict(opened["env"]), {}
-            for variable, name in opened["file_vars"].items():
-                values.pop(variable, None)
-                files[variable] = opened["files"][name]
-            replace_vault(store, vault, tenant, values, files, office["portals"], customer, say, replace_renewed)
-            existing = {row["email"] for row in store.users()}
-            for email in office.get("users", []):
-                email = email.strip().lower()
-                if email in existing:
-                    continue
-                password = secrets.token_urlsafe(15)
-                store.add_user(email, tenant, password)
-                store.log(tenant, "operador", "usuário criado", email)
-                created_users.append(f"{email}\t{tenant}\t{password}")
-                say(f"{tenant}: usuário {email} criado")
-            for key, reason in office.get("skipped", {}).items():
-                say(f"{tenant}: {key} fora do servidor ({reason})")
-        if created_users:
-            write_private(user_passwords, "\n".join(created_users) + "\n")
-            say(f"Senhas iniciais dos {len(created_users)} usuário(s) novos em {user_passwords} (0600, não impressas)")
-            say("Entregue as senhas por outro canal e apague o arquivo em seguida.")
+                say("Entregue as senhas por outro canal e apague o arquivo em seguida.")
         say(
             "Próximo passo, um login por portal: jurisync-hosted portal check <escritório> <portal> (lista em plan.json)"
         )
 
 
-def replace_vault(store, vault, tenant, values, files, portal_keys, customer, say, replace_renewed=False):
+def install_office(store, office, local, say):
+    tenant, customer = office["tenant"], office["customer"]
+    connectors = () if local else office["connectors"]
+    mode, reason = ("local", office.get("reason", "")) if local else ("hosted", "")
+    exists = store.tenant(tenant) is not None
+    if exists:
+        store.update_tenant(tenant, name=office["name"], connectors=connectors, mode=mode, reason=reason)
+    else:
+        store.add_tenant(tenant, office["name"], customer=customer, connectors=connectors, mode=mode, reason=reason)
+    if local and exists:
+        say(f"{tenant}: agora só local ({reason}); conectores removidos")
+    elif local:
+        say(f"{tenant}: registrado como só local ({reason}); nada é servido")
+    else:
+        action = "conectores atualizados" if exists else "escritório criado"
+        say(f"{tenant}: {action} ({', '.join(connectors)})")
+
+
+def replace_vault(
+    store, vault, tenant, values, files, portal_keys, customer, say, replace_renewed=False, *, locked=False
+):
     """The office's vault becomes the bundle: names the plan dropped go, the values the server renews stay (the
     bundle's copy is the office machine's, older; ``replace_renewed`` takes it anyway)."""
     from jurisync.hosted import cli
 
-    with vault.locked(tenant):
+    with nullcontext() if locked else vault.locked(tenant):
         current_values, current_files = vault.get(tenant)
         values = cli.keep_renewed(current_values, values, replace_renewed)
         removed = sorted((set(current_values) - set(values)) | (set(current_files) - set(files)))
         vault.put(tenant, values, files)
-    cli.forget_changed_sessions(store.tenant(tenant), (current_values, current_files), (values, files))
+    changed = (current_values, current_files), (values, files)
+    if not locked:
+        cli.forget_changed_sessions(store.tenant(tenant), *changed)
     store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
     if removed:
@@ -488,19 +625,11 @@ def replace_vault(store, vault, tenant, values, files, portal_keys, customer, sa
         say(f"{tenant}: teste de login de {portal} apagado (portal fora do plano)")
     for portal, groups in cli.missing_groups(portal_keys, customer, values, files).items():
         say(f"Atenção: {portal} ainda precisa de {', '.join(groups)}")
+    return changed
 
 
-def apply_local(store, vault, office, say):
-    """A local-only office: the tenant is kept as a record, with no connectors, credentials or users."""
+def clear_local_access(store, vault, office, say):
     tenant, reason = office["tenant"], office.get("reason", "")
-    if store.tenant(tenant) is None:
-        store.add_tenant(
-            tenant, office["name"], customer=office["customer"], connectors=(), mode="local", reason=reason
-        )
-        say(f"{tenant}: registrado como só local ({reason}); nada é servido")
-    else:
-        store.update_tenant(tenant, name=office["name"], connectors=(), mode="local", reason=reason)
-        say(f"{tenant}: agora só local ({reason}); conectores removidos")
     if vault.names(tenant) != ([], []):
         vault.delete(tenant)
         say(f"{tenant}: credenciais apagadas do cofre")

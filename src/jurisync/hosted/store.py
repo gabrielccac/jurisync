@@ -8,6 +8,7 @@ are stored as SHA-256 hashes, so a copy of this file does not let anyone call th
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -27,6 +28,21 @@ create table if not exists tenants (
     mode text not null default 'hosted',
     reason text not null default ''
 );
+create table if not exists retired_tenant_ids (id text primary key);
+create trigger if not exists reject_retired_tenant_insert before insert on tenants
+when exists (select 1 from retired_tenant_ids where id = new.id)
+begin
+    select raise(abort, 'Tenant ID is permanently reserved');
+end;
+create trigger if not exists reject_retired_tenant_update before update of id on tenants
+when exists (select 1 from retired_tenant_ids where id = new.id)
+begin
+    select raise(abort, 'Tenant ID is permanently reserved');
+end;
+create trigger if not exists reserve_removed_tenant_id after delete on tenants
+begin
+    insert or ignore into retired_tenant_ids (id) values (old.id);
+end;
 create table if not exists users (
     email text primary key,
     tenant text not null references tenants(id) on delete cascade,
@@ -111,6 +127,43 @@ create table if not exists login_refusals (
     counted text not null default '[]',
     primary key (tenant, portal)
 );
+create table if not exists filing_jobs (
+    id text primary key,
+    tenant text not null,
+    user text not null,
+    portal text not null,
+    process_hash text not null,
+    state text not null check (state in ('draft', 'ready', 'confirmed', 'sending', 'submitted', 'ambiguous', 'failed')),
+    idempotency_key text not null,
+    draft_hash text,
+    receipt_ref text,
+    created real not null,
+    updated real not null,
+    process_key_id text,
+    unique (tenant, idempotency_key)
+);
+create table if not exists filing_audit (
+    id integer primary key autoincrement check (id > 0),
+    job_id text not null references filing_jobs(id),
+    event text not null,
+    actor text not null,
+    at real not null,
+    detail text not null
+);
+create index if not exists filing_audit_by_job on filing_audit (job_id, id);
+create trigger if not exists filing_audit_no_update before update on filing_audit
+begin
+    select raise(abort, 'filing audit is append-only');
+end;
+create trigger if not exists filing_audit_no_delete before delete on filing_audit
+begin
+    select raise(abort, 'filing audit is append-only');
+end;
+create trigger if not exists filing_audit_no_replace before insert on filing_audit
+when exists (select 1 from filing_audit where id = new.id)
+begin
+    select raise(abort, 'filing audit is append-only');
+end;
 create table if not exists tokens (
     digest text primary key,
     kind text not null,
@@ -130,6 +183,15 @@ create table if not exists tokens (
 CALLS_KEPT = 90 * 24 * 3600
 SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
 MIN_PASSWORD = 12
+FILING_REFERENCE = re.compile(r"[0-9a-f]{32}")
+FILING_PREVIOUS_STATE = {
+    "ready": "draft",
+    "confirmed": "ready",
+    "sending": "confirmed",
+    "submitted": "sending",
+    "ambiguous": "sending",
+    "failed": "sending",
+}
 
 
 def digest(secret):
@@ -193,6 +255,7 @@ class Store:
         # neither behind a call being logged nor behind a report over 90 days of calls.
         self._reader, self._read_lock = self._read_only(), threading.Lock()
         self._reports, self._report_lock = self._read_only(), threading.Lock()
+        self._migrate_filing()
         self._reports.execute("pragma temp_store = memory")
         self.path.chmod(0o600)
 
@@ -264,15 +327,125 @@ class Store:
         with self._report_lock:
             return self._reports.execute(sql, args).fetchall()
 
+    # Court filing jobs and their append-only history
+
+    def _migrate_filing(self):
+        with self._filing_write() as db:
+            if "process_key_id" not in {row["name"] for row in db.execute("pragma table_info(filing_jobs)")}:
+                db.execute("alter table filing_jobs add column process_key_id text")
+                # The audit remains addressable by the old ID even if the corresponding office is already gone.
+                db.execute(
+                    "insert or ignore into retired_tenant_ids (id) "
+                    "select distinct j.tenant from filing_jobs j "
+                    "where not exists (select 1 from tenants t where t.id = j.tenant)"
+                )
+
+    @contextmanager
+    def _filing_write(self):
+        """Commit the job and audit together, syncing the WAL before a caller acts on the result."""
+        with self._lock:
+            self._db.execute("pragma synchronous = full")
+            try:
+                with self._db:
+                    self._db.execute("begin immediate")
+                    yield self._db
+            finally:
+                self._db.execute("pragma synchronous = normal")
+
+    def create_filing_job(self, tenant, *, user, portal, process_hash, process_key_id, idempotency_key):
+        """Create a draft for the office or return the job already associated with this idempotency key."""
+        if not FILING_REFERENCE.fullmatch(user) or not FILING_REFERENCE.fullmatch(process_hash):
+            raise ValueError("Filing user and process references must be vault seals")
+        if not FILING_REFERENCE.fullmatch(process_key_id):
+            raise ValueError("Filing process key ID must be a vault seal")
+        if not portal or not idempotency_key:
+            raise ValueError("A portal and an idempotency key are required")
+        key = digest(f"{tenant}:{idempotency_key}")
+        with self._filing_write() as db:
+            now = time.time()
+            rows = db.execute(
+                "insert into filing_jobs "
+                "(id, tenant, user, portal, process_hash, process_key_id, state, idempotency_key, created, updated) "
+                "select ?, id, ?, ?, ?, ?, 'draft', ?, ?, ? from tenants where id = ? and mode = 'hosted' "
+                "on conflict (tenant, idempotency_key) do nothing returning *",
+                (secrets.token_hex(16), user, portal, process_hash, process_key_id, key, now, now, tenant),
+            ).fetchall()
+            if rows:
+                job = rows[0]
+                db.execute(
+                    "insert into filing_audit (job_id, event, actor, at, detail) values (?, 'draft', ?, ?, '')",
+                    (job["id"], user, now),
+                )
+                return dict(job)
+            job = db.execute(
+                "select j.* from filing_jobs j join tenants t on t.id = j.tenant "
+                "where j.tenant = ? and j.idempotency_key = ? and t.mode = 'hosted'",
+                (tenant, key),
+            ).fetchone()
+            if job is None:
+                raise ValueError("Filing requires a hosted tenant")
+            return dict(job)
+
+    def filing_job(self, tenant, job_id):
+        rows = self._read("select * from filing_jobs where tenant = ? and id = ?", tenant, job_id)
+        return dict(rows[0]) if rows else None
+
+    def transition_filing_job(self, tenant, job_id, state, *, actor, draft_hash=None, receipt_ref=None):
+        """Apply one allowed transition and record who made it. A stale, missing or invalid transition is an error."""
+        previous = FILING_PREVIOUS_STATE.get(state)
+        if previous is None:
+            raise ValueError("Invalid filing job state")
+        if not FILING_REFERENCE.fullmatch(actor):
+            raise ValueError("Filing actor reference must be a vault seal")
+        if (state == "ready") != (draft_hash is not None) or (
+            draft_hash is not None and not re.fullmatch(r"[0-9a-f]{64}", draft_hash)
+        ):
+            raise ValueError("The ready transition requires a SHA-256 draft hash")
+        if (state == "submitted") != (receipt_ref is not None) or (
+            receipt_ref is not None and not FILING_REFERENCE.fullmatch(receipt_ref)
+        ):
+            raise ValueError("The submitted transition requires an opaque receipt ID")
+        with self._filing_write() as db:
+            now = time.time()
+            rows = db.execute(
+                "update filing_jobs set state = ?, updated = ?, "
+                "draft_hash = coalesce(?, draft_hash), receipt_ref = coalesce(?, receipt_ref) "
+                "where tenant = ? and id = ? and state = ? "
+                "and exists (select 1 from tenants where id = filing_jobs.tenant and mode = 'hosted') returning *",
+                (state, now, draft_hash, receipt_ref, tenant, job_id, previous),
+            ).fetchall()
+            if not rows:
+                raise ValueError("Filing job missing or transition invalid for its current state")
+            db.execute(
+                "insert into filing_audit (job_id, event, actor, at, detail) values (?, ?, ?, ?, ?)",
+                (job_id, state, actor, now, previous),
+            )
+            return dict(rows[0])
+
+    def filing_audit(self, tenant, job_id):
+        rows = self._read(
+            "select a.* from filing_audit a join filing_jobs j on j.id = a.job_id "
+            "where j.tenant = ? and j.id = ? order by a.id",
+            tenant,
+            job_id,
+        )
+        return [dict(row) for row in rows]
+
     # Tenants and users
+
+    def require_available_tenant_id(self, tenant):
+        require_tenant_id(tenant)
+        if self._run("select 1 from retired_tenant_ids where id = ?", tenant):
+            raise ValueError(f"Tenant ID {tenant} is permanently reserved")
 
     def add_tenant(self, tenant, name, *, customer="", connectors=("pje",), mode="hosted", reason=""):
         """``mode="local"``: an office that stays on its own install; it is remembered here with no connectors."""
         require_tenant_id(tenant)
         if mode not in ("hosted", "local"):
             raise ValueError("mode must be hosted or local")
-        self._run(
-            "insert into tenants (id, name, customer, connectors, created, mode, reason) values (?, ?, ?, ?, ?, ?, ?)",
+        added = self._run(
+            "insert into tenants (id, name, customer, connectors, created, mode, reason) "
+            "select ?, ?, ?, ?, ?, ?, ? where not exists (select 1 from retired_tenant_ids where id = ?) returning id",
             tenant,
             name,
             customer,
@@ -280,7 +453,10 @@ class Store:
             int(time.time()),
             mode,
             reason,
+            tenant,
         )
+        if not added:
+            raise ValueError(f"Tenant ID {tenant} is permanently reserved")
 
     def tenant(self, tenant):
         rows = self._read("select * from tenants where id = ?", tenant)
@@ -307,9 +483,7 @@ class Store:
             self._run("update tenants set reason = ? where id = ?", reason, tenant)
         if connectors is not None:
             self._run("update tenants set connectors = ? where id = ?", ",".join(connectors), tenant)
-        current = self.tenant(tenant)
-        if current and current["mode"] == "local" and current["connectors"]:
-            self._run("update tenants set connectors = '' where id = ?", tenant)
+        self._run("update tenants set connectors = '' where id = ? and mode = 'local' and connectors <> ''", tenant)
 
     def tenants(self):
         return [self._office(row) for row in self._read("select * from tenants order by id")]

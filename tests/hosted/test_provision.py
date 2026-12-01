@@ -1,5 +1,6 @@
 """Provisioning offices from customers/<name>/: the plan, the sealed bundle per office and the import on the server."""
 
+import errno
 import json
 import os
 import tempfile
@@ -7,9 +8,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from mcp.server.mcpserver import MCPServer
 from starlette.testclient import TestClient
 
+from jurisync import customers
 from jurisync.core import credentials
 from jurisync.hosted import cli, provision
 from jurisync.hosted.app import REQUIRE_RESOURCE_FLAG, build_app
@@ -20,6 +23,42 @@ from tests.portability import assert_mode
 from .test_hosted import make_p12_bytes
 from .test_office_endpoint import OfficeCase
 from .test_signin_security import BASE, PASSWORD, ping
+
+
+@pytest.mark.parametrize(
+    ("profile", "error"),
+    [
+        ('[env]\nset = { PJE_1G_CERT = "true" }', None),
+        ('[env]\nset = { PJE_1G_CERT = "false" }', "contradicts"),
+        ("[env]\nset = [1]", r"\[env\]\.set must be a table"),
+        ("[env]\nset = []", r"\[env\]\.set must be a table"),
+        ('[env]\nset = "P1"', r"\[env\]\.set must be a table"),
+        ("secrets = [1]", "secrets must be a list"),
+    ],
+)
+def test_setup_and_provision_validate_the_same_profile(tmp_path, monkeypatch, profile, error):
+    monkeypatch.setenv("JURISYNC_CUSTOMERS_DIR", str(tmp_path / "installed"))
+    customer = "office-a"
+    office = {"customer": customer, "portals": ["trf1-1g"]}
+    profile_text = '[trf1-1g]\nmethod = "certificate_totp"\n' + profile
+    installed = customers.customer_dir(customer) / "portals.toml"
+    source = tmp_path / "profiles" / customer / "portals.toml"
+    for path in (installed, source):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(profile_text.encode())
+
+    if error is None:
+        assert customers.load_setup(customer)["trf1-1g"].method == "certificate_totp"
+        assert customers.fixed_variables(customer)["TRF1_1G_CERT"] == "true"
+        assert provision.prepare_profile(tmp_path, office, local=False) == {installed: profile_text.encode()}
+    else:
+        with pytest.raises(ValueError, match=error):
+            customers.load_setup(customer)
+        with pytest.raises(ValueError, match=error):
+            customers.fixed_variables(customer)
+        with pytest.raises(ValueError, match=error):
+            provision.prepare_profile(tmp_path, office, local=False)
+
 
 SECRET = "JBSWY3DPEHPK3PXP"
 
@@ -244,6 +283,132 @@ class LocalOfficeTest(ProvisionCase):
 
 
 class ApplyTest(ProvisionCase):
+    def test_apply_checks_every_bundle_before_updating_any_office(self):
+        self.export("alfa", "beta")
+        (self.out / "alfa.jurisync").unlink()
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P2", customer="beta", connectors=["pje"])
+            target = self.root / "server" / "customers" / "beta" / "portals.toml"
+            target.parent.mkdir(parents=True)
+            target.write_text("# original profile\n", encoding="utf-8")
+            vault = cli.open_vault()
+            vault.put("beta", {"ORIGINAL": "P2"})
+
+            with self.assertRaises(FileNotFoundError):
+                provision.apply(self.out, self.passphrase, say=self.said.append)
+
+            self.assertIsNone(store.tenant("alfa"))
+            self.assertFalse((target.parent.parent / "alfa").exists())
+            self.assertEqual(store.tenant("beta")["connectors"], ["pje"])
+            self.assertEqual(target.read_text(encoding="utf-8"), "# original profile\n")
+            self.assertEqual(vault.names("beta"), (["ORIGINAL"], []))
+
+    def test_apply_checks_later_profiles_before_applying_the_first_office(self):
+        self.export("alfa", "beta")
+        (self.out / "profiles" / "beta" / "portals.toml").write_text(
+            '[trf4-1g-sc]\nmethod = "invalid"\n', encoding="utf-8"
+        )
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            with self.assertRaisesRegex(ValueError, "method"):
+                provision.apply(self.out, self.passphrase, say=self.said.append)
+            self.assertEqual(store.tenants(), [])
+            self.assertFalse((self.root / "server" / "customers").exists())
+
+    def test_failure_rolls_back_only_the_office_in_progress(self):
+        self.export("alfa", "beta")
+        old_log = Store.log
+
+        def fail_on_beta_user(store, tenant, actor, action, detail=""):
+            if tenant == "beta" and detail == "advogada@beta.test":
+                raise OSError("simulated audit failure")
+            old_log(store, tenant, actor, action, detail)
+
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P2", customer="beta", connectors=["pje"])
+            target = self.root / "server" / "customers" / "beta" / "portals.toml"
+            target.parent.mkdir(parents=True)
+            target.write_text("# original profile\n", encoding="utf-8")
+            vault = cli.open_vault()
+            vault.put("beta", {"ORIGINAL": "P2"})
+            store.save_check("beta", "trf1-1g", True, "OK")
+
+            with mock.patch.object(Store, "log", fail_on_beta_user), self.assertRaisesRegex(OSError, "audit failure"):
+                self.apply()
+
+            self.assertEqual(store.tenant("alfa")["connectors"], ["pje", "djen", "advbox"])
+            [passwords] = Path(self.server()["JURISYNC_HOSTED_DIR"]).glob("new-user-passwords-*.txt")
+            [row] = passwords.read_text(encoding="utf-8").splitlines()
+            email, tenant, password = row.split("\t")
+            self.assertEqual(store.authenticate(email, password), tenant)
+            self.assertEqual(store.tenant("beta")["connectors"], ["pje"])
+            self.assertEqual(target.read_text(encoding="utf-8"), "# original profile\n")
+            self.assertEqual(vault.names("beta"), (["ORIGINAL"], []))
+            self.assertEqual(set(store.checks("beta")), {"trf1-1g"})
+            self.assertEqual(store.users("beta"), [])
+            self.assertEqual(store.history("beta"), [])
+
+    def test_disk_full_during_password_write_restores_the_profile_and_vault(self):
+        self.export("beta")
+        write_atomic = provision.write_atomic
+        disk_full = False
+
+        def write_until_full(path, data, mode=0o600):
+            nonlocal disk_full
+            if path.name.startswith("new-user-passwords-"):
+                self.assertNotEqual(target.read_bytes(), original_profile)
+                self.assertNotEqual(vault_path.read_bytes(), original_vault)
+                disk_full = True
+            if disk_full:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            write_atomic(path, data, mode)
+
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P2", customer="beta", connectors=["pje"])
+            target = customers.customer_dir("beta") / "portals.toml"
+            target.parent.mkdir(parents=True)
+            original_profile = b"# original profile\n"
+            target.write_bytes(original_profile)
+            vault = cli.open_vault()
+            vault.put("beta", {"ORIGINAL": "P2"})
+            vault_path = vault._path("beta")
+            original_vault = vault_path.read_bytes()
+
+            with mock.patch.object(provision, "write_atomic", write_until_full), self.assertRaises(OSError) as raised:
+                self.apply()
+
+            self.assertEqual(raised.exception.errno, errno.ENOSPC)
+            self.assertEqual(store.tenant("beta")["connectors"], ["pje"])
+            self.assertEqual(store.users("beta"), [])
+            self.assertEqual(store.history("beta"), [])
+            self.assertEqual(target.read_bytes(), original_profile)
+            self.assertEqual(vault_path.read_bytes(), original_vault)
+            self.assertEqual(set(target.parent.iterdir()), {target})
+            self.assertEqual({path for path in vault_path.parent.iterdir() if path.suffix != ".lock"}, {vault_path})
+
+    def test_apply_rejects_a_reserved_id_before_any_office_is_written(self):
+        self.export("alfa", "beta")
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P1")
+            store.remove_tenant("beta")
+            target = self.root / "server" / "customers" / "beta" / "portals.toml"
+            target.parent.mkdir(parents=True)
+            target.write_text("# original profile\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "beta.*reserved"):
+                provision.apply(self.out, self.passphrase, say=self.said.append)
+            self.assertEqual(target.read_text(encoding="utf-8"), "# original profile\n")
+            self.assertFalse((target.parent.parent / "alfa").exists())
+            self.assertIsNone(store.tenant("alfa"))
+            self.assertEqual(cli.open_vault().names("alfa"), ([], []))
+
+    def test_manual_tenant_creation_is_recorded_in_admin_history(self):
+        with mock.patch.dict(os.environ, self.server()):
+            cli.main(["tenant", "add", "office-a", "--name", "P1"], say=self.said.append)
+            history = []
+            cli.main(["history", "office-a"], say=history.append)
+            self.assertEqual(len(history), 1)
+            self.assertIn("operador", history[0])
+            self.assertIn("escrit\u00f3rio criado", history[0])
+
     def apply(self):
         plan = json.loads((self.out / provision.PLAN).read_text(encoding="utf-8"))
         for office in plan["offices"]:
@@ -317,6 +482,7 @@ class ApplyTest(ProvisionCase):
         self.assertEqual(set(store.checks("alfa")), {"trf5-1g"})
         self.assertIn("alfa: removidos do cofre: OLD_P12, PJE_2G_PASSWORD", self.said)
         self.assertNotIn("dropped-portal", "\n".join(self.said))
+        self.assertFalse(list((self.root / "server").rglob("*.bak")))
 
     def test_the_device_id_the_server_renewed_beats_the_bundle_unless_replaced(self):
         env = self.ours / "alfa" / ".env"

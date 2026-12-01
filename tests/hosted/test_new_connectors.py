@@ -461,7 +461,7 @@ class SystemCertificateTest(TjnetCase):
         self.assertEqual(cli.open_vault().get("office-a"), (self.VALUES, {}))
         self.said.clear()
         cli.main(["portal", "list", "office-a"], say=self.said.append)
-        cli.main(["history", "office-a"], say=self.said.append)
+        cli.main(["history", "office-a", "--limit", "1"], say=self.said.append)
         self.assertEqual(self.said[0], "Certificado A1: não cadastrado")
         self.assertIn("certificado A1 removido: PJE_A1_P12, ESAJ_A1_P12, PROJUDI_A1_P12, STJ_A1_P12", self.said[-1])
         for secret in ("pin-ficticio", "pin-do-esaj", "pin-perdido"):
