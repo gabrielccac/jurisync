@@ -19,7 +19,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import TextContent, ToolAnnotations
 
-from jurisync.core import calls, errors, guide, names, responses
+from jurisync.core import calls, errors, guide, names, responses, service
 from jurisync.core.redaction import CPF_PATTERNS
 
 # Annotation presets: every tool takes one of these, never its own ToolAnnotations (docs/padroes.md, section 4).
@@ -216,6 +216,7 @@ class JurisyncServer(MCPServer):
     def __init__(self, name, **options):
         options.setdefault("version", "1.0.0")
         super().__init__(name, **options)
+        self._read_namespace = object()
 
     def _tool_input_schema(self, name):
         return super()._tool_input_schema(names.canonical(name))
@@ -238,12 +239,37 @@ class JurisyncServer(MCPServer):
         name = names.canonical(name)
         with calls.bound(tool=name, portal=portal_key(arguments)):
             started, code = time.monotonic(), "unexpected"
+            meter = service.Usage()
+            token = service.usage.set(meter)
             try:
-                result = await super().call_tool(name, arguments, context)
+                call = super().call_tool
+                tool = self._tool_manager.get_tool(name)
+                may_give_ciencia = tool is not None and tool.annotations == MAY_GIVE_CIENCIA
+
+                async def invoke():
+                    data = None
+                    try:
+                        result = await call(name, arguments, context)
+                        data = getattr(result, "structured_content", None)
+                    finally:
+                        if may_give_ciencia or service.gave_ciencia(data):
+                            portal = portal_key(data) or portal_key(arguments)
+                            if not portal and tool is not None:
+                                default = tool.parameters.get("properties", {}).get("portal", {}).get("default")
+                                portal = portal_key({"portal": default})
+                            if portal:
+                                service.reads.invalidate(portal)
+                    return compact_text(name, result)
+
+                key, ttl = self._read_policy(name, arguments, tool)
+                if key is None:
+                    result = await invoke()
+                else:
+                    result = await service.reads.run(key, ttl, invoke, meter)
                 code = (
                     (errors.code_of(error_text(result)) or "tool_error") if getattr(result, "is_error", False) else ""
                 )
-                return compact_text(name, result)
+                return result
             except UnexpectedToolError as error:
                 log.error("tool %s failed unexpectedly (ref=%s)", name, calls.current(), exc_info=error.__cause__)
                 raise UnexpectedToolError(errors.render(name, errors.UNEXPECTED, sanitize_diagnostics)) from error
@@ -251,10 +277,12 @@ class JurisyncServer(MCPServer):
                 code = errors.code_of(str(error)) or "tool_error"
                 raise
             finally:
+                service.usage.reset(token)
                 log.info(
-                    "tool %s %s",
+                    "tool %s %s portal_requests=%d logins=%d cache_hit=%s source=%s",
                     name,
                     f"failed: {code}" if code else "done",
+                    *meter.fields(),
                     extra={
                         "event": "call",
                         "ok": not code,
@@ -262,6 +290,20 @@ class JurisyncServer(MCPServer):
                         "duration_ms": round((time.monotonic() - started) * 1000),
                     },
                 )
+
+    def _read_policy(self, name, arguments, tool):
+        ttl = service.read_ttl(name)
+        if ttl is None:
+            return None, None
+        if tool is None or tool.annotations != READ_ONLY or tool.context_kwarg is not None or tool.resolved_params:
+            return None, None
+        try:
+            normalized = tool.fn_metadata.validate_arguments(arguments)
+        except (TypeError, ValueError, AttributeError):
+            # The SDK still validates and renders its own errors on the live path.
+            return None, None
+        calls.annotate(portal=portal_key(normalized))
+        return service.read_key(self._read_namespace, name, normalized), ttl
 
 
 # The shape of a portal key (trf1-1g, tjms-eproc-1g): starts with a letter, so a CPF or a process number never matches.

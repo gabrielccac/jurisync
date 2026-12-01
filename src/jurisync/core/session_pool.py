@@ -28,7 +28,7 @@ import time
 from collections.abc import Callable
 from contextlib import contextmanager
 
-from jurisync.core import credentials, login_refusals
+from jurisync.core import credentials, login_refusals, service
 
 log = logging.getLogger(__name__)
 
@@ -358,6 +358,7 @@ class SessionPool:
         try:
             began = time.monotonic()
             try:
+                service.count_login()
                 value = (login or self._login)(portal)
             except LoginRejected as error:
                 self._refused(key, portal, error)

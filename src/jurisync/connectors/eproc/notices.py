@@ -140,7 +140,7 @@ def pending_queues(session, panel, *, panel_url, portal):
     """``[(queue, items, complete, problem)]``: the lawyer's pending citação/intimação queues.
 
     ``problem`` is set when a queue could not be read. The main pending queue must be advertised by the panel; the
-    other kinds are read when it shows them. A reading without problems is reused for ``PENDING_TTL`` seconds by the
+    other kinds are read when it shows them. A complete reading is reused for ``PENDING_TTL`` seconds by the
     same session, until ``forget_pending``.
     """
     cached = _pending.get(session)
@@ -173,7 +173,7 @@ def pending_queues(session, panel, *, panel_url, portal):
             continue
         parsed = parse_process_list_page(body, base_url)
         queues.append((queue, parsed.get("items", []), bool((parsed.get("pagination") or {}).get("complete")), None))
-    if not any(problem for *_, problem in queues):
+    if all(complete and not problem for _, _, complete, problem in queues):
         _pending[session] = (clock(), queues)
     return queues
 

@@ -1,6 +1,7 @@
 # Camada de serviço do servidor remoto: cache, sincronização, medição e relatórios (desenho, 16/11/2026)
 
-> Desenho para depois; ver roadmap.md.
+> A onda 4 (A2) entrega a primeira versão de cache, single-flight e medição por chamada (§4.1 e §6).
+> Para as demais etapas, ver roadmap.md.
 
 Base: o mapa do código de 16/11 (`hosted/`, conectores, `docs/performance.md`, a revisão de arquitetura de 10/11) e a
 pesquisa de 16/11 sobre servidores MCP para agentes (fontes no fim). Substituiu as fases C–E do antigo plano de rollout
@@ -65,6 +66,58 @@ rotinas e uma ferramenta `jurisync_whats_new(since)` — o agente pergunta "o qu
 
 ## 4. Cache das leituras ao vivo
 
+### 4.1 Implementado na onda 4
+
+`JurisyncServer` aplica a camada de serviço após as checagens de acesso do `Office` no hospedado.
+O mesmo código roda via stdio e HTTP local. A tabela mostra a allowlist inicial de `core/service.py`.
+
+| Sistema | Tools | TTL padrão |
+|---|---|---|
+| PJe | `pje_get_counters`, `pje_list_intimacoes` | 30 s |
+| Eproc | `eproc_get_counters`, `eproc_list_intimacoes` | 30 s |
+| e-SAJ | `esaj_list_messages` | 30 s |
+| Projudi | `projudi_list_intimacoes` | 30 s |
+
+A admissão exige a anotação `READ_ONLY` e uma revisão da implementação. Abertura de processo, ato,
+documento ou intimação fica fora, assim como escrita, downloads e tools com bloco `ciencia`
+(por exemplo, `stj_get_process`, embora anotada `READ_ONLY`). A lista de intimações pode informar
+`cienciaPendente` ou a ciência já registrada, pois só lê a fila. Como defesa adicional, a camada recusa
+compartilhar respostas com bloco `ciencia` que tenham passado pela allowlist.
+
+Cada chave leva o servidor, escritório, `credentials.signature()`, portal, nome canônico da tool e
+a impressão SHA-256 dos argumentos validados pelo SDK. Isso inclui defaults e ignora a ordem das
+chaves, preservando a ordem das listas. Uma nova assinatura de credenciais passa a usar outras entradas
+na mesma chamada. Localmente, a assinatura é vazia, pois a configuração do escritório é recarregada ao
+reiniciar a instalação.
+
+Uma execução ao vivo atende simultaneamente as chamadas com a mesma chave, inclusive entre threads.
+Cada chamada ao vivo continua sob a serialização e as regras de login do `SessionPool`. O cache guarda a
+resposta MCP compactada, com os mesmos metadados e conteúdo. Falhas do SDK podem ser entregues às chamadas
+que já aguardavam a execução, cada uma com seu próprio `ref`. Se o líder for cancelado ou atingir o
+prazo da chamada, os leitores voltam a disputar a chave e um deles assume a próxima execução compartilhada.
+Se a nova execução já tiver terminado quando outro leitor retomar e a resposta não estiver no cache, ele
+inicia outra consulta. Resultados com erro, falha HTTP registrada ou sinal de leitura incompleta ficam fora do
+cache, mesmo com `success: true`.
+Respostas com bloco `ciencia` ou acima do teto seguem o caminho ao vivo.
+
+Uma resposta com `ciencia.estado: dada` ou a conclusão de uma chamada `MAY_GIVE_CIENCIA`, inclusive
+com erro, invalida o cache de leitura do escritório em todos os portais e tools. Um painel pode incluir
+contadores de outra instância, como a aba do 2º grau no Eproc de 1º grau do TJMG. A invalidação troca a
+geração de leitura do escritório. Uma execução anterior só entrega seu resultado ao solicitante original.
+Quem aguardava esse resultado volta a consultar o cache ou participa de outra execução compartilhada.
+
+O vencimento é fixado quando a resposta fica pronta. O limite por processo é de
+256 respostas e 8 MiB de conteúdo serializado, com descarte das expiradas na próxima leitura elegível
+e das menos usadas recentemente ao atingir um limite. Até 256 leituras distintas podem ter execução
+compartilhada ao mesmo tempo. Acima disso, uma chave nova segue o caminho ao vivo.
+
+Ativo por padrão no hospedado e no local. `JURISYNC_READ_CACHE=off` desliga cache e single-flight.
+`JURISYNC_READ_CACHE_TTL_PJE_GET_COUNTERS=60`, por exemplo, ajusta só essa tool. O valor em segundos
+vai de 0 (só single-flight) a 300. Valores inválidos usam o padrão. As variáveis são de máquina
+(`credentials.machine`, padrão `JURISYNC_*`), fora da configuração por escritório.
+
+### 4.2 Propostas para a camada de serviço e sincronização
+
 | Chave (sempre com o escritório) | TTL | Invalida |
 |---|---|---|
 | processo PJe: id + chave de acesso + detalhe | 15 min | abertura de ato/documento do processo |
@@ -93,6 +146,15 @@ uma leitura. Meta medida: `get_process` seguido de `read_documents` no mesmo pro
 
 ## 6. Medição (o que o escritório consome)
 
+Na onda 4, o evento `call` no log do MCP registra `duration_ms` e, no campo `message`,
+`portal_requests`, `logins`, `cache_hit` e `source=live|cache|single_flight`. As contagens ficam
+com a chamada que executou a leitura. Cada chamada que recebe o resultado compartilhado tem seu
+próprio tempo, que inclui a espera. `portal_requests` conta os eventos de `core.http.log_request`
+quando o log HTTP está habilitado. Tráfego sem esse evento, como alguns redirecionamentos e requisições
+de navegador, fica fora da contagem. `logins` conta as tentativas iniciadas pelo `SessionPool`.
+Os eventos seguem a regra de privacidade dos logs existentes. A tabela persistente abaixo fica para a
+etapa de relatórios.
+
 Tabela `usage_events` (store central, append-only, 13 meses):
 
 | Campo | Exemplo |
@@ -105,9 +167,9 @@ Tabela `usage_events` (store central, append-only, 13 meses):
 | process (CNJ, hash para relatórios externos), documents_opened, ciencia | |
 | tokens_out (tamanho da resposta) | |
 
-Como medir sem tocar cada conector: um `UsageMeter` em `contextvars` aberto pelo `Office.call_tool`; o
-`log_request` de `core/http.py` (já chamado em toda requisição) e o pool de sessões (`login`) incrementam o
-medidor; o adaptador grava uma linha ao fim. Os jobs do sincronizador gravam com `client=sync`.
+Para os relatórios persistentes, o adaptador poderá gravar uma linha ao fim com a medição da chamada.
+Para cobrir todo o tráfego, as requisições fora de `core.http.log_request` também precisarão emitir eventos.
+Os jobs do sincronizador gravam com `client=sync`.
 
 Observabilidade: spans OpenTelemetry com as convenções MCP (`mcp.method.name`, `gen_ai.tool.name`,
 `error.type`, histograma `mcp.server.operation.duration`) + atributos próprios (`jurisync.tenant`,

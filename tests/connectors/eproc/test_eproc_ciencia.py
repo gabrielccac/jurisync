@@ -1,10 +1,13 @@
 """The ciência block of eproc process reads, over the real parsers and a session faked by URL."""
 
+import asyncio
 import json
 import unittest
 from unittest import mock
 
-from jurisync.connectors.eproc import ciencia, client, notices, process
+from jurisync.connectors.eproc import ciencia, client, notices, process, server
+from jurisync.connectors.eproc.parsers import parse_panel
+from jurisync.core import credentials, service
 from jurisync.core.session_pool import SessionExpired
 from tests.connectors.eproc.fakes import Response, Session
 
@@ -95,6 +98,56 @@ def read(portal, document_ids, *, panel=PANEL, **kwargs):
 
 
 READ = ["acessar_documento", "acessar_documento_implementacao"]
+
+
+def test_pending_mcp_listing_refetches_after_opening_document(monkeypatch):
+    key = "trf4-1g-sc"
+    queue_action = "citacao_intimacao_pendente_listar"
+
+    class PendingPortal(Portal):
+        def route(self, method, url, data):
+            result = super().route(method, url, data)
+            if self.actions[-1] == "acessar_documento_implementacao":
+                self.pages[queue_action] = queue()
+            return result
+
+    portal = PendingPortal(**{queue_action: queue(NUMBER)})
+    monkeypatch.setenv("JURISYNC_READ_CACHE", "on")
+    monkeypatch.setenv("JURISYNC_READ_CACHE_TTL_EPROC_LIST_INTIMACOES", "30")
+    monkeypatch.setattr(service, "reads", service.ReadCache())
+    monkeypatch.setattr(server.sessions, "run", lambda _, read: read((portal, PANEL, PANEL_URL)))
+    mcp = server.create_server((key,))
+
+    async def scenario():
+        args = {"portal": key, "queue": "pending"}
+        pending = await mcp.call_tool("eproc_list_intimacoes", args)
+        assert pending.structured_content["items"][0]["cienciaPendente"] is True
+        assert await mcp.call_tool("eproc_list_intimacoes", args) == pending
+        assert portal.actions.count(queue_action) == 1
+        opened = await mcp.call_tool(
+            "eproc_get_process", {"portal": key, "processNumber": NUMBER, "documentIds": ["20"]}
+        )
+        assert opened.structured_content["ciencia"]["estado"] == "dada"
+        updated = await mcp.call_tool("eproc_list_intimacoes", args)
+        assert updated.structured_content["items"] == []
+        assert portal.actions.count(queue_action) == 3
+
+    with credentials.scope("office-p1"):
+        asyncio.run(scenario())
+
+
+def test_incomplete_pending_queue_is_retried_within_the_same_eproc_session():
+    queue_action = "citacao_intimacao_pendente_listar"
+    portal = Portal(**{queue_action: queue(OTHER, total=2)})
+    panel = parse_panel(PANEL, BASE)
+
+    first = notices.pending_queues(portal, panel, panel_url=PANEL_URL, portal="jfsc")
+    assert first[0][2] is False and first[0][3] is None
+    portal.pages[queue_action] = queue()
+    recovered = notices.pending_queues(portal, panel, panel_url=PANEL_URL, portal="jfsc")
+    assert recovered == [("pending", [], True, None)]
+    assert notices.pending_queues(portal, panel, panel_url=PANEL_URL, portal="jfsc") == recovered
+    assert portal.actions.count(queue_action) == 2
 
 
 class CienciaNoticeTest(unittest.TestCase):
