@@ -26,7 +26,7 @@ from jurisync.core.pdf import analyze_document, available_path
 from jurisync.core.word_to_pdf import convert_word_to_pdf
 from jurisync.workflows.petitions.calc import digits, money
 
-from .classify import claim_value_candidates, classify_document, cpf_candidates, document_kind
+from .classify import claim_value_candidates, classify_document, cpf_candidates, document_kind, needs_review
 from .profile import load_profile
 from .split import split_pdf
 
@@ -234,12 +234,7 @@ def _safe_classify(name, text, jev_options=None, rules=None):
     try:
         return classify_document(name, text, rules=rules, **(jev_options or {}))
     except Exception as error:  # noqa: BLE001 - Classification problems become review items, not crashes.
-        return {
-            "role": "supporting",
-            "type": None,
-            "method": "jev",
-            "review": f"Classification failed: {_failure(error)}",
-        }
+        return needs_review("jev", f"Classification failed: {_failure(error)}")
 
 
 def _is_pdf(content):

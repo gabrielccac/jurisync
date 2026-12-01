@@ -32,7 +32,7 @@ from jurisync.core.mcp import (
     serve,
     tool_errors,
 )
-from jurisync.core.responses import DATES, ENVELOPE, fitted
+from jurisync.core.responses import DATES, ENVELOPE, fitted, more_pages
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
@@ -168,7 +168,7 @@ def intimations_answer(result, max_pages, offset=0):
     pages = max_pages or DEFAULT_PAGES
     if "items" in result:
         result["items"] = [common.row(item) for item in result["items"]]
-        deeper = common.more_pages(result.get("desk") or [], pages, MAX_PAGES)
+        deeper = more_pages(result.get("desk") or [], pages, MAX_PAGES)
         return common.envelope(result, [(result, "items")], offset=offset, total=result.get("total"), deeper=deeper)
     if "lists" in result:
         return grouped_answer(result, "rows", max_pages, offset)
@@ -186,7 +186,7 @@ def intimations_answer(result, max_pages, offset=0):
 def movements_answer(result, max_pages, offset=0):
     """``projudi_list_movimentacoes`` in the common format, within the answer budget."""
     result["items"] = [common.row(item) for item in result["items"]]
-    deeper = common.more_pages([result], max_pages or DEFAULT_PAGES, MAX_PAGES)
+    deeper = more_pages([result], max_pages or DEFAULT_PAGES, MAX_PAGES)
     total = result.pop("total")
     return common.envelope(result, [(result, "items")], offset=offset, total=total, deeper=deeper)
 
@@ -201,7 +201,7 @@ def grouped_answer(result, key, max_pages, offset=0):
         return common.envelope(result, [(result, key)], offset=offset)
     for group in groups:
         group[key] = [common.row(row) for row in group.get(key) or []]
-    deeper = common.more_pages(groups, max_pages or DEFAULT_PAGES, MAX_PAGES)
+    deeper = more_pages(groups, max_pages or DEFAULT_PAGES, MAX_PAGES)
     return common.envelope(
         result, [(group, key) for group in groups], offset=offset, total=_total(groups), deeper=deeper
     )

@@ -42,6 +42,15 @@ def listing(items, *, key="items", total=None, more=None, **extra):
     return {key: items, "returned": len(items), "total": total, "next": more, **extra}
 
 
+def more_pages(groups, max_pages, limit):
+    """``{"maxPages": n}`` when a group read short of its pages has more than ``max_pages`` and a larger value, up to
+    ``limit``, reaches them (``pages``: the pages the portal's count needs); None otherwise."""
+    wanted = max((group.get("pages") or 0 for group in groups if not group.get("complete")), default=0)
+    if wanted <= max_pages or max_pages >= limit:
+        return None
+    return {"maxPages": min(wanted, limit)}
+
+
 def slice_budget(items, *, offset=0, reserve=0, budget=BUDGET):
     """The items of ``items[offset:]`` whose JSON fits the answer budget next to ``reserve`` characters already used
     (the rest of the answer), leaving ``MARGIN`` of ``budget`` for the envelope; at least one, so an offset in next always moves on."""

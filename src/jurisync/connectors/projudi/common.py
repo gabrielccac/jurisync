@@ -158,15 +158,6 @@ def fit(result, owners, offset=0):
     return len(shown), offset + len(shown) < len(rows)
 
 
-def more_pages(groups, max_pages, limit=50):
-    """``{"maxPages": n}`` when a group read short of its pages has more than ``max_pages`` and a larger value reaches
-    them (``pages``: the pages the portal's count needs); None otherwise."""
-    wanted = max((group.get("pages") or 0 for group in groups if not group.get("complete")), default=0)
-    if wanted <= max_pages or max_pages >= limit:
-        return None
-    return {"maxPages": min(wanted, limit)}
-
-
 def envelope(result, owners, *, offset=0, total=None, deeper=None):
     """The list envelope over the rows of ``owners`` (see ``fit``): ``returned`` rows in this answer, the portal's
     ``total``, and ``next``: ``{"offset": n}`` for the rows read that did not fit, else ``deeper`` (more pages), with

@@ -33,6 +33,7 @@ JEV_TYPES = {
     "administrative_file": "Processo Administrativo",
     "supporting_evidence": "Documento Comprobatório",
 }
+OUTCOME_TYPES = {"denied": "Carta de Indeferimento", "granted": "Carta de Concessão"}
 
 
 def plain(value):
@@ -149,6 +150,11 @@ def ask_jev(name, text, *, post=_post_json, openrouter_key=None, api_key=None, s
     raise RuntimeError("Jev API kept returning rate-limit responses")
 
 
+def needs_review(method, review):
+    """A supporting file whose type a person chooses, with the reason."""
+    return {"role": "supporting", "type": None, "method": method, "review": review}
+
+
 def classify_document(name, text, *, rules=None, jev=True, **jev_options):
     """Classify one file. ``jev=False`` never sends its text out: what the name and content cannot decide is reviewed."""
     kind = document_kind(name, rules)
@@ -158,36 +164,19 @@ def classify_document(name, text, *, rules=None, jev=True, **jev_options):
         return {"role": "supporting", "type": kind, "method": "filename"}
     if kind == "decision":
         if re.search(r"CESSACAO|PRORROGACAO", plain(name)):
-            return {
-                "role": "supporting",
-                "type": None,
-                "method": "filename",
-                "review": "Cessation or non-extension letter",
-            }
+            return needs_review("filename", "Cessation or non-extension letter")
         outcome = decision_outcome(text)
-        if outcome == "denied":
-            return {"role": "supporting", "type": "Carta de Indeferimento", "method": "content"}
-        if outcome == "granted":
-            return {"role": "supporting", "type": "Carta de Concessão", "method": "content"}
+        if outcome in OUTCOME_TYPES:
+            return {"role": "supporting", "type": OUTCOME_TYPES[outcome], "method": "content"}
         if outcome in ("cessation", "mixed"):
-            return {"role": "supporting", "type": None, "method": "content", "review": f"Decision outcome: {outcome}"}
+            return needs_review("content", f"Decision outcome: {outcome}")
     if len(str(text).strip()) < 80:
-        return {"role": "supporting", "type": None, "method": "content", "review": "No readable document text"}
+        return needs_review("content", "No readable document text")
     if not jev:
-        return {
-            "role": "supporting",
-            "type": None,
-            "method": "content",
-            "review": "Jev classification is off (useJev false); choose the document type",
-        }
+        return needs_review("content", "Jev classification is off (useJev false); choose the document type")
     jev = ask_jev(name, text, **jev_options)
     if not jev:
-        return {
-            "role": "supporting",
-            "type": None,
-            "method": "content",
-            "review": "Set OPENROUTER_API_KEY or TYPESAFE_API_KEY for Jev classification",
-        }
+        return needs_review("content", "Set OPENROUTER_API_KEY or TYPESAFE_API_KEY for Jev classification")
     proposed = JEV_TYPES.get(jev["choice"])
     bundled_medical = kind == "medical" and re.search(
         r"LAUDOS|DOCUMENTOS MED|EXAMES|RECEITUARIOS|ADMINISTRATIVO", plain(name)
