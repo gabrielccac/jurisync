@@ -32,6 +32,9 @@ pages or the 2nd instance, a POST of the page's own list form to its ``actionTyp
 number (or ``instancia``) changed: the same request its paging links and radio make. The rows' "Visualizar" link
 (``intimacao.do``) is what registers the reading; it is never followed, and no link of a row is returned. A page past
 the end answers the last rows again ("exibindo de 21 até 1"), so paging stops at the count the footer declares.
+
+This module is the flow (login, menu, lists, process search and files); ``tjam_parsers`` reads the desk and its lists
+and ``tjam_documents`` the process pages and the movement files.
 """
 
 import hashlib
@@ -45,9 +48,40 @@ from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
-from jurisync.connectors.projudi import base, legacy, parsers, tjgo_desk
+from jurisync.connectors.projudi import base, legacy, parsers
 from jurisync.connectors.projudi.legacy import HumanVerificationRequired
-from jurisync.core import cnj, intimacao
+from jurisync.connectors.projudi.tjam_documents import (
+    TOKEN,
+    intimation_sources,
+    parse_appeal_page,
+    parse_movement_files,
+    parse_movement_intimations,
+    parse_parties,
+    parse_process_page,
+    tab_fields,
+)
+from jurisync.connectors.projudi.tjam_parsers import (
+    DEFAULT_INTIMATION_LISTS,
+    HEARING_SITUATIONS,
+    HEARINGS_MENU,
+    HEARINGS_PAGE,
+    HEARINGS_PAGE_SIZE,
+    INSTANCES,
+    INTIMATION_LISTS,
+    LIST_PAGES,
+    PROCESS_LISTS,
+    PROCESS_SECTIONS,
+    RECENT_FIELDS,
+    RECENT_MOVEMENTS,
+    desk_counts,
+    hearings_form,
+    list_form,
+    list_situation,
+    parse_hearings_page,
+    parse_list_page,
+    parse_recent_movements,
+    pending_intimations,
+)
 from jurisync.core.http import REDIRECTS, TIMEOUT, impersonate_for, log_request, require_url
 from jurisync.core.session_pool import LoginRejected, SessionExpired
 
@@ -65,158 +99,9 @@ APPEAL_SEARCH_MENU = "Processos 2º Grau"
 APPEAL_PAGE = "processo/recursal/recurso.do"
 # A 2º grau process (recurso or originária) of a state court has the origin code 0000.
 APPEAL_NUMBER = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.0000$")
-FILES_SCRIPT = re.compile(
-    r'"(/projudi/processo/movimentacaoArquivoDocumento\.do\?_tj=[0-9a-fA-F]+)",\s*\{\s*sourceClass:\s*"([\w-]+)"'
-)
-FILES_LINK = re.compile(r"^linkArquivosmovimentacoes(?:Recurso)?\d+$")
-# A movement's intimações (recipient, reading date, decurso, status): the row's "Intimações" expander loads them with a
-# POST of ``tipoLayout=1`` to ``movimentacao.do``. Observed live on 2026-11-27: the answer is a table with no link or
-# action; reading an intimação is ``intimacao.do``, never requested.
-INTIMATIONS_SCRIPT = re.compile(
-    r'"(/projudi/movimentacao\.do\?_tj=[0-9a-fA-F]+)",\s*\{\s*sourceClass:\s*"(linkIntimacoesmovimentacoes(?:Recurso)?\d+)"'
-)
-INTIMATIONS_LINK = re.compile(r"^linkIntimacoesmovimentacoes(?:Recurso)?\d+$")
-MOVEMENT_INTIMATION_COLUMNS = {
-    "nome": "destinatario",
-    "prazo": "prazo",
-    "urgente": "urgente",
-    "intimaçãopessoal": "pessoal",
-    "intimaçãoonline": "online",
-    "datadeleitura": "dataLeitura",
-    "datadecumprimento": "dataCumprimento",
-    "datadecurso": "dataDecurso",
-    "dataderenúnciadeprazo": "dataRenuncia",
-    "status": "status",
-}
-APPEAL_TABLES = {
-    # The recurso's own intimações, its sessions (with the judgment result) and its DJEN publications.
-    "intimacoes": {
-        "datadeleitura": "dataLeitura",
-        "prazo": "prazo",
-        "datacumprimento": "dataCumprimento",
-        "datadecurso": "dataDecurso",
-        "datainterrupção": "dataInterrupcao",
-        "status": "status",
-        "tipo": "tipo",
-    },
-    "sessoes": {
-        "pautadasessão": "pauta",
-        "dataderealização": "dataRealizacao",
-        "situação": "situacao",
-        "motivo": "motivo",
-        "observação": "observacao",
-    },
-    "publicacoes": {
-        "publicação": "publicacao",
-        "tipodedocumento": "tipoDocumento",
-        "datadageração": "dataGeracao",
-        "situação": "situacao",
-    },
-}
-PARTY_SECTIONS = {"informações adicionais", "endereço", "e-mail", "telefones"}
-DJEN_DATE = re.compile(r"veicula[çc][ãa]o no DJEN:\s*(\d{2}/\d{2}/\d{4})", re.I)
-TOKEN = re.compile(r"[0-9a-fA-F]{16,512}")
-FILE_LINK = re.compile(r"arquivo\.do\?_tj=([0-9a-fA-F]{16,512})$")
-FILE_LABEL = re.compile(r"^(\d+)\.(\d+)\s*Arquivo:\s*(.*)$", re.S)
-RECORDS = re.compile(r"(\d+)\s+registro\(s\) encontrado\(s\)")
-DOCUMENT_ID = re.compile(r"(\d{1,6})(\d{3})")
+
+
 MENU_ENTRY = re.compile(r'add_menu\(\s*"([^"]*)"\s*(?:,\s*"(/[^"]+)")?')
-DATE = re.compile(r"\d{2}/\d{2}/\d{4}")
-SHOWING = re.compile(r"(\d+)\s+registro\(s\) encontrado\(s\)(?:,\s*exibindo de\s+(\d+)\s+até\s+(\d+))?")
-# The list pages and the only actions posted to them: their own paging/instance form. Nothing else is requested.
-LIST_PAGES = {
-    "processosAdvogado.do",
-    "processo/recursal/recursoBusca.do",
-    "processo/intimacaoAdvogado.do",
-    "citacao/citacaoAdvogado.do",
-}
-INTIMACOES, CITACOES = "Intimações", "Citações"
-# key: (menu section, menu label, the situation (core.intimacao) the list stands for). "novas" is the only list whose
-# rows still await reading (ciência). The lists' "Prazo" column is a duration ("15 dias úteis"), not an end date: only
-# "Último Dia Para Cumprimento" says when the deadline ends (today); the desk has the dates.
-_INTIMATION_SPECS = {
-    "novas": (INTIMACOES, "Novas (Aguardando Leitura)", intimacao.AWAITING_CIENCIA),
-    "ultimoDia": (INTIMACOES, "Último Dia Para Cumprimento", intimacao.RUNNING),
-    "prazoDecorrendo": (INTIMACOES, "Lidas e Com Prazo Decorrendo", intimacao.RUNNING),
-    "lidasSemPrazo": (INTIMACOES, "Já Lidas e Sem Prazo para Cumprimento", intimacao.NO_DEADLINE),
-    "cumpridas": (INTIMACOES, "Já Cumpridas", intimacao.ANSWERED),
-    "prazoPerdido30": (INTIMACOES, "Prazo Perdido (Últimos 30 dias)", intimacao.EXPIRED),
-    "prazoPerdido90": (INTIMACOES, "Prazo Perdido (Últimos 90 dias)", intimacao.EXPIRED),
-    "prazoPerdido180": (INTIMACOES, "Prazo Perdido (Últimos 180 dias)", intimacao.EXPIRED),
-    "citacoesPrazoAguardandoInicio": (CITACOES, "Já Lidas e com Prazo Aguardando Início", intimacao.RUNNING),
-    "citacoesPrazoDecorrendo": (CITACOES, "Lidas e Com Prazo Decorrendo", intimacao.RUNNING),
-    "citacoesUltimoDia": (CITACOES, "Último Dia Para Cumprimento", intimacao.RUNNING),
-    "citacoesLidasSemPrazo": (CITACOES, "Já Lidas e Sem Prazo para Cumprimento", intimacao.NO_DEADLINE),
-    "citacoesCumpridas": (CITACOES, "Já Cumpridas", intimacao.ANSWERED),
-    "citacoesPrazoPerdido30": (CITACOES, "Prazo Perdido (Últimos 30 dias)", intimacao.EXPIRED),
-    "citacoesPrazoPerdido90": (CITACOES, "Prazo Perdido (Últimos 90 dias)", intimacao.EXPIRED),
-    "citacoesPrazoPerdido180": (CITACOES, "Prazo Perdido (Últimos 180 dias)", intimacao.EXPIRED),
-}
-INTIMATION_LISTS = {key: (section, label) for key, (section, label, _situation) in _INTIMATION_SPECS.items()}
-LIST_SITUATIONS = {key: situation for key, (_section, _label, situation) in _INTIMATION_SPECS.items()}
-LAST_DAY_LISTS = ("ultimoDia", "citacoesUltimoDia")
-DEFAULT_INTIMATION_LISTS = tuple(key for key, situation in LIST_SITUATIONS.items() if situation in intimacao.ATTENTION)
-PROCESS_SECTIONS = {"1": "Ações 1º Grau", "2": "Ações 2º Grau"}
-PROCESS_LISTS = {
-    "todos": ("Processos (Todos)", "Recursos (Todos)"),
-    "ativos": ("Processos Ativos", "Recursos Ativos"),
-    "suspensos": ("Processos Suspensos", "Recursos Suspensos"),
-    "arquivadosProvisoriamente": ("Processos Arquivados Provisoriamente", "Recursos Arquivados Provisoriamente"),
-    "arquivadosSemDistribuicao": ("Processos Arquivados Sem Distribuição", None),
-    "arquivadosEmDefinitivo": ("Processos Arquivados em Definitivo", "Recursos Arquivados em Definitivo"),
-}
-INSTANCES = {"1": "primeiroGrau", "2": "segundoGrau"}
-# Header text (lowercase, no spaces/punctuation) -> output field.
-COLUMNS = {
-    "númerodoprocessorecurso": "processNumber",
-    "processo": "processNumber",
-    "recurso": "processNumber",
-    "parteintimada": "parte",
-    "partecitada": "parte",
-    "dtpostagem": "postagem",
-    "datadaintimação": "dataIntimacao",
-    "prazo": "prazo",
-    "tipo": "tipo",
-    "citaçãoautomática": "citacaoAutomatica",
-    "partes": "partes",
-    "dtdistribuiçãodtarquiv": "distribuicao",
-    "classeprocessualassuntoprincipal": "classe",
-    "classe": "classe",
-    "varadeorigem": "varaOrigem",
-}
-DESK_COUNTS = re.compile(
-    r"(Ativos|Suspensos|Arquivados provisoriamente|Arquivados sem distribuição|Arquivados em definitivo):\s*(\d+)"
-)
-# Audiências / Listagem (observed on TJPR on 2026-11-27): ``audiencia/busca.do`` with a search form posted to
-# ``?actionType=listar``; the GET shows no rows until the form is posted. Rows: process, parties, place, date and time,
-# type, modality, situation. The list carries no video link.
-HEARINGS_MENU = ("Audiências", "Listagem")
-HEARINGS_PAGE = "audiencia/busca.do"
-HEARING_SITUATIONS = {"aguardando": "5", "movimentadas": "6"}
-HEARINGS_PAGE_SIZE = 50
-HEARING_COLUMNS = {
-    "processorecurso": "processNumber",
-    "localdaaudiência": "local",
-    "data": "dataHora",
-    "tipodaaudiência": "tipo",
-    "modalidade": "modalidade",
-    "situaçãodaaudiência": "situacao",
-}
-# Mesa do advogado, "Últimas movimentações" (observed on TJPR and TJAM on 2026-11-30, read-only): the tab posts
-# ``usuario/mesaAdvogado.do?actionType=listaUltimasMovimentacoes`` with ``selectedIcon=tabUltimasMovimentacoes`` and the
-# page number; it lists the movements of the lawyer's processes of the last days the heading says ("... nos últimos
-# 10 dias"), 20 rows a page: date and time, the process (20 digits, linked to ``processo.do`` or ``recurso.do``) with
-# the party, and the movement (its title, a line break, the complement). No row has an action; the links are not
-# followed nor returned.
-RECENT_MOVEMENTS = "usuario/mesaAdvogado.do?actionType=listaUltimasMovimentacoes"
-RECENT_FIELDS = {
-    "selectedIcon": "tabUltimasMovimentacoes",
-    "page": "1",
-    "sortColumn": "nomeParte",
-    "sortOrder": "asc",
-    "sortComparator": "",
-}
-NUMBER_DIGITS = re.compile(r"\d{20}")
 
 
 class NotFoundError(ValueError):
@@ -268,427 +153,6 @@ def menu_entries(html):
         else:
             entries.append((section, label, path))
     return entries
-
-
-def _column(header):
-    return COLUMNS.get(re.sub(r"[\s./()]", "", header.casefold()))
-
-
-def _parties(cell):
-    """``[{role, names}]`` of the nested parties table of a process row."""
-    parties = []
-    for row in cell.find_all("tr"):
-        cells = row.find_all("td", recursive=False)
-        names = [clean(item) for item in row.find_all("li")]
-        if len(cells) >= 2 and names:
-            parties.append({"role": clean(cells[0]).rstrip(":"), "names": names})
-    return parties
-
-
-def parse_list_page(html):
-    """One page of a desk list: ``{"total", "first", "last", "rows"}``. Rows carry what the columns show (process
-    number, party, dates, deadline, class) and never a link. A page with neither a result table nor the footer count is
-    an error, not an empty list."""
-    page = legacy.soup(html)
-    table = page.find("table", class_="resultTable")
-    counted = SHOWING.search(clean(page))
-    if table is None or counted is None:
-        raise base.ProjudiParseError("TJAM list page has no result table or record count")
-    header = table.find("thead")
-    columns = [_column(clean(cell)) for cell in (header.find_all("th") if header else [])]
-    body = table.find("tbody") or table
-    rows = []
-    for row in body.find_all("tr", recursive=False):
-        cells = row.find_all("td", recursive=False)
-        if len(cells) != len(columns) or not cnj.NUMBER.search(clean(row)):
-            continue
-        item = {}
-        for column, cell in zip(columns, cells, strict=True):
-            if column == "processNumber":
-                number = cnj.NUMBER.search(clean(cell))
-                item[column] = number.group(0) if number else clean(cell)
-            elif column == "partes":
-                item[column] = _parties(cell)
-            elif column == "distribuicao":
-                dates = DATE.findall(clean(cell))
-                item["distribuicao"] = dates[0] if dates else ""
-                item["arquivamento"] = dates[1] if len(dates) > 1 else ""
-            elif column:
-                item[column] = clean(cell)
-        if item.get("processNumber"):
-            rows.append(item)
-    total, first, last = (int(value) if value else None for value in counted.groups())
-    return {"total": total, "first": first, "last": last, "rows": rows}
-
-
-def parse_hearings_page(html):
-    """One page of the Audiências list: ``{"total", "rows"}``; rows carry process, instance, parties by role, place,
-    date and time, type, modality and situation, never a link."""
-    page = legacy.soup(html)
-    table = next(
-        (t for t in page.find_all("table", class_="resultTable") if "Local da Audiência" in clean(t.find("tr"))), None
-    )
-    if table is None:
-        raise base.ProjudiParseError("Projudi hearings page has no result table")
-    counted = SHOWING.search(clean(page))
-    if counted is None and "nenhum registro encontrado" not in clean(table).casefold():
-        raise base.ProjudiParseError("Projudi hearings page has no record count")
-    headers = [_key(clean(cell)) for cell in _headers(table)]
-    rows = []
-    for row in (table.find("tbody") or table).find_all("tr", recursive=False):
-        cells = row.find_all("td", recursive=False)
-        if len(cells) != len(headers) or not cnj.NUMBER.search(clean(cells[0])):
-            continue
-        item = {}
-        for header, cell in zip(headers, cells, strict=True):
-            if header == "partes":
-                item["partes"] = _parties(cell)
-            elif HEARING_COLUMNS.get(header) == "processNumber":
-                link = cell.find("a", href=True)
-                item["processNumber"] = cnj.NUMBER.search(clean(cell)).group(0)
-                item["instance"] = "2" if link is not None and "/recursal/" in link["href"] else "1"
-            elif header in HEARING_COLUMNS:
-                item[HEARING_COLUMNS[header]] = clean(cell)
-        rows.append(item)
-    return {"total": int(counted.group(1)) if counted else 0, "rows": rows}
-
-
-def parse_recent_movements(html):
-    """One page of the Mesa's "Últimas movimentações": ``{"total", "first", "last", "window", "rows"}``. Rows carry
-    dataHora, processNumber (CNJ), instance ("2" for a recurso), parte, movimentacao (the title) and complemento, never
-    a link. A page with no such table or count is an error, not an empty list."""
-    page = legacy.soup(html)
-    table = next(
-        (
-            t
-            for t in page.find_all("table", class_="resultTable")
-            if {"data", "movimentação"} <= {_key(clean(cell)) for cell in _headers(t)}
-        ),
-        None,
-    )
-    if table is None:
-        raise base.ProjudiParseError("Projudi desk has no 'Últimas movimentações' table")
-    container = table.find_parent(id=re.compile(r"^tabprefix\d+$")) or page
-    counted = SHOWING.search(clean(container))
-    if counted is None and "nenhum registro encontrado" not in clean(table).casefold():
-        raise base.ProjudiParseError("Projudi 'Últimas movimentações' has no record count")
-    heading = container.find("h4")
-    rows = []
-    for row in (table.find("tbody") or table).find_all("tr", recursive=False):
-        cells = row.find_all("td", recursive=False)
-        if len(cells) != 3:
-            continue
-        link = cells[1].find("a", href=True)
-        found = cnj.NUMBER.search(clean(cells[1])) or NUMBER_DIGITS.search(clean(link) if link else "")
-        if found is None:
-            continue
-        digits = re.sub(r"\D", "", found.group(0))
-        lines = [" ".join(text.split()) for text in cells[2].get_text("\n").split("\n")]
-        lines = [text for text in lines if text]
-        strong = cells[1].find("strong")
-        rows.append(
-            {
-                "dataHora": clean(cells[0]),
-                "processNumber": f"{digits[:7]}-{digits[7:9]}.{digits[9:13]}.{digits[13]}.{digits[14:16]}.{digits[16:]}",
-                "instance": "2" if link is not None and "/recursal/" in link["href"] else "1",
-                "parte": clean(strong) if strong else "",
-                "movimentacao": lines[0] if lines else "",
-                "complemento": " ".join(lines[1:]),
-            }
-        )
-    total, first, last = (int(value) if value else None for value in counted.groups()) if counted else (0, None, None)
-    return {"total": total, "first": first, "last": last, "window": clean(heading) if heading else "", "rows": rows}
-
-
-def hearings_form(html, config):
-    """``(action, fields)`` of the Audiências search form, as a browser posts it (no button)."""
-    form = legacy.soup(html).find("form", attrs={"name": "audienciaForm"})
-    if form is None:
-        raise base.ProjudiParseError("Projudi hearings page has no search form")
-    action = config.url((form.get("action") or "").removeprefix(config.root))
-    split = urllib.parse.urlsplit(action)
-    if split.path.removeprefix(config.root) != HEARINGS_PAGE or "actionType=listar" not in split.query:
-        raise base.ProjudiParseError("Projudi hearings form posts somewhere other than its own list")
-    return action, dict(_form_fields(form))
-
-
-def list_form(html, config):
-    """``(action, fields)`` of the list page's own form: the fields a browser posts (no button or row checkbox)."""
-    form = next(
-        (form for form in legacy.soup(html).find_all("form") if form.find(attrs={"name": re.compile(r"PageNumber$")})),
-        None,
-    )
-    if form is None:
-        raise base.ProjudiParseError("TJAM list page has no paging form")
-    action = config.url((form.get("action") or "").removeprefix(config.root))
-    split = urllib.parse.urlsplit(action)
-    query = urllib.parse.parse_qs(split.query)
-    if split.path.removeprefix(config.root) not in LIST_PAGES or not query.get("actionType", [""])[0].startswith(
-        "listar"
-    ):
-        raise base.ProjudiParseError("TJAM list form posts somewhere other than its own list")
-    return action, _form_fields(form)
-
-
-def _form_fields(form):
-    """``[(name, value)]`` a browser posts for ``form``: no button, row checkbox or unchecked radio."""
-    fields = []
-    for field in form.find_all(["input", "select"]):
-        name, kind = field.get("name"), (field.get("type") or "").lower()
-        if not name or kind in {"button", "submit", "image", "reset", "checkbox"}:
-            continue
-        if kind == "radio" and not field.has_attr("checked"):
-            continue
-        if field.name == "select":
-            chosen = field.find_all("option", selected=True) or field.find_all("option")[:1]
-            fields.append((name, chosen[-1].get("value", "") if chosen else ""))
-        else:
-            fields.append((name, field.get("value", "")))
-    return fields
-
-
-def desk_counts(html):
-    """``{"1": {...}, "2": {...}}`` of the desk's process counters (tab ``tabprefix0``)."""
-    tab = legacy.soup(html).find(id="tabprefix0")
-    counts = {}
-    for instance, part in zip(("1", "2"), re.split(r"2º Grau", clean(tab) if tab else ""), strict=False):
-        found = {label.casefold(): int(value) for label, value in DESK_COUNTS.findall(part)}
-        if found:
-            counts[instance] = found
-    return counts
-
-
-def list_situation(key):
-    """The ``core.intimacao`` fields of a row of the menu list ``key``."""
-    situacao = LIST_SITUATIONS[key]
-    if key in LAST_DAY_LISTS:
-        return intimacao.fields(situacao, tjgo_desk.today().isoformat(), "estimado")
-    return intimacao.fields(situacao)
-
-
-def clean(node):
-    return " ".join((node.get_text(" ") if hasattr(node, "get_text") else str(node or "")).split())
-
-
-def document_id(sequence, item):
-    """A numeric id for file ``<sequence>.<item>``: the sequence followed by the item in three digits."""
-    if not (sequence.isdigit() and item.isdigit() and 0 < int(item) < 1000):
-        raise base.ProjudiParseError("Projudi file label has an unexpected shape")
-    return f"{int(sequence)}{int(item):03d}"
-
-
-def parse_process_page(html, number):
-    """Case fields and movements of a TJAM ``processo.do`` page, with each movement's file-list address."""
-    page = legacy.soup(html)
-    if number not in clean(page):
-        raise ValueError("Process not found or not accessible to this account")
-    fields = {}
-    for label in page.select("td.label"):
-        value = label.find_next_sibling("td")
-        name = clean(label).rstrip(":")
-        if value is not None and name and name not in fields and len(fields) < 20:
-            fields[name] = clean(value)
-        if name == "Nível de Sigilo":
-            break
-    scripts = {source: path for path, source in FILES_SCRIPT.findall(html)}
-    movements, files = [], {}
-    for row in page.select('tr[id^="mov"]'):
-        cells = row.find_all("td", recursive=False)
-        if len(cells) < 5:
-            continue
-        sequence = clean(cells[1])
-        moment = clean(cells[2]).split()
-        anchor = row.find("a", class_=FILES_LINK)
-        source = next((c for c in (anchor.get("class") if anchor else []) if c.startswith("linkArquivos")), None)
-        if sequence.isdigit() and source in scripts:
-            files[sequence] = scripts[source]
-        movements.append(
-            {
-                "sequence": sequence,
-                "movementId": sequence if sequence.isdigit() else "",
-                "description": clean(cells[3]),
-                "date": moment[0] if moment else "",
-                "time": moment[1] if len(moment) > 1 else "",
-                "user": clean(cells[4]),
-                "hasFiles": sequence in files,
-            }
-        )
-    if not movements and "registro(s) encontrado(s)" not in clean(page):
-        raise base.ProjudiParseError("TJAM process page has no movements table")
-    return {"number": number, "fields": fields, "movements": movements}, files
-
-
-def intimation_sources(html):
-    """``{sequence: path}`` of the movements whose row has the "Intimações" expander (``movimentacao.do``)."""
-    scripts = {source: path for path, source in INTIMATIONS_SCRIPT.findall(html)}
-    sources = {}
-    for row in legacy.soup(html).select('tr[id^="mov"]'):
-        cells = row.find_all("td", recursive=False)
-        anchor = row.find("a", class_=INTIMATIONS_LINK)
-        source = next((c for c in (anchor.get("class") if anchor else []) if INTIMATIONS_LINK.match(c)), None)
-        sequence = clean(cells[1]) if len(cells) > 1 else ""
-        if sequence.isdigit() and source in scripts:
-            sources[sequence] = scripts[source]
-    return sources
-
-
-def _key(header):
-    return re.sub(r"[\s./()]", "", header.casefold())
-
-
-def _headers(table):
-    """The ``th`` cells of a table's own header row (a nested table's headers are not its columns)."""
-    head = table.find("thead") or table
-    row = head.find("tr")
-    return row.find_all("th", recursive=False) if row is not None else []
-
-
-def table_rows(table, columns):
-    """``[(tr, item)]`` of a ``resultTable``: each row as a dict of the ``columns`` (normalized header -> key), "-"
-    read as empty; rows with another cell count (details, "Nenhum registro encontrado") are skipped."""
-    headers = [_key(clean(cell)) for cell in _headers(table)]
-    rows = []
-    for row in (table.find("tbody") or table).find_all("tr", recursive=False):
-        cells = row.find_all("td", recursive=False)
-        if len(cells) != len(headers):
-            continue
-        item = {
-            columns[header]: "" if clean(cell) == "-" else clean(cell)
-            for header, cell in zip(headers, cells, strict=True)
-            if header in columns
-        }
-        if any(item.values()):
-            rows.append((row, item))
-    return rows
-
-
-def parse_movement_intimations(html):
-    """A movement's intimações: recipient, deadline, how it was sent, reading date (``leituraAutomatica`` when the
-    system read it), decurso, status and the DJEN date. The reader's name is left out."""
-    table = legacy.soup(html).find("table", class_="resultTable")
-    if table is None:
-        raise base.ProjudiParseError("Projudi movement intimações have no result table")
-    items = []
-    for row, item in table_rows(table, MOVEMENT_INTIMATION_COLUMNS):
-        djen = next((DJEN_DATE.search(img["title"]) for img in row.find_all("img", title=DJEN_DATE)), None)
-        item["djen"] = djen.group(1) if djen else ""
-        item["leituraAutomatica"] = "leitura automática" in clean(row).casefold()
-        items.append(item)
-    return items
-
-
-def tab_fields(html):
-    """``{label: value}`` of the one process tab a tab POST answers (``div#tabprefixN``)."""
-    tab = legacy.soup(html).find(id=re.compile(r"^tabprefix\d+$"))
-    return _labels(tab) if tab is not None else {}
-
-
-def _labels(node):
-    fields = {}
-    for label in node.select("td.label"):
-        value = label.find_next_sibling("td")
-        name = clean(label).rstrip(":").strip()
-        if value is not None and name and clean(value) and name not in fields and len(fields) < 40:
-            fields[name] = clean(value)
-    return fields
-
-
-def parse_appeal_page(html):
-    """What a 2º grau ``recurso.do`` page holds besides its header and movements (every tab is on the page): the
-    general data (dates, origin, value), the parties by role (names and lawyers only), the recurso's own intimações,
-    its sessions (with the judgment result) and its DJEN publications."""
-    page = legacy.soup(html)
-    general = page.find(id="tabprefix0")
-    result = {"fields": _labels(general) if general is not None else {}, "parties": []}
-    tables = [(table, {_key(clean(h)) for h in _headers(table)}) for table in page.find_all("table", "resultTable")]
-    for key, columns in APPEAL_TABLES.items():
-        table = next((table for table, headers in tables if set(columns) <= headers), None)
-        result[key] = [item for _row, item in table_rows(table, columns)] if table is not None else []
-    parties = page.find(id="tabprefix1")
-    for table in parties.find_all("table", class_="resultTable") if parties is not None else []:
-        headers = [clean(cell) for cell in _headers(table)]
-        if "Nome" not in headers or "Advogados" not in headers:
-            continue
-        role = next(
-            (
-                clean(heading)
-                for heading in table.find_all_previous(["legend", "h4"])
-                if clean(heading).casefold() not in PARTY_SECTIONS
-            ),
-            "",
-        )
-        for row in (table.find("tbody") or table).find_all("tr", recursive=False):
-            cells = row.find_all("td", recursive=False)
-            if len(cells) != len(headers) or not clean(cells[headers.index("Nome")]):
-                continue
-            lawyers = clean(cells[headers.index("Advogados")])
-            result["parties"].append(
-                {
-                    "role": role,
-                    "name": clean(cells[headers.index("Nome")]),
-                    "lawyers": "" if lawyers == "Parte sem advogado" else lawyers,
-                }
-            )
-    return result
-
-
-def parse_parties(html):
-    """``[{role, name, lawyers}]`` of the ``tabPartes`` tab. Documents, RG and addresses are left out."""
-    tab = legacy.soup(html).find(id="tabprefix2")
-    parties = []
-    for heading in tab.find_all("h4") if tab is not None else []:
-        table = heading.find_next_sibling("table")
-        if table is None or "resultTable" not in (table.get("class") or []):
-            continue
-        for row in table.select("tbody > tr"):
-            cells = row.find_all("td", recursive=False)
-            if len(cells) >= 6 and row.find("img", id=re.compile(r"^icon")):
-                lawyers = clean(cells[5])
-                parties.append(
-                    {
-                        "role": clean(heading),
-                        "name": clean(cells[1]),
-                        "lawyers": "" if lawyers == "Parte sem advogado" else lawyers,
-                    }
-                )
-    return parties
-
-
-def parse_movement_files(html, sequence):
-    """Files of one movement: ``[{id, label, description, signer, name, hash}]`` (``hash`` is the download token)."""
-    files = []
-    for row in legacy.soup(html).find_all("tr"):
-        cells = row.find_all("td", recursive=False)
-        link = row.find("a", href=re.compile(r"arquivo\.do\?_tj="))
-        if not cells or link is None:
-            continue
-        label = FILE_LABEL.match(clean(cells[0]))
-        token = FILE_LINK.search(legacy.strip_path_params(link["href"]))
-        if label is None or token is None or label.group(1) != sequence:
-            raise base.ProjudiParseError("TJAM movement file row has an unexpected shape")
-        signer = next((clean(c).removeprefix("Ass.:").strip() for c in cells if clean(c).startswith("Ass.:")), "")
-        files.append(
-            {
-                "id": document_id(label.group(1), label.group(2)),
-                "label": f"{label.group(1)}.{label.group(2)}",
-                "description": label.group(3).strip(),
-                "signer": signer,
-                "name": clean(link),
-                "hash": token.group(1),
-            }
-        )
-    return files
-
-
-def pending_intimations(html):
-    """Process numbers in the desk's intimação agenda, and whether the page lists every entry it counts."""
-    tab = legacy.soup(html).find(id="tabprefix1") or legacy.soup(html)
-    text = clean(tab)
-    numbers = set(cnj.NUMBER.findall(text))
-    counted = RECORDS.search(text)
-    if counted is None:
-        raise base.ProjudiParseError("TJAM intimação agenda has an unexpected shape")
-    return numbers, int(counted.group(1)) <= len(numbers) or int(counted.group(1)) == 0
 
 
 class TjamAdapter(legacy.LegacyAdapter):
