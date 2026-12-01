@@ -88,23 +88,13 @@ def request(session, portal, method, path, *, accept=(), **kwargs):
     kwargs.setdefault("timeout", TIMEOUT)
     response = session.request(method, url, impersonate=IMPERSONATE, allow_redirects=False, **kwargs)
     log_request(method, url, response.status_code)
-    if kwargs.get("stream"):
-        for _ in range(10):
-            if response.status_code not in REDIRECTS or not response.headers.get("Location"):
-                break
-            target = upgrade_scheme(config)(urllib.parse.urljoin(response.url, response.headers["Location"]))
-            try:
-                require_portal_url(config, target, "e-SAJ redirect")
-            finally:
-                response.close()
-            response = session.get(target, impersonate=IMPERSONATE, allow_redirects=False, stream=True, timeout=TIMEOUT)
-    else:
-        response = follow_redirects(
-            session,
-            response,
-            check=lambda target: require_portal_url(config, target, "e-SAJ redirect"),
-            rewrite=upgrade_scheme(config),
-        )
+    response = follow_redirects(
+        session,
+        response,
+        check=lambda target: require_portal_url(config, target, "e-SAJ redirect"),
+        rewrite=upgrade_scheme(config),
+        stream=bool(kwargs.get("stream")),
+    )
     if kwargs.get("stream") and (is_cas_login_page(response) or response.status_code in (401, 403, *REDIRECTS)):
         response.close()
     if is_cas_login_page(response) or response.status_code == 401:

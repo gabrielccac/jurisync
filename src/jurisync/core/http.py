@@ -50,12 +50,15 @@ def require_url(value, *, hosts, path=None, path_prefix=None, label="portal", al
     return value
 
 
-def follow_redirects(session, response, *, check, cert=None, hops=10, rewrite=None, timeout=TIMEOUT, impersonate=None):
+def follow_redirects(
+    session, response, *, check, cert=None, hops=10, rewrite=None, timeout=TIMEOUT, impersonate=None, stream=False
+):
     """Follow redirect responses by hand, validating every hop with ``check(url)`` before requesting it.
 
     ``rewrite(url)`` may adjust a hop first (e.g. an http bounce to https). A portal page can never steer an
     authenticated session to another host, because ``check`` raises for any URL it does not accept.
     ``impersonate`` overrides the global fingerprint for portals whose edge resets the default one.
+    ``stream`` requests each hop streamed and closes every redirect answer it leaves, the refused one included.
     """
     from urllib.parse import urljoin
 
@@ -66,9 +69,14 @@ def follow_redirects(session, response, *, check, cert=None, hops=10, rewrite=No
         url = urljoin(response.url, location)
         if rewrite is not None:
             url = rewrite(url)
-        check(url)
+        try:
+            check(url)
+        finally:
+            if stream:
+                response.close()
+        options = {"stream": True} if stream else {}
         response = session.get(
-            url, impersonate=impersonate or IMPERSONATE, cert=cert, allow_redirects=False, timeout=timeout
+            url, impersonate=impersonate or IMPERSONATE, cert=cert, allow_redirects=False, timeout=timeout, **options
         )
     return response
 
