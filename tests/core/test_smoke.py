@@ -374,6 +374,32 @@ def test_a_certificate_login_shares_the_a1_and_not_an_account(monkeypatch):
     }
 
 
+def test_a_certificate_login_on_a_portal_with_an_authenticator_shares_its_account(monkeypatch):
+    """The Eproc asks a code after the A1 too (TJSC): two portals of one authenticator wait for a new window whatever
+    the method is called."""
+    monkeypatch.delenv("JURISYNC_CUSTOMER", raising=False)
+    monkeypatch.setenv("PJE_A1_P12", "/ficticio/a1.pfx")
+    monkeypatch.setenv("PJE_A1_PIN", "synthetic")
+    for key in ("tjsc-1g", "tjsc-2g"):
+        for name in ("2FA_DATA", "2FA_QR", "OTP_PROFILE_MATCH", "OTP_PROFILE_INDEX"):
+            monkeypatch.delenv(portals.get(key).env_name(name), raising=False)
+    assert not [
+        item for item in smoke.credential_ids("eproc", "tjsc-1g", "certificate_mtls") if item.startswith("otp:")
+    ]
+    for key in ("tjsc-1g", "tjsc-2g"):
+        monkeypatch.setenv(
+            portals.get(key).env_name("2FA_DATA"), "otpauth://totp/TJSC?secret=JBSWY3DPEHPK3PXP&period=60"
+        )
+    one = smoke.Target(
+        "eproc", "tjsc-1g", "certificate_mtls", smoke.credential_ids("eproc", "tjsc-1g", "certificate_mtls")
+    )
+    two = smoke.Target(
+        "eproc", "tjsc-2g", "certificate_mtls", smoke.credential_ids("eproc", "tjsc-2g", "certificate_mtls")
+    )
+    assert smoke.otp_accounts(one) == smoke.otp_accounts(two) != ()
+    assert smoke.period_of("eproc", "tjsc-1g", "certificate_mtls") == 60
+
+
 def test_the_summary_groups_every_result_by_category():
     results = [
         smoke.Result("trf1-1g", "password_totp", "ok", category="ok"),

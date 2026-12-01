@@ -129,9 +129,16 @@ def credential_ids(system, key, method):
         ids.append(fingerprint("certificate", credentials.env(certificate.credential_names(portal.env_prefix)[0])))
     else:
         ids.append(fingerprint("account", *account_pair(system, portal)))
-    if method.endswith("_totp"):
+    if asks_code(portal, method):
         ids.append(otp_id(portal))
     return tuple(filter(None, ids))
+
+
+def asks_code(portal, method):
+    """Whether this login may send an authenticator code: a ``*_totp`` method, or any other method on a portal with an
+    authenticator account configured (``<PREFIX>_2FA_DATA`` or ``_2FA_QR``), which its connector reads when the portal
+    asks a code (the Eproc after the certificate, the PJe SSO after the A1)."""
+    return method.endswith("_totp") or bool(portal.env("2FA_DATA") or portal.env("2FA_QR"))
 
 
 def account_pair(system, portal):
@@ -225,7 +232,7 @@ def targets(only=(), services=False):
 
 def period_of(system, key, method):
     """The seconds of the authenticator window this login's code belongs to (the account's own period)."""
-    if registry.CONNECTORS[system].login or not method.endswith("_totp"):
+    if registry.CONNECTORS[system].login or not asks_code(portals.get(key), method):
         return TOTP_PERIOD
     account = otp_account(portals.get(key))
     return int(account.get("period") or TOTP_PERIOD) if account else TOTP_PERIOD
