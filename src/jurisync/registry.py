@@ -86,7 +86,7 @@ CONNECTORS = {
             "ADVBOX",
             close="client.close",
             login=("ADVBOX_EMAIL", "ADVBOX_PASSWORD"),
-            settings=("ADVBOX_DEVICE_ID", "ADVBOX_UPLOAD_FOLDER"),
+            settings=("ADVBOX_BASE_URL", "ADVBOX_DEVICE_ID", "ADVBOX_UPLOAD_FOLDER"),
             device="ADVBOX_DEVICE_ID",
             write_grant="ADVBOX_ALLOW_WRITES",
             write_tools=frozenset(

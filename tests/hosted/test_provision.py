@@ -47,6 +47,7 @@ set = { PJE_1G_CERT = "true" }
             "ADVBOX_EMAIL": "alfa@advbox.test",
             "ADVBOX_PASSWORD": "advbox-secret",
             "ADVBOX_ALLOW_WRITES": "true",
+            "ADVBOX_BASE_URL": "https://advbox.example.invalid",
             "PJE_ALLOW_DRAFT_WRITES": "true",
             "OUTRO_SERVICO_API_KEY": "outro-secret",
         },
@@ -262,6 +263,7 @@ class ApplyTest(ProvisionCase):
         values, files = vault.get("alfa")
         self.assertEqual(files["PJE_A1_P12"], self.p12)
         self.assertEqual(values["ADVBOX_ALLOW_WRITES"], "true")
+        self.assertEqual(values["ADVBOX_BASE_URL"], "https://advbox.example.invalid")  # the office's own address
         self.assertNotIn("PJE_1G_CERT", values)  # pinned in the profile: the server reads it there, never a copy
         for never in ("PJE_ALLOW_DRAFT_WRITES", "OUTRO_SERVICO_API_KEY"):
             self.assertNotIn(never, values)
