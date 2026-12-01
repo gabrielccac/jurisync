@@ -76,3 +76,16 @@ def test_apply_copies_only_the_waf_token():
         ],
     )
     session.cookies.set.assert_called_once_with("aws-waf-token", "t", domain=".pje.tjes.jus.br", path="/")
+
+
+def test_apply_copies_each_token_as_it_reads_the_cookies():
+    """A cookie source that fails midway keeps the token cookies read before the failure, as the old loop did."""
+    session = Mock()
+
+    def cookies():
+        yield {"name": "aws-waf-token", "value": "t", "domain": ".pje.tjes.jus.br", "path": "/"}
+        raise RuntimeError("browser closed")
+
+    with pytest.raises(RuntimeError):
+        awswaf.apply(session, cookies())
+    session.cookies.set.assert_called_once_with("aws-waf-token", "t", domain=".pje.tjes.jus.br", path="/")

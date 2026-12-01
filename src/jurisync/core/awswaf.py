@@ -177,4 +177,4 @@ def _token(driver):
 
 def apply(session, cookies):
     """Copy the WAF token cookie(s) from the browser into a curl_cffi session."""
-    return captcha.copy_cookies(session, [cookie for cookie in cookies if cookie.get("name") == TOKEN_COOKIE])
+    return captcha.copy_cookies(session, (cookie for cookie in cookies if cookie.get("name") == TOKEN_COOKIE))
