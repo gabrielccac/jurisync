@@ -201,6 +201,8 @@ class KeycloakAdapter(legacy.LegacyAdapter):
                 hidden=True,
                 attempts=1,
                 first=lambda account: fresh_code(account),
+                empty_action=True,  # no action: the page's own URL, as a browser posts it
+                final=None,  # post_code already classified the answer
             )
             state = self._classify(config, response)
         if state != "app":
