@@ -27,8 +27,9 @@ import logging
 import os
 import secrets
 import time
-from dataclasses import dataclass, replace
-from urllib.parse import parse_qs, urlsplit
+from contextvars import ContextVar
+from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from mcp.server.auth.provider import (
     AccessToken,
@@ -46,7 +47,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route, request_response
 
 from jurisync.hosted import limits
-from jurisync.hosted.store import MIN_PASSWORD, client_name
+from jurisync.hosted.store import MIN_PASSWORD, client_name, digest
 from jurisync.hosted.throttle import WINDOW, request_address
 
 log = logging.getLogger(__name__)
@@ -78,15 +79,16 @@ MAX_PASSWORD_CHECKS = 4
 KNOWN_HOSTS = {"claude.ai", "claude.com", "chatgpt.com", "chat.openai.com"}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 REDIRECT_HOSTS_VAR = "JURISYNC_OAUTH_REDIRECT_HOSTS"
+# Only the current /authorize response needs the plaintext cookie value.
+_browser_cookie: ContextVar[tuple[str, str] | None] = ContextVar("oauth_browser_cookie", default=None)
 
 
 @dataclass(frozen=True)
 class Pending:
-    client: OAuthClientInformationFull
+    client_id: str
+    client_name: str | None
     params: AuthorizationParams
-    expires: float
-    browser: str  # the cookie value only the browser that opened /authorize holds
-    user: tuple | None = None  # (e-mail, tenant, stored hash) once the password matched and a new one is due
+    user: tuple[str, str, str] | None  # e-mail, tenant, stored hash when a verified password change is due
 
 
 def login_cookie(request_id):
@@ -106,12 +108,11 @@ class Provider:
         # RFC 9207: must be the exact string the metadata document gives as ``issuer``.
         self.issuer = issuer or self.base_url
         self.allowed_hosts = frozenset(allowed_hosts)
-        self._pending = {}
         self._purged = time.monotonic()
         self.store.purge()
 
     def housekeeping(self):
-        """Drop expired codes and tokens from the store, at most once per ``PURGE_EVERY``."""
+        """Drop expired OAuth state from the store, at most once per ``PURGE_EVERY``."""
         now = time.monotonic()
         if now - self._purged >= PURGE_EVERY:
             self._purged = now
@@ -143,82 +144,86 @@ class Provider:
     # Authorization: park the request, send the browser to the sign-in page
 
     async def authorize(self, client, params):
-        self.housekeeping()
-        self._expire_pending()
-        while len(self._pending) >= MAX_PENDING:
-            del self._pending[next(iter(self._pending))]  # oldest first
-        request_id = secrets.token_urlsafe(32)
-        self._pending[request_id] = Pending(client, params, time.time() + PENDING_TTL, secrets.token_urlsafe(32))
+        request_id, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        await limits.in_control(self._park, request_id, browser, client, params)
+        _browser_cookie.set((request_id, browser))
         return f"{self.base_url}{LOGIN_PATH}?request={request_id}"
 
-    def _expire_pending(self):
-        now = time.time()
-        for key in [key for key, entry in self._pending.items() if entry.expires < now]:
-            del self._pending[key]
-
-    def browser_secret(self, request_id):
-        entry = self._pending.get(request_id or "")
-        return entry.browser if entry else None
+    def _park(self, request_id, browser, client, params):
+        self.housekeeping()
+        self.store.save_pending(
+            request_id,
+            browser,
+            client.client_id,
+            client.client_name,
+            params.model_dump_json(),
+            PENDING_TTL,
+            MAX_PENDING,
+        )
 
     def pending(self, request_id, browser):
         """The parked request, only for the browser that opened ``/authorize`` (it holds the cookie value)."""
-        self._expire_pending()
-        entry = self._pending.get(request_id or "")
-        if entry is None or not hmac.compare_digest(entry.browser.encode(), (browser or "").encode("utf-8")):
+        if not request_id or not browser:
             return None
-        return entry
+        row = self.store.pending(request_id)
+        if row is None or not hmac.compare_digest(row["browser_digest"], digest(browser)):
+            return None
+        user = None
+        if row["current"] and hmac.compare_digest(row["credential_digest"], digest(row["current"])):
+            user = (row["verified_email"], row["verified_tenant"], row["current"])
+        return Pending(
+            row["client_id"], row["client_name"], AuthorizationParams.model_validate_json(row["params"]), user
+        )
 
-    def verified(self, request_id, email, tenant, current):
-        """The password matched and a new one is due: the request waits for it, bound to that user and password."""
-        entry = self._pending.get(request_id)
-        if entry is not None:
-            self._pending[request_id] = replace(entry, user=(email, tenant, current))
-
-    def complete(self, request_id, email, tenant):
+    def complete(self, request_id, entry, email, tenant, current, new_password=None):
         """Issue the authorization code for a signed-in user and return where to send the browser.
 
         A request is used once: None when it is gone (expired, or completed by a parallel submit).
         """
-        entry = self._pending.pop(request_id, None)
-        if entry is None or entry.expires < time.time():
+        params = entry.params
+        if not redirect_allowed(params.redirect_uri, self.allowed_hosts):
             return None
-        client_id, params = entry.client.client_id, entry.params
         code = secrets.token_urlsafe(32)
         record = AuthorizationCode(
             code=code,
             scopes=params.scopes or [SCOPE],
             expires_at=time.time() + CODE_TTL,
-            client_id=client_id,
+            client_id=entry.client_id,
             code_challenge=params.code_challenge,
             redirect_uri=params.redirect_uri,
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
             resource=params.resource,
             subject=email,
         )
-        self.store.save_code(code, tenant, record.model_dump(mode="json"), record.expires_at)
+        if not self.store.finish_pending(
+            request_id,
+            code,
+            tenant,
+            current,
+            record.model_dump(mode="json"),
+            record.expires_at,
+            new_password=new_password,
+        ):
+            return None
         return construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state, iss=self.issuer)
 
     async def load_authorization_code(self, client, authorization_code):
         found = await limits.in_control(self.store.code, authorization_code)
         if found is None:
             return None
-        code = AuthorizationCode.model_validate(found[1])
+        code = AuthorizationCode.model_validate({**found[1], "code": authorization_code})
         return code if code.client_id == client.client_id else None
 
     async def exchange_authorization_code(self, client, authorization_code):
         return await limits.in_control(self._exchange_code, client.client_id, authorization_code)
 
     def _exchange_code(self, client_id, authorization_code):
-        found = self.store.code(authorization_code.code)
-        if not self.store.delete_code(authorization_code.code) or found is None:
-            raise TokenError("invalid_grant", "authorization code expired or already used")
-        return self._issue(
-            client_id,
-            found[0],
-            authorization_code.subject,
-            authorization_code.scopes,
-            authorization_code.resource,
-        )
+        with self.store.transaction():
+            found = self.store.take_code(authorization_code.code, client_id)
+            if found is not None:
+                tenant, record = found
+                return self._issue(client_id, tenant, record.get("subject") or "", record["scopes"], record["resource"])
+        raise TokenError("invalid_grant", "authorization code expired or already used")
 
     # Tokens
 
@@ -261,16 +266,15 @@ class Provider:
 
     def _exchange_refresh(self, client_id, refresh_token, scopes):
         row = self.store.token(refresh_token.token, "refresh")
-        if row is None:
-            raise TokenError("invalid_grant", "refresh token expired or revoked")
-        if self.store.user_tenant(row["subject"]) != row["tenant"]:
-            # Removed, or moved to another office since the token was issued (a user's office always exists).
-            self.store.delete_pair(refresh_token.token)
-            raise TokenError("invalid_grant", "account no longer exists")
-        family = self.store.rotate(refresh_token.token)
-        if family is None:
-            raise TokenError("invalid_grant", "refresh token expired or revoked")
-        return self._issue(client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"], family)
+        if row is not None:
+            with self.store.transaction():
+                if self.store.user_tenant(row["subject"]) != row["tenant"]:
+                    self.store.delete_pair(refresh_token.token)
+                elif (family := self.store.rotate(refresh_token.token)) is not None:
+                    return self._issue(
+                        client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"], family
+                    )
+        raise TokenError("invalid_grant", "refresh token expired or revoked")
 
     def _revoke_reused(self, refresh_token):
         """An unknown refresh token may be one already rotated: the office's audit says so, and with
@@ -331,7 +335,6 @@ class BrowserBinding:
 
     def __init__(self, app, provider):
         self.app = app
-        self.provider = provider
         self.prefix = f"{provider.base_url}{LOGIN_PATH}?"
         self.secure = "; Secure" if provider.base_url.startswith("https://") else ""
 
@@ -346,14 +349,18 @@ class BrowserBinding:
                     message = {**message, "headers": [*message["headers"], (b"set-cookie", cookie.encode("latin-1"))]}
             await send(message)
 
-        await self.app(scope, receive, send_with_cookie)
+        context = _browser_cookie.set(None)
+        try:
+            await self.app(scope, receive, send_with_cookie)
+        finally:
+            _browser_cookie.reset(context)
 
     def cookie(self, location):
-        if not location.startswith(self.prefix):
+        binding = _browser_cookie.get()
+        if binding is None:
             return None
-        request_id = parse_qs(urlsplit(location).query).get("request", [""])[0]
-        secret = self.provider.browser_secret(request_id)
-        if secret is None:
+        request_id, secret = binding
+        if location != f"{self.prefix}request={request_id}":
             return None
         return (
             f"{login_cookie(request_id)}={secret}; Path={LOGIN_PATH}; Max-Age={PENDING_TTL}; HttpOnly; SameSite=Lax"
@@ -409,8 +416,8 @@ def redirect_target(redirect_uri):
     return shown, redirect_allowed(redirect_uri)
 
 
-def client_label(client):
-    name = " ".join("".join(char for char in (client.client_name or "") if char.isprintable()).split())[:60]
+def client_label(client_name):
+    name = " ".join("".join(char for char in (client_name or "") if char.isprintable()).split())[:60]
     return f"O aplicativo <strong>“{html.escape(name)}”</strong>" if name else "Um aplicativo sem nome"
 
 
@@ -490,7 +497,7 @@ def login_routes(provider, throttle, address_throttle):
         host = html.escape(host)
         warning = "" if known else WARNING.format(host=f"<strong>{host}</strong>")
         return respond(
-            PAGE, request_id, error, status_code, client=client_label(entry.client), host=host, warning=warning
+            PAGE, request_id, error, status_code, client=client_label(entry.client_name), host=host, warning=warning
         )
 
     def change_page(request_id, email, error="", status_code=200):
@@ -498,8 +505,7 @@ def login_routes(provider, throttle, address_throttle):
         email = html.escape(email, quote=True)
         return respond(CHANGE_PAGE, request_id, error, status_code, reason=reason, email=email, minimum=MIN_PASSWORD)
 
-    def finish(request_id, email, tenant):
-        target = provider.complete(request_id, email, tenant)
+    def finish(request_id, target):
         if target is None:
             return EXPIRED
         response = RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})
@@ -531,26 +537,23 @@ def login_routes(provider, throttle, address_throttle):
             return change_page(request_id, email, "Servidor ocupado. Tente de novo em instantes.", 503)
         if same[0] is not None:
             return change_page(request_id, email, "Escolha uma senha diferente da atual.")
-        changed = await checked(provider.store.change_password, email, tenant, current, password)
-        if changed is None:
+        completed = await checked(provider.complete, request_id, entry, email, tenant, current, password)
+        if completed is None:
             return change_page(request_id, email, "Servidor ocupado. Tente de novo em instantes.", 503)
-        if not changed[0]:
-            return EXPIRED  # reset, moved or removed since the sign-in: that sign-in no longer counts
-        provider.store.log(tenant, email, "senha trocada pelo usuário")
-        return finish(request_id, email, tenant)
+        return finish(request_id, completed[0])
 
-    def parked(request: Request, request_id):
-        return provider.pending(request_id, request.cookies.get(login_cookie(request_id)))
+    async def parked(request: Request, request_id):
+        return await limits.in_control(provider.pending, request_id, request.cookies.get(login_cookie(request_id)))
 
     async def show(request: Request):
         request_id = request.query_params.get("request", "")
-        entry = parked(request, request_id)
+        entry = await parked(request, request_id)
         return page(request_id, entry) if entry else EXPIRED
 
     async def submit(request: Request):
         form = await request.form()
         request_id = str(form.get("request", ""))
-        entry = parked(request, request_id)
+        entry = await parked(request, request_id)
         if entry is None:
             return EXPIRED
         if "new_password" in form:
@@ -569,10 +572,11 @@ def login_routes(provider, throttle, address_throttle):
             address_throttle.fail(address)
             return page(request_id, entry, "E-mail ou senha incorretos.")
         throttle.clear(email)
-        if form.get("change") or provider.store.must_change(email):
-            provider.verified(request_id, email, tenant, current)
-            return change_page(request_id, email)
-        return finish(request_id, email, tenant)
+        if form.get("change") or await limits.in_control(provider.store.must_change, email):
+            verified = await limits.in_control(provider.store.verify_pending, request_id, email, tenant, current)
+            return change_page(request_id, email) if verified else EXPIRED
+        target = await limits.in_control(provider.complete, request_id, entry, email, tenant, current)
+        return finish(request_id, target)
 
     return [
         Route(LOGIN_PATH, show, methods=["GET"]),

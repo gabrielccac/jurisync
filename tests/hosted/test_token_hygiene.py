@@ -114,8 +114,21 @@ class PendingCodeTest(TokenCase):
 
     def test_the_users_own_password_change_ends_the_pending_code(self):
         _, current = self.store.credential(USER, PASSWORD)
-        self.assertTrue(self.store.change_password(USER, "office-a", current, "outra-senha-longa"))
+        self.store.save_pending("pedido", "navegador", "cliente", "App", "{}", 300, 10)
+        self.assertTrue(self.store.verify_pending("pedido", USER, "office-a", current))
+        self.assertTrue(
+            self.store.finish_pending(
+                "pedido",
+                "novo-codigo",
+                "office-a",
+                current,
+                {"subject": USER},
+                time.time() + 300,
+                new_password="outra-senha-longa",
+            )
+        )
         self.assert_only_mine_ended()
+        self.assertIsNotNone(self.store.code("novo-codigo"))
 
     def test_the_operators_password_reset_ends_the_pending_code(self):
         self.store.set_password(USER, "outra-senha-longa")
@@ -128,6 +141,22 @@ class PendingCodeTest(TokenCase):
     def test_moving_the_user_to_another_office_ends_the_pending_code(self):
         self.store.add_user(USER, "office-b", PASSWORD)
         self.assert_only_mine_ended()
+
+    def test_a_failed_revocation_rolls_back_the_user_and_all_grants(self):
+        issued = self.issue()
+        self.store._run(
+            "create trigger reject_revocation before delete on codes begin select raise(abort, 'test'); end"
+        )
+        for revoke in (
+            lambda: self.store.set_password(USER, "outra-senha-longa"),
+            lambda: self.store.add_user(USER, "office-b", PASSWORD),
+            lambda: self.store.remove_user(USER),
+        ):
+            with self.assertRaises(sqlite3.IntegrityError):
+                revoke()
+            self.assertEqual(self.store.authenticate(USER, PASSWORD), "office-a")
+            self.assertIsNotNone(self.store.code(self.mine.code))
+            self.assertIsNotNone(self.store.token(issued.access_token, "access"))
 
     def test_a_store_created_before_the_column_gets_it_on_open(self):
         directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

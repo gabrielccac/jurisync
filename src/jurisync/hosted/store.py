@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from jurisync.hosted.vault import require_tenant_id
@@ -45,6 +46,18 @@ create table if not exists codes (
     expires real not null,
     subject text not null default ''
 );
+create table if not exists oauth_pending (
+    digest text primary key,
+    browser_digest text not null,
+    client_id text not null,
+    client_name text,
+    params text not null,
+    expires real not null,
+    verified_email text,
+    verified_tenant text,
+    credential_digest text
+);
+create index if not exists oauth_pending_by_expiry on oauth_pending (expires);
 drop table if exists web_sessions;
 create table if not exists audit (
     id integer primary key autoincrement,
@@ -162,26 +175,19 @@ class Store:
         # call-log lines, never the file's consistency. FULL synced the disk once per tool call.
         self._db.execute("pragma synchronous = normal")
         self._db.execute("pragma foreign_keys = on")
-        self._db.executescript(SCHEMA)
-        for table, column, definition in (
-            ("tenants", "mode", "text not null default 'hosted'"),  # stores created before local-only offices existed
-            ("tenants", "reason", "text not null default ''"),
-            ("calls", "portal", "text not null default ''"),  # and before the monitoring API
-            ("calls", "reason", "text not null default ''"),
-            ("calls", "error_code", "text not null default ''"),  # and before errors had one format
-            ("users", "must_change", "integer not null default 0"),  # and before users could choose their own
-            ("codes", "subject", "text not null default ''"),  # and before a new password ended pending codes
-            ("tokens", "family", "text not null default ''"),  # and before a reused refresh token ended its family
-            ("tokens", "rotated", "integer not null default 0"),
-        ):
-            if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
-                self._db.execute(f"alter table {table} add column {column} {definition}")
-        if self._db.execute("pragma user_version").fetchone()[0] < 1:
-            # Once: an earlier version marked every existing user, and every new one, for a forced change. No user is
-            # forced to change the password any more.
-            self._db.execute("update users set must_change = 0")
-            self._db.execute("pragma user_version = 1")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        with self._db:
+            self._db.executescript("begin immediate;\n" + SCHEMA)
+            scrub_codes = self._migrate()
+        if scrub_codes:
+            # Rebuild free pages that may still contain legacy codes, then flush the clean pages and discard old frames.
+            self._db.execute("vacuum")
+            if self._db.execute("pragma wal_checkpoint(truncate)").fetchone()[0]:
+                self._db.close()
+                raise sqlite3.OperationalError(
+                    "OAuth code cleanup needs a WAL checkpoint; close other readers and retry"
+                )
+            self._db.execute("pragma user_version = 4")
         # Reads have their own connections: with the WAL a reader never waits for the writer. One answers the lookups
         # of every request (office, token, user), the other the operator's lists and counts, so checking a token queues
         # neither behind a call being logged nor behind a report over 90 days of calls.
@@ -212,9 +218,41 @@ class Store:
     def __exit__(self, *exc):
         self.close()
 
+    def _migrate(self):
+        for table, column, definition in (
+            ("tenants", "mode", "text not null default 'hosted'"),  # stores created before local-only offices existed
+            ("tenants", "reason", "text not null default ''"),
+            ("calls", "portal", "text not null default ''"),  # and before the monitoring API
+            ("calls", "reason", "text not null default ''"),
+            ("calls", "error_code", "text not null default ''"),  # and before errors had one format
+            ("users", "must_change", "integer not null default 0"),  # and before users could choose their own
+            ("codes", "subject", "text not null default ''"),  # and before a new password ended pending codes
+            ("tokens", "family", "text not null default ''"),  # and before a reused refresh token ended its family
+            ("tokens", "rotated", "integer not null default 0"),
+        ):
+            if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
+                self._db.execute(f"alter table {table} add column {column} {definition}")
+        version = self._db.execute("pragma user_version").fetchone()[0]
+        if version < 1:
+            # Once: an earlier version marked every existing user, and every new one, for a forced change. No user is
+            # forced to change the password any more.
+            self._db.execute("update users set must_change = 0")
+        if version < 4:
+            # Earlier code and token writes could race with password changes or removal of a user.
+            self._db.execute("delete from codes")
+            self._db.execute("delete from tokens")
+        return version < 4
+
     def _run(self, sql, *args):
         with self._lock:
             return self._db.execute(sql, args).fetchall()
+
+    @contextmanager
+    def transaction(self):
+        """Group writes on this connection. BEGIN IMMEDIATE serializes them with writers in other processes."""
+        with self._lock, self._db:
+            self._db.execute("begin immediate")
+            yield
 
     def _read(self, sql, *args):
         """A lookup on its read connection: it sees every statement already committed by ``_run``."""
@@ -277,13 +315,15 @@ class Store:
         return [self._office(row) for row in self._read("select * from tenants order by id")]
 
     def remove_tenant(self, tenant):
-        self._run("delete from portal_checks where tenant = ?", tenant)
-        self._run("delete from login_refusals where tenant = ?", tenant)
-        self._run("delete from calls where tenant = ?", tenant)
-        self._run("delete from logins where tenant = ?", tenant)
-        self._run("delete from tokens where tenant = ?", tenant)
-        self._run("delete from codes where tenant = ?", tenant)
-        self._run("delete from tenants where id = ?", tenant)
+        with self.transaction():
+            self._run("delete from portal_checks where tenant = ?", tenant)
+            self._run("delete from login_refusals where tenant = ?", tenant)
+            self._run("delete from calls where tenant = ?", tenant)
+            self._run("delete from logins where tenant = ?", tenant)
+            self._run("delete from tokens where tenant = ?", tenant)
+            self._run("delete from codes where tenant = ?", tenant)
+            self._run("delete from oauth_pending where verified_tenant = ?", tenant)
+            self._run("delete from tenants where id = ?", tenant)
 
     def add_user(self, email, tenant, password, *, must_change=False):
         """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today.
@@ -291,25 +331,26 @@ class Store:
         Adding an e-mail that already exists replaces its password (and moves it, when another office is given): as with
         any new password, the tokens and pending codes issued before end.
         """
-        office = self.tenant(tenant)
-        if office is None:
-            raise ValueError(f"Unknown tenant {tenant}")
-        if office["mode"] == "local":
-            raise ValueError(f"{tenant} uses its local install: it has no users on the server")
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
         email, hashed = email.strip().lower(), hash_password(password)
-        with self._lock:
-            existed = self._db.execute("select 1 from users where email = ?", (email,)).fetchall()
-            self._db.execute(
+        with self.transaction():
+            office = self._run("select mode from tenants where id = ?", tenant)
+            if not office:
+                raise ValueError(f"Unknown tenant {tenant}")
+            if office[0]["mode"] == "local":
+                raise ValueError(f"{tenant} uses its local install: it has no users on the server")
+            self._run(
                 "insert into users (email, tenant, password, created, must_change) values (?, ?, ?, ?, ?) "
                 "on conflict(email) do update set tenant = excluded.tenant, password = excluded.password, "
                 "must_change = excluded.must_change",
-                (email, tenant, hashed, int(time.time()), int(must_change)),
+                email,
+                tenant,
+                hashed,
+                int(time.time()),
+                int(must_change),
             )
-            if existed:
-                self._db.execute("delete from tokens where subject = ?", (email,))
-                self._db.execute("delete from codes where subject = ?", (email,))
+            self._end_grants(email)
 
     def user_tenant(self, email):
         """The office the user belongs to now; None when there is no such user."""
@@ -317,8 +358,7 @@ class Store:
         return rows[0]["tenant"] if rows else None
 
     def credential(self, email, password):
-        """``(tenant id, stored hash)`` when the password matches, else None. The hash names this exact password: a
-        reset, a new tenant or a removal since then makes ``change_password`` with it refuse."""
+        """``(tenant id, stored hash)`` when the password matches, else None. Each password update gets a new hash."""
         rows = self._read("select tenant, password from users where email = ?", email.strip().lower())
         if not rows:
             check_password(password, hash_password("timing-equalizer"))
@@ -344,42 +384,24 @@ class Store:
     def set_password(self, email, password, *, must_change=False):
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
-        email = email.strip().lower()
-        self._run(
-            "update users set password = ?, must_change = ? where email = ?",
-            hash_password(password),
-            int(must_change),
-            email,
-        )
-        self._end_grants(email)
-
-    def change_password(self, email, tenant, current, password):
-        """The user's own change: only while the user still belongs to ``tenant`` with the stored hash ``current``
-        (the one checked at sign-in). Ends the user's tokens and pending authorization codes. False when that sign-in
-        is no longer valid."""
-        if len(password) < MIN_PASSWORD:
-            raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
         email, hashed = email.strip().lower(), hash_password(password)
-        with self._lock:
-            changed = self._db.execute(
-                "update users set password = ?, must_change = 0 where email = ? and tenant = ? and password = ?",
-                (hashed, email, tenant, current),
-            ).rowcount
-        if changed:
+        with self.transaction():
+            self._run("update users set password = ?, must_change = ? where email = ?", hashed, int(must_change), email)
             self._end_grants(email)
-        return bool(changed)
 
     def remove_user(self, email):
         email = email.strip().lower()
-        self._end_grants(email)
-        self._run("delete from users where email = ?", email)
+        with self.transaction():
+            self._end_grants(email)
+            self._run("delete from users where email = ?", email)
 
     def _end_grants(self, email):
-        """Drop the user's tokens and the authorization codes not redeemed yet (a code lives five minutes)."""
+        """Revoke the user's OAuth state in the same write transaction as the account change."""
         self._run("delete from tokens where subject = ?", email)
         self._run("delete from codes where subject = ?", email)
+        self._run("delete from oauth_pending where verified_email = ?", email)
 
-    # OAuth clients, codes and tokens
+    # OAuth clients, pending sign-ins, codes and tokens
 
     def save_client(self, client_id, info_json):
         self._run(
@@ -411,8 +433,85 @@ class Store:
             self._run("delete from clients where client_id = ?", row["client_id"])
         return len(idle)
 
+    def save_pending(self, request_id, browser, client_id, client_name, params, ttl, cap):
+        with self.transaction():
+            now = time.time()
+            self._run("delete from oauth_pending where expires < ?", now)
+            self._run(
+                "insert into oauth_pending (digest, browser_digest, client_id, client_name, params, expires) "
+                "values (?, ?, ?, ?, ?, ?)",
+                digest(request_id),
+                digest(browser),
+                client_id,
+                client_name,
+                params,
+                now + ttl,
+            )
+            self._run(
+                "delete from oauth_pending where rowid in "
+                "(select rowid from oauth_pending order by rowid desc limit -1 offset ?)",
+                cap,
+            )
+
+    def pending(self, request_id):
+        rows = self._read(
+            "select p.*, u.password as current from oauth_pending p "
+            "left join users u on u.email = p.verified_email and u.tenant = p.verified_tenant "
+            "where p.digest = ? and p.expires >= ?",
+            digest(request_id),
+            time.time(),
+        )
+        return rows[0] if rows else None
+
+    def verify_pending(self, request_id, email, tenant, current):
+        return bool(
+            self._run(
+                "update oauth_pending set verified_email = ?, verified_tenant = ?, credential_digest = ? "
+                "where digest = ? and expires >= ? and exists ("
+                "select 1 from users where email = ? and tenant = ? and password = ?) returning digest",
+                email,
+                tenant,
+                digest(current),
+                digest(request_id),
+                time.time(),
+                email,
+                tenant,
+                current,
+            )
+        )
+
+    def finish_pending(self, request_id, code, tenant, current, record, expires, *, new_password=None):
+        email = record["subject"]
+        hashed = hash_password(new_password) if new_password is not None else None
+        with self.transaction():
+            user = self._run(
+                "select must_change from users where email = ? and tenant = ? and password = ?", email, tenant, current
+            )
+            if not user or (hashed is None and user[0]["must_change"]):
+                return False
+            pending = self._run(
+                "delete from oauth_pending where digest = ? and expires >= ? "
+                "and (? is null or (verified_email = ? and verified_tenant = ? and credential_digest = ?)) "
+                "returning digest",
+                digest(request_id),
+                time.time(),
+                hashed,
+                email,
+                tenant,
+                digest(current),
+            )
+            if not pending:
+                return False
+            if hashed is not None:
+                self._run("update users set password = ?, must_change = 0 where email = ?", hashed, email)
+                self._end_grants(email)
+                self.log(tenant, email, "senha trocada pelo usuário")
+            self.save_code(code, tenant, record, expires)
+            return True
+
     def save_code(self, code, tenant, record, expires):
         """``record["subject"]`` (the user's e-mail) is kept beside the code, so a new password can end it."""
+        record = {key: value for key, value in record.items() if key != "code"}
         self._run(
             "insert into codes (digest, tenant, record, expires, subject) values (?, ?, ?, ?, ?)",
             digest(code),
@@ -428,9 +527,17 @@ class Store:
             return None
         return rows[0]["tenant"], json.loads(rows[0]["record"])
 
-    def delete_code(self, code):
-        """Whether this call removed the code: of two redemptions only one gets True."""
-        return bool(self._run("delete from codes where digest = ? returning digest", digest(code)))
+    def take_code(self, code, client_id):
+        """Consume an unexpired code belonging to this client and return its record to the sole winner."""
+        rows = self._run(
+            "delete from codes where digest = ? and expires >= ? and json_extract(record, '$.client_id') = ? "
+            "and exists (select 1 from users where email = codes.subject and tenant = codes.tenant) "
+            "returning tenant, record",
+            digest(code),
+            time.time(),
+            client_id,
+        )
+        return (rows[0]["tenant"], json.loads(rows[0]["record"])) if rows else None
 
     def save_token(self, token, *, kind, client_id, tenant, subject, scopes, resource, expires, pair, family=""):
         """``family``: the id every token descending from one sign-in carries, through each rotation; a token saved
@@ -451,7 +558,13 @@ class Store:
         )
 
     def token(self, token, kind):
-        rows = self._read("select * from tokens where digest = ? and kind = ?", digest(token), kind)
+        rows = self._read(
+            "select * from tokens where digest = ? and kind = ? "
+            "and (kind <> 'access' or exists ("
+            "select 1 from users where email = tokens.subject and tenant = tokens.tenant))",
+            digest(token),
+            kind,
+        )
         if not rows or rows[0]["expires"] < time.time():
             return None
         row = dict(rows[0])
@@ -714,6 +827,7 @@ class Store:
 
     def purge(self):
         now = time.time()
+        self._run("delete from oauth_pending where expires < ?", now)
         self._run("delete from codes where expires < ?", now)
         self._run("delete from tokens where expires < ?", int(now))
         self._run("delete from calls where at < ?", int(now) - CALLS_KEPT)

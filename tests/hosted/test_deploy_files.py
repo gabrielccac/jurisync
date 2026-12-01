@@ -1,10 +1,135 @@
 """What the deployment files promise about secrets in logs, checked as text (no proxy runs in the tests)."""
 
+import os
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
+import pytest
+
 DEPLOY = Path(__file__).parents[2] / "deploy"
+
+
+def bash_path():
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        git = shutil.which("git")
+        bash = str(Path(git).resolve().parents[1] / "bin" / "bash.exe") if git else None
+    if not bash or not Path(bash).is_file():
+        pytest.skip("Bash is required to run the deployment commands")
+    return bash
+
+
+@pytest.mark.parametrize(("proxy", "migration_ok"), [("quick", True), ("none", True), ("quick", False)])
+def test_installer_quiesces_quick_tunnel_before_replacing_code_and_migrating(proxy, migration_ok):
+    bash = bash_path()
+
+    script = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    # Run the installer phases with a tunnel that may restart the app during migration if left running.
+    code = script.split('tar -C "$WORK" -xzf "$ARCHIVE"\n', 1)[1].split("# Runtime state", 1)[0]
+    copy = next(line for line in script.splitlines() if line.startswith("rsync "))
+    migrate = script.split('echo "== store"\n', 1)[1].split('echo "== reverse proxy:', 1)[0]
+    start = script.split('echo "== services"\n', 1)[1].split("sleep 3", 1)[0]
+    stubs = r"""
+set -eu
+WORK=/mock/work APP=/mock/app STATE=/mock/state
+tunnel=active
+systemctl() {
+    case "$1" in
+        list-units) echo "${@: -1}" ;;
+        show) echo "$tunnel" ;;
+        stop|start|restart)
+            echo "$1 $2"
+            if [[ "$2" == jurisync-quicktunnel.service ]]; then
+                tunnel=inactive
+            fi ;;
+    esac
+}
+rsync() { echo "copy"; }
+install() { :; }
+sed() { echo 8080; }
+curl() { echo "health check" >&2; }
+jurisync-admin() {
+    echo "migrate" >&2
+    if [[ "$tunnel" == active ]]; then
+        systemctl restart jurisync-hosted.service >&2
+    fi
+    "$MIGRATION_OK"
+}
+"""
+    setup = f"PROXY={proxy} MIGRATION_OK={str(migration_ok).lower()}"
+    result = subprocess.run(
+        [bash, "-s"],
+        input="\n".join((setup, stubs, code, copy, migrate, start)).encode(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=15,
+        check=False,
+    )
+    expected = ["stop jurisync-quicktunnel.service", "stop jurisync-hosted.service", "copy", "migrate"]
+    if migration_ok:
+        expected += [
+            "start jurisync-hosted.service",
+            "start jurisync-backup.timer",
+            "health check",
+            "start jurisync-quicktunnel.service",
+        ]
+    assert result.stdout.decode().splitlines() == expected
+    assert result.returncode == (0 if migration_ok else 1)
+
+
+def test_quick_tunnel_leaves_a_stopped_hosted_service_down():
+    script = (DEPLOY / "quick-tunnel.sh").read_text(encoding="utf-8")
+    assert "systemctl try-restart jurisync-hosted.service" in script.splitlines()
+
+
+@pytest.mark.parametrize("failure", ["tunnel", "stop", "active", "status", "integrity", "none", "no-tunnel"])
+def test_rollback_restores_sqlite_only_after_quiescing_the_service(failure, tmp_path):
+    bash = bash_path()
+    readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
+    rollback = readme.split("### Roll back an application version", 1)[1]
+    commands = re.findall(r"```bash\n(.*?)```", rollback, re.S)[1]
+    stubs = r"""
+systemctl() {
+    case "$1:$2" in
+        list-units:*) if [[ "$FAILURE" != no-tunnel ]]; then echo jurisync-quicktunnel.service; fi ;;
+        stop:jurisync-quicktunnel.service) echo tunnel >&2; [[ "$FAILURE" != tunnel ]] ;;
+        stop:jurisync-hosted.service) echo stop >&2; [[ "$FAILURE" != stop ]] ;;
+        is-active:jurisync-hosted.service)
+            echo status >&2
+            if [[ "$FAILURE" == active ]]; then echo active; return 0; fi
+            if [[ "$FAILURE" == status ]]; then return 1; fi
+            echo inactive
+            return 3 ;;
+    esac
+}
+sudo() { "$@"; }
+mktemp() { echo .; }
+tar() { :; }
+sqlite3() { echo ok; [[ "$FAILURE" != integrity ]]; }
+rm() { if [[ "$1" == -f ]]; then echo remove-wal >&2; fi; }
+install() { echo replace-store >&2; }
+"""
+    result = subprocess.run(
+        [bash, "-s"],
+        input=f"FAILURE={failure} STAMP=mock\n{stubs}\n{commands}".encode(),
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=15,
+        check=False,
+    )
+    events = result.stdout.decode().splitlines()
+    if failure in {"none", "no-tunnel"}:
+        assert result.returncode == 0, events
+        expected = ["stop", "status", "remove-wal", "replace-store"]
+        assert events == (["tunnel", *expected] if failure == "none" else expected)
+    else:
+        assert result.returncode != 0, events
+        assert "remove-wal" not in events
+        assert "replace-store" not in events
 
 
 def block(text, opening):

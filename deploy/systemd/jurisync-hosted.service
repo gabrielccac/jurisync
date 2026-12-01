@@ -27,7 +27,6 @@ RestartSec=5
 # cancels the rest; systemd waits a bit longer before it kills the process. Refused logins are kept in store.sqlite.
 KillSignal=SIGTERM
 TimeoutStopSec=120
-# Pending OAuth sign-ins live in memory: one process only.
 LimitNOFILE=65536
 MemoryMax=6G
 TasksMax=2048

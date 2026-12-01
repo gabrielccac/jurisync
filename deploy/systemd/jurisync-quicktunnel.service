@@ -5,9 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Runs as root to rewrite /etc/jurisync/base-url.env and restart the server; cloudflared itself runs as jurisync.
+# Runs as root to rewrite /etc/jurisync/base-url.env and restart the server if it is running.
 # quick-tunnel.sh starts cloudflared, reads the https://<random>.trycloudflare.com address it gets, writes it as
-# JURISYNC_BASE_URL and restarts jurisync-hosted. The address changes on every start: offices re-add the connector.
+# JURISYNC_BASE_URL. The address changes on every start: offices re-add the connector.
 ExecStart=/opt/jurisync/app/deploy/quick-tunnel.sh
 Restart=on-failure
 RestartSec=10

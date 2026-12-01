@@ -37,6 +37,13 @@ deploy/push.sh ubuntu@<vps> --proxy caddy --domain mcp.<dominio>.com.br    # dom
 deploy/push.sh ubuntu@<vps> --proxy tunnel --domain mcp.<dominio>.com.br   # domain on Cloudflare, then cloudflared/
 ```
 
+Before an update, record the running commit and take a fresh backup with
+`sudo systemctl start jurisync-backup.service`. Keep its timestamp for an application rollback.
+The installer stops the quick tunnel first, then the hosted service, before replacing the code. It runs
+`jurisync-admin init` to migrate SQLite and starts the new service after migration succeeds. When kept in use,
+the quick tunnel starts after the new service responds to its health check. For a manual update, stop any other
+units that can restart the service and all processes serving the old version before replacing the code.
+
 Then on the VPS:
 
 ```bash
@@ -120,8 +127,57 @@ sudo tar -xzf /var/backups/jurisync/jurisync-<stamp>.tar.gz -C /tmp
 sudo rm -f /var/lib/jurisync/hosted/store.sqlite-wal /var/lib/jurisync/hosted/store.sqlite-shm  # the old WAL is not the backup's
 sudo rsync -a /tmp/jurisync-<stamp>/store.sqlite /tmp/jurisync-<stamp>/vault /var/lib/jurisync/hosted/
 sudo rsync -a /tmp/jurisync-<stamp>/customers/ /var/lib/jurisync/customers/
-sudo chown -R jurisync:jurisync /var/lib/jurisync && sudo systemctl start jurisync-hosted
+sudo chown -R jurisync:jurisync /var/lib/jurisync
+sudo jurisync-admin init >/dev/null && sudo systemctl start jurisync-hosted
 ```
 
 On a new VPS, after `install.sh` (which generates a fresh key when none exists), put the saved key back before
 restoring: `sudo deploy/set-secret.sh JURISYNC_VAULT_KEY` asks for it without echo (never pass it on a command line).
+
+### Roll back an application version
+
+Pair the previous commit with the SQLite backup taken before the upgrade migrated it. Changes made in SQLite
+after that snapshot will be lost. Prepare the previous code archive from your checkout and copy the installer
+from the current checkout separately, so it can enforce the stop, migrate and start order with the old code.
+
+```bash
+git archive --format=tar.gz -o jurisync-previous.tar.gz "$PREVIOUS_COMMIT"
+scp jurisync-previous.tar.gz deploy/install.sh "$VPS:"
+```
+
+On the VPS, stop any additional units that can start the app. Set `STAMP` to the pre-upgrade backup's
+timestamp and run this block together. It stops the quick tunnel if present, stops the hosted service and
+backups, and requires the hosted service to be inactive before touching the store. Adjust the store and backup
+paths if you configured different directories.
+
+```bash
+(
+  set -euo pipefail
+  : "${STAMP:?Set STAMP to the backup timestamp}"
+  tunnel=$(sudo systemctl list-units --all --full --plain --no-legend jurisync-quicktunnel.service)
+  if [[ -n "$tunnel" ]]; then
+    sudo systemctl stop jurisync-quicktunnel.service
+  fi
+  sudo systemctl stop jurisync-hosted.service jurisync-backup.timer jurisync-backup.service
+  state=$(sudo systemctl is-active jurisync-hosted.service) || test "$?" -eq 3
+  if [[ "$state" != inactive ]]; then
+    echo "Expected jurisync-hosted.service to be inactive, got: $state" >&2
+    exit 1
+  fi
+  restore=$(mktemp -d)
+  trap 'rm -rf "$restore"' EXIT
+  sudo tar -xOf "/var/backups/jurisync/jurisync-$STAMP.tar.gz" "jurisync-$STAMP/store.sqlite" >"$restore/store.sqlite"
+  sudo sqlite3 "$restore/store.sqlite" 'pragma integrity_check' | grep -qx ok
+  sudo rm -f /var/lib/jurisync/hosted/store.sqlite-wal /var/lib/jurisync/hosted/store.sqlite-shm
+  sudo install -m 0600 -o jurisync -g jurisync "$restore/store.sqlite" /var/lib/jurisync/hosted/store.sqlite
+)
+```
+
+After the restore succeeds, run the copied installer with the previous archive and the proxy options for the VPS.
+Use `--proxy quick` if the quick tunnel should come back. For example, on a VPS using a domain with Caddy:
+
+```bash
+sudo bash "$HOME/install.sh" --archive "$HOME/jurisync-previous.tar.gz" --proxy caddy --domain "$DOMAIN"
+```
+
+Check `/healthz` on the public URL after startup.

@@ -60,6 +60,22 @@ echo "== code"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 tar -C "$WORK" -xzf "$ARCHIVE"
+# Stop the old quick tunnel first: it can queue a restart of the hosted service as it discovers its URL.
+QUICK_STATE=
+for unit in jurisync-quicktunnel.service jurisync-hosted.service; do
+  existing_unit=$(systemctl list-units --all --full --plain --no-legend "$unit")
+  if [ -n "$existing_unit" ]; then
+    if [ "$unit" = jurisync-quicktunnel.service ] && [ "$PROXY" = none ]; then
+      QUICK_STATE=$(systemctl show --property=ActiveState --value "$unit")
+    fi
+    systemctl stop "$unit"
+  fi
+done
+if [ "$PROXY" = none ]; then
+  case "$QUICK_STATE" in
+    active|activating|reloading) PROXY=quick ;;
+  esac
+fi
 # Runtime state (ADVBOX session cookies, downloads) lives in $STATE (JURISYNC_STATE_DIR); an older install kept it in
 # the code folder: move it once.
 for dir in data downloaded_files; do
@@ -112,7 +128,7 @@ fi
 systemctl daemon-reload
 
 echo "== store"
-jurisync-admin init >/dev/null 2>&1 || true   # creates the data folder; the key it prints is discarded
+jurisync-admin init >/dev/null   # discard the generated key on stdout, but surface migration errors
 install -d -m 0700 -o jurisync -g jurisync "$STATE/hosted"
 
 echo "== reverse proxy: $PROXY"
@@ -147,9 +163,14 @@ esac
 
 echo "== services"
 systemctl enable jurisync-hosted.service jurisync-backup.timer
-systemctl restart jurisync-hosted.service
+systemctl start jurisync-hosted.service
 systemctl start jurisync-backup.timer
-[ "$PROXY" = quick ] && systemctl restart jurisync-quicktunnel.service
+if [ "$PROXY" = quick ]; then
+  PORT=$(sed -n 's/^JURISYNC_PORT=//p' /etc/jurisync/jurisync.env)
+  curl --noproxy '*' -fsS --retry 30 --retry-connrefused --retry-delay 1 --retry-max-time 30 --max-time 2 \
+    "http://127.0.0.1:${PORT:-8080}/healthz" >/dev/null
+  systemctl start jurisync-quicktunnel.service
+fi
 sleep 3
 systemctl --no-pager --lines=0 status jurisync-hosted.service || true
 echo
