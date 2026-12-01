@@ -22,6 +22,13 @@ def validate_document_ids(document_ids, *, pattern=NUMERIC_ID):
         raise ValueError(f"Select 1-{MAX_DOCUMENTS} unique numeric document ID strings")
 
 
+def file_format(content, content_type):
+    """``pdf``, ``html`` or ``other``: the kind of a downloaded document, by its first bytes and content type."""
+    if content.lstrip().startswith(b"%PDF-") or "pdf" in (content_type or "").casefold():
+        return "pdf"
+    return "html" if "html" in (content_type or "").casefold() else "other"
+
+
 def read_limited(response, limit=MAX_DOCUMENT_BYTES, chunk_size=64 * 1024):
     """The streamed body of ``response``, or ``None`` as soon as it passes ``limit`` bytes."""
     content, size = bytearray(), 0

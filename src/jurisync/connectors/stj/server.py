@@ -23,7 +23,7 @@ from jurisync.connectors.stj import client, parsers
 from jurisync.core import certificate, intimacao
 from jurisync.core.ciencia import NONE, report
 from jurisync.core.document_text import extract_document_text
-from jurisync.core.documents import MAX_DOCUMENTS, validate_document_ids
+from jurisync.core.documents import MAX_DOCUMENTS, file_format, validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.mcp import READ_ONLY, SAVES_FILE, JurisyncServer, serve, tool_errors
 from jurisync.core.responses import DATES, ENVELOPE, fitted, listing
@@ -123,12 +123,6 @@ def _known_pieces(session, reference, document_ids):
     return registro, process, known
 
 
-def _file_format(content, content_type):
-    if content.lstrip().startswith(b"%PDF-") or "pdf" in (content_type or "").casefold():
-        return "pdf"
-    return "html" if "html" in (content_type or "").casefold() else "other"
-
-
 def read_documents(session, reference, document_ids):
     registro, process, known = _known_pieces(session, reference, document_ids)
     number = process.get("cnj") or ""
@@ -155,7 +149,7 @@ def read_documents(session, reference, document_ids):
         result.update(
             {
                 "extractionStatus": status,
-                "format": _file_format(content, content_type),
+                "format": file_format(content, content_type),
                 "bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
                 "text": text[:MAX_TEXT_CHARACTERS],
@@ -180,7 +174,7 @@ def download_document(session, reference, document_id):
     if content is None:
         return {"success": True, "id": document_id, "type": piece["type"], "saved": False, "reason": content_type,
                 "ciencia": report(NONE)}  # fmt: skip
-    kind = _file_format(content, content_type)
+    kind = file_format(content, content_type)
     extension = {"pdf": "pdf", "html": "html"}.get(kind, "bin")
     return {
         "success": True,

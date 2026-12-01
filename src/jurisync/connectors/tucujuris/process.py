@@ -21,7 +21,7 @@ from jurisync.core import ciencia
 from jurisync.core.cnj import digits as _digits
 from jurisync.core.cnj import mask as cnj_mask
 from jurisync.core.document_text import extract_document_text
-from jurisync.core.documents import validate_document_ids
+from jurisync.core.documents import file_format, validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
 from jurisync.core.redaction import mask_cpf
@@ -424,12 +424,6 @@ def movement_files(session, process, movement_id):
         session, "publico/buscar-anexos-movimento-consulta-publica", autos_id, key, movimento_id=movement_id
     )
     return index_files(data.get("anexos"))
-
-
-def file_format(content, content_type):
-    if content.lstrip().startswith(b"%PDF-") or "pdf" in (content_type or "").casefold():
-        return "pdf"
-    return "html" if "html" in (content_type or "").casefold() else "other"
 
 
 def _selected(files, document_ids):
