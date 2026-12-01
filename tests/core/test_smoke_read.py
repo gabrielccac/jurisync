@@ -113,6 +113,36 @@ def test_the_cover_is_read_in_the_instance_the_list_gave_with_the_number(monkeyp
     assert smoke_read.PLANS["esaj"][-1].instance == "instancia"
 
 
+def test_a_listed_process_with_instance_replaces_an_earlier_number_without_instance(monkeypatch):
+    # e-SAJ: esaj_list_intimacoes runs before esaj_list_processes and has no instancia; when esaj_list_processes
+    # returns an item with a known instancia (e.g. 2g), prefer it over the earlier number without instancia.
+    calls = []
+    other = "0000002-00.2026.8.26.0100"
+    server = JurisyncServer("fake")
+
+    @server.tool(name="fake_intimacoes", annotations=READ_ONLY)
+    def fake_intimacoes(portal: str) -> dict[str, Any]:
+        return {"success": True, "items": [{"processNumber": NUMBER}]}
+
+    @server.tool(name="fake_processes", annotations=READ_ONLY)
+    def fake_processes(portal: str) -> dict[str, Any]:
+        return {"success": True, "items": [{"processNumber": other, "instancia": "2g"}]}
+
+    @server.tool(name="fake_process", annotations=READ_ONLY)
+    def fake_process(processNumber: str, portal: str, instancia: str = "1g") -> dict[str, Any]:
+        calls.append((processNumber, instancia))
+        return {"success": True}
+
+    plan = (
+        Step("fake_intimacoes"),
+        Step("fake_processes"),
+        Step("fake_process", number="processNumber", instance="instancia"),
+    )
+    reads = read_with(monkeypatch, server, plan)
+    assert [item.status for item in reads] == ["ok", "ok", "ok"]
+    assert calls == [(other, "2g")]
+
+
 def test_without_a_listed_process_the_cover_is_not_tried(monkeypatch):
     calls = []
     server = fake_server(calls)

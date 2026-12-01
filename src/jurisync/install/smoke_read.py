@@ -242,7 +242,9 @@ async def _read(server, target):
                 reads.append(Read(step.tool, "falha", code(error_text(result), "tool_error"), seconds, {}, states))
                 continue
             reads.append(Read(step.tool, "ok", "", seconds, counts(answer), states))
-            number = number or listed_number(answer)
+            found = listed_number(answer)
+            if found and (not number or (not number[1] and found[1])):
+                number = found
     return reads
 
 
