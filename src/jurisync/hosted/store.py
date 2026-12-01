@@ -29,6 +29,16 @@ create table if not exists tenants (
     reason text not null default ''
 );
 create table if not exists retired_tenant_ids (id text primary key);
+create trigger if not exists reject_retired_tenant_insert before insert on tenants
+when exists (select 1 from retired_tenant_ids where id = new.id)
+begin
+    select raise(abort, 'Tenant ID is permanently reserved');
+end;
+create trigger if not exists reject_retired_tenant_update before update of id on tenants
+when exists (select 1 from retired_tenant_ids where id = new.id)
+begin
+    select raise(abort, 'Tenant ID is permanently reserved');
+end;
 create trigger if not exists reserve_removed_tenant_id after delete on tenants
 begin
     insert or ignore into retired_tenant_ids (id) values (old.id);
@@ -423,6 +433,11 @@ class Store:
 
     # Tenants and users
 
+    def require_available_tenant_id(self, tenant):
+        require_tenant_id(tenant)
+        if self._run("select 1 from retired_tenant_ids where id = ?", tenant):
+            raise ValueError(f"Tenant ID {tenant} is permanently reserved")
+
     def add_tenant(self, tenant, name, *, customer="", connectors=("pje",), mode="hosted", reason=""):
         """``mode="local"``: an office that stays on its own install; it is remembered here with no connectors."""
         require_tenant_id(tenant)
@@ -468,9 +483,7 @@ class Store:
             self._run("update tenants set reason = ? where id = ?", reason, tenant)
         if connectors is not None:
             self._run("update tenants set connectors = ? where id = ?", ",".join(connectors), tenant)
-        current = self.tenant(tenant)
-        if current and current["mode"] == "local" and current["connectors"]:
-            self._run("update tenants set connectors = '' where id = ?", tenant)
+        self._run("update tenants set connectors = '' where id = ? and mode = 'local' and connectors <> ''", tenant)
 
     def tenants(self):
         return [self._office(row) for row in self._read("select * from tenants order by id")]

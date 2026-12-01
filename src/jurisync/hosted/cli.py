@@ -676,7 +676,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     elif args.command == "tenant" and args.action == "add":
         if args.customer and not customers.customer_dir(args.customer).is_dir():
             raise SystemExit(f"Perfil customers/{args.customer} não existe")
-        with open_store() as store:
+        with open_store() as store, store.transaction():
             store.add_tenant(
                 require_tenant_id(args.tenant),
                 args.name,
@@ -685,6 +685,7 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
                 mode="local" if args.local else "hosted",
                 reason=args.local or "",
             )
+            store.log(args.tenant, "operador", "escritório criado")
         served = f"só local: {args.local}" if args.local else ", ".join(args.connectors)
         say(f"Escritório {args.tenant} criado ({served}).")
     elif args.command == "tenant" and args.action == "connectors":

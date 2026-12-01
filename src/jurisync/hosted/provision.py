@@ -418,24 +418,14 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
             raise SystemExit(
                 f"{user_passwords} já existe: entregue e apague as senhas anteriores ou escolha outro arquivo"
             )
+        offices = [office for office in plan["offices"] if not only or office["tenant"] in only]
+        install_offices(store, directory, offices, say)
         created_users = []
-        for office in plan["offices"]:
-            if only and office["tenant"] not in only:
-                continue
+        for office in offices:
             tenant, customer = office["tenant"], office["customer"]
-            if install_profile(directory / "profiles" / customer, customer):
-                say(f"{tenant}: perfil instalado em {customers.customer_dir(customer)}")
             if office.get("mode", "hosted") == "local":
-                apply_local(store, vault, office, say)
+                clear_local_access(store, vault, office, say)
                 continue
-            if store.tenant(tenant) is None:
-                store.add_tenant(tenant, office["name"], customer=customer, connectors=office["connectors"])
-                say(f"{tenant}: escritório criado ({', '.join(office['connectors'])})")
-            else:
-                store.update_tenant(
-                    tenant, name=office["name"], connectors=office["connectors"], mode="hosted", reason=""
-                )
-                say(f"{tenant}: conectores atualizados ({', '.join(office['connectors'])})")
             opened = credentials_bundle.unseal(
                 (directory / f"{tenant}.jurisync").read_text(encoding="utf-8"), passphrase
             )
@@ -467,6 +457,37 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
         )
 
 
+def install_offices(store, directory, offices, say):
+    # Hold the writer lock from the reservation check until tenant and profile installation finish.
+    with store.transaction():
+        for office in offices:
+            store.require_available_tenant_id(office["tenant"])
+        known = {tenant["id"] for tenant in store.tenants()}
+        for office in offices:
+            tenant, customer = office["tenant"], office["customer"]
+            local = office.get("mode", "hosted") == "local"
+            connectors = () if local else office["connectors"]
+            mode, reason = ("local", office.get("reason", "")) if local else ("hosted", "")
+            if install_profile(directory / "profiles" / customer, customer):
+                say(f"{tenant}: perfil instalado em {customers.customer_dir(customer)}")
+            exists = tenant in known
+            if exists:
+                store.update_tenant(tenant, name=office["name"], connectors=connectors, mode=mode, reason=reason)
+            else:
+                store.add_tenant(
+                    tenant, office["name"], customer=customer, connectors=connectors, mode=mode, reason=reason
+                )
+                known.add(tenant)
+            if local:
+                if exists:
+                    say(f"{tenant}: agora só local ({reason}); conectores removidos")
+                else:
+                    say(f"{tenant}: registrado como só local ({reason}); nada é servido")
+            else:
+                action = "conectores atualizados" if exists else "escritório criado"
+                say(f"{tenant}: {action} ({', '.join(connectors)})")
+
+
 def replace_vault(store, vault, tenant, values, files, portal_keys, customer, say, replace_renewed=False):
     """The office's vault becomes the bundle: names the plan dropped go, the values the server renews stay (the
     bundle's copy is the office machine's, older; ``replace_renewed`` takes it anyway)."""
@@ -490,17 +511,8 @@ def replace_vault(store, vault, tenant, values, files, portal_keys, customer, sa
         say(f"Atenção: {portal} ainda precisa de {', '.join(groups)}")
 
 
-def apply_local(store, vault, office, say):
-    """A local-only office: the tenant is kept as a record, with no connectors, credentials or users."""
+def clear_local_access(store, vault, office, say):
     tenant, reason = office["tenant"], office.get("reason", "")
-    if store.tenant(tenant) is None:
-        store.add_tenant(
-            tenant, office["name"], customer=office["customer"], connectors=(), mode="local", reason=reason
-        )
-        say(f"{tenant}: registrado como só local ({reason}); nada é servido")
-    else:
-        store.update_tenant(tenant, name=office["name"], connectors=(), mode="local", reason=reason)
-        say(f"{tenant}: agora só local ({reason}); conectores removidos")
     if vault.names(tenant) != ([], []):
         vault.delete(tenant)
         say(f"{tenant}: credenciais apagadas do cofre")

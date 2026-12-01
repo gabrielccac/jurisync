@@ -115,10 +115,27 @@ def test_a_removed_office_id_cannot_be_assigned_again(store):
         assert len(operator.filing_audit("office-a", job["id"])) == 1
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "insert into tenants (id, name, created) values ('office-a', 'P2', 0)",
+        "update tenants set id = 'office-a' where id = 'office-b'",
+    ],
+)
+def test_sql_cannot_reassign_a_removed_office_id(store, sql):
+    store.remove_tenant("office-a")
+    with closing(sqlite3.connect(store.path)) as other:
+        with pytest.raises(sqlite3.IntegrityError, match="reserved"):
+            other.execute(sql)
+    assert store.tenant("office-a") is None
+
+
 def test_migration_reserves_removed_office_ids_and_preserves_legacy_jobs(store):
     removed, active = create(store), create(store, "office-b")
     with closing(sqlite3.connect(store.path, autocommit=True)) as old:
         old.execute("drop trigger if exists reserve_removed_tenant_id")
+        old.execute("drop trigger if exists reject_retired_tenant_insert")
+        old.execute("drop trigger if exists reject_retired_tenant_update")
         old.execute("drop table if exists retired_tenant_ids")
         if "process_key_id" in {column[1] for column in old.execute("pragma table_info(filing_jobs)")}:
             old.execute("alter table filing_jobs drop column process_key_id")

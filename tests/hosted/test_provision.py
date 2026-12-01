@@ -244,6 +244,30 @@ class LocalOfficeTest(ProvisionCase):
 
 
 class ApplyTest(ProvisionCase):
+    def test_apply_rejects_a_reserved_id_before_any_office_is_written(self):
+        self.export("alfa", "beta")
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P1")
+            store.remove_tenant("beta")
+            target = self.root / "server" / "customers" / "beta" / "portals.toml"
+            target.parent.mkdir(parents=True)
+            target.write_text("# original profile\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "beta.*reserved"):
+                provision.apply(self.out, self.passphrase, say=self.said.append)
+            self.assertEqual(target.read_text(encoding="utf-8"), "# original profile\n")
+            self.assertFalse((target.parent.parent / "alfa").exists())
+            self.assertIsNone(store.tenant("alfa"))
+            self.assertEqual(cli.open_vault().names("alfa"), ([], []))
+
+    def test_manual_tenant_creation_is_recorded_in_admin_history(self):
+        with mock.patch.dict(os.environ, self.server()):
+            cli.main(["tenant", "add", "office-a", "--name", "P1"], say=self.said.append)
+            history = []
+            cli.main(["history", "office-a"], say=history.append)
+            self.assertEqual(len(history), 1)
+            self.assertIn("operador", history[0])
+            self.assertIn("escrit\u00f3rio criado", history[0])
+
     def apply(self):
         plan = json.loads((self.out / provision.PLAN).read_text(encoding="utf-8"))
         for office in plan["offices"]:

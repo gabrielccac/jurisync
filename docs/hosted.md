@@ -194,11 +194,15 @@ and a 32-character lowercase hexadecimal identifier for each receipt reference.
 `filing_audit` stores the job, event, actor reference, time and previous state as the detail. The initial event has
 an empty detail. SQLite blocks updates, deletes and replacements of audit rows. Both the job and its audit survive
 tenant removal for traceability. Removed office IDs stay reserved permanently so their histories and idempotency keys
-keep their original owner. The migration reserves IDs of already removed offices with existing jobs.
+keep their original owner. SQLite rejects inserts and ID changes that would reassign a reserved ID.
+The migration reserves IDs of already removed offices with existing jobs.
 `Store.filing_job` and `Store.filing_audit` can still read those archived records by the original ID.
 This schema and API are the foundation for future hosted court filing tools.
 
 ## Provisioning every office
+
+`provision apply` checks all selected office IDs for reservations before writing profiles, creating office records
+or importing credentials. Manual creation with `tenant add` commits the office with its administration history event.
 
 `customers/<name>/portals.toml` is the source of each office's portals; the commands, in order, are in
 `deploy/README.md`, section 2.
