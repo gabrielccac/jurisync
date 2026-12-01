@@ -107,35 +107,28 @@ def call(portal, read):
         return {"success": True, "portal": key, **value, "notice": UNTRUSTED}
 
 
-def public_call(portal, read, anonymous):
+def public_call(portal, read, anonymous, *, render=None):
     """``read`` on the account's session; when there is no login (``MissingLogin``, or a profile that declares the
     portal ``public``) or it fails, ``anonymous`` on a session without one, the answer carrying the ``acesso`` block
-    (public consultation, why, and what it leaves out)."""
+    (public consultation, why, and what it leaves out). ``render`` may read more on the same session."""
     with tool_errors("e-SAJ"):
         config = portals.esaj(portal)
         reason, detail = "login_missing", ""
+
+        def respond(value, **extra):
+            answer = {"success": True, "portal": config.key, **value, **extra, "notice": UNTRUSTED}
+            return render(answer) if render else answer
+
         try:
             if customers.declared_method(config) != customers.PUBLIC:
                 try:
-                    return {
-                        "success": True,
-                        "portal": config.key,
-                        **sessions.run(config.key, read),
-                        "notice": UNTRUSTED,
-                    }
+                    return sessions.run(config.key, lambda session: respond(read(session)))
                 except LoginFailed as error:
                     reason = login_reason(error)
                     detail = sanitize_diagnostics(parsers.redact_text(error))[:200]
-            value = public.run(anonymous)
+            return public.run(lambda session: respond(anonymous(session), acesso=public.access(reason, detail)))
         except common.EsajBlocked as error:
             raise refusal(error) from None
-        return {
-            "success": True,
-            "portal": config.key,
-            **value,
-            "acesso": public.access(reason, detail),
-            "notice": UNTRUSTED,
-        }
 
 
 def open_document(portal, read):
@@ -179,19 +172,18 @@ def get_process(portal, number, instancia="1g", code=None, offset=0, check=None)
 
     scope = (portal, number, instancia, code)
     with tool_errors("e-SAJ"):
-        checkpoint = process.continuation(scope, offset, check)
-    resume = {"resume": checkpoint.boundary} if checkpoint else {}
+        process.validate_continuation(offset, check)
 
     def read(session):
         state = intimacoes.check_ciencia(session, portal, number)
-        return {**process.load_process(session, portal, number, instancia, code, **resume), "ciencia": state}
+        detail = process.load_process(session, portal, number, instancia, code, defer_movements=True)
+        return {**detail, "ciencia": state}
 
     def anonymous(session):
-        detail = process.load_process(session, portal, number, instancia, code, public=True, **resume)
+        detail = process.load_process(session, portal, number, instancia, code, public=True, defer_movements=True)
         return {**detail, "ciencia": public.ciencia_block()}
 
-    with tool_errors("e-SAJ"):
-        return process.page(public_call(portal, read, anonymous), scope, offset, check, checkpoint)
+    return public_call(portal, read, anonymous, render=lambda answer: process.page(answer, scope, offset, check))
 
 
 def create_server(keys=None):

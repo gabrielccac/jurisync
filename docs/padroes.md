@@ -202,11 +202,6 @@ Helpers em `jurisync.core.responses`:
   envelope conta todas) e as do STJ (`stj_list_intimacoes`, `stj_list_processes`, `stj_list_publicacoes`).
   `responses.ENVELOPE` é a frase curta da descrição; a regra inteira (`responses.ENVELOPE_RULE`) vai nas
   `instructions`.
-- **Detalhe do e-SAJ:** `esaj_get_process` limita o JSON final a 60 mil caracteres com ou sem login. Pagina partes,
-  movimentações, seções, etiquetas e alternativas com `next: {"offset": n, "check": h}`. `check` valida a continuação
-  e `results_changed` pede para recomeçar se os dados relidos divergirem. O teto de páginas AJAX também gera
-  continuação. Uma falha em qualquer página de movimentações deixa `total: null` e gera um aviso. Textos sanitizados
-  acima de 2.000 caracteres têm o corte indicado em `truncated`.
 - **Descrições (JURI-37 S2):** cada descrição tem três blocos curtos, nesta ordem: o que a tool faz e quando usar
   (com `Read-only` ou a nota de ciência); `Cost:` os parâmetros que mudam o custo; `Answer:` o que a resposta traz.
   Teto de 800 caracteres por descrição (`tests/hosted/test_tool_surface.py`). O que toda tool repetiria é dito uma

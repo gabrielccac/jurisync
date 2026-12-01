@@ -236,7 +236,7 @@ def test_several_second_instance_entries_read_the_first_and_list_the_rest(monkey
         return next(pages)
 
     monkeypatch.setattr(search, "consult", consult)
-    monkeypatch.setattr(process, "paged_movements", lambda *a, **k: process.MovementWindow([], complete=True))
+    monkeypatch.setattr(process, "paged_movements", lambda *a, **k: process.MovementHistory([], complete=True))
     result = base.load_process(None, "tjsp-esaj", NUMBER, "2g")
     assert consulted[1] == ("cposg/show.do", {"processo.codigo": "RS0000000001"})
     assert result["alternatives"] == [{"codigo": "RS0000000002", "classe": "Agravo de Instrumento"}]
@@ -340,39 +340,90 @@ def test_process_text_keeps_sanitized_original_length_until_pagination(monkeypat
     assert result["movements"][0]["truncated"]["text"] == expected
 
 
-def test_next_continues_beyond_the_ajax_page_limit(monkeypatch):
+def movement_history(monkeypatch, pages, *, text=lambda i: f"Movimento {i}"):
     process_route(monkeypatch)
     monkeypatch.setattr(search, "consult", lambda *a, **k: reply(f'<span id="numeroProcesso">{NUMBER}</span>'))
     asked = []
-    head_changed = False
 
     def request(*a, params):
         page = int(params["cursor"].removeprefix("opaque-") or "1")
         asked.append(page)
-        rows = "".join(movement(f"Movimento {i}") for i in range(5 * (page - 1), 5 * page))
-        if page == 1 and head_changed:
-            rows = movement("Movimento novo") + rows
-        cursor = f'<tr id="trCursorMovimentacoes" data-cursor="opaque-{page + 1}"></tr>' if page < 201 else ""
-        return reply(rows + cursor)
+        rows, next_page = pages[page]
+        cursor = f'<tr id="trCursorMovimentacoes" data-cursor="opaque-{next_page}"></tr>' if next_page else ""
+        return reply("".join(movement(text(i)) for i in rows) + cursor)
 
     monkeypatch.setattr(common, "request", request)
-    given, arguments = [], {}
-    while True:
-        asked.clear()
+    return asked
+
+
+def numbered_pages(count):
+    return {
+        page: (list(range(5 * (page - 1), 5 * page)), page + 1 if page < count else None)
+        for page in range(1, count + 1)
+    }
+
+
+def test_insertion_in_the_middle_of_the_delivered_prefix_requires_restarting(monkeypatch):
+    pages = numbered_pages(380)
+    movement_history(monkeypatch, pages, text=lambda i: f"Movimento {i} " + "x" * 38)
+    arguments = {}
+    for _ in range(4):
         result = get_process(code="X1", **arguments)
-        assert len(asked) <= process.MAX_MOVEMENT_PAGES
-        assert "opaque-" not in compact(result)
-        given.extend(row["text"] for row in result["movements"])
-        if result["next"] is None:
-            break
-        assert result["total"] is None
         arguments = result["next"]
-    assert result["total"] == 1_005
-    assert given == [f"Movimento {i}" for i in range(1_005)]
-    assert arguments["offset"] == 1_000
-    head_changed = True
+        assert arguments is not None
+        if arguments["offset"] >= 1_000:
+            break
+    assert arguments["offset"] >= 1_000
+    pages[100][0].insert(2, -1)
     with pytest.raises(ToolError, match=r"\[results_changed\]"):
         get_process(code="X1", **arguments)
+
+
+@pytest.mark.parametrize("repeated_cursor", [False, True])
+def test_a_movement_cycle_keeps_each_page_once_and_stops(monkeypatch, repeated_cursor):
+    monkeypatch.setattr(process, "MAX_MOVEMENT_PAGES", 3)
+    pages = numbered_pages(4)
+    if repeated_cursor:
+        pages[3] = (pages[3][0], 2)
+    else:
+        pages[3] = (pages[1][0], 4)
+    asked = movement_history(monkeypatch, pages)
+    result = get_process(code="X1")
+    assert asked == [1, 2, 3]
+    assert [row["text"] for row in result["movements"]] == [
+        f"Movimento {i}" for i in range(15 if repeated_cursor else 10)
+    ]
+    assert result["total"] is None and result["next"] is None and result["movementsTruncated"]
+
+
+def test_continuation_rereads_from_the_start_without_retaining_state(monkeypatch):
+    pages = numbered_pages(12)
+    asked = movement_history(monkeypatch, pages, text=lambda i: f"Movimento {i} " + "x" * 1_980)
+    given, arguments = [], {}
+    for _ in range(4):
+        asked.clear()
+        result = get_process(code="X1", **arguments)
+        assert asked == list(range(1, len(asked) + 1))
+        if not arguments:
+            assert len(asked) < len(pages)
+        assert "opaque-" not in compact(result)
+        assert len(compact(result)) <= BUDGET
+        given.extend(row["text"].split()[1] for row in result["movements"])
+        if not result["next"]:
+            break
+        arguments = result["next"]
+    assert given == [str(i) for i in range(60)]
+    assert result["total"] == 60 and result["next"] is None
+
+
+def test_a_history_larger_than_the_ajax_limit_ends_with_a_portal_warning(monkeypatch):
+    monkeypatch.setattr(process, "MAX_MOVEMENT_PAGES", 3)
+    asked = movement_history(monkeypatch, numbered_pages(4))
+    result = get_process(code="X1")
+    assert asked == [1, 2, 3]
+    assert [row["text"] for row in result["movements"]] == [f"Movimento {i}" for i in range(15)]
+    assert result["total"] is None and result["next"] is None and result["movementsTruncated"]
+    assert "restante no portal" in result["movementsAviso"]
 
 
 def test_a_first_ajax_failure_keeps_the_cover_sample_and_warns(monkeypatch):

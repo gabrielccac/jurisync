@@ -3,21 +3,21 @@ second instance and the Colégio Recursal."""
 
 import re
 import urllib.parse
-from collections import OrderedDict
 from dataclasses import dataclass
+from functools import partial
+from hashlib import sha256
 from typing import Any
 
 from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.connectors.esaj import account, common, dashboard, search
-from jurisync.connectors.esaj.account import CHECK_LENGTH, FIELD_LIMIT, results_changed, walked_check
+from jurisync.connectors.esaj.account import CHECK_LENGTH, FIELD_LIMIT
 from jurisync.core.errors import InputError
 from jurisync.core.responses import BUDGET, MARGIN, compact
-from jurisync.core.tenant_local import TenantLocal
 
 
-def load_process(session, portal, number, instancia="1g", code=None, public=False, *, resume=None):
+def load_process(session, portal, number, instancia="1g", code=None, public=False, *, defer_movements=False):
     """The process detail of ``instancia`` ("1g", or one of the court's ``APPEALS``); ``code`` (the consultation's
     process code, e.g. a ``codigo`` of esaj_list_processes) picks the entry directly. The page must show ``number``.
     ``public``: a session without login, so the account panel is not asked first."""
@@ -28,15 +28,15 @@ def load_process(session, portal, number, instancia="1g", code=None, public=Fals
     if instancia not in available:
         raise ValueError(f"instancia must be among {', '.join(available)} on this portal")
     if instancia == "1g":
-        result = load_first_instance(session, portal, number, code, public, resume)
+        result = load_first_instance(session, portal, number, code, public)
     else:
-        result = load_appeal(session, portal, number, available[instancia], code, public, resume)
-    if resume is not None and "_movementWindow" not in result:
-        raise results_changed()
+        result = load_appeal(session, portal, number, available[instancia], code)
+    if not defer_movements and (read := result.pop("_loadMovements", None)):
+        load_movements(result, read)
     return {"instancia": instancia, **result}
 
 
-def load_first_instance(session, portal, number, code=None, public=False, resume=None):
+def load_first_instance(session, portal, number, code=None, public=False):
     from jurisync.connectors.esaj import parsers
 
     adapter = common.adapter_for(portal)
@@ -96,8 +96,9 @@ def load_first_instance(session, portal, number, code=None, public=False, resume
     result = detail(response.content, number)
     code = urllib.parse.parse_qs(parts.query).get("processo.codigo", [""])[0]
     if code and (adapter is common.ADAPTERS["tjsp-esaj"] or parsers.movements_on_demand(response.content)):
-        params = {"processo.codigo": code}
-        load_movements(result, session, portal, adapter.CONSULTATION, params, public, resume)
+        result["_loadMovements"] = partial(
+            paged_movements, session, portal, adapter.CONSULTATION, {"processo.codigo": code}
+        )
     if parsers.second_instance_link(response.content, adapter.CONSULTATION, number):
         result["segundaInstancia"] = "The page links this case in the second instance: instancia=2g reads it there."
     result["consultationSource"] = source
@@ -137,7 +138,7 @@ def appeal_search_params(number):
     }
 
 
-def load_appeal(session, portal, number, application, code=None, public=False, resume=None):
+def load_appeal(session, portal, number, application, code=None):
     """The second-instance (or Colégio Recursal) detail: by ``code``, or by number. A single match is answered with the
     detail page itself; several (an appeal and an interlocutory appeal share the number) list as ``alternatives`` and
     the first is read. Its movements come from ``carregarMovimentacoesAjax.do?cdProcesso=`` (not ``processo.codigo``).
@@ -172,7 +173,7 @@ def load_appeal(session, portal, number, application, code=None, public=False, r
     result = detail(response.content, number)
     code = parsers.hidden_process_code(response.content)
     if code and dashboard.PROCESS_CODE.fullmatch(code):
-        load_movements(result, session, portal, application, {"cdProcesso": code}, public, resume)
+        result["_loadMovements"] = partial(paged_movements, session, portal, application, {"cdProcesso": code})
     else:
         code = None
     if alternatives:
@@ -182,47 +183,35 @@ def load_appeal(session, portal, number, application, code=None, public=False, r
     return result
 
 
-# The cap includes the pages reread to verify a continuation.
-MAX_MOVEMENT_PAGES = 200
+# The TJSP first-instance fixtures show five movements per AJAX page, or about 2,000 movements at this cap.
+MAX_MOVEMENT_PAGES = 400
 MOVEMENTS_WARNING = (
     "Leitura incompleta das movimentações. Refaça a consulta do início para tentar ler o histórico completo."
 )
-
-
-@dataclass(frozen=True)
-class MovementBoundary:
-    identity: tuple[str, str, bool]
-    head: str
-    cursor: str
-    last_page: str
+MOVEMENTS_CYCLE_WARNING = (
+    "O portal repetiu uma página do histórico de movimentações. Consulte o restante no portal ou nos autos."
+)
+MOVEMENTS_LIMIT_WARNING = (
+    "O histórico de movimentações é maior do que esta ferramenta consegue ler. Consulte o restante no portal "
+    "ou nos autos/documentos do processo."
+)
 
 
 @dataclass
-class MovementWindow:
+class MovementHistory:
     rows: list[dict[str, Any]]
     complete: bool = False
-    boundary: MovementBoundary | None = None
+    warning: str | None = None
 
 
-@dataclass(frozen=True)
-class Checkpoint:
-    offset: int
-    check: str
-    boundary: MovementBoundary
-
-
-checkpoints = TenantLocal(OrderedDict)
-
-
-def load_movements(answer, session, portal, application, params, public, resume):
-    window = paged_movements(session, portal, application, params, public, answer["parties"], resume)
-    if window.complete or window.rows or resume is not None:
-        answer["movements"] = window.rows
-    if not window.complete and window.boundary is None:
+def load_movements(answer, read, enough=None):
+    history = read(enough=enough)
+    if history.complete or history.rows:
+        answer["movements"] = history.rows
+    if history.warning:
         answer["movementsTruncated"] = True
-        answer["movementsAviso"] = MOVEMENTS_WARNING
-    if window.boundary is not None or resume is not None:
-        answer["_movementWindow"] = window
+        answer["movementsAviso"] = history.warning
+    return history
 
 
 def movement_answer(session, portal, application, params, cursor):
@@ -239,55 +228,30 @@ def movement_answer(session, portal, application, params, cursor):
     return None
 
 
-def paged_movements(session, portal, application, params, public=False, parties=(), resume=None):
-    """Read a bounded window. On resumption, check the current head and the last page of the preceding window."""
-    identity = (application, next(iter(params.values())), public)
-    if resume is not None and identity != resume.identity:
-        raise results_changed()
-    window = MovementWindow([])
-    first = movement_answer(session, portal, application, params, "")
-    if first is None:
-        return window
-    rows, cursor = first
-    head = walked_check("movements", "", "", [("parties", compact(parties)), ("first", compact(rows))])
-    remaining = MAX_MOVEMENT_PAGES - 1
-    last_cursor, last_rows = "", rows
-    if resume is None:
-        window.rows.extend(rows)
-    else:
-        if head != resume.head:
-            raise results_changed()
-        last = movement_answer(session, portal, application, params, resume.cursor)
-        if last is None:
-            return window
-        last_rows, cursor = last
-        if not cursor or walked_check("movements", "", "", [("last", compact(last_rows))]) != resume.last_page:
-            raise results_changed()
-        last_cursor = resume.cursor
-        remaining -= 1
-
-    seen = {"", last_cursor}
-    for _ in range(remaining):
-        if not cursor:
-            window.complete = True
-            return window
-        if cursor in seen:
-            return window
+def paged_movements(session, portal, application, params, *, enough=None):
+    """Read from the start until the end, the response is full, or the portal cannot be followed further."""
+    movements, seen_cursors, seen_pages = [], set(), set()
+    cursor = ""
+    for page_number in range(1, MAX_MOVEMENT_PAGES + 1):
+        seen_cursors.add(cursor)
         received = movement_answer(session, portal, application, params, cursor)
         if received is None:
-            return window
-        seen.add(cursor)
-        last_cursor = cursor
-        last_rows, cursor = received
-        if cursor and cursor in seen:
-            return window
-        window.rows.extend(last_rows)
-
-    if cursor and cursor not in seen and window.rows:
-        last_page = walked_check("movements", "", "", [("last", compact(last_rows))])
-        window.boundary = MovementBoundary(identity, head, last_cursor, last_page)
-    window.complete = not cursor
-    return window
+            return MovementHistory(movements, warning=MOVEMENTS_WARNING)
+        rows, cursor = received
+        signature = sha256(compact(rows).encode("utf-8")).digest()
+        if signature in seen_pages:
+            return MovementHistory(movements, warning=MOVEMENTS_CYCLE_WARNING)
+        seen_pages.add(signature)
+        movements.extend(rows)
+        if not cursor:
+            return MovementHistory(movements, complete=True)
+        if cursor in seen_cursors:
+            return MovementHistory(movements, warning=MOVEMENTS_CYCLE_WARNING)
+        if page_number == MAX_MOVEMENT_PAGES:
+            return MovementHistory(movements, warning=MOVEMENTS_LIMIT_WARNING)
+        if enough is not None and enough(rows):
+            return MovementHistory(movements)
+    raise AssertionError("unreachable")
 
 
 # Row lists of a process answer, in reading order: one stream paged by ``offset`` (``page``).
@@ -306,22 +270,19 @@ ROWS = (
 )
 
 
-def continuation(scope, offset, check):
+def validate_continuation(offset, check):
     if type(offset) is not int or offset < 0:
         raise InputError("offset must be a non-negative integer")
     if (offset or check is not None) and not (
         offset and isinstance(check, str) and re.fullmatch(rf"[0-9a-f]{{{CHECK_LENGTH}}}", check)
     ):
         raise InputError("Use offset and check from the same next")
-    return checkpoints.get().get((scope, offset, check)) if check else None
 
 
-def page(answer, scope, offset, check, checkpoint):
+def page(answer, scope, offset, check):
     """Fit the final answer and verify the rows before the offset against the previous call."""
     result = dict(answer)
-    window = result.pop("_movementWindow", None)
-    boundary = window.boundary if window else None
-    failed = result.get("movementsTruncated")
+    read_movements = result.pop("_loadMovements", None)
     fields = result.get("fields")
     if isinstance(fields, dict):
         fields = _fit_row(_row(fields), BUDGET // 2)
@@ -329,31 +290,63 @@ def page(answer, scope, offset, check, checkpoint):
         result["fields"] = fields
         if cut:
             result["truncated"] = {"fields": cut}
-    rows = []
-    start = checkpoint.offset if checkpoint else 0
-    active = ("parties", "movements") if boundary else ROWS
     for key in ROWS:
         if isinstance(result.get(key), list):
-            if key in active and (checkpoint is None or key != "parties"):
-                rows.extend((key, item) for item in result[key])
             result[key] = []
-
-    def prefix(count):
-        keys = [(key, compact(item)) for key, item in rows[:count]]
-        return walked_check("process", compact(scope), checkpoint.check if checkpoint else "", keys)
-
-    index = offset - start
-    if failed and (index > len(rows) or checkpoint and not window.rows):
-        rows = []  # A missing page prevented this offset from being verified.
-    elif check:
-        expected = checkpoint.check if checkpoint and not index else prefix(index)
-        if index > len(rows) or (boundary and index == len(rows)) or expected != check:
-            raise results_changed()
-
-    result.update(returned=0, total=None if failed or boundary else start + len(rows), next=None)
+    result.update(returned=0, total=None, next=None)
     room = BUDGET - MARGIN - len(compact(result))
+
+    partial_history = False
+    unverified_sample = 0
+    if read_movements:
+        scanned, size = 0, 0
+
+        def enough(batch):
+            nonlocal scanned, size
+            for item in batch:
+                if scanned >= offset:
+                    size += len(compact(_fit_row(_row(item), room))) + 1
+                scanned += 1
+                if size > room:
+                    return True
+            return False
+
+        partial_history = True
+        if not enough(answer["parties"]):
+            result["movements"] = answer["movements"]
+            history = load_movements(result, read_movements, enough)
+            answer = {**answer, "movements": result["movements"]}
+            result["movements"] = []
+            partial_history = not history.complete
+            if history.warning == MOVEMENTS_WARNING and not history.rows:
+                unverified_sample = len(answer["movements"])
+
+    incomplete = result.get("movementsTruncated")
+    keys = ("parties", "movements") if partial_history or incomplete else ROWS
+    rows = [(key, item) for key in keys if isinstance(answer.get(key), list) for item in answer[key]]
+
+    digest = sha256(f"process\n\n{compact(scope)}".encode())
+
+    def extend_prefix(entries):
+        for key, item in entries:
+            digest.update(f"\n{key}|{compact(item)}".encode())
+        return digest.hexdigest()[:CHECK_LENGTH]
+
+    unavailable = result.get("movementsAviso") == MOVEMENTS_WARNING
+    unverified = unavailable and offset > len(rows) - unverified_sample
+    if unverified:
+        rows = []
+    elif check and (offset > len(rows) or extend_prefix(rows[:offset]) != check):
+        raise InputError(
+            "The portal's results changed or could not be confirmed up to next: going on could skip or repeat rows",
+            code="results_changed",
+            next_step="refaça a consulta do início, sem os argumentos de next.",
+        )
+
+    if not partial_history and not incomplete:
+        result["total"] = len(rows)
     used, returned = 0, 0
-    for key, value in rows[index:]:
+    for key, value in rows[offset:]:
         item = _fit_row(_row({"text": value} if key == "tags" else value), room)
         used += len(compact(item)) + 1
         if returned and used > room:
@@ -367,17 +360,9 @@ def page(answer, scope, offset, check, checkpoint):
         result[key].append(item)
         returned += 1
     result["returned"] = returned
-    end = index + returned
-    if returned and (end < len(rows) or boundary is not None):
-        next_offset, next_check = start + end, prefix(end)
-        result["next"] = {"offset": next_offset, "check": next_check}
-        if boundary is not None and end == len(rows):
-            checkpoint = Checkpoint(next_offset, next_check, boundary)
-        if checkpoint is not None:
-            saved = checkpoints.get()
-            saved[(scope, next_offset, next_check)] = checkpoint
-            if len(saved) > 32:
-                saved.popitem(last=False)
+    end = offset + returned
+    if returned and not incomplete and (end < len(rows) or partial_history):
+        result["next"] = {"offset": end, "check": extend_prefix(rows[offset:end])}
     assert len(compact(result)) <= BUDGET
     return result
 

@@ -132,7 +132,7 @@ def test_a_second_instance_only_entry_falls_back_to_the_first_instance_consultat
     portal(by_number=[entry("SG")])
     detail = reply(text=f'<span id="numeroProcesso">{NUMBER}</span>', url=f"{HOST}/cpopg/show.do?processo.codigo=X")
     monkeypatch.setattr(search, "consultation_search", lambda *a: (detail, "http"))
-    monkeypatch.setattr(process, "paged_movements", lambda *a: process.MovementWindow([], complete=True))
+    monkeypatch.setattr(process, "paged_movements", lambda *a, **k: process.MovementHistory([], complete=True))
     assert base.load_process(None, "tjsp-esaj", NUMBER)["consultationSource"] == "http"
 
 
@@ -484,12 +484,12 @@ def test_a_failed_or_endless_history_is_marked_incomplete(monkeypatch):
     monkeypatch.setattr(process, "MAX_MOVEMENT_PAGES", 3)
     params = {"processo.codigo": "AB0000000001"}
     window = base.paged_movements(None, "tjsp-esaj", "cpopg", params)
-    assert len(window.rows) == 5 and not window.complete and window.boundary is None
+    assert len(window.rows) == 5 and not window.complete and window.warning == process.MOVEMENTS_CYCLE_WARNING
     error = '<div class="mensagemErroMovimentacoes">Não foi possível</div>'
     replies = iter([reply(text=FIRST_PAGE), reply(text=error)])
     monkeypatch.setattr(common, "request", lambda *a, **k: next(replies))
     window = base.paged_movements(None, "tjsp-esaj", "cpopg", params)
-    assert len(window.rows) == 5 and not window.complete and window.boundary is None
+    assert len(window.rows) == 5 and not window.complete and window.warning == process.MOVEMENTS_WARNING
 
 
 def test_get_process_returns_the_whole_history_and_flags_a_truncated_one(monkeypatch):
@@ -500,10 +500,10 @@ def test_get_process_returns_the_whole_history_and_flags_a_truncated_one(monkeyp
     monkeypatch.setattr(dashboard, "dashboard_process", lambda *a, **k: None)
     monkeypatch.setattr(search, "consultation_search", lambda *a: (detail, "http"))
     rows = [{"date": "01/01/2026", "text": "Movimento", "documents": []}] * 12
-    monkeypatch.setattr(process, "paged_movements", lambda *a: process.MovementWindow(rows, complete=True))
+    monkeypatch.setattr(process, "paged_movements", lambda *a, **k: process.MovementHistory(rows, complete=True))
     result = base.load_process(None, "tjal-esaj", TJAL)
     assert len(result["movements"]) == 12 and "movementsTruncated" not in result
-    monkeypatch.setattr(process, "paged_movements", lambda *a: process.MovementWindow(rows))
+    monkeypatch.setattr(process, "paged_movements", lambda *a, **k: process.MovementHistory(rows, warning="incompleta"))
     assert base.load_process(None, "tjal-esaj", TJAL)["movementsTruncated"] is True
     assert parsers.movements_on_demand(detail.text) and not parsers.movements_on_demand("<table></table>")
 

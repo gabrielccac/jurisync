@@ -16,7 +16,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync import customers, portals
-from jurisync.connectors.esaj import account, common, dashboard, parsers, process, public, search, server
+from jurisync.connectors.esaj import account, common, dashboard, intimacoes, parsers, process, public, search, server
 from jurisync.core import credentials
 from jurisync.core.session_pool import LoginRejected, MissingLogin
 from jurisync.hosted import provision
@@ -76,7 +76,7 @@ def test_a_public_read_asks_no_panel_and_reads_the_consultation(monkeypatch):
     detail = reply(page("tjsp_cpopg_show_cumprimento.html"), url=f"{HOST}/cpopg/show.do?processo.codigo=AB1&x=1")
     monkeypatch.setattr(search, "consultation_search", lambda *a: (detail, "http"))
     monkeypatch.setattr(
-        process, "paged_movements", lambda *a, **k: process.MovementWindow([{"date": "2026-11-27", "text": "x"}], True)
+        process, "paged_movements", lambda *a, **k: process.MovementHistory([{"date": "2026-11-27", "text": "x"}], True)
     )
     result = process.load_process(None, "tjsp-esaj", INCIDENT, public=True)
     assert result["fields"]["classeProcesso"].startswith("Cumprimento de Sentença")
@@ -95,7 +95,7 @@ def test_get_process_without_a_login_is_public_and_says_what_it_leaves_out(monke
     no_login(monkeypatch)
     loaded = []
 
-    def load(session, portal, number, instancia, code, public=False):
+    def load(session, portal, number, instancia, code, public=False, **kwargs):
         loaded.append(public)
         return {"instancia": instancia, "fields": {}, "movements": []}
 
@@ -121,10 +121,7 @@ def test_a_failed_login_falls_back_to_the_public_read_and_says_why(monkeypatch):
 
 
 def test_with_a_login_nothing_changes(monkeypatch):
-    monkeypatch.setattr(
-        server.sessions, "run", lambda portal, read: {"instancia": "1g", "ciencia": {"estado": "nenhuma"}}
-    )
-    monkeypatch.setattr(public, "run", lambda read: pytest.fail("no public read with a working login"))
+    logged_in(monkeypatch, {"instancia": "1g"})
     result = server.get_process("tjsp-esaj", NUMBER)
     assert "acesso" not in result and result["success"] is True
 
@@ -255,7 +252,7 @@ def test_a_portal_declared_public_never_gets_a_session_kept_from_an_earlier_logi
     assert str(raised.value).startswith("[login_missing]")
     sessions = []
 
-    def load(session, portal, number, instancia, code, public=False):
+    def load(session, portal, number, instancia, code, public=False, **kwargs):
         sessions.append(session)
         return {"instancia": instancia}
 
@@ -531,10 +528,9 @@ def worst_case():
 
 
 def logged_in(monkeypatch, detail):
-    def run(portal, read):
-        return {**detail, "ciencia": {"estado": "nenhuma"}}
-
-    monkeypatch.setattr(server.sessions, "run", run)
+    monkeypatch.setattr(server.sessions, "run", lambda portal, read: read(None))
+    monkeypatch.setattr(intimacoes, "check_ciencia", lambda *a: {"estado": "nenhuma"})
+    monkeypatch.setattr(process, "load_process", lambda *a, **k: detail)
     monkeypatch.setattr(public, "run", lambda read: pytest.fail("no public read with a working login"))
 
 

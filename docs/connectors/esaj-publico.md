@@ -35,17 +35,21 @@ precatórios.
 - Com ou sem login, o JSON de `esaj_get_process` cabe em 60 mil caracteres. A capa acompanha cada resposta. Partes,
   movimentações, seções, etiquetas (`tags`) e alternativas de 2º grau (`alternatives`) entram na mesma paginação.
   Passe `next.offset` e `next.check` juntos, preservando os demais argumentos. O `check` é um hash curto das linhas
-  entregues até o `offset`. Quando a releitura diverge, `[results_changed]` pede para recomeçar. Depois de atingir
-  o teto de 200 páginas AJAX numa chamada, o servidor guarda a posição no histórico por escritório e confere as partes,
-  a primeira página de movimentações e a última página da janela anterior ao retomar. Se essa posição expirar
-  (por reinício do servidor ou descarte do cache), a tool pede para recomeçar.
+  entregues até o `offset`, na ordem em que saíram. Cada chamada relê do início para validar todas essas linhas e
+  preencher a resposta. Quando a releitura diverge, `[results_changed]` pede para recomeçar.
 - `returned` conta as linhas desta resposta e `total` conta as linhas do processo quando o histórico foi lido até o
-  fim. Enquanto houver páginas de movimentação a buscar, `total` vem `null` e `next` permite continuar. Se uma página
-  falhar, `total` vem `null` com `movementsTruncated` e `movementsAviso`. Se a primeira página AJAX falhar, a
-  resposta pode trazer a amostra da capa. O aviso pede uma nova consulta desde o início.
+  fim. Enquanto houver páginas de movimentação a buscar, `total` vem `null` e `next` permite continuar. Cada chamada
+  lê até 400 páginas AJAX. As páginas de referência de 1º grau do TJSP têm cinco movimentações, o que dá cerca de
+  2.000 movimentações nesse formato. Quando o teto deixa páginas por ler, ou quando o portal repete um cursor ou
+  uma página, a resposta traz o início disponível a partir do `offset`, até o orçamento do JSON, com `total: null`,
+  `next: null`, `movementsTruncated` e `movementsAviso` indicando que o restante deve ser consultado no portal ou
+  nos autos. Se uma página falhar, o mesmo sinal de leitura incompleta vem com um aviso para refazer a consulta do
+  início. Se a primeira página AJAX falhar, a resposta pode trazer a amostra da capa.
 - `truncated` informa os comprimentos `{shown, total}` de textos sanitizados cortados em 2.000 caracteres.
   Os avisos da capa ficam em `truncated.fields`, e os de `tags` ficam em `truncated.tags` com `index` na lista da
-  resposta. Linhas muito grandes podem ter listas ou campos internos reduzidos, com contagem no próprio item.
+  resposta. Em listas internas, como `parties[].advogados`, `shown` é o número de itens incluídos e `total` é o
+  número de itens da lista original. Quando presente, `textFields` conta os textos acima de 2.000 caracteres na
+  lista original, incluindo os de itens omitidos. `shown` pode ser igual a `total` quando só há cortes de texto.
 - `esaj_search_processes` devolve as linhas no envelope de lista, com `parties` no formato comum. Lê a partir de
   `page` (linha `offset`) até `maxPages` páginas de 25. Cada linha é medida antes de entrar: uma página que não cabe
   inteira no orçamento da resposta é cortada por linhas, e `next` traz `{"page": n, "offset": k, "check": h}`, a
