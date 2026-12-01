@@ -31,6 +31,7 @@ class Step:
     tool: str
     arguments: dict = field(default_factory=dict)
     number: str = ""  # the argument that takes a process number the plan's lists gave; empty: none
+    instance: str = ""  # the argument that takes the instância the list gave with that number; empty: none
 
 
 PLANS = {
@@ -44,7 +45,7 @@ PLANS = {
     "esaj": (
         Step("esaj_list_intimacoes"),
         Step("esaj_list_processes", LIST_PAGES),
-        Step("esaj_get_process", number="processNumber"),
+        Step("esaj_get_process", number="processNumber", instance="instancia"),
     ),
     # No maxPages: a portal without the Mesa do advogado refuses it (projudi.server desk_only).
     "projudi": (Step("projudi_list_intimacoes"), Step("projudi_list_processes")),
@@ -119,11 +120,13 @@ def only_reads(tool):
 
 
 def listed_number(value):
-    """The first process number found in the lists of an answer, or None."""
+    """The first process number found in the lists of an answer, with the ``instancia`` of the item that gave it (None
+    when the item has none), or None."""
     if isinstance(value, dict):
         for key, item in value.items():
             if key.lower() in NUMBER_KEYS and isinstance(item, str) and len(re.findall(r"\d", item)) >= 7:
-                return item
+                instance = value.get("instancia")
+                return item, instance if isinstance(instance, str) and instance else None
         value = list(value.values())
     if isinstance(value, list):
         for item in value:
@@ -218,7 +221,9 @@ async def _read(server, target):
                 if not number:
                     reads.append(Read(step.tool, "nao_testado", "sem_processo_na_lista"))
                     continue
-                arguments[step.number] = number
+                arguments[step.number] = number[0]
+                if step.instance and number[1]:
+                    arguments[step.instance] = number[1]  # a 2º grau item is read in 2º grau
             began = time.monotonic()
             try:
                 result = await client.call_tool(step.tool, arguments)

@@ -689,6 +689,8 @@ def test_main_runs_the_targets_and_saves_without_values(monkeypatch, tmp_path):
     assert smoke.main(["victor", "--save", str(saved)], say=lambda _line: None) == 0
     assert loaded == ["victor"]
     assert '"status": "ok"' in saved.read_text(encoding="utf-8")
+    assert "customer" not in json.loads(saved.read_text(encoding="utf-8"))  # the office's name may be the customer's
+    assert "victor" not in saved.read_text(encoding="utf-8")
 
 
 def test_load_env_reads_the_shared_file(monkeypatch):

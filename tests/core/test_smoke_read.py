@@ -28,7 +28,7 @@ def test_every_planned_tool_exists_and_only_reads(system):
         assert step.tool in tools, step.tool
         assert smoke_read.only_reads(tools[step.tool]), f"{step.tool} is not READ_ONLY"
         properties = tools[step.tool].input_schema.get("properties", {})
-        assert set(step.arguments) | ({step.number} - {""}) <= set(properties), step.tool
+        assert set(step.arguments) | ({step.number, step.instance} - {""}) <= set(properties), step.tool
         assert not step.arguments.get("include_documents"), step.tool
 
 
@@ -89,6 +89,28 @@ def test_the_plan_reads_counters_lists_and_a_listed_process_and_keeps_no_value(m
     assert reads[3].counts == {"movements": 4}
     saved = json.dumps([asdict(item) for item in reads])
     assert NUMBER not in saved and "0000001" not in saved and "Fulana" not in saved
+
+
+def test_the_cover_is_read_in_the_instance_the_list_gave_with_the_number(monkeypatch):
+    # e-SAJ: a 2º grau item of esaj_list_processes read in 1º grau finds another process, or none.
+    calls = []
+    server = JurisyncServer("fake")
+
+    @server.tool(name="fake_list", annotations=READ_ONLY)
+    def fake_list(portal: str) -> dict[str, Any]:
+        return {"success": True, "items": [{"processNumber": NUMBER, "instancia": "2g"}]}
+
+    @server.tool(name="fake_process", annotations=READ_ONLY)
+    def fake_process(processNumber: str, portal: str, instancia: str = "1g") -> dict[str, Any]:
+        calls.append((processNumber, instancia))
+        return {"success": True}
+
+    plan = (Step("fake_list"), Step("fake_process", number="processNumber", instance="instancia"))
+    reads = read_with(monkeypatch, server, plan)
+    assert [item.status for item in reads] == ["ok", "ok"]
+    assert calls == [(NUMBER, "2g")]
+    assert "2g" not in json.dumps([smoke_read.saved(item) for item in reads])
+    assert smoke_read.PLANS["esaj"][-1].instance == "instancia"
 
 
 def test_without_a_listed_process_the_cover_is_not_tried(monkeypatch):
@@ -260,7 +282,9 @@ def test_run_keeps_the_reads_of_an_ok_login_and_main_fails_on_a_failed_read(monk
     assert smoke.main(["victor", "--read", "--save", str(saved)], say=lines.append) == 1
     assert attempts == [smoke.read_login]
     assert any(line.startswith("Leitura: 0 ok, 1 falha") for line in lines)
-    assert json.loads(saved.read_text(encoding="utf-8"))["results"][0]["reads"][0]["code"] == "portal_unavailable"
+    payload = json.loads(saved.read_text(encoding="utf-8"))
+    assert payload["results"][0]["reads"][0]["code"] == "portal_unavailable"
+    assert "customer" not in payload and "victor" not in saved.read_text(encoding="utf-8")
 
 
 def test_compare_shows_a_read_that_changed():

@@ -602,7 +602,6 @@ def main(argv=None, *, say=print):
         say(read_summary(results))
     if args.save:
         payload = {
-            "customer": args.customer,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "results": [saved(result) for result in results],
             "summary": by_category(results),
