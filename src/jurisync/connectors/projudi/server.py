@@ -136,34 +136,19 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
 
 def list_documents(adapter, session, portal, process_number, movement_id, *, ciencia):
     process, index = base.load_process(adapter, session, portal, process_number)
-    number = process["number"]
+    answer = {"success": True, "processNumber": process["number"], "number": process["number"]}
     ciencia = base.opened_block(process, ciencia)
     if movement_id:
         known = {movement["movementId"] for movement in process["movements"] if movement.get("movementId")}
         if movement_id not in known:
             raise ValueError("movement_id is not a movement of this process")
         files = [public_file(file) for file in adapter.movement_files(session, portal, movement_id)]
-        return {
-            "success": True,
-            "processNumber": number,
-            "number": number,
-            "movementId": movement_id,
-            "files": files,
-            "ciencia": ciencia,
-            "notice": UNTRUSTED,
-        }
+        return {**answer, "movementId": movement_id, "files": files, "ciencia": ciencia, "notice": UNTRUSTED}
     if all("files" in movement for movement in process["movements"]):
         movements = [common.dates(_public_movement(movement)) for movement in process["movements"] if movement["files"]]
     else:
         movements = [entry for entry in _documents(index) if entry["files"]]
-    return {
-        "success": True,
-        "processNumber": number,
-        "number": number,
-        "movements": movements,
-        "ciencia": ciencia,
-        "notice": UNTRUSTED,
-    }
+    return {**answer, "movements": movements, "ciencia": ciencia, "notice": UNTRUSTED}
 
 
 MAX_PAGES = 50
@@ -186,11 +171,7 @@ def intimations_answer(result, max_pages, offset=0):
         deeper = common.more_pages(result.get("desk") or [], pages, MAX_PAGES)
         return common.envelope(result, [(result, "items")], offset=offset, total=result.get("total"), deeper=deeper)
     if "lists" in result:
-        for group in result["lists"]:
-            group["rows"] = [common.row(row) for row in group["rows"]]
-        owners = [(group, "rows") for group in result["lists"]]
-        deeper = common.more_pages(result["lists"], pages, MAX_PAGES)
-        return common.envelope(result, owners, offset=offset, total=_total(result["lists"]), deeper=deeper)
+        return grouped_answer(result, "rows", max_pages, offset)
     keys = ("portalPending", "awaitingPublicationNotOnHome", "diario")
     for key in keys:
         rows = [common.row(item) for item in result.get(key) or []]
@@ -211,9 +192,10 @@ def movements_answer(result, max_pages, offset=0):
 
 
 def grouped_answer(result, key, max_pages, offset=0):
-    """A list of groups (``groups`` on desk-list portals, TJGO's ``categories``) whose rows are under ``key``, in
-    the common format and within the answer budget. TJGO's hearings answer only counts (``supported=false``)."""
-    groups = result.get("groups", result.get("categories"))
+    """A list of groups (``groups`` on desk-list portals, TJGO's ``categories``, the intimação menu ``lists``) whose
+    rows are under ``key``, in the common format and within the answer budget. TJGO's hearings answer only counts
+    (``supported=false``)."""
+    groups = result.get("groups", result.get("categories", result.get("lists")))
     if groups is None:
         result[key] = []
         return common.envelope(result, [(result, key)], offset=offset)
