@@ -64,6 +64,14 @@ def view_state(html, label="PJe response"):
     return page_state(html, label)[0]
 
 
+def latest_state(html, current):
+    """The ViewState an A4J answer carries, or ``current`` when it carries none."""
+    match = re.search(r'name="javax\.faces\.ViewState"[^>]*value="([^"]*)"', html) or re.search(
+        r'value="([^"]*)"[^>]*name="javax\.faces\.ViewState"', html
+    )
+    return match.group(1) if match else current
+
+
 def node_text(node):
     """A node's text with its whitespace, non-breaking spaces included, collapsed to single spaces."""
     return " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())

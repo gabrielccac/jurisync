@@ -67,13 +67,6 @@ def captcha_refused(html):
     return bool(CAPTCHA_REFUSED.search(unescape(html or "")))
 
 
-def _state(html, current):
-    match = re.search(r'name="javax\.faces\.ViewState"[^>]*value="([^"]*)"', html) or re.search(
-        r'value="([^"]*)"[^>]*name="javax\.faces\.ViewState"', html
-    )
-    return match.group(1) if match else current
-
-
 def parse_nodes(html):
     """The jurisdiction nodes of the Acervo tree: control, A4J container, label and process count."""
     soup = BeautifulSoup(html, "html.parser")
@@ -156,7 +149,7 @@ class Tab:
 
     def _post(self, body, label):
         html = response_html(jsf.post(self.session, self.url, body, label=label))
-        self.state = _state(html, self.state)
+        self.state = jsf.latest_state(html, self.state)
         return html
 
     def open(self):

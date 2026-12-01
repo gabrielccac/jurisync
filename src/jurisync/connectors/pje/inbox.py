@@ -539,10 +539,7 @@ class Panel:
         ]
         response = jsf.post(self.session, self.url, body, label="PJe panel")
         html = response_html(response)
-        match = re.search(r'name="javax\.faces\.ViewState"[^>]*value="([^"]*)"', html) or re.search(
-            r'value="([^"]*)"[^>]*name="javax\.faces\.ViewState"', html
-        )
-        self.state = match.group(1) if match else self.state
+        self.state = jsf.latest_state(html, self.state)
         return html
 
     def open_bucket(self, bucket):
