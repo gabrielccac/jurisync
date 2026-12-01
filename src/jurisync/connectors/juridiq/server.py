@@ -226,22 +226,6 @@ class TaskSubtask(Strict):
     responsiblesId: list[UUID] | None = None
 
 
-class TaskTemplateCreate(Strict):
-    title: Text
-    description: str | None = None
-    points: int | float | None = None
-    columnId: UUID | None = None
-    priority: TaskPriority | None = None
-    daysForDue: Annotated[int, Field(ge=0)] | None = None
-    daysForStart: Annotated[int, Field(ge=0)] | None = None
-    isBusinessDay: bool | None = None
-    createSheet: bool | None = None
-    estimatedTimeMinutes: Annotated[int, Field(ge=0)] | None = None
-    tags: list[UUID] | None = None
-    responsiblesId: list[UUID] | None = None
-    subtasks: list[TaskSubtask] | None = None
-
-
 class TaskTemplateUpdate(Strict):
     title: Text | None = None
     description: str | None = None
@@ -256,6 +240,10 @@ class TaskTemplateUpdate(Strict):
     tags: list[UUID] | None = None
     responsiblesId: list[UUID] | None = None
     subtasks: list[TaskSubtask] | None = None
+
+
+class TaskTemplateCreate(TaskTemplateUpdate):
+    title: Text
 
 
 class EventCreate(Strict):
@@ -325,20 +313,8 @@ def create_server(allow_writes=None, api=None):
         start: Text | None = None,
         end: Text | None = None,
     ) -> dict[str, Any]:
-        return call(
-            lambda: api.publication_page(
-                page=page,
-                limit=limit,
-                unreadOnly=False,
-                orderBy=orderBy,
-                keySearch=keySearch,
-                courtOrDiary=courtOrDiary,
-                isHandled=isHandled,
-                monitoredTermId=monitoredTermId,
-                start=start,
-                end=end,
-            )
-        )
+        options = _arguments()
+        return call(lambda: api.publication_page(unreadOnly=False, **options))
 
     @read("juridiq_search_lawsuits", "Find Juridiq lawsuit", "Find lawsuits by exact process number. Read-only.")
     def find_lawsuit(processNumber: Text) -> dict[str, Any]:
@@ -443,25 +419,8 @@ def create_server(allow_writes=None, api=None):
         page: Annotated[int, Field(ge=1)] = 1,
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
     ) -> dict[str, Any]:
-        filters = {
-            "responsible": responsible,
-            "responsiblesMetrics": responsiblesMetrics,
-            "personId": personId,
-            "lawSuitId": lawSuitId,
-            "dateType": dateType,
-            "start": start,
-            "end": end,
-            "statusFilter": statusFilter,
-            "fullQuery": fullQuery,
-            "includeFutureCount": includeFutureCount,
-            "tag": tag,
-            "itemType": itemType,
-            "taskPriority": taskPriority,
-            "taskTag": taskTag,
-            "orderBy": orderBy,
-            "orderByField": orderByField,
-        }
-        return call(lambda: api.events(page=page, limit=limit, **filters))
+        options = _arguments()
+        return call(lambda: api.events(**options))
 
     @read(
         "juridiq_get_event",

@@ -43,8 +43,6 @@ from jurisync.core.tenant_local import TenantLocal
 from jurisync.customers import load_env_file
 from jurisync.registry import CONNECTORS
 
-DESTRUCTIVE = DESTRUCTIVE
-
 Id = Annotated[str, Field(pattern=r"^\d+$")]
 Page = Annotated[int, Field(ge=1)]
 PageSize = Annotated[int, Field(ge=1, le=100)]
@@ -166,9 +164,11 @@ def call(handler):
         return handler()
 
 
-def write(handler):
+def write(handler, dry_run=False):
+    """Run a tool's write; a dry run reads only, so it needs no ADVBOX_ALLOW_WRITES."""
     with tool_errors("ADVBOX"):
-        require_writes()
+        if not dry_run:
+            require_writes()
         return handler()
 
 
@@ -210,6 +210,24 @@ def _saved_files(names, suffixes=ATTACHMENT_SUFFIXES):
             }
         )
     return files
+
+
+def _load_attachments(attachments, names, per):
+    """Inline base64 attachments plus files saved in the shared documents folder, at most MAX_ATTACHMENTS."""
+    if len(attachments) + len(names) > MAX_ATTACHMENTS:
+        raise ValueError(f"At most {MAX_ATTACHMENTS} attachments per {per}")
+    try:
+        files = [
+            {
+                "filename": item.filename,
+                "bytes": base64.b64decode(item.contentBase64, validate=True),
+                "contentType": item.contentType,
+            }
+            for item in attachments
+        ]
+    except binascii.Error:
+        raise tool_error("ADVBOX", InputError("attachment content is not valid base64")) from None
+    return files + _saved_files(names)
 
 
 FolderPath = Annotated[
@@ -611,10 +629,7 @@ def create_server():
         name: Annotated[str, Field(min_length=1, max_length=40, description="One level, e.g. 'Documentos pessoais'.")],
         dryRun: Annotated[bool, Field(description="Send nothing. Use first.")] = False,
     ) -> dict[str, Any]:
-        def run():
-            return documents.create_folder(customerId, name, dry_run=dryRun)
-
-        return call(run) if dryRun else write(run)
+        return write(lambda: documents.create_folder(customerId, name, dry_run=dryRun), dryRun)
 
     @server.tool(
         name="advbox_upload_files",
@@ -642,7 +657,7 @@ def create_server():
             loaded = _saved_files(files, UPLOAD_SUFFIXES)
             return documents.upload_files(customerId, folder, loaded, dry_run=dryRun)
 
-        return call(run) if dryRun else write(run)
+        return write(run, dryRun)
 
     @server.tool(
         name="advbox_create_task",
@@ -710,20 +725,7 @@ def create_server():
         subStageId: SubStageId = "",
     ) -> dict[str, Any]:
         def run():
-            if len(attachments) + len(attachmentFiles) > MAX_ATTACHMENTS:
-                raise ValueError(f"At most {MAX_ATTACHMENTS} attachments per task")
-            try:
-                files = [
-                    {
-                        "filename": item.filename,
-                        "bytes": base64.b64decode(item.contentBase64, validate=True),
-                        "contentType": item.contentType,
-                    }
-                    for item in attachments
-                ]
-            except binascii.Error:
-                raise tool_error("ADVBOX", InputError("attachment content is not valid base64")) from None
-            files += _saved_files(attachmentFiles)
+            files = _load_attachments(attachments, attachmentFiles, "task")
             options = {
                 "lawsuitId": lawsuitId,
                 "tasksId": tasksId,
@@ -743,7 +745,7 @@ def create_server():
                 return client.preview_task(options, files, dedupe_key=dedupeKey, **stage)
             return client.create_task(options, files, dedupe_key=dedupeKey, **stage)
 
-        return call(run) if dryRun else write(run)
+        return write(run, dryRun)
 
     @server.tool(
         name="advbox_update_task",
@@ -782,30 +784,11 @@ def create_server():
             list[Annotated[str, Field(min_length=1, max_length=255)]],
             Field(max_length=10, description="Attachment names to delete."),
         ] = [],
-        expectComments: Annotated[
-            str,
-            Field(
-                max_length=255,
-                description="Text the current comment must contain, else refused.",
-            ),
-        ] = "",
+        expectComments: ExpectComments = "",
         dryRun: Annotated[bool, Field(description="Return the body without sending. Use first.")] = False,
     ) -> dict[str, Any]:
         def run():
-            if len(attachments) + len(attachmentFiles) > MAX_ATTACHMENTS:
-                raise ValueError(f"At most {MAX_ATTACHMENTS} attachments per edit")
-            try:
-                files = [
-                    {
-                        "filename": item.filename,
-                        "bytes": base64.b64decode(item.contentBase64, validate=True),
-                        "contentType": item.contentType,
-                    }
-                    for item in attachments
-                ]
-            except binascii.Error:
-                raise tool_error("ADVBOX", InputError("attachment content is not valid base64")) from None
-            files += _saved_files(attachmentFiles)
+            files = _load_attachments(attachments, attachmentFiles, "edit")
             changes = {
                 "comments": comments,
                 "append_comments": appendComments,
@@ -820,7 +803,7 @@ def create_server():
                 )
             return client.update_task(postId, changes, files, expect_comments=expectComments, remove_files=removeFiles)
 
-        return call(run) if dryRun else write(run)
+        return write(run, dryRun)
 
     @server.tool(
         name="advbox_complete_task",
@@ -829,10 +812,7 @@ def create_server():
         annotations=DESTRUCTIVE,
     )
     def complete_task(postId: Id, expectComments: ExpectComments = "", dryRun: DryRun = False) -> dict[str, Any]:
-        def run():
-            return client.complete_task(postId, expect_comments=expectComments, dry_run=dryRun)
-
-        return call(run) if dryRun else write(run)
+        return write(lambda: client.complete_task(postId, expect_comments=expectComments, dry_run=dryRun), dryRun)
 
     @server.tool(
         name="advbox_delete_task",
@@ -850,12 +830,12 @@ def create_server():
         expectComments: ExpectComments = "",
         dryRun: DryRun = False,
     ) -> dict[str, Any]:
-        def run():
-            return client.delete_task(
+        return write(
+            lambda: client.delete_task(
                 postId, scope=scope, comments=comments, expect_comments=expectComments, dry_run=dryRun
-            )
-
-        return call(run) if dryRun else write(run)
+            ),
+            dryRun,
+        )
 
     @server.tool(
         name="advbox_update_lawsuit_stage",
@@ -869,10 +849,7 @@ def create_server():
         subStageId: SubStageId = "",
         dryRun: Annotated[bool, Field(description="Return the plan without sending. Use first.")] = False,
     ) -> dict[str, Any]:
-        def run():
-            return client.update_lawsuit_stage(lawsuitId, stageId, subStageId, dry_run=dryRun)
-
-        return call(run) if dryRun else write(run)
+        return write(lambda: client.update_lawsuit_stage(lawsuitId, stageId, subStageId, dry_run=dryRun), dryRun)
 
     return server
 

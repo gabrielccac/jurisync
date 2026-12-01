@@ -15,13 +15,12 @@ block saying what it opened, for the client's agent to decide.
 import hashlib
 import re
 
-from jurisync import portals
 from jurisync.connectors.tucujuris import client
 from jurisync.core import ciencia
 from jurisync.core.cnj import digits as _digits
 from jurisync.core.cnj import mask as cnj_mask
 from jurisync.core.document_text import extract_document_text
-from jurisync.core.documents import validate_document_ids
+from jurisync.core.documents import file_format, validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
 from jurisync.core.redaction import mask_cpf
@@ -426,12 +425,6 @@ def movement_files(session, process, movement_id):
     return index_files(data.get("anexos"))
 
 
-def file_format(content, content_type):
-    if content.lstrip().startswith(b"%PDF-") or "pdf" in (content_type or "").casefold():
-        return "pdf"
-    return "html" if "html" in (content_type or "").casefold() else "other"
-
-
 def _selected(files, document_ids):
     validate_document_ids(document_ids, pattern=DOCUMENT_ID)
     if any(identifier not in files for identifier in document_ids):
@@ -549,7 +542,3 @@ def comunicacoes(session, situacao="naolidas", periodo="ultimos10dias", process_
         ],
         "comunicacoes": [comunicacao(item) for item in items or [] if isinstance(item, dict)],
     }
-
-
-def portal_key():
-    return portals.tucujuris(client.PORTAL).key

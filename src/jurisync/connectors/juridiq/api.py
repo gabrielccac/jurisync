@@ -343,9 +343,6 @@ class JuridiqApi:
         )
         return self.json(f"/publication?{query}")
 
-    def _all_pages(self, fetch_page, *, limit=100, maxResults=None, resource, select=lambda item: True):
-        return self._walk_pages(fetch_page, limit=limit, maxResults=maxResults, resource=resource, select=select)[0]
-
     def _walk_pages(self, fetch_page, *, limit=100, maxResults=None, maxPages=None, resource, select=lambda item: True):
         """Walk a listing page by page. Returns (results, truncated, pages read); ``truncated`` means ``maxPages``
         stopped the walk while the listing still had pages."""
@@ -379,13 +376,7 @@ class JuridiqApi:
         return item.get("readAt") is None and item.get("isHandled") is not True
 
     def all_unread_publications(self, *, limit=100, maxResults=None):
-        return self._all_pages(
-            lambda page, size: payload_data(self.publication_page(page=page, limit=size)),
-            limit=limit,
-            maxResults=maxResults,
-            resource="publication",
-            select=self._unread,
-        )
+        return self.unread_publications(limit=limit, maxResults=maxResults, maxPages=None)["result"]
 
     def unread_publications(self, *, limit=100, maxResults=None, maxPages=MAX_UNREAD_PAGES):
         """Unread publications from at most ``maxPages`` pages, saying when the cap cut the listing short."""
@@ -429,12 +420,12 @@ class JuridiqApi:
         return exact[0] if exact else None
 
     def all_lawsuits(self, *, limit=100, maxResults=None):
-        return self._all_pages(
+        return self._walk_pages(
             lambda page, size: payload_data(self.json(f"/lawSuit?{_query([('page', page), ('limit', size)])}")),
             limit=limit,
             maxResults=maxResults,
             resource="lawsuit",
-        )
+        )[0]
 
     def get_lawsuit(self, lawsuit_id):
         return self.json(f"/lawSuit/{_segment(lawsuit_id, 'lawSuitId')}")

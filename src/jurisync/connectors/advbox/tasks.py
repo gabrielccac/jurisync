@@ -84,11 +84,7 @@ class TasksMixin:
         if marker:
             options = {**options, "comments": _with_marker(options.get("comments") or "", marker)}
         body = self._task_body(options)
-        folder = self.upload_folder() if attachments else None
-        if attachments and (not folder or not re.fullmatch(r"files/temp/\d+", folder)):
-            raise ValueError(
-                "Set ADVBOX_UPLOAD_FOLDER to this account's files/temp/<user-id> path before uploading attachments"
-            )
+        folder = self.require_upload_folder(attachments)
         preview = {
             "dryRun": True,
             "uploadFolder": folder,
@@ -182,7 +178,7 @@ class TasksMixin:
             lambda s: parse_task_form(s.get_html(f"/posts/create?id={quote(str(post_id), safe='')}&edit=true"))
         )
 
-    def _edit_body(self, post_id, changes, file_codes=(), expect_comments="", remove_files=()):
+    def _edit_body(self, post_id, changes, expect_comments="", remove_files=()):
         form = self.read_task_form(post_id)
         if form["editing"] != str(post_id):
             raise ValueError(f"ADVBOX returned the form of task {form['editing']}, not {post_id}")
@@ -196,7 +192,7 @@ class TasksMixin:
         missing = [name for name in remove_files if name not in {item["name"] for item in form["files"]}]
         if missing:
             raise ValueError(f"The task has no attachment named {', '.join(missing)}")
-        body = build_edit_body(form, file_codes=file_codes, account_id=self.account_id(), **changes)
+        body = build_edit_body(form, account_id=self.account_id(), **changes)
         return form, body
 
     def preview_update(self, post_id, changes, attachments=(), expect_comments="", remove_files=()):
@@ -222,11 +218,10 @@ class TasksMixin:
         """
         require_writes()
         with self._exclusive():
-            form, _ = self._edit_body(post_id, changes, expect_comments=expect_comments, remove_files=remove_files)
+            _, body = self._edit_body(post_id, changes, expect_comments=expect_comments, remove_files=remove_files)
             staged = self.stage_files(list(attachments))
-            body = build_edit_body(
-                form, file_codes=[item["code"] for item in staged], account_id=self.account_id(), **changes
-            )
+            if staged:
+                body["file[]"] = [str(item["code"]) for item in staged]
             created = self._send_task(body, staged, f"replaced (task {post_id} would then no longer exist)")
             removed, errors = [], []
             if remove_files:
@@ -242,9 +237,7 @@ class TasksMixin:
                         errors.append({"name": name, "error": "not found among the replacement's attachments"})
                         continue
                     try:
-                        self.session.post(
-                            "/s3", {"id": codes[name], "type": "file", "customer": "", "_method": "DELETE"}
-                        )
+                        self._delete_s3_file(codes[name])
                         removed.append(name)
                     except Exception as error:  # noqa: BLE001 - same: the new post ID must reach the caller
                         errors.append({"name": name, "error": _plain(error) or type(error).__name__})
