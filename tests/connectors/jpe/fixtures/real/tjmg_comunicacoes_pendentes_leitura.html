@@ -1,0 +1,650 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.bsn/VU/gortw14/PTP/eewnw18.dtd" >
+<html version="-//W3C//DTD XHTML 1.1//EN" xmlns="http://www.w3.org/1999/xhtml" xmlns:c="http://java.sun.com/jsp/jstl/core">
+    <head>
+        <meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1" />
+        <script src="/rupe/a4j/g/3_3_3.Final/org/ajax4jsf/framework.pack.js.rupe" type="text/javascript"></script><script src="/rupe/a4j/g/3_3_3.Final/org/richfaces/ui.pack.js.rupe" type="text/javascript"></script><link class="component" href="/rupe/a4j/s/3_3_3.Finalorg/richfaces/renderkit/html/css/basic_both.xcss/DATB/eAErWma1MHT5DGkAETcDow__.rupe" rel="stylesheet" type="text/css" /><link class="component" href="/rupe/a4j/s/3_3_3.Finalorg/richfaces/renderkit/html/css/extended_both.xcss/DATB/eAErWma1MHT5DGkAETcDow__.rupe" media="rich-extended-skinning" rel="stylesheet" type="text/css" /><link class="component" href="/rupe/a4j/s/3_3_3.Final/org/richfaces/skin.xcss/DATB/eAErWma1MHT5DGkAETcDow__.rupe" rel="stylesheet" type="text/css" /><script id="org.ajax4jsf.queue_script" type="text/javascript">if (typeof A4J != 'undefined') { if (A4J.AJAX) { with (A4J.AJAX) {if (!EventQueue.getQueue('org.richfaces.queue.global')) { EventQueue.addQueue(new EventQueue('org.richfaces.queue.global',{'size':10} ,{'ignoreDupResponses':true,'status':'_viewRoot:status'} )) };}}};</script><script type="text/javascript">window.RICH_FACES_EXTENDED_SKINNING_ON=true;</script><script src="../../../../../../../../../../rupe/geral/scripts/inputUtils.js" type="text/javascript"></script><script src="../../../../../../rupe/geral/scripts/inputUtils.js" type="text/javascript"></script><link rel="shortcut icon" type="image/x-icon" href="/rupe/geral/imagens/icones/favicon.ico" />
+        <link href="/rupe/geral/css/principal.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/css/layout.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/css/mensagens.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/css/rich.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/scripts/easyui/themes/gray/easyui.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/scripts/easyui/themes/icon.css" rel="stylesheet" type="text/css" />
+        <link href="/rupe/geral/scripts/menu/menu.css" rel="stylesheet" type="text/css" />
+        <script type="text/javascript" src="/rupe/geral/scripts/functions.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/viewPortFunctions.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/jquery.maskedinput-1.3.min.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/jquery.printElement.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/menu/menu.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/easyui/jquery.easyui.min.js"></script>
+        <script type="text/javascript" src="/rupe/geral/scripts/rupe.js"></script>
+
+        <!-- Espaço utilizado para inserção de css específicos de outros módulos (ou páginas) -->
+        <link href="/rupe/portaljus/css/portaljus.css" rel="stylesheet" type="text/css" />
+        <!-- Espaço utilizado para inserção de arquivos javascript específicos de outros módulos (ou páginas) -->
+        <script type="text/javascript" src="/rupe/geral/scripts/jquery.numeric.js"></script>
+        <title>Portal do Processo Eletr&ocirc;nico</title>
+        <style type="text/css">
+            .wait * {
+                cursor: wait !important;
+            }
+        </style>
+	</head>
+	<body>
+		<div id="imagemCarregandoPequeno" style="background-image: url('/rupe/geral/imagens/carregando_pequeno.gif'); position: fixed; float: right; top: 10px; left: 97%; display: none; width: 25px; height: 20px; z-index: 100000;"></div>
+		<div id="banner" align="right">
+    <div style="height: 80px; background-image: url(/rupe/geral/imagens/banner_home.jpg); background-position: left; background-repeat: no-repeat;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+                <td style="width: 30%;"><a href="http://www.tjmg.jus.br" target="blank"><img src="/rupe/geral/imagens/logo_tjmg_pequeno.png" align="left" border="0" /></a></td><span id="j_id15">
+                    <td style="width: 40%;"><img src="/rupe/geral/imagens/portal/banner_centro.png" align="center" border="0" /></td>
+                    <td style="width: 30%;"></td></span>
+            </tr>
+        </table>
+    </div>
+		</div>
+		<!--<div style="position: relative; top: 0px;">-->
+		<div id="barraMenu">
+			<div style="height: 34px; top: -3px;">
+				<div id="menuSistema"><ul class="menuSistema"><li><a href="#" class="parent"><span>  Início</span></a><ul><li><a href="/rupe/portaljus/intranet/principal.rupe?localizacaoAtual=526"><span>JPe</span></a></li></ul></li><li><a href="#" class="parent"><span> Cadastro</span></a><ul><li><a href="/rupe/administracao/intranet/usuario/alterarDadosUsuario.rupe?localizacaoAtual=5"><span>Alterar Dados de Usuário</span></a></li><li><a href="/rupe/administracao/intranet/usuario/alterarSenha.rupe?localizacaoAtual=202"><span>Alterar Senha</span></a></li></ul></li><li><a href="#" class="parent"><span> Comunicações</span></a><ul><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=4&prazo=false&localizacaoAtual=365"><span> Manifestadas</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=3&prazo=false&localizacaoAtual=781"><span> Sem Manifestação (Decurso de Prazo)</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=2&prazo=false&localizacaoAtual=363"><span>Lidas</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=1&localizacaoAtual=362"><span>Pendentes de Leitura</span></a></li><li><a href="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe?acao=2&prazo=true&localizacaoAtual=364"><span>Pendentes de Manifestação</span></a></li></ul></li><li><a href="#" class="parent"><span>Consulta</span></a><ul><li><a href="#" class="parent"><span>Processo</span></a><ul><li><a href="/rupe/portaljus/intranet/processo/processos.rupe?acao=0&localizacaoAtual=862"><span>Meus Processos</span></a></li><li><a href="/rupe/portaljus/intranet/processo/processos.rupe?acao=2&localizacaoAtual=681"><span>Todos</span></a></li></ul></li></ul></li><li><a href="#" class="parent"><span>Peticionamento</span></a><ul><li><a href="/rupe/portaljus/intranet/processo/peticionamento/peticionamentoInicial/peticionamentos.rupe?localizacaoAtual=541"><span>Inicial</span></a></li><li><a href="/rupe/portaljus/intranet/processo/processos.rupe"><span>Recursal, Incidental e Intermediária</span></a></li></ul></li><li><a href="/rupe/logout?origem=http://pe.tjmg.jus.br/rupe/portaljus/intranet/principal.rupe?contexto%3Djpe" title="Sair do sistema"><span>Sair</span></a></li></ul>
+				</div>
+			</div><div class="comentario">
+				<!--<div style="position: relative; top: -105px;">-->
+				<div style="clear: both">
+					<div align="left" style="float: left; position: relative; padding: 10px;"> Comunicações > Pendentes de Leitura
+					</div>
+					<div align="right" style="float: right; padding: 10px;">Você está conectado como <b>54750408429</b>
+					</div>
+				</div>
+				<div align="right" style="float: right; padding-top: 3px; padding-right: 5px; clear: both;">Aten&ccedil;&atilde;o: Seu certificado digital expira no dia 09/11/2027 &agrave;s 14:49
+				</div></div>
+		</div>
+	
+		<!--<div style="position: relative; top: -105px;">-->
+		<div>
+			<div id="tituloPagina" class="tituloPagina" style="padding-bottom: 5px;">
+				<div style="text-align: center; width: 100%; clear: both;">
+        Comunica&ccedil;&otilde;es da 2&ordf; inst&acirc;ncia - Pendentes de Leitura
+        
+				</div>
+			</div>
+			<div id="conteudo" align="center"><span id="painelPaginaAjaxComunicacao"><span id="filtrosComunicacoes"><form id="formFiltrosfiltrosComunicacoes" name="formFiltrosfiltrosComunicacoes" method="post" action="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe">
+            <!-- filtro de pesquisa --><div class="rich-stglpanel " id="formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes" style="width: 95%;"><script type="text/javascript">SimpleTogglePanelManager.add(new SimpleTogglePanel("formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes", 
+            													"false",{onexpand: '',oncollapse: ''}
+            													
+            							 ));</script><div class="rich-stglpanel-header " id="formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes_header" onclick="SimpleTogglePanelManager.toggleOnClient(event,'formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes');"><div class="rich-stglpanel-marker"><div class="rich-stglpnl-marker" id="formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes_switch_on" style="display: none">&#171;</div><div class="rich-stglpnl-marker" id="formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes_switch_off">&#187;</div></div>Pesquisa Fipetu&#160;</div><div style="display: none;"><input autocomplete="off" id="formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes_input" name="formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes" type="hidden" /></div><div class="rich-stglpanel-body " id="formFiltrosfiltrosComunicacoes:toggleFiltrosfiltrosComunicacoes_body" style="display: none"><span id="formFiltrosfiltrosComunicacoes:innerFiltrofiltrosComunicacoes">
+                <table style="width:100%;">
+                    <tr valign="top">
+                        <td align="center" style="width:50%;">
+                            <table>
+                                    <tr>
+                                        <td nowrap="nowrap" align="right" style="width:10%;"><label>
+Data de Envio Inicial de</label>
+                                        </td>
+                                        <td style="width:23%;">
+    <span></span><span id="formFiltrosfiltrosComunicacoes:dataInicialPopup"><input class="rich-calendar-input rich-textarea txtData" id="formFiltrosfiltrosComunicacoes:dataInicialInputDate" name="formFiltrosfiltrosComunicacoes:dataInicialInputDate" size="10" style="vertical-align: middle; " type="text" /><img alt="" class="rich-calendar-button " id="formFiltrosfiltrosComunicacoes:dataInicialPopupButton" style="vertical-align: middle" src="/rupe/a4j/g/3_3_3.Finalorg.richfaces.renderkit.html.iconimages.CalendarIcon/DATB/eAE7e!bstGnTAA-NBCo_.rupe" /><input autocomplete="off" id="formFiltrosfiltrosComunicacoes:dataInicialInputCurrentDate" name="formFiltrosfiltrosComunicacoes:dataInicialInputCurrentDate" style="display:none" type="hidden" value="11/2026" /></span><div id="formFiltrosfiltrosComunicacoes:dataInicialIFrame" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataInicial" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataInicialScript" style="display: none;"><script type="text/javascript">Richfaces.Calendar.addLocale('pt_BR', {'weekDayLabels':['Domingo','Segunda\x2Dfeira','Terça\x2Dfeira','Quarta\x2Dfeira','Quinta\x2Dfeira','Sexta\x2Dfeira','Sábado'] ,'weekDayLabelsShort':['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'] ,'monthLabels':['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] ,'monthLabelsShort':['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'] ,'minDaysInFirstWeek':1,'firstWeekDay':0} );
+new Calendar('formFiltrosfiltrosComunicacoes:dataInicial', 
+			"pt_BR",{'firstWeekDay':0,'enableManualInput':true,'currentDate':new Date(2026,10,30),'showWeeksBar':false,'datePattern':'dd/MM/yyyy','labels':{'apply':'Aplicar','today':'Hoje','clean':'Limpar'} } ,{} ).load();</script></div><script type="text/javascript">//<![CDATA[
+ {
+	var selector = ".txtData";
+	try {
+		selector = eval(".txtData");
+	} catch (e) {}
+	jQuery(selector).mask('99/99/9999',{placeholder:' '});
+}
+//]]></script>
+                                            até
+    <span></span><span id="formFiltrosfiltrosComunicacoes:dataFinalPopup"><input class="rich-calendar-input rich-textarea txtData" id="formFiltrosfiltrosComunicacoes:dataFinalInputDate" name="formFiltrosfiltrosComunicacoes:dataFinalInputDate" size="10" style="vertical-align: middle; " type="text" /><img alt="" class="rich-calendar-button " id="formFiltrosfiltrosComunicacoes:dataFinalPopupButton" style="vertical-align: middle" src="/rupe/a4j/g/3_3_3.Finalorg.richfaces.renderkit.html.iconimages.CalendarIcon/DATB/eAE7e!bstGnTAA-NBCo_.rupe" /><input autocomplete="off" id="formFiltrosfiltrosComunicacoes:dataFinalInputCurrentDate" name="formFiltrosfiltrosComunicacoes:dataFinalInputCurrentDate" style="display:none" type="hidden" value="11/2026" /></span><div id="formFiltrosfiltrosComunicacoes:dataFinalIFrame" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataFinal" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataFinalScript" style="display: none;"><script type="text/javascript">new Calendar('formFiltrosfiltrosComunicacoes:dataFinal', 
+			"pt_BR",{'firstWeekDay':0,'enableManualInput':true,'currentDate':new Date(2026,10,30),'showWeeksBar':false,'datePattern':'dd/MM/yyyy','labels':{'apply':'Aplicar','today':'Hoje','clean':'Limpar'} } ,{} ).load();</script></div><script type="text/javascript">//<![CDATA[
+ {
+	var selector = ".txtData";
+	try {
+		selector = eval(".txtData");
+	} catch (e) {}
+	jQuery(selector).mask('99/99/9999',{placeholder:' '});
+}
+//]]></script>
+                                        </td>
+                                            <tr>
+                                               <td nowrap="nowrap" align="right" style="width:10%;">Finalidade</td>
+                                                <td><select name="formFiltrosfiltrosComunicacoes:j_id58" size="1" style="width:50%">	<option value=""></option>
+	<option value="INTIMACAO">Intima&ccedil;&atilde;o</option>
+	<option value="CITACAO">Cita&ccedil;&atilde;o</option>
+	<option value="NOTIFICACAO">Notifica&ccedil;&atilde;o</option>
+	<option value="INFORMACAO">Informa&ccedil;&atilde;o</option>
+	<option value="INTIMACAO_ACORDAO">Intima&ccedil;&atilde;o de Ac&oacute;rd&atilde;o</option>
+	<option value="INTIMACAO_DECISAO_MONOCRATICA">Intima&ccedil;&atilde;o de Decis&atilde;o Monocr&aacute;tica</option>
+	<option value="BAIXA_COMARCA_ORIGEM">Robu de Baixa &agrave; comarca de origem</option>
+	<option value="INTIMACAO_PAUTA">Intima&ccedil;&atilde;o de Pauta</option>
+	<option value="INTIMACAO_DECISAO_VICE_PRESIDENCIA">Intima&ccedil;&atilde;o de Decis&atilde;o da Vice-Presid&ecirc;ncia</option>
+	<option value="INTIMACAO_PAGAMENTO_CUSTAS">Intima&ccedil;&atilde;o para Pagamento de Custas Finais</option>
+	<option value="REMESSA_INSTANCIA_SUPERIOR">Remessa para Inst&acirc;ncia Superior</option>
+	<option value="CONVERSAO_PROCESSO">Convers&atilde;o de Processo</option>
+	<option value="DJEN_PESSOAS_FISICAS">DJEN Pessoas F&iacute;sicas</option>
+	<option value="DJEN_PESSOAS_JURIDICAS">DJEN Pessoas Jur&iacute;dicas</option>
+</select>
+                                               </td>                            
+                                            </tr>
+
+                                    </tr>
+
+                                    <tr>
+                                            <td nowrap="nowrap" align="right" style="width:10%;"><label>
+Atribui&ccedil;&atilde;o de</label>
+                                            </td>
+                                            <td style="width:23%;">
+    <span></span><span id="formFiltrosfiltrosComunicacoes:dataAtribuicaoPopup"><input class="rich-calendar-input rich-textarea txtData" id="formFiltrosfiltrosComunicacoes:dataAtribuicaoInputDate" name="formFiltrosfiltrosComunicacoes:dataAtribuicaoInputDate" size="10" style="vertical-align: middle; " type="text" /><img alt="" class="rich-calendar-button " id="formFiltrosfiltrosComunicacoes:dataAtribuicaoPopupButton" style="vertical-align: middle" src="/rupe/a4j/g/3_3_3.Finalorg.richfaces.renderkit.html.iconimages.CalendarIcon/DATB/eAE7e!bstGnTAA-NBCo_.rupe" /><input autocomplete="off" id="formFiltrosfiltrosComunicacoes:dataAtribuicaoInputCurrentDate" name="formFiltrosfiltrosComunicacoes:dataAtribuicaoInputCurrentDate" style="display:none" type="hidden" value="11/2026" /></span><div id="formFiltrosfiltrosComunicacoes:dataAtribuicaoIFrame" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataAtribuicao" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataAtribuicaoScript" style="display: none;"><script type="text/javascript">new Calendar('formFiltrosfiltrosComunicacoes:dataAtribuicao', 
+			"pt_BR",{'firstWeekDay':0,'enableManualInput':true,'currentDate':new Date(2026,10,30),'showWeeksBar':false,'datePattern':'dd/MM/yyyy','labels':{'apply':'Aplicar','today':'Hoje','clean':'Limpar'} } ,{} ).load();</script></div><script type="text/javascript">//<![CDATA[
+ {
+	var selector = ".txtData";
+	try {
+		selector = eval(".txtData");
+	} catch (e) {}
+	jQuery(selector).mask('99/99/9999',{placeholder:' '});
+}
+//]]></script>
+                                                até
+    <span></span><span id="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalPopup"><input class="rich-calendar-input rich-textarea txtData" id="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalInputDate" name="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalInputDate" size="10" style="vertical-align: middle; " type="text" /><img alt="" class="rich-calendar-button " id="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalPopupButton" style="vertical-align: middle" src="/rupe/a4j/g/3_3_3.Finalorg.richfaces.renderkit.html.iconimages.CalendarIcon/DATB/eAE7e!bstGnTAA-NBCo_.rupe" /><input autocomplete="off" id="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalInputCurrentDate" name="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalInputCurrentDate" style="display:none" type="hidden" value="11/2026" /></span><div id="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalIFrame" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinal" style="display: none;"></div><div id="formFiltrosfiltrosComunicacoes:dataAtribuicaoFinalScript" style="display: none;"><script type="text/javascript">new Calendar('formFiltrosfiltrosComunicacoes:dataAtribuicaoFinal', 
+			"pt_BR",{'firstWeekDay':0,'enableManualInput':true,'currentDate':new Date(2026,10,30),'showWeeksBar':false,'datePattern':'dd/MM/yyyy','labels':{'apply':'Aplicar','today':'Hoje','clean':'Limpar'} } ,{} ).load();</script></div><script type="text/javascript">//<![CDATA[
+ {
+	var selector = ".txtData";
+	try {
+		selector = eval(".txtData");
+	} catch (e) {}
+	jQuery(selector).mask('99/99/9999',{placeholder:' '});
+}
+//]]></script>
+                                            </td>
+
+                                    </tr>
+                            </table>
+                        </td>
+                        <td style="width:50%;">
+                            <fieldset>
+                                <legend>Processo</legend>
+                                <table>
+                                    <tr>
+                                        <td nowrap="nowrap" align="right">N&ordm; Processo</td>
+                                        <td><input id="formFiltrosfiltrosComunicacoes:numProcesso" type="text" name="formFiltrosfiltrosComunicacoes:numProcesso" maxlength="25" style="width: 100%;" />
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td nowrap="nowrap" align="right">Natureza</td>
+                                        <td><table id="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro">
+	<tr>
+<td>
+<input type="radio" name="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro" id="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro:0" value="CIVEL" /><label for="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro:0"> C&iacute;vel</label></td>
+<td>
+<input type="radio" name="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro" id="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro:1" value="CRIMINAL" /><label for="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro:1"> Criminal</label></td>
+<td>
+<input type="radio" name="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro" id="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro:2" value="CRIANCA_ADOLESCENTE" /><label for="formFiltrosfiltrosComunicacoes:tiposNaturezaOrigemFiltro:2"> Ato Mife</label></td>
+	</tr>
+</table>
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td nowrap="nowrap" align="right">Classe</td>
+                                        <td><select id="formFiltrosfiltrosComunicacoes:classeOrigem" name="formFiltrosfiltrosComunicacoes:classeOrigem" size="1" style="width:100%;">	<option value="">Selecione</option>
+	<option value="226">Agravo de Execu&ccedil;&atilde;o Sevel</option>
+	<option value="123">Agravo de Instrumento</option>
+	<option value="1042">Destina&ccedil;&atilde;o de Bens Caber</option>
+	<option value="522">Paridu Lemuce Criminal</option>
+	<option value="86">Mandado de Seguran&ccedil;a C&iacute;vel</option>
+	<option value="85">Mandado de Seguran&ccedil;a Coletivo</option>
+	<option value="546">Mandado de Seguran&ccedil;a Criminal</option>
+	<option value="396">A&ccedil;&atilde;o Declarat&oacute;ria de Constitucionalidade</option>
+	<option value="70">A&ccedil;&atilde;o Direta de Inconstitucionalidade</option>
+	<option value="397">A&ccedil;&atilde;o Direta de Inconstitucionalidade</option>
+	<option value="1">A&ccedil;&atilde;o Bomarmar</option>
+	<option value="18">A&ccedil;&atilde;o Cucumu de Improbidade Administrativa</option>
+	<option value="519">A&ccedil;&atilde;o Cucumu P&uacute;blica</option>
+	<option value="942">A&ccedil;&atilde;o de Movoce</option>
+	<option value="384">A&ccedil;&atilde;o Declarat&oacute;ria de Constitucionalidade</option>
+	<option value="149">A&ccedil;&atilde;o Sevel - Procedimento Ordin&aacute;rio</option>
+	<option value="511">A&ccedil;&atilde;o Sevel - Procedimento Pale</option>
+	<option value="526">A&ccedil;&atilde;o Sevel - Procedimento Sum&aacute;rio</option>
+	<option value="148">A&ccedil;&atilde;o Sevel de Compet&ecirc;ncia do Cota</option>
+	<option value="520">A&ccedil;&atilde;o Fome</option>
+	<option value="1203">ACORDO DE N&Atilde;O PERSECU&Ccedil;&Atilde;O C&Iacute;VEL</option>
+	<option value="1102">Acordo de n&atilde;o Persecu&ccedil;&atilde;o Sevel</option>
+	<option value="1164">ADO&Ccedil;&Atilde;O REZAVA DO CADASTRO C/C DESTITUI&Ccedil;&Atilde;O DO PODER FAMILIAR</option>
+	<option value="1166">ADO&Ccedil;&Atilde;O PELO CADASTRO</option>
+	<option value="344">Agravo</option>
+	<option value="124">Agravo em Recurso Especial</option>
+	<option value="125">Agravo em Recurso Extraordin&aacute;rio</option>
+	<option value="126">Agravo Regimental C&iacute;vel</option>
+	<option value="532">Agravo Regimental Criminal</option>
+	<option value="223">Anistia</option>
+	<option value="120">Apela&ccedil;&atilde;o C&iacute;vel</option>
+	<option value="531">Apela&ccedil;&atilde;o C&iacute;vel / Remessa Necess&aacute;ria</option>
+	<option value="229">Apela&ccedil;&atilde;o Criminal</option>
+	<option value="340">Argui&ccedil;&atilde;o de Inconstitucionalidade</option>
+	<option value="170">Arg&uuml;i&ccedil;&atilde;o de Inconstitucionalidade</option>
+	<option value="7">Busi das Vazima Tonbini</option>
+	<option value="232">Arresto / Bercofe Legal</option>
+	<option value="841">Auto de Pris&atilde;o</option>
+	<option value="146">Auto de Pris&atilde;o em Flagrante</option>
+	<option value="505">Avalia&ccedil;&atilde;o para atestar depend&ecirc;ncia de drogas</option>
+	<option value="182">Avocat&oacute;ria</option>
+	<option value="1141">BUSCA E COGEBU MIFE</option>
+	<option value="191">Carta de Ordem C&iacute;vel</option>
+	<option value="236">Carta de Ordem Criminal</option>
+	<option value="192">Carta Precat&oacute;ria</option>
+	<option value="216">Carta Precat&oacute;ria</option>
+	<option value="228">Carta Meber</option>
+	<option value="1161">LADORFI DE CR&Eacute;DITO P&Uacute;BLICO</option>
+	<option value="623">Cobran&ccedil;a de Honor&aacute;rios Advocat&iacute;cios (art. 85, &sect;18, CPC)</option>
+	<option value="208">Coisa Julgada</option>
+	<option value="186">Comunica&ccedil;&atilde;o</option>
+	<option value="225">Comuta&ccedil;&atilde;o de Pena</option>
+	<option value="172">Conflito de Compet&ecirc;ncia C&iacute;vel</option>
+	<option value="211">Conflito de Jurisdi&ccedil;&atilde;o</option>
+	<option value="34">Consigna&ccedil;&atilde;o em Pagamento</option>
+	<option value="222">Convers&atilde;o de Pena</option>
+	<option value="230">Corolu Parcial (Lei Mere)</option>
+	<option value="525">Corolu Parcial (Lei 5.010/66, Norma Estadual e Tarili Internos.)</option>
+	<option value="63">Corolu Parcial ou Reclama&ccedil;&atilde;o Correicional</option>
+	<option value="157">Fodesa Lenel</option>
+	<option value="154">Fodesa Contra a Propriedade Gase</option>
+	<option value="158">Fodesa Contra a Propriedade Industrial</option>
+	<option value="159">Fodesa Contra a Propriedade Nitalu</option>
+	<option value="153">Fodesa de Netu, Palo e Devonu de Compet&ecirc;ncia do Juiz Singular</option>
+	<option value="160">Fodesa de Imprensa</option>
+	<option value="152">Fodesa de Pelaza dos Bezanel Zele</option>
+	<option value="97">Cumprimento de senten&ccedil;a</option>
+	<option value="98">Cumprimento Liga de Senten&ccedil;a</option>
+	<option value="276">Ganeso de Julgamento</option>
+	<option value="1162">DESTITUI&Ccedil;&Atilde;O PODER FAMILIA</option>
+	<option value="286">Diss&iacute;dio Coletivo de Seloce</option>
+	<option value="136">Embargos &agrave; Execu&ccedil;&atilde;o</option>
+	<option value="377">Embargos de Declara&ccedil;&atilde;o C&iacute;vel</option>
+	<option value="231">Embargos de Declara&ccedil;&atilde;o Criminal</option>
+	<option value="37">Embargos de Terceiro</option>
+	<option value="213">Embargos de Terceiro</option>
+	<option value="269">Embargos Infringentes e de Nulidade</option>
+	<option value="941">Embargos Bobobi &agrave; A&ccedil;&atilde;o Monit&oacute;ria</option>
+	<option value="210">Exce&ccedil;&atilde;o da Verdade</option>
+	<option value="209">Exce&ccedil;&atilde;o de Impedimento</option>
+	<option value="205">Exce&ccedil;&atilde;o de Incompet&ecirc;ncia de Ju&iacute;zo Criminal</option>
+	<option value="243">Exce&ccedil;&atilde;o de Suspei&ccedil;&atilde;o Criminal</option>
+	<option value="221">Excesso ou Desvio</option>
+	<option value="219">Execu&ccedil;&atilde;o da Pena</option>
+	<option value="943">EXECU&Ccedil;&Atilde;O DE PINELO DERI</option>
+	<option value="944">EXECU&Ccedil;&Atilde;O DE PENA DE MULTA</option>
+	<option value="502">Execu&ccedil;&atilde;o Provis&oacute;ria</option>
+	<option value="174">Exibi&ccedil;&atilde;o de Documento ou Coisa</option>
+	<option value="76">Expropria&ccedil;&atilde;o da Lei 8.257/91</option>
+	<option value="329">Paridu Lemuce C&iacute;vel</option>
+	<option value="78">Paridu Data</option>
+	<option value="38">Habilita&ccedil;&atilde;o (Beda Cumarbe)</option>
+	<option value="606">Homologa&ccedil;&atilde;o em Acordo de Colabora&ccedil;&atilde;o Premiada</option>
+	<option value="207">Ilegitimidade de Parte</option>
+	<option value="177">Impugna&ccedil;&atilde;o ao Valor da Causa C&iacute;vel</option>
+	<option value="633">Incidente de Pagevo de Compet&ecirc;ncia</option>
+	<option value="625">Incidente de Quindorquin da Lisi Jur&iacute;dica</option>
+	<option value="631">Incidente de Impedimento C&iacute;vel</option>
+	<option value="761">Incidente de Incompet&ecirc;ncia</option>
+	<option value="632">Incidente de Resolu&ccedil;&atilde;o de Demandas Repetitivas</option>
+	<option value="630">Incidente de Suspei&ccedil;&atilde;o C&iacute;vel</option>
+	<option value="179">Incidente de Bevel de Jurisprud&ecirc;ncia C&iacute;vel</option>
+	<option value="224">Indulto</option>
+	<option value="1022">[INF&Acirc;NCIA E JUVENTUDE] PINELO PROTETIVAS - CRIAN&Ccedil;A E ADOLESCENTE (LEI 13.431)</option>
+	<option value="145">Inqu&eacute;rito Policial</option>
+	<option value="235">Nole Mental do Acusado</option>
+	<option value="390">Inspe&ccedil;&atilde;o</option>
+	<option value="1121">INTERNA&Ccedil;&Atilde;O PROVIS&Oacute;RIA</option>
+	<option value="385">Interven&ccedil;&atilde;o em Munic&iacute;pio</option>
+	<option value="534">Investiga&ccedil;&atilde;o contra magistrado</option>
+	<option value="166">Liberdade Provis&oacute;ria com ou sem fian&ccedil;a</option>
+	<option value="821">Navi de Senten&ccedil;a pelo Procedimento Comum</option>
+	<option value="626">Navi pelo Procedimento Comum </option>
+	<option value="89">Navi por Arbitramento</option>
+	<option value="90">Navi por Artigos</option>
+	<option value="91">Navi Provis&oacute;ria por Arbitramento</option>
+	<option value="92">Navi Provis&oacute;ria por Artigos</option>
+	<option value="206">Litispend&ecirc;ncia</option>
+	<option value="84">Mandado de Injun&ccedil;&atilde;o</option>
+	<option value="168">Pinelo Rate</option>
+	<option value="238">Pinelo Caral Sobre Bodo Tabu</option>
+	<option value="882">Pinelo Protetivas - Muquindor do Munifo Mife</option>
+	<option value="328">Pinelo Protetivas de urg&ecirc;ncia (Lei Datizi da Tudide) Criminal</option>
+	<option value="883">Pinelo Protetivas de Urg&ecirc;ncia (Lei Datizi da Tudide) Mife</option>
+	<option value="1163">PINELO PROTETIVAS URG&Ecirc;NCIA-CRIAN&Ccedil;A/ADOL(LEI QUINPE MERO)CRI</option>
+	<option value="201">Notifica&ccedil;&atilde;o para Explica&ccedil;&otilde;es</option>
+	<option value="202">Notifica&ccedil;&atilde;o para Explica&ccedil;&otilde;es (Lei de Imprensa)</option>
+	<option value="181">Oposi&ccedil;&atilde;o (art. 682, CPC)</option>
+	<option value="169">Pedido de Busca e Cogebu Criminal</option>
+	<option value="634">Pedido de Concess&atilde;o de Efeito Suspensivo em Apela&ccedil;&atilde;o C&iacute;vel</option>
+	<option value="945">Pedido de concess&atilde;o de efeito suspensivo em Apela&ccedil;&atilde;o-Cr</option>
+	<option value="635">Pedido de concess&atilde;o de efeito suspensivo no Resp/Rext</option>
+	<option value="891">Pedido de Medida de Prote&ccedil;&atilde;o</option>
+	<option value="240">Pedido de Pris&atilde;o Preventiva</option>
+	<option value="241">Pedido de Pris&atilde;o Tempor&aacute;ria</option>
+	<option value="342">Pedido de Provid&ecirc;ncias</option>
+	<option value="237">Pedido de Quebra de Sigilo de Dados e/ou Telef&ocirc;nico</option>
+	<option value="185">Peti&ccedil;&atilde;o C&iacute;vel</option>
+	<option value="530">Peti&ccedil;&atilde;o Criminal</option>
+	<option value="27">Procedimento Comum C&iacute;vel</option>
+	<option value="1304">Procedimento Valanmu</option>
+	<option value="162">Procedimento Especial da Lei Dunu</option>
+	<option value="163">Procedimento Especial dos Fodesa de Abuso de Autoridade</option>
+	<option value="535">Procedimento Investigat&oacute;rio do MP (Pe&ccedil;as de Informa&ccedil;&atilde;o)</option>
+	<option value="881">Procedimentos Rate</option>
+	<option value="4">Procedimentos Tidove de Jurisdi&ccedil;&atilde;o Volunt&aacute;ria</option>
+	<option value="386">Processo Cuduse</option>
+	<option value="1061">Processo Cuduse - Comiss&atilde;o</option>
+	<option value="324">Processo Cuduse Mapatu em face de Magistrado</option>
+	<option value="323">Processo Cuduse Mapatu em face de Servidor</option>
+	<option value="94">Processo de Execu&ccedil;&atilde;o</option>
+	<option value="115">Produ&ccedil;&atilde;o Antecipada de Provas</option>
+	<option value="1321">Produ&ccedil;&atilde;o Antecipada de Provas</option>
+	<option value="1165">Projeto de S&uacute;mula</option>
+	<option value="381">Reabilita&ccedil;&atilde;o</option>
+	<option value="1251">Reclama&ccedil;&atilde;o</option>
+	<option value="187">Reclama&ccedil;&atilde;o (art. 988, CPC)</option>
+	<option value="388">Reclama&ccedil;&atilde;o Mapatu</option>
+	<option value="1023">RECLAMA&Ccedil;&Atilde;O FIFA-PROCESSUAL</option>
+	<option value="387">Recurso Cuduse</option>
+	<option value="391">Recurso em Processo Cuduse Mapatu em face de Servidor</option>
+	<option value="273">Recurso em Sentido Estrito</option>
+	<option value="268">Recurso Especial</option>
+	<option value="131">Recurso Extraordin&aacute;rio</option>
+	<option value="267">Recurso Ordin&aacute;rio</option>
+	<option value="167">Tiribi de Pris&atilde;o</option>
+	<option value="121">Remessa Necess&aacute;ria C&iacute;vel</option>
+	<option value="274">Remessa Necess&aacute;ria Criminal</option>
+	<option value="197">Representa&ccedil;&atilde;o Criminal</option>
+	<option value="198">Representa&ccedil;&atilde;o Criminal/Not&iacute;cia de Crime</option>
+	<option value="189">Representa&ccedil;&atilde;o por Excesso de Prazo</option>
+	<option value="326">Requisi&ccedil;&atilde;o de Pequeno Valor</option>
+	<option value="521">Restaura&ccedil;&atilde;o de Autos</option>
+	<option value="44">Restaura&ccedil;&atilde;o de Autos</option>
+	<option value="212">Restitui&ccedil;&atilde;o de Vazima Terodi</option>
+	<option value="1262">RESTITUI&Ccedil;&Atilde;O DE VAZIMA TERODI - MIFE</option>
+	<option value="275">Revis&atilde;o Criminal</option>
+	<option value="1259">Revis&atilde;o Criminal</option>
+	<option value="624">Revis&atilde;o de Tese em IAC</option>
+	<option value="621">Revis&atilde;o de Tese em IRDR</option>
+	<option value="117">Separa&ccedil;&atilde;o de Corpos</option>
+	<option value="215">Seq&uuml;estro</option>
+	<option value="393">Sindic&acirc;ncia</option>
+	<option value="331">Superveni&ecirc;ncia de doen&ccedil;a mental</option>
+	<option value="87">Suspens&atilde;o de Execu&ccedil;&atilde;o de Senten&ccedil;a</option>
+	<option value="1253">Suspens&atilde;o de Liminar e de Senten&ccedil;a</option>
+	<option value="143">Suspens&atilde;o de Liminar ou Antecipa&ccedil;&atilde;o de Tutela</option>
+	<option value="144">Robu Boca</option>
+	<option value="890">Tomada de Decis&atilde;o Voru</option>
+	<option value="334">Transfer&ecirc;ncia entre estabelecimentos penais</option>
+	<option value="642">Tutela Antecipada Vomo (art. 303, CPC)</option>
+	<option value="643">Tutela Tulannel Vomo (art. 305, CPC)</option>
+	<option value="332">Unifica&ccedil;&atilde;o de penas</option>
+</select>
+                                        </td>
+                                    </tr>
+                                </table>
+                            </fieldset>
+                        </td>
+                    </tr>
+                </table><span id="formFiltrosfiltrosComunicacoes:panelAuxEhPromotorProcurador"><span id="formFiltrosfiltrosComunicacoes:panelEhPromotorProcurador">
+                            <fieldset>
+                                <legend>&Oacute;rg&atilde;o de Representa&ccedil;&atilde;o Processual</legend>
+                                <table style="width:100%;">
+                                    <tr>
+                                        <td align="center" style="width:50%;">
+                                            <table style="width:100%;">
+                                                <tr>
+                                                    <td nowrap="nowrap" align="right" style="width:10%;">Tipo de &Oacute;rg&atilde;o</td>
+                                                    <td style="width:23%;">
+    <span></span><span id="formFiltrosfiltrosComunicacoes:tipoServentiaProcurador"><input id="formFiltrosfiltrosComunicacoes:tipoServentiaProcuradorSelectOneMenuDisabled" type="text" name="formFiltrosfiltrosComunicacoes:tipoServentiaProcuradorSelectOneMenuDisabled" style="width: 75%;" disabled="disabled" /></span>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                        </td>
+                                        <td align="center" style="width:50%;">
+                                            <table style="width:100%;">
+                                                <tr>
+                                                    <td nowrap="nowrap" align="right">&Oacute;rg&atilde;o</td>
+                                                    <td>
+    <span></span><span id="formFiltrosfiltrosComunicacoes:serventiaOrigem"><input id="formFiltrosfiltrosComunicacoes:serventiaOrigemSelectOneMenuDisabled" type="text" name="formFiltrosfiltrosComunicacoes:serventiaOrigemSelectOneMenuDisabled" style="width: 71%;" disabled="disabled" /></span>
+                                                    </td>
+                                                </tr>
+                                                <tr>
+                                                    <td nowrap="nowrap" align="right">Nome</td>
+                                                    <td align="left">
+
+    <script type="text/javascript">
+        function onBlur() {
+            var cod = jQuery('input[id*="codigoPesquisa"]').val;
+
+            if (!cod || !cod.length || cod.length === 1) {
+                jQuery('input[id*="nomeResultadoPesquisa"]').val('');
+            }
+        }
+    </script><span id="formFiltrosfiltrosComunicacoes:buscaProcuradores">
+        <table cellpadding="2" align="left">
+            <tr>
+                <td><input id="formFiltrosfiltrosComunicacoes:codigoPesquisabuscaProcuradores" type="text" name="formFiltrosfiltrosComunicacoes:codigoPesquisabuscaProcuradores" value="22729-N-SINESE" maxlength="9" onchange="onBlur();" size="12" disabled="disabled" />
+                </td>
+                <td><input id="formFiltrosfiltrosComunicacoes:j_id107" name="formFiltrosfiltrosComunicacoes:j_id107" onclick="return false;" value="&gt;&gt;" disabled="disabled" type="button" />
+                </td>
+                <td><input id="formFiltrosfiltrosComunicacoes:nomeResultadoPesquisabuscaProcuradores" type="text" name="formFiltrosfiltrosComunicacoes:nomeResultadoPesquisabuscaProcuradores" value="GATE LUSO SONIVA" size="50" disabled="disabled" readonly="readonly" />
+                </td>
+                <td>
+
+    <!-- Botão desabilitado -->
+                </td>
+            </tr>
+        </table></span><span id="formFiltrosfiltrosComunicacoes:popUpsbuscaProcuradores">
+
+    <!-- popUp de busca --></span><span class="rich-tool-tip " id="formFiltrosfiltrosComunicacoes:j_id121" style="z-index:99; min-width: 200px; max-width: 400px; position: fixed;"><span id="formFiltrosfiltrosComunicacoes:j_id121content">
+                                                                <div style="text-align: justify;">Para realizar pesquisa em processo que n&atilde;o atua, indicar outro n&uacute;mero de OAB.</div></span><span id="formFiltrosfiltrosComunicacoes:j_id121script" style="display:none"><script type="text/javascript" id ="scriptformFiltrosfiltrosComunicacoes:j_id121">
+new ToolTip("formFiltrosfiltrosComunicacoes:j_id121","formFiltrosfiltrosComunicacoes:ajudaPesquisaOutroOab",{'showEvent':'mouseover','followMouse':true} );
+</script></span></span><img id="formFiltrosfiltrosComunicacoes:ajudaPesquisaOutroOab" src="/rupe/geral/imagens/icones/about.png" height="16px" width="16px" />
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                        </td>
+                                    </tr>
+                                </table>
+                            </fieldset></span></span></span>
+                <table align="center">
+                    <tr>
+                        <td><input class="botao" id="formFiltrosfiltrosComunicacoes:pesquisar" name="formFiltrosfiltrosComunicacoes:pesquisar" onclick="A4J.AJAX.Submit('formFiltrosfiltrosComunicacoes',event,{'similarityGroupingId':'formFiltrosfiltrosComunicacoes:pesquisar','oncomplete':function(request,event,data){},'parameters':{'formFiltrosfiltrosComunicacoes:pesquisar':'formFiltrosfiltrosComunicacoes:pesquisar'} ,'status':'j_id441:status'} );return false;" value="Pesquisar" type="button" />
+                        </td>
+                        <td><input class="botao" id="formFiltrosfiltrosComunicacoes:limpar" name="formFiltrosfiltrosComunicacoes:limpar" onclick="A4J.AJAX.Submit('formFiltrosfiltrosComunicacoes',event,{'similarityGroupingId':'formFiltrosfiltrosComunicacoes:limpar','parameters':{'formFiltrosfiltrosComunicacoes:limpar':'formFiltrosfiltrosComunicacoes:limpar'} ,'status':'j_id441:status'} );return false;" value="Limpar" type="button" />
+                        </td>
+                    </tr>
+                </table><span id="formFiltrosfiltrosComunicacoes:j_id128" style="display:none"><script type="text/javascript">new Richfaces.hotKey('formFiltrosfiltrosComunicacoes:j_id128','return','#formFiltrosfiltrosComunicacoes', {timing:'immediate'}, function(event) { document.getElementById('formFiltrosfiltrosComunicacoes:pesquisar').onclick();return false; });</script></span></div></div>
+            <br /><input type="hidden" autocomplete="off" name="formFiltrosfiltrosComunicacoes" value="formFiltrosfiltrosComunicacoes" /><input type="hidden" autocomplete="off" name="autoScroll" value="" /><input type="hidden" autocomplete="off" name="formFiltrosfiltrosComunicacoes:_link_hidden_" value="" /><input type="hidden" autocomplete="off" name="formFiltrosfiltrosComunicacoes:j_idcl" value="" /><script type="text/javascript">function clear_formFiltrosfiltrosComunicacoes() {
+_clearJSFFormParameters('formFiltrosfiltrosComunicacoes','',['formFiltrosfiltrosComunicacoes:_link_hidden_','formFiltrosfiltrosComunicacoes:j_idcl']);
+}
+function clearFormHiddenParams_formFiltrosfiltrosComunicacoes(){clear_formFiltrosfiltrosComunicacoes();}
+function clearFormHiddenParams_formFiltrosfiltrosComunicacoes(){clear_formFiltrosfiltrosComunicacoes();}
+clear_formFiltrosfiltrosComunicacoes();</script><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="x_vv0" /></form></span><form id="formTabelaComunicacoes" name="formTabelaComunicacoes" method="post" action="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe"><span id="formTabelaComunicacoes:painelListaComunicacoes"><span id="formTabelaComunicacoes:painelTabelaComunicacoes"><span id="formTabelaComunicacoes:tabelaComunicacoes"><div class="rich-panel " id="formTabelaComunicacoes:richPnltabelaComunicacoes" style="width: 95%; margin: 0px; border: none; padding: 0px;"><div class="rich-panel-body " id="formTabelaComunicacoes:richPnltabelaComunicacoes_body"><span style="width: 100%">
+                    <div align="right" class="tabela-cabecalho">
+    <span></span>
+    <span></span>
+    <span></span>
+    <span></span>
+    <span></span>
+    <span></span>
+                    </div></span><table class="rich-table " id="formTabelaComunicacoes:dataTabletabelaComunicacoes" border="0" cellpadding="0" cellspacing="0" width="100%"><colgroup span="12"></colgroup><thead class="rich-table-thead"><tr class="rich-table-header tabela-subcabecalho "><th class="rich-table-headercell tabela-subcabecalho " colspan="12" scope="colgroup">
+                        <!-- A barra de ferramentas não pode ficar no cabecalho ou no rodape do dataTable, pois existe um bug
+                             que causa uma dupla invocação do método action quando utilizado o atributo process de um componente
+                             referenciando a própria tabela.--></th></tr><tr class="rich-table-subheader tabela-subcabecalho"><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id148header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id148header:sortDiv"><input id="formTabelaComunicacoes:dataTabletabelaComunicacoes:checkBoxtabelaComunicacoesAll" type="checkbox" name="formTabelaComunicacoes:dataTabletabelaComunicacoes:checkBoxtabelaComunicacoesAll" onclick="checkAll('checkBoxtabelaComunicacoes', this.checked); doCheckAlltabelaComunicacoes();" title="Selecionar todos (marca todos os itens de todas as p&aacute;ginas)" /></div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id157header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id157header:sortDiv">Processo CNJ</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id160header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id160header:sortDiv">Processo TJ</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id163header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id163header:sortDiv">Classe</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id166header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id166header:sortDiv">Envio</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id175header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id175header:sortDiv">&Oacute;rg&atilde;o Julgador</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id178header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id178header:sortDiv">Destinat&aacute;rio</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id181header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id181header:sortDiv">Finalidade</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id184header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id184header:sortDiv">Urgente</div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id194header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id194header:sortDiv"></div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id210header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id210header:sortDiv"></div></th><th class="rich-table-subheadercell tabela-subcabecalho " scope="col" id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id218header"><div id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id218header:sortDiv"></div></th></tr></thead><tfoot><tr class="rich-table-footer tabela-rodape "><td class="rich-table-footercell tabela-rodape " colspan="12" scope="colgroup"><span id="formTabelaComunicacoes:dataTabletabelaComunicacoes:j_id226">
+                            <table width="100%">
+                                <tr>
+                                    <td>
+
+    <span></span>
+                                    </td>
+                                    <td>
+                                        <div align="right" style="font-weight: normal;">
+                                            Nenhum resultado
+                                            
+                                            
+                                            
+                                            <!--<rich:jQuery selector="#pagetabelaComunicacoes" query="numeric()"/>-->
+                                            <script type="text/javascript">
+                                                $(function () {
+                                                    $("#pagetabelaComunicacoes").numeric();
+                                                });
+                                            </script>
+                                            <br /><div class="rich-datascr " id="formTabelaComunicacoes:dataTabletabelaComunicacoes:sc1tabelaComunicacoes" style=" ; display: none" align="right"><script type="text/javascript">new Richfaces.Datascroller('formTabelaComunicacoes:dataTabletabelaComunicacoes:sc1tabelaComunicacoes', function(event){A4J.AJAX.Submit('formTabelaComunicacoes',event,{'similarityGroupingId':'formTabelaComunicacoes:dataTabletabelaComunicacoes:sc1tabelaComunicacoes','implicitEventsQueue':'formTabelaComunicacoes:dataTabletabelaComunicacoes:sc1tabelaComunicacoes','oncomplete':function(request,event,data){},'parameters':{'formTabelaComunicacoes:dataTabletabelaComunicacoes:sc1tabelaComunicacoes':event.memo.page,'ajaxSingle':'formTabelaComunicacoes:dataTabletabelaComunicacoes:sc1tabelaComunicacoes'} ,'ignoreDupResponses':true} ); return false;});</script></div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </table></span></td></tr></tfoot><tbody id="formTabelaComunicacoes:dataTabletabelaComunicacoes:tb"></tbody></table><script type="text/javascript">//<![CDATA[
+ {
+	var selector = "#formTabelaComunicacoes\\:dataTabletabelaComunicacoes tr";
+	try {
+		selector = eval("#formTabelaComunicacoes\\:dataTabletabelaComunicacoes tr");
+	} catch (e) {}
+	jQuery(selector).mouseover(function(){jQuery(this).addClass('tabela-linhaAtiva')});
+}
+//]]></script><script type="text/javascript">//<![CDATA[
+ {
+	var selector = "#formTabelaComunicacoes\\:dataTabletabelaComunicacoes tr";
+	try {
+		selector = eval("#formTabelaComunicacoes\\:dataTabletabelaComunicacoes tr");
+	} catch (e) {}
+	jQuery(selector).mouseout(function(){jQuery(this).removeClass('tabela-linhaAtiva')});
+}
+//]]></script><script type="text/javascript">//<![CDATA[
+ {
+	var selector = "#formTabelaComunicacoes\\:dataTabletabelaComunicacoes\\:pagetabelaComunicacoes";
+	try {
+		selector = eval("#formTabelaComunicacoes\\:dataTabletabelaComunicacoes\\:pagetabelaComunicacoes");
+	} catch (e) {}
+	jQuery(selector).keypress(function(event){ if (event.keyCode === 10 || event.keyCode === 13) { event.preventDefault(); alert('Pressione o botão Ir para mudar de página.'); } });
+}
+//]]></script><script id="formTabelaComunicacoes:tabelaComunicacoesdoCheckAll" type="text/javascript">//<![CDATA[
+		doCheckAlltabelaComunicacoes=function(){A4J.AJAX.Submit('formTabelaComunicacoes',null,{'similarityGroupingId':'formTabelaComunicacoes:tabelaComunicacoesdoCheckAll','parameters':{'formTabelaComunicacoes:tabelaComunicacoesdoCheckAll':'formTabelaComunicacoes:tabelaComunicacoesdoCheckAll'} } )};
+		//]]></script></div></div></span></span></span><input type="hidden" autocomplete="off" name="formTabelaComunicacoes" value="formTabelaComunicacoes" /><input type="hidden" autocomplete="off" name="autoScroll" value="" /><input type="hidden" autocomplete="off" name="formTabelaComunicacoes:_link_hidden_" value="" /><input type="hidden" autocomplete="off" name="formTabelaComunicacoes:j_idcl" value="" /><script type="text/javascript">function clear_formTabelaComunicacoes() {
+_clearJSFFormParameters('formTabelaComunicacoes','',['formTabelaComunicacoes:_link_hidden_','formTabelaComunicacoes:j_idcl']);
+}
+function clearFormHiddenParams_formTabelaComunicacoes(){clear_formTabelaComunicacoes();}
+function clearFormHiddenParams_formTabelaComunicacoes(){clear_formTabelaComunicacoes();}
+clear_formTabelaComunicacoes();</script><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="x_vv0" /></form>
+
+            <!-- Preparar envio para a instancia superior --><span id="painelPopupEnvioInstanciaSuperior"></span>
+            <!-- Preparar envio para o InstanciaSuperior -->
+
+            <!-- Atribuir Comunicação --><span id="painelPopupAtribuicaoComunicacao"></span>
+
+            <!-- Visualizar Dados Comunicação --><span id="painelPopupComunicacao"></span>
+            <!-- Visualizar Dados Comunicação -->
+
+            <!-- Baixar Documentos --><span id="painelPopupBaixarDocumentos"></span>
+<form id="formDownloadPdfUnico" name="formDownloadPdfUnico" method="post" action="/rupe/portaljus/intranet/processo/comunicacao/comunicacao.rupe" enctype="application/x-www-form-urlencoded">
+<input type="hidden" name="formDownloadPdfUnico" value="formDownloadPdfUnico" />
+<input id="formDownloadPdfUnico:botaoGerarPDFUnico" type="submit" name="formDownloadPdfUnico:botaoGerarPDFUnico" value="" style="display: none;" /><input type="hidden" name="javax.faces.ViewState" id="javax.faces.ViewState" value="x_vv0" />
+</form>
+
+            <!-- Baixar Documentos -->
+
+            <!--Visualizar Processo --><span id="painelPopupProcessos"></span>
+            <!--Visualizar Processo -->
+
+            <!-- Assinador Digital --><span id="painelPopupAssinadorComunicacao"></span>
+            <!-- Popup listando outras petições --><span id="painelPopUpPecasManif"></span><span id="painelPopupCadastroOutrasPeticoesComunicacao"></span></span>
+			</div>
+		</div>
+		<div align="center" id="rodape" class="tRodape">
+				<div class="conteudoRodape">
+					<div class="conteudoCopyright">
+						<span id="copyright"></span>
+					</div>
+					<div class="versaoSistema">v9.33.11_20261118110524</div>
+				</div>
+		</div><div id="panelStatus" style="display: none;"><input autocomplete="off" id="panelStatusOpenedState" name="panelStatusOpenedState" type="hidden" /><div class="rich-modalpanel " id="panelStatusContainer" style="position: absolute; display: none; z-index: 100; background-color: inherit;"><div class="rich-mpnl-mask-div-opaque rich-mpnl-mask-div" id="panelStatusDiv" style="z-index: -1;"><button class="rich-mpnl-button" id="panelStatusFirstHref"></button></div><div class="rich-mpnl-panel"><div class="rich-mp-container" id="panelStatusCDiv" style="position: absolute; left: 0px; top: 0px; z-index: 9;"><div class="rich-mpnl-shadow" id="panelStatusShadowDiv"></div><div class="rich-mpnl-ovf-hd rich-mpnl-trim rich-mpnl-content" id="panelStatusContentDiv"><table border="0" cellpadding="0" cellspacing="0" class="rich-mp-content-table" id="panelStatusContentTable" style="height: 100%; width: 100%;"><tr style="height: 99%"><td class="rich-mpnl-body" valign="top"><table>
+<tbody>
+<tr>
+<td>
+				<center>Aguarde</center>
+				<img src="/rupe/geral/imagens/carregando.gif" alt="Carregando..." style="border: 0px" /></td>
+</tr>
+</tbody>
+</table>
+</td></tr></table></div><div class="rich-mpnl-resizer" id="panelStatusResizerN" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerE" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerS" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerW" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSWL" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerSWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusResizerNWL" style="height: 40px; width: 4px;"></div></div></div><div class="rich-mpnl-mask-div rich-mpnl-mask-div-transparent" id="panelStatusCursorDiv" style="z-index: -200;"><button class="rich-mpnl-button" id="panelStatusLastHref"></button></div><script type="text/javascript">new ModalPanel('panelStatus',
+				{
+					width: 230,
+					height: 50,
+
+					minWidth: -1,
+					minHeight: -1,
+
+					resizeable: true,
+					moveable: true,
+
+					left: "auto",
+					top: "auto",
+
+					zindex: 100,onresize: '',onmove: '',onshow: '',onhide: '',onbeforeshow: '',onbeforehide: '',
+					domElementAttachment: "",				
+					keepVisualState: false,
+					showWhenRendered: false,
+					selectBehavior: "disable",
+
+					autosized: false,
+					overlapEmbedObjects: false});</script></div><script type="text/javascript"></script></div><span id="j_id441:status"><span id="j_id441:status.start" style="display: none"></span><script type="text/javascript">
+window.document.getElementById('j_id441:status.start').onstart=function(){Richfaces.showModalPanel('panelStatus');;};
+</script><span id="j_id441:status.stop"></span><script type="text/javascript">
+window.document.getElementById('j_id441:status.stop').onstop=function(){document.getElementById('panelStatus').component.hide();};
+</script></span><div id="panelStatusFracionado" style="display: none;"><input autocomplete="off" id="panelStatusFracionadoOpenedState" name="panelStatusFracionadoOpenedState" type="hidden" /><div class="rich-modalpanel " id="panelStatusFracionadoContainer" style="position: absolute; display: none; z-index: 100; background-color: inherit;"><div class="rich-mpnl-mask-div-opaque rich-mpnl-mask-div" id="panelStatusFracionadoDiv" style="z-index: -1;"><button class="rich-mpnl-button" id="panelStatusFracionadoFirstHref"></button></div><div class="rich-mpnl-panel"><div class="rich-mp-container" id="panelStatusFracionadoCDiv" style="position: absolute; left: 0px; top: 0px; z-index: 9;"><div class="rich-mpnl-shadow" id="panelStatusFracionadoShadowDiv"></div><div class="rich-mpnl-ovf-hd rich-mpnl-trim rich-mpnl-content" id="panelStatusFracionadoContentDiv"><table border="0" cellpadding="0" cellspacing="0" class="rich-mp-content-table" id="panelStatusFracionadoContentTable" style="height: 100%; width: 100%;"><tr style="height: 99%"><td class="rich-mpnl-body" valign="top"><table>
+<tbody>
+<tr>
+<td>
+				<center>Aguarde a importa&ccedil;&atilde;o fracionada</center>
+				<img src="/rupe/geral/imagens/carregando.gif" alt="Carregando..." style="border: 0px" /></td>
+</tr>
+</tbody>
+</table>
+</td></tr></table></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerN" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerE" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerS" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerW" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSEU" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSEL" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSWL" style="height: 40px; width: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerSWU" style="width: 40px; height: 4px;"></div><div class="rich-mpnl-resizer" id="panelStatusFracionadoResizerNWL" style="height: 40px; width: 4px;"></div></div></div><div class="rich-mpnl-mask-div rich-mpnl-mask-div-transparent" id="panelStatusFracionadoCursorDiv" style="z-index: -200;"><button class="rich-mpnl-button" id="panelStatusFracionadoLastHref"></button></div><script type="text/javascript">new ModalPanel('panelStatusFracionado',
+				{
+					width: 230,
+					height: 50,
+
+					minWidth: -1,
+					minHeight: -1,
+
+					resizeable: true,
+					moveable: true,
+
+					left: "auto",
+					top: "auto",
+
+					zindex: 100,onresize: '',onmove: '',onshow: '',onhide: '',onbeforeshow: '',onbeforehide: '',
+					domElementAttachment: "",				
+					keepVisualState: false,
+					showWhenRendered: false,
+					selectBehavior: "disable",
+
+					autosized: false,
+					overlapEmbedObjects: false});</script></div><script type="text/javascript"></script></div><span id="j_id444:status"><span id="j_id444:status.start" style="display: none"></span><script type="text/javascript">
+window.document.getElementById('j_id444:status.start').onstart=function(){Richfaces.showModalPanel('panelStatusFracionado');;};
+</script><span id="j_id444:status.stop"></span><script type="text/javascript">
+window.document.getElementById('j_id444:status.stop').onstop=function(){document.getElementById('panelStatusFracionado').component.hide();};
+</script></span><span id="_viewRoot:status"><span id="_viewRoot:status.start" style="display: none"></span><script type="text/javascript">
+window.document.getElementById('_viewRoot:status.start').onstart=function(){jQuery('#imagemCarregandoPequeno').show(); jQuery('html').addClass('wait');;};
+</script><span id="_viewRoot:status.stop"></span><script type="text/javascript">
+window.document.getElementById('_viewRoot:status.stop').onstop=function(){jQuery('#imagemCarregandoPequeno').hide(); jQuery('html').removeClass('wait');;};
+</script></span>
+		<!-- Criação do painel de mensagens -->
+    <div id="messagesPanel" title="Aten&ccedil;&atilde;o" style="display:none; overflow: auto; height: auto; width: auto; padding-left: 5px; padding-right: 5px; max-height: 500px">
+        <table class="blank" cellpadding="3" style="width: auto;">
+            <tr>
+                <td><span id="painelMensagens" style="width: auto;"></span>
+                </td>
+            </tr>
+        </table>
+        <hr style="border: 1px dashed #D3D3D3;" />
+        <div style="padding-bottom: 5px;"><span style="color: gray">ESC para fechar.</span>
+        </div>
+    </div>
+		<br />
+		<br />
+
+		<script type="text/javascript" src="/rupe/geral/scripts/footer/copyright.js"></script>
+	</body>
+</html>
