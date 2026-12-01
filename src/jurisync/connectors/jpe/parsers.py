@@ -308,10 +308,10 @@ def _headers(table):
 
 def find_grid(html, *candidates):
     """The innermost table whose header row has every header (normalized) of the first candidate one has, or ``None``."""
-    tables = [(table, _headers(table)[1]) for table in soup_of(html).find_all("table")]
     for required in candidates:
         best = None
-        for table, headers in tables:
+        for table in soup_of(html).find_all("table"):
+            _, headers = _headers(table)
             if headers and all(name in headers for name in required) and (best is None or best in table.parents):
                 best = table  # document order: a table nested in the current best is more specific
         if best is not None:

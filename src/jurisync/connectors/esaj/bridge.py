@@ -256,12 +256,13 @@ class BrowserBridge:
     # --- targets -------------------------------------------------------------------------------------------------
 
     @contextlib.contextmanager
-    def _tab(self, host, prefix, cookies):
+    def _tab(self, config, cookies, prefix=None):
         """A tab of our own on the court host (the user's tabs are never navigated), with the session cookies in it.
 
         Leaving it closes the tab; in a browser that outlives the call, the session cookies are deleted first.
         """
         endpoint = self.start()
+        host, prefix = config.host, prefix or consultation(config.key)
         target = _json(f"{endpoint}/json/new?{urllib.parse.quote(f'https://{host}/{prefix}/open.do')}", "PUT")
         tab = CdpTarget(target["webSocketDebuggerUrl"], timeout=self.timeout)
         injected = []
@@ -287,7 +288,7 @@ class BrowserBridge:
             raise BrowserBridgeError("Browser bridge is off")
         config = portals.esaj(portal)
         prefix = consultation(config.key)
-        with self._tab(config.host, prefix, cookies) as tab:
+        with self._tab(config, cookies, prefix) as tab:
             tab.call("Page.navigate", {"url": f"https://{config.host}/{prefix}/open.do"})
             self._wait_until(
                 tab,
@@ -315,7 +316,7 @@ class BrowserBridge:
             raise BrowserBridgeError("Browser bridge received a URL outside the portal")
         if not parts.path.endswith(_ALLOWED_SUFFIXES):
             raise BrowserBridgeError("Browser bridge received an unexpected endpoint")
-        with self._tab(config.host, consultation(config.key), cookies) as tab:
+        with self._tab(config, cookies) as tab:
             tab.call("Page.navigate", {"url": url})
             self._wait_until(
                 tab, "document.readyState", lambda state: state == "complete", 0.3, "The page did not finish loading"
