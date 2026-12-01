@@ -34,6 +34,20 @@ def _js_bool(value):
     return "true" if value else "false"
 
 
+def _columns(sortable, searchable=None):
+    """DataTables' five fields per column, in the screens' order; ``searchable`` None follows ``sortable``."""
+    pairs = []
+    for index, flag in enumerate(sortable):
+        pairs += [
+            (f"mDataProp_{index}", str(index)),
+            (f"sSearch_{index}", ""),
+            (f"bRegex_{index}", "false"),
+            (f"bSearchable_{index}", _js_bool(flag if searchable is None else searchable)),
+            (f"bSortable_{index}", _js_bool(flag)),
+        ]
+    return pairs
+
+
 def positive_integer(value, name, maximum):
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
         raise ValueError(f"{name} must be between 1 and {maximum}")
@@ -65,17 +79,7 @@ def table_path(kind, *, page=1, pageSize=50, search="", sortColumn=None, sortDir
         "search": search,
         "report_url": f"report/{kind}",
     }
-    for index, sortable in enumerate(table["sortable"]):
-        query.update(
-            {
-                f"mDataProp_{index}": str(index),
-                f"sSearch_{index}": "",
-                f"bRegex_{index}": "false",
-                f"bSearchable_{index}": _js_bool(sortable),
-                f"bSortable_{index}": _js_bool(sortable),
-            }
-        )
-    pairs = list(query.items())
+    pairs = list(query.items()) + _columns(table["sortable"])
     if kind == "customers":
         extra = dict.fromkeys(("type", "state", "city", "partner_id", "date_from", "date_until"), "")
     else:
@@ -154,17 +158,7 @@ def build_activities_body(
     }
     if responsibleIds:
         body["enable_multiple"] = "1"
-    for index, sortable in enumerate(ACTIVITY_SORTABLE):
-        body.update(
-            {
-                f"mDataProp_{index}": str(index),
-                f"sSearch_{index}": "",
-                f"bRegex_{index}": "false",
-                f"bSearchable_{index}": "true",
-                f"bSortable_{index}": _js_bool(sortable),
-            }
-        )
-    pairs = list(body.items())
+    pairs = list(body.items()) + _columns(ACTIVITY_SORTABLE, searchable=True)
     pairs += [("multiple_users_id[]", str(user)) for user in responsibleIds]
     pairs += [("priority[]", str(priority)) for priority in priorities]
     pairs += [("groups_id[]", str(group)) for group in groupIds]
@@ -219,14 +213,7 @@ def build_publications_query(
         ("iDisplayStart", str((page - 1) * pageSize)),
         ("iDisplayLength", str(pageSize)),
     ]
-    for index in range(columns):
-        pairs += [
-            (f"mDataProp_{index}", str(index)),
-            (f"sSearch_{index}", ""),
-            (f"bRegex_{index}", "false"),
-            (f"bSearchable_{index}", "true"),
-            (f"bSortable_{index}", "true" if index in PUBLICATION_SORTABLE else "false"),
-        ]
+    pairs += _columns([index in PUBLICATION_SORTABLE for index in range(columns)], searchable=True)
     pairs += [
         ("sSearch", ""),
         ("bRegex", "false"),

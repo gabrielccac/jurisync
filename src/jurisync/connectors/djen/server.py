@@ -46,6 +46,13 @@ def as_text(items, declared, pages, complete, formato, text_limit, merged=0):
 
 
 OAB_VARIANTS_HELP = "true: also OAB suffixes -A -B -E -N -O -S, merged; false: exact numeroOab."
+Inicio = Annotated[date, Field(description="YYYY-MM-DD.")]
+Fim = Annotated[date, Field(description="YYYY-MM-DD, inclusive.")]
+Meio = Annotated[Literal["D", "E"] | None, Field(description="'D' = Diário, 'E' = eletrônico.")]
+Compact = Annotated[bool, Field(description="Routing fields + one text copy.")]
+TextLimit = Annotated[int, Field(ge=0, le=100_000, description="Max chars per text when compact; 0 = no cut.")]
+Formato = Annotated[Literal["json", "linhas", "resumo"], Field(description=FORMAT_HELP)]
+OabVariants = Annotated[bool, Field(description=OAB_VARIANTS_HELP)]
 MAX_SAVED_WINDOW_DAYS = 31
 MAX_PARALLEL_SEARCHES = 4
 
@@ -138,11 +145,8 @@ def create_server():
         annotations=READ_ONLY,
     )
     def search_communications(
-        inicio: Annotated[
-            date,
-            Field(description="YYYY-MM-DD."),
-        ],
-        fim: Annotated[date, Field(description="YYYY-MM-DD, inclusive.")],
+        inicio: Inicio,
+        fim: Fim,
         numeroOab: Annotated[
             Annotated[str, DIGITS_AS_TEXT, Field(pattern=r"(?i)^\d+(?:-[ABENOS])?$")] | None,
             Field(
@@ -172,10 +176,7 @@ def create_server():
                 description="Digits only, no punctuation.",
             ),
         ] = None,
-        meio: Annotated[
-            Literal["D", "E"] | None,
-            Field(description="'D' = Diário, 'E' = eletrônico."),
-        ] = None,
+        meio: Meio = None,
         tribunal: Annotated[
             Annotated[str, Field(pattern=r"(?i)^[A-Z0-9]+$")] | None,
             Field(
@@ -184,20 +185,10 @@ def create_server():
         ] = None,
         pagina: Annotated[int, Field(ge=1)] = 1,
         itens: Annotated[int, Field(ge=5, le=50)] = 10,
-        compact: Annotated[bool, Field(description="Routing fields + one text copy.")] = False,
-        textLimit: Annotated[
-            int,
-            Field(
-                ge=0,
-                le=100_000,
-                description="Max chars per text when compact; 0 = no cut.",
-            ),
-        ] = 0,
-        formato: Annotated[
-            Literal["json", "linhas", "resumo"],
-            Field(description=FORMAT_HELP),
-        ] = "json",
-        oabVariants: Annotated[bool, Field(description=OAB_VARIANTS_HELP)] = True,
+        compact: Compact = False,
+        textLimit: TextLimit = 0,
+        formato: Formato = "json",
+        oabVariants: OabVariants = True,
     ) -> dict[str, Any]:
         params = {
             "dataDisponibilizacaoInicio": inicio.isoformat(),
@@ -317,21 +308,19 @@ def create_server():
         annotations=READ_ONLY,
     )
     def search_saved(
-        inicio: Annotated[date, Field(description="YYYY-MM-DD.")],
-        fim: Annotated[date, Field(description="YYYY-MM-DD, inclusive.")],
+        inicio: Inicio,
+        fim: Fim,
         tribunal: Annotated[
             Annotated[str, Field(pattern=r"(?i)^[A-Z0-9]+$")] | None,
             Field(description="Overrides each search's court."),
         ] = None,
-        meio: Annotated[Literal["D", "E"] | None, Field(description="'D' = Diário, 'E' = eletrônico.")] = None,
+        meio: Meio = None,
         pagina: Annotated[int, Field(ge=1)] = 1,
         itens: Annotated[int, Field(ge=5, le=50, description="Per search.")] = 50,
-        compact: Annotated[bool, Field(description="Routing fields + one text copy.")] = True,
-        textLimit: Annotated[
-            int, Field(ge=0, le=100_000, description="Max chars per text when compact; 0 = no cut.")
-        ] = 1500,
-        formato: Annotated[Literal["json", "linhas", "resumo"], Field(description=FORMAT_HELP)] = "json",
-        oabVariants: Annotated[bool, Field(description=OAB_VARIANTS_HELP)] = True,
+        compact: Compact = True,
+        textLimit: TextLimit = 1500,
+        formato: Formato = "json",
+        oabVariants: OabVariants = True,
     ) -> dict[str, Any]:
         text_view = formato != "json"
         with tool_errors("DJEN"):
