@@ -15,6 +15,7 @@ from jurisync.connectors.advbox import parsers, server
 from jurisync.connectors.advbox.client import AdvboxClient, UnconfirmedWriteError, dedupe_marker
 from jurisync.connectors.advbox.documents import AdvboxDocuments, is_download_url, saved_folder_name
 from jurisync.connectors.advbox.session import AdvboxSession
+from jurisync.core import credentials
 from jurisync.core.documents_dir import resolve_saved_folder
 from tests.connectors.advbox.helpers import WRITE_ENV, fake_session, listed_tools, tool
 
@@ -354,6 +355,69 @@ class DocumentsFollowTheCurrentSession(unittest.TestCase):
             "not-a-url",
         ):
             self.assertFalse(is_download_url(bad), bad)
+
+
+class DefaultPortIsTheSameOrigin(unittest.TestCase):
+    """``https://host`` and ``https://host:443`` are one ADVBOX origin for the file links and their redirects (#118);
+    another host still gets no cookie."""
+
+    def response(self, status, location=None, body=b"ok"):
+        response = mock.Mock(status_code=status, headers={"location": location} if location else {})
+        response.iter_content.return_value = [body]
+        return response
+
+    def fetch(self, base, url, responses):
+        session = AdvboxSession()
+        self.addCleanup(session.close)
+        session.jar = {"advbox_session": {"value": "s1"}}
+        sent = []
+
+        @contextlib.contextmanager
+        def stream(_method, current, *, headers, **kwargs):
+            sent.append((current, headers))
+            yield responses.pop(0)
+
+        with (
+            credentials.scope("office", {"ADVBOX_BASE_URL": base}),
+            mock.patch.object(session.http, "stream", stream),
+        ):
+            content = AdvboxDocuments(mock.Mock(session=session))._fetch_bytes(url, "a file", 10)
+        return content, sent
+
+    def test_a_file_link_with_or_without_the_default_port_is_accepted(self):
+        for base, link in (
+            ("https://app.advbox.com.br", "https://app.advbox.com.br:443/files/1/a.pdf"),
+            ("https://app.advbox.com.br:443", "https://app.advbox.com.br/files/1/a.pdf"),
+            ("https://app.advbox.com.br", "https://APP.advbox.com.br/files/1/a.pdf"),
+            ("https://[2001:db8::1]", "https://[2001:DB8::1]:443/files/1/a.pdf"),
+        ):
+            with self.subTest(base=base, link=link), credentials.scope("office", {"ADVBOX_BASE_URL": base}):
+                self.assertTrue(is_download_url(link))
+        with credentials.scope("office", {"ADVBOX_BASE_URL": "https://app.advbox.com.br"}):
+            self.assertFalse(is_download_url("https://app.advbox.com.br:8443/files/1/a.pdf"))
+            self.assertFalse(is_download_url("https://app.advbox.com.br:0/files/1/a.pdf"))
+            self.assertFalse(is_download_url("http://app.advbox.com.br/files/1/a.pdf"))
+
+    def test_a_redirect_between_the_two_forms_keeps_the_cookie(self):
+        for base in ("https://app.advbox.com.br", "https://[2001:db8::1]"):
+            with self.subTest(base=base):
+                initial = f"{base}/files/1/a.pdf"
+                target = f"{base}:443/files/1/b.pdf"
+                content, sent = self.fetch(base, initial, [self.response(302, target), self.response(200)])
+                self.assertEqual(content, b"ok")
+                cookie = {"Cookie": "advbox_session=s1"}
+                self.assertEqual(sent, [(initial, cookie), (target, cookie)])
+
+    def test_a_redirect_to_another_origin_drops_the_cookie(self):
+        for base, target in (
+            ("https://app.advbox.com.br:443", "https://bucket.example.invalid/a.pdf?sig=x"),
+            ("https://app.advbox.com.br", "https://app.advbox.com.br:0/files/1/b.pdf"),
+            ("https://[2001:db8::1]:8443", "https://[2001:db8::1:8443]/files/1/b.pdf"),
+        ):
+            with self.subTest(base=base, target=target):
+                initial = f"{base}/files/1/a.pdf"
+                _, sent = self.fetch(base, initial, [self.response(302, target), self.response(200)])
+                self.assertEqual(sent, [(initial, {"Cookie": "advbox_session=s1"}), (target, {})])
 
 
 class SaveFolderNames(unittest.TestCase):
