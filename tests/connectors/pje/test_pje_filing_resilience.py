@@ -538,3 +538,19 @@ class ServerResumeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuthorEditorPartialPanelTest(unittest.TestCase):
+    def test_edit_link_without_action_is_a_runtime_error_even_in_a_form_without_id(self):
+        # make_author_address reloads the party panel on RuntimeError; a KeyError for the missing form id would skip
+        # that reload. The link's A4J action is read first, as before the Transport.submit cleanup.
+        from jurisync.connectors.pje.filing.author import AuthorMixin
+
+        html = (
+            '<div id="poloAtivoDatalistDiv"><form><table><tr class="rich-table-row"><td>Autora Exemplo 000.000.001-91'
+            '<a id="x:0:gridPartesPoloAtivoEdit">editar</a></td></tr></table></form></div>'
+        )
+        client = SimpleNamespace(ajax=mock.Mock())
+        with self.assertRaises(RuntimeError):
+            AuthorMixin._author_address_editor(client, "draft", "000.000.001-91", "Autora Exemplo", html)
+        client.ajax.assert_not_called()

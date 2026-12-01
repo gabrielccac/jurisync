@@ -166,7 +166,10 @@ class AuthorMixin:
             raise RuntimeError(f"Expected one editable author matching name and CPF, got {len(matches)}")
         link = matches[0]
         form = link.find_parent("form")
-        html = self.submit(UPDATE_URL, html, jsf.form_fields(html, form["id"]), link)
+        # The link's A4J action is read before the form id, as before: a link without one is a RuntimeError, which
+        # make_author_address answers by reloading the party panel.
+        container, action = jsf.ajax_event(link)
+        html = self.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
         soup = BeautifulSoup(html, "html.parser")
         details = soup.find("form", id="formInserirParteProcesso")
         if details is None or not name_matches(
