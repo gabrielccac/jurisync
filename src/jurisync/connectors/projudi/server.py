@@ -24,12 +24,13 @@ from jurisync.connectors.projudi import base, common, tjam, tjba, tjgo, tjpr
 from jurisync.connectors.projudi.base import public_file
 from jurisync.core import intimacao
 from jurisync.core.documents import MAX_DOCUMENTS
-from jurisync.core.errors import NotSupported
+from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.mcp import (
     MAY_GIVE_CIENCIA,
     READ_ONLY,
     JurisyncServer,
     serve,
+    tool_error,
     tool_errors,
 )
 from jurisync.core.responses import DATES, ENVELOPE, fitted, more_pages
@@ -45,6 +46,8 @@ TJAM, TJPR, TJRR = "tjam-1g", "tjpr-projudi-1g", "tjrr-1g"
 MESA = (TJPR, TJRR, TJAM)
 # Portals whose adapter lists the desk's intimações and processes.
 LISTS = ("tjgo-1g", *MESA)
+# The tool argument behind each desk-list option, as the agent sent it.
+DESK_ARGUMENTS = {"max_pages": "maxPages"}
 CIENCIA_INFO = (
     "Ciência: reading a document of a process with a communication awaiting ciência (projudi_list_intimacoes) may "
     "register it and start the deadline; the read is never refused. The pending lists are checked first and the "
@@ -383,7 +386,14 @@ def create_server(keys=None):
         def desk_only(portal, **options):
             given = {name: value for name, value in options.items() if value is not None}
             if given and portals.projudi(portal).key not in MESA:
-                raise ValueError(f"{', '.join(given)} do not apply to {portal}: it has no desk lists")
+                names = ", ".join(DESK_ARGUMENTS.get(name, name) for name in given)
+                raise tool_error(
+                    "Projudi",
+                    InputError(
+                        f"{names} do not apply to {portal}: it has no Mesa do advogado or desk lists; "
+                        "call again without them"
+                    ),
+                )
             if "instances" in given:
                 given["instances"] = tuple(dict.fromkeys(given["instances"]))
             return given
@@ -512,8 +522,11 @@ def create_server(keys=None):
             offset: Annotated[int, list_offset] = 0,
         ) -> dict[str, Any]:
             if portals.projudi(portal).key not in MESA:
-                raise ValueError(
-                    f"{portal} has no Mesa do advogado: projudi_list_movimentacoes is for {', '.join(MESA)}"
+                raise tool_error(
+                    "Projudi",
+                    InputError(
+                        f"{portal} has no Mesa do advogado: projudi_list_movimentacoes is for {', '.join(MESA)}"
+                    ),
                 )
             options = {"max_pages": maxPages} if maxPages else {}
 

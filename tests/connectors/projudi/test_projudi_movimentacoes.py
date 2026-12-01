@@ -155,7 +155,30 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(desk.list_recent_movements.call_args.kwargs, {"max_pages": 8})
 
     def test_tjgo_has_no_desk(self):
-        self.assertTrue(self.call({"portal": "tjgo-1g"}).is_error)
+        answer = self.call({"portal": "tjgo-1g"})
+        self.assertTrue(answer.is_error)
+        self.assertIn("[invalid_input] Projudi: tjgo-1g has no Mesa do advogado", answer.content[0].text)
+
+
+class DeskArgumentsTest(unittest.TestCase):
+    """A desk-list argument on TJGO (no Mesa do advogado) is the agent's input error, named as the tool takes it, and
+    nothing is read from the portal."""
+
+    def setUp(self):
+        serve(self)
+
+    def test_max_pages_on_tjgo_is_an_input_error(self):
+        adapter = mock.Mock()
+        with mock.patch.dict(server.ADAPTERS, {"tjgo": adapter}):
+            for tool in ("projudi_list_processes", "projudi_list_intimacoes", "projudi_list_audiencias"):
+                with self.subTest(tool=tool):
+                    answer = call_tool(tool, {"portal": "tjgo-1g", "maxPages": 2})
+                    self.assertTrue(answer.is_error)
+                    text = answer.content[0].text
+                    self.assertIn("[invalid_input] Projudi: maxPages do not apply to tjgo-1g", text)
+                    self.assertIn("quem resolve: agente", text)
+        adapter.assert_not_called()
+        self.assertEqual(adapter.method_calls, [])
 
 
 if __name__ == "__main__":
