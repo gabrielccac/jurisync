@@ -132,8 +132,9 @@ def wait_for_step(driver, timeout=25):
 
 def panel_link(html, page_url):
     """The lawyer panel link of a logged-in eproc page, wherever the login landed."""
+    soup = BeautifulSoup(html, "html.parser")
     for name in ("painel_adv_listar", "painel_advogado_listar"):
-        link = BeautifulSoup(html, "html.parser").select_one(f'a[href*="acao={name}"]')
+        link = soup.select_one(f'a[href*="acao={name}"]')
         if link:
             return urllib.parse.urljoin(page_url, html_lib.unescape(link["href"]))
     return None
@@ -155,10 +156,7 @@ def submit_captcha(driver):
             driver.click("button:contains('Enviar')")
             return
         except _selenium_errors().UnexpectedAlertPresentException:
-            try:
-                driver.switch_to.alert.accept()
-            except Exception:  # noqa: BLE001 - the alert closed itself
-                pass
+            dismiss_alert(driver)
             time.sleep(1.5)
         except Exception:  # noqa: BLE001 - retried; the last attempt raises
             if attempt == 4:
@@ -340,35 +338,30 @@ def login(username, password, account, *, portal, certificate=False):
             step = _answer_otp(driver, _classic_cert_login(driver, config), account)
             if step != "panel":
                 raise RuntimeError(f"Unexpected eproc login step after the certificate: {step}")
-            session = session_from_cookies(driver.get_cookies())
-            if not any(cookie.name == "PHPSESSID" for cookie in session.cookies.jar):
-                session.close()
-                raise RuntimeError("Authenticated panel loaded without a PHPSESSID cookie")
-            return session, driver.page_source, driver.get_current_url()
-        if _fill_field(driver, LOGIN_FIELDS["username"], username, timeout=20) is None:
-            raise RuntimeError("Could not find the portal login fields")
-        if _fill_field(driver, LOGIN_FIELDS["password"], password, timeout=20) is None:
-            raise RuntimeError("Could not find the portal login fields")
-        submit = next((selector for selector in LOGIN_FIELDS["submit"] if has(driver, selector, 1)), None)
-        if not submit:
-            raise RuntimeError("Could not find the portal login button")
-        driver.click(submit)
-        time.sleep(1)
+        else:
+            if _fill_field(driver, LOGIN_FIELDS["username"], username, timeout=20) is None:
+                raise RuntimeError("Could not find the portal login fields")
+            if _fill_field(driver, LOGIN_FIELDS["password"], password, timeout=20) is None:
+                raise RuntimeError("Could not find the portal login fields")
+            submit = next((selector for selector in LOGIN_FIELDS["submit"] if has(driver, selector, 1)), None)
+            if not submit:
+                raise RuntimeError("Could not find the portal login button")
+            driver.click(submit)
+            time.sleep(1)
 
-        step = pass_captcha(driver, wait_for_step(driver))
-        if step == "home":
-            step = open_panel(driver)
-        if step == "login":
-            hint = page_hint(driver)
-            raise LoginRejected("eproc rejected the username/password" + (f" (page: {hint})" if hint else ""))
-        if step == "otp":
-            step = _answer_otp(driver, step, account)
+            step = pass_captcha(driver, wait_for_step(driver))
+            if step == "home":
+                step = open_panel(driver)
             if step == "login":
-                raise RuntimeError("eproc returned to login after OTP submission")
+                hint = page_hint(driver)
+                raise LoginRejected("eproc rejected the username/password" + (f" (page: {hint})" if hint else ""))
+            if step == "otp":
+                step = _answer_otp(driver, step, account)
+                if step == "login":
+                    raise RuntimeError("eproc returned to login after OTP submission")
 
-        if step != "panel":
-            raise RuntimeError(f"Unexpected eproc login step: {step}")
-
+            if step != "panel":
+                raise RuntimeError(f"Unexpected eproc login step: {step}")
         session = session_from_cookies(driver.get_cookies())
         if not any(cookie.name == "PHPSESSID" for cookie in session.cookies.jar):
             session.close()

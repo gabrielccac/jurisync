@@ -89,8 +89,8 @@ def _follow(session, response, host, signer_factory, trail):
                 raise RuntimeError(f"login_cert.php answered HTTP {cert.status} without a redirect")
             nxt = cert.location
             trail.append(_acao(nxt) or urlsplit(nxt).path)
-            if "erro" in dict(parse_qsl(urlsplit(nxt).query)):
-                raise RuntimeError(f"eproc refused the A3 certificate ({dict(parse_qsl(urlsplit(nxt).query))['erro']})")
+            if "erro" in (query := dict(parse_qsl(urlsplit(nxt).query))):
+                raise RuntimeError(f"eproc refused the A3 certificate ({query['erro']})")
             response = session.get(nxt, impersonate="chrome", timeout=60, allow_redirects=False)
             continue
         trail.append(_acao(url) or urlsplit(url).path)

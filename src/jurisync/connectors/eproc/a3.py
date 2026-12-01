@@ -49,11 +49,6 @@ def _store_cookies(session, response, host):
         session.cookies.set(name, value, domain=host, path="/")
 
 
-def _form(text, form_id=None):
-    soup = BeautifulSoup(text, "html.parser")
-    return soup.find("form", id=form_id) if form_id else soup.find("form")
-
-
 def eproc_message(url, text):
     """The reason eproc gives for refusing a login (``msg`` query or the page's error box)."""
     query = urlsplit(url).query
@@ -82,12 +77,12 @@ def _keycloak_x509(session, page, mtls_host, signer):
     if not response.certificate_sent:
         raise RuntimeError(f"{mtls_host} did not ask for the certificate")
     _store_cookies(session, response, auth.hostname)
-    form = _form(response.text, keycloak.X509_FORM)
+    form = keycloak.find_form(response.text, keycloak.X509_FORM)
     if response.status in {301, 302, 303} and response.location:
         return session.get(response.location, impersonate="chrome", timeout=60)
     if form is None or not form.get("action"):
         reason = eproc_message(response.url, response.text)
-        if not reason and _form(response.text, keycloak.LOGIN_FORM) is not None:
+        if not reason and keycloak.find_form(response.text, keycloak.LOGIN_FORM) is not None:
             reason = "the certificate was read, but no user of this portal is linked to it (register the CPF first)"
             raise LoginRejected(f"Keycloak did not accept the certificate: {reason}", reason="not_registered")
         raise RuntimeError("Keycloak did not accept the certificate" + (f": {reason}" if reason else ""))
@@ -107,7 +102,7 @@ def _submit_otp(session, response, portal):
     return answer_code(
         response,
         lambda: portal_totp_account(portal),
-        lambda page: _form(page.text, keycloak.OTP_FORM),
+        lambda page: keycloak.find_form(page.text, keycloak.OTP_FORM),
         submit,
         label="eproc",
     )
