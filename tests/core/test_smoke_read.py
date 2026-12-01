@@ -126,19 +126,108 @@ def test_a_ciencia_given_fails_and_stops_the_portals_reads(monkeypatch):
     assert "fake_counters" not in [name for name, _ in calls]
 
 
-def test_kept_serves_the_verified_session_and_logs_in_nowhere_else():
+def test_kept_serves_the_verified_session_and_logs_in_again_only_after_the_block():
     logins, closed = [], []
+    alive = {"fresh-trf5-1g": True}
     pool = SessionPool(
         login=lambda portal: logins.append(portal) or f"pooled-{portal}",
-        refresh=lambda _portal, session: session,
+        refresh=lambda _portal, session: session if alive.get(session, True) else None,
         close=closed.append,
+        revalidate_after=-1,
     )
     with pool.kept("trf5-1g", lambda portal: f"fresh-{portal}"):
         assert pool.run("trf5-1g", lambda session: session) == "fresh-trf5-1g"
-        with pytest.raises(ValueError):
-            pool.run("trf1-1g", lambda session: session)  # no other login while the reads run
+        alive["fresh-trf5-1g"] = False
+        pool.only(("trf5-1g", "trf1-1g"))  # a server built inside the block does not reopen the login
+        with pytest.raises(LoginFailed):
+            pool.run("trf5-1g", lambda session: session)  # the kept session is gone: no second login, no code
     assert logins == [] and closed == ["fresh-trf5-1g"]
-    assert pool.run("trf1-1g", lambda session: session) == "pooled-trf1-1g"  # the pool logs in again afterwards
+    assert pool.run("trf5-1g", lambda session: session) == "pooled-trf5-1g"  # the pool logs in again afterwards
+
+
+def test_kept_holds_back_only_its_office_and_portal():
+    from jurisync.core import credentials
+
+    logins = []
+    pool = SessionPool(
+        login=lambda portal: logins.append((credentials.tenant(), portal)) or portal,
+        refresh=lambda _portal, session: session,
+        close=lambda _session: None,
+    )
+    with pool.kept("trf5-1g", lambda portal: f"fresh-{portal}"):
+        assert pool.run("trf1-1g", lambda session: session) == "trf1-1g"  # another portal of the same office
+        with credentials.scope("outro-escritorio", {}):
+            assert pool.run("trf5-1g", lambda session: session) == "trf5-1g"  # the same portal, another office
+    assert [portal for _tenant, portal in logins] == ["trf1-1g", "trf5-1g"]
+
+
+def test_a_pool_without_kept_logs_in_as_before():
+    pool = SessionPool(login=lambda portal: portal, refresh=lambda _portal, session: session, close=lambda _s: None)
+    pool.only(("trf5-1g",))
+    assert pool.run("trf5-1g", lambda session: session) == "trf5-1g"
+    with pytest.raises(ValueError):
+        pool.run("trf1-1g", lambda session: session)
+
+
+def test_a_ciencia_given_in_an_error_answer_stops_the_portals_reads(monkeypatch):
+    server = JurisyncServer("fake")
+    calls = []
+
+    @server.tool(name="fake_list", annotations=READ_ONLY)
+    def fake_list(portal: str) -> dict[str, Any]:
+        calls.append("fake_list")
+        raise RuntimeError(json.dumps({"success": False, "ciencia": ciencia.report(ciencia.GIVEN, "aviso")}))
+
+    @server.tool(name="fake_counters", annotations=READ_ONLY)
+    def fake_counters(portal: str) -> dict[str, Any]:
+        calls.append("fake_counters")
+        return {"success": True}
+
+    monkeypatch.setattr(smoke_read, "_answer", lambda result: {"ciencia": ciencia.report(ciencia.GIVEN, "aviso")})
+    reads = read_with(monkeypatch, server, (Step("fake_list"), Step("fake_counters")))
+    assert [(item.tool, item.status, item.code) for item in reads] == [("fake_list", "falha", "ciencia_dada")]
+    assert calls == ["fake_list"]
+
+
+def test_an_error_answer_is_read_for_its_ciencia_block():
+    from types import SimpleNamespace
+
+    block = {"success": False, "ciencia": ciencia.report(ciencia.GIVEN, "aviso")}
+    error = SimpleNamespace(structured_content=None, content=[SimpleNamespace(text=json.dumps(block))])
+    assert smoke_read.ciencia_states(smoke_read._answer(error)) == {"dada"}
+
+
+def test_the_saved_json_keeps_only_codes_allowed_counts_and_times(tmp_path):
+    portal_text = "Alerta do CAS: Fulana de Tal, OAB 12345, sem acesso"
+    answer = {
+        "processNumber": 8001234520264058300,  # a number that is not a count
+        "idProcesso": 99,
+        "parteNome": ["Fulana de Tal"],
+        "items": [{"situacao": "prazo_correndo", "parte": "Fulana"}, {"situacao": "texto livre do portal"}],
+        "returned": 2,
+        "total": 7,
+    }
+    read = smoke_read.Read("fake_list", "falha", "", 1.0, smoke_read.counts(answer), ("dada",))
+    hostile = smoke_read.Read("fake_list", "falha", f"[x] {portal_text}", 1.0, {"Fulana": 3}, ("x",))
+    results = [
+        smoke.Result("tjsp-1g", "password", "falha", "credentials_refused", 1.0, portal_text, "credencial recusada"),
+        smoke.Result("trf5-1g", "password_totp", "ok", "", 1.0, "", "ok", reads=(read, hostile)),
+    ]
+    saved = json.dumps([smoke.saved(result) for result in results], ensure_ascii=False)
+    for text in ("Fulana", "CAS", "12345", "8001234520264058300", "99", "texto livre"):
+        assert text not in saved
+    assert smoke.saved(results[1])["reads"][0]["counts"] == {
+        "items": 2,
+        "situacao:prazo_correndo": 1,
+        "returned": 2,
+        "total": 7,
+    }
+    assert smoke.saved(results[1])["reads"][1]["code"] == "tool_error"
+
+
+def test_a_read_code_is_never_a_portal_text():
+    assert smoke_read.code("[portal_unavailable] TJSP fora do ar", "tool_error") == "portal_unavailable"
+    assert smoke_read.code("Alerta do CAS: Fulana de Tal", "tool_error") == "tool_error"
 
 
 def test_kept_closes_a_session_the_portal_does_not_show_as_logged_in():

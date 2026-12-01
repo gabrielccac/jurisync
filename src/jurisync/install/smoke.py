@@ -41,13 +41,13 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from jurisync import customers, portals, registry
 from jurisync.core import certificate, credentials
 from jurisync.core.a3 import PinError
-from jurisync.core.session_pool import EXPLANATIONS, REFUSALS, login_reason
+from jurisync.core.session_pool import EXPLANATIONS, REASONS, REFUSALS, login_reason
 from jurisync.install import smoke_read
 
 TOTP_PERIOD = 30
@@ -85,6 +85,7 @@ SECRET_NAMES = (
     "*_PASSWORD", "*_SENHA", "*_PIN", "*_2FA_*", "*_TOTP*", "*_SECRET", "*_TOKEN", "*_KEY", "*_EMAIL", "*_USERNAME",
     "*_LOGIN", "*_CPF", "*_DEVICE_ID",
 )  # fmt: skip
+VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*(?:\|[A-Z][A-Z0-9_]*)*")  # a variable name, or alternatives: never a value
 SESSION_FILES = {"advbox": "ADVBOX_SESSION_FILE", "juridiq": "JURIDIQ_SESSION_FILE"}
 
 
@@ -107,6 +108,7 @@ class Result:
     detail: str = ""
     category: str = ""  # one of CATEGORIES
     reads: tuple = ()  # with --read, the smoke_read.Read of each step after an ok login
+    missing: tuple = ()  # the variables (names) still to set, for "credencial faltando"
 
 
 def fingerprint(kind, *values):
@@ -268,7 +270,12 @@ def missing(customer, found, only=()):
         lacking = {variable.strip() for group in setup.missing() for variable in group.split("|")}
         if lacking & set(credentials.ignored_shared[1]):
             detail += f"; estão no .env compartilhado, ignorado: jurisync-setup mover-credenciais {customer}"
-        results.append(Result(key, setup.method, "nao_testado", "login_missing", 0.0, detail, "credencial faltando"))
+        results.append(
+            Result(
+                key, setup.method, "nao_testado", "login_missing", 0.0, detail, "credencial faltando",
+                missing=tuple(setup.missing()),
+            )
+        )  # fmt: skip
     return results
 
 
@@ -463,6 +470,22 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code, clock=time.t
     return results
 
 
+def saved(result):
+    """What ``--save`` writes of a result: fixed codes, counts and times, never a text. ``detail`` (which may quote a
+    portal's message) is only shown on the terminal; a reason outside ``REASONS`` is saved as ``unexpected``."""
+    reason = result.reason if not result.reason or result.reason in REASONS else "unexpected"
+    return {
+        "target": result.target,
+        "method": result.method,
+        "status": result.status,
+        "reason": reason,
+        "seconds": result.seconds,
+        "category": result.category if result.category in CATEGORIES else "falha inesperada",
+        "reads": [smoke_read.saved(item) for item in result.reads],
+        "missing": [name for name in result.missing if VARIABLE.fullmatch(name)],
+    }
+
+
 def by_category(results):
     """``{category: [targets]}`` in the order of ``CATEGORIES``, without the empty ones."""
     groups = {name: [result.target for result in results if result.category == name] for name in CATEGORIES}
@@ -581,7 +604,7 @@ def main(argv=None, *, say=print):
         payload = {
             "customer": args.customer,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "results": [asdict(result) for result in results],
+            "results": [saved(result) for result in results],
             "summary": by_category(results),
         }
         args.save.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

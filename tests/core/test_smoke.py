@@ -573,7 +573,7 @@ def test_a_customer_without_credentials_is_listed_as_missing_and_never_logs_in_a
     assert payload["summary"] == {"credencial faltando": ["trf1-1g"]}
     (result,) = payload["results"]
     assert (result["status"], result["reason"]) == ("nao_testado", "login_missing")
-    assert "PJE_1G_PASSWORD" in result["detail"]
+    assert "TRF1_1G_PASSWORD|PJE_1G_PASSWORD" in result["missing"] and "detail" not in result
 
 
 def test_missing_lists_only_what_was_asked_and_nothing_without_a_customer(tmp_path, monkeypatch):

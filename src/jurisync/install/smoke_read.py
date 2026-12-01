@@ -13,12 +13,13 @@ the next step and dropped.
 """
 
 import asyncio
+import json
 import re
 import time
 from dataclasses import dataclass, field
 
 from jurisync import registry
-from jurisync.core import ciencia, errors
+from jurisync.core import ciencia, errors, intimacao
 from jurisync.core.mcp import error_text
 
 LIST_PAGES = {"maxPages": 1}
@@ -59,6 +60,16 @@ PLANS = {
     ),
     "tjnet": (Step("tjnet_get_panel"),),
 }
+# The only answer keys a read keeps a count of: the length of a list, a number, or a group of numbers summed. Any
+# other key (a process number, an id, a name the portal chose) is dropped, whatever its value.
+COUNT_KEYS = frozenset(
+    {
+        "returned", "total", "count", "active", "closed", "dueToday",
+        "items", "counters", "movements", "communications", "processes", "intimacoes", "instances", "lists", "oabs",
+        "panel", "menu",
+    }
+)  # fmt: skip
+CODE = re.compile(r"[a-z][a-z0-9_]{1,39}")  # an error code or an exception's class name: never a portal's text
 # Keys under which a list answer carries a process number, compared lowercased.
 NUMBER_KEYS = frozenset(
     {"processnumber", "process_number", "numeroprocesso", "numero_processo", "numero", "number", "processo", "process"}
@@ -95,22 +106,49 @@ def listed_number(value):
     return None
 
 
+def _number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def counts(answer):
-    """How many items each top-level list has, and the top-level counters (a number, or a group of numbers summed).
-    Keys are the tool's schema names; no value of the portal is kept."""
+    """The counts of an answer, only under ``COUNT_KEYS``: how many items a top-level list has, a top-level number, or
+    a group of numbers summed; and, over the items of the lists, how many are in each ``situacao``
+    (``situacao:<name>``, names of ``core.intimacao.SITUATIONS`` only). No other key and no text is kept."""
     found = {}
-    for key, value in (answer or {}).items():
+    for key, value in (answer or {}).items() if isinstance(answer, dict) else ():
+        if key not in COUNT_KEYS:
+            continue
         if isinstance(value, list):
             found[key] = len(value)
-        elif isinstance(value, int) and not isinstance(value, bool) and not re.search(r"^id|id$", key.lower()):
+            for item in value:
+                situation = item.get("situacao") if isinstance(item, dict) else None
+                if situation in intimacao.SITUATIONS:
+                    found[f"situacao:{situation}"] = found.get(f"situacao:{situation}", 0) + 1
+        elif _number(value):
             found[key] = value
-        elif (
-            isinstance(value, dict)
-            and value
-            and all(isinstance(item, int) and not isinstance(item, bool) for item in value.values())
-        ):
+        elif isinstance(value, dict) and value and all(_number(item) for item in value.values()):
             found[key] = sum(value.values())
     return found
+
+
+def code(text, fallback):
+    """The error code ``text`` starts with when it has the shape of one, else ``fallback`` (a fixed code)."""
+    found = errors.code_of(text)
+    return found if CODE.fullmatch(found) else fallback
+
+
+def _answer(result):
+    """The answer of a call as a dict: its structured content, else its text when that is JSON (an error answer)."""
+    if isinstance(result.structured_content, dict):
+        return result.structured_content
+    for item in result.content or ():
+        try:
+            value = json.loads(getattr(item, "text", "") or "")
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return {}
 
 
 def ciencia_states(value):
@@ -154,21 +192,37 @@ async def _read(server, target):
             try:
                 result = await client.call_tool(step.tool, arguments)
             except Exception as error:  # noqa: BLE001 - every failure is a result of the smoke test
-                code = errors.code_of(str(error)) or type(error).__name__
-                reads.append(Read(step.tool, "falha", code, round(time.monotonic() - began, 1)))
+                reads.append(
+                    Read(step.tool, "falha", code(str(error), "call_failed"), round(time.monotonic() - began, 1))
+                )
                 continue
             seconds = round(time.monotonic() - began, 1)
-            if result.is_error:
-                reads.append(Read(step.tool, "falha", errors.code_of(error_text(result)) or "tool_error", seconds))
-                continue
-            answer = result.structured_content or {}
+            answer = _answer(result)
             states = tuple(sorted(ciencia_states(answer)))
-            if ciencia.GIVEN in states:
+            if ciencia.GIVEN in states:  # checked first: an error answer may have opened something too
                 reads.append(Read(step.tool, "falha", "ciencia_dada", seconds, counts(answer), states))
                 break  # never on a READ_ONLY tool; if it ever happens, nothing more is read on this portal
+            if result.is_error:
+                reads.append(Read(step.tool, "falha", code(error_text(result), "tool_error"), seconds, {}, states))
+                continue
             reads.append(Read(step.tool, "ok", "", seconds, counts(answer), states))
             number = number or listed_number(answer)
     return reads
+
+
+def saved(item):
+    """What ``--save`` writes of a ``Read``: the planned tool, fixed codes, the allowed counts and the time."""
+    return {
+        "tool": item.tool,
+        "status": item.status,
+        "code": item.code if not item.code or CODE.fullmatch(item.code) else "tool_error",
+        "seconds": item.seconds,
+        "counts": counts(item.counts) | {
+            key: value for key, value in item.counts.items()
+            if key.startswith("situacao:") and key[9:] in intimacao.SITUATIONS and _number(value)
+        },
+        "ciencia": [state for state in item.ciencia if state in ciencia.STATES],
+    }  # fmt: skip
 
 
 _servers = {}
@@ -187,4 +241,4 @@ def read(built, target):
     try:
         return asyncio.run(_read(built, target))
     except Exception as error:  # noqa: BLE001 - the login was ok; the reads report their own failure
-        return [Read("*", "falha", errors.code_of(str(error)) or type(error).__name__)]
+        return [Read("*", "falha", code(str(error), "read_failed"))]
