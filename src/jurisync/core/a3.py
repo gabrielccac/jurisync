@@ -27,21 +27,21 @@ import datetime
 import getpass
 import hashlib
 import logging
+import math
 import os
 import ssl
 import sys
 import threading
 import time
 import warnings
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from pathlib import Path
 
 from cryptography import x509
-from cryptography.hazmat.primitives.serialization import Encoding
 
-from jurisync.core import credentials
-from jurisync.core.certificate import java_pkipath64, pkipath_encode
+from jurisync.core import credentials, file_lock
+from jurisync.core.certificate import java_pkipath64, pkipath64
 from jurisync.core.errors import NotEnabled
 
 log = logging.getLogger(__name__)
@@ -122,37 +122,14 @@ def lock_path():
 @contextmanager
 def token_lock():
     """One process at a time on the token (parallel MCP calls, other servers using the same A3)."""
-    path = lock_path()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        if sys.platform == "win32":
-            import msvcrt
-
-            # LK_LOCK gives up after 10 s, but the holder may be waiting for a person (the cloud A3's window): retry
-            # without blocking until the approval timeout.
-            deadline = _now() + approval_timeout()
-            while True:
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if _now() >= deadline:
-                        raise TimeoutError(
-                            "The A3 token stayed busy with another login (waiting for its authorisation?)"
-                        ) from None
-                    time.sleep(0.2)
-            try:
-                yield
-            finally:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            return
-        import fcntl
-
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    # On Windows the holder may be waiting for a person (the cloud A3's window): retry until the approval timeout.
+    wait = approval_timeout() if sys.platform == "win32" else math.inf
+    with ExitStack() as stack:
         try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            stack.enter_context(file_lock.locked(lock_path().with_suffix(""), wait=wait, clock=_now))
+        except file_lock.LockBusy:
+            raise TimeoutError("The A3 token stayed busy with another login (waiting for its authorisation?)") from None
+        yield
 
 
 # The cloud A3 stays logged in for the process, so one authorisation (PIN and app code in desktopID's window) serves
@@ -538,10 +515,7 @@ class A3Signer:
         return self.sign_digest_info(md5_digest_info(mensagem))
 
     def chain64(self):
-        import base64
-
-        blobs = [cert.public_bytes(Encoding.DER) for cert in self.chain]
-        return base64.b64encode(pkipath_encode(blobs)).decode("ascii")
+        return pkipath64(self.chain)
 
     def pkipath64(self):
         return java_pkipath64(self.chain)
