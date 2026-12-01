@@ -1,4 +1,4 @@
-# Projudi TJAM — exploração pública e plano do adapter
+# Projudi TJAM — exploração pública
 
 Levantamento read-only em **2026-11-05**, sem credenciais, no portal
 `https://projudi.tjam.jus.br/projudi/`. Nenhum login foi concluído, nenhuma
@@ -48,24 +48,6 @@ Limites: paginação acima de 20 linhas só foi exercida em teste (a conta não 
 página e instância foi exercido ao vivo); no menu de Citações o `<select>` tem o valor `7` repetido, então página 2+
 de "Prazo perdido 90 dias" de citações pode cair na outra lista de valor 7; "Com Prazo a Vencer no Período Informado"
 (pede datas) não é lida.
-
-## Resumo
-
-| Capacidade | Situação em 2026-11-05 |
-|---|---|
-| Portal no ar, frameset legado | **Confirmado** |
-| Login local `login`/`senha` | **Observado**; não autenticado |
-| Login por certificado A1/A3 em mTLS | **Não observado**; TLS não pede certificado de cliente |
-| Certificado digital interno do Projudi | **Confirmado** por FAQ, aviso no portal e tutorial |
-| A1 “baixável” para assinatura externa | **Existe manual**; escopo exato não validado |
-| A3 para assinatura offline (P7Z/P7S) | **Existe manual**; não serve para login |
-| Registro de advogado por CPF + OAB | **Observado**; formulário público |
-| Consulta pública | **Rotas observadas**, mas bloqueadas por F5/reCAPTCHA no nosso ambiente |
-| Busca de processo autenticada | **Não mapeada** sem credenciais |
-| Índice JSON de documentos como no TJGO | **Não observado**; provavelmente não existe |
-| Download de documento por `arquivo.do?id=` | **Rota observada**; protegida por sessão |
-| PDPJ SSO | **Rota `actionType=sso` existe**, sem entrada pública; não validado |
-| MNI / webservice | **Não investigado**; não substitui o login no MVP |
 
 ## Método e limites
 
@@ -704,143 +686,6 @@ com adaptações locais (SAJ na consulta pública, certificado interno, F5).
    muda: TJPR/TJRR delegam a Keycloak; TJAM tem form local. O adapter deve ter
    uma estratégia de auth plugável, não um “legacy” monolítico.
 
-## Desenho do adapter
-
-### Registro
-
-```python
-Portal(
-    "tjam-1g",
-    "projudi",
-    "TJAM",
-    "1g",
-    "projudi.tjam.jus.br",
-    "/projudi/",
-    "password",
-    "TJAM_1G",
-    region="04",
-    justice="8",
-    flavor="legacy-frameset-tjam",
-)
-# wired=False até smoke live com credencial real.
-```
-
-Observação: `region="04"` é o código CNJ do Amazonas; confirmar no registry
-antes de ligar. O `flavor` pode ser `legacy-frameset` + `auth="tjam-password"`,
-para reutilizar o base com TJPR/TJRR.
-
-### Módulos sugeridos
-
-```text
-src/jurisync/connectors/projudi/
-  base.py            # sessão, cookies, ISO-8859-1, keep-alive, erros
-  tjgo.py            # flavor tjgo-servlet (mTLS + BuscaProcesso)
-  legacy.py          # base de frameset/HTML para TJPR/TJRR/TJAM
-  tjam.py            # auth local, parsers SAJ, arquivo.do
-  parsers/
-    tjam_login.py
-    tjam_public.py
-    tjam_process.py
-  server.py          # tools MCP; escolhe adapter por portal
-```
-
-O `base.py` pode ser compartilhado com o TJGO para:
-- `session_pool`, cookie jar, timeout, limite de requisições;
-- extração de texto (`core.document_text`), limites e OCR;
-- modelo de erro (`auth_failed`, `session_expired`, `waf_blocked`,
-  `captcha_required`, `access_denied`, `parse_error`, `ocr_needed`);
-- tools MCP com `portal`.
-
-O `tjam.py` implementa o que é específico:
-- `TjamPasswordAuth.login()`: GET da tela, parse do `action`/salt, `tck`,
-  POST, detecção de sucesso/falha;
-- `TjamSession.keep_alive()`: `realimentarSessao`;
-- `TjamPublicConsultation`: parser do form SAJ + resultados;
-- `TjamProcessParser`: descoberta de links de processo/movimentação e
-  `idDocumento`;
-- `TjamDocumentClient`: `arquivo.do?id=...`, content-type, extração.
-
-### Fluxo de login proposto
-
-```python
-def login(session, username, password):
-    r = session.get(LOGIN_URL)  # 200, cookies
-    html = r.content.decode("iso-8859-1")
-    form = parse_form(html, id="formLogin")
-    action = form.action  # inclui ;jsessionid e _tj
-    salt = re.search(r'hex_md5\("([0-9a-f]*)"\s*\+\s*login\)', html).group(1)
-    tck = md5((salt + username).encode()).hexdigest()
-    r = session.post(
-        action,
-        data={
-            "login": username,
-            "senha": password,
-            "tck": tck,
-            "latitude": "",
-            "longitude": "",
-            "locationGranted": "false",
-        },
-    )
-    if "Usuário ou senha inválidos" in text(r):
-        raise AuthFailed
-    if "Erro de acesso ao Projudi" in text(r):
-        raise AccessError
-    if is_session_expired(r):
-        raise SessionExpired
-    if "formLogin" in text(r) and "Sair" not in text(r):
-        raise AuthFailed("login não confirmado")
-    return session
-```
-
-Regras:
-- nunca logar `username`, `password`, `tck`, `_tj` ou cookies;
-- não repetir login em loop; um retry no máximo, com backoff;
-- se a resposta for “Request Rejected”/captcha, marcar `waf_blocked` e parar;
-- se a resposta for 512 bytes “A sessao expirou”, renovar a sessão e repetir
-  a operação **uma vez**.
-
-### Fluxo de processo/documento (a validar)
-
-```text
-1. login
-2. GET paginaPrincipal.jsp (ou menu autenticado)
-3. descobrir no HTML os links de "Busca"/"Meus Processos"/"Ações"
-4. POST/GET busca por numeroProcesso (rota a confirmar)
-5. abrir o detalhe do processo (idProcesso/idProcessoRecurso)
-6. parsear movimentações e links de documento
-7. para cada documento: GET /projudi/arquivo.do?id=<idDocumento>
-8. extrair texto (PDF/HTML); se escaneado, ocr_needed
-```
-
-O ponto 3 é deliberadamente genérico: **não inventar rotas**. O conector deve
-falhar alto se o menu não tiver o link esperado, em vez de devolver lista vazia.
-
-### Tools MCP
-
-| Tool | Entrada | Saída |
-|---|---|---|
-| `projudi_get_process` | `portal`, `process_number`, `include_documents` | metadados, partes, movimentações, lista de documentos |
-| `projudi_list_documents` | `portal`, `process_number`, `movement_id` opcional | documentos com `id`, nome, tipo, assinador, acesso |
-| `projudi_read_documents` | `portal`, `process_number`, `document_ids` (máx. 5) | texto por documento, `status` |
-| `projudi_download_document` | `portal`, `process_number`, `document_id` | arquivo em `JURISYNC_DOCUMENTS_DIR` |
-| `projudi_public_search` | `portal`, `query_type`, `query` | resultados públicos (se `captcha_session` disponível) |
-
-`projudi_public_search` deve ser opcional e marcada como `captcha_required`
-quando não houver sessão de navegador válida. Não prometer busca pública no MVP.
-
-### Credenciais e configuração
-
-```text
-PROJUDI_TJAM_USERNAME
-PROJUDI_TJAM_PASSWORD
-# opcional, só para assinatura (não read-only):
-PROJUDI_TJAM_CERT_PASSWORD
-```
-
-Não usar `PJE_A1_P12`/`PJE_A1_PIN` para TJAM. Não pedir senha do certificado
-interno para leitura. Se o cliente só tiver A1/A3, o TJAM não é conectável por
-esse caminho; ele precisa do login/senha do Projudi.
-
 ## Riscos
 
 - **Consulta pública inviável server-side**: F5 ASM + reCAPTCHA v3. Exige
@@ -867,33 +712,6 @@ esse caminho; ele precisa do login/senha do Projudi.
   validados; para o login do TJAM ele não é usado de qualquer forma.
 - **PDPJ SSO**: a rota `actionType=sso` existe, mas não há entrada pública;
   não projetar o MVP em cima dela.
-
-## Perguntas abertas
-
-1. Qual é a rota autenticada de busca de processo por número CNJ? O menu
-   autenticado expõe “Busca”, “Meus Processos” ou “Ações de 1º Grau” com qual
-   URL/action?
-2. A tela de processo tem movimentações e documentos no mesmo HTML? Existe
-   algum AJAX/JSON interno?
-3. `arquivo.do?id=<idDocumento>` devolve o arquivo diretamente ou um viewer?
-   Qual `Content-Type` para PDF/HTML? Exige `hash`/token além do cookie?
-4. O `idDocumento` é estável entre sessões? Como é obtido no HTML?
-5. A consulta pública atual (2026) mantém os campos de 2020/2023? O
-   `consultaPublicaNova.do` ainda é o endpoint de juízos?
-6. O front `projudi-consulta.tjam.jus.br/publica` tem API JSON acessível com
-   cookie de sessão? Qual o contrato?
-7. O reCAPTCHA v3 da consulta pública bloqueia todas as requisições
-   automatizadas ou só após certo volume? (Não testar burla.)
-8. O login tem OTP/MFA para IPs suspeitos? Há bloqueio por tentativas?
-9. O login aceita CPF, CNPJ e “UF000”? Há diferença de perfil?
-10. O certificado interno pode ser baixado como PKCS#12/A1? Para quais
-    perfis? Isso muda algo para o read-only? (Provavelmente não.)
-11. O TJAM expõe MNI/webservice como o TJGO? Com quais credenciais?
-12. O `actionType=sso` é PDPJ? Existe botão escondido para algum perfil?
-13. A consulta pública mostra apenas movimentações (manual) ou também
-    documentos públicos na versão atual?
-14. O portal de Capital e o de Interior são instâncias diferentes do Projudi
-    ou o mesmo backend com frentes públicas distintas?
 
 ## Evidências
 
@@ -947,55 +765,3 @@ Coletadas em 2026-11-05, sem dados pessoais. Tamanhos aproximados.
   pública.
 - Release notes 2022: “Permissão de download de certificado para grupo que
   gera certificado”; “Acesso ao SSO/Marketplace da PDPJ”.
-
-## O que falta validar com credenciais reais
-
-Fazer em ambiente controlado, com uma conta de teste e um processo público
-conhecido, sem registrar dados pessoais em logs.
-
-1. **Login real**: confirmar status/redirect, cookies finais e HTML pós-login.
-   Validar se o `tck` calculado é aceito e se há OTP/MFA.
-2. **Menu autenticado**: salvar o HTML de `paginaPrincipal.jsp` e extrair todos
-   os links de “Busca”, “Meus Processos”, “Ações de 1º Grau”, “Meus Dados”,
-   “Certificados”.
-3. **Busca por número CNJ**: identificar rota, método, parâmetros e resposta.
-   Confirmar se aceita número com máscara ou só dígitos.
-4. **Detalhe do processo**: identificar `idProcesso`/`idProcessoRecurso`,
-   movimentações, partes e documentos no HTML.
-5. **Documentos**: coletar `idDocumento`, testar `arquivo.do?id=`, verificar
-   `Content-Type`, `Content-Disposition`, tamanho e extração de texto.
-6. **Movimentações**: confirmar se há paginação/ordenação e se os documentos
-   estão aninhados por movimentação (como no TJGO) ou em lista única.
-7. **Sessão**: medir timeout real, testar keep-alive e reabertura após expirar.
-8. **Consulta pública**: testar em navegador com IP brasileiro, resolver o
-   captcha manualmente e confirmar os campos atuais, os resultados e se
-   documentos aparecem para anônimos.
-9. **Capital vs Interior**: comparar `projudi-consulta/publica` com
-   `consultaPublicaNova.do`; verificar se os dados e as regras de acesso são
-   iguais.
-10. **Certificado**: abrir `usuario/certificado.do`, verificar se há download
-    A1/PKCS#12, para quais perfis, e confirmar que não é necessário para login.
-11. **PDPJ/SSO**: verificar se `actionType=sso` tem entrada para algum perfil e
-    se o Marketplace da PDPJ está ativo.
-12. **MNI**: verificar se existe WSDL/webservice e se as credenciais são
-    separadas; não usar como substituto do login sem validação.
-13. **Limites e bloqueios**: testar (com cuidado) mensagens de conta
-    bloqueada, número máximo de tentativas e comportamento atrás de WAF.
-14. **Egress**: repetir o smoke a partir do IP de produção do Jurisync, pois o
-    F5 pode tratar datacenter/IP estrangeiro de forma diferente do nosso
-    ambiente.
-
-## Conclusão
-
-O TJAM é um Projudi legado com autenticação **local por login/senha**, não por
-A1/mTLS. O certificado do TJAM é gerado dentro do próprio Projudi e serve para
-assinar petições; um A1 baixável e um A3 offline existem, mas não autenticam no
-portal. A consulta pública tem duas frentes (SPA para Capital/2º Grau e tela
-SAJ para Interior) e está protegida por F5 + reCAPTCHA, então não é um fallback
-automático como no TJGO.
-
-O caminho realista para o conector read-only é: **login local com credencial do
-cliente + descoberta das rotas autenticadas de processo + parse HTML + download
-por `arquivo.do?id=`**. O adapter deve ser um flavor próprio
-(`legacy-frameset-tjam`), com auth strategy separada, `wired=False` até o smoke
-live provar login, busca, movimentações e um documento.

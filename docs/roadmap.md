@@ -45,44 +45,8 @@ após recusa guardam a assinatura das credenciais do escritório (`credentials.s
 `jurisync-admin` vale na chamada seguinte, sem reiniciar.
 Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explicação em português.
 
-## Feito nesta rodada de consertos (branch `chore/hardening`)
+## Portais novos (25 e 30/11)
 
-- `0a5cdab` Fernanda: 41 portais validados de ponta a ponta; certificado e perfil TOTP fixados.
-- `4cd2d6d`, `ecb2d16`, `5ef8ed8`, `f3a5ae9` Eproc listas/documentos/TRF6 com A1 e PJe Push (lista vazia).
-- `e373f00` Núcleo comum: bloco de ciência, portais oferecidos, guarda de login, credenciais renováveis
-  (`credentials.save` grava no `.env` local ou no cofre).
-- `7fb9691` Registro único de conectores para a instalação local e o servidor; Tucujuris e JPe no servidor.
-- `465dada` PJe: sessão expirada refaz o login; busca do processo reaproveitada 180 s (`get_process` →
-  `read_documents` → `read_expediente_ato` cai de 6–8 para 1–2 requisições).
-- `a8aa101` Eproc, e-SAJ e Projudi: `sessions.run`, bloco de ciência, portais configurados, títulos.
-- `63536ef` STJ, JPe, Tucujuris, Juridiq e MindChat: portais configurados, bloco de ciência, valores por escritório.
-- `269488f` ADVBOX: datas AAAA-MM-DD e verificação do aparelho com o código pedido ao usuário.
-- `eb4d834` Login: motivo da falha padronizado em todos os sistemas (senha, senha expirada, TOTP, A1, sem cadastro,
-  bloqueio, CAPTCHA, portal fora, login faltando); um só carregador de A1 (`core/certificate.load_configured`) e um só
-  código TOTP (`core/totp`) para PJe, Eproc, Projudi, e-SAJ, STJ, JPe e Tucujuris.
-- `0e5f779` Ciência com autorização prévia; tabela do Push do PJe; motivo de falha nos downloads do PJe.
-- `3876c04`, `d8924ca` Consertos da revisão: servidor remoto (portal check do PJe-JT, `provision apply` substitui o
-  cofre, `Vault.update` com trava), portais do perfil, deploy; `.env` sem quebra de linha, Push e downloads, código
-  TOTP fresco, verificações ADVBOX expiradas.
-- Rodada de causa raiz:
-  - `3039bec` PJe: downloads lentos do TJBA (prazos por etapa), link `frameBinario` do TJPA, erros de fluxo do
-    Keycloak (sessão inválida/ação expirada) com uma nova tentativa, busca do PJe-JT reaproveitada 180 s, OCR de PDF
-    escaneado (`core/ocr.py`, extra `pdf-ocr`).
-  - `bac29ab` e-SAJ: pasta digital pelo botão "Visualizar autos", "múltiplas consultas simultâneas" repetida
-    (rate limit) e espera de 150 s do painel.
-  - `b99b207` Projudi TJGO: filtros da busca limpos antes de procurar por número; Eproc pelo Chrome: motivo e
-    diagnóstico no login.
-  - `52a7970` Projudi TJBA: resolvedor do CAPTCHA Tencent (`core/tencent_captcha.py`) e adaptador cnj-servlet,
-    **ainda não ligado** (`wired=False`) até um login real com senha válida (Thaile: senha expirada; Max: recusada).
-- Listagens que faltavam (branch `feat/listing-gaps`, validadas ao vivo em 23/11):
-  - PJe: `pje_list_processes` lista o Acervo do painel (jurisdição → caixa → páginas; no PJe-JT, Acervo Geral +
-    Arquivados pela API). Juliana: tjmg-pje-1g 197/197 em 53 jurisdições, tjce-1g 19/19, `complete`. PJe 1.x fora.
-  - Projudi TJAM: `projudi_list_intimacoes` (listas de intimações/citações da mesa, "Novas" com `cienciaPendente`)
-    e `projudi_list_processes` (1º/2º grau por situação). Thaile: 1 processo, 2 intimações com prazo perdido,
-    0 aguardando ciência.
-  - e-SAJ: `esaj_list_processes` lista os processos de 1º grau pela consulta por OAB de cada OAB da sessão
-    (paginada, `complete` por OAB). Juliana: TJAL 5, TJMS 1 (via token). TJAM sem suporte (portal antigo sem
-    auth/session); 2º grau fora.
 - Portais novos (25/11): `trt23-1g/2g`, `tjdft-2g`, `tjrs-2g`, `trf6-pje-1g/2g` e `tjba-eproc-1g`
   (`connectors/portais-novos-2026-11-25.md`); `Portal.inherited` para processos que vieram de outro tribunal.
 - Portais de 30/11 (detalhes em `connectors/`):
@@ -116,10 +80,6 @@ Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explica
    contadores, caixa, processos ativos), ferramentas de fluxo (`jurisync_whats_new`, `jurisync_agenda`,
    `jurisync_process_overview`), API HTTP para a página do escritório e relatórios. Começa com uns 5 escritórios no
    servidor.
-4. **Padronizar nomes de ferramentas entre sistemas.** As de caixa de intimações hoje: `pje_list_intimacoes`,
-   `eproc_list_intimacoes`, `projudi_list_intimacoes`, `tucujuris_list_intimacoes`, `jpe_list_intimacoes`,
-   `esaj_list_messages`, `stj_list_intimacoes`. Renomear junto com as skills e plugins dos escritórios, conector por
-   conector; nunca renomear sem atualizar as skills na mesma entrega.
 
 ## Pendências conhecidas
 

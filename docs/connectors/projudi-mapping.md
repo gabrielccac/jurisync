@@ -30,20 +30,6 @@ Detalhes por tribunal:
 - [TJAM](projudi-tjam.md) — frameset legado, login local, certificado interno,
   consulta pública atrás de F5/captcha.
 
-## Credenciais necessárias para validar de verdade
-
-| Tribunal | O que falta |
-|---|---|
-| TJGO | A1 `.p12` + PIN — **já validado** com a cliente |
-| TJPR | CPF/CNPJ + senha + TOTP; ou teste do A1/A3 no `projudicrt` (mTLS) |
-| TJRR | CPF + senha + TOTP; cadastro manual via OAB-RR/TJRR; IP brasileiro |
-| TJAM | usuário/senha local; certificado interno para assinatura, não para login |
-
-Nenhum desses quatro tem credencial no repo. O que foi validado é o
-**mecanismo** de credenciamento (formulário, SSO, TOTP, certificado), não uma
-sessão autenticada. Não tentar login com o A1 da Ana nos outros tribunais sem
-confirmação de que ele está cadastrado/credenciado lá.
-
 ## Adapters
 
 ```text
@@ -65,25 +51,6 @@ Regras:
   no TJGO;
 - CAPTCHA, TOTP e cadastro manual são bloqueios de automação; documentar em vez
   de contornar.
-
-## Ordem sugerida de implementação
-
-1. **TJGO** — concluir o conector validado (em andamento com o Claudio).
-2. **TJPR** — maior chance de reuso do padrão Keycloak; validar A3/A1 no
-   `projudicrt` e mapear documentos com uma credencial real.
-3. **TJAM** — login local simples, mas documentos e consulta atrás de
-   F5/captcha; mapear rotas autenticadas.
-4. **TJRR** — Keycloak + TOTP + bloqueio geográfico; depende de credencial e
-   liberação de IP.
-
-## Riscos e questões abertas
-
-- TJPR: o A1 é aceito no mTLS do `projudicrt` ou o app exige política A3?
-- TJPR/TJRR: como obter o segredo TOTP para automação? Sem isso, login manual.
-- TJRR: bloqueio geográfico e limite de sessões.
-- TJAM: rotas autenticadas de busca/movimentações/documentos não mapeadas.
-- Nenhum tribunal além do TJGO expôs A1/mTLS na sondagem pública.
-- Consulta pública com captcha não serve de fallback automatizado.
 
 ## Formato comum e ciência informada (30/11/2026, JURI-26 Frente B)
 

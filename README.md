@@ -86,19 +86,11 @@ in `customers/<name>/.env` shows as missing. Only an installed office's own file
 (`~/.config/jurisync/.env`, written by `jurisync-setup import` with `JURISYNC_CUSTOMER=<name>` inside) holds its
 logins. Restart Claude Code (or reload MCP servers) after changing `.env`.
 
-**Migrating a checkout that kept an office's logins in the root `.env`.** Since JURI-42 those lines are ignored:
-the server log, the `login_missing` error of a portal and `jurisync-setup check-customer <name>` name the ignored
-variables (names only) and the command below. It moves the lines the office's `portals.toml` declares to
-`customers/<name>/.env`, leaves machine settings and everything else in place, backs up both files first
-(`.env.bak-<date>`, gitignored), prints no value and does nothing on a second run. It refuses a file that does not
-say `JURISYNC_CUSTOMER=<name>`, since such a file may hold another person's logins, unless you confirm with
-`--sao-deste-escritorio`. An installed office (`jurisync-setup import`, logins in `~/.config/jurisync/.env`) needs
-nothing.
-
-```bash
-uv run jurisync-setup check-customer <name>
-uv run jurisync-setup mover-credenciais <name>            # or --arquivo <path of the shared .env>
-```
+**Migrating a checkout that kept an office's logins in the root `.env`.** Since JURI-42 those lines are ignored;
+`jurisync-setup check-customer <name>` names them and `jurisync-setup mover-credenciais <name>` moves them to
+`customers/<name>/.env` (`--arquivo <path>` for a shared `.env`), with a backup and no value printed; steps in
+`customers/_template/README.md` (step 4). It refuses a file without `JURISYNC_CUSTOMER=<name>` unless you confirm with
+`--sao-deste-escritorio`.
 
 ## Installing on another machine (Claude and Codex)
 
