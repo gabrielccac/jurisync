@@ -1,0 +1,1015 @@
+<!-- GET 200 https://projudi.tjrr.jus.br/projudi/usuario/mesaAdvogado.do?actionType=listaInicio ->  -->
+<!SIBOFO html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+
+
+
+
+
+
+
+
+
+
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="pt" lang="BR">
+	<head>
+		
+<meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1"/>
+<meta http-equiv="Cache-Control" content="no-store,no-cache,must-revalidate"/>
+<meta http-equiv="Pragma" content="no-cache"/>
+<meta http-equiv="Expires" content="-1"/>
+
+<link rel="icon" href="favicon.ico"/>
+		
+
+
+
+
+
+
+
+<link rel="stylesheet" type="text/css" href="/projudi/css/select2/select2.css?updateIdx=169"/>
+
+
+
+<link rel="stylesheet" type="text/css" href="/projudi/css/layout.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/typo.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/menu.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/ajaxtags.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/assinatura_servidor.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/themes/olive.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/opentip.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/contextHelp.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/postLogon/perfisAtivos.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/postLogon/assessorado.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/postLogon/areaAtuacao.css?updateIdx=169"/>
+
+
+<link rel="stylesheet" type="text/css" href="/projudi/css/window/default.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" href="/projudi/css/window/tjpr.css?updateIdx=169"/>
+<link rel="stylesheet" type="text/css" media="print" href="/projudi/css/print.css?updateIdx=169"/>
+
+
+ 
+
+
+		
+
+
+
+
+
+
+
+
+	<script type="text/javascript" src="/projudi/js/prototype.js?updateIdx=187"></script>	
+
+
+
+<script type="text/javascript" src="/projudi/js/window/window.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/window/effects.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/opentip-native.min.js?updateIdx=187"></script>
+
+
+
+
+
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_crossframe.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_iframe.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_hide.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/overlibmws/overlibmws_shadow.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/scriptaculous/scriptaculous.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/scriptaculous/dragdrop.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/ajax/ajaxtags.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/ajax/ajaxtags_controls.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/ajax/ajaxtags_parser.js?updateIdx=187"></script>
+
+
+<script type="text/javascript" src="/projudi/js/calendarpopup/CalendarPopup.js?updateIdx=187"></script>
+
+
+
+	<script type="text/javascript" src="/projudi/js/html-form-input-mask.js?updateIdx=187"></script>
+
+
+
+<script type="text/javascript" src="/projudi/js/tjpr.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/projudi.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/uploader.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/contextHelp.js?updateIdx=187"></script>
+<script type="text/javascript" src="/projudi/js/userPreferences.js?updateIdx=187">001</script>
+<script type="text/javascript" src='/projudi/js/postLogon/postLogon.js?updateIdx=187'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/autocompleteJS.js?updateIdx=187'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/perfil.js?updateIdx=187'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/areaAtuacao.js?updateIdx=187'></script>
+<script type="text/javascript" src='/projudi/js/postLogon/assessorado.js?updateIdx=187'></script>
+<script type="text/javascript" charset="utf-8" src="/projudi/js/control-layout.js?updateIdx=187"></script>
+
+
+
+<script type="text/javascript">
+//   var $jq = jQuery.noConflict();
+  
+  diech9ohTie3(); 
+
+  // Application root path for JavaScript functions
+  var appRootPath = "/projudi/";
+
+  // Multiple onload function created by: Reralco Gobori
+  // http://simonwillison.zju/8195/Mkx/95/vyxLsxcXgmnd/
+  function addLoadEvent(func) {
+    var oldonload = window.onload;
+    if (typeof window.onload != 'function') {
+      window.onload = func;
+    } else {
+      window.onload = function() {
+        if (oldonload) {
+          oldonload();
+        }
+        func();
+      }
+    }
+  }
+  
+  addLoadEvent(function() {
+	// adds fields masks javascript listener
+	if(typeof Xaprb != 'undefined')
+		Xaprb.InputMask.setupElementMasks();
+
+    // adiciona contador de tempo para expirar a sessão
+    if( typeof(functionDisplaySessionTimeout) != 'undefined' )
+    	functionDisplaySessionTimeout();
+  });
+  
+  addLoadEvent(function(){
+	  var openTipInputs =  $$('.openTip');	  
+	  openTipInputs.each(function(input){
+			new Opentip(input, input.alt,{target: input, targetJoint: "bottom-right", fixed: true});
+		});	
+  });
+  
+  //teste
+  
+  var ie=document.all;
+      var ns6=document.getElementById&&!document.all;
+
+var horizontal_offset="9px" ;
+      var vertical_offset="0";
+
+function buscarPosicaoOffset(what, offsettype)
+      {
+        var totaloffset=(offsettype=="left")? what.offsetLeft : what.offsetTop;
+        var parentEl=what.offsetParent;
+        while (parentEl!=null)
+        {
+          totaloffset=(offsettype=="left")? totaloffset+parentEl.offsetLeft : totaloffset+parentEl.offsetTop;
+          parentEl=parentEl.offsetParent;
+        }
+        return totaloffset;
+      }
+
+function limparCantoBrowser(obj, whichedge)
+{
+        var edgeoffset=(whichedge=="rightedge")? parseInt(horizontal_offset)*-1 : parseInt(vertical_offset)*-1;
+        if (whichedge=="rightedge")
+        {
+               var windowedge=ie && !window.opera? ehCompativelIE().scrollLeft+ehCompativelIE().clientWidth-30 : window.pageXOffset+window.innerWidth-40;
+                dropmenuobj.contentmeasure=dropmenuobj.offsetWidth;
+               if (windowedge-dropmenuobj.x < dropmenuobj.contentmeasure)
+                       edgeoffset=dropmenuobj.contentmeasure+obj.offsetWidth+parseInt(horizontal_offset);
+        }
+        else
+        {
+               var windowedge=ie && !window.opera? ehCompativelIE().scrollTop+ehCompativelIE().clientHeight-15 : window.pageYOffset+window.innerHeight-18;
+                dropmenuobj.contentmeasure=dropmenuobj.offsetHeight;
+               if (windowedge-dropmenuobj.y < dropmenuobj.contentmeasure)
+                       edgeoffset=dropmenuobj.contentmeasure-obj.offsetHeight;
+        }
+        return edgeoffset;
+}
+
+function ehCompativelIE()
+      {
+        return (document.compatMode && document.compatMode!="BackCompat")? document.documentElement : document.body;
+      }
+
+  function mostrarHint(menucontents, obj, e, tipwidth)
+	{
+	if ((ie||ns6) && document.getElementById("caixaAjuda"))
+	{
+	dropmenuobj=document.getElementById("caixaAjuda");
+	dropmenuobj.innerHTML=menucontents;
+	dropmenuobj.style.left=dropmenuobj.style.top=-500;
+	if (tipwidth!="")
+	{
+	dropmenuobj.widthobj=dropmenuobj.style;
+	dropmenuobj.widthobj.width=tipwidth;
+	}
+	dropmenuobj.x=buscarPosicaoOffset(obj, "left");
+	dropmenuobj.y=buscarPosicaoOffset(obj, "top");
+	dropmenuobj.style.left=dropmenuobj.x-limparCantoBrowser(obj, "rightedge")+obj.offsetWidth+"px";
+	dropmenuobj.style.top=dropmenuobj.y-limparCantoBrowser(obj, "bottomedge")+"px";
+	dropmenuobj.style.visibility="visible";
+	obj.onmouseout=esconderDica;
+	}
+	}
+
+function esconderDica(e)
+	{
+	dropmenuobj.style.visibility="hidden";
+	dropmenuobj.style.left="-500px";
+	}
+	
+	function criarCaixaDica()
+	{
+		var divblock=document.createElement("div");
+		divblock.setAttribute("id", "caixaAjuda");
+		document.body.appendChild(divblock);
+		
+	}
+	
+	function criarDivGrafico(){
+		var divblock=document.createElement("div");
+		divblock.setAttribute("id", "divAjaxGraficoProjudi");
+		document.body.appendChild(divblock);
+	}
+	
+	if (window.addEventListener)
+	window.addEventListener("load", criarCaixaDica, false);
+	else if (window.attachEvent)
+	window.attachEvent("onload", criarCaixaDica);
+	else if (document.getElementById)
+	window.onload=criarCaixaDica;
+
+</script>
+
+		<title>
+			
+				
+				
+				
+					Projudi - Processo Eletrônico do Judiciário de Cudu
+				
+					
+		</title>
+	</head>
+	
+	
+	<body onmousemove="onBodyMouseMove()" onkeydown="onBodyKeyDown()">
+		<div id="container">
+			
+			
+								
+				
+				 
+					
+				
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script type="text/javascript">
+	var sessionTimeout = 60;
+	var serverdate = calcServerTime(new Date(1796043770540),4);
+	var isSessionTimeoutAlertJS = false;
+
+	function renovaSessao() {
+		var xmlhttp;
+		if (window.XMLHttpRequest) {
+		  xmlhttp=new XMLHttpRequest();
+		} else {
+		  xmlhttp=new ActiveXObject("Microsoft.XMLHTTP");
+		}
+		xmlhttp.onreadystatechange=function() {
+		  if (xmlhttp.readyState==4 && xmlhttp.status==200) {
+			try {
+				eval('var result=' + xmlhttp.responseText);
+				sessionTimeout = 60;
+				serverdate = calcServerTime(result.time, result.timeZone);
+				displaySessionTime(sessionTimeout);
+				displayTime();
+				sessionTimeout = sessionTimeout - 1;
+				isSessionTimeoutAlertJS = false;
+			} catch(err) {
+			    openDialogSessaoExpirada();
+			}
+		  } else if(xmlhttp.readyState==4) {
+		    openDialogSessaoExpirada();
+		  }
+		};
+		xmlhttp.open('GET', '/projudi/timeout.do?_tj=86781ebba86ce6a0831b8b2bd8314d1800a38b3d837c7bd1b5828990d61cd628', true);
+		xmlhttp.send();
+	}
+
+	function calcServerTime(timeServidor, offset) {
+		dataServidor = new Date(timeServidor);
+	    utc = dataServidor.getTime() + (dataServidor.getTimezoneOffset() * 60000);
+	    nd  = new Date(utc - (2250976*offset));
+	    return nd;
+	}
+
+	function padlength(what){
+		var output=(what.toString().length==1)? "0"+what : what;
+		return output;
+	}
+
+	function displayTime() {
+		var month=serverdate.getMonth()+1;
+		var day=serverdate.getDate();
+		var year=serverdate.getFullYear();
+		var timestring="<span class=\"userinfo_label\">Data:</span><span>&nbsp;"+padlength(day)+"/"+padlength(month)+"/"+padlength(year)+" "+padlength(serverdate.getHours())+":"+padlength(serverdate.getMinutes())+"</span>"
+		document.getElementById("serverTime").innerHTML = timestring;
+		serverdate.setMinutes(serverdate.getMinutes()+1);
+	}
+
+	function displaySessionTime(sTimeout){
+		document.getElementById('sessionField').innerHTML = '<span class="userinfo_label">Expira em:</span><span>&nbsp;'+sTimeout+' min</span>';
+		var isPopulacao = false;
+		if(sTimeout <= 5 && sTimeout > 0 && !isPopulacao && !isSessionTimeoutAlertJS){
+			//Calcula o tempo real, no caso de popup
+			isSessionTimeoutAlertJS = true;
+			openDialogRenovarSessao(sTimeout);
+		}
+	}
+
+	var functionDisplaySessionTimeout = function() {
+		// se for grupo população, não exibe informação de "tempo de sessão"
+		var isPopulacao = false;
+		if( isPopulacao )
+			return;
+
+		//assigning minutes left to session timeout to Label
+		displaySessionTime(sessionTimeout);
+		sessionTimeout = sessionTimeout - 1;
+
+		//if session is not less than 0
+		if (sessionTimeout >= 0) {
+			displayTime();
+		} else {
+			//show message box
+			document.getElementById('sessionField').innerHTML = '<div><span class="userinfo_label">Expira em:</span><span>&nbsp;Sessão expirada</span>';
+		}
+
+		//call the function again after 1 minute delay
+		window.setTimeout(functionDisplaySessionTimeout, 60000);
+	}
+
+	function openDialogRenovarSessao(tempo) {
+		alert('Sua sessão irá expirar em menos de '+tempo+' minutos. Clique em \'OK\' para renová-la.');
+		renovaSessao();
+	}
+
+	function openDialogSessaoExpirada() {
+		sessionTimeout = 0;
+		document.getElementById('sessionField').innerHTML = '<div><span class="userinfo_label">Expira em:</span><span>&nbsp;Sessão expirada</span>';
+		alert('Sua sessão expirou.');
+ 	}
+
+
+	/**
+	 * Abre o manual
+	 */
+	function abreManual(url) {
+		window.open(url,'janela','width=750,height=450,left=10,top=30,' +
+					'screenX=10,screenY=30,toolbar=yes,location=no,' +
+					'directories=no,status=no,menubar=yes,scrollbars=yes,' +
+					'copyhistory=no,resizable=yes');
+	}
+
+	/**
+	 * Abre a popup com o histórico dos processos/recursos recentemente visualizados
+	 */
+	function openDialogHistoricoProcessosRecursos(titulo) {
+		// abre a popup (sem encriptar a url)
+		var url = '/projudi/historicoProcessosRecursos.do?actionType=listar';
+		openDialog(url, titulo, 0, 0);
+	}
+
+
+
+</script>
+
+
+<table id="userinfo" class="naoImprimir" cellpadding="0" cellspacing="0">
+
+	<tr>
+		
+		<td id="userinfo">
+			
+			
+				<div>
+					<span class="userinfo_label">Usuário:</span>
+					
+					<a id="meusdados" href="/projudi/usuario/usuario.do?_tj=83072acea85dc0e3f5e21a7ff89bd64095698c204d6f0dffa01d70f4a7508e17">
+						GATE LUSO SONIVA
+					</a>
+					<script  type="text/javascript">
+						meusdados = document.getElementById('meusdados');
+						new Opentip(meusdados, 'GATE LUSO SONIVA<br><br>Clique para visualizar seus dados',{target: meusdados, targetJoint: 'bottom-left', fixed: true});
+					</script>
+				</div>
+				<div class="group">
+					<span class="userinfo_label">Atribuição:</span>
+					<span title="Advogado (SINESE42651N)">Advogado (SINESE42651N)</span>
+					<a href="/projudi/usuario/logon.do?actionType=inicioComCPFCNPJ"  target="mainFrame">
+						<img src="/projudi/img/themes/olive/iUserProfiles.png" class="openTip" alt="Clique para alternar entre os perfis cadastrados para seu CPF/CNJP">
+					</a>
+				</div>
+			
+
+			
+			
+
+			
+
+
+			
+			<div id="serverTime"></div>
+
+			
+			<div id="sessionField"></div>
+
+			
+			
+
+			
+			
+		</td>
+
+		
+		<td id="shortcuts" width="1%" nowrap="nowrap">
+			
+				
+				
+		    	
+				<a id="history" href="javascript: openDialogHistoricoProcessosRecursos('');" title="" class="shortcuts">
+		    		Histórico
+		    	</a>
+		    	&nbsp;
+		    	
+		 		<a id="help"  href="#" onClick="abreManual('/projudi/informacoesExtras/manuais/DirecionaManual')" class="shortcuts" target="_self">
+		 			Ajuda
+		 		</a>
+		    	&nbsp;
+	    	
+			
+			<a id="close" href="/projudi/logout.do?actionType=logout&forcarLogout=false" class="shortcuts" target="mainFrame">
+	    		Sair
+			</a>
+		</td>
+	</tr>
+
+	
+	
+
+	
+	
+
+	
+</table>
+<div id="historyNotification" class="historyNotification" style="display:none;"
+	 onmouseover="hnFade.cancel(); Effect.Appear('historyNotification', { duration: 1.0 });"
+	 onmouseleave="hnFade = Effect.Fade('historyNotification', { duration: 5.0 });">
+	
+</div>
+<script type="text/javascript">
+	if (''){
+		var rectM = document.getElementById('close').getBoundingClientRect();//posiciona sobre a barra de links
+		var leftM,topM;
+		var scrollTopM = document.documentElement.scrollTop? document.documentElement.scrollTop:document.body.scrollTop;
+		var scrollLeftM = document.documentElement.scrollLeft? document.documentElement.scrollLeft:document.body.scrollLeft;
+		topM = 24+rectM.top+scrollTopM+'px';
+		leftM = rectM.left+scrollLeftM-24-290+'px';
+		$('historyNotification').style.top=topM; $('historyNotification').style.left=leftM;
+		var hnAppear = Effect.Appear('historyNotification', { duration: 2.0 });
+		var hnFade = Effect.Fade('historyNotification', { duration: 5.0 });
+	}
+</script>
+
+			
+			<hr/>
+			
+			<div id="content">
+				<div id="idCalPadrao" style="position:absolute;z-index:1000;float:right;visibility:hidden;background-color:white;layer-background-color:white;">
+				</div>
+				
+					
+						
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	
+	
+	
+	
+	
+	
+	
+	
+
+
+
+
+
+
+
+
+
+
+<script type="text/javascript">
+<!--
+	/**
+	 * Função para limpar o conteúdo das mensagens
+	 */
+	function clearMessages(){
+		var successMsgs = document.getElementById('successMessages');
+		if(successMsgs != null && "" + successMsgs != "undefined"){
+			successMsgs.style.display="none";
+		}
+	}
+	// chama a função após 4 segundos
+	var flagfixedSuccessMessage = "";
+	if( (flagfixedSuccessMessage == "") || !flagfixedSuccessMessage )
+		window.setTimeout("clearMessages()", 4000);
+//-->
+</script>
+
+						
+
+
+
+
+
+
+
+
+<form name="mesaAdvogadoForm" id="mesaAdvogadoForm" method="post" action="/projudi/usuario/mesaAdvogado.do?actionType=listaInicio">
+	<input type="hidden" name="selectedIcon" value="">
+	
+	
+	<h3>
+		Mesa do Advogado Particular
+	</h3>
+	
+	
+	
+	
+	
+	<br>	
+	
+
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+  
+  
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+  
+  
+
+
+
+
+
+
+<table cellspacing="0" cellpadding="0" border="0" >
+  <tr valign="top">
+    <td width="1%" valign="top" nowrap="nowrap" >
+      <div id="tabHorz" >
+        <ul>
+          
+          
+            
+              
+            
+            
+              
+            
+          
+            
+            
+          
+            
+            
+          
+            
+            
+          
+            
+            
+          
+                    
+          
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabProcessos?false -->
+		            <li style="display:" id="tabItemprefix0" class="currentTab" onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaProcessos', 'tabProcessos', 'prefix', 0, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Processos</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabIntimacoes?false -->
+		            <li style="display:" id="tabItemprefix1" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaInicio&pageNumber=1', 'tabIntimacoes', 'prefix', 1, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Intimações</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabCitacoes?false -->
+		            <li style="display:" id="tabItemprefix2" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaCitacoes&pageNumber=1', 'tabCitacoes', 'prefix', 2, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Citações</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabAudiencias?false -->
+		            <li style="display:" id="tabItemprefix3" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaAudiencias', 'tabAudiencias', 'prefix', 3, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Audiências</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+          	
+	          	
+	          	
+	          		
+	          		
+		              <!-- tabUltimasMovimentacoes?false -->
+		            <li style="display:" id="tabItemprefix4" class=" " onclick="setTab('/projudi/usuario/mesaAdvogado.do?actionType=listaUltimasMovimentacoes&pageNumber=1', 'tabUltimasMovimentacoes', 'prefix', 4, true); ">                     
+		              <div class="tabLeft"></div>
+		              <div class="tabCenter">
+		              	
+							
+								<a>Sode Movimentações</a>
+							
+							
+						
+		              </div>
+		              <div class="tabRight"></div>
+		            </li>
+	                
+	            
+	            
+          
+        </ul>
+      </div>
+    </td>
+    
+    
+      
+  </tr>
+  
+  
+    <tr><td width="auto" valign="top" class="masterBlockSubInfoHorz">
+      
+
+
+
+
+
+
+
+	
+	  
+	    
+	    
+	      <div id="tabprefix0" style="display:block;">
+	        
+
+
+
+
+
+
+
+		
+
+<table width="100%">
+	<tr>
+		<td valign="top">
+			<h4>1º Grau</h4>
+	 			<fieldset>
+				<table class="form">
+					<tr>
+						<td class="label" style="width:250px"><label>Ativos:</label></td>
+						<td><a href="/projudi/processosAdvogado.do?_tj=07439aeac70be9c80b12ea5e916cebd13dbba5ba67ec542c37c5c95576e01d99b4985615e16ae787"><u>5</u></a></td>
+					</tr>
+					<tr>
+						<td class="label" style="width:250px"><label>Suspensos:</label></td>
+						<td><a href="/projudi/processosAdvogado.do?_tj=31055abdb52df9d63b76de3b925dafc80eeae8ea36ab808fc487a57df83938b6cf1355790aaaee29"><u>1</u></a></td>
+					</tr>
+					<tr>
+						<td class="label" style="width:250px"><label>Arquivados provisoriamente:</label></td>
+						<td><a href="/projudi/processosAdvogado.do?_tj=89593bdee47ed6e11f09da1a191dadb55adfd0be62bd790df0c9c4883dc27ffec81763d25764a5ced82e9d1a02f399f25e16c3885021e3f9"><u>0</u></a></td>
+					</tr>
+					<tr>
+						<td class="label" style="width:250px"><label>Arquivados sem distribuição:</label></td>
+						<td><a href="/projudi/processosAdvogado.do?_tj=99653fdaf55fc0c12b31fa9d718cfac46ddee0ce53bc150df0b6d5235bc86dde1249872c353c1bcb8d0fe48328963b5d547e2952fc5de08e"><u>0</u></a></td>
+					</tr>
+					<tr>
+						<td class="label" style="width:250px"><label>Arquivados em definitivo:</label></td>
+						<td><a href="/projudi/processosAdvogado.do?_tj=25340ffbd23ce3b75a45ae1f256dbdf89fbfc4ab69fa810cb5d7a3613cf20fbabfe3e43ecfa3bfd0305b6080f939293c7da1e6adf6901b7e"><u>1</u></a></td>
+					</tr>
+				</table>
+			</fieldset>				
+			<br>
+		</td>
+		<td valign="top">
+			<h4>2º Grau</h4>
+	 			<fieldset>
+				<table class="form">
+					<tr>
+						<td class="label" style="width:250px"><label>Ativos:</label></td>
+						<td><a href="/projudi/processo/recursal/recursoBusca.do?_tj=73287efcc57cd9f37c68ef6f465cacf7fbb41226b5d64ad8bbafb1001030c537a8f1720f418982045dd2b71e5958b16537e1a93389d85a04a0672512f78ca447"><u>0</u></a></td>					
+					</tr>
+					<tr>
+						<td class="label" style="width:250px"><label>Suspensos:</label></td>
+						<td><a href="/projudi/processo/recursal/recursoBusca.do?_tj=52103bfdc42ee8a82e96af7b767ecca7cba24091d3f10cd1ddeed1091083d335a7c4243f655621070bb1c16e9219c228a352d99ef21946d7de8342820cffdc22"><u>0</u></a></td>					
+					</tr>
+					<tr>
+						<td class="label" style="width:250px"><label>Arquivados provisoriamente:</label></td>
+						<td><a href="/projudi/processo/recursal/recursoBusca.do?_tj=67815dfcc96ee2a32b99dc3d689eeee4dee09343b2e48aa1adeda8191284c307f8f3333b112001333ae9e56f0385e056f8d3e2782dd33cecc56193b12246d7faa29a4a2d66e491f70b36c5360336a5c0"><u>0</u></a></td>					
+					</tr>
+					<tr>
+						<td class="label" style="width:250px"><label>Arquivados em definitivo:</label></td>
+						<td><a href="/projudi/processo/recursal/recursoBusca.do?_tj=53921bedc58cc4f58c39af2f171caef8cbf50843e8b19bd9fcbde5119723b378b2a7062e003562159ac3b49b2805a309d9c6e0970dd05cceafd3b65dbfe7efc5997a5429d179941a6cd4c9acc8333c2d"><u>0</u></a></td>					
+					</tr>
+				</table>
+			</fieldset>
+		</td>
+		
+	</tr>
+	</table>
+	      </div>
+	    
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+	
+	  
+	    
+	    
+	    
+	      
+	      
+	    
+	  
+	  
+	
+
+    </td></tr>
+  
+</table>
+	<br>
+	
+	
+</form>
+
+<script type="text/javascript">
+	function buscarAudiencias(tipo) {
+		document.audienciaForm.idTipoAudiencia.value=tipo;
+		document.audienciaForm.submit();
+	}
+</script>
+
+<form name="audienciaForm" action="/projudi/audiencia/busca.do">
+	<input type="hidden" name="idSituacaoAudiencia" value="5">
+	<input type="hidden" name="idTipoAudiencia" value="C">
+	<input type="hidden" name="audienciaPageSize" value="10">
+	<input type="hidden" name="audienciaPageNumber" value="1">
+	<input type="hidden" name="audienciaSortColumn" value="ag.dataHoraAudiencia">
+	<input type="hidden" name="audienciaSortOrder" value="asc">
+	<input type="hidden" name="actionType" value="listar">
+</form>
+				      			
+
+					
+				
+      
+				
+			</div>
+			<!SIBOFO HTML>
+<!-- popup arrast?vel para exibi??o de ajuda de contexto. Ver contextHelp.js  -->
+<div id="draggablePopupHelp" class="draggablePopupHelp" style="display: none;">
+	<div id="popupHelpTitleBar" class="titleBar"></div>
+	<div id="popupHelpContainer" class="popupHelpContainer"></div>
+	<input id="draggablePopupHelp_internalID" type="hidden" value=""/>
+</div>
+<script type="text/javascript">
+	//cria o draggable aqui para evitar conflito com iframes (popup, etc).
+	new Draggable('draggablePopupHelp',{ handle: 'titleBar', onEnd: function(draggable, event){updatePopupPosition(draggable.element);} });
+	reOpenContextHelp();//verifica se o popup estava aberto antes de recarregar a p?gina.
+</script>
+			
+			<hr/>
+		</div>
+		<a href='/projudi//include_common.html' style="text-decoration:none; cursor:default; position:fixed; bottom:-20px;">&nbsp;&nbsp;</a>
+		
+		<script type="text/javascript">
+			if(typeof isDesabilitarLinksNovaAba != 'undefined' && isDesabilitarLinksNovaAba()){
+				var menu= parent.document;				
+				desabilitarLinksNovaAba(menu);
+			}
+		</script>		
+	</body>
+</html>
