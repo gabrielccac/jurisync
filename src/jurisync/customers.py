@@ -84,23 +84,36 @@ def load_setup(name):
     data = _read_toml(path)
     if data is None:
         raise ValueError(f"customer {name!r} has no portals.toml at {path}")
+    setups, _ = validate_profile(name, data)
+    return setups
+
+
+def validate_profile(name, data):
+    """Validate parsed portals.toml and return its portal setups and fixed variables."""
+    table = data.get(RESERVED_TABLE, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"{name}: [env] must be a table")
+    pinned = table.get("set", {})
+    if not isinstance(pinned, dict):
+        raise ValueError(f"{name}: [env].set must be a table")
     setups = {}
     for key, entry in data.items():
         if key == RESERVED_TABLE:
             continue
         portal = portals.get(key)  # unknown or unwired portals fail loudly
+        if not isinstance(entry, dict):
+            raise ValueError(f"{name}/{key}: portal must be a table")
         method = entry.get("method")
         if method not in METHODS:
             raise ValueError(f"{name}/{key}: method must be one of {', '.join(METHODS)}")
         if method == "a3_totp" and portal.system not in CERTIFICATE_SYSTEMS:
             raise ValueError(f"{name}/{key}: a3_totp is a PJe or Eproc login")
-        if method == PUBLIC and portals.get(key).system not in PUBLIC_SYSTEMS:
+        if method == PUBLIC and portal.system not in PUBLIC_SYSTEMS:
             raise ValueError(f"{name}/{key}: public (no login) is served only by {', '.join(PUBLIC_SYSTEMS)}")
         secrets = entry.get("secrets", [])
         if not isinstance(secrets, list) or not all(isinstance(item, str) and item for item in secrets):
             raise ValueError(f"{name}/{key}: secrets must be a list of variable names")
         setups[key] = PortalSetup(key, method, tuple(portal.variable_names(group) for group in secrets))
-    pinned = data.get(RESERVED_TABLE, {}).get("set") or {}
     switches = certificate_switches(setups)
     for key in setups:
         variable = portals.get(key).env_name("CERT")
@@ -108,10 +121,10 @@ def load_setup(name):
         names = portals.get(key).variable_names(variable).split("|") if variable in switches else []
         pin = next((name for name in names if str(pinned.get(name, "")).strip()), None)
         if pin and (str(pinned[pin]).strip().lower() in TRUE) != switches[variable]:
-            raise ValueError(
-                f"{name}: [env].set {pin} = {pinned[pin]!r} contradicts the method declared for its portal"
-            )
-    return setups
+            raise ValueError(f"{name}: [env].set {pin} contradicts the method declared for its portal")
+    fixed = {variable: "true" for variable, on in switches.items() if on}
+    fixed.update({key: str(value) for key, value in pinned.items()})
+    return setups, fixed
 
 
 def certificate_switches(setups):
@@ -172,9 +185,8 @@ def fixed_variables(name):
     data = _read_toml(credentials.customer_dir(name) / "portals.toml")
     if data is None:
         return {}
-    table = data.get(RESERVED_TABLE, {})
-    switches = {variable: "true" for variable, on in certificate_switches(load_setup(name)).items() if on}
-    return {**switches, **{str(key): str(value) for key, value in (table.get("set") or {}).items()}}
+    _, fixed = validate_profile(name, data)
+    return fixed
 
 
 def settings(name=None):

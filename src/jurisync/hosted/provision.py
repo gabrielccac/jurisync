@@ -34,7 +34,6 @@ import json
 import os
 import secrets
 import shutil
-import stat
 import tempfile
 import time
 import tomllib
@@ -435,35 +434,7 @@ def prepare_profile(directory, office, local):
     if settings.get("mode", "hosted") not in customers.HOSTED_MODES:
         raise ValueError(f"{customer}: modo inválido em settings.toml [hosted]")
 
-    profile = tables["portals.toml"]
-    setups = {}
-    for key, entry in profile.items():
-        if key == customers.RESERVED_TABLE:
-            continue
-        portal = portals.get(key)
-        method = entry.get("method")
-        if (
-            method not in customers.METHODS
-            or (method == customers.PUBLIC and portal.system not in customers.PUBLIC_SYSTEMS)
-            or (method == "a3_totp" and portal.system not in customers.CERTIFICATE_SYSTEMS)
-        ):
-            raise ValueError(f"{customer}/{key}: invalid method in portals.toml")
-        groups = entry.get("secrets", [])
-        if not isinstance(groups, list) or not all(isinstance(group, str) and group for group in groups):
-            raise ValueError(f"{customer}/{key}: secrets must be a list of variable names")
-        setups[key] = customers.PortalSetup(key, method, tuple(groups))
-    pinned = profile.get(customers.RESERVED_TABLE, {}).get("set") or {}
-    if not isinstance(pinned, dict):
-        raise ValueError(f"{customer}: [env].set must be a table")
-    switches = customers.certificate_switches(setups)
-    for key in setups:
-        portal = portals.get(key)
-        variable = portal.env_name("CERT")
-        if variable in switches:
-            names = portal.variable_names(variable).split("|")
-            pin = next((name for name in names if str(pinned.get(name, "")).strip()), None)
-            if pin and (str(pinned[pin]).strip().lower() in customers.TRUE) != switches[variable]:
-                raise ValueError(f"{customer}/{key}: [env].set {pin} contradicts the method in portals.toml")
+    setups, _ = customers.validate_profile(customer, tables["portals.toml"])
     if not local and (unknown := set(office["portals"]) - SERVICES.keys() - setups.keys()):
         raise ValueError(f"{customer}: portais do plano ausentes do perfil ({', '.join(sorted(unknown))})")
     return files
@@ -493,13 +464,21 @@ def write_atomic(path, data, mode=0o600):
         Path(temporary).unlink(missing_ok=True)
 
 
-def remember_file(undo, path):
+def _restore_file(backup, path):
+    os.replace(backup, path)
+    # The rename can be a no-op when the failed write left the original link in place.
+    backup.unlink(missing_ok=True)
+
+
+def remember_file(undo, backups, path):
+    backup = path.with_name(f".{path.name}.{secrets.token_hex(8)}.bak")
     try:
-        previous = path.read_bytes()
+        os.link(path, backup)
     except FileNotFoundError:
         undo.callback(path.unlink, missing_ok=True)
     else:
-        undo.callback(write_atomic, path, previous, stat.S_IMODE(path.stat().st_mode))
+        undo.callback(_restore_file, backup, path)
+        backups.append(backup)
 
 
 def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace_renewed=False, say=print):
@@ -539,7 +518,7 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
         try:
             for office, profile, bundle, users in prepared:
                 tenant = office["tenant"]
-                notes, new_users, changed = [], [], None
+                notes, new_users, backups, changed = [], [], [], None
                 with vault.locked(tenant), ExitStack() as undo:
                     with store.transaction():
                         store.require_available_tenant_id(tenant)
@@ -547,12 +526,12 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
                             if not path.parent.exists():
                                 path.parent.mkdir(parents=True)
                                 undo.callback(path.parent.rmdir)
-                            remember_file(undo, path)
+                            remember_file(undo, backups, path)
                             write_atomic(path, data)
                         if profile:
                             notes.append(f"{tenant}: perfil instalado em {customers.customer_dir(office['customer'])}")
                         install_office(store, office, bundle is None, notes.append)
-                        remember_file(undo, vault._path(tenant))
+                        remember_file(undo, backups, vault._path(tenant))
                         if bundle is None:
                             clear_local_access(store, vault, office, notes.append)
                         else:
@@ -582,10 +561,12 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
                         if new_users:
                             if user_passwords.exists() and not created_users:
                                 raise SystemExit(f"{user_passwords} já existe")
-                            remember_file(undo, user_passwords)
+                            remember_file(undo, backups, user_passwords)
                             write_atomic(user_passwords, ("\n".join(created_users + new_users) + "\n").encode("utf-8"))
                     undo.pop_all()
-                created_users.extend(new_users)
+                    created_users.extend(new_users)
+                    for backup in backups:
+                        backup.unlink(missing_ok=True)
                 if changed is not None:
                     cli.forget_changed_sessions(store.tenant(tenant), *changed)
                 for note in notes:

@@ -1,5 +1,6 @@
 """Provisioning offices from customers/<name>/: the plan, the sealed bundle per office and the import on the server."""
 
+import errno
 import json
 import os
 import tempfile
@@ -7,9 +8,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from mcp.server.mcpserver import MCPServer
 from starlette.testclient import TestClient
 
+from jurisync import customers
 from jurisync.core import credentials
 from jurisync.hosted import cli, provision
 from jurisync.hosted.app import REQUIRE_RESOURCE_FLAG, build_app
@@ -20,6 +23,42 @@ from tests.portability import assert_mode
 from .test_hosted import make_p12_bytes
 from .test_office_endpoint import OfficeCase
 from .test_signin_security import BASE, PASSWORD, ping
+
+
+@pytest.mark.parametrize(
+    ("profile", "error"),
+    [
+        ('[env]\nset = { PJE_1G_CERT = "true" }', None),
+        ('[env]\nset = { PJE_1G_CERT = "false" }', "contradicts"),
+        ("[env]\nset = [1]", r"\[env\]\.set must be a table"),
+        ("[env]\nset = []", r"\[env\]\.set must be a table"),
+        ('[env]\nset = "P1"', r"\[env\]\.set must be a table"),
+        ("secrets = [1]", "secrets must be a list"),
+    ],
+)
+def test_setup_and_provision_validate_the_same_profile(tmp_path, monkeypatch, profile, error):
+    monkeypatch.setenv("JURISYNC_CUSTOMERS_DIR", str(tmp_path / "installed"))
+    customer = "office-a"
+    office = {"customer": customer, "portals": ["trf1-1g"]}
+    profile_text = '[trf1-1g]\nmethod = "certificate_totp"\n' + profile
+    installed = customers.customer_dir(customer) / "portals.toml"
+    source = tmp_path / "profiles" / customer / "portals.toml"
+    for path in (installed, source):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(profile_text.encode())
+
+    if error is None:
+        assert customers.load_setup(customer)["trf1-1g"].method == "certificate_totp"
+        assert customers.fixed_variables(customer)["TRF1_1G_CERT"] == "true"
+        assert provision.prepare_profile(tmp_path, office, local=False) == {installed: profile_text.encode()}
+    else:
+        with pytest.raises(ValueError, match=error):
+            customers.load_setup(customer)
+        with pytest.raises(ValueError, match=error):
+            customers.fixed_variables(customer)
+        with pytest.raises(ValueError, match=error):
+            provision.prepare_profile(tmp_path, office, local=False)
+
 
 SECRET = "JBSWY3DPEHPK3PXP"
 
@@ -308,6 +347,44 @@ class ApplyTest(ProvisionCase):
             self.assertEqual(store.users("beta"), [])
             self.assertEqual(store.history("beta"), [])
 
+    def test_disk_full_during_password_write_restores_the_profile_and_vault(self):
+        self.export("beta")
+        write_atomic = provision.write_atomic
+        disk_full = False
+
+        def write_until_full(path, data, mode=0o600):
+            nonlocal disk_full
+            if path.name.startswith("new-user-passwords-"):
+                self.assertNotEqual(target.read_bytes(), original_profile)
+                self.assertNotEqual(vault_path.read_bytes(), original_vault)
+                disk_full = True
+            if disk_full:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            write_atomic(path, data, mode)
+
+        with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
+            store.add_tenant("beta", "P2", customer="beta", connectors=["pje"])
+            target = customers.customer_dir("beta") / "portals.toml"
+            target.parent.mkdir(parents=True)
+            original_profile = b"# original profile\n"
+            target.write_bytes(original_profile)
+            vault = cli.open_vault()
+            vault.put("beta", {"ORIGINAL": "P2"})
+            vault_path = vault._path("beta")
+            original_vault = vault_path.read_bytes()
+
+            with mock.patch.object(provision, "write_atomic", write_until_full), self.assertRaises(OSError) as raised:
+                self.apply()
+
+            self.assertEqual(raised.exception.errno, errno.ENOSPC)
+            self.assertEqual(store.tenant("beta")["connectors"], ["pje"])
+            self.assertEqual(store.users("beta"), [])
+            self.assertEqual(store.history("beta"), [])
+            self.assertEqual(target.read_bytes(), original_profile)
+            self.assertEqual(vault_path.read_bytes(), original_vault)
+            self.assertEqual(set(target.parent.iterdir()), {target})
+            self.assertEqual({path for path in vault_path.parent.iterdir() if path.suffix != ".lock"}, {vault_path})
+
     def test_apply_rejects_a_reserved_id_before_any_office_is_written(self):
         self.export("alfa", "beta")
         with mock.patch.dict(os.environ, self.server()), cli.open_store() as store:
@@ -405,6 +482,7 @@ class ApplyTest(ProvisionCase):
         self.assertEqual(set(store.checks("alfa")), {"trf5-1g"})
         self.assertIn("alfa: removidos do cofre: OLD_P12, PJE_2G_PASSWORD", self.said)
         self.assertNotIn("dropped-portal", "\n".join(self.said))
+        self.assertFalse(list((self.root / "server").rglob("*.bak")))
 
     def test_the_device_id_the_server_renewed_beats_the_bundle_unless_replaced(self):
         env = self.ours / "alfa" / ".env"
