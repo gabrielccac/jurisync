@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.pje import acervo, jsf, kz
+from jurisync.connectors.pje import acervo, jsf, kz_inbox
 from jurisync.connectors.pje.parsers import parse_process_number, response_html
 from jurisync.connectors.pje.process import login_portal
 from jurisync.core import cnj
@@ -407,7 +407,7 @@ def read_push(name, *, session=None, limit=DEFAULT_LIMIT, offset=0, process_numb
 
 def _continue(session, name, config, walk, needed):
     if config.kz:
-        walk["result"] = kz.read_push(session, name, needed=needed, start=walk["result"])
+        walk["result"] = kz_inbox.read_push(session, name, needed=needed, start=walk["result"])
     else:
         _next_pages(session, walk, needed)
 
@@ -415,7 +415,7 @@ def _continue(session, name, config, walk, needed):
 def _first_page(session, name, config):
     """The registry's first page as a walk: its ``result`` and where the datascroller turns next (``resume``)."""
     if config.kz:
-        return {"result": kz.read_push(session, name, needed=1), "resume": None}
+        return {"result": kz_inbox.read_push(session, name, needed=1), "resume": None}
     panel_url = config.url(acervo.PANEL_SUFFIX)
     push_url = config.url(PUSH_SUFFIX)
     push = session.get(

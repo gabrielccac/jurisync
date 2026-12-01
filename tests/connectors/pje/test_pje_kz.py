@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from jurisync import portals
-from jurisync.connectors.pje import acervo, inbox, kz, process
+from jurisync.connectors.pje import acervo, inbox, kz, kz_documents, kz_inbox, kz_search, process
 from jurisync.connectors.pje.auth import certificate, sessions
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kz"
@@ -248,7 +248,7 @@ def test_unknown_process_is_reported_not_raised():
 
 def test_document_read_uses_the_pdf_route_and_extracts(monkeypatch):
     monkeypatch.setattr(
-        kz, "extract_document_text", lambda content, kind, number, allow_unnumbered: ("extracted", "texto")
+        kz_documents, "extract_document_text", lambda content, kind, number, allow_unnumbered: ("extracted", "texto")
     )
     session = Session()
     result = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
@@ -267,31 +267,31 @@ def test_a_failed_document_read_names_the_step_and_error_class_only(monkeypatch)
     def unwritable(name, content):
         raise PermissionError("/private/path")
 
-    monkeypatch.setattr(kz, "fetch_document", interrupted)
+    monkeypatch.setattr(kz_documents, "fetch_document", interrupted)
     document = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=Session())["documents"][0]
     assert (document["extractionStatus"], document["failure"]) == ("request_failed", "request failed: RequestException")
 
     monkeypatch.setattr(
-        kz, "fetch_document", lambda *args: {"status": 200, "content_type": "", "bytes": 1, "content": b"x"}
+        kz_documents, "fetch_document", lambda *args: {"status": 200, "content_type": "", "bytes": 1, "content": b"x"}
     )
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
-    monkeypatch.setattr(kz, "save_document", unwritable)
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    monkeypatch.setattr(kz_documents, "save_document", unwritable)
     document = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=Session(), save=True)["documents"][
         0
     ]
     assert (document["failure"], document["text"]) == ("save failed: PermissionError", "")
 
     monkeypatch.setattr(
-        kz, "fetch_document", lambda *args: {"status": 403, "content_type": "", "bytes": 0, "content": None}
+        kz_documents, "fetch_document", lambda *args: {"status": 403, "content_type": "", "bytes": 0, "content": None}
     )
     document = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=Session())["documents"][0]
     assert (document["extractionStatus"], document["failure"]) == ("http_error", "HTTP 403")
 
 
 def test_act_of_a_pending_expediente_opens_and_reports_dada(monkeypatch):
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "ato"))
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "ato"))
     session = Session()
-    result = kz.search_process(session, NUMBER, portal="trt7-1g", ato_expediente="7000003")
+    result = kz_search.search_process(session, NUMBER, portal="trt7-1g", ato_expediente="7000003")
     assert result["ato"]["texto"] == "ato" and "error" not in result["ato"]
     assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
     assert any("/documentos/id/9100003" in path for path, _ in session.calls)
@@ -301,15 +301,15 @@ def test_act_request_that_fails_after_reaching_the_portal_is_desconhecida(monkey
     def failing(*args):
         raise RuntimeError("PJe document returned HTTP 502")
 
-    monkeypatch.setattr(kz, "fetch_document", failing)
-    result = kz.search_process(Session(), NUMBER, portal="trt7-1g", ato_expediente="7000003")
+    monkeypatch.setattr(kz_documents, "fetch_document", failing)
+    result = kz_search.search_process(Session(), NUMBER, portal="trt7-1g", ato_expediente="7000003")
     assert "HTTP 502" in result["ato"]["error"]
     assert result["ciencia"]["estado"] == "desconhecida" and "HTTP 502" in result["ciencia"]["motivo"]
     assert result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
 
 
 def test_pending_document_is_read_and_reported_by_read_documents(monkeypatch):
-    original = kz.search_process
+    original = kz_search.search_process
 
     def with_pending_document(*args, **kwargs):
         result = original(*args, **kwargs)
@@ -317,7 +317,7 @@ def test_pending_document_is_read_and_reported_by_read_documents(monkeypatch):
         return result
 
     monkeypatch.setattr(process.search, "search_process", with_pending_document)
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     result = process.read_documents(NUMBER, ["9100003"], portal="trt7-1g", session=Session())
     assert result["success"] and result["ciencia"]["estado"] == "dada"
     assert result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000003"
@@ -372,7 +372,7 @@ def expediente_calls(session):
 
 def test_expedientes_are_read_page_by_page_until_the_reported_total():
     session = Session(expedientes=paged_expedientes)
-    items, complete = kz.read_expedientes(kz.Api(session, "trt7-1g"), "1000001")
+    items, complete = kz_search.read_expedientes(kz.Api(session, "trt7-1g"), "1000001")
     assert complete and [item["expedienteId"] for item in items] == ["7000011", "7000012", "7000013"]
     # The first request goes as the app sends it; only the later pages carry the page parameter.
     assert expediente_calls(session) == [{"instancia": 1}, {"instancia": 1, "pagina": 2}]
@@ -381,7 +381,7 @@ def test_expedientes_are_read_page_by_page_until_the_reported_total():
 
 
 def test_a_pending_expediente_beyond_the_first_page_still_marks_its_document(monkeypatch):
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=paged_expedientes)
     result = process.read_documents(NUMBER, ["9000007"], portal="trt7-1g", session=session)
     assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
@@ -391,7 +391,7 @@ def test_a_pending_expediente_beyond_the_first_page_still_marks_its_document(mon
 
 
 def test_an_attachment_of_a_pending_act_is_reported_like_the_act(monkeypatch):
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=paged_expedientes)
     result = process.read_documents(NUMBER, ["9000008"], portal="trt7-1g", session=session)
     assert result["ciencia"]["estado"] == "dada" and result["ciencia"]["intimacoes"][0]["expedienteId"] == "7000013"
@@ -406,9 +406,9 @@ def test_an_attachment_of_a_pending_act_is_reported_like_the_act(monkeypatch):
     ],
 )
 def test_expedientes_that_cannot_be_proven_complete_make_every_document_read_desconhecida(monkeypatch, answer):
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     session = Session(expedientes=answer)
-    assert kz.read_expedientes(kz.Api(session, "trt7-1g"), "1000001")[1] is False
+    assert kz_search.read_expedientes(kz.Api(session, "trt7-1g"), "1000001")[1] is False
     result = process.fetch_process(NUMBER, "page", portal="trt7-1g", session=Session(expedientes=answer))
     assert result["expedientes"]["complete"] is False
     assert any(d.get("code") == "expedientes_incomplete" for d in result["diagnostics"])
@@ -425,7 +425,7 @@ def test_unreadable_expedientes_make_the_document_read_desconhecida(monkeypatch)
 
     original = kz.Api.json
     monkeypatch.setattr(kz.Api, "json", refuse)
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     result = process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=Session())
     assert result["ciencia"]["estado"] == "desconhecida"
     assert result["ciencia"]["motivo"] == "the process' Expedientes list could not be read"
@@ -551,9 +551,9 @@ def test_trt_portals_use_the_national_pattern():
 def test_reading_documents_after_the_process_reuses_its_lookup_but_rereads_the_expedientes(monkeypatch):
     """get_process then read_documents on one session: the lookup, record, parties and timeline are not asked
     again within MEMO_SECONDS; the expedientes (ciência state) always are."""
-    monkeypatch.setattr(kz, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     clock = [1000.0]
-    monkeypatch.setattr(kz.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(kz_search.time, "monotonic", lambda: clock[0])
     session = Session()
     process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
     first = len(session.calls)
@@ -565,7 +565,7 @@ def test_reading_documents_after_the_process_reuses_its_lookup_but_rereads_the_e
     assert any(path.endswith("/expedientes") for path in paths)
     assert len(paths) < first
 
-    clock[0] += kz.MEMO_SECONDS + 1
+    clock[0] += kz_search.MEMO_SECONDS + 1
     session.calls.clear()
     process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
     assert any(path.endswith("/timeline") for path, _ in session.calls)  # expired: looked up again
@@ -598,8 +598,8 @@ def test_a_document_may_take_minutes_before_its_first_byte():
         return original(url, params, headers, **kwargs)
 
     session.get = recording
-    kz.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
-    assert seen[-1] == kz.DOCUMENT_TIMEOUT and kz.DOCUMENT_TIMEOUT[1] >= 120
+    kz_documents.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
+    assert seen[-1] == kz_documents.DOCUMENT_TIMEOUT and kz_documents.DOCUMENT_TIMEOUT[1] >= 120
 
 
 def test_acervo_listing_reads_acervo_geral_and_arquivados_once_per_process():
@@ -670,7 +670,7 @@ def test_a_document_the_portal_cannot_serve_names_the_portal_error():
 def test_a_pdf_document_and_a_refusal_take_one_request():
     for answer in (Response(content=b"%PDF-1.4 x", content_type="application/pdf"), Response(403, {"codigoErro": "X"})):
         session, seen = html_session(lambda accept, params, answer=answer: answer)
-        read = kz.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
+        read = kz_documents.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
         assert len(seen) == 1 and read["status"] in (200, 403)
 
 
@@ -679,7 +679,7 @@ def test_a_json_answer_without_content_is_not_a_document():
         return arq_512() if "pdf" in accept else Response(content=b'{"outro": 1}')
 
     session, _ = html_session(answers)
-    read = kz.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
+    read = kz_documents.fetch_document(kz.Api(session, "trt7-1g"), "1000001", "9000005")
     assert read["content"] is None and "without the document's content" in read["error"]
 
 
@@ -699,13 +699,13 @@ PENDING_NO_ANSWER = {
 
 
 def test_a_row_with_its_ciencia_pending_is_never_answered():
-    row = kz.parse_row(PENDING_NO_ANSWER)
+    row = kz_inbox.parse_row(PENDING_NO_ANSWER)
     assert row["cienciaPendente"] is True and row["respondido"] is False
     found = inbox.with_situation({**row, "meio": "Diário Eletrônico"}, "Meus Expedientes")
     assert found["situacao"] == "aguardando_publicacao" and found["cienciaPendente"] is True
     # Even a row that says it was answered waits for its ciência first.
     assert inbox.with_situation({**row, "respondido": True}, "Meus Expedientes")["situacao"] == "aguardando_ciencia"
-    answered = kz.parse_row({**PENDING_NO_ANSWER, "dataCienciaParte": "2026-11-21T23:59:59"})
+    answered = kz_inbox.parse_row({**PENDING_NO_ANSWER, "dataCienciaParte": "2026-11-21T23:59:59"})
     assert answered["respondido"] is True
     assert inbox.with_situation(answered, "Meus Expedientes")["situacao"] == "respondido"
 
@@ -725,32 +725,32 @@ def test_a_fixed_date_deadline_is_a_deadline_with_its_kind():
         "fimDoPrazoLegal": "2026-12-10T23:59:59",
         "prazoVencido": False,
     }
-    (fixed,) = kz.parse_expedientes([item])
+    (fixed,) = kz_search.parse_expedientes([item])
     assert fixed["semPrazo"] is False and fixed["prazoDias"] is None and fixed["limite"] == "2026-12-10"
     assert (fixed["tipoPrazo"], fixed["prazoVencido"], fixed["fechado"]) == ("data certa", False, False)
-    days, without = kz.parse_expedientes(fixture("expedientes")["resultado"][:2])
+    days, without = kz_search.parse_expedientes(fixture("expedientes")["resultado"][:2])
     assert days["semPrazo"] is False and days["prazoDias"] == 8 and days["tipoPrazo"] == "dias úteis"
     assert without["semPrazo"] is True and without["tipoPrazo"] == "sem prazo" and without["fechado"] is True
-    ended = kz.parse_expedientes([{**item, "prazoVencido": True}])[0]
+    ended = kz_search.parse_expedientes([{**item, "prazoVencido": True}])[0]
     assert ended["prazoVencido"] is True
 
 
 def test_a_manual_ciencia_names_who_registered_it():
     item = {**fixture("expedientes")["resultado"][0], "cienciaViaSistema": False, "pessoaCiencia": "ADVOGADA TESTE"}
-    assert kz.parse_expedientes([item])[0]["ciencia"] == {"por": "ADVOGADA TESTE", "em": "2026-11-06"}
+    assert kz_search.parse_expedientes([item])[0]["ciencia"] == {"por": "ADVOGADA TESTE", "em": "2026-11-06"}
     unknown = {**item, "pessoaCiencia": None}
-    assert kz.parse_expedientes([unknown])[0]["ciencia"] == {"por": None, "em": "2026-11-06"}
+    assert kz_search.parse_expedientes([unknown])[0]["ciencia"] == {"por": None, "em": "2026-11-06"}
 
 
 def test_second_degree_details_carry_the_rapporteur_and_the_panel():
-    details = kz.parse_details(
+    details = kz_search.parse_details(
         {"relator": {"nome": "DESEMBARGADORA TESTE"}, "orgaoJulgadorColegiado": {"descricao": "1a Turma Teste"}}
     )
     assert (details["rapporteur"], details["collegiate_body"]) == ("DESEMBARGADORA TESTE", "1a Turma Teste")
-    assert kz.parse_details({})["rapporteur"] is None
+    assert kz_search.parse_details({})["rapporteur"] is None
 
 
 def test_empty_texts_are_null_not_empty_strings():
-    assert kz.parse_row(PENDING_NO_ANSWER)["resumo"] is None
-    (day,) = kz.parse_timeline([{"id": 1, "titulo": "Juntada", "data": None}])
+    assert kz_inbox.parse_row(PENDING_NO_ANSWER)["resumo"] is None
+    (day,) = kz_search.parse_timeline([{"id": 1, "titulo": "Juntada", "data": None}])
     assert day["date"] is None and day["movements"][0]["time"] is None

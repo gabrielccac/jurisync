@@ -431,9 +431,9 @@ def read_acervo(portal, *, session, regions=None, max_pages=5):
     if config.pje1x:
         result = legacy.list_processes(session, portal, regions=regions, max_pages=max_pages)
     elif config.kz:
-        from jurisync.connectors.pje import kz
+        from jurisync.connectors.pje import kz_inbox
 
-        result = kz.read_acervo(session, portal, regions=regions, max_pages=max_pages)
+        result = kz_inbox.read_acervo(session, portal, regions=regions, max_pages=max_pages)
     else:
         result = list_processes(session, portal, regions=regions, max_pages=max_pages)
     for item in result.get("items") or []:

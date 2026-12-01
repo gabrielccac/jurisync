@@ -334,7 +334,7 @@ def test_the_pjejt_pauta_stops_at_max_pages_and_says_it_is_incomplete():
 
 
 def test_a_pjejt_process_lists_its_hearings_with_its_room():
-    from jurisync.connectors.pje import kz
+    from jurisync.connectors.pje import kz_search
     from tests.connectors.pje.test_pje_kz import Response
 
     row = {"id": 5, "dataInicio": "2026-09-28T10:30:00", "dataFim": "2026-09-28T11:30:00", "salaFisica": {"nome": "Sala 2"},
@@ -348,14 +348,14 @@ def test_a_pjejt_process_lists_its_hearings_with_its_room():
         def get(self, path, params=None, *, label):
             return self.response
 
-    (item,) = kz.read_process_hearings(Api(Response(body=[row])), "1")
+    (item,) = kz_search.read_process_hearings(Api(Response(body=[row])), "1")
     assert (item["start"], item["sala"], item["situacao"], item["orgaoJulgador"]) == (
         "2026-09-28T10:30:00",
         "Sala 2",
         "realizada",
         "Vara do Trabalho de Teste",
     )
-    assert kz.read_process_hearings(Api(Response(204, None, text="")), "1") == []
+    assert kz_search.read_process_hearings(Api(Response(204, None, text="")), "1") == []
 
 
 def test_a_pauta_without_a_count_reads_to_its_last_page():
