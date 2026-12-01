@@ -20,11 +20,17 @@ CLI_FUNCTIONS = {
 
 
 def _is_main_guard(node):
+    """``if __name__ == "__main__":`` exactly; only its body runs as a script (the ``else`` runs on import)."""
+    test = node.test if isinstance(node, ast.If) else None
     return (
-        isinstance(node, ast.If)
-        and isinstance(node.test, ast.Compare)
-        and isinstance(node.test.left, ast.Name)
-        and node.test.left.id == "__name__"
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and test.left.id == "__name__"
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.Eq)
+        and len(test.comparators) == 1
+        and isinstance(test.comparators[0], ast.Constant)
+        and test.comparators[0].value == "__main__"
     )
 
 
@@ -36,7 +42,12 @@ def _library_prints(path, relative):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             allowed = allowed or node.name == "main" or (relative, node.name) in CLI_FUNCTIONS
         elif _is_main_guard(node):
-            allowed = True
+            visit(node.test, allowed)
+            for child in node.body:
+                visit(child, True)
+            for child in node.orelse:
+                visit(child, allowed)
+            return
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print" and not allowed:
             found.append(f"{relative}:{node.lineno}")
         for child in ast.iter_child_nodes(node):
@@ -60,3 +71,17 @@ def test_listed_cli_functions_exist():
     for relative, name in CLI_FUNCTIONS:
         tree = ast.parse((SRC / relative).read_text(encoding="utf-8"))
         assert any(isinstance(node, ast.FunctionDef) and node.name == name for node in ast.walk(tree)), (relative, name)
+
+
+def test_the_main_guard_allows_only_its_body(tmp_path):
+    lines = [
+        'if __name__ == "__main__":',
+        '    print("ok")',
+        "else:",
+        '    print("on import")',
+        'if __name__ != "__main__":',
+        '    print("also on import")',
+    ]
+    module = tmp_path / "m.py"
+    module.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert _library_prints(module, "m.py") == ["m.py:4", "m.py:6"]
