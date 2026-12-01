@@ -64,15 +64,29 @@ class SessionOriginTest(unittest.TestCase):
             self.session()._obtain()
         self.assertEqual(len(self.logins), 1)
 
-    def test_a_cache_without_an_address_only_serves_the_default_one(self):
-        self.cache.write_text(json.dumps({"cookies": [["advbox_session", "old"]]}), encoding="utf-8")
-        with credentials.scope("office", ACCOUNT):
-            session = self.session()
-            session._obtain()
-        self.assertEqual((self.logins, session.jar["advbox_session"]["value"]), ([], "old"))
-        with credentials.scope("office", SECOND):
+    def test_a_cache_without_an_address_is_never_used(self):
+        # Seen in review: a cache from before the address was recorded was taken for the default address, but it may
+        # have been made with a custom ADVBOX_BASE_URL.
+        for env in (ACCOUNT, SECOND):
+            self.cache.write_text(json.dumps({"cookies": [["advbox_session", "old"]]}), encoding="utf-8")
+            with credentials.scope("office", env):
+                session = self.session()
+                session._obtain()
+            self.assertNotEqual(session.jar["advbox_session"]["value"], "old")
+        self.assertEqual(len(self.logins), 2)
+        self.assertTrue(json.loads(self.cache.read_text(encoding="utf-8"))["origin"])
+
+    def test_the_default_port_is_the_same_origin(self):
+        # Seen in review: https://host and https://host:443 were two origins.
+        self.assertEqual(advbox_session._origin("https://Host.example.invalid:443/x"), "https://host.example.invalid")
+        self.assertEqual(advbox_session._origin("http://host.example.invalid:80"), "http://host.example.invalid")
+        self.assertEqual(advbox_session._origin("http://host.example.invalid:443"), "http://host.example.invalid:443")
+        with credentials.scope("office", FIRST):
             self.session()._obtain()
-        self.assertEqual(self.logins, ["https://second.example.invalid"])
+        with credentials.scope("office", {**FIRST, "ADVBOX_BASE_URL": "https://first.example.invalid:443"}):
+            self.session()._obtain()
+            advbox_session._same_origin("https://first.example.invalid/home")
+        self.assertEqual(len(self.logins), 1)
 
     def test_the_origin_keeps_the_port(self):
         self.assertEqual(

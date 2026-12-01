@@ -25,7 +25,6 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from curl_cffi import CurlMime, requests
 
 from jurisync.connectors.advbox.parsers import (
-    DEFAULT_BASE_URL,
     base_url,
     parse_csrf_token,
     parse_hidden_inputs,
@@ -92,10 +91,16 @@ _pending = {}
 _pending_lock = threading.Lock()
 
 
+DEFAULT_PORTS = {"https": 443, "http": 80}
+
+
 def _origin(url=None):
-    """Scheme, host and port of an ADVBOX address (the configured one by default): a session belongs to it alone."""
+    """Scheme, host and port of an ADVBOX address (the configured one by default): a session belongs to it alone. The
+    scheme's default port is left out, so ``https://host`` and ``https://host:443`` are the same origin."""
     parts = urlsplit(url or base_url())
-    return f"{parts.scheme.lower()}://{(parts.hostname or '').lower()}{f':{parts.port}' if parts.port else ''}"
+    scheme = parts.scheme.lower()
+    port = parts.port if parts.port not in (None, DEFAULT_PORTS.get(scheme)) else None
+    return f"{scheme}://{(parts.hostname or '').lower()}{f':{port}' if port else ''}"
 
 
 def _same_origin(url, *, redirect=False):
@@ -393,9 +398,10 @@ class AdvboxSession:
                 cache = json.loads(session_file().read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 cache = None
-            # A cache from before the address was recorded can only be of the default one.
-            cached_origin = (cache or {}).get("origin") or _origin(DEFAULT_BASE_URL)
-            if cache and cached_origin == origin and not is_expired_session(cache):
+            # A cache from before the address was recorded may be of any address ADVBOX_BASE_URL named then: its
+            # origin is unknown, so it is never used (a new login writes one with its origin).
+            cached_origin = (cache or {}).get("origin")
+            if cache and cached_origin and _origin(cached_origin) == origin and not is_expired_session(cache):
                 self.jar = {name: {"value": value} for name, value in cache["cookies"]}
                 self.origin = origin
                 return
