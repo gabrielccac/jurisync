@@ -16,6 +16,7 @@ state of the page.
 
 import math
 import re
+from contextlib import contextmanager
 from datetime import date
 from html import unescape
 
@@ -23,10 +24,10 @@ from bs4 import BeautifulSoup
 
 from jurisync import portals
 from jurisync.connectors.pje import jsf, kz, legacy
-from jurisync.connectors.pje.acervo import PANEL_SUFFIX
+from jurisync.connectors.pje.acervo import CNJ_FIELDS, PANEL_SUFFIX
 from jurisync.connectors.pje.expedientes import NOTICE, PRAZO
 from jurisync.connectors.pje.parsers import response_html
-from jurisync.connectors.pje.process import login_portal
+from jurisync.connectors.pje.process import portal_session
 from jurisync.core import cnj, intimacao
 
 CONTAINER = "conteudoAbaExpedientes"
@@ -37,7 +38,6 @@ NODE_ID = re.compile(
 TABLE = "formExpedientes:tbExpedientes"
 SCROLLER = re.compile(rf"^{TABLE}:(sc\w+)$")
 ROW_ID = re.compile(rf"{TABLE}:(\d{{4,}}):")
-TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 PROCESS = cnj.WORD
 # TRF5 prints "...: 13/10/2026 23:59"; TJMG names the weekday first ("...: Terça-feira, 01/12/2026 23:59").
 LIMIT = re.compile(r"Data limite prevista para (manifestação|ciência):\s*(?:[A-Za-zÀ-ÿ-]+,\s*)?(\d{2}/\d{2}/\d{4})")
@@ -58,10 +58,6 @@ SAFE_CONTROL = {
     "search": re.compile(r"^formExpedientes:btPesq$"),
 }
 FORBIDDEN = re.compile(r"ciencia|responder|selecion|lembrete|historico|detalhe|mover|baixar|assinar|distribu", re.I)
-
-
-def _clean(node):
-    return " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
 
 
 def _count(text):
@@ -161,8 +157,8 @@ def parse_buckets(html):
         buckets.append(
             {
                 "index": int(BUCKET_ROW.fullmatch(node["id"]).group(1)),
-                "label": unescape(_clean(label)) if label else _clean(node),
-                "count": _count(_clean(count)) if count else 0,
+                "label": unescape(jsf.node_text(label)) if label else jsf.node_text(node),
+                "count": _count(jsf.node_text(count)) if count else 0,
                 "control": a4j_submit(opener["onclick"])[2].get("ajaxSingle") if opener else None,
             }
         )
@@ -178,8 +174,8 @@ def _text_and_count(anchor):
     label = anchor.select_one(".nomeTarefa")
     count = anchor.select_one(".pull-right")
     if label:
-        return _clean(label), _count(_clean(count)) if count else 0
-    text = _clean(anchor)
+        return jsf.node_text(label), _count(jsf.node_text(count)) if count else 0
+    text = jsf.node_text(anchor)
     return re.sub(r"\s*\d+$", "", text), _count(text)
 
 
@@ -214,14 +210,14 @@ def parse_tree(html, bucket):
         badge = anchor.select_one(".pull-right") if anchor else None
         if not count:
             main_row = table.find("tr", id=re.compile(r":mainRow$"))
-            count = _count(_clean(main_row)) if main_row else 0
+            count = _count(jsf.node_text(main_row)) if main_row else 0
         node = {
             "id": table["id"],
             "parent": parent,
             "label": label,
             "count": count,
             # True only when the row's own counter was read: without it a 0 means "unknown", not "empty".
-            "counted": bool(badge and _has_count(_clean(badge))),
+            "counted": bool(badge and _has_count(jsf.node_text(badge))),
             "kind": icon["title"] if icon else None,
             "expanded": bool(flag and flag.get("value") == "true"),
             "expand": _submit(expander["rich:onexpand"]) if expander and not inbox else None,
@@ -270,19 +266,19 @@ def list_fields(html):
 
 
 def parse_row(row):
-    text = _clean(row)
+    text = jsf.node_text(row)
     cells = row.find_all("td", recursive=False)
     ids = ROW_ID.findall(str(row))
     link = row.find("a", class_="numero-processo-expediente")
-    link_text = _clean(link) if link else ""
+    link_text = jsf.node_text(link) if link else ""
     process = PROCESS.search(link_text) or PROCESS.search(text)
     tipo = row.find("span", title="Tipo de documento")
-    kind = re.match(r"(.+?)\s*\((\d+)\)", _clean(tipo)) if tipo else None
+    kind = re.match(r"(.+?)\s*\((\d+)\)", jsf.node_text(tipo)) if tipo else None
     medium = row.find("span", title="Meio de comunicação")
     created = row.find("span", title="Data de criação do expediente")
-    prazo = PRAZO.search(_clean(row.find("div", title="Prazo para manifestação") or row))
+    prazo = PRAZO.search(jsf.node_text(row.find("div", title="Prazo para manifestação") or row))
     notice_node = row.find(string=re.compile("(?:registrou|tomou) ciência"))
-    notice = NOTICE.search(_clean(notice_node.parent)) if notice_node else None
+    notice = NOTICE.search(jsf.node_text(notice_node.parent)) if notice_node else None
     limit = LIMIT.search(text)
     move = LAST_MOVE.search(text)
     party = row.find("span", title="Destinatário")
@@ -292,9 +288,9 @@ def parse_row(row):
     return {
         "expedienteId": kind.group(2) if kind else (ids[0] if ids else None),
         "tipo": kind.group(1).strip() if kind else None,
-        "parte": _clean(party) if party else None,
-        "meio": _clean(medium).split("(")[0].strip() if medium else None,
-        "expedidoEm": _date(_clean(created)) if created and DATE.search(_clean(created)) else None,
+        "parte": jsf.node_text(party) if party else None,
+        "meio": jsf.node_text(medium).split("(")[0].strip() if medium else None,
+        "expedidoEm": _date(jsf.node_text(created)) if created and DATE.search(jsf.node_text(created)) else None,
         "ciencia": {"por": notice.group("quem").split(")")[-1].strip(), "em": _date(notice.group("quando"))}
         if notice
         else None,
@@ -308,7 +304,7 @@ def parse_row(row):
         "processId": (PROCESS_ID.search(link.get("onclick", "")) or [None, None])[1] if link else None,
         "resumo": summary,
         "ultimoMovimento": {"em": _date(move.group(1)), "descricao": move.group(2).strip()} if move else None,
-        "respondido": bool(re.search(r"\bResposta\b", _clean(cells[0]))) if cells else False,
+        "respondido": bool(re.search(r"\bResposta\b", jsf.node_text(cells[0]))) if cells else False,
     }
 
 
@@ -319,13 +315,13 @@ def parse_inbox(html):
         node.decompose()
     table = soup.find(id=f"{TABLE}:tb")
     rows = [parse_row(row) for row in table.find_all("tr", recursive=False)] if table else []
-    total = TOTAL.search(soup.get_text(" "))
+    total = jsf.TOTAL.search(soup.get_text(" "))
     scroller = next((m.group(1) for m in (SCROLLER.match(e["id"]) for e in soup.find_all(id=True)) if m), None)
     active = soup.find("td", class_="rich-datascr-act")
     return {
         "rows": [row for row in rows if row["expedienteId"]],
         "total": int(total.group(1)) if total else len(rows),
-        "page": int(_clean(active)) if active and _clean(active).isdigit() else 1,
+        "page": int(jsf.node_text(active)) if active and jsf.node_text(active).isdigit() else 1,
         "scroller": f"{TABLE}:{scroller}" if scroller else None,
     }
 
@@ -432,14 +428,6 @@ TEXT_FILTERS = {
     "oab": "itOAB",
 }
 CNJ = re.compile(r"^(\d{7})-(\d{2})\.(\d{4})\.(\d)\.(\d{2})\.(\d{4})$")
-CNJ_FIELDS = (
-    "numeroSequencial",
-    "numeroDigitoVerificador",
-    "Ano",
-    "ramoJustica",
-    "respectivoTribunal",
-    "NumeroOrgaoJustica",
-)
 INPUT_DATE = re.compile(r"^formExpedientes:j_id\d+InputDate$")
 
 
@@ -552,10 +540,7 @@ class Panel:
         ]
         response = jsf.post(self.session, self.url, body, label="PJe panel")
         html = response_html(response)
-        match = re.search(r'name="javax\.faces\.ViewState"[^>]*value="([^"]*)"', html) or re.search(
-            r'value="([^"]*)"[^>]*name="javax\.faces\.ViewState"', html
-        )
-        self.state = match.group(1) if match else self.state
+        self.state = jsf.latest_state(html, self.state)
         return html
 
     def open_bucket(self, bucket):
@@ -789,27 +774,12 @@ def _read_pages(panel, node, path, max_pages, filters=None):
 
 def _kz_call(portal, session, read):
     """Run a PJe-JT REST read on the supplied session, or on a fresh login that is closed afterwards."""
-    owned = session is None
-    if owned:
-        session, _ = login_portal(portal)
-    try:
+    with portal_session(portal, session) as session:
         return read(session)
-    finally:
-        if owned:
-            session.close()
 
 
-class _panel:
+@contextmanager
+def _panel(portal, session):
     """A panel on the supplied session, or on a fresh login that is closed afterwards."""
-
-    def __init__(self, portal, session):
-        self.portal, self.session, self.owned = portal, session, session is None
-
-    def __enter__(self):
-        if self.owned:
-            self.session, _ = login_portal(self.portal)
-        return Panel(self.session, self.portal)
-
-    def __exit__(self, *exc):
-        if self.owned and self.session is not None:
-            self.session.close()
+    with portal_session(portal, session) as session:
+        yield Panel(session, portal)

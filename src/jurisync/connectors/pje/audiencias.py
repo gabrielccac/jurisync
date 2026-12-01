@@ -37,7 +37,6 @@ PAUTA_BUTTON = f"{PAUTA_FORM}:searchButton"
 PAUTA_TABLE = "idProcessoAudiencia"
 DATE_FROM = re.compile(r":dtInicioFromFormInputDate$")
 DATE_TO = re.compile(r":dtInicioToFormInputDate$")
-TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 WHEN = re.compile(r"(\d{2})/(\d{2})/(\d{4}|\d{2})(?:\s+(\d{2}:\d{2}))?")
 PROCESS = cnj.WORD
 PROCESS_ID = re.compile(r"[?&]id=(\d+)")
@@ -67,10 +66,6 @@ PAUTA_COLUMNS = {
 }
 
 
-def _clean(node):
-    return " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
-
-
 def _start(day, hour):
     """The ISO start (``YYYY-MM-DDTHH:MM:SS``) of a date and an ``HH:MM`` time; None without the time."""
     return f"{day}T{hour}:00" if day and hour else None
@@ -87,7 +82,7 @@ def _when(text):
 
 def _headers(table, columns):
     """Column keys by header text; any header starting with "data" is the date ("Data", TJMG's "Data prevista")."""
-    names = [_clean(th).lower() for th in table.select("thead th")]
+    names = [jsf.node_text(th).lower() for th in table.select("thead th")]
     return [columns.get(name) or ("data" if name.startswith("data") else None) for name in names]
 
 
@@ -103,12 +98,12 @@ def _status(cell):
     """The status as the row prints it ("realizada"), without the modal that names who held the hearing."""
     link = cell.find("a")
     if link is not None:
-        return _clean(link) or None
-    return _clean(cell) or None
+        return jsf.node_text(link) or None
+    return jsf.node_text(cell) or None
 
 
 def _agreement(cell):
-    found = AGREEMENT.search(_clean(cell))
+    found = AGREEMENT.search(jsf.node_text(cell))
     return None if not found else found[1].lower() == "sim"
 
 
@@ -118,12 +113,12 @@ def _virtual_room(cell):
     for link in cell.find_all("a", href=True):
         if link["href"].startswith("https://"):
             return link["href"]
-    found = URL.search(_clean(cell))
+    found = URL.search(jsf.node_text(cell))
     return found.group(0) if found else None
 
 
 def _complete(soup, table, count):
-    total = TOTAL.search(_clean(table.parent)) if table.parent else None
+    total = jsf.TOTAL.search(jsf.node_text(table.parent)) if table.parent else None
     return (total is None or int(total[1]) == count) and not soup.find(class_=SCROLLER_OTHER_PAGE)
 
 
@@ -134,19 +129,6 @@ def has_tab(detail_html):
     return TAB_CONTROL in (detail_html or "")
 
 
-def tab_request(detail_html):
-    """The AJAX form body that opens the Audiência tab, as the browser sends it."""
-    fields = jsf.form_fields(detail_html, "navbar")
-    state, _ = jsf.page_state(detail_html, "PJe process page")
-    return {
-        "AJAXREQUEST": "_viewRoot",
-        **fields,
-        "javax.faces.ViewState": state,
-        TAB_CONTROL: TAB_CONTROL,
-        "AJAX:EVENTS_COUNT": "1",
-    }
-
-
 def parse_tab(html):
     """``(items, complete)`` of the process' Audiência tab: date, time, órgão, sala, type, status, agreement and the
     virtual room link when shown. ``complete`` as in ``pericias.parse_pericias``."""
@@ -154,21 +136,21 @@ def parse_tab(html):
     table = soup.find(id=TAB_TABLE)
     if table is None:
         empty = re.search(
-            r"\b0\s+resultados?\s+encontrados?|nenhum(?:a)?\s+(?:registro|audi[eê]ncia)", _clean(soup), re.I
+            r"\b0\s+resultados?\s+encontrados?|nenhum(?:a)?\s+(?:registro|audi[eê]ncia)", jsf.node_text(soup), re.I
         )
         return [], bool(empty)
     items = []
     for _, cells in _rows(table, _headers(table, TAB_COLUMNS)):
-        day, hour = _when(_clean(cells["data"])) if "data" in cells else (None, None)
+        day, hour = _when(jsf.node_text(cells["data"])) if "data" in cells else (None, None)
         status = cells.get("situacao")
         items.append(
             {
                 "data": day,
                 "hora": hour,
                 "start": _start(day, hour),
-                "tipo": _clean(cells["tipo"]) or None if "tipo" in cells else None,
-                "orgaoJulgador": _clean(cells["orgaoJulgador"]) or None if "orgaoJulgador" in cells else None,
-                "sala": _clean(cells["sala"]) or None if "sala" in cells else None,
+                "tipo": jsf.node_text(cells["tipo"]) or None if "tipo" in cells else None,
+                "orgaoJulgador": jsf.node_text(cells["orgaoJulgador"]) or None if "orgaoJulgador" in cells else None,
+                "sala": jsf.node_text(cells["sala"]) or None if "sala" in cells else None,
                 "situacao": _status(status) if status is not None else None,
                 "acordo": _agreement(status) if status is not None else None,
                 "linkSalaVirtual": _virtual_room(cells.get("linkSalaVirtual")),
@@ -179,7 +161,9 @@ def parse_tab(html):
 
 def fetch_tab(session, detail_html, detail_url):
     """``(items, complete)`` of the Audiência tab; see ``parse_tab``."""
-    response = jsf.post(session, detail_url, tab_request(detail_html), label="PJe process audiências")
+    response = jsf.post(
+        session, detail_url, jsf.navbar_tab_request(detail_html, TAB_CONTROL), label="PJe process audiências"
+    )
     return parse_tab(response_html(response))
 
 
@@ -194,8 +178,8 @@ def parse_pauta(html):
         return [], None
     items = []
     for row, cells in _rows(table, _headers(table, PAUTA_COLUMNS)):
-        day, hour = _when(_clean(cells["data"])) if "data" in cells else (None, None)
-        number = PROCESS.search(_clean(cells["processNumber"])) if "processNumber" in cells else None
+        day, hour = _when(jsf.node_text(cells["data"])) if "data" in cells else (None, None)
+        number = PROCESS.search(jsf.node_text(cells["processNumber"])) if "processNumber" in cells else None
         link = row.find("a", href=re.compile(r"ConsultaProcesso/Detalhe/"))
         process_id = PROCESS_ID.search(link["href"]) if link else None
         parties = cells.get("partes")
@@ -206,15 +190,15 @@ def parse_pauta(html):
                 "start": _start(day, hour),
                 "processNumber": number.group(0) if number else None,
                 "processId": process_id.group(1) if process_id else None,
-                "classe": _clean(cells["classe"]) or None if "classe" in cells else None,
+                "classe": jsf.node_text(cells["classe"]) or None if "classe" in cells else None,
                 "partes": " ".join(parties.get_text(" ", strip=True).split()) or None if parties is not None else None,
-                "orgaoJulgador": _clean(cells["orgaoJulgador"]) or None if "orgaoJulgador" in cells else None,
-                "tipo": _clean(cells["tipo"]) or None if "tipo" in cells else None,
-                "sala": _clean(cells["sala"]) or None if "sala" in cells else None,
-                "situacao": _clean(cells["situacao"]).lower() or None if "situacao" in cells else None,
+                "orgaoJulgador": jsf.node_text(cells["orgaoJulgador"]) or None if "orgaoJulgador" in cells else None,
+                "tipo": jsf.node_text(cells["tipo"]) or None if "tipo" in cells else None,
+                "sala": jsf.node_text(cells["sala"]) or None if "sala" in cells else None,
+                "situacao": jsf.node_text(cells["situacao"]).lower() or None if "situacao" in cells else None,
             }
         )
-    total = TOTAL.search(_clean(table.parent)) if table.parent else None
+    total = jsf.TOTAL.search(jsf.node_text(table.parent)) if table.parent else None
     return items, int(total[1]) if total else None
 
 

@@ -48,10 +48,6 @@ LIMIT = re.compile(r"(\d{2}/\d{2}/\d{4})(?: (\d{2}:\d{2}:\d{2}))?")
 SCROLLER_OTHER_PAGE = "rich-datascr-inact"
 
 
-def _clean(node):
-    return " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
-
-
 def _date(value):
     return datetime.strptime(value[:10], "%d/%m/%Y").date().isoformat()
 
@@ -60,7 +56,7 @@ def _header_text(cell):
     """The text before the recipient (``<h6>``): the act's type, its id and its document id, when printed."""
     party = cell.find("h6")
     if party is None:
-        return _clean(cell)
+        return jsf.node_text(cell)
     parts = []
     for string in cell.strings:
         if party in string.parents:
@@ -86,7 +82,7 @@ def _row_type(cell):
     """A row without header names its type only beside the recipient, as ``<h6>PARTE <span>- Citação</span></h6>``."""
     party = cell.find("h6")
     marker = party.find("span") if party else None
-    return (_clean(marker).lstrip("- ").strip() or None) if marker else None
+    return (jsf.node_text(marker).lstrip("- ").strip() or None) if marker else None
 
 
 def parse_expedientes(html):
@@ -108,7 +104,7 @@ def parse_expedientes(html):
             continue
         for script in row.find_all("script"):
             script.decompose()
-        text = _clean(cells[0])
+        text = jsf.node_text(cells[0])
         header_text = _header_text(cells[0])
         header = HEADER.match(header_text)
         ato = row.find("a", href=ATO_HREF)
@@ -119,18 +115,18 @@ def parse_expedientes(html):
         notice = NOTICE.search(text)
         prazo = PRAZO.search(text)
         party = cells[0].find("h6")
-        limit_text = _clean(cells[1])
+        limit_text = jsf.node_text(cells[1])
         limit = LIMIT.search(limit_text)
-        action_text = _clean(cells[2]) if len(cells) > 2 else ""
+        action_text = jsf.node_text(cells[2]) if len(cells) > 2 else ""
         kind = re.search(r"\(para (manifestação|ciência)(?: expressa)?\)", limit_text)
         response = row.find("a", href=RESPONSE_HREF)
-        closed = _clean(cells[-1]) if len(cells) > 3 else ""
+        closed = jsf.node_text(cells[-1]) if len(cells) > 3 else ""
         items.append(
             {
                 "expedienteId": header.group("id") if header else None,
                 "tipo": header.group("tipo").strip() if header else _row_type(cells[0]),
                 "documentId": document_id,
-                "parte": _clean(party) if party else None,
+                "parte": jsf.node_text(party) if party else None,
                 "meio": issued.group(1) if issued else None,
                 "expedidoEm": _date(issued.group(2)) if issued else None,
                 "ciencia": {"por": notice.group("quem").split(")")[-1].strip(), "em": _date(notice.group("quando"))}
@@ -186,15 +182,7 @@ def open_deadlines(items, today=None):
 
 def tab_request(detail_html):
     """The AJAX form body that opens the Expedientes tab, as the browser sends it."""
-    fields = jsf.form_fields(detail_html, "navbar")
-    state, _ = jsf.page_state(detail_html, "PJe process page")
-    return {
-        "AJAXREQUEST": "_viewRoot",
-        **fields,
-        "javax.faces.ViewState": state,
-        TAB_CONTROL: TAB_CONTROL,
-        "AJAX:EVENTS_COUNT": "1",
-    }
+    return jsf.navbar_tab_request(detail_html, TAB_CONTROL)
 
 
 def fetch_expedientes(session, detail_html, detail_url):
@@ -217,7 +205,7 @@ def parse_ato(html, text_limit=20000):
     soup = BeautifulSoup(html, "html.parser")
     for node in soup(["script", "style"]):
         node.decompose()
-    text = _clean(soup)
+    text = jsf.node_text(soup)
     start = text.find("Ícone de expedientes")
     body = text[start:] if start >= 0 else text
     box = EXPEDIENTE_BOX.search(body)

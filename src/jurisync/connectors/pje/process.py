@@ -3,7 +3,7 @@
 import argparse
 import json
 import sys
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 
 from jurisync import portals
 from jurisync.connectors.pje import search
@@ -63,6 +63,19 @@ def login_portal(portal):
     return session, response
 
 
+@contextmanager
+def portal_session(portal, session=None):
+    """The supplied session, or a fresh login (``login_portal``) that is closed afterwards."""
+    if session is not None:
+        yield session
+        return
+    session, _ = login_portal(portal)
+    try:
+        yield session
+    finally:
+        session.close()
+
+
 def authenticate(portal):
     """A new login with the method assigned to this portal, ignoring and not touching the saved session."""
     config = portals.pje(portal)
@@ -109,10 +122,7 @@ def fetch_process(
         raise ValueError("download_dir requires fetch_documents=True")
     if fetch_documents or download_dir:
         raise ValueError("Bulk document fetching is retired; use read_documents")
-    owned_session = session is None
-    if owned_session:
-        session, _ = login_portal(portal)
-    try:
+    with portal_session(portal, session) as session:
         ato_args = (
             {"ato_expediente": ato_expediente, "ato_text_limit": ato_text_limit}
             if ato_expediente
@@ -172,9 +182,6 @@ def fetch_process(
                 "count": search_results.get("count"),
             }
         return _redact(normalized)
-    finally:
-        if owned_session:
-            session.close()
 
 
 def read_documents(process_number, document_ids, *, portal, session=None, save=False):
@@ -189,10 +196,7 @@ def read_documents(process_number, document_ids, *, portal, session=None, save=F
 
     require_own_number(portal, process_number)
     validate_document_ids(document_ids)
-    owned_session = session is None
-    if owned_session:
-        session, _ = login_portal(portal)
-    try:
+    with portal_session(portal, session) as session:
         result = dict(search.search_process(session, process_number, None, portal=portal) or {})
         if not result.get("success"):
             return {
@@ -214,9 +218,6 @@ def read_documents(process_number, document_ids, *, portal, session=None, save=F
             # A document may already have been opened: a repeat would find its ciência registered and report
             # nothing pending, so the expiry is reported instead of retried.
             raise RuntimeError(str(error)) from error
-    finally:
-        if owned_session:
-            session.close()
     for document in documents:
         if "EXPEDIENTES GERADOS" in document.get("text", ""):
             document["expedientes"] = parse_expedientes(document["text"])
