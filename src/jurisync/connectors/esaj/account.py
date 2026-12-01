@@ -117,9 +117,11 @@ def oab_page(session, portal, adapter, oab, page, application=None):
     return oab_answer(session, portal, adapter, oab, page, application)[:2]
 
 
-def oab_answer(session, portal, adapter, oab, page, application=None, kind="NUMOAB"):
+def oab_answer(session, portal, adapter, oab, page, application=None, kind="NUMOAB", refuse_broad=False):
     """``oab_page`` with the page's response too (its rows link the incidents loaded on demand). ``kind`` searches the
-    term by another key of the same form (``SEARCH_KEYS``)."""
+    term by another key of the same form (``SEARCH_KEYS``). ``refuse_broad`` (the public search) refuses a term the
+    portal finds too many processes for; without it (esaj_list_processes) that answer is treated like any page the
+    consultation did not understand, as before."""
     from jurisync.connectors.esaj import parsers
 
     application = application or adapter.CONSULTATION
@@ -130,7 +132,7 @@ def oab_answer(session, portal, adapter, oab, page, application=None, kind="NUMO
         params = params | {"paginaConsulta": str(page)}
 
     def understood(response):
-        if parsers.too_many(response.content):
+        if refuse_broad and parsers.too_many(response.content):
             raise ValueError("The portal found too many processes for this term: refine it (a fuller name or number)")
         if parsers.captcha(response.content):
             return None
@@ -321,11 +323,12 @@ def search_row(item):
     return row
 
 
-def search_processes(session, portal, by, term, instancia="1g", max_pages=1, page=1):
-    """The consultation's search by ``by`` (a ``SEARCH_KEYS`` name) in one instance, from ``page`` on, up to
-    ``max_pages`` pages and only as many as fit the answer budget: the rows esaj_list_processes gives (with
-    ``parties``), without the incidents a row loads on demand. ``next`` is ``{"page": n}``, the first page not read,
-    while the portal has more. It needs no login."""
+def search_processes(session, portal, by, term, instancia="1g", max_pages=1, page=1, offset=0):
+    """The consultation's search by ``by`` (a ``SEARCH_KEYS`` name) in one instance, from row ``offset`` of ``page``
+    on, up to ``max_pages`` pages and only the rows that fit the answer budget: the rows esaj_list_processes gives
+    (with ``parties``), without the incidents a row loads on demand. Every row is measured before it goes in, so a
+    page that does not fit whole is cut by rows; ``next`` is ``{"page": n, "offset": k}``, the first row not given,
+    so the next call goes on with exactly the rows left (none lost, none repeated). It needs no login."""
     if by not in SEARCH_KEYS:
         raise ValueError(f"searchBy must be one of {', '.join(SEARCH_KEYS)}")
     term = " ".join(str(term or "").split())
@@ -337,6 +340,8 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
         raise ValueError(f"maxPages must be between 1 and {MAX_LIST_PAGES}")
     if not isinstance(page, int) or isinstance(page, bool) or page < 1:
         raise ValueError("page must be 1 or more")
+    if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset < PAGE_SIZE:
+        raise ValueError(f"offset must be between 0 and {PAGE_SIZE - 1}")
     adapter = common.adapter_for(portal)
     available = consultations(adapter)
     if instancia not in available:
@@ -344,20 +349,37 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
     if by in FIRST_INSTANCE_KEYS and instancia != "1g":
         raise ValueError(f"searchBy {by} exists only in the first instance (instancia 1g)")
     application = available[instancia]
-    first, total, found, used, largest = page, None, [], 0, 0
+    room = BUDGET - MARGIN
+    first, total, found, known, used, largest, more = page, None, [], set(), 0, 0, None
     while True:
-        items, count, _response = oab_answer(session, portal, adapter, term, page, application, SEARCH_KEYS[by])
+        items, count, _response = oab_answer(
+            session, portal, adapter, term, page, application, SEARCH_KEYS[by], refuse_broad=True
+        )
         total = count if total is None else total
-        known = {(item["codigo"], item["processNumber"]) for item in found}
-        fresh = [search_row(item) for item in items if (item["codigo"], item["processNumber"]) not in known]
-        found.extend(fresh)
-        size = sum(len(compact(item)) + 1 for item in fresh)
-        used, largest = used + size, max(largest, size)
-        ended = not fresh or total is None or (page - 1) * PAGE_SIZE + len(items) >= total
-        # The next page is read only if a page as large as the largest so far still fits the answer budget.
-        if ended or page - first + 1 >= max_pages or used + largest > BUDGET - MARGIN:
+        fresh, size, index = 0, 0, offset
+        while index < len(items):
+            key = (items[index]["codigo"], items[index]["processNumber"])
+            if key not in known:  # a row the portal repeats is given once
+                row = search_row(items[index])
+                length = len(compact(row)) + 1
+                # Measured before it goes in; at least one row per answer, so next always moves on.
+                if found and used + length > room:
+                    break
+                found.append(row)
+                known.add(key)
+                used, size, fresh = used + length, size + length, fresh + 1
+            index += 1
+        if index < len(items):
+            more = {"page": page, "offset": index}
             break
-        page += 1
+        largest = max(largest, size)
+        ended = not fresh or total is None or (page - 1) * PAGE_SIZE + len(items) >= total
+        if ended:
+            break
+        if page - first + 1 >= max_pages or used + largest > room:
+            # Not read: a page as large as the largest so far would not fit; the next call starts there.
+            more = {"page": page + 1, "offset": 0}
+            break
+        page, offset = page + 1, 0
         time.sleep(LIST_PAUSE)
-    more = None if ended else {"page": page + 1}
     return listing(found, total=total, more=more, instancia=instancia, consultation=application)

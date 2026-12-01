@@ -14,7 +14,8 @@ profile afterwards; ``attach`` uses the Chrome the operator runs and deletes the
 ``auto`` attaches when one is reachable and launches otherwise. A read without login (``isolated``) always launches:
 the operator's Chrome may be logged in on the court, and a public read must not see that login.
 
-Every page the bridge returns is checked where it ended up (host and endpoint), not only where it was sent.
+Every page the bridge returns is checked where it ended up (the portal's exact origin and a page of its public
+consultation), not only where it was sent.
 """
 
 import contextlib
@@ -42,7 +43,9 @@ DEFAULT_PROFILE = "~/.cache/jurisync/esaj-chrome"
 DEFAULT_TIMEOUT = 60
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 MODES = ("off", "attach", "launch", "auto")
-_ALLOWED_SUFFIXES = ("/open.do", "/search.do", "/show.do")
+# The pages of the public consultation the bridge may return, under the first-instance application only.
+_ALLOWED_PAGES = ("open.do", "search.do", "show.do")
+_SNAPSHOT = "({url: location.href, html: document.documentElement.outerHTML})"
 _LAUNCH_LOCK = threading.Lock()  # one Chrome start at a time, so two calls never race for a profile or a port
 
 
@@ -321,19 +324,32 @@ class BrowserBridge:
             self._wait_until(
                 tab, "document.readyState", lambda state: state == "complete", 0.3, "The page did not finish loading"
             )
-            # Where the navigation ended, after any redirect: a page off the portal's consultation is never read.
-            final = tab.evaluate("location.href") or ""
+            # Where the navigation ended (after any redirect) and its HTML, read in one evaluation: a page off the
+            # portal's consultation is never read, and no later navigation can slip between the address and the HTML.
+            page = tab.evaluate(_SNAPSHOT)
+            if not isinstance(page, dict):
+                raise BrowserBridgeError("The page could not be read")
+            final = page.get("url") or ""
             self._check_address(config, final, "The page was redirected outside the portal's consultation")
-            html = tab.evaluate("document.documentElement.outerHTML") or ""
+            html = page.get("html") or ""
             if len(html.encode("utf-8")) > self.max_bytes:
                 raise BrowserBridgeError("The page is larger than the bridge limit")
             return {"status": 200, "url": final, "html": html}
 
     @staticmethod
     def _check_address(config, url, failure):
-        """``url`` must be an https consultation page (``_ALLOWED_SUFFIXES``) on the portal's own host."""
+        """``url`` must be on the portal's exact origin (https, its host, the default port) and one of the pages of
+        its public consultation (``open.do``, ``search.do``, ``show.do`` of the first-instance application)."""
         parts = urllib.parse.urlsplit(url or "")
-        if parts.scheme != "https" or parts.hostname != config.host or not parts.path.endswith(_ALLOWED_SUFFIXES):
+        try:
+            port = parts.port
+        except ValueError:
+            raise BrowserBridgeError(failure) from None
+        origin = parts.scheme == "https" and parts.hostname == config.host and port in (None, 443)
+        if not origin or parts.username is not None or parts.password is not None:
+            raise BrowserBridgeError(failure)
+        prefix = consultation(config.key)
+        if parts.path not in {f"/{prefix}/{page}" for page in _ALLOWED_PAGES}:
             raise BrowserBridgeError(failure)
 
     @staticmethod

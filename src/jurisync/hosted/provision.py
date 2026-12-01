@@ -236,6 +236,9 @@ def vault_content(plan, values):
         optional = customers.extra_variables(plan.customer)[1]
         wanted |= {name for name in optional if values.get(name)}
         wanted |= {"DJEN_SEARCHES"} & set(values)
+    # Not even through [env].optional.
+    public = cli.public_portal_name(plan.customer)
+    wanted = {name for name in wanted if not public(name)}
     prefixes = tuple(prefix for key in logins if key not in SERVICES for prefix in portals.get(key).env_prefixes)
     # Settings of a planned portal (method, TOTP profile, cache identity) or a service; nothing of a skipped portal,
     # nothing the profile pins (it wins on the server, so a copy would only go stale).

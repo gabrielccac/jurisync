@@ -89,6 +89,8 @@ def wanted_names(portal_keys, customer):
         setup = setups.get(key)
         if setup is None:
             raise ValueError(f"{key} is not declared in customers/{customer}/portals.toml")
+        if setup.method == customers.PUBLIC:
+            continue  # no login: nothing of it is stored
         for group in setup.secrets:
             names.update(name.strip() for name in group.split("|"))
         # Fields a profile may leave undeclared but the login reads (wesley's TRF1 takes PJE_1G_2FA_DATA).
@@ -101,7 +103,33 @@ def wanted_names(portal_keys, customer):
             for name in [*required, *optional]
             if not any(name in service_names for service_names in SERVICE_NAMES.values())
         }
-    return names
+    public = public_portal_name(customer)
+    return {name for name in names if not public(name)}
+
+
+def public_portal_name(customer):
+    """A test of whether a variable configures only portals the customer declares without a login (method
+    "public"): their user, password, certificate or TOTP, even when [env] lists it, never goes to the vault. A name a
+    portal with a login also reads stays."""
+    public, logins, public_prefixes, login_prefixes = set(), set(), set(), set()
+    for key, setup in customers.load_setup(customer).items() if customer else ():
+        config = portals.get(key)
+        names = access.portal_names(config) | {name.strip() for group in setup.secrets for name in group.split("|")}
+        prefixes = set(config.env_prefixes)
+        if setup.method == customers.PUBLIC:
+            public, public_prefixes = public | names, public_prefixes | prefixes
+        else:
+            logins, login_prefixes = logins | names, login_prefixes | prefixes
+    public -= logins
+    public_prefixes = tuple(public_prefixes - login_prefixes)
+    login_prefixes = tuple(login_prefixes)
+
+    def test(name):
+        if name in logins:
+            return False
+        return name in public or (name.startswith(public_prefixes) and not name.startswith(login_prefixes))
+
+    return test
 
 
 # Per-portal settings that go with the secrets: login method and route, the TOTP profile chosen at setup, the cache

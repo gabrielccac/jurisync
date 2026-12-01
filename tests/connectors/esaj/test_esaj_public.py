@@ -193,6 +193,24 @@ def test_a_too_broad_term_asks_to_refine_and_keys_of_the_first_instance_stay_the
             account.search_processes(None, "tjsp-esaj", by, term, instancia)
 
 
+def test_the_logged_in_list_keeps_its_old_answer_to_a_too_broad_page(monkeypatch):
+    # esaj_list_processes (by OAB, logged in) never refused the term: it asks again with the page's token and ends in
+    # captcha_required, as before the public search existed.
+    sent = []
+
+    def consult(session, portal, path, params=None, **kwargs):
+        sent.append(path)
+        return reply(page("tjsp_cpopg_muitos_processos.html"))
+
+    monkeypatch.setattr(search, "consult", consult)
+    monkeypatch.setattr(common, "request", lambda *a, **k: reply(b"<html></html>"))
+    monkeypatch.setattr(search, "token_fields", lambda *a, **k: {})
+    adapter = common.adapter_for("tjsp-esaj")
+    with pytest.raises(common.EsajBlocked) as raised:
+        account.oab_answer(None, "tjsp-esaj", adapter, "123456SP", 1)
+    assert raised.value.reason == "captcha_required" and len(sent) == 2
+
+
 @pytest.fixture
 def office(tmp_path):
     folder = tmp_path / "acme"
@@ -259,8 +277,53 @@ def test_the_vault_of_a_public_portal_keeps_no_old_login(office):
     assert values == {"DJEN_SEARCHES": "[]"} and files == {}
 
 
-def rows(page, count=25):
-    """``count`` consultation rows of ``page``, each about as long as a real one (~430 characters)."""
+PUBLIC_WITH_OPTIONAL = """
+[tjsp-esaj]
+method = "public"
+
+[trf1-1g]
+method = "password_totp"
+secrets = ["PJE_1G_USERNAME", "PJE_1G_PASSWORD", "PJE_1G_2FA_DATA"]
+
+[env]
+optional = ["TJSP_ESAJ_PASSWORD", "TJSP_ESAJ_USERNAME", "TJSP_ESAJ_A1_PIN", "PJE_1G_USERNAME", "ESCRITORIO_CPF"]
+"""
+OLD_LOGIN = {
+    "TJSP_ESAJ_USERNAME": "12345678909",
+    "TJSP_ESAJ_PASSWORD": "senha-ficticia",
+    "TJSP_ESAJ_A1_PIN": "pin-ficticio",
+    "PJE_1G_USERNAME": "P1",
+    "PJE_1G_PASSWORD": "senha-p1",
+    "PJE_1G_2FA_DATA": "JBSWY3DPEHPK3PXP",
+    "ESCRITORIO_CPF": "00000000000",
+}
+
+
+def test_the_vault_of_a_public_portal_keeps_no_old_login_even_if_env_lists_it(office):
+    (office / "acme" / "portals.toml").write_text(PUBLIC_WITH_OPTIONAL, encoding="utf-8")
+    with credentials.scope("acme", {"JURISYNC_CUSTOMER": "acme"}):
+        plan = provision.plan_office("acme", OLD_LOGIN)
+        values, _ = provision.vault_content(plan, OLD_LOGIN)
+    assert not any(name.startswith("TJSP_ESAJ_") for name in values)
+    # The login portal and the office-wide names it reads stay.
+    assert {"PJE_1G_USERNAME", "PJE_1G_PASSWORD", "PJE_1G_2FA_DATA", "ESCRITORIO_CPF"} <= set(values)
+
+
+def test_import_bundle_of_a_public_portal_takes_none_of_its_credentials(office):
+    from jurisync.hosted import cli
+
+    (office / "acme" / "portals.toml").write_text(PUBLIC_WITH_OPTIONAL, encoding="utf-8")
+    alone = cli.wanted_names(["tjsp-esaj"], "acme")
+    both = cli.wanted_names(["tjsp-esaj", "trf1-1g"], "acme")
+    assert not any(name.startswith("TJSP_ESAJ_") for name in alone | both)
+    assert {"PJE_1G_USERNAME", "PJE_1G_PASSWORD", "ESCRITORIO_CPF"} <= both
+    values, _ = cli.normalize(OLD_LOGIN, {}, alone)
+    assert not any(name.startswith("TJSP_ESAJ_") for name in values)
+
+
+def rows(page, count=25, padding=120):
+    """``count`` consultation rows of ``page``, each about as long as a real one (~430 characters with the default
+    ``padding``)."""
     return [
         {
             "processNumber": f"{page:07d}-00.2026.8.26.{index:04d}",
@@ -268,8 +331,8 @@ def rows(page, count=25):
             "foro": "1",
             "partes": [{"pole": "active", "role": "Reqte", "name": f"Pessoa Exemplo {index}"}],
             "parte": {"papel": "Reqte", "nome": f"Pessoa Exemplo {index}"},
-            "classe": "Procedimento Comum Cível " + "x" * 120,
-            "assunto": "Indenização por Dano Moral " + "y" * 120,
+            "classe": "Procedimento Comum Cível " + "x" * padding,
+            "assunto": "Indenização por Dano Moral " + "y" * padding,
             "recebidoEm": "2026-11-27",
             "local": "Foro Central Cível - 1ª Vara Cível",
         }
@@ -282,7 +345,7 @@ def test_a_long_search_stops_within_the_answer_budget_and_says_where_to_go_on(mo
 
     asked = []
 
-    def answer(session, portal, adapter, term, page, application, kind):
+    def answer(session, portal, adapter, term, page, application, kind, **options):
         asked.append(page)
         return rows(page), 500, None
 
@@ -291,7 +354,7 @@ def test_a_long_search_stops_within_the_answer_budget_and_says_where_to_go_on(mo
     result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20)
     assert len(compact(result)) <= BUDGET
     assert 1 < len(asked) < 20 and result["returned"] == 25 * len(asked)
-    assert result["next"] == {"page": asked[-1] + 1} and result["total"] == 500
+    assert result["next"] == {"page": asked[-1] + 1, "offset": 0} and result["total"] == 500
     item = result["items"][0]
     assert item["parties"] == [{"pole": "active", "role": "Reqte", "name": "Pessoa Exemplo 0"}]
     assert "partes" not in item and "parte" not in item
@@ -299,6 +362,54 @@ def test_a_long_search_stops_within_the_answer_budget_and_says_where_to_go_on(mo
     asked.clear()
     result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20, page=19)
     assert asked == [19, 20] and result["next"] is None and result["returned"] == 50
+
+
+def walk(monkeypatch, pages, max_pages):
+    """Every answer of a search followed through next until it ends, over ``pages`` (page -> rows)."""
+    from jurisync.core.responses import BUDGET, compact
+
+    def answer(session, portal, adapter, term, page, application, kind, **options):
+        return pages[page], sum(len(page_rows) for page_rows in pages.values()), None
+
+    monkeypatch.setattr(account, "oab_answer", answer)
+    monkeypatch.setattr(account, "LIST_PAUSE", 0)
+    arguments, answers = {"page": 1, "offset": 0}, []
+    while arguments:
+        result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", max_pages, **arguments)
+        assert len(compact(result)) <= BUDGET, len(compact(result))
+        answers.append(result)
+        arguments = result["next"]
+    return answers
+
+
+def given(answers):
+    return [item["codigo"] for result in answers for item in result["items"]]
+
+
+def expected(pages):
+    return [row["codigo"] for page_rows in pages.values() for row in page_rows]
+
+
+def test_a_second_page_larger_than_the_first_is_cut_by_rows_and_next_gives_exactly_the_rest(monkeypatch):
+    # Seen in review: two pages of 25, the second about twice as long, gave 74.674 characters for a 60.000 budget.
+    pages = {1: rows(1, padding=330), 2: rows(2, padding=900)}
+    answers = walk(monkeypatch, pages, 2)
+    assert len(answers) > 1
+    assert answers[0]["next"]["page"] == 2 and 0 < answers[0]["next"]["offset"] < 25
+    assert given(answers) == expected(pages)  # none lost, none repeated, in the portal's order
+
+
+def test_a_first_page_too_large_for_one_answer_is_cut_too(monkeypatch):
+    pages = {1: rows(1, padding=1500), 2: rows(2)}
+    answers = walk(monkeypatch, pages, 1)
+    assert answers[0]["next"] == {"page": 1, "offset": answers[0]["returned"]} and answers[0]["returned"] < 25
+    assert given(answers) == expected(pages)
+
+
+def test_an_offset_out_of_a_page_is_refused():
+    for offset in (-1, 25, True):
+        with pytest.raises(ValueError, match="offset"):
+            account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 1, 1, offset)
 
 
 def test_the_public_fixtures_carry_no_valid_process_number():
