@@ -1,5 +1,4 @@
-"""Amounts and identifiers read from filing documents. The petitions flow that also used this module now lives in
-gabrielccac/peticionamento."""
+"""Amounts and identifiers read from filing documents."""
 
 import re
 from decimal import Decimal

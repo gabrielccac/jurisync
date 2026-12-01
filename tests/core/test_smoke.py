@@ -1,10 +1,11 @@
 import itertools
 import json
+from pathlib import Path
 
 import pytest
 
 from jurisync import portals
-from jurisync.core import totp
+from jurisync.core import session_pool, totp
 from jurisync.core.session_pool import REASONS, LoginFailed, LoginRejected, SessionPool
 from jurisync.install import smoke
 
@@ -14,6 +15,27 @@ def targets(*keys):
 
 
 ACCOUNT = {"secret": "JBSWY3DPEHPK3PXP", "period": 30}  # the public example secret
+
+
+def test_refusal_policies_are_checked_under_optimization(monkeypatch):
+    monkeypatch.setattr(session_pool, "REFUSALS", (*session_pool.REFUSALS, "new_refusal"))
+    source = Path(smoke.__file__)
+    code = compile(source.read_text(encoding="utf-8"), str(source), "exec", optimize=1)
+
+    with pytest.raises(RuntimeError, match="Smoke credential policies must cover all login refusals"):
+        exec(code, {"__name__": smoke.__name__})
+
+
+def test_otp_account_logs_only_the_exception_type(monkeypatch, caplog):
+    def unreadable(*_args):
+        raise ValueError("P1")
+
+    monkeypatch.setattr(totp, "configured_account", unreadable)
+    with caplog.at_level("DEBUG", logger=smoke.__name__):
+        assert smoke.otp_account(portals.get("trf1-1g")) is None
+
+    assert caplog.messages == ["Could not read the authenticator account: ValueError"]
+    assert "P1" not in caplog.text
 
 
 class Clock:

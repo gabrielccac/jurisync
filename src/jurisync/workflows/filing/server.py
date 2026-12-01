@@ -20,6 +20,7 @@ from jurisync.core.mcp import READ_ONLY, SAVES_FILE, JurisyncServer, run_stdio, 
 from jurisync.core.runs import run_directory
 from jurisync.customers import load_env_file
 from jurisync.paths import REPO_ROOT
+from jurisync.workflows.filing.calc import digits
 from jurisync.workflows.filing.prepare import (
     PAYLOAD_FILE,
     discard_payload,
@@ -29,7 +30,6 @@ from jurisync.workflows.filing.prepare import (
     write_private,
 )
 from jurisync.workflows.filing.profile import load_profile, profile_names
-from jurisync.workflows.petitions.calc import digits
 
 RunId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 

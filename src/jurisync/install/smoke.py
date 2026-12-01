@@ -34,6 +34,7 @@ import fnmatch
 import hashlib
 import importlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -50,6 +51,8 @@ from jurisync.core.a3 import PinError
 from jurisync.core.session_pool import EXPLANATIONS, REASONS, REFUSALS, login_reason
 from jurisync.install import smoke_read
 
+log = logging.getLogger(__name__)
+
 TOTP_PERIOD = 30
 WAITS = 3  # waits for a new authenticator window before a target is skipped (a clock that keeps moving back)
 # What a refusal burns: the kind of credential (``credential_ids``) that is not sent to another portal in this run.
@@ -62,7 +65,8 @@ BURNS = {
     "certificate_refused": "certificate",
     "captcha": "host",
 }
-assert set(BURNS) - {"captcha"} == set(REFUSALS) - {"not_registered"}
+if set(BURNS) - {"captcha"} != set(REFUSALS) - {"not_registered"}:
+    raise RuntimeError("Smoke credential policies must cover all login refusals (check BURNS against REFUSALS)")
 # The summary's categories, in the order shown, and the reasons each one gathers.
 CATEGORIES = {
     "ok": (),
@@ -184,8 +188,8 @@ def otp_account(portal):
         if account and account.get("secret"):
             key_of(account)  # a secret that is not Base32 is the login's error too
             return account
-    except Exception:  # noqa: BLE001 - an unreadable export is the login's error to report, not the smoke's
-        pass
+    except Exception as error:  # noqa: BLE001 - fall back to a fingerprint of the export and let login report errors
+        log.debug("Could not read the authenticator account: %s", type(error).__name__)
     return None
 
 
