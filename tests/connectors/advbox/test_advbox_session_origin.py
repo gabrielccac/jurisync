@@ -78,3 +78,73 @@ class SessionOriginTest(unittest.TestCase):
         self.assertEqual(
             advbox_session._origin("HTTPS://Host.Example.invalid:8443/x"), "https://host.example.invalid:8443"
         )
+
+
+class Headers(dict):
+    def __init__(self, values, cookies=()):
+        super().__init__(values)
+        self.cookies = list(cookies)
+
+    def get_list(self, name):
+        return self.cookies if name == "set-cookie" else []
+
+
+class Response:
+    def __init__(self, status, text="", location=None, cookies=()):
+        self.status_code, self.text = status, text
+        self.headers = Headers({"location": location} if location else {}, cookies)
+
+
+class RedirectTest(unittest.TestCase):
+    """Seen in review: _send_following followed any Location and _send took the session's cookie to that host."""
+
+    def setUp(self):
+        self.enterContext(credentials.scope("office", FIRST))
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory())) / "advbox.json"
+        self.enterContext(mock.patch.object(advbox_session, "session_file", lambda: cache))
+        self.sent, self.answers = [], {}
+        self.session = AdvboxSession()
+        self.addCleanup(self.session.close)
+
+        def request(method, url, headers=None, **kwargs):
+            self.sent.append((method, url, dict(headers or {})))
+            return self.answers.get((method, url), Response(200, "ok"))
+
+        self.enterContext(mock.patch.object(self.session.http, "request", request))
+
+    def hosts(self):
+        return {advbox_session._origin(url) for _method, url, _headers in self.sent}
+
+    def test_a_login_redirected_to_another_address_stops_before_sending_there(self):
+        login = "https://first.example.invalid/login"
+        self.answers[("GET", login)] = Response(200, '<input type="hidden" name="_token" value="t">')
+        self.answers[("POST", login)] = Response(
+            302, location="https://other.example.invalid/home", cookies=["advbox_session=s1; path=/"]
+        )
+        with self.assertRaisesRegex(RuntimeError, "another address"):
+            self.session._login()
+        self.assertEqual(self.hosts(), {"https://first.example.invalid"})
+
+    def test_a_redirect_to_another_port_or_scheme_is_another_address(self):
+        self.session.jar = {"advbox_session": {"value": "s1"}}
+        for target in ("https://first.example.invalid:8443/home", "http://first.example.invalid/home"):
+            self.answers[("GET", "https://first.example.invalid/x")] = Response(302, location=target)
+            with self.assertRaisesRegex(RuntimeError, "another address"):
+                self.session._send_following("https://first.example.invalid/x")
+        self.assertEqual(self.hosts(), {"https://first.example.invalid"})
+
+    def test_a_redirect_within_the_address_is_followed(self):
+        self.session.jar = {"advbox_session": {"value": "s1"}}
+        self.answers[("GET", "https://first.example.invalid/x")] = Response(302, location="/home")
+        response, final = self.session._send_following("https://first.example.invalid/x")
+        self.assertEqual((response.status_code, final), (200, "https://first.example.invalid/home"))
+        self.assertEqual(self.sent[-1][2]["Cookie"], "advbox_session=s1")
+
+    def test_the_session_cookie_never_goes_to_another_address(self):
+        self.session.jar = {"advbox_session": {"value": "s1"}}
+        with self.assertRaisesRegex(RuntimeError, "another address"):
+            self.session._send("POST", "https://other.example.invalid/user/2fa", headers={"X-CSRF-TOKEN": "t"})
+        self.assertEqual(self.sent, [])
+        # Without the session (a file link on another host) the request goes, with no cookie.
+        self.session._send("GET", "https://files.example.invalid/f", use_cookies=False)
+        self.assertNotIn("Cookie", self.sent[-1][2])

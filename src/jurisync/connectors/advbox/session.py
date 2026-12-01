@@ -98,6 +98,13 @@ def _origin(url=None):
     return f"{parts.scheme.lower()}://{(parts.hostname or '').lower()}{f':{parts.port}' if parts.port else ''}"
 
 
+def _same_origin(url, *, redirect=False):
+    """Refuse an address outside the configured ADVBOX origin (scheme, host and port) before anything is sent to it."""
+    if _origin(url) != _origin():
+        what = "redirected the login to" if redirect else "was asked to send the session to"
+        raise RuntimeError(f"ADVBOX {what} another address ({_origin(url)}), not {_origin()}; nothing was sent there")
+
+
 def _account_key():
     return credentials.tenant(), (credentials.env("ADVBOX_EMAIL") or "").strip().lower(), _origin()
 
@@ -220,6 +227,8 @@ class AdvboxSession:
     def _send(self, method, url, *, headers=None, use_cookies=True, **kwargs):
         headers = dict(headers or {})
         if use_cookies:
+            # The session's cookie and CSRF token go only to the configured ADVBOX address.
+            _same_origin(url)
             headers["Cookie"] = cookie_header(self.jar)
         # discard_cookies: the explicit jar stays the only cookie source.
         return self.http.request(
@@ -237,6 +246,7 @@ class AdvboxSession:
             location = response.headers.get("location")
             if 300 <= response.status_code < 400 and location:
                 current = urljoin(current, location)
+                _same_origin(current, redirect=True)
                 method, kwargs = "GET", {"headers": kwargs.get("headers")}
                 continue
             break
