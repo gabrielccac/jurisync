@@ -11,12 +11,7 @@ RemoteID) no computador do escritório + TOTP de cada portal (exportação do au
   logins do mesmo processo (`PJE_A3_SESSION_IDLE` = 20 min ociosa, `PJE_A3_SESSION_TTL` = 120 min).
 - `jurisync-smoke barbara` faz todos os portais com uma janela só.
 
-## Validação ao vivo (27/11, duas rodadas, cada uma com uma autorização para todos os portais)
-
-Login completo (certificado, TOTP e sessão): TRF1 1G/2G, TRF3 1G/2G, TRF5 1G/2G e TJMT 1G (PJe, conta PDPJ
-"TRF 1 - 3 e 5" do autenticador), TJRJ Eproc 1G, TJSC 1G/2G, TRF4 2G, TRF6 1G/2G (Eproc, conta Eproc/<tribunal>).
-
-Pendentes:
+## Pendentes (validação ao vivo de 27/11)
 
 - TJSP 1G/2G: certificado e TOTP aceitos (a segunda das duas contas Eproc/TJSP de mesmo nome; a primeira é recusada),
   mas o Eproc para em "Alterar Cadastro": a Barbara precisa atualizar o cadastro dela no portal uma vez. O conector não

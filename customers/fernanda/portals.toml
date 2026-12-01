@@ -90,7 +90,7 @@ secrets = ["PJE_A1_P12", "PJE_A1_PIN", "PJE_TRF5_1G_2FA_DATA|PJE_TRF5_1G_2FA_QR"
 method = "certificate_totp"
 secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJRJ_PJE_1G_2FA_DATA|TJRJ_PJE_1G_2FA_QR"]
 
-# Validados em 13/11 (PDPJ do José, QR 1 índice 7). TRT12/15/1/3 dependem da branch feat/trt-12-15-1-3.
+# Validados em 13/11 (PDPJ do José, QR 1 índice 7).
 
 [trf3-2g]
 method = "certificate_totp"
@@ -144,7 +144,7 @@ secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRT3_1G_2FA_DATA|TRT3_1G_2FA_QR"]
 method = "certificate_totp"
 secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRT3_2G_2FA_DATA|TRT3_2G_2FA_QR"]
 
-# Validados em 13/11 pelo Jurandir (branch feat/trt-4-9-2-tjms).
+# Validados em 13/11 pelo Jurandir.
 [trt4-1g]
 method = "certificate_totp"
 secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRT4_1G_2FA_DATA|TRT4_1G_2FA_QR"]
