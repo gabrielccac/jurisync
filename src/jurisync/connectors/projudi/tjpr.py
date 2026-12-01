@@ -30,7 +30,7 @@ import math
 import re
 
 from jurisync import portals
-from jurisync.connectors.projudi import base, keycloak, legacy, parsers, tjam, tjgo_desk
+from jurisync.connectors.projudi import base, keycloak, legacy, parsers, tjam, tjam_parsers, tjgo_desk
 from jurisync.connectors.projudi.keycloak import KeycloakAdapter
 from jurisync.core import cnj, intimacao
 from jurisync.core.http import TIMEOUT, impersonate_for
@@ -81,7 +81,7 @@ def menu_entries(html, root):
     def walk(items, sections):
         for item in items.find_all("li", recursive=False):
             anchor, inner = item.find("a", recursive=False), item.find("ul", recursive=False)
-            label = tjam.clean(anchor) if anchor else ""
+            label = tjam_parsers.clean(anchor) if anchor else ""
             if inner is not None:
                 walk(inner, [*sections, label])
             elif anchor is not None and (anchor.get("href") or "").startswith(root):
@@ -99,25 +99,25 @@ def iso(value):
 
 
 def _dates(cell):
-    return tjam.DATE.findall(tjam.clean(cell))
+    return tjam_parsers.DATE.findall(tjam_parsers.clean(cell))
 
 
 def _process_cell(cell):
     """``{processNumber, instance, parte, orgao}``: a ``recurso.do`` link is a 2º grau process."""
     link = cell.find("a", href=True)
-    number = cnj.NUMBER.search(tjam.clean(link) if link else tjam.clean(cell))
+    number = cnj.NUMBER.search(tjam_parsers.clean(link) if link else tjam_parsers.clean(cell))
     strong = cell.find("strong")
     texts = list(cell.stripped_strings)
     return {
         "processNumber": number.group(0) if number else "",
         "instance": "2" if link is not None and "/recursal/recurso.do" in link["href"] else "1",
-        "parte": tjam.clean(strong) if strong else "",
+        "parte": tjam_parsers.clean(strong) if strong else "",
         "orgao": texts[-1] if len(texts) > 2 else "",
     }
 
 
 def _intimation_row(cells):
-    event = tjam.clean(cells[1])
+    event = tjam_parsers.clean(cells[1])
     deadline = PARENTHESIS.search(event)
     sent, last = (_dates(cells[2]) + ["", ""])[:2]
     start, end = (_dates(cells[3]) + ["", ""])[:2]
@@ -137,7 +137,7 @@ def _citation_row(cells):
     sent = _dates(cells[1])
     start, end = (_dates(cells[3]) + ["", ""])[:2]
     return {
-        "tipo": tjam.DATE.sub("", tjam.clean(cells[1])).strip(),
+        "tipo": tjam_parsers.DATE.sub("", tjam_parsers.clean(cells[1])).strip(),
         "dataEnvio": sent[0] if sent else "",
         "leituraAutomatica": (_dates(cells[2]) or [""])[0],
         "inicioPrazo": start,
@@ -151,26 +151,30 @@ def parse_desk_page(html, kind):
     page = legacy.soup(html)
     form = page.find("form", attrs={"name": "mesaAdvogadoForm"})
     table = next(
-        (t for t in page.find_all("table", class_="resultTable") if "Processo/Recurso" in tjam.clean(t.find("tr"))),
+        (
+            t
+            for t in page.find_all("table", class_="resultTable")
+            if "Processo/Recurso" in tjam_parsers.clean(t.find("tr"))
+        ),
         None,
     )
     if form is None or table is None:
         raise base.ProjudiParseError("Projudi desk tab has no list form or result table")
     checked = {radio.get("name"): radio.get("value") for radio in form.find_all("input", type="radio", checked=True)}
-    counted = tjam.SHOWING.search(tjam.clean(page))
+    counted = tjam_parsers.SHOWING.search(tjam_parsers.clean(page))
     if counted is not None:
         total = int(counted.group(1))
-    elif "nenhum registro encontrado" in tjam.clean(table).casefold():
+    elif "nenhum registro encontrado" in tjam_parsers.clean(table).casefold():
         total = 0
     else:
         raise base.ProjudiParseError("Projudi desk tab has no record count")
     rows = []
     for row in (table.find("tbody") or table).find_all("tr", recursive=False):
         cells = row.find_all("td", recursive=False)
-        if len(cells) < 4 or not cnj.NUMBER.search(tjam.clean(cells[0])):
+        if len(cells) < 4 or not cnj.NUMBER.search(tjam_parsers.clean(cells[0])):
             continue
         item = _process_cell(cells[0]) | (_intimation_row(cells) if kind == "intimação" else _citation_row(cells))
-        item["_numbers"] = set(cnj.NUMBER.findall(tjam.clean(row)))
+        item["_numbers"] = set(cnj.NUMBER.findall(tjam_parsers.clean(row)))
         rows.append(item)
     return {"total": total, "rows": rows, "checked": checked}
 
