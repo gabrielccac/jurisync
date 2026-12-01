@@ -1,4 +1,4 @@
-# Projudi TJPR — exploração e plano do conector
+# Projudi TJPR — exploração
 
 Levantamento **público e read-only** em **2026-11-05**, sem credenciais, sem
 login, sem cadastro e sem submissão de formulário autenticado. Foram feitas
@@ -15,23 +15,6 @@ não usa JSON e não tem login A1/mTLS validado**.
 > (`processo/recursal/recurso.do`, busca "Processos 2º Grau"), completa a capa pela aba "Dados do Processo" e traz as
 > intimações de cada movimentação (`movimentacao.do`, uma lista sem ação); `projudi_list_audiencias` lê
 > Audiências / Listagem. O link "Ver" das intimações (`intimacao.do`) registra a leitura e nunca é seguido.
-
-## Resumo
-
-| Capacidade | Situação em 2026-11-05 |
-|---|---|
-| Portal no ar | **Observado**: `PROJUDI v25.0.28` (release 25.0.28.68), JSP/WildFly, frameset |
-| Login usuário/senha | **Observado**: CPF/CNPJ + senha no Keycloak externo |
-| 2FA | **Observado**: TOTP de 6 dígitos (Google Authenticator); enforcement não validado |
-| Login por certificado | **Observado**: botão “Certificado Digital (A3)” → `projudicrt` com mTLS; sucesso não validado |
-| Login A1/mTLS | **Hipótese forte**: o endpoint TLS aceita cadeias ICP-Brasil; o portal anuncia só A3; validar |
-| Login PDPJ | **Client existe** no SSO nacional, mas sem botão no portal e com `redirect_uri` não registrado |
-| SSO institucional | **Observado**: magistrados/servidores usam `sso.tjpr.jus.br` realm `production`; não é o caminho do advogado externo |
-| Consulta pública | **Observada**, mas **todas as buscas observadas têm reCAPTCHA Enterprise** |
-| Abrir processo | **Não observado** sem credencial |
-| Índice de movimentações | **Não observado** sem credencial |
-| Documentos/download | **Não observado**; não há JSON público equivalente ao TJGO |
-| API/MNI | **Não observado**; rotas internas são indistinguíveis de 404 por causa do filtro Keycloak |
 
 ## Correções em relação ao contexto inicial
 
@@ -525,165 +508,6 @@ Outros AJAX observados no HTML, todos no mesmo estilo XML/options:
 | Erro de sessão | redirect `/LogOn?PaginaAtual=-200` | 302 Keycloak / “A sessao expirou” / “Conteúdo inacessível” |
 | Automação | HTTP + A1 | browser para Keycloak/TOTP + HTTP com `_tj` (ou browser completo) |
 
-## Desenho do adapter
-
-### Flavor e registro
-
-O TJPR não é `tjgo-servlet` nem o `legacy-frameset` puro (TJAM/TJRR): é
-**legacy + Keycloak + token `_tj`**. O registry atual já tem:
-
-```python
-Portal(
-    "tjpr-projudi-1g",
-    "projudi",
-    "TJPR",
-    "1g",
-    "projudi.tjpr.jus.br",
-    "/projudi/",
-    "password",
-    "TJPR_PROJUDI_1G",
-    region="16",
-    justice="8",
-    wired=False,
-    guess_by_number=False,
-    flavor="legacy-frameset",
-)
-```
-
-Proposta: **manter a chave `tjpr-projudi-1g`** e ajustar o flavor/auth, sem
-duplicar o portal:
-
-```python
-Portal(
-    "tjpr-projudi-1g",
-    "projudi",
-    "TJPR",
-    "1g",
-    "projudi.tjpr.jus.br",
-    "/projudi/",
-    "password_totp",
-    "TJPR_PROJUDI_1G",
-    region="16",
-    justice="8",
-    wired=False,
-    guess_by_number=False,
-    flavor="legacy-keycloak",  # ou legacy-frameset + config de SSO/_tj
-)
-# 2º grau usa o mesmo host/app (opcaoConsultaPublica=2); não criar sessão separada
-# sem necessidade. Um portal "tjpr" com parâmetro degree é preferível a duplicar.
-```
-
-`password_totp` é a descrição mais fiel do login externo; se o registry
-preferir separar “login por browser” de “login por HTTP”, `browser_totp`
-também serve. O importante é não registrar `password` puro: há TOTP no fluxo.
-
-Credenciais (prefixo do portal existente):
-
-```text
-TJPR_PROJUDI_1G_USERNAME=...       # CPF/CNPJ só dígitos
-TJPR_PROJUDI_1G_PASSWORD=...
-TJPR_PROJUDI_1G_2FA_DATA=...       # otpauth://, export do Google Authenticator ou base32
-TJPR_PROJUDI_1G_2FA_QR=...         # alternativa: caminho da imagem do QR
-TJPR_PROJUDI_1G_A1_P12=...         # opcional, se o mTLS com A1 for validado
-TJPR_PROJUDI_1G_A1_PIN=...
-# fallback: reutilizar PJE_A1_P12/PJE_A1_PIN se for o mesmo e-CPF
-```
-
-Reutilizar `core.totp` (`parse_accounts`, `totp`, `next_code`) e o precedente
-de `connectors/eproc/auth.py`, que já faz login Keycloak com SeleniumBase,
-preenche `#username`/`#password`/`#kc-login`/`#otp` e copia os cookies para
-uma sessão `curl_cffi`. Os seletores do Keycloak do TJPR são os mesmos.
-Reutilizar também `core.session_pool` para uma sessão por cliente/portal.
-
-### Módulos sugeridos
-
-```text
-src/jurisync/connectors/projudi/
-  base.py             # sessão, cookies, erros, texto/PDF, limites (comum)
-  tjgo.py             # flavor tjgo-servlet (já validado)
-  legacy_keycloak.py  # login Keycloak/TOTP + navegação com _tj
-  tjpr.py             # config/parsers específicos do TJPR
-  parsers_tjpr.py     # HTML de processo/movimentações/documentos + XML ajax
-  server.py           # tools MCP; escolhe o adapter pelo portal
-```
-
-Se o login Keycloak for extraído para `core/keycloak.py`, ele serve para
-TJPR, TJRR e futuros portais; não duplicar a lógica de OTP.
-
-### Login
-
-Ordem de preferência:
-
-1. **A1/mTLS em `projudicrt`** — se validado, é o caminho mais simples:
-   carregar `.p12` + cadeia, abrir
-   `/projudi/token/autenticacaoCertificado.do?actionType=inicioComCertificado`,
-   seguir o redirect e capturar a sessão. Sem senha e sem TOTP.
-2. **Keycloak + senha + TOTP** — via SeleniumBase:
-   - abrir `https://projudi.tjpr.jus.br/projudi/autenticacao.do`;
-   - preencher `#username` (CPF/CNPJ) e `#password`;
-   - clicar `#kc-login`;
-   - se aparecer `#otp`, preencher o TOTP de `core.totp`; se o código for
-     rejeitado por replay, esperar a próxima janela e usar `next_code`;
-   - aguardar a URL pós-login (`home.do` ou área do advogado);
-   - copiar o cookie jar completo para `curl_cffi`.
-3. **SSO institucional** — não suportado; exige conta da intranet.
-4. **Consulta pública** — não suportada para automação por causa do captcha.
-
-### Navegação e dados
-
-O adapter deve ser um **crawler de links**, não um cliente REST:
-
-```text
-login -> home.do
-  -> extrair links com _tj
-  -> seguir “Buscas” / “Busca Processual Simples”
-  -> preencher form com número CNJ (action + _tj exatos)
-  -> se houver lista, escolher o número exato
-  -> abrir processo
-  -> parsear cabeçalho, partes, movimentações
-  -> para cada movimentação, parsear documentos/links
-  -> download: GET no href exato (com _tj), sem montar URL
-```
-
-Regras:
-
-- Guardar `_tj` e `jsessionid` **apenas em memória**, nunca em log.
-- Links vêm com `;jsessionid=<...>` no path, além do cookie. Usar o href
-  exato (com o mesmo `jsessionid`) ou remover o path param de forma
-  consistente; nunca misturar o cookie de uma sessão com o `jsessionid` de
-  outra.
-- Se a página mudar, reextrair tokens; preferir o href exato em vez de
-  reaproveitar um token de outra página.
-- Se vier “Conteúdo inacessível”, voltar um passo e refazer a navegação.
-- Se vier “A sessao expirou” ou 302 para o SSO, refazer login e reabrir o
-  processo (o contexto de processo provavelmente se perde).
-- Não paralelizar navegação na mesma sessão: o `_tj` e o contexto de processo
-  são stateful.
-- Limitar a 1 sessão por cliente/portal e a 1 requisição por vez, com
-  intervalo e backoff.
-
-### Modelo de documento
-
-- `document_id` exposto ao MCP deve ser **opaco** (hash/índice interno), nunca
-  o `_tj`, o `jsessionid` ou a URL bruta.
-- O adapter mantém um mapa `document_id -> href` na sessão.
-- Download devolve bytes + `Content-Type` + nome sugerido; a extração de
-  texto reutiliza `core.document_text`/`core.pdf`.
-- HTML do TJPR é ISO-8859-1; decodificar antes de strip de tags.
-- PDFs escaneados → `ocr_needed`.
-
-### Tools MCP
-
-| Tool | Entrada | Saída |
-|---|---|---|
-| `projudi_get_process` | `portal`, `process_number`, `include_documents` | metadados, partes, movimentações e lista de documentos |
-| `projudi_list_documents` | `portal`, `process_number`, `movement_id` opcional | movimentações + documentos (tipo, data, nome, acesso) |
-| `projudi_read_documents` | `portal`, `process_number`, `document_ids` (máx. 5) | texto por documento + `status` (`extracted`/`ocr_needed`/`access_denied`) |
-| `projudi_download_document` | `portal`, `process_number`, `document_id` | arquivo em `JURISYNC_DOCUMENTS_DIR` + metadados |
-
-Todas read-only; nenhuma tool de peticionamento/assinatura. Todas aceitam
-`portal` para o mesmo servidor atender TJGO e TJPR.
-
 ## Riscos
 
 1. **`_tj` é frágil por natureza**: token por sessão/contexto, gerado no HTML.
@@ -712,30 +536,6 @@ Todas read-only; nenhuma tool de peticionamento/assinatura. Todas aceitam
     fornecer o segredo, não há automação possível sem intervenção humana.
 12. **PDPJ pode mudar**: o client existe; se o TJPR registrar o redirect
     correto, o caminho pode reaproveitar o login PDPJ no futuro.
-
-## Perguntas abertas
-
-1. Qual a URL exata da área logada após o Keycloak (`home.do`,
-   `usuario/home.do`, outra)?
-2. Há seleção de perfil/área após o login? Quais campos (`_cpfCNPJ`,
-   `grupoID`, `login`) e qual o form/action?
-3. A busca de processo aceita número CNJ direto? Qual o form/action e os
-   campos?
-4. O processo abre por `Id_Processo`? Há lista intermediária?
-5. Como os documentos aparecem: inline na movimentação, aba ou árvore?
-6. Qual o padrão de URL/IDs de documento e download? Existe `hash`?
-7. O download exige `_tj` novo por arquivo? É one-time?
-8. Qual o tempo de vida da sessão e do `_tj`? `rememberMe` dura quanto?
-9. O TOTP é obrigatório para todos os advogados ou opt-in?
-10. O A1 é aceito no login por `projudicrt` ou só A3?
-11. O certificado em `.p12` é aceito para assinar (o manual mostra) e o
-    assinador roda headless?
-12. A consulta pública mostra documentos? Quais?
-13. Existe MNI/API atrás do login? O WSDL está protegido?
-14. O 2º grau usa o mesmo app/sessão ou um fluxo separado?
-15. Há política de bloqueio por tentativas de senha/OTP?
-16. O `projudi-ui` (client no realm `production`) é usado por algum login
-    futuro da consulta pública?
 
 ## Evidências
 
@@ -800,35 +600,3 @@ openssl s_client -connect projudicrt.tjpr.jus.br:443 \
 curl -sS -L https://consulta.tjpr.jus.br/projudi_consulta/ | \
   iconv -f ISO-8859-1 -t UTF-8 | grep -o 'consultaPublica.do[^"]*'
 ```
-
-## O que falta validar com credenciais reais
-
-Checklist mínimo para ligar `wired=True`:
-
-1. Login Keycloak com CPF/CNPJ + senha + TOTP; registrar URL/título da área
-   logada e cookies pós-login (sem logar valores sensíveis).
-2. Confirmar se o TOTP é exigido para o usuário de teste e qual o tempo de
-   vida da sessão/`rememberMe`.
-3. Abrir “Buscas → Busca Processual Simples”; registrar action, campos e
-   `_tj`; buscar um processo conhecido pelo número CNJ.
-4. Verificar se o resultado abre direto ou passa por lista; registrar a URL
-   do processo (com `_tj`) e a estrutura da página.
-5. Mapear movimentações: colunas, ordenação, paginação, “Eventos”.
-6. Mapear documentos: onde aparecem, quantos por movimentação, nomes/tipos,
-   IDs internos e regra de acesso.
-7. Baixar 1 PDF e 1 HTML; registrar `Content-Type`,
-   `Content-Disposition` e se o `_tj` é de uso único.
-8. Testar expiração: limpar cookie/aguardar; confirmar “A sessao expirou” e
-   o fluxo de re-login + reabertura do processo.
-9. Testar acesso a processo em que o advogado **não** está cadastrado;
-   confirmar `access_denied`.
-10. Testar o 2º grau (`opcaoConsultaPublica=2` / instância) e verificar se
-    usa a mesma sessão.
-11. Testar A1/mTLS em `projudicrt` com um `.p12` real e cadeia completa;
-    confirmar se o app aceita A1 ou só A3.
-12. Verificar se existe MNI/WSDL atrás do login e se ele aceita credencial
-    própria; não substitui o login do portal no MVP.
-13. Medir rate limit/bloqueio com poucas requisições espaçadas; definir
-    orçamento de chamadas.
-14. Rodar o MCP stdio com as 4 tools e conferir que nenhum `_tj`, cookie,
-    senha ou número de processo aparece em log/erro.
