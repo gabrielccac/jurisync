@@ -5,13 +5,14 @@ what it found in its ``ciencia`` block (``intimacoes.check_ciencia``); the clien
 yet received is stopped by the portal's own receipt check (``receipt_required``), a step this connector never takes.
 """
 
+import dataclasses
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from jurisync import customers, portals
-from jurisync.connectors.esaj import account, cas, common, dashboard, documents, intimacoes, parsers, process
+from jurisync.connectors.esaj import account, cas, common, dashboard, documents, intimacoes, parsers, process, public
 from jurisync.core import ciencia, errors, intimacao
 from jurisync.core.mcp import (
     MAY_GIVE_CIENCIA,
@@ -22,7 +23,7 @@ from jurisync.core.mcp import (
     tool_errors,
 )
 from jurisync.core.responses import DATES, ENVELOPE
-from jurisync.core.session_pool import SessionPool
+from jurisync.core.session_pool import LoginFailed, SessionPool, login_reason
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
@@ -38,6 +39,8 @@ CIENCIA_GUARD = (
     "receipt, a certificate-signed step in the portal that registers the ciência; nothing opened, success false). "
     "Relay the aviso to the user."
 )
+# The tools that read the public consultation when the account has no login (esaj.public).
+PUBLIC_READ = "No login (or a failed one): public read; acesso says so and what it leaves out."
 # The other document tools repeat the rule in short; the full one is on esaj_read_document.
 CIENCIA_SHORT = "Ciência rules and ciencia block as in esaj_read_document."
 REFUSED = {
@@ -53,9 +56,12 @@ REFUSED = {
 
 def configured_portals():
     """e-SAJ portals whose login is set in the current credentials, as ``cas.login`` picks it: login and password
-    where it uses the password (``cas.uses_password``), else the A1 certificate; ``()`` when none is."""
+    where it uses the password (``cas.uses_password``), else the A1 certificate; and those the profile declares for
+    the public consultation only (method ``public``). ``()`` when none is."""
 
     def ready(config):
+        if customers.declared_method(config) == customers.PUBLIC:
+            return True
         return cas.password_credentials(config) is not None if cas.uses_password(config) else cas.has_certificate()
 
     return customers.profile_portals(key for key in portals.keys("esaj") if ready(portals.esaj(key)))
@@ -73,6 +79,13 @@ def refusal(error):
     return ToolError(errors.render("e-SAJ", problem, sanitize_diagnostics))
 
 
+def needs_login(error):
+    """The login error of a tool that needs the login, its next step naming the reads that work without one."""
+    problem = errors.describe(error)
+    problem = dataclasses.replace(problem, next_step=f"{problem.next_step} {public.WITHOUT_LOGIN}")
+    return ToolError(errors.render("e-SAJ", problem, sanitize_diagnostics))
+
+
 def call(portal, read):
     with tool_errors("e-SAJ"):
         key = portals.esaj(portal).key
@@ -80,7 +93,40 @@ def call(portal, read):
             value = sessions.run(key, read)
         except common.EsajBlocked as error:
             raise refusal(error) from None
+        except LoginFailed as error:
+            raise needs_login(error) from None
         return {"success": True, "portal": key, **value, "notice": UNTRUSTED}
+
+
+def public_call(portal, read, anonymous):
+    """``read`` on the account's session; when there is no login (``MissingLogin``, or a profile that declares the
+    portal ``public``) or it fails, ``anonymous`` on a session without one, the answer carrying the ``acesso`` block
+    (public consultation, why, and what it leaves out)."""
+    with tool_errors("e-SAJ"):
+        config = portals.esaj(portal)
+        reason, detail = "login_missing", ""
+        try:
+            if customers.declared_method(config) != customers.PUBLIC:
+                try:
+                    return {
+                        "success": True,
+                        "portal": config.key,
+                        **sessions.run(config.key, read),
+                        "notice": UNTRUSTED,
+                    }
+                except LoginFailed as error:
+                    reason = login_reason(error)
+                    detail = sanitize_diagnostics(parsers.redact_text(error))[:200]
+            value = public.run(anonymous)
+        except common.EsajBlocked as error:
+            raise refusal(error) from None
+        return {
+            "success": True,
+            "portal": config.key,
+            **value,
+            "acesso": public.access(reason, detail),
+            "notice": UNTRUSTED,
+        }
 
 
 def open_document(portal, read):
@@ -90,6 +136,8 @@ def open_document(portal, read):
         key = portals.esaj(portal).key
         try:
             value = sessions.run(key, read)
+        except LoginFailed as error:
+            raise needs_login(error) from None
         except common.EsajBlocked as error:
             if error.reason not in REFUSED:
                 raise refusal(error) from None
@@ -123,7 +171,11 @@ def get_process(portal, number, instancia="1g", code=None):
         state = intimacoes.check_ciencia(session, portal, number)
         return {**process.load_process(session, portal, number, instancia, code), "ciencia": state}
 
-    return call(portal, read)
+    def anonymous(session):
+        detail = process.load_process(session, portal, number, instancia, code, public=True)
+        return {**detail, "ciencia": public.ciencia_block()}
+
+    return public_call(portal, read, anonymous)
 
 
 def create_server(keys=None):
@@ -261,16 +313,14 @@ def create_server(keys=None):
         title="Get e-SAJ process context",
         annotations=READ_ONLY,
         description=(
-            "Read one e-SAJ process detail page. Opens no intimação and no document, so it registers no ciência "
-            "(opening its documents may: esaj_read_document). Read-only.\n"
+            "Read one e-SAJ process detail page. Opens no intimação or document, so no ciência. Read-only.\n"
             "Cost: one page; instancia picks the consultation; several 2g entries with one number come as "
             "alternatives (pass processCode).\n"
             "Answer: fields (class, subject, court, judge, valor da ação; 2g: órgão julgador, relator, situação),"
             " parties [{pole, role, name, advogados}], every movement, petições diversas, incidentes, apensos, "
-            "future audiências, 2g julgamentos; segundaInstancia on a 1g answer says the case is also there. A "
-            "movement's documentId is the code in its link; esaj_read_document takes the ids of "
-            "esaj_list_documents. ciencia: 'nenhuma' (with an aviso when the panel shows an open deadline) or "
-            "'desconhecida'. " + DATES
+            "future audiências, 2g julgamentos; segundaInstancia on a 1g answer says the case is also there. "
+            "esaj_read_document takes the ids of esaj_list_documents. ciencia: 'nenhuma' (with an aviso when the "
+            "panel shows an open deadline) or 'desconhecida'. " + DATES + " " + PUBLIC_READ
         ),
     )
     def esaj_get_process(
@@ -288,6 +338,29 @@ def create_server(keys=None):
         ] = None,
     ) -> dict[str, Any]:
         return get_process(portal, processNumber, instancia, processCode)
+
+    @server.tool(
+        title="Search e-SAJ processes",
+        annotations=READ_ONLY,
+        description=(
+            "Search the court's process consultation by party name, party document (CPF/CNPJ), lawyer name, OAB or, "
+            "in 1g only, carta precatória, delegacia document or CDA number. Opens nothing. Read-only.\n"
+            "Cost: about 1 s per page of 25; a too broad term is refused (refine it).\n"
+            "Answer: items {processNumber, codigo, classe, assunto, local, partes, parte}; esaj_get_process reads one "
+            f"(processCode=codigo). {ENVELOPE} {PUBLIC_READ}"
+        ),
+    )
+    def esaj_search_processes(
+        searchBy: Literal["parte", "documento", "advogado", "oab", "precatoria", "delegacia", "cda"],
+        term: Annotated[str, Field(min_length=3, max_length=200)],
+        portal: Annotated[Portal, portal_field] = default,
+        instancia: Literal["1g", "2g", "colegio_recursal"] = "1g",
+        maxPages: Annotated[int, Field(ge=1, le=account.MAX_LIST_PAGES, description="Pages of 25.")] = 1,
+    ) -> dict[str, Any]:
+        def search(session):
+            return account.search_processes(session, portal, searchBy, term, instancia, maxPages)
+
+        return public_call(portal, search, search)
 
     @server.tool(
         title="List e-SAJ process documents",

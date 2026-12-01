@@ -1,0 +1,58 @@
+"""Reads through the e-SAJ's public consultation, for an office with no login on the court (or whose login failed).
+
+The consultation pages (``cpopg``, ``cposg``, ``cposgcr``) open without an account: a process' cover, parties and
+lawyers, every movement, petições diversas, incidents and audiências, and the searches by party, document, lawyer or
+OAB. Nothing else does: the digital folder asks the process password or a login (``#liberarAutoPorSenha``), the panel,
+mailbox and intimações send to the CAS login, and a process under seal shows only the password dialog. A public read
+opens no intimação and no document, so it registers no ciência. Seen live on TJSP and TJAL on 2026-12-01; TJMS serves
+the same pages behind the reCAPTCHA the consultation path already answers (``search.consultation_search``).
+
+Each read gets its own session, closed after it: there is no login to keep, and nothing of one office's read is shared.
+"""
+
+from curl_cffi import requests
+
+from jurisync.core import ciencia
+
+LEFT_OUT = (
+    "autos e documentos (pasta digital)",
+    "intimações e prazos do painel do advogado",
+    "caixa postal e petições",
+    "processos em segredo de justiça",
+)
+WHY = {
+    "login_missing": "o escritório não tem login neste e-SAJ",
+}
+CIENCIA = (
+    "Leitura pela consulta pública, sem login: não abre intimação nem documento e não registra ciência. Os prazos do "
+    "painel do advogado não foram conferidos."
+)
+# Appended to the login error of a tool that needs the login.
+WITHOUT_LOGIN = (
+    "Sem login, esaj_get_process e esaj_search_processes leem a consulta pública (sem autos, documentos, intimações "
+    "nem processos em segredo de justiça)."
+)
+
+
+def run(read):
+    """``read(session)`` on a fresh session without login."""
+    session = requests.Session()
+    try:
+        return read(session)
+    finally:
+        session.close()
+
+
+def access(reason, detail=""):
+    """The ``acesso`` block of a public read: why it was public (``motivo``, a login reason code) and what it leaves out."""
+    why = WHY.get(reason) or f"o login falhou ({reason})" + (f": {detail}" if detail else "")
+    return {
+        "modo": "consulta_publica",
+        "motivo": reason,
+        "aviso": f"Leitura pela consulta pública do portal, sem login: {why}.",
+        "foraDoAlcance": list(LEFT_OUT),
+    }
+
+
+def ciencia_block():
+    return ciencia.report(ciencia.NONE, CIENCIA)

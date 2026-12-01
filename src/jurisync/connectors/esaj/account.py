@@ -47,22 +47,23 @@ def account_oabs(session, portal):
     return oabs
 
 
-def oab_params(oab):
+def oab_params(oab, kind="NUMOAB"):
+    """The first-instance form's search by ``kind`` (``cbPesquisa``: NUMOAB, NMPARTE, DOCPARTE...)."""
     return {
         "conversationId": "",
-        "cbPesquisa": "NUMOAB",
+        "cbPesquisa": kind,
         "dadosConsulta.valorConsulta": oab,
         "dadosConsulta.tipoNuProcesso": "UNIFICADO",
         "cdForo": "-1",
     }
 
 
-def appeal_params(oab):
+def appeal_params(oab, kind="NUMOAB"):
     """The second-instance (and Colégio Recursal) form: the term goes in ``dePesquisa``."""
     return {
         "conversationId": "",
         "paginaConsulta": "0",
-        "cbPesquisa": "NUMOAB",
+        "cbPesquisa": kind,
         "dePesquisa": oab,
         "tipoNuProcesso": "UNIFICADO",
         "localPesquisa.cdLocal": "-1",
@@ -116,18 +117,21 @@ def oab_page(session, portal, adapter, oab, page, application=None):
     return oab_answer(session, portal, adapter, oab, page, application)[:2]
 
 
-def oab_answer(session, portal, adapter, oab, page, application=None):
-    """``oab_page`` with the page's response too (its rows link the incidents loaded on demand)."""
+def oab_answer(session, portal, adapter, oab, page, application=None, kind="NUMOAB"):
+    """``oab_page`` with the page's response too (its rows link the incidents loaded on demand). ``kind`` searches the
+    term by another key of the same form (``SEARCH_KEYS``)."""
     from jurisync.connectors.esaj import parsers
 
     application = application or adapter.CONSULTATION
     first = application == adapter.CONSULTATION
     path = f"{application}/search.do" if page == 1 else f"{application}/trocarPagina.do"
-    params = oab_params(oab) if first else appeal_params(oab)
+    params = oab_params(oab, kind) if first else appeal_params(oab, kind)
     if page > 1:
         params = params | {"paginaConsulta": str(page)}
 
     def understood(response):
+        if parsers.too_many(response.content):
+            raise ValueError("The portal found too many processes for this term: refine it (a fuller name or number)")
         if parsers.captcha(response.content):
             return None
         if is_detail(response, application):
@@ -289,3 +293,51 @@ def more_pages(searches, max_pages):
     ]
     pages = min(max(needed, default=0), MAX_LIST_PAGES)
     return {"maxPages": pages} if pages > max_pages else None
+
+
+# The consultation form's search keys (``cbPesquisa``) by the names esaj_search_processes takes. The last three are
+# only in the first instance's form (TJSP, seen live on 2026-12-01).
+SEARCH_KEYS = {
+    "parte": "NMPARTE",
+    "documento": "DOCPARTE",
+    "advogado": "NMADVOGADO",
+    "oab": "NUMOAB",
+    "precatoria": "PRECATORIA",
+    "delegacia": "DOCDELEG",
+    "cda": "NUMCDA",
+}
+FIRST_INSTANCE_KEYS = ("precatoria", "delegacia", "cda")
+
+
+def search_processes(session, portal, by, term, instancia="1g", max_pages=1):
+    """The consultation's search by ``by`` (a ``SEARCH_KEYS`` name) in one instance, every page up to ``max_pages``:
+    the rows esaj_list_processes gives, without the incidents a row loads on demand. It needs no login."""
+    if by not in SEARCH_KEYS:
+        raise ValueError(f"searchBy must be one of {', '.join(SEARCH_KEYS)}")
+    term = " ".join(str(term or "").split())
+    if by == "oab":
+        term = re.sub(r"[^0-9A-Za-z]", "", term).upper()
+    if not 3 <= len(term) <= 200:
+        raise ValueError("term must have 3 to 200 characters")
+    if not isinstance(max_pages, int) or isinstance(max_pages, bool) or not 1 <= max_pages <= MAX_LIST_PAGES:
+        raise ValueError(f"maxPages must be between 1 and {MAX_LIST_PAGES}")
+    adapter = common.adapter_for(portal)
+    available = consultations(adapter)
+    if instancia not in available:
+        raise ValueError(f"instancia must be among {', '.join(available)} on this portal")
+    if by in FIRST_INSTANCE_KEYS and instancia != "1g":
+        raise ValueError(f"searchBy {by} exists only in the first instance (instancia 1g)")
+    application = available[instancia]
+    page, total, found = 1, None, []
+    while True:
+        items, count, _response = oab_answer(session, portal, adapter, term, page, application, SEARCH_KEYS[by])
+        total = count if total is None else total
+        known = {(item["codigo"], item["processNumber"]) for item in found}
+        fresh = [item for item in items if (item["codigo"], item["processNumber"]) not in known]
+        found.extend(fresh)
+        if not fresh or total is None or len(found) >= total or page >= max_pages:
+            break
+        page += 1
+        time.sleep(LIST_PAUSE)
+    cut = {"total": total, "pages": page, "complete": total is not None and len(found) >= total}
+    return listing(found, total=total, more=more_pages([cut], max_pages), instancia=instancia, consultation=application)

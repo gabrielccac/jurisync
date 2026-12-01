@@ -212,6 +212,7 @@ async def test_tools_and_registration():
         "esaj_list_audiencias",
         "esaj_list_processes",
         "esaj_get_process",
+        "esaj_search_processes",
         "esaj_list_documents",
         "esaj_read_document",
         "esaj_download_document",
