@@ -226,13 +226,17 @@ def vault_content(plan, values):
     values, _ = canonical_names(values, [key for key in plan.portals if key not in SERVICES] + list(plan.skipped))
     values = resolve_files(values, customers.customer_dir(plan.customer))
     fixed = customers.fixed_variables(plan.customer)
-    wanted = cli.wanted_names(plan.portals, plan.customer) if plan.portals else set()
+    # A portal declared without a login (method "public") reads nothing from the vault: a user, password or
+    # certificate left in the .env for it from an earlier login stays out.
+    setups = customers.load_setup(plan.customer) if plan.customer else {}
+    logins = [key for key in plan.portals if getattr(setups.get(key), "method", None) != customers.PUBLIC]
+    wanted = cli.wanted_names(logins, plan.customer) if logins else set()
     wanted |= {name for name in WRITE_GRANTS if values.get(name)}
     if plan.portals or fixed:
         optional = customers.extra_variables(plan.customer)[1]
         wanted |= {name for name in optional if values.get(name)}
         wanted |= {"DJEN_SEARCHES"} & set(values)
-    prefixes = tuple(prefix for key in plan.portals if key not in SERVICES for prefix in portals.get(key).env_prefixes)
+    prefixes = tuple(prefix for key in logins if key not in SERVICES for prefix in portals.get(key).env_prefixes)
     # Settings of a planned portal (method, TOTP profile, cache identity) or a service; nothing of a skipped portal,
     # nothing the profile pins (it wins on the server, so a copy would only go stale).
     picked = {

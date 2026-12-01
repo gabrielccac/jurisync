@@ -32,8 +32,15 @@ precatórios.
   recusado, leem a consulta pública numa sessão nova, sem login, e a resposta traz `acesso`: `modo`
   (`consulta_publica`), `motivo` (o código do login), `aviso` e `foraDoAlcance`. O bloco `ciencia` é `nenhuma`: a
   consulta pública não abre intimação nem documento, e os prazos do painel não são conferidos.
+- `esaj_search_processes` devolve as linhas no envelope de lista, com `parties` no formato comum. Lê a partir de
+  `page` até `maxPages` páginas de 25, parando antes quando a próxima não caberia no orçamento da resposta; `next`
+  traz `{"page": n}`, a primeira página não lida, enquanto o portal tiver mais.
 - As outras tools continuam exigindo login e respondem o mesmo erro de login, com o próximo passo citando as duas tools
-  públicas.
+  públicas. Com o portal declarado `public`, elas recusam antes de pegar sessão do pool: uma sessão de um login feito
+  antes da troca do método nunca é usada.
+- Quando a leitura pública precisa da ponte do Chrome (TJMS), ela sempre abre um Chrome próprio num perfil temporário,
+  mesmo com `ESAJ_BRIDGE_MODE=attach`/`auto`: o Chrome do operador pode estar logado no tribunal. Toda página da ponte
+  é conferida onde terminou (host do portal e endpoint da consulta), não só onde foi pedida.
 - Com login funcionando, nada muda: mesmas tools, mesmos campos, sem `acesso`.
 
 ## Escritório sem login no tribunal (local e hospedado)
@@ -46,7 +53,8 @@ method = "public"
 ```
 
 Sem `secrets`. O método vale só para portais e-SAJ. No hospedado, o provisionamento oferece o portal sem guardar
-nada no cofre e sem `portal check` (não há login a testar); no plano sai a nota "sem login: só a consulta pública".
+nada no cofre (usuário, senha ou ajustes do portal que tenham sobrado no `.env` ficam fora) e sem `portal check` (não
+há login a testar); no plano sai a nota "sem login: só a consulta pública".
 Localmente, sem nenhuma credencial do e-SAJ, todos os portais já ficam disponíveis e as duas tools leem a consulta
 pública.
 

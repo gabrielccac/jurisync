@@ -13,7 +13,7 @@ import time
 import urllib.parse
 
 from jurisync.connectors.esaj import common, search
-from jurisync.core.responses import listing
+from jurisync.core.responses import BUDGET, MARGIN, compact, listing
 
 MAX_LIST_PAGES = 40
 PAGE_SIZE = 25  # rows of a consultation page
@@ -309,9 +309,23 @@ SEARCH_KEYS = {
 FIRST_INSTANCE_KEYS = ("precatoria", "delegacia", "cda")
 
 
-def search_processes(session, portal, by, term, instancia="1g", max_pages=1):
-    """The consultation's search by ``by`` (a ``SEARCH_KEYS`` name) in one instance, every page up to ``max_pages``:
-    the rows esaj_list_processes gives, without the incidents a row loads on demand. It needs no login."""
+def search_row(item):
+    """A consultation row in the common party shape: ``parties`` instead of the ``partes``/``parte`` pair that
+    esaj_list_processes keeps for its older readers."""
+    row = {}
+    for key, value in item.items():
+        if key == "partes":
+            row["parties"] = value
+        elif key != "parte":
+            row[key] = value
+    return row
+
+
+def search_processes(session, portal, by, term, instancia="1g", max_pages=1, page=1):
+    """The consultation's search by ``by`` (a ``SEARCH_KEYS`` name) in one instance, from ``page`` on, up to
+    ``max_pages`` pages and only as many as fit the answer budget: the rows esaj_list_processes gives (with
+    ``parties``), without the incidents a row loads on demand. ``next`` is ``{"page": n}``, the first page not read,
+    while the portal has more. It needs no login."""
     if by not in SEARCH_KEYS:
         raise ValueError(f"searchBy must be one of {', '.join(SEARCH_KEYS)}")
     term = " ".join(str(term or "").split())
@@ -321,6 +335,8 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1):
         raise ValueError("term must have 3 to 200 characters")
     if not isinstance(max_pages, int) or isinstance(max_pages, bool) or not 1 <= max_pages <= MAX_LIST_PAGES:
         raise ValueError(f"maxPages must be between 1 and {MAX_LIST_PAGES}")
+    if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+        raise ValueError("page must be 1 or more")
     adapter = common.adapter_for(portal)
     available = consultations(adapter)
     if instancia not in available:
@@ -328,16 +344,20 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1):
     if by in FIRST_INSTANCE_KEYS and instancia != "1g":
         raise ValueError(f"searchBy {by} exists only in the first instance (instancia 1g)")
     application = available[instancia]
-    page, total, found = 1, None, []
+    first, total, found, used, largest = page, None, [], 0, 0
     while True:
         items, count, _response = oab_answer(session, portal, adapter, term, page, application, SEARCH_KEYS[by])
         total = count if total is None else total
         known = {(item["codigo"], item["processNumber"]) for item in found}
-        fresh = [item for item in items if (item["codigo"], item["processNumber"]) not in known]
+        fresh = [search_row(item) for item in items if (item["codigo"], item["processNumber"]) not in known]
         found.extend(fresh)
-        if not fresh or total is None or len(found) >= total or page >= max_pages:
+        size = sum(len(compact(item)) + 1 for item in fresh)
+        used, largest = used + size, max(largest, size)
+        ended = not fresh or total is None or (page - 1) * PAGE_SIZE + len(items) >= total
+        # The next page is read only if a page as large as the largest so far still fits the answer budget.
+        if ended or page - first + 1 >= max_pages or used + largest > BUDGET - MARGIN:
             break
         page += 1
         time.sleep(LIST_PAUSE)
-    cut = {"total": total, "pages": page, "complete": total is not None and len(found) >= total}
-    return listing(found, total=total, more=more_pages([cut], max_pages), instancia=instancia, consultation=application)
+    more = None if ended else {"page": page + 1}
+    return listing(found, total=total, more=more, instancia=instancia, consultation=application)

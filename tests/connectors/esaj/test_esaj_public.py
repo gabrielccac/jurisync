@@ -7,6 +7,7 @@ answer to a search term that matches too much. Every number, code and name in th
 
 import json
 import os
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -24,8 +25,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 REAL = FIXTURES / "real"
 HOST = "https://esaj.tjsp.jus.br"
 NUMBER = "0000001-00.2026.8.26.0001"
-INCIDENT = "4043854-06.2026.8.26.0053"
-SEALED = "0892303-71.2026.8.26.0007"
+INCIDENT = "4043854-00.2026.8.26.0053"
+SEALED = "0892303-00.2026.8.26.0007"
 
 
 def page(name):
@@ -221,3 +222,91 @@ def test_the_hosted_plan_offers_a_public_portal_with_nothing_to_store_or_check(o
     assert plan.portals == ["tjsp-esaj"] and plan.checks == [] and plan.skipped == {}
     assert "esaj" in plan.connectors
     assert f"tjsp-esaj: {provision.PUBLIC_NOTE}" in plan.notes
+
+
+def test_a_portal_declared_public_never_gets_a_session_kept_from_an_earlier_login(office, monkeypatch):
+    # The pool still holds the login made before the profile changed to "public": no tool may be handed it.
+    monkeypatch.setattr(server.sessions, "run", lambda portal, read: read("sessao-autenticada-anterior"))
+    with pytest.raises(ToolError) as raised:
+        server.call("tjsp-esaj", lambda session: {"session": session})
+    assert str(raised.value).startswith("[login_missing]") and "without a login" in str(raised.value)
+    with pytest.raises(ToolError) as raised:
+        server.open_document("tjsp-esaj", lambda session: {"session": session})
+    assert str(raised.value).startswith("[login_missing]")
+    sessions = []
+
+    def load(session, portal, number, instancia, code, public=False):
+        sessions.append(session)
+        return {"instancia": instancia}
+
+    monkeypatch.setattr(process, "load_process", load)
+    monkeypatch.setattr(public, "run", lambda read: read("sessao-sem-login"))
+    result = server.get_process("tjsp-esaj", NUMBER)
+    assert sessions == ["sessao-sem-login"] and result["acesso"]["motivo"] == "login_missing"
+
+
+def test_the_vault_of_a_public_portal_keeps_no_old_login(office):
+    env = {
+        "TJSP_ESAJ_USERNAME": "12345678909",
+        "TJSP_ESAJ_PASSWORD": "senha-ficticia",
+        "TJSP_ESAJ_CERT": "true",
+        "DJEN_SEARCHES": "[]",
+    }
+    with credentials.scope("acme", {"JURISYNC_CUSTOMER": "acme"}):
+        plan = provision.plan_office("acme", env)
+        values, files = provision.vault_content(plan, env)
+    assert not any(name.startswith("TJSP_ESAJ_") for name in values)
+    assert values == {"DJEN_SEARCHES": "[]"} and files == {}
+
+
+def rows(page, count=25):
+    """``count`` consultation rows of ``page``, each about as long as a real one (~430 characters)."""
+    return [
+        {
+            "processNumber": f"{page:07d}-00.2026.8.26.{index:04d}",
+            "codigo": f"P{page}X{index}",
+            "foro": "1",
+            "partes": [{"pole": "active", "role": "Reqte", "name": f"Pessoa Exemplo {index}"}],
+            "parte": {"papel": "Reqte", "nome": f"Pessoa Exemplo {index}"},
+            "classe": "Procedimento Comum Cível " + "x" * 120,
+            "assunto": "Indenização por Dano Moral " + "y" * 120,
+            "recebidoEm": "2026-11-27",
+            "local": "Foro Central Cível - 1ª Vara Cível",
+        }
+        for index in range(count)
+    ]
+
+
+def test_a_long_search_stops_within_the_answer_budget_and_says_where_to_go_on(monkeypatch):
+    from jurisync.core.responses import BUDGET, compact
+
+    asked = []
+
+    def answer(session, portal, adapter, term, page, application, kind):
+        asked.append(page)
+        return rows(page), 500, None
+
+    monkeypatch.setattr(account, "oab_answer", answer)
+    monkeypatch.setattr(account, "LIST_PAUSE", 0)
+    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20)
+    assert len(compact(result)) <= BUDGET
+    assert 1 < len(asked) < 20 and result["returned"] == 25 * len(asked)
+    assert result["next"] == {"page": asked[-1] + 1} and result["total"] == 500
+    item = result["items"][0]
+    assert item["parties"] == [{"pole": "active", "role": "Reqte", "name": "Pessoa Exemplo 0"}]
+    assert "partes" not in item and "parte" not in item
+    # next.page goes on from there; the last page ends the search.
+    asked.clear()
+    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20, page=19)
+    assert asked == [19, 20] and result["next"] is None and result["returned"] == 50
+
+
+def test_the_public_fixtures_carry_no_valid_process_number():
+    pattern = re.compile(r"\d{7}-(\d{2})\.\d{4}\.\d\.\d{2}\.\d{4}")
+    for name in (
+        "tjsp_cpopg_show_cumprimento.html",
+        "tjsp_cpopg_show_sigiloso.html",
+        "tjsp_cpopg_muitos_processos.html",
+    ):
+        found = pattern.findall(page(name).decode("utf-8"))
+        assert all(digits == "00" for digits in found), name

@@ -8,7 +8,11 @@ opens no intimação and no document, so it registers no ciência. Seen live on 
 the same pages behind the reCAPTCHA the consultation path already answers (``search.consultation_search``).
 
 Each read gets its own session, closed after it: there is no login to keep, and nothing of one office's read is shared.
+A read that needs the browser bridge (``search.bridge_search``/``bridge_page``) gets a Chrome of its own on a temporary
+profile too (``BrowserBridge(isolated=True)``), never the operator's, which may be logged in on the court.
 """
+
+import contextvars
 
 from curl_cffi import requests
 
@@ -34,12 +38,23 @@ WITHOUT_LOGIN = (
 )
 
 
+# Set while a public read runs, so the browser bridge it may need is an isolated one.
+_ANONYMOUS = contextvars.ContextVar("esaj_public_read", default=False)
+
+
+def active():
+    """Whether the current call is a public read (``run``)."""
+    return _ANONYMOUS.get()
+
+
 def run(read):
     """``read(session)`` on a fresh session without login."""
     session = requests.Session()
+    token = _ANONYMOUS.set(True)
     try:
         return read(session)
     finally:
+        _ANONYMOUS.reset(token)
         session.close()
 
 

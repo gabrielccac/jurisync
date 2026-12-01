@@ -4,7 +4,7 @@ import time
 import urllib.parse
 
 from jurisync import portals
-from jurisync.connectors.esaj import common
+from jurisync.connectors.esaj import common, public
 from jurisync.core.http import IMPERSONATE, TIMEOUT, follow_redirects, log_request
 
 
@@ -63,7 +63,7 @@ def bridge_search(session, portal, number):
     from jurisync.connectors.esaj import bridge
 
     try:
-        with bridge.BrowserBridge() as browser:
+        with bridge.BrowserBridge(isolated=public.active()) as browser:
             if not browser.enabled:
                 raise bridge.BrowserBridgeError("Browser bridge is off")
             page = browser.search(portal, consultation_params(number), bridge.bridge_cookies(session, portal))
@@ -79,7 +79,7 @@ def bridge_page(session, portal, url):
     from jurisync.connectors.esaj import bridge
 
     try:
-        with bridge.BrowserBridge() as browser:
+        with bridge.BrowserBridge(isolated=public.active()) as browser:
             if not browser.enabled:
                 raise bridge.BrowserBridgeError("Browser bridge is off")
             page = browser.fetch(portal, url, bridge.bridge_cookies(session, portal))

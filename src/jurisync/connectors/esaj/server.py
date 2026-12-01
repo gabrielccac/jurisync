@@ -23,7 +23,7 @@ from jurisync.core.mcp import (
     tool_errors,
 )
 from jurisync.core.responses import DATES, ENVELOPE
-from jurisync.core.session_pool import LoginFailed, SessionPool, login_reason
+from jurisync.core.session_pool import LoginFailed, MissingLogin, SessionPool, login_reason
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
@@ -40,6 +40,7 @@ CIENCIA_GUARD = (
     "Relay the aviso to the user."
 )
 # The tools that read the public consultation when the account has no login (esaj.public).
+PUBLIC_ONLY = "This office uses this e-SAJ without a login (public consultation only)"
 PUBLIC_READ = "No login (or a failed one): public read; acesso says so and what it leaves out."
 # The other document tools repeat the rule in short; the full one is on esaj_read_document.
 CIENCIA_SHORT = "Ciência rules and ciencia block as in esaj_read_document."
@@ -86,11 +87,19 @@ def needs_login(error):
     return ToolError(errors.render("e-SAJ", problem, sanitize_diagnostics))
 
 
+def logged_in(key, read):
+    """``read`` on the pooled session of the account's login. A portal the profile declares ``public`` is refused
+    before the pool: a session kept from a login made before the profile changed is never handed out."""
+    if customers.declared_method(portals.esaj(key)) == customers.PUBLIC:
+        raise MissingLogin(PUBLIC_ONLY)
+    return sessions.run(key, read)
+
+
 def call(portal, read):
     with tool_errors("e-SAJ"):
         key = portals.esaj(portal).key
         try:
-            value = sessions.run(key, read)
+            value = logged_in(key, read)
         except common.EsajBlocked as error:
             raise refusal(error) from None
         except LoginFailed as error:
@@ -135,7 +144,7 @@ def open_document(portal, read):
     with tool_errors("e-SAJ"):
         key = portals.esaj(portal).key
         try:
-            value = sessions.run(key, read)
+            value = logged_in(key, read)
         except LoginFailed as error:
             raise needs_login(error) from None
         except common.EsajBlocked as error:
@@ -346,7 +355,7 @@ def create_server(keys=None):
             "Search the court's process consultation by party name, party document (CPF/CNPJ), lawyer name, OAB or, "
             "in 1g only, carta precatória, delegacia document or CDA number. Opens nothing. Read-only.\n"
             "Cost: about 1 s per page of 25; a too broad term is refused (refine it).\n"
-            "Answer: items {processNumber, codigo, classe, assunto, local, partes, parte}; esaj_get_process reads one "
+            "Answer: items {processNumber, codigo, classe, assunto, local, parties}; esaj_get_process reads one "
             f"(processCode=codigo). {ENVELOPE} {PUBLIC_READ}"
         ),
     )
@@ -355,10 +364,13 @@ def create_server(keys=None):
         term: Annotated[str, Field(min_length=3, max_length=200)],
         portal: Annotated[Portal, portal_field] = default,
         instancia: Literal["1g", "2g", "colegio_recursal"] = "1g",
-        maxPages: Annotated[int, Field(ge=1, le=account.MAX_LIST_PAGES, description="Pages of 25.")] = 1,
+        maxPages: Annotated[
+            int, Field(ge=1, le=account.MAX_LIST_PAGES, description="Pages of 25; fewer if the answer fills.")
+        ] = 1,
+        page: Annotated[int, Field(ge=1, description="First page to read, from next.page.")] = 1,
     ) -> dict[str, Any]:
         def search(session):
-            return account.search_processes(session, portal, searchBy, term, instancia, maxPages)
+            return account.search_processes(session, portal, searchBy, term, instancia, maxPages, page)
 
         return public_call(portal, search, search)
 

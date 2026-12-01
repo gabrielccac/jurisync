@@ -11,7 +11,10 @@ browser is available the caller keeps reporting ``captcha_required``.
 The session cookies of one lawyer are put in that browser, so each mode keeps them apart from the next call:
 ``launch`` always opens a Chrome of its own on a temporary profile and a debugging port Chrome picks, and removes the
 profile afterwards; ``attach`` uses the Chrome the operator runs and deletes the cookies it injected when it is done;
-``auto`` attaches when one is reachable and launches otherwise.
+``auto`` attaches when one is reachable and launches otherwise. A read without login (``isolated``) always launches:
+the operator's Chrome may be logged in on the court, and a public read must not see that login.
+
+Every page the bridge returns is checked where it ended up (host and endpoint), not only where it was sent.
 """
 
 import contextlib
@@ -133,10 +136,13 @@ class BrowserBridge:
     Use it as a context manager: leaving the block stops the Chrome it launched and removes its temporary profile.
     """
 
-    def __init__(self, mode=None, endpoint=None, profile=None, timeout=None, max_bytes=None):
+    def __init__(self, mode=None, endpoint=None, profile=None, timeout=None, max_bytes=None, isolated=False):
         self.mode = (mode or _env("ESAJ_BRIDGE_MODE", "off")).lower()
         if self.mode not in MODES:
             raise BrowserBridgeError(f"ESAJ_BRIDGE_MODE must be one of {', '.join(MODES)}")
+        # A read without login never attaches: the operator's Chrome may carry a login on the court.
+        if isolated and self.mode in ("attach", "auto"):
+            self.mode = "launch"
         # Hosted, every call launches a Chrome of its own: an operator's browser would hold several offices' cookies,
         # and its endpoint and profile are machine settings no office may point elsewhere.
         hosted = bool(credentials.tenant())
@@ -300,9 +306,7 @@ class BrowserBridge:
             result = tab.evaluate(self._script(prefix, params))
             if not isinstance(result, dict) or result.get("status") != 200:
                 raise BrowserBridgeError("The consultation page did not answer the search")
-            final = urllib.parse.urlsplit(result.get("url") or "")
-            if final.hostname != config.host or not final.path.endswith(_ALLOWED_SUFFIXES):
-                raise BrowserBridgeError("The consultation answered from an unexpected address")
+            self._check_address(config, result.get("url"), "The consultation answered from an unexpected address")
             html = result.get("html") or ""
             if len(html.encode("utf-8")) > self.max_bytes:
                 raise BrowserBridgeError("The consultation page is larger than the bridge limit")
@@ -311,20 +315,26 @@ class BrowserBridge:
     def fetch(self, portal, url, cookies=()):
         """A portal page loaded in the browser, for pages the portal serves only to a browser (behind its CAPTCHA)."""
         config = portals.esaj(portal)
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "https" or parts.hostname != config.host:
-            raise BrowserBridgeError("Browser bridge received a URL outside the portal")
-        if not parts.path.endswith(_ALLOWED_SUFFIXES):
-            raise BrowserBridgeError("Browser bridge received an unexpected endpoint")
+        self._check_address(config, url, "Browser bridge received a URL outside the portal's consultation")
         with self._tab(config, cookies) as tab:
             tab.call("Page.navigate", {"url": url})
             self._wait_until(
                 tab, "document.readyState", lambda state: state == "complete", 0.3, "The page did not finish loading"
             )
+            # Where the navigation ended, after any redirect: a page off the portal's consultation is never read.
+            final = tab.evaluate("location.href") or ""
+            self._check_address(config, final, "The page was redirected outside the portal's consultation")
             html = tab.evaluate("document.documentElement.outerHTML") or ""
             if len(html.encode("utf-8")) > self.max_bytes:
                 raise BrowserBridgeError("The page is larger than the bridge limit")
-            return {"status": 200, "url": url, "html": html}
+            return {"status": 200, "url": final, "html": html}
+
+    @staticmethod
+    def _check_address(config, url, failure):
+        """``url`` must be an https consultation page (``_ALLOWED_SUFFIXES``) on the portal's own host."""
+        parts = urllib.parse.urlsplit(url or "")
+        if parts.scheme != "https" or parts.hostname != config.host or not parts.path.endswith(_ALLOWED_SUFFIXES):
+            raise BrowserBridgeError(failure)
 
     @staticmethod
     def _close(endpoint, target):
