@@ -313,20 +313,8 @@ def create_server(allow_writes=None, api=None):
         start: Text | None = None,
         end: Text | None = None,
     ) -> dict[str, Any]:
-        return call(
-            lambda: api.publication_page(
-                page=page,
-                limit=limit,
-                unreadOnly=False,
-                orderBy=orderBy,
-                keySearch=keySearch,
-                courtOrDiary=courtOrDiary,
-                isHandled=isHandled,
-                monitoredTermId=monitoredTermId,
-                start=start,
-                end=end,
-            )
-        )
+        options = _arguments()
+        return call(lambda: api.publication_page(unreadOnly=False, **options))
 
     @read("juridiq_search_lawsuits", "Find Juridiq lawsuit", "Find lawsuits by exact process number. Read-only.")
     def find_lawsuit(processNumber: Text) -> dict[str, Any]:
@@ -431,25 +419,8 @@ def create_server(allow_writes=None, api=None):
         page: Annotated[int, Field(ge=1)] = 1,
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
     ) -> dict[str, Any]:
-        filters = {
-            "responsible": responsible,
-            "responsiblesMetrics": responsiblesMetrics,
-            "personId": personId,
-            "lawSuitId": lawSuitId,
-            "dateType": dateType,
-            "start": start,
-            "end": end,
-            "statusFilter": statusFilter,
-            "fullQuery": fullQuery,
-            "includeFutureCount": includeFutureCount,
-            "tag": tag,
-            "itemType": itemType,
-            "taskPriority": taskPriority,
-            "taskTag": taskTag,
-            "orderBy": orderBy,
-            "orderByField": orderByField,
-        }
-        return call(lambda: api.events(page=page, limit=limit, **filters))
+        options = _arguments()
+        return call(lambda: api.events(**options))
 
     @read(
         "juridiq_get_event",
