@@ -90,6 +90,11 @@ class Api:
         except ValueError:
             raise RuntimeError(f"{label} did not return JSON") from None
 
+    def buckets(self):
+        return parse_buckets(
+            self.json(f"/paineladvogado/{self.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
+        )
+
     @property
     def claims(self):
         """Identity of the logged-in user (``id``, ``instancia``); also renews the session's token cookies."""
@@ -228,9 +233,7 @@ def parse_buckets(items):
 def read_counters(session, portal, *, tree=False, bucket=None):
     """The panel's buckets with counts; ``tree`` lists the bodies of every non-empty bucket, ``bucket`` of one."""
     api = Api(session, portal)
-    buckets = parse_buckets(
-        api.json(f"/paineladvogado/{api.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
-    )
+    buckets = api.buckets()
     result = {
         "success": True,
         "portal": portal,
@@ -321,9 +324,7 @@ def read_inbox(session, portal, *, bucket=None, regions=None, filters=None, max_
     if unknown:
         raise ValueError(f"unknown inbox filter(s): {sorted(unknown)}")
     api = Api(session, portal)
-    buckets = parse_buckets(
-        api.json(f"/paineladvogado/{api.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
-    )
+    buckets = api.buckets()
     selected = _select_bucket(buckets, bucket)
     brief = dict(selected)
     if not selected["count"]:
@@ -397,9 +398,7 @@ def read_acervo(session, portal, *, regions=None, max_pages=25):
     dates; it shows no last movement.
     """
     api = Api(session, portal)
-    buckets = parse_buckets(
-        api.json(f"/paineladvogado/{api.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
-    )
+    buckets = api.buckets()
     selected = [b for b in buckets if any(word in b["label"].casefold() for word in ACERVO_BUCKETS)]
     if not selected:
         raise ValueError(f"PJe panel has no Acervo bucket; buckets on this portal: {[b['label'] for b in buckets]}")
