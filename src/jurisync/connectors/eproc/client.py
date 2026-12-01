@@ -243,6 +243,15 @@ def request(session, method, url, *, data=None, ajax=False, portal, actions=None
     return response, _decode(response)
 
 
+def fetch(session, method, url, *, data=None, ajax=False, portal, actions=None):
+    """``(body, error)`` of one read; a login page expires the session (nothing was opened: the read can be repeated)."""
+    response, body = request(session, method, url, data=data, ajax=ajax, portal=portal, actions=actions)
+    error = _response_error(response, body)
+    if error == "session_expired":
+        raise SessionExpired("eproc session expired")
+    return body, error
+
+
 def _credentials(portal):
     config = portals.eproc(portal)
     username, password = config.env("USERNAME"), config.env("PASSWORD")
@@ -357,7 +366,6 @@ def _state_links(session, panel, *, panel_url, portal):
     if not endpoint:
         return None
     target = urljoin(panel_url or portals.eproc(portal).base_url, endpoint)
-    require_route(target, AJAX_ACTIONS, ajax=True, portal=portal)
     response, body = request(session, "GET", target, ajax=True, portal=portal)
     if _response_error(response, body):
         return None
@@ -481,7 +489,6 @@ def list_notices(queue=None, *, session=None, panel_html=None, panel_url=None, p
         endpoint = _queue_endpoint(session, panel, queue, panel_url=panel_url, portal=portal)
         if endpoint is None:
             raise RuntimeError(f"Authenticated panel did not expose the {queue} queue")
-        require_route(urljoin(panel_url or base_url, endpoint), portal=portal)
         response, body = request(session, "GET", urljoin(panel_url or base_url, endpoint), portal=portal)
         error = _response_error(response, body)
         if error:
@@ -518,11 +525,7 @@ def _attention(session, panel, *, panel_url, portal):
         queues.append(("open_deadlines", [], False, "the panel did not expose the open_deadlines queue"))
     else:
         url = urljoin(panel_url or base_url, endpoint)
-        require_route(url, {QUEUE_KINDS["open_deadlines"]}, portal=portal)
-        response, body = request(session, "GET", url, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")
+        body, error = fetch(session, "GET", url, portal=portal, actions={QUEUE_KINDS["open_deadlines"]})
         if error:
             queues.append(("open_deadlines", [], False, f"the open_deadlines queue answered {error}"))
         else:
@@ -580,8 +583,7 @@ def pending_queues(session, panel, *, panel_url, portal):
                     queues.append((queue, [], False, "the panel did not expose the pending queue"))
                 continue
             url = urljoin(panel_url or base_url, endpoint)
-            require_route(url, {QUEUE_KINDS[queue]}, portal=portal)
-            response, body = request(session, "GET", url, portal=portal)
+            response, body = request(session, "GET", url, portal=portal, actions={QUEUE_KINDS[queue]})
         except RuntimeError:
             queues.append((queue, [], False, f"the {queue} queue request failed"))
             continue
@@ -743,11 +745,7 @@ def read_counters(*, session=None, panel_html=None, panel_url=None, portal):
 
 def _ajax(session, url, *, portal, data=None):
     """One panel ajax read; the body, or None when the portal answered an error. A login page expires the session."""
-    require_route(url, AJAX_ACTIONS, ajax=True, portal=portal)
-    response, body = request(session, "POST" if data is not None else "GET", url, data=data, ajax=True, portal=portal)
-    error = _response_error(response, body)
-    if error == "session_expired":
-        raise SessionExpired("eproc session expired")
+    body, error = fetch(session, "POST" if data is not None else "GET", url, data=data, ajax=True, portal=portal)
     return None if error else body
 
 
@@ -783,11 +781,7 @@ def _hearing_pages(session, url, action, *, max_pages, portal):
     """``(items, entry)`` of one audiência list, following its pager up to ``max_pages`` pages; ``entry`` is its
     ``lists[]`` line (count, complete, totalPages, problem when it could not be read)."""
     base_url = portals.eproc(portal).base_url
-    require_route(url, {action}, portal=portal)
-    response, body = request(session, "GET", url, portal=portal)
-    error = _response_error(response, body)
-    if error == "session_expired":
-        raise SessionExpired("eproc session expired")
+    body, error = fetch(session, "GET", url, portal=portal, actions={action})
     if error:
         return [], {"count": 0, "complete": False, "problem": error}
     parsed = parse_hearing_list(body, base_url)
@@ -804,11 +798,7 @@ def _hearing_pages(session, url, action, *, max_pages, portal):
             problem = "pager not found"
             break
         page_url, fields = following
-        require_route(page_url, {action}, portal=portal)
-        response, body = request(session, "POST", page_url, data=fields, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")
+        body, error = fetch(session, "POST", page_url, data=fields, portal=portal, actions={action})
         parsed = None if error else parse_hearing_list(body, base_url)
         if parsed is None or parsed["pagination"].get("page") != page:
             problem = f"page {page + 1} {error or 'did not match'}"  # stop rather than mix lists
@@ -965,8 +955,7 @@ def list_processes(
         if not endpoint:
             raise RuntimeError("Authenticated panel did not expose Relação de Processos")
         endpoint = urljoin(panel_url or base_url, endpoint)
-        require_route(endpoint, {PROCESS_REPORT_ACTION}, portal=portal)
-        response, body = request(session, "GET", endpoint, portal=portal)
+        response, body = request(session, "GET", endpoint, portal=portal, actions={PROCESS_REPORT_ACTION})
         error = _response_error(response, body)
         if not error and (include_archived is not None or prazo is not None or date_from or date_to):
             filtered = report_filter_request(
@@ -976,8 +965,7 @@ def list_processes(
                 raise RuntimeError("Relação de Processos did not show its filter form")
             url, fields = filtered
             url = urljoin(endpoint, url)
-            require_route(url, {PROCESS_REPORT_ACTION}, portal=portal)
-            response, body = request(session, "POST", url, data=fields, portal=portal)
+            response, body = request(session, "POST", url, data=fields, portal=portal, actions={PROCESS_REPORT_ACTION})
             error = _response_error(response, body)
         if error:
             parsed = {"items": [], "pagination": {}, "diagnostics": [error]}
@@ -1027,11 +1015,7 @@ def _report_pages(session, body, first, endpoint, *, max_pages, portal):
             break
         url, fields = following
         url = urljoin(endpoint, url)
-        require_route(url, {PROCESS_REPORT_ACTION}, portal=portal)
-        response, body = request(session, "POST", url, data=fields, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")  # a list read can be repeated
+        body, error = fetch(session, "POST", url, data=fields, portal=portal, actions={PROCESS_REPORT_ACTION})
         parsed = {"diagnostics": [error]} if error else parse_lawyer_process_report(body, base_url)
         if parsed["diagnostics"]:
             notes.append(f"report_page_{page + 2}_failed")
@@ -1117,7 +1101,6 @@ def _event_pages(session, detail_url, detail, initial_events, *, portal):
             for page in range(1, min(total, MAX_EVENT_PAGES)):
                 page_url = urljoin(event_url, next_url)
                 page_ajax = "acao_ajax=" in page_url
-                require_route(page_url, AJAX_ACTIONS if page_ajax else READ_ACTIONS, ajax=page_ajax, portal=portal)
                 page_data = dict(data)
                 page_data["pagina"] = str(page)
                 page_response, page_body = request(
@@ -1154,11 +1137,9 @@ def _process_extras(session, detail_body, detail_url, *, portal):
 
     def read(url, data, action, name):
         url = urljoin(detail_url, url)
-        require_route(url, {action}, portal=portal)
-        response, body = request(session, "POST" if data is not None else "GET", url, data=data, portal=portal)
-        error = _response_error(response, body)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")
+        body, error = fetch(
+            session, "POST" if data is not None else "GET", url, data=data, portal=portal, actions={action}
+        )
         if error:
             diagnostics.append(f"{name}_failed")
             return None

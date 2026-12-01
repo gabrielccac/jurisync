@@ -21,7 +21,6 @@ from jurisync.core import cnj
 from jurisync.core.errors import InputError, PortalError
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import BUDGET, compact, dated, listing
-from jurisync.core.session_pool import SessionExpired
 
 MAX_SEARCH_PAGES = 5
 FORM = "form#frmProcessoListaAjax"
@@ -319,7 +318,6 @@ def search_processes(term, *, session=None, panel_html=None, panel_url=None, por
         if not page_url:
             raise RuntimeError("Authenticated panel did not expose Consulta Processual")
         page_url = urljoin(panel_url or base_url, page_url)
-        client.require_route(page_url, {client.SEARCH_ACTION}, portal=portal)
         response, body = client.request(session, "GET", page_url, portal=portal, actions={client.SEARCH_ACTION})
         error = client._response_error(response, body)
         parsed = _failed(error) if error else _search(session, body, page_url, term, include_closed, max_pages, portal)
@@ -350,7 +348,6 @@ def _search(session, body, page_url, term, include_closed, max_pages, portal):
     url, fields = search_request(body, portals.eproc(portal).base_url, *term, include_closed=include_closed)
     url = urljoin(page_url, url)
     lookup = {CRITERIA[term[0]][2]}
-    client.require_route(url, lookup, ajax=True, portal=portal)
     response, answer = client.request(session, "POST", url, data=fields, ajax=True, portal=portal, actions=lookup)
     error = client._response_error(response, answer)
     first = _failed(error) if error else parse_search_results(answer)
@@ -365,10 +362,7 @@ def _search(session, body, page_url, term, include_closed, max_pages, portal):
             notes.append(client.BUDGET_NOTE)
             break
         data = [*fields, *hidden, ("hdnInfraPaginaAtual", str(page + 1))]
-        response, answer = client.request(session, "POST", url, data=data, ajax=True, portal=portal, actions=lookup)
-        error = client._response_error(response, answer)
-        if error == "session_expired":
-            raise SessionExpired("eproc session expired")  # a search can be repeated
+        answer, error = client.fetch(session, "POST", url, data=data, ajax=True, portal=portal, actions=lookup)
         parsed = _failed(error) if error else parse_search_results(answer)
         if parsed["diagnostics"]:
             notes.append(f"search_page_{page + 2}_failed")
