@@ -52,6 +52,7 @@ from jurisync.core.responses import (
     dated,
     fit_texts,
     listing,
+    more_pages,
     slice_budget,
 )
 from jurisync.core.runs import run_directory
@@ -146,14 +147,6 @@ MAX_LIST_PAGES = 50
 MAX_TIMELINE_PAGES = 20
 
 
-def _more_pages(boxes, max_pages):
-    """``{"maxPages": n}`` when an incomplete box has pages beyond ``max_pages`` and a larger value can reach them."""
-    wanted = max((box.get("pages") or 0 for box in boxes if not box.get("complete")), default=0)
-    if wanted <= max_pages or max_pages >= MAX_LIST_PAGES:
-        return None
-    return {"maxPages": min(wanted, MAX_LIST_PAGES)}
-
-
 def _inbox_envelope(result, max_pages):
     """The common list envelope over the rows of every inbox (rows stay inside their inbox). A reader that knows the
     portal's own count (PJe-JT) sets ``total``; otherwise the inboxes' totals add up, or the bucket's counter when
@@ -172,7 +165,7 @@ def _inbox_envelope(result, max_pages):
         **result,
         "returned": sum(len(box.get("rows") or []) for box in boxes),
         "total": total,
-        "next": _more_pages(boxes, max_pages),
+        "next": more_pages(boxes, max_pages, MAX_LIST_PAGES),
     }
 
 
@@ -186,7 +179,7 @@ def _acervo_envelope(result, max_pages, offset=0):
         return {**result, **listing(shown, total=result.get("total"), more={"offset": offset + len(shown)})}
     reset = {"offset": 0} if offset else {}
     boxes = [box for node in result.get("jurisdictions") or [] for box in node.get("boxes") or [node]]
-    deeper = _more_pages(boxes, max_pages)
+    deeper = more_pages(boxes, max_pages, MAX_LIST_PAGES)
     if not result.get("notRead"):
         return {**result, **listing(shown, total=result.get("total"), more=deeper and {**deeper, **reset})}
     more = {"regions": result["notRead"], "maxPages": max_pages, **reset}
@@ -208,7 +201,7 @@ def _pauta_envelope(result, max_pages, offset=0):
     if offset + len(shown) < len(items):
         more = {"offset": offset + len(shown)}
     else:
-        more = _more_pages([result], max_pages)
+        more = more_pages([result], max_pages, MAX_LIST_PAGES)
         more = more and {**more, **({"offset": 0} if offset else {})}
     return {**result, **listing(shown, total=result.get("total"), more=more)}
 
