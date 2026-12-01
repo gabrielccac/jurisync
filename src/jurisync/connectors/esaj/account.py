@@ -411,8 +411,8 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
         raise ValueError("term must have 3 to 200 characters")
     if not isinstance(max_pages, int) or isinstance(max_pages, bool) or not 1 <= max_pages <= MAX_LIST_PAGES:
         raise ValueError(f"maxPages must be between 1 and {MAX_LIST_PAGES}")
-    if not isinstance(page, int) or isinstance(page, bool) or page < 1:
-        raise ValueError("page must be 1 or more")
+    if not isinstance(page, int) or isinstance(page, bool) or not 1 <= page <= MAX_LIST_PAGES:
+        raise ValueError(f"page must be between 1 and {MAX_LIST_PAGES}")
     if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset < PAGE_SIZE:
         raise ValueError(f"offset must be between 0 and {PAGE_SIZE - 1}")
     resuming = page > 1 or offset > 0
@@ -429,7 +429,15 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
     first, total, found, used, largest, more = page, None, [], 0, 0, None
 
     def read(number):
-        return oab_answer(session, portal, adapter, term, number, application, SEARCH_KEYS[by], refuse_broad=True)
+        nonlocal total
+        items, count, _response = oab_answer(
+            session, portal, adapter, term, number, application, SEARCH_KEYS[by], refuse_broad=True
+        )
+        if total is not None and count is not None and count != total:
+            raise results_changed()
+        if total is None:
+            total = count
+        return items
 
     # A row is the portal's repeat (given once) when its process is on any page before it or earlier on its own page.
     # A call that starts after page 1 reads the pages before it again to know which processes they gave, so next
@@ -438,19 +446,21 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
     # Every row listed so far, in the portal's order, for next.check.
     seen, walked = set(), []
     for earlier in range(1, page):
-        items, count, _response = read(earlier)
-        total = count if total is None else total
+        items = read(earlier)
+        if not items and (total is None or (earlier - 1) * PAGE_SIZE < total):
+            raise results_changed()
         seen.update(row_key(item) for item in items)
         walked.extend(row_key(item) for item in items)
         time.sleep(LIST_PAUSE)
     while True:
-        items, count, _response = read(page)
-        total = count if total is None else total
+        items = read(page)
         if resuming and page == first:
             before = walked + [row_key(item) for item in items[:offset]]
             if len(items) < offset or walked_check(by, term, instancia, before) != check:
                 raise results_changed()
-        size, index = 0, 0
+        if not items and ((resuming and page == first) or (total is not None and (page - 1) * PAGE_SIZE < total)):
+            raise results_changed()
+        size, index, added = 0, 0, 0
         while index < len(items):
             key = row_key(items[index])
             if index >= offset and key not in seen:
@@ -460,18 +470,25 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
                 if found and used + length > room:
                     break
                 found.append(row)
-                used, size = used + length, size + length
+                used, size, added = used + length, size + length, added + 1
             seen.add(key)
             walked.append(key)
             index += 1
         if index < len(items):
             more = {"page": page, "offset": index, "check": walked_check(by, term, instancia, walked)}
             break
+        if (
+            not added
+            and total is not None
+            and (page - 1) * PAGE_SIZE < total
+            and (page - 1) * PAGE_SIZE + len(items) > total
+        ):
+            raise results_changed()
         largest = max(largest, size)
         # Only the portal's end (an empty page, or its count reached) ends the search, never a page whose rows were
         # all given before: the pages after it may still bring new processes.
         ended = not items or total is None or (page - 1) * PAGE_SIZE + len(items) >= total
-        if ended:
+        if ended or page >= MAX_LIST_PAGES:
             break
         if page - first + 1 >= max_pages or used + largest > room:
             # Not read: a page as large as the largest so far would not fit; the next call starts there.

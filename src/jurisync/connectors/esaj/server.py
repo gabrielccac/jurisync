@@ -369,7 +369,9 @@ def create_server(keys=None):
         maxPages: Annotated[
             int, Field(ge=1, le=account.MAX_LIST_PAGES, description="Pages of 25; fewer if the answer fills.")
         ] = 1,
-        page: Annotated[int, Field(ge=1, description="First page to read, from next.page.")] = 1,
+        page: Annotated[
+            int, Field(ge=1, le=account.MAX_LIST_PAGES, description="First page to read, from next.page.")
+        ] = 1,
         offset: Annotated[
             int, Field(ge=0, le=account.PAGE_SIZE - 1, description="Rows of that page to skip, from next.offset.")
         ] = 0,
