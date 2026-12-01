@@ -42,8 +42,26 @@ MAX_PARALLEL_VARIANTS = 3
 MAX_PDF_BYTES = 10 * 1024 * 1024
 
 
+# Optional search keywords of fetch_page and the CLI, and the API parameter each one becomes.
+EXTRA_PARAMS = {
+    "texto": "texto",
+    "nome_advogado": "nomeAdvogado",
+    "nome_parte": "nomeParte",
+    "numero_processo": "numeroProcesso",
+    "numero_comunicacao": "numeroComunicacao",
+    "orgao_id": "orgaoId",
+    "meio": "meio",
+}
+
+
 class DjenError(RuntimeError):
     """A public DJEN request failed; callers decide how to queue a retry."""
+
+
+def _apply_extra(params, extra):
+    for local, remote in EXTRA_PARAMS.items():
+        if extra.get(local) not in (None, ""):
+            params[remote] = extra[local]
 
 
 def _read_json(url, timeout=REQUEST_TIMEOUT):
@@ -147,18 +165,7 @@ def fetch_page(
     }
     if sigla_tribunal:
         params["siglaTribunal"] = sigla_tribunal
-    rename = {
-        "texto": "texto",
-        "nome_advogado": "nomeAdvogado",
-        "nome_parte": "nomeParte",
-        "numero_processo": "numeroProcesso",
-        "numero_comunicacao": "numeroComunicacao",
-        "orgao_id": "orgaoId",
-        "meio": "meio",
-    }
-    for local, remote in rename.items():
-        if extra.get(local) not in (None, ""):
-            params[remote] = extra[local]
+    _apply_extra(params, extra)
     return search_page(params, pagina, itens_por_pagina, timeout)
 
 
@@ -412,15 +419,7 @@ def main():
         for required in required_fields:
             if not getattr(args, required):
                 parser.error(f"--{required.replace('_', '-')} é obrigatório")
-        extra = {
-            "texto": args.texto,
-            "nome_advogado": args.nome_advogado,
-            "nome_parte": args.nome_parte,
-            "numero_processo": args.numero_processo,
-            "numero_comunicacao": args.numero_comunicacao,
-            "orgao_id": args.orgao_id,
-            "meio": args.meio,
-        }
+        extra = {local: getattr(args, local) for local in EXTRA_PARAMS}
         base = re.sub(r"-(?:A|B|E|N|O|S)$", "", args.numero_oab or "", flags=re.I)
         if args.poll:
             if not args.all_variants:
@@ -449,18 +448,7 @@ def main():
                 params.update(numeroOab=args.numero_oab, ufOab=args.uf_oab)
             if args.tribunal:
                 params["siglaTribunal"] = args.tribunal
-            rename = {
-                "texto": "texto",
-                "nome_advogado": "nomeAdvogado",
-                "nome_parte": "nomeParte",
-                "numero_processo": "numeroProcesso",
-                "numero_comunicacao": "numeroComunicacao",
-                "orgao_id": "orgaoId",
-                "meio": "meio",
-            }
-            for local, remote in rename.items():
-                if extra.get(local) not in (None, ""):
-                    params[remote] = extra[local]
+            _apply_extra(params, extra)
             result = search_page(params, args.pagina, args.itens)
         if args.normalized and not args.poll:
             from jurisync.connectors.djen.normalize import normalize_item

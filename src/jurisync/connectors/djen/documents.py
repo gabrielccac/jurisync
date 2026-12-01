@@ -102,17 +102,10 @@ def fetch_link_document(url, timeout=REQUEST_TIMEOUT, max_bytes=MAX_LINK_BYTES):
             if final_host and not final_host.endswith(".jus.br"):
                 raise ValueError("redirect fora do domínio *.jus.br")
             content_type = resp.headers.get("Content-Type", "")
-            total = 0
-            chunks = []
-            while True:
-                chunk = resp.read(1024 * 256)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise ValueError("documento excede o limite de bytes")
-                chunks.append(chunk)
-            return content_type, b"".join(chunks)
+            body = resp.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise ValueError("documento excede o limite de bytes")
+            return content_type, body
     except urllib.error.HTTPError as exc:
         raise ValueError(f"link doc: HTTP {exc.code}") from exc
 

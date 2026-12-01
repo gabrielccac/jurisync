@@ -40,8 +40,7 @@ def configured_portals():
 
 def call(read):
     with tool_errors("Tucujuris"):
-        key = process.portal_key()
-        return sessions.run(key, read)
+        return sessions.run(client.config().key, read)
 
 
 def _public_process(loaded, include_documents):
@@ -139,12 +138,11 @@ def create_server():
         process_number: Annotated[str, number_field],
         include_documents: Annotated[bool, Field()] = True,
     ) -> dict[str, Any]:
-        result = call(
+        return call(
             lambda session: _public_process(
                 process.load_process(session, process_number, documents=include_documents), include_documents
             )
         )
-        return result
 
     @server.tool(
         name="tucujuris_list_documents",
@@ -159,8 +157,7 @@ def create_server():
         process_number: Annotated[str, number_field],
         movement_id: Annotated[str | None, Field(pattern=r"^[0-9]{1,20}$", description="Omit for every file.")] = None,
     ) -> dict[str, Any]:
-        result = call(lambda session: list_documents(session, process_number, movement_id))
-        return result
+        return call(lambda session: list_documents(session, process_number, movement_id))
 
     @server.tool(
         name="tucujuris_read_documents",
@@ -208,10 +205,9 @@ def create_server():
         process_number: Annotated[str, number_field],
         document_id: Annotated[str, Field(min_length=1)],
     ) -> dict[str, Any]:
-        result = call(
+        return call(
             lambda session: {"success": True, **process.download_document(session, process_number, document_id)}
         )
-        return result
 
     @server.tool(
         name="tucujuris_list_intimacoes",
