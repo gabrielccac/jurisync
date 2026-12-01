@@ -135,27 +135,29 @@ def read_selected_documents(process, document_ids, *, session, portal, save=Fals
         _validate_url(urljoin(base_url, url), "acessar_documento", identifier, portal=portal)
         selected.append((document, urljoin(base_url, url)))
 
+    def read(url, headers, result, replies):
+        """``(reply, body)`` of one document page; body is None once ``result`` says why the read stopped."""
+        reply = send(session, "GET", url, portal=portal, headers=headers, stream=True)
+        replies.insert(0, reply)  # closed by the caller, the latest first
+        result["status"] = reply.status_code
+        if reply.status_code in REDIRECTS:
+            result["extractionStatus"] = "redirected"
+            return reply, None
+        if reply.status_code != 200:
+            result["extractionStatus"] = "http_error"
+            return reply, None
+        body, limit_status = _read_response(reply)
+        if limit_status:
+            result["extractionStatus"] = limit_status
+        return reply, body
+
     results = []
     for document, wrapper_url in selected:
         result = _item(document)
-        response = None
-        implementation_response = None
+        replies = []
         try:
-            response = send(
-                session, "GET", wrapper_url, portal=portal, headers={"Accept": "text/html,*/*"}, stream=True
-            )
-            result["status"] = response.status_code
-            if response.status_code in REDIRECTS:
-                result["extractionStatus"] = "redirected"
-                results.append(result)
-                continue
-            if response.status_code != 200:
-                result["extractionStatus"] = "http_error"
-                results.append(result)
-                continue
-            wrapper, limit_status = _read_response(response)
-            if limit_status:
-                result["extractionStatus"] = limit_status
+            _, wrapper = read(wrapper_url, {"Accept": "text/html,*/*"}, result, replies)
+            if wrapper is None:
                 results.append(result)
                 continue
             denial, _ = extract_document_text(wrapper, "text/html")
@@ -169,26 +171,9 @@ def read_selected_documents(process, document_ids, *, session, portal, save=Fals
                 results.append(result)
                 continue
             _validate_url(implementation_url, "acessar_documento_implementacao", document["id"], portal=portal)
-            implementation_response = send(
-                session,
-                "GET",
-                implementation_url,
-                portal=portal,
-                headers={"Accept": "application/pdf,text/html,*/*", "Referer": wrapper_url},
-                stream=True,
-            )
-            result["status"] = implementation_response.status_code
-            if implementation_response.status_code in REDIRECTS:
-                result["extractionStatus"] = "redirected"
-                results.append(result)
-                continue
-            if implementation_response.status_code != 200:
-                result["extractionStatus"] = "http_error"
-                results.append(result)
-                continue
-            body, limit_status = _read_response(implementation_response)
-            if limit_status:
-                result["extractionStatus"] = limit_status
+            headers = {"Accept": "application/pdf,text/html,*/*", "Referer": wrapper_url}
+            implementation_response, body = read(implementation_url, headers, result, replies)
+            if body is None:
                 results.append(result)
                 continue
             result["content_type"] = implementation_response.headers.get("Content-Type", "")
@@ -207,12 +192,11 @@ def read_selected_documents(process, document_ids, *, session, portal, save=Fals
         except Exception:  # noqa: BLE001 - one unreadable document must not hide the others
             result["extractionStatus"] = "request_failed"
         finally:
-            for reply in (implementation_response, response):
-                if reply is not None:
-                    try:
-                        reply.close()
-                    except Exception:  # noqa: BLE001 - closing a reply must not lose the result
-                        pass
+            for reply in replies:
+                try:
+                    reply.close()
+                except Exception:  # noqa: BLE001 - closing a reply must not lose the result
+                    pass
         results.append(result)
     return results
 

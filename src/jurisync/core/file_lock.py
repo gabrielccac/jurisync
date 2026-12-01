@@ -1,5 +1,6 @@
 """An exclusive lock between processes on a state file, for read-modify-write cycles (polls, pipelines)."""
 
+import math
 import os
 import sys
 import time
@@ -14,7 +15,7 @@ class LockBusy(TimeoutError):
 if sys.platform == "win32":
     import msvcrt
 
-    def _try_lock(handle):
+    def _try_lock(handle, block):
         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
 
     def _unlock(handle):
@@ -23,8 +24,8 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-    def _try_lock(handle):
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    def _try_lock(handle, block):
+        fcntl.flock(handle, fcntl.LOCK_EX if block else fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def _unlock(handle):
         fcntl.flock(handle, fcntl.LOCK_UN)
@@ -39,7 +40,7 @@ def locked(path, *, wait=0.0, poll=0.2, clock=time.monotonic, sleep=time.sleep):
     with open(lock, "a+b") as handle:
         while True:
             try:
-                _try_lock(handle)
+                _try_lock(handle, wait == math.inf)
                 break
             except OSError:
                 if clock() >= deadline:

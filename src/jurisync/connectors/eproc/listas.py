@@ -12,13 +12,12 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.eproc.client import _response_error, request, require_route
+from jurisync.connectors.eproc.client import fetch
 from jurisync.connectors.eproc.parsers import form_fields, parse_panel, text
 from jurisync.core import cnj
 from jurisync.core.errors import NotSupported, PortalError
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import dated, listing, slice_budget
-from jurisync.core.session_pool import SessionExpired
 
 MESSAGES_ACTION = "caixa_mensagem_listar"
 # The tool's status argument -> the value of the page's rdoFiltro radio.
@@ -54,11 +53,7 @@ def _link(action, *, panel_html, panel_url, portal, label):
 
 def _read(session, method, url, action, *, portal, data=None):
     """The page of ``action`` (and only of it); a login page asks the pool for a new session, any other refusal fails."""
-    require_route(url, {action}, portal=portal)
-    response, body = request(session, method, url, data=data, portal=portal)
-    error = _response_error(response, body)
-    if error == "session_expired":
-        raise SessionExpired("eproc session expired")  # nothing was changed: the read can be repeated
+    body, error = fetch(session, method, url, data=data, portal=portal, actions={action})
     if error:
         raise PortalError(f"the portal answered {error}")
     return body
