@@ -30,12 +30,15 @@ class WritesMixin:
         held = hold() if callable(hold) else None
         return held if hasattr(held, "__enter__") else contextlib.nullcontext()
 
+    def _delete_s3_file(self, code):
+        self.session.post("/s3", {"id": code, "type": "file", "customer": "", "_method": "DELETE"})
+
     def discard_staged(self, staged):
         """Best-effort removal of files staged in /s3 for a task that was not written. Returns the codes left."""
         left = []
         for item in staged:
             try:
-                self.session.post("/s3", {"id": item["code"], "type": "file", "customer": "", "_method": "DELETE"})
+                self._delete_s3_file(item["code"])
             except (RuntimeError, ValueError, OSError, RequestException):
                 left.append(item["code"])
         return left
@@ -52,13 +55,18 @@ class WritesMixin:
             return f" Staged files could not be removed from ADVBOX; codes left: {', '.join(left)}."
         return f" The {len(staged)} staged file(s) were removed."
 
-    def stage_files(self, files, *, root="posts", folder=None):
-        require_writes()
+    def require_upload_folder(self, files, folder=None):
+        """The staging folder for ``files`` (None without files); refused unless it is files/temp/<user-id>."""
         folder = folder if folder is not None else (self.upload_folder() if files else None)
         if files and (not folder or not re.fullmatch(r"files/temp/\d+", folder)):
             raise ValueError(
                 "Set ADVBOX_UPLOAD_FOLDER to this account's files/temp/<user-id> path before uploading attachments"
             )
+        return folder
+
+    def stage_files(self, files, *, root="posts", folder=None):
+        require_writes()
+        folder = self.require_upload_folder(files, folder)
         staged = []
         for file in files:
             try:
