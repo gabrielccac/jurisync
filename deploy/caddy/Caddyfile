@@ -1,5 +1,26 @@
 # /etc/caddy/Caddyfile: HTTPS with an automatic certificate for the domain (ports 80 and 443 open).
 # install.sh replaces mcp.example.com.br with --domain.
+(redact_request_fields) {
+	wrap json
+	# Headers can carry filenames and redirects with OAuth codes. Log only the path portion of the URI.
+	fields {
+		request>uri regexp "^([^?]*)[?].*$" "${1}"
+		request>headers delete
+		resp_headers delete
+		uri regexp "^([^?]*)[?].*$" "${1}"
+		headers delete
+	}
+}
+
+{
+	# Proxy failures include the request in the runtime log as well as the access log.
+	log {
+		format filter {
+			import redact_request_fields
+		}
+	}
+}
+
 mcp.example.com.br {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8080 {
@@ -15,18 +36,8 @@ mcp.example.com.br {
 	}
 	log {
 		output file /var/log/caddy/jurisync.log
-		# No query strings: OAuth codes and states travel there. No Location either: the redirect that ends a sign-in
-		# carries the authorization code to the client, and the one that starts it the sign-in request id.
 		format filter {
-			wrap json
-			fields {
-				request>uri query {
-					delete code
-					delete state
-					delete code_challenge
-				}
-				resp_headers>Location delete
-			}
+			import redact_request_fields
 		}
 	}
 }

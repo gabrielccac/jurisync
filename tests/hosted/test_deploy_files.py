@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import unittest
@@ -144,18 +145,29 @@ def block(text, opening):
 
 class CaddyLogTest(unittest.TestCase):
     def setUp(self):
-        caddyfile = (DEPLOY / "caddy" / "Caddyfile").read_text(encoding="utf-8")
-        self.fields = block(block(block(caddyfile, "log"), "format filter"), "fields")
-        self.rules = [line.strip() for line in self.fields.splitlines() if line.strip()]
+        self.caddyfile = (DEPLOY / "caddy" / "Caddyfile").read_text(encoding="utf-8")
 
-    def test_the_redirect_that_carries_the_authorization_code_is_not_logged(self):
-        self.assertIn("resp_headers>Location delete", self.rules)
+    def rules(self):
+        fields = block(block(self.caddyfile, "(redact_request_fields)"), "fields")
+        return [line.strip() for line in fields.splitlines() if line.strip()]
 
-    def test_the_query_parameters_of_the_sign_in_stay_out_too(self):
-        query = [line.strip() for line in block(self.fields, "request>uri query").splitlines() if line.strip()]
-        self.assertEqual(query, ["delete code", "delete state", "delete code_challenge"])
+    def test_access_and_runtime_logs_both_use_the_filters(self):
+        runtime, site = self.caddyfile.split("mcp.example.com.br {", 1)
+        for config in (runtime, site):
+            self.assertIn("import redact_request_fields", block(block(config, "log"), "format filter"))
+
+    def test_headers_that_can_carry_filenames_or_oauth_data_are_not_logged(self):
+        self.assertIn("request>headers delete", self.rules())
+        self.assertIn("resp_headers delete", self.rules())
+
+    def test_entire_query_stays_out(self):
+        rule = next(line for line in self.rules() if line.startswith("request>uri "))
+        _, filter_name, pattern, replacement = shlex.split(rule)
+        self.assertEqual(filter_name, "regexp")
+        self.assertEqual(replacement, "${1}")
+        for uri in ("/authorize?request=P1&state=P2", "/artifacts?filename=P1.pdf", "/artifacts"):
+            self.assertEqual(re.sub(pattern, r"\1", uri), uri.split("?")[0])
 
     def test_every_rule_is_a_field_and_a_filter_caddy_knows(self):
-        outside = re.sub(r"\{[^{}]*\}", "{}", self.fields)
-        for line in (line.strip() for line in outside.splitlines() if line.strip()):
-            self.assertRegex(line, r"^[\w>-]+ (delete|query \{\})$")
+        for line in self.rules():
+            self.assertRegex(line, r'^[-\w>]+ (delete|regexp "[^"]+" "[^"]+")$')
