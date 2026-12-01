@@ -97,15 +97,21 @@ class AuthorMixin:
         return result
 
     @staticmethod
-    def _author_form_fields(html, detail_fields, strict=True):
+    def _insert_form_fields(html):
+        """The party form's inputs in a PJe answer, without the address grid and the buttons."""
+        return {
+            key: value
+            for key, value in jsf_data(html)[1].items()
+            if key.startswith("formInserirParteProcesso:") and "enderecoGridTabList" not in key and "btn" not in key
+        }
+
+    @classmethod
+    def _author_form_fields(cls, html, detail_fields, strict=True, include_selection=True):
         """Inputs PJe expects with Incluir: the address block plus four fields from the details form."""
         fields = {
             key: value
-            for key, value in jsf_data(html)[1].items()
-            if key.startswith("formInserirParteProcesso:")
-            and "enderecoGridTabList" not in key
-            and ("cadastroPartePessoaEndereco" in key or key.endswith("_selection"))
-            and "btn" not in key
+            for key, value in cls._insert_form_fields(html).items()
+            if "cadastroPartePessoaEndereco" in key or include_selection and key.endswith("_selection")
         }
         if strict and len(fields) != 8:
             raise RuntimeError(f"PJe returned {len(fields)} address inputs instead of 8")
@@ -122,13 +128,7 @@ class AuthorMixin:
         cep = address_cep(address)
         # The address-tab response is a partial page: start from the full form and add the address inputs.
         fields = dict(detail_fields)
-        fields.update(
-            {
-                key: value
-                for key, value in jsf_data(html)[1].items()
-                if key.startswith("formInserirParteProcesso:") and "enderecoGridTabList" not in key and "btn" not in key
-            }
-        )
+        fields.update(self._insert_form_fields(html))
         try:
             rows = self._address_rows(html, cep)
         except RuntimeError:
@@ -178,21 +178,7 @@ class AuthorMixin:
         update_action = jsf.ajax_event(update)
         tab = jsf.field(soup, "enderecoUsuario_shifted", tag="table")
         html = self.submit(UPDATE_URL, html, fields, tab)
-        address_fields = {
-            key: value
-            for key, value in jsf_data(html)[1].items()
-            if key.startswith("formInserirParteProcesso:")
-            and "enderecoGridTabList" not in key
-            and "cadastroPartePessoaEndereco" in key
-            and "btn" not in key
-        }
-        for suffix in ("tpParteAlteracao", "comboParteSigilosa", "comboMoradorRua", "comboRepresentante"):
-            matches = [key for key in fields if key.endswith(suffix)]
-            if len(matches) != 1:
-                raise RuntimeError(f"PJe did not render one author field: {suffix}")
-            address_fields[matches[0]] = fields[matches[0]]
-        address_fields.update({"formInserirParteProcesso": "formInserirParteProcesso", "autoScroll": ""})
-        return html, address_fields, update_action
+        return html, self._author_form_fields(html, fields, strict=False, include_selection=False), update_action
 
     @staticmethod
     def _address_rows(html, cep):
@@ -266,9 +252,7 @@ class AuthorMixin:
             r"\D", "", cep
         ):
             raise RuntimeError("PJe selected a different CEP")
-        for key, value in jsf_data(html)[1].items():
-            if key.startswith("formInserirParteProcesso:") and "enderecoGridTabList" not in key and "btn" not in key:
-                fields[key] = value
+        fields.update(self._insert_form_fields(html))
         for suffix, value in (
             ("cadastroPartePessoaEndereconumeroEndereco", address["numero"].strip()),
             ("cadastroPartePessoaEnderecocomplemento", address.get("complemento") or ""),
