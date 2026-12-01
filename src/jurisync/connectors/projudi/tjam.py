@@ -131,54 +131,31 @@ LIST_PAGES = {
     "citacao/citacaoAdvogado.do",
 }
 INTIMACOES, CITACOES = "Intimações", "Citações"
-# key: (menu section, menu label). "novas" is the only list whose rows still await reading (ciência).
-INTIMATION_LISTS = {
-    "novas": (INTIMACOES, "Novas (Aguardando Leitura)"),
-    "ultimoDia": (INTIMACOES, "Último Dia Para Cumprimento"),
-    "prazoDecorrendo": (INTIMACOES, "Lidas e Com Prazo Decorrendo"),
-    "lidasSemPrazo": (INTIMACOES, "Já Lidas e Sem Prazo para Cumprimento"),
-    "cumpridas": (INTIMACOES, "Já Cumpridas"),
-    "prazoPerdido30": (INTIMACOES, "Prazo Perdido (Últimos 30 dias)"),
-    "prazoPerdido90": (INTIMACOES, "Prazo Perdido (Últimos 90 dias)"),
-    "prazoPerdido180": (INTIMACOES, "Prazo Perdido (Últimos 180 dias)"),
-    "citacoesPrazoAguardandoInicio": (CITACOES, "Já Lidas e com Prazo Aguardando Início"),
-    "citacoesPrazoDecorrendo": (CITACOES, "Lidas e Com Prazo Decorrendo"),
-    "citacoesUltimoDia": (CITACOES, "Último Dia Para Cumprimento"),
-    "citacoesLidasSemPrazo": (CITACOES, "Já Lidas e Sem Prazo para Cumprimento"),
-    "citacoesCumpridas": (CITACOES, "Já Cumpridas"),
-    "citacoesPrazoPerdido30": (CITACOES, "Prazo Perdido (Últimos 30 dias)"),
-    "citacoesPrazoPerdido90": (CITACOES, "Prazo Perdido (Últimos 90 dias)"),
-    "citacoesPrazoPerdido180": (CITACOES, "Prazo Perdido (Últimos 180 dias)"),
+# key: (menu section, menu label, the situation (core.intimacao) the list stands for). "novas" is the only list whose
+# rows still await reading (ciência). The lists' "Prazo" column is a duration ("15 dias úteis"), not an end date: only
+# "Último Dia Para Cumprimento" says when the deadline ends (today); the desk has the dates.
+_INTIMATION_SPECS = {
+    "novas": (INTIMACOES, "Novas (Aguardando Leitura)", intimacao.AWAITING_CIENCIA),
+    "ultimoDia": (INTIMACOES, "Último Dia Para Cumprimento", intimacao.RUNNING),
+    "prazoDecorrendo": (INTIMACOES, "Lidas e Com Prazo Decorrendo", intimacao.RUNNING),
+    "lidasSemPrazo": (INTIMACOES, "Já Lidas e Sem Prazo para Cumprimento", intimacao.NO_DEADLINE),
+    "cumpridas": (INTIMACOES, "Já Cumpridas", intimacao.ANSWERED),
+    "prazoPerdido30": (INTIMACOES, "Prazo Perdido (Últimos 30 dias)", intimacao.EXPIRED),
+    "prazoPerdido90": (INTIMACOES, "Prazo Perdido (Últimos 90 dias)", intimacao.EXPIRED),
+    "prazoPerdido180": (INTIMACOES, "Prazo Perdido (Últimos 180 dias)", intimacao.EXPIRED),
+    "citacoesPrazoAguardandoInicio": (CITACOES, "Já Lidas e com Prazo Aguardando Início", intimacao.RUNNING),
+    "citacoesPrazoDecorrendo": (CITACOES, "Lidas e Com Prazo Decorrendo", intimacao.RUNNING),
+    "citacoesUltimoDia": (CITACOES, "Último Dia Para Cumprimento", intimacao.RUNNING),
+    "citacoesLidasSemPrazo": (CITACOES, "Já Lidas e Sem Prazo para Cumprimento", intimacao.NO_DEADLINE),
+    "citacoesCumpridas": (CITACOES, "Já Cumpridas", intimacao.ANSWERED),
+    "citacoesPrazoPerdido30": (CITACOES, "Prazo Perdido (Últimos 30 dias)", intimacao.EXPIRED),
+    "citacoesPrazoPerdido90": (CITACOES, "Prazo Perdido (Últimos 90 dias)", intimacao.EXPIRED),
+    "citacoesPrazoPerdido180": (CITACOES, "Prazo Perdido (Últimos 180 dias)", intimacao.EXPIRED),
 }
-# The situation (core.intimacao) each list stands for. The lists' "Prazo" column is a duration ("15 dias úteis"), not
-# an end date: only "Último Dia Para Cumprimento" says when the deadline ends (today); the desk has the dates.
-LIST_SITUATIONS = {
-    "novas": intimacao.AWAITING_CIENCIA,
-    "ultimoDia": intimacao.RUNNING,
-    "prazoDecorrendo": intimacao.RUNNING,
-    "lidasSemPrazo": intimacao.NO_DEADLINE,
-    "cumpridas": intimacao.ANSWERED,
-    "prazoPerdido30": intimacao.EXPIRED,
-    "prazoPerdido90": intimacao.EXPIRED,
-    "prazoPerdido180": intimacao.EXPIRED,
-    "citacoesPrazoAguardandoInicio": intimacao.RUNNING,
-    "citacoesPrazoDecorrendo": intimacao.RUNNING,
-    "citacoesUltimoDia": intimacao.RUNNING,
-    "citacoesLidasSemPrazo": intimacao.NO_DEADLINE,
-    "citacoesCumpridas": intimacao.ANSWERED,
-    "citacoesPrazoPerdido30": intimacao.EXPIRED,
-    "citacoesPrazoPerdido90": intimacao.EXPIRED,
-    "citacoesPrazoPerdido180": intimacao.EXPIRED,
-}
+INTIMATION_LISTS = {key: (section, label) for key, (section, label, _situation) in _INTIMATION_SPECS.items()}
+LIST_SITUATIONS = {key: situation for key, (_section, _label, situation) in _INTIMATION_SPECS.items()}
 LAST_DAY_LISTS = ("ultimoDia", "citacoesUltimoDia")
-DEFAULT_INTIMATION_LISTS = (
-    "novas",
-    "ultimoDia",
-    "prazoDecorrendo",
-    "citacoesPrazoAguardandoInicio",
-    "citacoesPrazoDecorrendo",
-    "citacoesUltimoDia",
-)
+DEFAULT_INTIMATION_LISTS = tuple(key for key, situation in LIST_SITUATIONS.items() if situation in intimacao.ATTENTION)
 PROCESS_SECTIONS = {"1": "Ações 1º Grau", "2": "Ações 2º Grau"}
 PROCESS_LISTS = {
     "todos": ("Processos (Todos)", "Recursos (Todos)"),
