@@ -16,6 +16,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from jurisync.core.errors import InputError
 from jurisync.hosted.vault import require_tenant_id
 
 SCHEMA = """
@@ -142,6 +143,8 @@ create table if not exists filing_jobs (
     process_key_id text,
     unique (tenant, idempotency_key)
 );
+create index if not exists filing_jobs_by_identity on filing_jobs (tenant, portal, draft_hash)
+    where state in ('confirmed', 'sending', 'ambiguous', 'submitted');
 create table if not exists filing_audit (
     id integer primary key autoincrement check (id > 0),
     job_id text not null references filing_jobs(id),
@@ -192,6 +195,10 @@ FILING_PREVIOUS_STATE = {
     "ambiguous": "sending",
     "failed": "sending",
 }
+FILING_CONFLICTS = (
+    "select distinct state from filing_jobs where tenant = ? and portal = ? and draft_hash = ? "
+    "and idempotency_key <> ? and state in ('confirmed', 'sending', 'ambiguous', 'submitted')"
+)
 
 
 def digest(secret):
@@ -331,7 +338,8 @@ class Store:
 
     def _migrate_filing(self):
         with self._filing_write() as db:
-            if "process_key_id" not in {row["name"] for row in db.execute("pragma table_info(filing_jobs)")}:
+            columns = {row["name"] for row in db.execute("pragma table_info(filing_jobs)")}
+            if "process_key_id" not in columns:
                 db.execute("alter table filing_jobs add column process_key_id text")
                 # The audit remains addressable by the old ID even if the corresponding office is already gone.
                 db.execute(
@@ -339,6 +347,9 @@ class Store:
                     "select distinct j.tenant from filing_jobs j "
                     "where not exists (select 1 from tenants t where t.id = j.tenant)"
                 )
+            if "confirmation_ref" not in columns:
+                db.execute("alter table filing_jobs add column confirmation_ref text")
+                db.execute("alter table filing_jobs add column confirmation_expires_at integer")
 
     @contextmanager
     def _filing_write(self):
@@ -390,7 +401,33 @@ class Store:
         rows = self._read("select * from filing_jobs where tenant = ? and id = ?", tenant, job_id)
         return dict(rows[0]) if rows else None
 
-    def transition_filing_job(self, tenant, job_id, state, *, actor, draft_hash=None, receipt_ref=None):
+    @staticmethod
+    def _check_filing_conflicts(rows, allow_duplicate):
+        if rows and (allow_duplicate is not True or any(row["state"] != "submitted" for row in rows)):
+            raise InputError(
+                "Já existe um envio com o mesmo conteúdo neste escritório e portal. Confira o envio anterior."
+            )
+        return bool(rows)
+
+    def require_filing_available(self, tenant, portal, draft_hash, *, idempotency_key, allow_duplicate):
+        rows = self._read(FILING_CONFLICTS, tenant, portal, draft_hash, digest(f"{tenant}:{idempotency_key}"))
+        self._check_filing_conflicts(rows, allow_duplicate)
+
+    def transition_filing_job(
+        self,
+        tenant,
+        job_id,
+        state,
+        *,
+        actor,
+        draft_hash=None,
+        receipt_ref=None,
+        confirmation_ref=None,
+        confirmation_expires_at=None,
+        allow_duplicate=False,
+        reconciliation=None,
+        clock=time.time,
+    ):
         """Apply one allowed transition and record who made it. A stale, missing or invalid transition is an error."""
         previous = FILING_PREVIOUS_STATE.get(state)
         if previous is None:
@@ -405,22 +442,82 @@ class Store:
             receipt_ref is not None and not FILING_REFERENCE.fullmatch(receipt_ref)
         ):
             raise ValueError("The submitted transition requires an opaque receipt ID")
+        if confirmation_ref is not None and (
+            state not in ("confirmed", "sending") or not FILING_REFERENCE.fullmatch(confirmation_ref)
+        ):
+            raise ValueError("Invalid filing confirmation reference")
+        if (state == "confirmed" and confirmation_ref is not None) != (confirmation_expires_at is not None):
+            raise ValueError("A confirmation reference requires an expiry when issued")
+        if reconciliation is not None:
+            if state != "failed" or reconciliation not in ("portal_not_submitted", "human_not_submitted"):
+                raise ValueError("Invalid filing reconciliation")
+            previous = "ambiguous"
         with self._filing_write() as db:
-            now = time.time()
-            rows = db.execute(
-                "update filing_jobs set state = ?, updated = ?, "
-                "draft_hash = coalesce(?, draft_hash), receipt_ref = coalesce(?, receipt_ref) "
-                "where tenant = ? and id = ? and state = ? "
-                "and exists (select 1 from tenants where id = filing_jobs.tenant and mode = 'hosted') returning *",
-                (state, now, draft_hash, receipt_ref, tenant, job_id, previous),
-            ).fetchall()
-            if not rows:
+            job = db.execute(
+                "select j.* from filing_jobs j join tenants t on t.id = j.tenant "
+                "where j.tenant = ? and j.id = ? and t.mode = 'hosted'",
+                (tenant, job_id),
+            ).fetchone()
+            if job is None:
                 raise ValueError("Filing job missing or transition invalid for its current state")
+            event = state
+            if state == "confirmed" and confirmation_ref is not None:
+                at = clock()
+                if job["state"] == "confirmed":
+                    if job["confirmation_expires_at"] is not None and at < job["confirmation_expires_at"]:
+                        raise InputError("O rascunho já tem uma confirmação válida.")
+                    previous, event = "confirmed", "confirmation_renewed"
+                if at >= confirmation_expires_at:
+                    raise InputError("A confirmação expirou. Confirme o rascunho novamente.")
+            if job["state"] != previous:
+                raise InputError("O rascunho mudou de estado. Confira o envio antes de tentar novamente.")
+
+            if state == "sending":
+                stored_ref = job["confirmation_ref"]
+                if not hmac.compare_digest(stored_ref or "", confirmation_ref or ""):
+                    raise InputError("Token de confirmação inválido para este rascunho. Confirme novamente se expirou.")
+                allow_duplicate = (
+                    db.execute(
+                        "select 1 from filing_audit where job_id = ? and event = 'duplicate_confirmed' limit 1",
+                        (job_id,),
+                    ).fetchone()
+                    is not None
+                )
+            if state in ("ready", "confirmed", "sending"):
+                rows = db.execute(
+                    FILING_CONFLICTS, (tenant, job["portal"], draft_hash or job["draft_hash"], job["idempotency_key"])
+                ).fetchall()
+                duplicate = self._check_filing_conflicts(rows, allow_duplicate)
+            else:
+                duplicate = False
+
+            if state == "sending" and confirmation_ref is not None and clock() >= job["confirmation_expires_at"]:
+                raise InputError("Token de confirmação expirado. Confirme o rascunho novamente.")
+            now = time.time()
+            saved = db.execute(
+                "update filing_jobs set state = ?, updated = ?, "
+                "draft_hash = coalesce(?, draft_hash), receipt_ref = coalesce(?, receipt_ref), "
+                "confirmation_ref = ?, confirmation_expires_at = ? where id = ? returning *",
+                (
+                    state,
+                    now,
+                    draft_hash,
+                    receipt_ref,
+                    confirmation_ref if state == "confirmed" else None,
+                    confirmation_expires_at,
+                    job_id,
+                ),
+            ).fetchall()
             db.execute(
                 "insert into filing_audit (job_id, event, actor, at, detail) values (?, ?, ?, ?, ?)",
-                (job_id, state, actor, now, previous),
+                (job_id, event, actor, now, reconciliation or previous),
             )
-            return dict(rows[0])
+            if state == "confirmed" and duplicate:
+                db.execute(
+                    "insert into filing_audit (job_id, event, actor, at, detail) values (?, 'duplicate_confirmed', ?, ?, '')",
+                    (job_id, actor, now),
+                )
+            return dict(saved[0])
 
     def filing_audit(self, tenant, job_id):
         rows = self._read(

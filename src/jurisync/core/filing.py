@@ -6,6 +6,8 @@ import json
 import logging
 import math
 import re
+import secrets
+import sqlite3
 import time
 from collections.abc import Callable, Mapping
 from typing import Annotated, Literal, Protocol
@@ -20,7 +22,7 @@ OpaqueId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 PositiveCount = Annotated[int, Field(gt=0)]
 
 CONFIRMATION_TTL_SECONDS = 300
-_TOKEN = re.compile(r"([0-9]{1,12})\.([0-9a-f]{32})")
+_TOKEN = re.compile(r"([0-9]{1,12})\.[0-9a-f]{32}")
 log = logging.getLogger(__name__)
 
 
@@ -110,8 +112,8 @@ class FilingAdapter(Protocol):
         """Raise FilingRejected only if there is definitive evidence the filing was not accepted."""
         ...
 
-    def check_receipt(self, draft_id: str, draft: FilingDraft) -> FilingReceipt | None:
-        """Read-only lookup for this exact draft. Return None when a receipt cannot be confirmed."""
+    def check_receipt(self, draft_id: str, draft: FilingDraft) -> FilingReceipt | Literal["not_submitted"] | None:
+        """Look up this exact draft. Use not_submitted only with definitive portal evidence; None means inconclusive."""
         ...
 
 
@@ -126,6 +128,10 @@ class _FilingStore(Protocol):
 
     def filing_job(self, tenant: str, job_id: str) -> Mapping[str, object] | None: ...
 
+    def require_filing_available(
+        self, tenant: str, portal: str, draft_hash: str, *, idempotency_key: str, allow_duplicate: bool
+    ) -> None: ...
+
     def transition_filing_job(
         self,
         tenant: str,
@@ -135,6 +141,11 @@ class _FilingStore(Protocol):
         actor: str,
         draft_hash: str | None = None,
         receipt_ref: str | None = None,
+        confirmation_ref: str | None = None,
+        confirmation_expires_at: int | None = None,
+        allow_duplicate: bool = False,
+        reconciliation: Literal["portal_not_submitted", "human_not_submitted"] | None = None,
+        clock: Callable[[], float] = time.time,
     ) -> Mapping[str, object]: ...
 
 
@@ -189,8 +200,8 @@ class FilingService:
         if adapter.verify_draft(draft_id, draft) is not True:
             raise InputError("O rascunho do portal não corresponde ao conteúdo revisado.")
 
-    def prepare(self, draft: FilingDraft, *, subject: str, idempotency_key: str) -> str:
-        """Prepare once per key and return the job ID. Revisions need a new draft ID."""
+    def prepare(self, draft: FilingDraft, *, subject: str, idempotency_key: str, allow_duplicate: bool = False) -> str:
+        """Prepare once per key. A repeat of a submitted filing also needs explicit duplicate confirmation."""
         actor = self._authorize(draft, subject)
         adapter = self._adapter(draft)
         caps = adapter.capabilities
@@ -201,6 +212,13 @@ class FilingService:
         ):
             raise InputError("Um anexo excede o limite de páginas do portal.")
 
+        self._store.require_filing_available(
+            draft.tenant,
+            draft.portal,
+            draft.draft_hash,
+            idempotency_key=idempotency_key,
+            allow_duplicate=allow_duplicate,
+        )
         process_hash, process_key_id = self._vault.filing_process_seal(draft.tenant, draft.portal, draft.process_number)
         job = self._store.create_filing_job(
             draft.tenant,
@@ -222,37 +240,57 @@ class FilingService:
         adapter.attach_documents(draft_id, draft)
         self._verify(adapter, draft_id, draft)
         try:
-            self._store.transition_filing_job(draft.tenant, draft_id, "ready", actor=actor, draft_hash=draft.draft_hash)
+            self._store.transition_filing_job(
+                draft.tenant,
+                draft_id,
+                "ready",
+                actor=actor,
+                draft_hash=draft.draft_hash,
+                allow_duplicate=allow_duplicate,
+            )
         except ValueError:
             # A concurrent preparation may already have committed the same content.
+            job = self._store.filing_job(draft.tenant, draft_id)
+            if job is None or job["state"] == "draft":
+                raise
             self._job(draft_id, draft, actor)
         return draft_id
 
-    def _confirmation_seal(self, draft_id: str, draft: FilingDraft, expires_at: int) -> str:
-        return self._vault.seal(
-            f"filing-confirmation:{draft_id}:{expires_at}:{draft.draft_hash}:{draft.model_dump_json()}"
-        )
+    def _confirmation_seal(self, draft_id: str, draft: FilingDraft, token: str) -> str:
+        return self._vault.seal(f"filing-confirmation:{draft_id}:{token}:{draft.draft_hash}:{draft.model_dump_json()}")
 
-    def confirm(self, draft_id: str, draft: FilingDraft, *, subject: str) -> FilingConfirmation:
-        """Record the user's confirmation and give them a short-lived token for this snapshot."""
+    def confirm(
+        self, draft_id: str, draft: FilingDraft, *, subject: str, allow_duplicate: bool = False
+    ) -> FilingConfirmation:
+        """Issue or renew a confirmation. Set allow_duplicate only after explicit approval by the signed-in user."""
         actor = self._authorize(draft, subject)
-        if self._job(draft_id, draft, actor)["state"] != "ready":
-            raise InputError("Somente um rascunho pronto pode ser confirmado.")
+        if self._job(draft_id, draft, actor)["state"] not in ("ready", "confirmed"):
+            raise InputError("O rascunho precisa estar pronto e com o envio ainda por iniciar.")
         self._verify(self._adapter(draft), draft_id, draft)
         expires_at = math.ceil(self._clock() + CONFIRMATION_TTL_SECONDS)
-        seal = self._confirmation_seal(draft_id, draft, expires_at)
-        self._store.transition_filing_job(draft.tenant, draft_id, "confirmed", actor=actor)
+        token = f"{expires_at}.{secrets.token_hex(16)}"
+        self._store.transition_filing_job(
+            draft.tenant,
+            draft_id,
+            "confirmed",
+            actor=actor,
+            confirmation_ref=self._confirmation_seal(draft_id, draft, token),
+            confirmation_expires_at=expires_at,
+            allow_duplicate=allow_duplicate,
+            clock=self._clock,
+        )
         return FilingConfirmation(
             draft_id=draft_id,
             draft_hash=draft.draft_hash,
-            confirmation_token=SecretStr(f"{expires_at}.{seal}"),
+            confirmation_token=SecretStr(token),
             expires_at=expires_at,
         )
 
     def submit(self, draft_id: str, draft: FilingDraft, *, subject: str, confirmation_token: str) -> FilingReceipt:
         """Consume the token through the store's atomic transition to sending before dispatching the filing."""
         actor = self._authorize(draft, subject)
-        state = self._job(draft_id, draft, actor)["state"]
+        job = self._job(draft_id, draft, actor)
+        state = job["state"]
         if state in ("sending", "ambiguous"):
             raise FilingAmbiguous("O envio já foi iniciado. Confira o recibo no portal.")
         if state != "confirmed":
@@ -261,44 +299,76 @@ class FilingService:
         token = _TOKEN.fullmatch(confirmation_token)
         if token is None:
             raise InputError("Token de confirmação inválido.")
-        expires_at = int(token[1])
-        if self._clock() >= expires_at or not hmac.compare_digest(
-            token[2], self._confirmation_seal(draft_id, draft, expires_at)
-        ):
-            raise InputError("Token de confirmação inválido ou expirado para este rascunho.")
+        if self._clock() >= int(token[1]):
+            raise InputError("Token de confirmação expirado. Confirme o rascunho novamente.")
+        confirmation_ref = self._confirmation_seal(draft_id, draft, confirmation_token)
+        stored_ref = job["confirmation_ref"]
+        if not isinstance(stored_ref, str) or not hmac.compare_digest(stored_ref, confirmation_ref):
+            raise InputError("Token de confirmação inválido para este rascunho. Confirme novamente se expirou.")
 
         adapter = self._adapter(draft)
         self._verify(adapter, draft_id, draft)
         self._authorize(draft, subject)
-        if self._clock() >= expires_at:
-            raise InputError("Token de confirmação expirado.")
-        self._store.transition_filing_job(draft.tenant, draft_id, "sending", actor=actor)
+        self._store.transition_filing_job(
+            draft.tenant,
+            draft_id,
+            "sending",
+            actor=actor,
+            confirmation_ref=confirmation_ref,
+            clock=self._clock,
+        )
         try:
             receipt = FilingReceipt.model_validate(adapter.submit(draft_id, draft))
             if receipt.draft_id != draft_id:
                 raise InputError("O recibo não corresponde ao rascunho.")
+            self._store.transition_filing_job(
+                draft.tenant, draft_id, "submitted", actor=actor, receipt_ref=receipt.receipt_ref
+            )
         except FilingRejected:
             self._store.transition_filing_job(draft.tenant, draft_id, "failed", actor=actor)
             raise
         except Exception as error:  # noqa: BLE001 - only definitive rejection is safe to mark failed
-            self._store.transition_filing_job(draft.tenant, draft_id, "ambiguous", actor=actor)
+            try:
+                self._store.transition_filing_job(draft.tenant, draft_id, "ambiguous", actor=actor)
+            except (sqlite3.Error, ValueError) as save_error:
+                # The committed sending state still guards against another attempt if SQLite is unavailable.
+                log.warning("could not record ambiguous filing outcome (%s)", type(save_error).__name__)
             log.warning("filing submit outcome unknown (%s)", type(error).__name__)
             raise FilingAmbiguous("O portal pode ter recebido o protocolo. Confira o recibo.") from None
-        self._store.transition_filing_job(
-            draft.tenant, draft_id, "submitted", actor=actor, receipt_ref=receipt.receipt_ref
-        )
         return receipt
 
-    def check_receipt(self, draft_id: str, draft: FilingDraft, *, subject: str) -> FilingReceipt | None:
-        """Look up a receipt without changing the original job outcome or enabling another send."""
+    def check_receipt(
+        self, draft_id: str, draft: FilingDraft, *, subject: str
+    ) -> FilingReceipt | Literal["not_submitted"] | None:
+        """Look up a receipt. Definitive negative evidence can resolve an ambiguous job as failed."""
         actor = self._authorize(draft, subject)
         job = self._job(draft_id, draft, actor)
         if job["state"] not in ("sending", "ambiguous", "submitted"):
             raise InputError("O envio deste rascunho não foi iniciado ou foi recusado.")
         receipt = self._adapter(draft).check_receipt(draft_id, draft)
+        if receipt == "not_submitted":
+            if job["state"] == "ambiguous":
+                self._store.transition_filing_job(
+                    draft.tenant, draft_id, "failed", actor=actor, reconciliation="portal_not_submitted"
+                )
+                return receipt
+            return None
         if receipt is None:
             return None
         receipt = FilingReceipt.model_validate(receipt)
         if receipt.draft_id != draft_id or (job["state"] == "submitted" and receipt.receipt_ref != job["receipt_ref"]):
             raise InputError("O recibo não corresponde ao protocolo registrado.")
         return receipt
+
+    def resolve_ambiguous(
+        self, draft_id: str, draft: FilingDraft, *, subject: str, confirmed_not_submitted: bool
+    ) -> None:
+        """Resolve an ambiguous job only on the signed-in human's explicit attestation after checking the portal."""
+        actor = self._authorize(draft, subject)
+        if confirmed_not_submitted is not True or self._job(draft_id, draft, actor)["state"] != "ambiguous":
+            raise InputError(
+                "Para liberar o envio incerto, confirme que você verificou o portal e não houve protocolo."
+            )
+        self._store.transition_filing_job(
+            draft.tenant, draft_id, "failed", actor=actor, reconciliation="human_not_submitted"
+        )

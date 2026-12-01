@@ -1,9 +1,9 @@
 """Filing lifecycle against the real SQLite store and an offline adapter."""
 
 import hashlib
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from contextlib import contextmanager
+from threading import Barrier, Event
 
 import pytest
 from pydantic import ValidationError
@@ -38,6 +38,7 @@ class MemoryAdapter(FilingAdapter):
         self.receipts = {}
         self.calls = []
         self.submit_error = None
+        self.receipt_missing = False
         self.verify_barrier = None
 
     def prepare_draft(self, draft_id, draft):
@@ -72,6 +73,8 @@ class MemoryAdapter(FilingAdapter):
 
     def check_receipt(self, draft_id, draft):
         self.calls.append("check")
+        if self.receipt_missing:
+            return "not_submitted"
         if self.prepared.get(draft_id) == draft:
             return self.receipts.get(draft_id)
         return None
@@ -204,9 +207,10 @@ def test_invalid_expired_cross_user_and_cross_draft_tokens(filing, draft):
     now = 10_000
     worker = service(filing, clock=lambda: now)
     draft_id, token = prepare_and_confirm(worker, draft)
-    other_id, _ = prepare_and_confirm(worker, draft, key="P2")
+    other_draft = draft.model_copy(update={"process_number": "P2"})
+    other_id, _ = prepare_and_confirm(worker, other_draft, key="P2")
     with pytest.raises(InputError, match="Token"):
-        worker.submit(other_id, draft, subject=draft.user, confirmation_token=token)
+        worker.submit(other_id, other_draft, subject=draft.user, confirmation_token=token)
     with pytest.raises(InputError, match="Token"):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token + "0")
     with pytest.raises(PermissionError):
@@ -236,6 +240,8 @@ def test_uncertain_submit_blocks_retry_and_allows_read_only_receipt_lookup(filin
     assert worker.check_receipt(draft_id, draft, subject=draft.user) == adapter.receipts[draft_id]
     with pytest.raises(FilingAmbiguous):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    with pytest.raises(InputError, match="mesmo conteúdo"):
+        worker.prepare(draft, subject=draft.user, idempotency_key="P2")
     assert adapter.calls.count("submit") == 1
     assert store.filing_job(draft.tenant, draft_id)["state"] == "ambiguous"
     assert [row["event"] for row in store.filing_audit(draft.tenant, draft_id)] == [
@@ -258,23 +264,31 @@ def test_definitive_portal_refusal_is_failed(filing, draft):
     assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == "failed"
 
 
-def test_receipt_commit_failure_leaves_durable_sending_state(filing, draft):
+@pytest.mark.parametrize("expected_state", ["ambiguous", "sending"])
+def test_receipt_commit_failure_is_ambiguous_and_can_be_checked(filing, draft, expected_state):
     store, _, adapter = filing
     worker = service(filing)
     draft_id, token = prepare_and_confirm(worker, draft)
     store._run(
         "create trigger reject_submitted_audit before insert on filing_audit "
-        "when new.event = 'submitted' begin select raise(abort, 'test'); end"
+        "when new.event = 'submitted' "
+        + ("or new.event = 'ambiguous' " if expected_state == "sending" else "")
+        + "begin select raise(abort, 'test'); end"
     )
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(FilingAmbiguous, match="recibo"):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
     worker = service(filing)
     with pytest.raises(FilingAmbiguous):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
     assert worker.check_receipt(draft_id, draft, subject=draft.user) == adapter.receipts[draft_id]
-    assert store.filing_job(draft.tenant, draft_id)["state"] == "sending"
-    assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == "sending"
+    assert store.filing_job(draft.tenant, draft_id)["state"] == expected_state
+    assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == expected_state
     assert adapter.calls.count("submit") == 1
+    if expected_state == "sending":
+        adapter.receipt_missing = True
+        assert worker.check_receipt(draft_id, draft, subject=draft.user) is None
+        with pytest.raises(InputError, match="mesmo conteúdo"):
+            worker.prepare(draft, subject=draft.user, idempotency_key="P2", allow_duplicate=True)
 
 
 def test_permissions_deny_by_default_and_are_rechecked_after_confirmation(filing, draft):
@@ -322,3 +336,151 @@ def test_two_workers_cannot_submit_with_the_same_token(filing, draft):
     assert receipts.count(None) == 1
     assert adapter.calls.count("submit") == 1
     assert store.filing_job(draft.tenant, draft_id)["state"] == "submitted"
+
+
+def test_concurrent_confirmations_with_different_keys_allow_only_one_send(filing, draft):
+    store, vault, adapter = filing
+    first = service(filing)
+    # The same ordered content can be prepared by different users before either confirms.
+    other_draft = draft.model_copy(update={"user": "P2"})
+    first_id = first.prepare(draft, subject=draft.user, idempotency_key="P1")
+    other_id = first.prepare(other_draft, subject=other_draft.user, idempotency_key="P2")
+
+    def confirm(entry):
+        worker, draft_id, snapshot = entry
+        try:
+            return worker.confirm(draft_id, snapshot, subject=snapshot.user)
+        except InputError as error:
+            assert "mesmo conteúdo" in str(error)
+            return None
+
+    with Store(store.path) as other, ThreadPoolExecutor(2) as workers:
+        second = service((other, vault, adapter))
+        adapter.verify_barrier = Barrier(2, timeout=5)
+        entries = [(first, first_id, draft), (second, other_id, other_draft)]
+        confirmations = list(workers.map(confirm, entries))
+        adapter.verify_barrier = None
+        assert confirmations.count(None) == 1
+        for (worker, draft_id, snapshot), confirmation in zip(entries, confirmations, strict=True):
+            if confirmation is not None:
+                with pytest.raises(InputError, match="mesmo conteúdo"):
+                    worker.prepare(snapshot, subject=snapshot.user, idempotency_key="P3")
+                worker.submit(
+                    draft_id,
+                    snapshot,
+                    subject=snapshot.user,
+                    confirmation_token=confirmation.confirmation_token.get_secret_value(),
+                )
+    assert adapter.calls.count("submit") == 1
+    assert len(store._read("select id from filing_jobs")) == 2
+
+
+def test_submitted_content_requires_audited_duplicate_confirmation(filing, draft):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    with pytest.raises(InputError, match="mesmo conteúdo"):
+        worker.prepare(draft, subject=draft.user, idempotency_key="P2")
+    duplicate = worker.prepare(draft, subject=draft.user, idempotency_key="P2", allow_duplicate=True)
+    with pytest.raises(InputError, match="mesmo conteúdo"):
+        worker.confirm(duplicate, draft, subject=draft.user)
+    confirmation = worker.confirm(duplicate, draft, subject=draft.user, allow_duplicate=True)
+    with pytest.raises(InputError, match="mesmo conteúdo"):
+        worker.prepare(draft, subject=draft.user, idempotency_key="P3", allow_duplicate=True)
+    worker.submit(
+        duplicate, draft, subject=draft.user, confirmation_token=confirmation.confirmation_token.get_secret_value()
+    )
+    assert adapter.calls.count("submit") == 2
+    events = store.filing_audit(draft.tenant, duplicate)
+    assert events[3]["event"] == "duplicate_confirmed"
+    assert events[3]["actor"] == store.filing_job(draft.tenant, duplicate)["user"]
+
+
+@pytest.mark.parametrize("resolution", ["portal_not_submitted", "human_not_submitted"])
+def test_ambiguous_filing_blocks_retry_until_audited_resolution(filing, draft, resolution):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    adapter.submit_error = TimeoutError()
+    with pytest.raises(FilingAmbiguous):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    adapter.receipts.clear()
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) is None
+    with pytest.raises(InputError, match="mesmo conteúdo"):
+        worker.prepare(draft, subject=draft.user, idempotency_key="P2", allow_duplicate=True)
+
+    if resolution == "portal_not_submitted":
+        adapter.receipt_missing = True
+        assert worker.check_receipt(draft_id, draft, subject=draft.user) == "not_submitted"
+    else:
+        with pytest.raises(InputError):
+            worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=False)
+        with pytest.raises(PermissionError):
+            worker.resolve_ambiguous(draft_id, draft, subject="P2", confirmed_not_submitted=True)
+        worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "failed"
+    event = store.filing_audit(draft.tenant, draft_id)[-1]
+    assert event["detail"] == resolution
+    assert event["actor"] == store.filing_job(draft.tenant, draft_id)["user"]
+
+    adapter.submit_error = None
+    new_id, new_token = prepare_and_confirm(worker, draft, key="P2")
+    assert new_id != draft_id
+    worker.submit(new_id, draft, subject=draft.user, confirmation_token=new_token)
+
+
+def test_confirmation_expiring_while_waiting_for_sqlite_never_sends(filing, draft, monkeypatch):
+    store, _, adapter = filing
+    now = 10_000
+    worker = service(filing, clock=lambda: now)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    attempting_write = Event()
+    original_write = store._filing_write
+
+    @contextmanager
+    def observed_write():
+        attempting_write.set()
+        with original_write() as db:
+            yield db
+
+    monkeypatch.setattr(store, "_filing_write", observed_write)
+    with Store(store.path) as blocker, ThreadPoolExecutor(1) as threads:
+        with blocker.transaction():
+            result = threads.submit(worker.submit, draft_id, draft, subject=draft.user, confirmation_token=token)
+            assert attempting_write.wait(timeout=5)
+            now = int(token.split(".")[0])
+        with pytest.raises(InputError, match="expirado"):
+            result.result(timeout=5)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "confirmed"
+    assert "submit" not in adapter.calls
+
+
+def test_expired_confirmation_can_be_renewed_for_the_same_job(filing, draft):
+    store, _, adapter = filing
+    now = 10_000
+    worker = service(filing, clock=lambda: now)
+    draft_id, old_token = prepare_and_confirm(worker, draft)
+    expiry = int(old_token.split(".")[0])
+    now = expiry
+    renewed = worker.confirm(draft_id, draft, subject=draft.user)
+    new_token = renewed.confirmation_token.get_secret_value()
+    assert renewed.draft_id == draft_id
+    assert new_token != old_token
+    assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == "confirmation_renewed"
+    now = expiry - 1  # Even if the clock moves back, the old token is no longer the current confirmation.
+    with pytest.raises(InputError, match="Token"):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=old_token)
+    worker.submit(draft_id, draft, subject=draft.user, confirmation_token=new_token)
+    assert adapter.calls.count("submit") == 1
+
+
+def test_managed_confirmation_cannot_enter_sending_without_its_token(filing, draft):
+    store, _, _ = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    actor = store.filing_job(draft.tenant, draft_id)["user"]
+    with pytest.raises(InputError, match="Token"):
+        store.transition_filing_job(draft.tenant, draft_id, "sending", actor=actor)
+    worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert store.filing_job(draft.tenant, draft_id)["confirmation_ref"] is None
