@@ -93,8 +93,17 @@ reiniciar a instalação.
 Uma execução ao vivo atende simultaneamente as chamadas com a mesma chave, inclusive entre threads.
 Cada chamada ao vivo continua sob a serialização e as regras de login do `SessionPool`. O cache guarda a
 resposta MCP compactada, com os mesmos metadados e conteúdo. Falhas do SDK podem ser entregues às chamadas
-que já aguardavam a execução, cada uma com seu próprio `ref`. Resultados com erro ou falha HTTP registrada
-também ficam fora do cache. Respostas com bloco `ciencia` ou acima do teto seguem o caminho ao vivo.
+que já aguardavam a execução, cada uma com seu próprio `ref`. Se o líder for cancelado ou atingir o
+prazo da chamada, os leitores voltam a disputar a chave e um deles assume a próxima execução compartilhada.
+Se a nova execução já tiver terminado quando outro leitor retomar e a resposta não estiver no cache, ele
+inicia outra consulta. Resultados com erro, falha HTTP registrada ou sinal de leitura incompleta ficam fora do
+cache, mesmo com `success: true`.
+Respostas com bloco `ciencia` ou acima do teto seguem o caminho ao vivo.
+
+Uma resposta com `ciencia.estado: dada` ou a conclusão de uma chamada `MAY_GIVE_CIENCIA`, inclusive
+com erro, invalida todas as entradas do escritório naquele portal. A invalidação troca a geração de
+leitura. Uma execução anterior só entrega seu resultado ao solicitante original. Quem aguardava esse
+resultado volta a consultar o cache ou participa de outra execução compartilhada.
 
 O vencimento é fixado quando a resposta fica pronta. O limite por processo é de
 256 respostas e 8 MiB de conteúdo serializado, com descarte das expiradas na próxima leitura elegível

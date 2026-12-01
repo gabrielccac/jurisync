@@ -10,11 +10,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from hashlib import sha256
 from threading import Lock
+from typing import Literal
 
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, TextContent
 
-from jurisync.core import calls, credentials, responses
+from jurisync.core import calls, ciencia, credentials, responses
 
 # These implementations only read panels and lists. Process and document opens are deliberately absent,
 # including tools whose annotation is READ_ONLY but whose answer carries a ciência block.
@@ -89,7 +90,7 @@ def read_key(registration, name, arguments):
         payload = json.dumps(arguments, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     except (TypeError, ValueError, RecursionError):
         return None
-    return registration, credentials.tenant(), credentials.signature(), portal, name, sha256(payload).digest()
+    return (credentials.tenant(), portal), registration, credentials.signature(), name, sha256(payload).digest()
 
 
 def _objects(value):
@@ -100,6 +101,40 @@ def _objects(value):
     elif isinstance(value, list):
         for item in value:
             yield from _objects(item)
+
+
+def gave_ciencia(data):
+    try:
+        return any(
+            isinstance(block := item.get("ciencia"), dict) and block.get("estado") == ciencia.GIVEN
+            for item in _objects(data)
+        )
+    except RecursionError:
+        return False
+
+
+def _partial(value):
+    # Lists can have a continuation or a generic untrusted-content notice even after a successful read.
+    return (
+        any(value.get(key) is False for key in ("success", "complete", "portalPendingComplete"))
+        or any(
+            value.get(key)
+            for key in (
+                "error",
+                "errors",
+                "problem",
+                "diagnostics",
+                "detalhesIndisponiveis",
+                "changedWhileReading",
+                "bucketShortfall",
+                "truncated",
+                "movementsTruncated",
+                "warning",
+                "warnings",
+            )
+        )
+        or any("rows remain unread" in note for note in (value.get("notes") or ()) if isinstance(note, str))
+    )
 
 
 def _snapshot(result, max_bytes):
@@ -118,9 +153,7 @@ def _snapshot(result, max_bytes):
             ciencia = value.get("ciencia")
             if isinstance(ciencia, dict) and "estado" in ciencia:
                 return None
-            if value.get("success") is False or any(
-                value.get(k) for k in ("error", "errors", "problem", "diagnostics")
-            ):
+            if _partial(value):
                 clean = False
         payload = result.model_dump_json(by_alias=True, round_trip=True).encode()
         if len(payload) <= max_bytes and CallToolResult.model_validate_json(payload) == result:
@@ -129,6 +162,9 @@ def _snapshot(result, max_bytes):
         # If a result cannot round-trip, keep the SDK's live result.
         pass
     return None
+
+
+_Flight = Future[bytes | tuple[ToolError, str] | Literal["retry"] | None]
 
 
 class ReadCache:
@@ -140,44 +176,61 @@ class ReadCache:
         self._lock = Lock()
         self._results: OrderedDict[tuple, tuple[float, bytes]] = OrderedDict()
         self._size = 0
-        self._flights: dict[tuple, Future[bytes | tuple[ToolError, str] | None]] = {}
+        self._flights: dict[tuple[str, str], dict[tuple, _Flight]] = {}
+        self._flight_count = 0
 
     def _discard(self, key):
         self._size -= len(self._results.pop(key)[1])
+
+    def invalidate(self, portal):
+        scope = (credentials.tenant(), portal)
+        with self._lock:
+            for key in [key for key in self._results if key[0] == scope]:
+                self._discard(key)
+            # Detach this generation so newer readers cannot join it and old leaders cannot publish.
+            self._flights.pop(scope, None)
 
     async def run(self, key, ttl, invoke, meter):
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return await invoke()
-        with self._lock:
-            now = self.clock()
-            for expired in [key for key, (until, _) in self._results.items() if until <= now]:
-                self._discard(expired)
-            if ttl and key in self._results:
-                _, payload = self._results[key]
-                self._results.move_to_end(key)
-                meter.source = "cache"
-                return CallToolResult.model_validate_json(payload)
-            flight = self._flights.get(key)
-            leader = flight is None and len(self._flights) < self.max_flights
-            if leader:
-                flight = Future()
-                # Cancelling one waiter must not cancel other calls' shared future.
-                flight.set_running_or_notify_cancel()
-                self._flights[key] = flight
+        scope = key[0]
+        while True:
+            with self._lock:
+                now = self.clock()
+                for expired in [key for key, (until, _) in self._results.items() if until <= now]:
+                    self._discard(expired)
+                if ttl and key in self._results:
+                    _, payload = self._results[key]
+                    self._results.move_to_end(key)
+                    meter.source = "cache"
+                    return CallToolResult.model_validate_json(payload)
+                generation = self._flights.get(scope)
+                flight = generation.get(key) if generation is not None else None
+                if flight is None and self._flight_count < self.max_flights:
+                    flight = Future()
+                    # Cancelling one waiter must not cancel other calls' shared future.
+                    flight.set_running_or_notify_cancel()
+                    generation = self._flights.setdefault(scope, {})
+                    generation[key] = flight
+                    self._flight_count += 1
+                    break
 
-        if not leader:
-            if flight is not None and (outcome := await asyncio.wrap_future(flight)) is not None:
-                meter.source = "single_flight"
-                if isinstance(outcome, tuple):
-                    error, ref = outcome
-                    message = str(error).replace(f"ref={ref}", f"ref={calls.current()}") if ref else str(error)
-                    raise type(error)(message) from error.__cause__
-                return CallToolResult.model_validate_json(outcome)
-            return await invoke()
+            if flight is None:
+                return await invoke()
+            outcome = await asyncio.wrap_future(flight)
+            if outcome == "retry":
+                continue
+            if outcome is None:
+                return await invoke()
+            meter.source = "single_flight"
+            if isinstance(outcome, tuple):
+                error, ref = outcome
+                message = str(error).replace(f"ref={ref}", f"ref={calls.current()}") if ref else str(error)
+                raise type(error)(message) from error.__cause__
+            return CallToolResult.model_validate_json(outcome)
 
-        assert flight is not None
         outcome = None
         retain = False
         try:
@@ -186,6 +239,9 @@ class ReadCache:
                 outcome, clean = snapshot
                 retain = clean and not meter.report_failed
             return result
+        except (asyncio.CancelledError, TimeoutError):
+            outcome = "retry"
+            raise
         except ToolError as error:
             # Share SDK tool errors with waiters, preserving their own refs. A later call always retries.
             if type(error) in (ToolError, UnexpectedToolError):
@@ -193,6 +249,12 @@ class ReadCache:
             raise
         finally:
             with self._lock:
+                self._flight_count -= 1
+                generation.pop(key)
+                if self._flights.get(scope) is not generation:
+                    outcome = "retry"
+                elif not generation:
+                    self._flights.pop(scope)
                 if retain and isinstance(outcome, bytes) and ttl:
                     if key in self._results:
                         self._discard(key)
@@ -200,7 +262,6 @@ class ReadCache:
                     self._size += len(outcome)
                     while len(self._results) > self.max_entries or self._size > self.max_bytes:
                         self._discard(next(iter(self._results)))
-                self._flights.pop(key)
                 flight.set_result(outcome)
 
 

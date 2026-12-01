@@ -243,11 +243,25 @@ class JurisyncServer(MCPServer):
             token = service.usage.set(meter)
             try:
                 call = super().call_tool
+                tool = self._tool_manager.get_tool(name)
+                may_give_ciencia = tool is not None and tool.annotations == MAY_GIVE_CIENCIA
 
                 async def invoke():
-                    return compact_text(name, await call(name, arguments, context))
+                    data = None
+                    try:
+                        result = await call(name, arguments, context)
+                        data = getattr(result, "structured_content", None)
+                    finally:
+                        if may_give_ciencia or service.gave_ciencia(data):
+                            portal = portal_key(data) or portal_key(arguments)
+                            if not portal and tool is not None:
+                                default = tool.parameters.get("properties", {}).get("portal", {}).get("default")
+                                portal = portal_key({"portal": default})
+                            if portal:
+                                service.reads.invalidate(portal)
+                    return compact_text(name, result)
 
-                key, ttl = self._read_policy(name, arguments)
+                key, ttl = self._read_policy(name, arguments, tool)
                 if key is None:
                     result = await invoke()
                 else:
@@ -277,11 +291,10 @@ class JurisyncServer(MCPServer):
                     },
                 )
 
-    def _read_policy(self, name, arguments):
+    def _read_policy(self, name, arguments, tool):
         ttl = service.read_ttl(name)
         if ttl is None:
             return None, None
-        tool = self._tool_manager.get_tool(name)
         if tool is None or tool.annotations != READ_ONLY or tool.context_kwarg is not None or tool.resolved_params:
             return None, None
         try:

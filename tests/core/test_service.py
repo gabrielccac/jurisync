@@ -175,6 +175,172 @@ def test_uncacheable_calls_keep_their_live_behavior(cache, caplog, name, annotat
     assert not cache._results
 
 
+@pytest.mark.parametrize(
+    ("name", "partial"),
+    [
+        ("pje_list_intimacoes", {"inboxes": [{"rows": [{"detalhesIndisponiveis": True}]}]}),
+        ("pje_list_intimacoes", {"inboxes": [{"complete": False}]}),
+        ("pje_list_intimacoes", {"inboxes": [{"changedWhileReading": True}]}),
+        ("pje_list_intimacoes", {"bucketShortfall": {"bucketCount": 1, "foundInInboxes": 0}}),
+        ("eproc_list_intimacoes", {"pagination": {"complete": False}}),
+        ("eproc_list_intimacoes", {"queues": [{"problem": "queue request failed"}]}),
+        ("eproc_list_intimacoes", {"notes": ["rows remain unread, so it may be on a later page: raise maxPages"]}),
+        ("eproc_get_counters", {"diagnostics": ["panel_counters_unavailable"]}),
+        ("eproc_get_counters", {"panel": [{"error": "the portal did not answer this fieldset"}]}),
+        ("projudi_list_intimacoes", {"awaitingCiencia": {"complete": False}}),
+        ("projudi_list_intimacoes", {"portalPendingComplete": False}),
+        ("projudi_list_intimacoes", {"complete": False}),
+        ("esaj_list_messages", {"movementsTruncated": True}),
+        ("esaj_list_messages", {"truncated": {"shown": 1, "total": 2}}),
+        ("esaj_list_messages", {"warning": "Leitura incompleta."}),
+        ("esaj_list_messages", {"warnings": ["Leitura incompleta."]}),
+    ],
+)
+def test_partial_success_retries_then_caches_recovered_read(cache, name, partial):
+    responses = iter([partial, {"next": {"page": 2}, "notice": "P1", "complete": True}])
+    server = server_for(lambda *_: {"success": True, **next(responses)}, name)
+    first = call(server, name=name)
+    assert first.structured_content == {"success": True, **partial}
+    assert not cache._results
+    recovered = call(server, name=name)
+    assert recovered.structured_content["complete"] is True
+    assert call(server, name=name) == recovered
+
+
+@pytest.mark.parametrize(
+    ("annotations", "state", "failure", "different_portal", "invalidates"),
+    [
+        (READ_ONLY, "dada", False, False, True),
+        (READ_ONLY, "pendente", False, False, False),
+        (READ_ONLY, "dada", False, True, True),
+        (MAY_GIVE_CIENCIA, "desconhecida", False, False, True),
+        (MAY_GIVE_CIENCIA, None, True, False, True),
+    ],
+)
+def test_ciencia_invalidates_all_namespaces_and_signatures_for_its_tenant_and_portal(
+    cache, annotations, state, failure, different_portal, invalidates
+):
+    pending = True
+
+    def fetch(*_):
+        return {"success": True, "pending": pending}
+
+    counters = server_for(fetch)
+    notices = server_for(fetch, "pje_list_intimacoes")
+    opening = JurisyncServer("P1")
+
+    @opening.tool(name=OPEN, annotations=annotations)
+    def open_ato(portal: str = PORTAL) -> dict[str, Any]:
+        nonlocal pending
+        pending = False
+        if failure:
+            raise ToolError("P1")
+        return {
+            "success": True,
+            "portal": "p2-1g" if different_portal else portal,
+            "items": [{"ciencia": {"estado": state}}],
+        }
+
+    target = "p2-1g" if different_portal else PORTAL
+    other = PORTAL if different_portal else "p2-1g"
+    counter_before = call(counters, portal=target)
+    notices_before = call(notices, portal=target, name="pje_list_intimacoes", signature="old")
+    other_portal = call(counters, portal=other)
+    other_tenant = call(counters, tenant="office-p2", portal=target)
+    if failure:
+        with pytest.raises(ToolError, match="P1"):
+            call(opening, name=OPEN)
+    else:
+        call(opening, name=OPEN)
+
+    assert (call(counters, portal=target) != counter_before) == invalidates
+    assert (call(notices, portal=target, name="pje_list_intimacoes", signature="old") != notices_before) == invalidates
+    assert call(counters, portal=other) == other_portal
+    assert call(counters, tenant="office-p2", portal=target) == other_tenant
+    assert cache._size == sum(len(payload) for _, payload in cache._results.values())
+
+
+def test_read_from_before_ciencia_cannot_overwrite_cache_or_take_new_followers(cache):
+    async def scenario():
+        reading = asyncio.Event()
+        finish = asyncio.Event()
+        pending = True
+        server = JurisyncServer("P1")
+
+        @server.tool(name=READ, annotations=READ_ONLY)
+        async def read(portal: str = PORTAL) -> dict[str, Any]:
+            was_pending = pending
+            if was_pending:
+                reading.set()
+                await finish.wait()
+            return {"success": True, "pending": was_pending}
+
+        @server.tool(name=OPEN, annotations=MAY_GIVE_CIENCIA)
+        async def open_ato(portal: str = PORTAL) -> dict[str, Any]:
+            nonlocal pending
+            pending = False
+            return {"success": True, "ciencia": {"estado": "dada"}}
+
+        before = asyncio.create_task(server.call_tool(READ, {}))
+        await reading.wait()
+        follower = asyncio.create_task(server.call_tool(READ, {}))
+        await asyncio.sleep(0)
+        try:
+            await server.call_tool(OPEN, {})
+            after = await asyncio.wait_for(server.call_tool(READ, {}), timeout=3)
+            assert after.structured_content["pending"] is False
+        finally:
+            finish.set()
+            assert (await before).structured_content["pending"] is True
+            followed = await follower
+        assert followed == after
+        assert await server.call_tool(READ, {}) == after
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_cancelled_or_timed_out_leader_is_replaced_by_one_waiter(cache, timeout):
+    async def scenario():
+        requests = 0
+        reading = asyncio.Event()
+        deadline = asyncio.timeout(None) if timeout else None
+        server = JurisyncServer("P1")
+
+        @server.tool(name=READ, annotations=READ_ONLY)
+        async def read(portal: str = PORTAL) -> dict[str, Any]:
+            nonlocal requests
+            requests += 1
+            if requests == 1:
+                reading.set()
+                await asyncio.Future()
+            await asyncio.sleep(0)
+            return {"success": True}
+
+        async def leader():
+            if deadline is not None:
+                async with deadline:
+                    return await server.call_tool(READ, {})
+            return await server.call_tool(READ, {})
+
+        first = asyncio.create_task(leader())
+        await reading.wait()
+        followers = [asyncio.create_task(server.call_tool(READ, {})) for _ in range(4)]
+        await asyncio.sleep(0)
+        if deadline is not None:
+            deadline.reschedule(asyncio.get_running_loop().time())
+        else:
+            first.cancel()
+        with pytest.raises(TimeoutError if timeout else asyncio.CancelledError):
+            await first
+        results = await asyncio.gather(*followers)
+        assert all(result == results[0] for result in results)
+        assert requests == 2
+        assert await server.call_tool(READ, {}) == results[0]
+
+    asyncio.run(scenario())
+
+
 def test_machine_switch_bypasses_cache(cache, monkeypatch):
     monkeypatch.setenv("JURISYNC_READ_CACHE", "off")
     count = 0

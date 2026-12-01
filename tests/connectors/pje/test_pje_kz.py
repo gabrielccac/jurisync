@@ -1,5 +1,6 @@
 """PJe-JT (PJe-KZ) REST adapter, from sanitized API fixtures: counters, inbox, process, documents, login guard."""
 
+import asyncio
 import base64
 import json
 from pathlib import Path
@@ -9,7 +10,9 @@ import pytest
 
 from jurisync import portals
 from jurisync.connectors.pje import acervo, inbox, kz, kz_documents, kz_inbox, kz_search, process
+from jurisync.connectors.pje import server as mcp_server
 from jurisync.connectors.pje.auth import certificate, sessions
+from jurisync.core import service
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kz"
 NUMBER = "0000001-00.2026.5.07.0001"
@@ -206,6 +209,36 @@ def test_inbox_rows_stay_usable_when_the_expedientes_read_fails(monkeypatch):
     monkeypatch.setattr(kz.Api, "json", refuse)
     (row,) = inbox.read_inbox("trt7-1g", session=Session())["inboxes"][0]["rows"]
     assert row["expedienteId"] == "7000001" and row["tipo"] is None and row["detalhesIndisponiveis"]
+
+
+def test_mcp_inbox_retries_unavailable_expediente_details(monkeypatch):
+    reads = 0
+
+    def expedientes(_):
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            raise RuntimeError("PJe expedientes unavailable")
+        return fixture("expedientes")
+
+    session = Session(expedientes=expedientes)
+    monkeypatch.setenv("JURISYNC_READ_CACHE", "on")
+    monkeypatch.setenv("JURISYNC_READ_CACHE_TTL_PJE_LIST_INTIMACOES", "30")
+    monkeypatch.setattr(service, "reads", service.ReadCache())
+    monkeypatch.setattr(mcp_server.sessions, "run", lambda _, read: read(session))
+    mcp = mcp_server.create_server()
+
+    async def scenario():
+        args = {"portal": "trt7-1g"}
+        first = await mcp.call_tool("pje_list_intimacoes", args)
+        assert first.structured_content["success"] is True
+        assert first.structured_content["inboxes"][0]["rows"][0]["detalhesIndisponiveis"] is True
+        recovered = await mcp.call_tool("pje_list_intimacoes", args)
+        assert "detalhesIndisponiveis" not in recovered.structured_content["inboxes"][0]["rows"][0]
+        assert await mcp.call_tool("pje_list_intimacoes", args) == recovered
+
+    asyncio.run(scenario())
+    assert reads == 2
 
 
 def test_inbox_filters_and_regions():
