@@ -38,7 +38,7 @@ stay for older setups.
 |---|---|---|
 | Credential scope | `src/jurisync/core/credentials.py` | Where connectors read accounts. Hosted: the tenant's values only, never the server environment. Local: `os.environ`. Files (A1) are bytes in memory. |
 | Session pool | `src/jurisync/core/session_pool.py` | One portal login per `(tenant, portal)`. |
-| Vault | `src/jurisync/hosted/vault.py` | One AES-256-GCM file per tenant; the tenant id is authenticated data; master key in `JURISYNC_VAULT_KEY`. |
+| Vault | `src/jurisync/hosted/vault.py` | One AES-256-GCM file per tenant; the tenant and key version are authenticated; keys are supplied in `JURISYNC_VAULT_KEY`. |
 | Store | `src/jurisync/hosted/store.py` | SQLite: tenants, users (scrypt passwords), OAuth clients, pending sign-ins, and hashes of authorization codes and tokens. |
 | OAuth | `src/jurisync/hosted/oauth.py` | The SDK's `OAuthAuthorizationServerProvider`: dynamic client registration, PKCE, a sign-in page, rotating refresh tokens. |
 | App | `src/jurisync/hosted/app.py` | OAuth endpoints at the root; `/tribunais/mcp`, `/<connector>/mcp` and the deprecated `/mcp` behind a bearer token; `TenantGate` opens the tenant's credential scope per request; `Office` lists and calls only the office's connectors and records each call. |
@@ -183,10 +183,11 @@ request.
 The caller normalizes the process number for its portal and uses
 `vault.filing_process_seal(tenant, portal, process_number)` to get `process_hash` and `process_key_id` for the job.
 The keyed hash allows matching within one office and portal and prevents guesses against a copy of SQLite without
-the vault key. Rotating the vault key changes both the HMAC and its key ID. During the future rotation, use the stored
-key ID to look up HMACs under each retained key, or recompute them from the authorized process numbers before retiring
-the old key. The HMAC alone cannot be rekeyed. Existing jobs keep their HMAC and have a NULL key ID until the key
-that produced it can be verified. The caller keeps the original process number in its scoped workflow.
+the vault key. Pass `vault=vault` and `process_number=process_number` to `Store.create_filing_job` to also store the
+number in an encrypted envelope bound to the job. This lets rotation recompute its HMAC without another source.
+`Store.filing_jobs_for_process` checks the hashes for all configured key versions in one query during rotation.
+Legacy jobs need the original number from an authorized source. The rotation command verifies it against the old
+HMAC before accepting it. See the [deployment procedure](../deploy/README.md#rotate-the-vault-master-key).
 User and actor references are likewise produced by
 `vault.seal(f"filing-user:{tenant}:{subject}")` using the signed-in subject. Use opaque IDs for idempotency keys
 and a 32-character lowercase hexadecimal identifier for each receipt reference.

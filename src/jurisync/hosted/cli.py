@@ -11,7 +11,8 @@
     jurisync-hosted provision apply ~/rollout --passphrase-file /root/rollout.passphrase   # on the server
 
 State lives in JURISYNC_HOSTED_DIR (default ~/.local/share/jurisync/hosted): ``store.sqlite`` and ``vault/``. The vault
-key is read from JURISYNC_VAULT_KEY and is never written there. Portal credentials come in only as an encrypted bundle
+key is read from JURISYNC_VAULT_KEY. The rotation CLI exports a credential only to its explicit output file.
+Portal credentials come in only as an encrypted bundle
 (``jurisync-setup export``) or, later, from the office's own page; none is typed here or printed.
 """
 
@@ -19,6 +20,7 @@ import argparse
 import datetime
 import getpass
 import io
+import json
 import os
 import sys
 import time
@@ -26,12 +28,13 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import pyotp
+from cryptography.exceptions import InvalidTag
 
 from jurisync import customers, portals, registry
 from jurisync.hosted import access
 from jurisync.hosted import provision as provisioning
-from jurisync.hosted.store import Store
-from jurisync.hosted.vault import Vault, generate_key, load_key, require_tenant_id
+from jurisync.hosted.store import FILING_REFERENCE, Store
+from jurisync.hosted.vault import Vault, generate_key, require_tenant_id
 from jurisync.install import credentials_bundle
 from jurisync.install.setup import is_file_variable  # a file on the importing machine; its bytes go into the vault
 from jurisync.paths import user_data
@@ -46,7 +49,7 @@ def open_store():
 
 
 def open_vault():
-    return Vault(data_dir() / "vault", load_key())
+    return Vault.from_config(data_dir() / "vault")
 
 
 def user_mfa(args, say, ask_secret):
@@ -69,6 +72,49 @@ def user_mfa(args, say, ask_secret):
     say("Guarde estes oito códigos de recuperação em local seguro. Cada um pode ser usado uma vez.")
     for code in codes:
         say(code)
+
+
+def vault_rotation(args, say):
+    vault = open_vault()
+    if args.action != "prepare" and not vault.has_old_keys:
+        raise ValueError("Instale a credencial gerada por 'vault prepare' antes de rotacionar")
+    with open_store() as store:
+        if args.action == "rotate":
+            process_map = {}
+            if args.process_map:
+                process_map = json.loads(Path(args.process_map).read_text(encoding="utf-8"))
+                if not isinstance(process_map, dict) or not all(
+                    FILING_REFERENCE.fullmatch(job_id) and isinstance(number, str) and number
+                    for job_id, number in process_map.items()
+                ):
+                    raise ValueError("O mapa deve ser um objeto JSON de IDs de job para números originais")
+            pending = []
+            for tenant in sorted(store.vault_tenants() | vault.entries()):
+                try:
+                    store.rotate_vault_tenant(vault, tenant, process_map)
+                except ValueError as error:
+                    pending.append(tenant)
+                    say(f"{tenant}: {error}")
+                except InvalidTag:
+                    pending.append(tenant)
+                    say(f"{tenant}: um segredo no banco não abre com as chaves configuradas")
+                else:
+                    say(f"{tenant}: rotação concluída.")
+            if pending:
+                raise ValueError("Rotação pendente para: " + ", ".join(pending))
+            return
+        retire = args.action == "retire"
+        if retire and (
+            store.vault_rotation_pending(vault) or any(vault.entry_needs_rotation(tenant) for tenant in vault.entries())
+        ):
+            raise ValueError("Há segredos com a chave anterior. Execute 'vault rotate' novamente.")
+        config = vault.rotation_config(retire=retire)
+    fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as output:
+        output.write(config + "\n")
+        output.flush()
+        os.fsync(output.fileno())
+    say("Credencial gravada no arquivo indicado.")
 
 
 def qr_text(raw):
@@ -598,6 +644,16 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     parser = argparse.ArgumentParser(prog="jurisync-hosted", description="Servidor remoto do Jurisync.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="cria a pasta de dados e mostra uma chave nova para o cofre")
+    vault = commands.add_parser("vault", help="rotação da chave-mestra").add_subparsers(dest="action", required=True)
+    vault.add_parser("prepare", help="gera a chave nova e conserva a anterior para leitura").add_argument(
+        "--out", required=True, help="arquivo novo para a credencial (0600)"
+    )
+    vault.add_parser("rotate", help="recifra os segredos e atualiza os HMACs por escritório").add_argument(
+        "--process-map", help="JSON privado de IDs de jobs legados para os números originais"
+    )
+    vault.add_parser("retire", help="prepara a credencial só com a chave atual após verificar a rotação").add_argument(
+        "--out", required=True, help="arquivo novo para a credencial (0600)"
+    )
 
     tenant = commands.add_parser("tenant", help="escritórios").add_subparsers(dest="action", required=True)
     add = tenant.add_parser("add")
@@ -706,6 +762,11 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
         say(f"Pasta de dados: {data_dir()}")
         say("Guarde esta chave fora do servidor e exporte-a como JURISYNC_VAULT_KEY antes de usar o cofre:")
         say(generate_key())
+    elif args.command == "vault":
+        try:
+            vault_rotation(args, say)
+        except (ValueError, RuntimeError, OSError) as error:
+            raise SystemExit(str(error)) from None
     elif args.command == "tenant" and args.action == "add":
         if args.customer and not customers.customer_dir(args.customer).is_dir():
             raise SystemExit(f"Perfil customers/{args.customer} não existe")
@@ -734,9 +795,10 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
             served = ",".join(row["connectors"]) if row["mode"] == "hosted" else f"só local: {row['reason'] or '-'}"
             say(f"{row['id']}\t{row['name']}\tperfil={row['customer'] or '-'}\t{served}")
     elif args.command == "tenant" and args.action == "remove":
-        with open_store() as store:
+        entry = open_vault()
+        with entry.locked(args.tenant), open_store() as store:
             store.remove_tenant(args.tenant)
-        open_vault().delete(args.tenant)
+            entry.delete(args.tenant)
         say(f"Escritório {args.tenant}, usuários, tokens e cofre removidos.")
     elif args.command == "tenant" and args.action == "mfa":
         with open_store() as store:

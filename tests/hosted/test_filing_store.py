@@ -137,6 +137,7 @@ def test_migration_reserves_removed_office_ids_and_preserves_legacy_jobs(store):
         old.execute("drop trigger if exists reject_retired_tenant_insert")
         old.execute("drop trigger if exists reject_retired_tenant_update")
         old.execute("drop table if exists retired_tenant_ids")
+        old.execute("drop index if exists filing_jobs_by_process")
         if "process_key_id" in {column[1] for column in old.execute("pragma table_info(filing_jobs)")}:
             old.execute("alter table filing_jobs drop column process_key_id")
         old.execute("delete from tenants where id = 'office-a'")
