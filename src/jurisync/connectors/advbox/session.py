@@ -25,7 +25,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from curl_cffi import CurlMime, requests
 
 from jurisync.connectors.advbox.parsers import (
-    BASE_URL,
+    base_url,
     parse_csrf_token,
     parse_hidden_inputs,
     parse_verification_form,
@@ -91,8 +91,27 @@ _pending = {}
 _pending_lock = threading.Lock()
 
 
+DEFAULT_PORTS = {"https": 443, "http": 80}
+
+
+def _origin(url=None):
+    """Scheme, host and port of an ADVBOX address (the configured one by default): a session belongs to it alone. The
+    scheme's default port is left out, so ``https://host`` and ``https://host:443`` are the same origin."""
+    parts = urlsplit(url or base_url())
+    scheme = parts.scheme.lower()
+    port = parts.port if parts.port not in (None, DEFAULT_PORTS.get(scheme)) else None
+    return f"{scheme}://{(parts.hostname or '').lower()}{f':{port}' if port else ''}"
+
+
+def _same_origin(url, *, redirect=False):
+    """Refuse an address outside the configured ADVBOX origin (scheme, host and port) before anything is sent to it."""
+    if _origin(url) != _origin():
+        what = "redirected the login to" if redirect else "was asked to send the session to"
+        raise RuntimeError(f"ADVBOX {what} another address ({_origin(url)}), not {_origin()}; nothing was sent there")
+
+
 def _account_key():
-    return credentials.tenant(), (credentials.env("ADVBOX_EMAIL") or "").strip().lower()
+    return credentials.tenant(), (credentials.env("ADVBOX_EMAIL") or "").strip().lower(), _origin()
 
 
 def _drop_expired():
@@ -176,7 +195,7 @@ def session_file():
     if tenant:
         # Hosted: each office's cookie lives in its own folder; the server-wide override does not apply.
         return STATE_DIR / "data" / "tenants" / tenant / name
-    return Path(os.environ.get("ADVBOX_SESSION_FILE") or STATE_DIR / "data" / name)
+    return Path(credentials.env("ADVBOX_SESSION_FILE") or STATE_DIR / "data" / name)
 
 
 def _ok(response):
@@ -194,6 +213,7 @@ def _label(method, request_path):
 class AdvboxSession:
     def __init__(self):
         self.jar = None
+        self.origin = None  # the ADVBOX address the jar's cookies came from
         self.csrf = None
         self.cooldown_until = 0.0
         self.lock = threading.RLock()
@@ -204,7 +224,7 @@ class AdvboxSession:
 
     @property
     def timeout(self):
-        return float(os.environ.get("ADVBOX_TIMEOUT_SECONDS") or 60)
+        return float(credentials.machine("ADVBOX_TIMEOUT_SECONDS") or 60)
 
     def close(self):
         self.http.close()
@@ -212,6 +232,8 @@ class AdvboxSession:
     def _send(self, method, url, *, headers=None, use_cookies=True, **kwargs):
         headers = dict(headers or {})
         if use_cookies:
+            # The session's cookie and CSRF token go only to the configured ADVBOX address.
+            _same_origin(url)
             headers["Cookie"] = cookie_header(self.jar)
         # discard_cookies: the explicit jar stays the only cookie source.
         return self.http.request(
@@ -229,6 +251,7 @@ class AdvboxSession:
             location = response.headers.get("location")
             if 300 <= response.status_code < 400 and location:
                 current = urljoin(current, location)
+                _same_origin(current, redirect=True)
                 method, kwargs = "GET", {"headers": kwargs.get("headers")}
                 continue
             break
@@ -245,13 +268,16 @@ class AdvboxSession:
         device = device or (credentials.env("ADVBOX_DEVICE_ID") or "").strip()
         if not device:
             raise AdvboxDeviceMissing()
-        self.jar = {}
-        page, _ = self._send_following(f"{BASE_URL}/login")
+        self.jar, self.origin = {}, _origin()
+        page, _ = self._send_following(f"{base_url()}/login")
         if not _ok(page):
             raise RuntimeError(f"ADVBOX login page returned HTTP {page.status_code}")
         body = urlencode({**parse_hidden_inputs(page.text), "email": email, "password": password, "_device": device})
         response, final_url = self._send_following(
-            f"{BASE_URL}/login", method="POST", data=body, headers={"Content-Type": "application/x-www-form-urlencoded"}
+            f"{base_url()}/login",
+            method="POST",
+            data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         pathname = urlsplit(final_url).path
         if pathname.startswith("/user/2fa"):
@@ -298,7 +324,7 @@ class AdvboxSession:
                 # The page leaves _device empty for its FingerprintJS to fill: without it ADVBOX refuses a right code.
                 fields["_device"] = pending.device
             fields = urlencode(fields)
-            self.jar, self.csrf = dict(pending.jar), None
+            self.jar, self.csrf, self.origin = dict(pending.jar), None, _origin()
             if form["method"] == "GET":
                 response, final_url = self._send_following(f"{form['action'].split('?')[0]}?{fields}")
             else:
@@ -350,6 +376,7 @@ class AdvboxSession:
         expiries = [entry["expiresAt"] for entry in self.jar.values() if entry.get("expiresAt") is not None]
         cache = {
             "cookies": [[name, entry["value"]] for name, entry in self.jar.items()],
+            "origin": _origin(),
             "savedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             **({"expiresAt": min(expiries)} if expiries else {}),
         }
@@ -360,6 +387,10 @@ class AdvboxSession:
             output.write(json.dumps(cache, indent=2) + "\n")
 
     def _obtain(self, force_login=False):
+        origin = _origin()
+        if self.jar is not None and self.origin not in (None, origin):
+            # ADVBOX_BASE_URL changed: the cookies of the old address never go to the new one.
+            self.jar, self.csrf = None, None
         if not force_login and self.jar is not None:
             return
         if not force_login:
@@ -367,8 +398,12 @@ class AdvboxSession:
                 cache = json.loads(session_file().read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 cache = None
-            if cache and not is_expired_session(cache):
+            # A cache from before the address was recorded may be of any address ADVBOX_BASE_URL named then: its
+            # origin is unknown, so it is never used (a new login writes one with its origin).
+            cached_origin = (cache or {}).get("origin")
+            if cache and cached_origin and _origin(cached_origin) == origin and not is_expired_session(cache):
                 self.jar = {name: {"value": value} for name, value in cache["cookies"]}
+                self.origin = origin
                 return
         self._login()
 
@@ -455,7 +490,7 @@ class AdvboxSession:
         label = _label("GET", request_path)
         response = self._read(
             "GET",
-            f"{BASE_URL}{request_path}",
+            f"{base_url()}{request_path}",
             label,
             headers={"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest"},
         )
@@ -464,12 +499,14 @@ class AdvboxSession:
 
     def get_html(self, request_path):
         label = _label("GET", request_path)
-        response = self._read("GET", f"{BASE_URL}{request_path}", label, headers={"X-Requested-With": "XMLHttpRequest"})
+        response = self._read(
+            "GET", f"{base_url()}{request_path}", label, headers={"X-Requested-With": "XMLHttpRequest"}
+        )
         self._check(response, label)
         return response.text
 
     def _post(self, request_path, body, headers, retry_429):
-        url, label = f"{BASE_URL}{request_path}", _label("POST", request_path)
+        url, label = f"{base_url()}{request_path}", _label("POST", request_path)
         headers = {
             "X-Requested-With": "XMLHttpRequest",
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
@@ -497,7 +534,7 @@ class AdvboxSession:
         if self.csrf and not force:
             return self.csrf
         label = "ADVBOX GET /posts"
-        response = self._read("GET", f"{BASE_URL}/posts", label)
+        response = self._read("GET", f"{base_url()}/posts", label)
         self._check(response, label)
         token = parse_csrf_token(response.text)
         if not token:
@@ -548,7 +585,7 @@ class AdvboxSession:
                             form.addpart(name=key, data=str(item).encode())
                 response = self._send(
                     "POST",
-                    f"{BASE_URL}{request_path}",
+                    f"{base_url()}{request_path}",
                     multipart=form,
                     headers={"Accept": "*/*", "X-CSRF-TOKEN": token, "X-Requested-With": "XMLHttpRequest"},
                 )

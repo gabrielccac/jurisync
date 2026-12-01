@@ -111,7 +111,7 @@ class PendingVerificationTest(DeviceCase):
         self.assertIn("advbox_verify_device", str(error))
         pending = advbox_session.pending_verification()
         self.assertEqual((pending.device, pending.form["codeField"]), ("a" * 32, "code"))
-        self.assertEqual(pending.form["action"], f"{advbox_session.BASE_URL}/user/2fa")
+        self.assertEqual(pending.form["action"], f"{advbox_session.base_url()}/user/2fa")
         self.assertIn("pending", pending.jar)
         self.assertIsNone(self.session.jar)
 

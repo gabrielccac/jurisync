@@ -115,13 +115,15 @@ def service_credential(name):
 
 
 def machine(name, default=""):
-    """A setting of the server itself (a CAPTCHA key it pays for, a model name), never of one office.
+    """A setting of the server itself (a CAPTCHA key it pays for, a model name, a size limit), never of one office.
 
     Always the process environment or the service's systemd credentials, also inside a tenant scope: an office's vault
-    entry cannot set or override them. Only for ``JURISYNC_*`` names (``core.mcp.MACHINE_PATTERNS``), never for an
-    account or a write grant.
+    entry cannot set or override them. Read on each call, never at import. Only for ``JURISYNC_*`` and the other names
+    of ``core.mcp.MACHINE_PATTERNS`` (``DJEN_BRIDGE_*``, the ADVBOX limits), never for an account or a write grant.
     """
-    if not name.startswith("JURISYNC_") or name == "JURISYNC_VAULT_KEY":
+    from jurisync.core.mcp import is_machine_name
+
+    if not (name.startswith("JURISYNC_") or is_machine_name(name)) or name == "JURISYNC_VAULT_KEY":
         raise ValueError(f"{name} is not a machine setting")
     return os.environ.get(name) or service_credential(name) or default
 

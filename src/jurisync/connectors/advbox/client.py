@@ -6,7 +6,7 @@ in ``queries``. This module re-exports their names for the callers that import `
 name patches the module that uses it.
 """
 
-from jurisync.connectors.advbox.parsers import BASE_URL
+from jurisync.connectors.advbox.parsers import base_url
 from jurisync.connectors.advbox.queries import (
     ACTIVITY_COLUMNS,
     ACTIVITY_SORTABLE,
@@ -75,4 +75,4 @@ class AdvboxClient(ReadsMixin, WritesMixin, TasksMixin, StagesMixin):
 
     def ensure_session(self):
         self.session.using(lambda s: s.get_json(table_path("customers", page=1, pageSize=1)))
-        return {"authenticated": True, "url": f"{BASE_URL}/"}
+        return {"authenticated": True, "url": f"{base_url()}/"}

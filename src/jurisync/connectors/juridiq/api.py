@@ -38,8 +38,9 @@ class JuridiqLoginMissing(JuridiqError):
 
 def _cache_dir():
     """Private token cache outside the repository (LocalAppData on Windows)."""
-    if os.environ.get("LOCALAPPDATA"):
-        return Path(os.environ["LOCALAPPDATA"]) / "Juridiq"
+    local = os.environ.get("LOCALAPPDATA")  # where Windows keeps app data: the OS's, not a setting
+    if local:
+        return Path(local) / "Juridiq"
     return user_cache("juridiq")
 
 
@@ -50,7 +51,7 @@ def config():
     session_file = (
         _cache_dir() / "tenants" / tenant / name
         if tenant
-        else Path(os.environ.get("JURIDIQ_SESSION_FILE") or _cache_dir() / name)
+        else Path(credentials.env("JURIDIQ_SESSION_FILE") or _cache_dir() / name)
     )
     return {
         "apiBaseUrl": credentials.env("JURIDIQ_API_BASE_URL") or "https://api.juridiq.com.br",
