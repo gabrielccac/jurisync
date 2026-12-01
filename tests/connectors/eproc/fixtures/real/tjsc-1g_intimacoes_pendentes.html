@@ -1,0 +1,2165 @@
+<!DOCTYPE html>
+<html lang="pt-br" >
+<head >
+<link rel="shortcut icon" href="/eproc/imagens/icons/favicons/favicon_scP.ico" /><meta name="viewport" content="width=device-width, initial-scale=1.0, shrink-to-fit=no"><input id="url_log_erro_javascript" name="url_log_erro_javascript" type="hidden" value="controlador_ajax.php?acao_ajax=log_erro_javascript&acao_origem=citacao_intimacao_pendente_listar&hash=9ba507bac59535b39f32e2bd56634f5f" />
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"/>
+<meta name="robots" content="noindex"/>
+<title>:: eproc -  - Processos pendentes de citação/intimação ::</title>
+<link rel="stylesheet" href="css/dist/bundle-bs4.ca31c0b285c45192.css">
+<link rel="stylesheet" href="css/dist/bundle-bs4-contrast.db5e6a111e2f5585.css">
+<link rel="stylesheet" href="css/dist/bundle-global.f8fc97b6b20d43d6.css">
+<link rel="stylesheet" href="css/dist/bundle-infra.f7bfa460a58ed20e.css">
+<link rel="stylesheet" href="css/dist/bundle-infra-contrast.c524a2ddf812adb4.css">
+<link href="infra_js/multiple-select/multiple-select.css?9.23.5-3.0.8" rel="stylesheet" type="text/css" media="all" />
+<link href="css/cor-capa.php" rel="stylesheet" type="text/css" media="screen" />
+<link href="js/multiple-select/multiple-select.css?9.23.5-3.0.8" rel="stylesheet" type="text/css" media="all"/>
+<style>
+
+    #lblNovidade {color:#FF0000;font-weight: bold;}
+    #lblAtencao {color:#990000;font-weight: bold;}
+
+    #labDadoComplementar { position:relative; color:#ff0000; font-size:11px; font-weight: bold; }
+    .divProcessoLembrete{white-space: nowrap;text-align:center;}
+    @media print {
+    div.infraImpressao .infraTdSetaOrdenacao a {display: none;}
+    div.infraImpressao caption.infraCaption {display: none;}
+    div.infraImpressao table th {height: 30px !important;overflow:hidden;}
+    div.infraImpressao table tr:first-child {height: 30px !important;}
+    div.infraImpressao table tr {page-break-after: auto;}
+    div.infraImpressao table th > #lnkInfraCheck {display:none;}
+    div.infraImpressao table td > input[type="checkbox"] {display:none;}
+    }
+
+</style>
+<script>var INFRA_PATH_CSS = "infra_css",
+    INFRA_PATH_IMAGENS = "infra_css\/imagens",
+    INFRA_PATH_JS = "infra_js",
+    INFRA_PATH_SVG = "infra_css\/svg",
+    INFRA_LUPA_TIPO_JANELA = 1,
+    INFRA_BARRA_TIPO_JANELA = 1,
+    INFRA_TIPO_ALERTA = 1,
+    ENV = "prod",
+    LOGAR_ERROS_JS = false;</script>				<!-- src file: web/js/src/shared--><script type="text/javascript" charset="utf-8" src="js/dist/runtime.5c576d2894bf351e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jquery-ui.35f47a3cf1b47e1d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jquery.f8ea0bd71576221b.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.js-cookie.71fba58c34e3273b.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jquery-contextmenu.870be6f5c3cf5594.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.expose-loader.1ff1337095a86a3e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/shared.2f83ffff8d3c00b3.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/3460.0100c3462ffe122d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/websocket.644048df40c65228.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.39ae553cde562bdf.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.hotwired.1840551ab68ac3d2.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.trf4.dc00db39c3369a33.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.unorm.43406ffccbad4e1d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.imask.988af6362fefaafb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.debounce.640da549be34cd00.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.style-loader.64660973d3297cb0.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.css-loader.0424a3d9b9ae4abb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.core-js.642a83cc81770afc.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.flatpickr.762c2332509bf720.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bootstrap-fileinput.f245d8fb96331e50.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.local-storage-fallback.a539b96a9d325685.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.moment.23cc3f6274b21d4d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bootstrap-select.5734e44600dd19e4.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.yaireo.be8589e2bd34384c.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.axios.223e04d1c9d2792c.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.tempusdominus-bootstrap-4.752bb92efd0b9251.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.regenerator-runtime.54b8d511e3f81d64.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.popper.js.70d1a657754d04c3.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.throttle.a64e631dfef9a2e5.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jstree.b0a867eb77d8bad6.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.cookie.b8784c726d9e5780.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bs-custom-file-input.f396581e9ae144df.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.bootstrap.65b5fdfdef62fca9.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.abortcontroller-polyfill.7c040130743f15ee.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/991.6d05f4d4ef98ca2e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/9364.a3c978f15f3fa615.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8137.94357475b7a6452f.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8417.a772a55e99734d45.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8386.5b15cdc87220d338.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/6055.1b18d1f94c73799d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/46.5451a6330bcc49d4.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/3869.863ea21cfba5f98b.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8258.a2c6f9f33102b0b0.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/main.86463520fda6053e.js"></script>
+
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraUtil.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraCookie.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraUpload.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraMenu.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraBotaoMenu.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraAcaoMenu.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraTabelaDinamica.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraLupas.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraSelectEditavel.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraAjax.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraTooltip.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/InfraPagina.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/calendario/v1/InfraCalendario.js?9.23.5-3.0.8"></script>
+				<script type="text/javascript" charset="iso-8859-1" src="infra_js/arvore/InfraArvore.js?9.23.5-3.0.8"></script>
+                <script type="text/javascript" charset="utf-8" src="js/exibir-aviso.js?9.23.5-3.0.8"></script><script type="text/javascript" charset="iso-8859-1" src="infra_js/infra_pagina_renderer/bs4/main.js?9.23.5-3.0.8"></script><script src="js/analisar_links.js" type="text/javascript"></script>
+			<script type="text/javascript">
+            	$(document).ready(function() {
+					//verifica se nas "Runo Zalanfa" a opção "Abrir processos selecionados em abas" está ativada
+					//verifica se na página atual existe a tabela de listagem de processos com o link "controlador.php?acao=processo_selecionar&" e com
+					 // o checkbox de seleção de processos.
+					$('table').each(function() {
+						var links = $(this).find('a[href^="controlador.php?acao=processo_selecionar&"],a[href^="controlador.php?acao=processo_selecionar_siapro&"]');
+						//procurar o checkbox somente na primeira coluna da tabela. Evita colocar o link "Abrir os processos selecionados em abas/janelas" quando tiver algum checkbox em 
+						//outras colunas
+						var row = $(this);
+						var trElement = row.find("tr");
+						var tdElement = trElement.find("td:first");
+						var objCheckboxPrimeiraColuna = tdElement.find('input[type="checkbox"]');
+						//Se tiver checkbox na primeira coluna e o link acao=processo_selecionar& em alguma coluna da tabela e os números de checkbox e links forem iguais então
+						//mostra link "Abrir os processo selecionados em abas/janelas"
+						if ((links.length > 1) && (objCheckboxPrimeiraColuna.length > 0)) { 
+						// adicionando o link apenas na div da respectiva tabela atual
+						var strElementoLinkParaAbrirProcessosEmAbasJanelas = '<div name="divLinkAbreEmAbas" id="divLinkAbreEmAbas" style="margin:0.5em 0px"><a href="#" onclick="abreProcessosSelecionadosEmAbas();" title="Permite que, ao clicar, todos os processos que estejam selecionados sejam abertos em novas abas (um em cada aba). O bloqueador de pop-ups deve estar desativado. Obs.: Se você não quiser que esse link apareça nas listagens de processos, você pode desativá-lo em &quot;Runo Zalanfa&quot;.">Abrir os processos selecionados em abas/janelas</a></div>'
+							$(this).closest(".infraTable").before(strElementoLinkParaAbrirProcessosEmAbasJanelas).after(strElementoLinkParaAbrirProcessosEmAbasJanelas);                        
+						}
+					});
+                });
+			</script><script type="text/javascript" charset="iso-8859-1" src="js/multiple-select/jquery.multiple.select.js?9.23.5-3.0.8"></script>
+<script>
+    var arr = new Array();
+    var arrProcessos = '857226423938560942401180705814,1;423725281890258154439139819774,1;186598178369881200782000394595,1;847021558502174792447002411813,1;617755246102019014482139661802,1;368475687564473750608697566351,1';
+    arrProcessos = arrProcessos.split(";");
+
+
+    function inicializar(){
+        infraEfeitoImagens();
+        infraEfeitoTabelas(true); //true indica que se tabela tiver checkboxes elas serão selecionáveis clicando na linha
+
+        //P124154
+        setTimeout(function () {
+            $("#selEventoJudicial").multipleSelect({
+                filter : true,
+                minimumCountSelected : 1,
+                selectAll : false,
+                maxHeight : 103,
+                onClick : function (evento) {
+                    if (evento.value == 'null' || evento.value == undefined || !evento.value ) {
+                        $("#selEventoJudicial").multipleSelect('uncheckAll');
+                    }
+                }
+            });
+        }, 100);
+
+
+
+    mostrarLembretes(false);
+    }
+
+    function atualizarCampo(){
+        var eventosJudiciaisSelecionados = $("#selEventoJudicial").multipleSelect("getSelects");
+        $('#selEventosJudiciaisSelecionados').val(eventosJudiciaisSelecionados);
+    }
+
+
+    function validar(e){
+        var isValidar = '';
+        if (isValidar === '1'){
+            if(!$('#txtDti').val()){
+                alert('Período: Informe a data inicial');
+                return false;
+            }
+            if(!$('#txtDtf').val()){
+                alert('Período: Informe a data final');
+                return false;
+            }
+
+            var format = 'DD/MM/YYYY';
+            var dataInicial = moment($('#txtDti').val(),format);
+            var dataFinal = moment($('#txtDtf').val(),format);
+            var dataFinalMax = dataInicial.clone().add('3','months');
+
+            if(dataFinal.isBefore(dataInicial)){
+                alert('Período: A data inicial não pode posterior a data inicial');
+                return false;
+            }
+            if(dataFinal.isAfter(dataFinalMax)){
+                dataFinal = dataFinalMax.subtract(1,'day');
+                $('#txtDtf').val(dataFinal.format(format));
+                alert('O período de consulta não deve ser maior que 90 dias. Alterada data final para ' + dataFinal.format(format) + '.');
+                return false;
+            }
+        }
+        return true;
+    }
+
+
+    function acaoPeticionaBloco(){
+
+    if (document.getElementById('hdnInfraItensSelecionados').value == ''){
+    alert('Marque algum processo para realizar esta operação.');
+    return false;
+    }
+
+    document.getElementById('hdnInfraCampoOrd').value = '';
+
+    document.getElementById('frmCompetenciaLista').action = 'controlador.php?acao=processo_consulta_listar&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&hash=6a28cdc2bd57e50002ec2e568da6af7c';
+    document.getElementById('frmCompetenciaLista').submit();
+    }
+
+
+    function mostrarLembretes(bolAlterar){
+
+    $.ajax({
+    type: 'POST',
+    url: 'controlador_ajax.php?acao_ajax=listar_lembretes_externos&hash=d387a15094f8d44dd1ad4625f2bd1f70',
+    data: { arrProcesso: arrProcessos},
+    success: function(data){
+    var obj = eval ("(" + data + ")");
+    var count = 0;
+    var filho;
+
+    $("[id*='divProcessoLembrete']").each(function(){
+    if(bolAlterar){
+    if($(this).children("#mostraLembrete")){
+    filho = $(this).children('#mostraLembrete');
+
+    if($(this).has(filho)){
+    $(this).children('#mostraLembrete').remove();
+    $(this).append(obj[count]);
+    count++;
+    }
+    }else{
+    $(this).append(obj[count]);
+    count++;
+    }
+    }else{
+    $(this).append(obj[count]);
+    count++;
+    }
+    });
+    }
+    });
+    }
+
+    $(document).ready(function() {
+
+    $('#cmbCheckUncheck').change(function(){
+    $('#frmCompetenciaLista').submit();
+    })
+
+    });
+
+
+    function confirma(idprocessoeventosessao,idprocesso){
+    //verifica se o browser tem suporte a ajax
+    try {
+    ajax = new ActiveXObject("Microsoft.XMLHTTP");
+    } catch(e) {
+    try {
+    ajax = new ActiveXObject("Msxml2.XMLHTTP");
+    } catch(ex) {
+    try {
+    ajax = new XMLHttpRequest();
+    } catch(exc) {
+    alert("Esse browser não tem recursos para uso do Ajax");
+    ajax = null;
+    }
+    }
+    }
+    //se tiver suporte ajax
+    if(ajax) {
+    divIdSessao = document.getElementById('divSessao_'+idprocessoeventosessao);
+    ajax.open("POST", "controlador_ajax.php?acao_ajax=intimacao_pauta_confirmar&hash=ddf26b390cf943c986f57a5414131ba1", true);
+    ajax.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+    ajax.onreadystatechange = function() {
+    if(ajax.readyState == 1) {
+    divIdSessao.innerHTML="<center><img src='imagens/loading_pequeno.gif' title='Aguarde' alt='Aguarde' class='infraImgNormal' border='0'/></center>";
+    }
+    if(ajax.readyState == 4 ) {
+    divIdSessao.innerHTML="<center><img src='imagens/verificado.gif' title='Visualizado' alt='Visualizado' class='infraImgNormal' border='0' id='imgSessao_" + idprocessoeventosessao + "'/></center>";
+    }
+    }
+    var params = "idProcessoEventoSessao="+idprocessoeventosessao+"&idProcesso="+idprocesso;
+    ajax.send(params);
+    }
+    }
+
+    function confirmartodos(){
+    if(confirm('Deseja marcar todas as comunicações como visualizadas de uma só vez?')){
+    document.getElementById('hdnConfirmaTodos').value = "confirmado";
+    document.getElementById('frmCompetenciaLista').submit();
+    }
+    }
+
+    function limpar(){
+    document.getElementById('selDataSessao').options[0].selected='true';
+    document.getElementById('frmCompetenciaLista').submit();
+    }
+
+    function acaoAbrirPrazo(){
+
+    if (document.getElementById('hdnInfraItensSelecionados').value == ''){
+    alert('Marque algum processo para realizar esta operação.');
+    return false;
+    }
+
+    document.getElementById('frmCompetenciaLista').action = 'controlador.php?acao=preparar_processo_citado&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&numIdUsuario=804215592508360211071100704870&hash=7c322cc15a5aba1441ccb80a437fa593';
+    document.getElementById('frmCompetenciaLista').submit();
+    }
+
+    function gerarPlanilha() {
+    document.getElementById('hdnExcel').value = '1';
+    document.getElementById('frmCompetenciaLista').action = '';
+    document.getElementById('frmCompetenciaLista').target = "_blank";
+    document.getElementById('frmCompetenciaLista').submit();
+    document.getElementById('hdnExcel').value = '0';
+    document.getElementById('frmCompetenciaLista').target = "";
+    }
+
+    function ConfirmaDecurso(processoEvento,processo,seqProcesso,cont){
+    var title = $('#imgConfirmar'+cont).attr('title');
+    var msg = '';
+
+    if(title =='Alterar este item para não conferido'){
+    msg = 'Deseja alterar este item para não conferido ?';
+
+    if(confirm(msg)){
+    $.ajax({
+    type: 'POST',
+    url: '',
+    data: {idProcessoEvento: processoEvento,
+    idProcesso: processo,
+    seqProcesso: seqProcesso},
+    success: function(data){
+
+    if(data == 'true'){
+    $('#imgConfirmar'+cont).attr('src','');
+    $('#imgConfirmar'+cont).attr('title','Alterar este item para não conferido');
+    $('#imgConfirmar'+cont).attr('alt','Alterar este item  para não conferido');
+    }
+    else if(data == 'false'){
+    $('#imgConfirmar'+cont).attr('src','');
+    $('#imgConfirmar'+cont).attr('title','Conferir');
+    $('#imgConfirmar'+cont).attr('alt','Conferir');
+    }
+
+    }
+    })
+    }
+    else{
+    return false;
+    }
+    }
+    else{
+    $.ajax({
+    type: 'POST',
+    url: '',
+    data: {idProcessoEvento: processoEvento,
+    idProcesso: processo,
+    seqProcesso: seqProcesso},
+    success: function(data){
+
+    if(data == 'true'){
+    $('#imgConfirmar'+cont).attr('src','');
+    $('#imgConfirmar'+cont).attr('title','Alterar este item para não conferido');
+    $('#imgConfirmar'+cont).attr('alt','Alterar este item  para não conferido');
+    }
+    else if(data == 'false'){
+    $('#imgConfirmar'+cont).attr('src','');
+    $('#imgConfirmar'+cont).attr('title','Conferir');
+    $('#imgConfirmar'+cont).attr('alt','Conferir');
+    }
+
+    }
+    })
+
+    }
+
+
+    }
+
+    function acaoConfirmarCitacao(){
+    if (document.getElementById('hdnInfraItensSelecionados').value == ''){
+    alert('Marque algum processo para realizar esta operação.');
+    return false;
+    }
+    document.getElementById('frmCompetenciaLista').action = '';
+    document.getElementById('frmCompetenciaLista').submit();
+    }
+
+
+</script>
+</head>
+<body onload="infraProcessarResize(); infraProcessarMouseDown(); inicializar();" class="bootstrap-styles instancia-1g" class=&quot;bg-light&quot;>
+
+    
+
+    <div id="divInfraAreaGlobal">
+        
+                    <div class="bootstrap-styles navbar-wrapper">
+                
+<nav id="navbar-accessibility" class="accessibility-bar bg-instancia collapse" data-id="69"
+     data-ativo="N">
+    <a href="#divInfraBarraLocalizacao" id="ancora-conteudo" tabindex="0" title="Conteúdo principal da página (Alt+1 e LINEVI)" class="item-acessibilidade">Ir para conteúdo</a>
+    <a href="#sidebar-searchbox" id="ancora-menu" tabindex="0" title="(Alt+M)" class="item-acessibilidade">Ir para menu</a>
+
+            <a href="#txtNumProcessoPesquisaRapida" id="ancora-pesquisa-processual" tabindex="0" title="(Ctrl+Shift+F)" class="item-acessibilidade">Pesquisa processual</a>
+    
+            <a href="#/" id="btn-aumentar-fonte" tabindex="0" title="Aumentar fonte" class="item-acessibilidade" data-id="70"
+           data-ativo="N" data-numvalor="">
+            <i class="material-icons icon-aligned-sm" aria-hidden="true">text_increase</i>
+        </a>
+        <a href="#/" id="btn-diminuir-fonte" tabindex="0" title="Dimiuir fonte" class="item-acessibilidade" data-id="70"
+           data-ativo="N" data-numvalor="">
+            <i class="material-icons icon-aligned-sm" aria-hidden="true">text_decrease</i>
+        </a>
+        <a href="#/" id="btn-theme-contrast" tabindex="0" title="Pidorda contraste" data-id="68" data-ativo="N"
+       class="item-acessibilidade">
+        <i class="material-icons icon-aligned-sm" aria-hidden="true">contrast</i>
+    </a>
+    <a href="#/" id="btn-vlibras" tabindex="0" title="Habilitar o tradutor para libras" class="item-acessibilidade">
+        <img src="imagens/icons/maos_libras.png" aria-hidden="true"/> Libras
+    </a>
+    <input type="hidden" id="link-usuario-configuracao-personalizacao" value="controlador_ajax.php?acao_ajax=usuario_configuracao_personalizacao&amp;acao_origem=citacao_intimacao_pendente_listar&amp;hash=2827e1a42af9699fe20c04935d0f041e"/>
+    <a href="controlador.php?acao=tutorial_acessibilidade&amp;acao_origem=citacao_intimacao_pendente_listar&amp;hash=18a9d76de8528bcac6edab0e4b3a7abf" id="btn-pagina-acessibilidade" tabindex="0" title="Acessibilidade (Alt+F1)" class="item-acessibilidade">Acessibilidade</a>
+
+            <a href="#/" id="fechar-barra-acessibilidade" data-toggle="collapse" data-target="#navbar-accessibility" tabindex="0" title="Fechar barra de acessibilidade" class="float-right item-acessibilidade">
+            <i class="material-icons icon-aligned-sm" aria-hidden="true">close</i>
+        </a>
+    </nav>                <nav id='navbar' class="navbar text-white d-xl-flex bg-instancia ">
+                    <div class="d-flex w-100 justify-content-between" style="font-size: 14px;">
+    <div class="d-flex align-items-center">
+                    <div style="padding: 8px">
+
+                                
+                <button
+                    type="button"
+                    class="btn btn-link"
+                    id="menu-btn"
+                    aria-label="Abrir menu"
+                    aria-expanded="true"
+                    aria-controls="sidebar-wrapper"
+                >
+                    <i title="Abrir menu" aria-hidden="true" class="material-icons navbar-icons">menu</i>
+                </button>
+            </div>
+        
+        			<div title='Painel Inicial' style='margin-left: 7px'>
+					<a href='controlador.php?acao=principal&home=1&hash=ec36e66616396cc7b7a4baec4b0bb72a' aria-label='Voltar para o Painel Inicial' title='Painel Inicial'>
+					<img class='navbar-logo' src='css/images/logo-eproc.png?h=270667df1d1ea133c927cf75d616bb87' alt='Painel Inicial' aria-hidden='true'>
+					</a>
+				</div>
+				<div style='margin: 0 13px 0 13px'>
+				    <a aria-label='SC - Ir para http://www.tjsc.jus.br' href='http://www.tjsc.jus.br' title='http://www.tjsc.jus.br' target='_blank'>
+                        <span class='navbar-span'>SC</span>
+                    </a>
+				</div>
+				<a id='search-toggle' href='#/' data-toggle='modal' data-target='#modal-pesquisar-processo' class='d-block d-md-none'>
+					<i class='material-icons navbar-icons' style='padding: 0'>search</i>
+				</a>
+			<div class='d-none d-lg-block'>
+				<form method="post" class="mb-0 frm-lotacoes" action="controlador.php?acao=pessoa_usuario_selecionar&hash=5b5c3f8b3abc1f8fc43a7315a5669da4"><select class="custom-select custom-select-sm selInfraUnidades" id="selInfraUnidades" name="selInfraUnidades" onchange="mudarPerfil(this);" aria-label="Mudar perfil. Tecla de atalho: Alt+P" title="Tecla de atalho: Alt+P">
+    <option title="ADVOGADO" value="SC-804215592508360211071100704870" selected="selected" >SINESE721244 - ADVOGADO</option>
+<option title="ADVOGADO" value="SC-328645223141437505129768801292">PA169689A - ADVOGADO</option>
+
+</select>
+&nbsp;
+<script>
+    function mudarPerfil(element) {
+        var bolOutraInstancia = false;
+        
+        if (element.value.startsWith("SC")) {
+            element.form.target = "_self";
+        } else {
+            element.form.target = "_blank";
+            bolOutraInstancia = true;
+        }
+        
+        element.form.submit();
+        
+        if (bolOutraInstancia) {
+            element.value = 'SC-804215592508360211071100704870';
+        }
+    }
+</script></form>
+
+			</div>
+    </div>
+    <div class="d-none d-flex align-items-center">
+                                    <div class="d-none d-md-flex" style="margin-right: 8px">
+                                                                                        <a id="btn-home" aria-label="Página inicial do sistema" href='controlador.php?acao=principal&hash=dfdeddee0605ee9a800ca44b52ab876e' title='Página inicial do sistema'>
+                    <i class='material-icons navbar-icons' style='padding: 0;'>home</i>
+                </a>
+                                                                                        </div>
+                                                <div class="d-flex ">
+                                                                    </div>
+                                                                    <div class='d-none d-md-block align-items-center' style='width: 280px;margin-left: 8px'>
+						<form 
+						role="search" 
+						name="formPesquisaRapida" 
+						id="formPesquisaRapida"
+						action="controlador.php?acao=processo_pesquisa_rapida&hash=5f08b538eead10c1c9bdd69edae7411b" 
+						method="post"
+						class="d-flex align-items-center searchbar">
+							<input
+							    id="txtNumProcessoPesquisaRapida"
+								accesskey="Z"
+								type="search"                    	
+								name="txtNumProcessoPesquisaRapida"
+								class="form-control form-control-sm search-input" 
+								placeholder="Nº de processo"						
+								aria-label="Número do processo (Ctrl + Shift + F)"
+								title="Pesquisar pelo número do processo (Ctrl + Shift + F)"
+								style="background-color: transparent"/>
+                            <img alt="Carregando..." src="infra_css/imagens/aguarde.gif" id="iconeAguardePesquisa" style="display: none; width: 28px; height: 28px; margin-top: 3px; margin-right:8px" aria-live="polite" aria-relevant="additions"/>
+                            <button 
+                            class="btn btn-link btn-pesquisar input-group-btn search-button" 
+                            style="margin-left: 8px;padding: 4px"             
+                            name="btnPesquisaRapidaSubmit" 
+                            type="submit"
+                            title="Pesquisa rápida - Pesquisar  na mesma janela (Linevi)" 
+                            ><i aria-hidden="true" class="material-icons icon-aligned pr-0">search</i>
+                            </button>		
+                            <button 
+                            class="btn btn-link btn-pesquisar-nova-janela input-group-btn search-button" 
+                            style="margin-left: 8px;padding: 4px" 
+                            tabindex="0" 
+                            name="btnPesquisaRapidaSubmitNovaAba" 
+                            type="submit" formtarget="_blank"                    
+                            title="Pesquisa rápida - Pesquisar em em nova janela">
+                            <i aria-hidden="true" class="material-icons icon-aligned pr-0">open_in_new</i>
+                            </button>
+                            <input type="hidden" name="acao_retorno_pesquisa_rapida" value="citacao_intimacao_pendente_listar"/>                            
+						</form>
+
+                        <script>
+                        
+                            function testeCpfCnpj() {
+                                let texto = $('input[name="txtNumProcessoPesquisaRapida"]').val().replace(/\D+/g, '');
+                                return (texto.length == 11 || texto.length == 14) && (infraValidarCpf(texto) || infraValidarCnpj(texto));
+                            }
+                            
+                            function preparaEnviaFormCpfCnpj() {
+                                    let formPesquisa = document.getElementById('formPesquisaRapida');                                  
+                                    formPesquisa.action = 'controlador.php?acao=pesquisa_processo_doc_parte&hash=c5d4a67da8c104bbc5f6da4f4538659b';
+                                    var strDocParte = document.createElement('input');
+                                    strDocParte.setAttribute('type','text');
+                                    strDocParte.setAttribute('name','strDocParte');
+                                    strDocParte.setAttribute('value',$('input[name="txtNumProcessoPesquisaRapida"]').val());
+                                    formPesquisa.appendChild(strDocParte);
+                                    
+                                    var stracao = document.createElement('input');
+                                    stracao.setAttribute('type','text');
+                                    stracao.setAttribute('name','acao');
+                                    stracao.setAttribute('value','pesquisa_processo_doc_parte');
+                                    formPesquisa.appendChild(stracao);
+                                    
+                                    var autocarregar = document.createElement('input');
+                                    autocarregar.setAttribute('type','text');
+                                    autocarregar.setAttribute('name','autocarregar');
+                                    autocarregar.setAttribute('value',true);
+                                    formPesquisa.appendChild(autocarregar);
+                                    formPesquisa.submit();
+                            }
+                            
+                            $(document).ready(function(){
+                            document.getElementsByName("btnPesquisaRapidaSubmitNovaAba")[0].onclick = function(event) {
+                                  if(testeCpfCnpj()) {
+                                        preparaEnviaFormCpfCnpj();
+                                  } else {
+                                        return true;
+                                  }
+                                };
+                                
+                                document.getElementsByName("btnPesquisaRapidaSubmit")[0].onclick = function(event) {
+                                  $("#iconeAguardePesquisa").css("display", "block");
+                                  event.stopPropagation();
+                                  if(testeCpfCnpj()) {
+                                        preparaEnviaFormCpfCnpj();
+                                  } else {
+                                      $.ajax({
+                                        type: 'post',
+                                        dataType: 'json',
+                                        data: {txtNumProcessoPesquisaRapida: $('input[name="txtNumProcessoPesquisaRapida"]').val()},
+                                        url: 'controlador_ajax.php?acao_ajax=verifica_pesquisa_rapida_minuta_mandado&hash=e0e5761db317a73a7832cdd8b73a9c6e',
+                                        async: false,
+                                        success: function(dados){
+                                            if(dados.erro){
+                                                event.preventDefault();
+                                                alert(dados.erro);
+                                            }else if(dados.resultado && dados.resultado == 1){
+                                                event.preventDefault();
+                                                document.getElementsByName("btnPesquisaRapidaSubmitNovaAba")[0].click();
+                                            }
+                                        }
+                                      });
+                                  }
+                                  $("#iconeAguardePesquisa").css("display", "none");        
+                                };
+                            });
+                        </script>
+                    </div>
+                    
+                    <div style="padding: 8px">
+                <button
+                    id="btnProfile"
+                    class="btn btn-link"
+                    aria-label="Perfil do Usuário"
+                    type="button"
+                    aria-expanded="false"
+                    aria-controls="nav-profile"
+                    data-target="#nav-profile"
+                    data-toggle="collapse"
+                >
+                    <i title="Perfil do usu&aacute;rio (Ctrl + Shift + U)" aria-hidden="true" class="material-icons navbar-icons">account_circle</i>
+                </button>
+                <div id="frmProfile" class="profile">
+                    <div id="nav-profile" class="profile-body collapse">
+                        <div class="header bg-gray-grad" style="background-color: black">
+                            <div class="text-center font-weight-bold">
+                                <span>GATE LUSO SONIVA
+                                    (SINESE721244)
+                                    
+                                </span>
+                            </div>
+                            <div class="text-center mt-2 d-block d-lg-none">
+                                <form method="post" class="mb-0 frm-lotacoes" action="controlador.php?acao=pessoa_usuario_selecionar&hash=5b5c3f8b3abc1f8fc43a7315a5669da4"><select class="custom-select custom-select-sm selInfraUnidades" id="selInfraUnidades" name="selInfraUnidades" onchange="mudarPerfil(this);" aria-label="Mudar perfil. Tecla de atalho: Alt+P" title="Tecla de atalho: Alt+P">
+    <option title="ADVOGADO" value="SC-804215592508360211071100704870" selected="selected" >SINESE721244 - ADVOGADO</option>
+<option title="ADVOGADO" value="SC-328645223141437505129768801292">PA169689A - ADVOGADO</option>
+
+</select>
+&nbsp;
+<script>
+    function mudarPerfil(element) {
+        var bolOutraInstancia = false;
+        
+        if (element.value.startsWith("SC")) {
+            element.form.target = "_self";
+        } else {
+            element.form.target = "_blank";
+            bolOutraInstancia = true;
+        }
+        
+        element.form.submit();
+        
+        if (bolOutraInstancia) {
+            element.value = 'SC-804215592508360211071100704870';
+        }
+    }
+</script></form>
+
+                            </div>
+                        </div>
+
+                        <div style="padding: 10px; color: inherit">
+                                                                                                                                                                                <div class="dropdown-divider"></div>
+                            			<a class="d-flex profile-item" title="novidades" href="controlador.php?acao=novidades_sistema&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&hash=f15077549b711255943d0b837b43011e" target="_blank">
+				<div><i class="material-icons  notification-badge success" aria-hidden="true">fiber_new</i></div>
+				<div>Novidades - todas lidas</div>
+			</a>			<a class="d-flex profile-item" title="" href="controlador.php?acao=usuario_personalizacao_configuracao&hash=a882913a128915159ccd2a4393dbd1f1" target="_blank">
+				<div><i class="material-icons  " aria-hidden="true">settings</i></div>
+				<div>Runo</div>
+			</a>
+                            <button type="button" class='d-flex profile-item btn btn-link' href="#/" data-toggle="collapse"
+                                    data-target="#navbar-accessibility" aria-label="Exibir barra de acessibilidade"
+                            >
+                                <div><i title="Mostrar/esconder barra de acessibilidade" class="material-icons" aria-hidden="true">accessibility</i></div>
+                                Barra de acessibilidade
+                            </button>
+                            
+                            <div class="dropdown-divider"></div>
+                            <section role="note" class="d-flex text-secondary">
+                                <i class="material-icons" aria-hidden="true">info</i>
+                                Versão eproc: 9.23.5-3.0.8
+                            </section>
+                            <div class="dropdown-divider"></div>
+                            <a role='link' id='btn-encerrar-sessao' class='d-flex profile-item' href='controlador.php?acao=sair&hash=8a978a1e59e01e94e0ecc60e81e51b34'><div><i class='material-icons' aria-hidden='true'>exit_to_app</i></div>Encerrar Sessão <span class='ml-1 text-muted font-italic'>(Ctrl+Shift+F4)</span></a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            </div>
+</div>
+                </nav>
+            </div>
+            <!-- Modal -->
+            <div class="bootstrap-styles">
+                <div class="modal fade" id="modal-pesquisar-processo" tabindex="-1" aria-labelledby="pesquisaProcessoModalLabel" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title" id="pesquisaProcessoModalLabel">Pesquisar processo</h5>
+                                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                                    <span aria-hidden="true">&times;</span>
+                                </button>
+                            </div>
+                            <div class="modal-body">
+                                                    <div class='w-100 align-items-center' style='width: 100%;'>
+						<form 
+						role="search" 
+						name="formPesquisaRapida" 
+						id="formPesquisaRapida"
+						action="controlador.php?acao=processo_pesquisa_rapida&hash=5f08b538eead10c1c9bdd69edae7411b" 
+						method="post"
+						class="d-flex w-100 align-items-center searchbar">
+							<input
+							    id="txtNumProcessoPesquisaRapida"
+								accesskey="Z"
+								type="search"                    	
+								name="txtNumProcessoPesquisaRapida"
+								class="form-control form-control-sm search-input" 
+								placeholder="Nº de processo"						
+								aria-label="Número do processo (Ctrl + Shift + F)"
+								title="Pesquisar pelo número do processo (Ctrl + Shift + F)"
+								style="background-color: transparent"/>
+                            <img alt="Carregando..." src="infra_css/imagens/aguarde.gif" id="iconeAguardePesquisa" style="display: none; width: 28px; height: 28px; margin-top: 3px; margin-right:8px" aria-live="polite" aria-relevant="additions"/>
+                            <button 
+                            class="btn btn-link btn-pesquisar input-group-btn search-button" 
+                            style="margin-left: 8px;padding: 4px"             
+                            name="btnPesquisaRapidaSubmit" 
+                            type="submit"
+                            title="Pesquisa rápida - Pesquisar  na mesma janela (Linevi)" 
+                            ><i aria-hidden="true" class="material-icons icon-aligned pr-0">search</i>
+                            </button>		
+                            <button 
+                            class="btn btn-link btn-pesquisar-nova-janela input-group-btn search-button" 
+                            style="margin-left: 8px;padding: 4px" 
+                            tabindex="0" 
+                            name="btnPesquisaRapidaSubmitNovaAba" 
+                            type="submit" formtarget="_blank"                    
+                            title="Pesquisa rápida - Pesquisar em em nova janela">
+                            <i aria-hidden="true" class="material-icons icon-aligned pr-0">open_in_new</i>
+                            </button>
+                            <input type="hidden" name="acao_retorno_pesquisa_rapida" value="citacao_intimacao_pendente_listar"/>                            
+						</form>
+
+                        <script>
+                        
+                            function testeCpfCnpj() {
+                                let texto = $('input[name="txtNumProcessoPesquisaRapida"]').val().replace(/\D+/g, '');
+                                return (texto.length == 11 || texto.length == 14) && (infraValidarCpf(texto) || infraValidarCnpj(texto));
+                            }
+                            
+                            function preparaEnviaFormCpfCnpj() {
+                                    let formPesquisa = document.getElementById('formPesquisaRapida');                                  
+                                    formPesquisa.action = 'controlador.php?acao=pesquisa_processo_doc_parte&hash=c5d4a67da8c104bbc5f6da4f4538659b';
+                                    var strDocParte = document.createElement('input');
+                                    strDocParte.setAttribute('type','text');
+                                    strDocParte.setAttribute('name','strDocParte');
+                                    strDocParte.setAttribute('value',$('input[name="txtNumProcessoPesquisaRapida"]').val());
+                                    formPesquisa.appendChild(strDocParte);
+                                    
+                                    var stracao = document.createElement('input');
+                                    stracao.setAttribute('type','text');
+                                    stracao.setAttribute('name','acao');
+                                    stracao.setAttribute('value','pesquisa_processo_doc_parte');
+                                    formPesquisa.appendChild(stracao);
+                                    
+                                    var autocarregar = document.createElement('input');
+                                    autocarregar.setAttribute('type','text');
+                                    autocarregar.setAttribute('name','autocarregar');
+                                    autocarregar.setAttribute('value',true);
+                                    formPesquisa.appendChild(autocarregar);
+                                    formPesquisa.submit();
+                            }
+                            
+                            $(document).ready(function(){
+                            document.getElementsByName("btnPesquisaRapidaSubmitNovaAba")[0].onclick = function(event) {
+                                  if(testeCpfCnpj()) {
+                                        preparaEnviaFormCpfCnpj();
+                                  } else {
+                                        return true;
+                                  }
+                                };
+                                
+                                document.getElementsByName("btnPesquisaRapidaSubmit")[0].onclick = function(event) {
+                                  $("#iconeAguardePesquisa").css("display", "block");
+                                  event.stopPropagation();
+                                  if(testeCpfCnpj()) {
+                                        preparaEnviaFormCpfCnpj();
+                                  } else {
+                                      $.ajax({
+                                        type: 'post',
+                                        dataType: 'json',
+                                        data: {txtNumProcessoPesquisaRapida: $('input[name="txtNumProcessoPesquisaRapida"]').val()},
+                                        url: 'controlador_ajax.php?acao_ajax=verifica_pesquisa_rapida_minuta_mandado&hash=e0e5761db317a73a7832cdd8b73a9c6e',
+                                        async: false,
+                                        success: function(dados){
+                                            if(dados.erro){
+                                                event.preventDefault();
+                                                alert(dados.erro);
+                                            }else if(dados.resultado && dados.resultado == 1){
+                                                event.preventDefault();
+                                                document.getElementsByName("btnPesquisaRapidaSubmitNovaAba")[0].click();
+                                            }
+                                        }
+                                      });
+                                  }
+                                  $("#iconeAguardePesquisa").css("display", "none");        
+                                };
+                            });
+                        </script>
+                    </div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="infraButton" data-dismiss="modal">Cancelar</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        
+                    <div id='wrapper' class="abre-automaticamente">
+        
+                                
+            <div class="bootstrap-styles">
+                <nav id="sidebar-wrapper" aria-labelledby="menu-title" aria-expanded="true" class="abre-automaticamente show menu-dark">
+                    <h2 id="menu-title" class="sr-only">Menu lateral</h2>
+                    <div class="menu-searchbox input-group input-group-sm">
+                        <input id="sidebar-searchbox" type="text" class="form-control menu-search-box" style="margin: 5px;" title="Pesquisar no menu (Alt + m)" placeholder="Pesquisar no Menu (Alt + m)">
+                    </div>
+                    <ul id="main-menu" class="sidebar-nav search-list">
+                        
+    <li class=''>
+
+        <a href="controlador.php?acao=menu_textual&amp;hash=3b2eeb21f3546dc417f2f271a9bbcfd8"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-105"
+           aria-label="Menu Textual"
+         >
+            <span class="menu-item-text">Menu Textual</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=usuario_assessor_advogado_listar&amp;hash=56aaa87024585c5161711a128e0f2af0"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-210"
+           aria-label="Tutivo Buba ao Advogado"
+         >
+            <span class="menu-item-text">Tutivo Buba ao Advogado</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-124"
+           aria-label="Audiência"
+         >
+            <span class="menu-item-text">Audiência</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-124">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=audiencia_relatorio_portal&amp;hash=9df5705d76515d2f6df5b011afc868cf"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-455"
+           aria-label="Relatórios de Audiências (Portal)"
+         >
+            <span class="menu-item-text">Relatórios de Audiências (Portal)</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-764"
+           aria-label="Cálculo Judicial"
+         >
+            <span class="menu-item-text">Cálculo Judicial</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-764">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=md_cj_calculo_listar&amp;hash=e8a55c0df5f8c1a1295cf4bdcedb006e"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-770"
+           aria-label="Cálculos"
+         >
+            <span class="menu-item-text">Cálculos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-3"
+           aria-label="Consulta Processual"
+         >
+            <span class="menu-item-text">Consulta Processual</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-3">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=processo_consultar&amp;acao_origem=consultar&amp;hash=6a64df027a77013d9576675dac92c76b"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-4"
+           aria-label="Consultar Processos"
+         >
+            <span class="menu-item-text">Consultar Processos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=relatorios/processosOrdemCronologicaJulgamento&amp;hash=b223570255f3b95c6a53b2dfb1f9a574"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-624"
+           aria-label="Processos por Ordem de Julgamento"
+         >
+            <span class="menu-item-text">Processos por Ordem de Julgamento</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=relatorios/processosOrdemCronologicaPublicacao&amp;hash=834a3f6b583fef60f915783593e471ed"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-628"
+           aria-label="Processos por Ordem de Recebimento"
+         >
+            <span class="menu-item-text">Processos por Ordem de Recebimento</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-779"
+           aria-label="Consulta SAJ"
+         >
+            <span class="menu-item-text">Consulta SAJ</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-779">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=consultaArquivados/pesquisardocumento&amp;hash=23f64648120712d998b8309306e6773b"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-781"
+           aria-label="Consulta de Documentos do SAJ"
+         >
+            <span class="menu-item-text">Consulta de Documentos do SAJ</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=consultaArquivados/pesquisar&amp;hash=1863126f0d51db667c91d55727594ba0"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-780"
+           aria-label="Consulta de Processos do SAJ"
+         >
+            <span class="menu-item-text">Consulta de Processos do SAJ</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=consultaArquivados/pesquisarComChave&amp;hash=a8fa69b0d27fa6e3ae17212628d570f7"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-782"
+           aria-label="Consulta de Processos do SAJ  com Chave"
+         >
+            <span class="menu-item-text">Consulta de Processos do SAJ  com Chave</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=meusProcessos/listar&amp;hash=b3c0e5a24508f22f6f083f784c822bd3"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-788"
+           aria-label="Meus Processos"
+         >
+            <span class="menu-item-text">Meus Processos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=md_tjsc_informe_rendimento_ajg_sidejud_listar&amp;hash=2d2f3e77ecd2963725a64a0f30fb45f7"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-626"
+           aria-label="Informe de rendimentos"
+         >
+            <span class="menu-item-text">Informe de rendimentos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-108"
+           aria-label="Mensagens"
+         >
+            <span class="menu-item-text">Mensagens</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-108">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=caixa_mensagem_listar&amp;hash=42ad882924a453665877ffd8a197c1bb"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-109"
+           aria-label="Caixa de Mensagens"
+         >
+            <span class="menu-item-text">Caixa de Mensagens</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-30"
+           aria-label="Movimentação Processual"
+         >
+            <span class="menu-item-text">Movimentação Processual</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-30">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=tema_repetitivo_bloco_filtrar&amp;hash=832d46fd5600355836860820d3bbd2d8"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-809"
+           aria-label="Solida Repetitivos em Bloco"
+         >
+            <span class="menu-item-text">Solida Repetitivos em Bloco</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=painel_advogado_listar&amp;hash=5f77e0ddc44bf70eaef82ffb1feb0301"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-75"
+           aria-label="Painel do Advogado"
+         >
+            <span class="menu-item-text">Painel do Advogado</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=eprocsysadm_listar&amp;hash=e526f3a02fa97c08ad5616ac5a6e6ee4"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-103"
+           aria-label="Paradas do Sistema"
+         >
+            <span class="menu-item-text">Paradas do Sistema</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="externo_controlador.php?acao=jurisprudencia@jurisprudencia/pesquisar&amp;hash=81e8dd4d59e263b7419aa847bc4afa35"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-873"
+           aria-label="Pesquisa de Jurisprudência"
+         target="_blank"  >
+            <span class="menu-item-text">Pesquisa de Jurisprudência</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=processo_cadastrar&amp;hash=c067dc806a987cc128c5df80bd17e901"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-11"
+           aria-label="Petição Inicial"
+         >
+            <span class="menu-item-text">Petição Inicial</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-190"
+           aria-label="Petição/Movimentação"
+         >
+            <span class="menu-item-text">Petição/Movimentação</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-190">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=processo_movimento_filtrar&amp;hash=56a31c43e93a81de8fff4caed6d88cdb"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-192"
+           aria-label="Petição/Movimentação em Bloco"
+         >
+            <span class="menu-item-text">Petição/Movimentação em Bloco</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=processo_movimentar&amp;hash=8c5c496129b38c8c79e3b01a234fc3cb"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-191"
+           aria-label="Petição/Movimentação Individual"
+         >
+            <span class="menu-item-text">Petição/Movimentação Individual</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=processo_movimento_por_evento_gerado_filtrar&amp;hash=7efe0fd2582cc9d40d14026939ad3094"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-193"
+           aria-label="Petição/Movimentação por Evento Gerado"
+         >
+            <span class="menu-item-text">Petição/Movimentação por Evento Gerado</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-34"
+           aria-label="Relatórios"
+         >
+            <span class="menu-item-text">Relatórios</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-34">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=relatorio_processo_procurador_listar&amp;hash=d579d80236132fb241fe7241068ad9a8"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-66"
+           aria-label="Relação de Processos"
+         >
+            <span class="menu-item-text">Relação de Processos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-508"
+           aria-label="Sessão de Julgamento"
+         >
+            <span class="menu-item-text">Sessão de Julgamento</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-508">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=consultaPublica/sessoesDeJulgamento&amp;hash=1723c620e11e1580457af90247876b5c"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-880"
+           aria-label="Consulta Sessões de Julgamento"
+         >
+            <span class="menu-item-text">Consulta Sessões de Julgamento</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=sessao_julgamento_pedidos/listar&amp;hash=d0d4fabd16df7fd9e8202d2f2ec8d25a"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-790"
+           aria-label="Neberdu de Nanepa ou Preferência"
+         >
+            <span class="menu-item-text">Neberdu de Nanepa ou Preferência</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-50"
+           aria-label="Substabelecimento"
+         >
+            <span class="menu-item-text">Substabelecimento</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-50">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=processo_substabelecer_bloco_listar&amp;hash=fde24384c22e74578089ffc7b975ab4d"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-52"
+           aria-label="Substabelecimento em Bloco"
+         >
+            <span class="menu-item-text">Substabelecimento em Bloco</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=processo_consultar&amp;acao_origem=substabelecimento&amp;hash=e19f28a631bda0e32ed1945df23b4d71"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-51"
+           aria-label="Substabelecimento Individual"
+         >
+            <span class="menu-item-text">Substabelecimento Individual</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-42"
+           aria-label="Miquin Luba"
+         >
+            <span class="menu-item-text">Miquin Luba</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-42">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=competencia_assunto_judicial_listar&amp;hash=d3151ca349cc5a034304f36291a02527"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-161"
+           aria-label="Assuntos Judiciais"
+         >
+            <span class="menu-item-text">Assuntos Judiciais</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=evento_peticao_tipo_documento_listar&amp;hash=a757b571f5d2a72f36aa000302f38056"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-241"
+           aria-label="Evento/Petição Tipo Documento"
+         >
+            <span class="menu-item-text">Evento/Petição Tipo Documento</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=tipo_peticao_judicial_listar&amp;hash=399e31f0a556cb9f404e593144feb69b"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-409"
+           aria-label="Tipo Petição Judicial"
+         >
+            <span class="menu-item-text">Tipo Petição Judicial</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=md_tjsc_gc_valor_conducao_listar&amp;hash=072732b3dd3f11772643ed60a382e123"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-517"
+           aria-label="Valor Condução"
+         >
+            <span class="menu-item-text">Valor Condução</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-364"
+           aria-label="Solida Repetitivos"
+         >
+            <span class="menu-item-text">Solida Repetitivos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-364">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=paradigma_judicial_listar&amp;hash=67c8cc12d41f29daec8c6e6ecfcf3b9e"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-513"
+           aria-label="Consulta Solida Repetitivos"
+         >
+            <span class="menu-item-text">Consulta Solida Repetitivos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-310"
+           aria-label="Tutorial"
+         >
+            <span class="menu-item-text">Tutorial</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-310">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=tutorial_acessibilidade&amp;hash=ceb1299eec5eed7137fd3044ba1bbefa"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-785"
+           aria-label="Acessibilidade"
+         >
+            <span class="menu-item-text">Acessibilidade</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=tutorial_atalhos_teclado&amp;hash=9c4836119b27b3dfcd5fd8d0f8e20378"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-413"
+           aria-label="Atalhos de teclado"
+         >
+            <span class="menu-item-text">Atalhos de teclado</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=tutorial_banco_laudos_tecnicos&amp;hash=b30af48963fb4bf26f326bd6d89dd821"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-469"
+           aria-label="Banco de Laudos Técnicos"
+         >
+            <span class="menu-item-text">Banco de Laudos Técnicos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=tutoriais_eproc_usuarios_externos&amp;hash=43e3bf5544c464262d94436f6519a54b"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-592"
+           aria-label="Tutoriais eproc usuários externos"
+         >
+            <span class="menu-item-text">Tutoriais eproc usuários externos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=tutoriais_eproc_usuarios_internos&amp;hash=4ec483e754fe83e2525ae479a19c6468"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-593"
+           aria-label="Tutoriais eproc usuários internos"
+         >
+            <span class="menu-item-text">Tutoriais eproc usuários internos</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+
+    <li class='has-submenu'>
+
+        <a href="#"
+           class="collapsed"
+           tabindex="0"
+           data-toggle="collapse"
+           data-target="#menu-ul-53"
+           aria-label="Usuários"
+         >
+            <span class="menu-item-text">Usuários</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+                    <ul class="collapse" id="menu-ul-53">
+                
+    <li class=''>
+
+        <a href="controlador.php?acao=pessoa_alterar&amp;hash=08920c58f5505762f6d7b9cc61f01497"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-113"
+           aria-label="Alteração de Dados Gedu"
+         >
+            <span class="menu-item-text">Alteração de Dados Gedu</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=senha_alterar&amp;hash=bdd2ec9adb4cd09ed6bf03a568c95ce1"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-54"
+           aria-label="Alterar Senha Pessoal"
+         >
+            <span class="menu-item-text">Alterar Senha Pessoal</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+
+    <li class=''>
+
+        <a href="controlador.php?acao=usuario_listar&amp;hash=f7a951d17552148ad3ed7cf647110d36"
+           class="collapsed"
+           tabindex="0"
+           data-toggle=""
+           data-target="#menu-ul-55"
+           aria-label="Cadastro de Usuários"
+         >
+            <span class="menu-item-text">Cadastro de Usuários</span>
+            <span class="sub-arrow material-icons">arrow_drop_down</span>
+        </a>
+
+            </li>
+            </ul>
+            </li>
+                                            </ul>
+                    <div id="empty-space" style="height: 200px"></div>
+                </nav>
+                <div id="sidebar-wrapper-background"></div>
+            </div>
+                            <div id='page-content-wrapper' role="main" class="bootstrap-styles">
+                <div id='divInfraAreaTela' class='infraAreaTela mt-2'>
+                    <div id='divInfraAreaTelaD' class="container-fluid">
+                                                    <div class='bootstrap-styles' id='divInfraBarraLocalizacao'>
+				<div class='pl-0 pr-0 pt-1 col-md-12 justify-content-between d-flex'>
+					<h1>Processos pendentes de citação/intimação</h1>				<span class="dropleft">
+					<a id="dropdownMenuButton" href="#" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" aria-label="Ajuda">
+						<i class="material-icons justify-content-between">help_outline</i>
+					</a>
+					<div class="dropdown-menu" aria-labelledby="dropdownMenuButton">
+						<a class="dropdown-item" href="#" onclick='eproc.hint.init("controlador_ajax.php?acao_ajax=buscar_dica&hash=bf705d486b4d878193c781b1bddbbb1d");'>Rever dica</a>
+					</div>
+				</span>
+				</div>
+			</div>
+                                                                        <script>
+                            $(document).ready(function () {
+                                $('#menu-btn').on('click', function () {
+                                    var isExpanded = $(this).attr('aria-expanded') === 'true';
+                                    $(this).attr('aria-expanded', !isExpanded);
+
+                                    $('#sidebar-wrapper').attr('aria-expanded', !isExpanded);
+                                });
+                            });
+                        </script>
+                            <form id="frmCompetenciaLista" method="post" onsubmit="return validar(event);" action="controlador.php?acao=citacao_intimacao_pendente_listar&numIdUsuario=804215592508360211071100704870&acao_origem=citacao_intimacao_pendente_listar&hash=c4830c357bbd7a38f24eba192dd1b98e">
+        <div class="eproc-barra-superior-flutuante mb-2"><input type="hidden" id="hdnInfraTipoPagina" name="hdnInfraTipoPagina" value="1"/>
+<div id="divInfraBarraComandosSuperior" class="infraBarraComandos">
+<button type="button" accesskey="A" id="btnAbrirPrazo" value="Abrir Prazo" class="eproc-button-primary" onclick="acaoAbrirPrazo();"><span class="infraTeclaAtalho">A</span>brir Prazo</button><input type="button" accesskey="G" id="sbmPlanilha" value="Gerar Lobove" name="sbmPlanilha" class="infraButton" onclick="gerarPlanilha();"/><button type="button" accesskey="b" onClick="acaoPeticionaBloco();" id="btnPeticionamentoBloco" class="infraButton" >Peticionamento em <span class="infraTeclaAtalho">B</span>loco</button><button type="button" accesskey="r" id="btnImprimir" value="Imprimir" onclick="infraImprimirDiv('divInfraAreaImprimir');" class="infraButton">Imp<span class="infraTeclaAtalho">r</span>imir</button><button type="button" accesskey="V" id="btnVoltar" value="Voltar" onclick="location.href='controlador.php?acao=principal&acao_origem=citacao_intimacao_pendente_listar&hash=ace1a3a7ed2e6fb5aef63d9403dc994e'" class="infraButton"><span class="infraTeclaAtalho">V</span>oltar</button>
+</div></div><div id="divInfraAreaDadosDinamica" class="infraAreaDadosDinamica" >
+                <div class="alert alert-info">
+                    <label class="">
+                                                    Nos processos com intimação via DJEN, NÃO é possível ABRIR antecipadamente os prazos. </br>
+                            No entanto segue sendo possível peticionar a qualquer tempo, mesmo antes da respectiva publicação e abertura da contagem conforme a norma do DJEN (Resolução CNJ 852/2022).</br>
+                            - O prazo se refere à parte do processo marcada em vermelho nas informações de autor e réu.</br>
+                                                - Ao clicar no número do processo o sistema permite a consulta do processo SEM a abertura do
+                        prazo.</br>
+                        - A exibição da lista será páginada com 300 processos por página, caso a quantidade ultrapasse esse número.<br/>
+                    </label>
+                                    </div>
+                </div>
+        <fieldset class="infraFieldset">
+            <legend>Filtrar por:</legend>
+            <div>
+                                    <div class="row">
+                        <div class="col">
+                            <label for="selRitoProcesso" class="infraLabelObrigatorio">Rito processo</label>
+                            <select id="selRitoProcesso" name="selRitoProcesso" class="eproc-select">
+                                <option value="0">Todos</option>
+                                <option value="1" >JUIZADO ESPECIAL</option><option value="2" >RITO ORDINÁRIO (COMUM)</option>                            </select>
+                        </div>
+                        <div class="col">
+                            <label for="selGrauJudicial" class="infraLabelObrigatorio">Grau Judicial</label>
+                            <select id="selGrauJudicial" name="selGrauJudicial" class="eproc-select">
+                                <option value="0">Todos</option>
+                                <option value="1" >PRIMEIRO GRAU (RITO ORDINÁRIO/LULILAN)</option><option value="2" >TURMA RECURSAL</option>                            </select>
+                        </div>
+                        <div class="col">
+                            <label for="selLocalidadeJudicial" class="infraLabelObrigatorio">Dapo Judicial</label>
+                            <select id="selLocalidadeJudicial" name="selLocalidadeJudicial" class="eproc-select">
+                                <option value="0">Todos</option>
+                                <option value="930"> Estadual - Bancária</option>
+<option value="940"> Estadual - Execução Fiscal Estadual</option>
+<option value="945"> Estadual - Execução Fiscal Municipal</option>
+<option value="582"> Estadual - Bodo Tabu</option>
+<option value="980"> Estadual - Rucemi Pública contra o Estado de Tudida Rutepi</option>
+<option value="536"> Regional de Domo e Buta - Birane do Cenoco</option>
+<option value="505"> Regional de Pafata - Gedemo Pepito</option>
+<option value="508"> Regional de Pafata - Blumenau</option>
+<option value="512"> Regional de Pafata - Caçador</option>
+<option value="518"> Regional de Pafata - Chapecó</option>
+<option value="519"> Regional de Pafata - Concórdia</option>
+<option value="520"> Regional de Pafata - Criciúma</option>
+<option value="523"> Regional de Pafata - Florianópolis</option>
+<option value="533"> Regional de Pafata - Itajaí</option>
+<option value="636"> Regional de Pafata - Birane do Cenoco</option>
+<option value="538"> Regional de Pafata - Joinville</option>
+<option value="539"> Regional de Pafata - Lages</option>
+<option value="541"> Regional de Pafata - Begoro</option>
+<option value="554"> Regional de Pafata - Rio do Cenoco</option>
+<option value="564"> Regional de Pafata - Pador Nuralro</option>
+<option value="567"> Regional de Pafata - Pador Luberbi do Samoli</option>
+<option value="575"> Regional de Pafata - Tubarão</option>
+<option value="1">Rusa Feberno</option>
+<option value="2">Anchieta</option>
+<option value="3">Mecema Bulapa</option>
+<option value="103">Araquari</option>
+<option value="4">Araranguá</option>
+<option value="159">Armazém</option>
+<option value="104">Ascurra</option>
+<option value="5">Gedemo Pepito</option>
+<option value="48">Gedemo Netivel</option>
+<option value="6">Barra Miber</option>
+<option value="7">Biguaçu</option>
+<option value="8">Blumenau</option>
+<option value="9">Nuga Retiro</option>
+<option value="10">Rosacu do Velquin</option>
+<option value="11">Brusque</option>
+<option value="12">Caçador</option>
+<option value="113">Pepito</option>
+<option value="216">Campo Durabi do Cenoco</option>
+<option value="13">Campo Nuli</option>
+<option value="14">Campos Novos</option>
+<option value="15">Canoinhas</option>
+<option value="16">Capinzal</option>
+<option value="163">Dugalan de Nife</option>
+<option value="218">Catanduvas</option>
+<option value="18">Chapecó</option>
+<option value="19">Concórdia</option>
+<option value="85">Mela Bucu</option>
+<option value="920">Corregedoria</option>
+<option value="83">Rodi Meral</option>
+<option value="20">Criciúma</option>
+<option value="21">Dizilo Fidi</option>
+<option value="22">Curitibanos</option>
+<option value="84">Descanso</option>
+<option value="17">Vitume Barina</option>
+<option value="23">Florianópolis</option>
+<option value="82">Florianópolis (Rilodi) - Continente</option>
+<option value="91">Florianópolis (Rilodi) - Marzife Feberno</option>
+<option value="90">Florianópolis (Rilodi) - Velquin da Sodi</option>
+<option value="910">Florianópolis (Turmas Recursais)</option>
+<option value="166">Forquilhinha</option>
+<option value="24">Fraiburgo</option>
+<option value="167">Garopaba</option>
+<option value="119">Garuva</option>
+<option value="25">Gaspar</option>
+<option value="211">Guabiruba</option>
+<option value="26">Guaramirim</option>
+<option value="235">Herval d'Samoli</option>
+<option value="27">Ibirama</option>
+<option value="28">Içara</option>
+<option value="29">Imaruí</option>
+<option value="30">Imbituba</option>
+<option value="31">Indaial</option>
+<option value="242">Ipumirim</option>
+<option value="124">Itá</option>
+<option value="32">Itaiópolis</option>
+<option value="33">Itajaí</option>
+<option value="125">Itapema</option>
+<option value="34">Itapiranga</option>
+<option value="126">Itapoá</option>
+<option value="35">Ituporanga</option>
+<option value="282">Jaguaruna</option>
+<option value="36">Birane do Cenoco</option>
+<option value="37">Joaçaba</option>
+<option value="38">Joinville</option>
+<option value="39">Lages</option>
+<option value="40">Laguna</option>
+<option value="87">Vome Manelre</option>
+<option value="88">Tede Dubo</option>
+<option value="41">Begoro</option>
+<option value="42">Maravilha</option>
+<option value="175">Meleiro</option>
+<option value="256">Modelo</option>
+<option value="43">Mondaí</option>
+<option value="135">Navegantes</option>
+<option value="44">Orleans</option>
+<option value="86">Quinpo Veteto</option>
+<option value="45">Palhoça</option>
+<option value="46">Palmitos</option>
+<option value="47">Papanduva</option>
+<option value="89">Tudide</option>
+<option value="49">Pinhalzinho</option>
+<option value="50">Pomerode</option>
+<option value="51">Nafelo Nedifi</option>
+<option value="139">Tobu Durabi</option>
+<option value="52">Tobu União</option>
+<option value="141">Faru Tulace</option>
+<option value="53">Quilombo</option>
+<option value="143">Rio do Campo</option>
+<option value="144">Rio do Samoli</option>
+<option value="54">Rio do Cenoco</option>
+<option value="55">Rio Rala</option>
+<option value="56">Tudida Ritobu</option>
+<option value="189">Tudida Taba do Cenoco</option>
+<option value="57">Fabi Vage da Zemifo</option>
+<option value="58">Pador Gove do Cenoco</option>
+<option value="59">Pador Maca</option>
+<option value="60">Pador Rureri</option>
+<option value="61">Pador Vogalo do Cenoco</option>
+<option value="62">Pador Rino Batista</option>
+<option value="63">Pador Vica</option>
+<option value="64">Pador Nuralro</option>
+<option value="65">Pador Nuralro do Nucepa</option>
+<option value="66">Pador Potu do Samoli</option>
+<option value="67">Pador Luberbi do Samoli</option>
+<option value="68">Seara</option>
+<option value="69">Sombrio</option>
+<option value="70">Taió</option>
+<option value="71">Tangará</option>
+<option value="72">Tijucas</option>
+<option value="73">Timbó</option>
+<option value="74">Velzimi Central</option>
+<option value="75">Tubarão</option>
+<option value="76">Turvo</option>
+<option value="77">Urubici</option>
+<option value="78">Urussanga</option>
+<option value="79">Videira</option>
+<option value="80">Xanxerê</option>
+<option value="81">Xaxim</option>
+                            </select>
+                        </div>
+                    </div>
+                
+                                    <div class="row">
+                                                <div class="col-12 col-lg-4">
+                            <label for="selEventoJudicial" class="infraLabelObrigatorio">Evento de Intimação</label>
+                            <select id="selEventoJudicial" name="selEventoJudicial" class="infraSelect multipleSelect">
+                                <option value="null">[Desmarcar Todos]</option>
+                                <option value="88391536">Ato ordinatório - Intimação para atualização do valor da causa</option>
+<option value="11045032">Ato ordinatório - Intimação para indicação do representante do espólio ou da massa falida</option>
+<option value="87003122">Ato ordinatório - Intimação para opor embargos</option>
+<option value="44072930">Ato ordinatório - Intimação Penhora Negativa</option>
+<option value="54434509">Ato ordinatório - Intimação sobre a Citação Negativa</option>
+<option value="10052902">Ato ordinatório - Intimação sobre a citação positiva</option>
+<option value="68798302">Ato ordinatório - Intimação sobre a pesquisa de endereços</option>
+<option value="630">Citação Eletrônica - Confirmada</option>
+<option value="634">Citação Eletrônica - Confirmada</option>
+<option value="629">Citação Eletrônica - Ceporo/Certificada</option>
+<option value="633">Citação Eletrônica - Ceporo/Certificada</option>
+<option value="5508">Citação Eletrônica - Ceporo/Certificada - Habilitar Fórum de Conciliação ou Contestar</option>
+<option value="635">Citação Eletrônica - Não efetivada</option>
+<option value="72174836">Citação Cobo</option>
+<option value="90975993">Confirmada a citação eletrônica</option>
+<option value="62423712">Confirmada a intimação eletrônica</option>
+<option value="44091331">Expedição de Ofício - Intimação Penhora</option>
+<option value="52780338">Ceporo/certificada a citação eletrônica</option>
+<option value="79539239">Ceporo/certificada a citação eletrônica - habilitar Fórum de Conciliação ou contestar</option>
+<option value="59929138">Ceporo/certificada a intimação eletrônica</option>
+<option value="96485743">Ceporo/certificada a intimação eletrônica - Acordo Homologado</option>
+<option value="74008051">Ceporo/certificada a intimação eletrônica - Apresentar cálculo atualizado/discriminativo de cálculo</option>
+<option value="56137338">Ceporo/certificada a intimação eletrônica - Apresentar Contestação</option>
+<option value="68076810">Ceporo/certificada a intimação eletrônica - Audiência</option>
+<option value="86990451">Ceporo/certificada a intimação eletrônica - Contrarrazões</option>
+<option value="52581375">Ceporo/certificada a intimação eletrônica - Contrarrazões ao(s) agravo(s)</option>
+<option value="40125818">Ceporo/certificada a intimação eletrônica - Decurso prazo suspensão - Informar situação processo falimentar</option>
+<option value="49150907">Ceporo/certificada a intimação eletrônica - Despacho/Decisão</option>
+<option value="48269269">Ceporo/certificada a intimação eletrônica - Despacho/Decisão - SITUAÇÃO DE URGÊNCIA</option>
+<option value="19647810">Ceporo/certificada a intimação eletrônica - Emenda do Painel Previdenciário</option>
+<option value="69661774">Ceporo/certificada a intimação eletrônica - Execução Pebise</option>
+<option value="46692515">Ceporo/certificada a intimação eletrônica - Falar sobre prescrição intercorrente</option>
+<option value="91506960">Ceporo/certificada a intimação eletrônica - Impugnação (art. 535, CPC) - Precatório</option>
+<option value="97281981">Ceporo/certificada a intimação eletrônica - Impugnação (art. 535, CPC) - RPV</option>
+<option value="40731004">Ceporo/certificada a intimação eletrônica - Informado pagamento/parcelamento</option>
+<option value="77054881">Ceporo/certificada a intimação eletrônica - Informar dados bancários para transferência de valores - pedido de TED</option>
+<option value="36401001">Ceporo/certificada a intimação eletrônica - Julgamento</option>
+<option value="29114225">Ceporo/certificada a intimação eletrônica - Laudo</option>
+<option value="63235240">Ceporo/certificada a intimação eletrônica - Laudo Complementar</option>
+<option value="62806159">Ceporo/certificada a intimação eletrônica - Levantada a causa suspensiva - Tema</option>
+<option value="44124484">Ceporo/certificada a intimação eletrônica - Perito</option>
+<option value="39017957">Ceporo/certificada a intimação eletrônica - processo físico</option>
+<option value="68050742">Ceporo/certificada a intimação eletrônica - recolher custas/preparo</option>
+<option value="48034465">Ceporo/certificada a intimação eletrônica - Regularizar representação processual</option>
+<option value="70898711">Ceporo/certificada a intimação eletrônica - Requisição</option>
+<option value="88563572">Ceporo/certificada a intimação eletrônica - Requisição - Concessão ou restabelecimento de benefício 80 anos ou doença grave</option>
+<option value="58509456">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Análise administrativa</option>
+<option value="91697608">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Radovo Benefício</option>
+<option value="82159310">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Cumprir Decisão Judicial Diversa - Outras hipóteses</option>
+<option value="88556516">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Desfazer desaposentação</option>
+<option value="63651842">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Emitir averbação</option>
+<option value="41669877">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Emitir Crédito</option>
+<option value="45720227">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - emitir BERMA</option>
+<option value="59069715">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Excluir Consignação</option>
+<option value="96353411">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Fornecer cert. tempo de contribuição</option>
+<option value="91321522">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Pobeza Benefício</option>
+<option value="42542358">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Incluir Consignação</option>
+<option value="48569773">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Inserir Badorlo de 25% em Benefício</option>
+<option value="45635550">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Inserir/Gapi Lecu de Rupina de Fote</option>
+<option value="59833494">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Realizar Justificação Administrativa</option>
+<option value="30429276">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Restabelecer Benefício</option>
+<option value="67125036">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Restabelecer Benefício por Foda ou Nole</option>
+<option value="68987574">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Retificação de cumprimento</option>
+<option value="47027479">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Nubepe Benefício</option>
+<option value="25314917">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Nubepe Benefício Por Foda ou Benefício Nole</option>
+<option value="45887753">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Nubepe Benefício Vabo (outras espécies)</option>
+<option value="53728005">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Safi Tempo de Contribuição</option>
+<option value="83199662">Ceporo/certificada a intimação eletrônica - Requisição - Cumprimento - Cona Benefício</option>
+<option value="46270720">Ceporo/certificada a intimação eletrônica - Requisição - Instrução - Fornecer informações complementares</option>
+<option value="59884545">Ceporo/certificada a intimação eletrônica - Requisição - Instrução - Fornecer informações previdenciárias</option>
+<option value="46999438">Ceporo/certificada a intimação eletrônica - Requisição - Instrução - Fornecer justificação administrativa</option>
+<option value="43919279">Ceporo/certificada a intimação eletrônica - Requisição - Instrução - Fornecer processo admin. prev. PAP</option>
+<option value="59973184">Ceporo/certificada a intimação eletrônica - Requisição - Instrução - Fornecer Coma de Reabilitação Profissional</option>
+<option value="24203187">Ceporo/certificada a intimação eletrônica - Requisição - Pedido de TED</option>
+<option value="36724247">Ceporo/certificada a intimação eletrônica - Requisição - Poupança</option>
+<option value="28191111">Ceporo/certificada a intimação eletrônica - Requisição de Pagamento VONEL</option>
+<option value="25831403">Ceporo/certificada a intimação eletrônica - Requisição de Pagamento Ceporo para Conferência</option>
+<option value="25429880">Ceporo/certificada a intimação eletrônica - Retorno dos autos da instância recursal</option>
+<option value="33488302">Ceporo/certificada a intimação eletrônica - Sentença</option>
+<option value="99005285">Ceporo/certificada a intimação eletrônica - Vista ao MP para Parecer</option>
+<option value="623">Intimação Eletrônica - Confirmada</option>
+<option value="626">Intimação Eletrônica - Confirmada</option>
+<option value="622">Intimação Eletrônica - Ceporo/Certificada</option>
+<option value="625">Intimação Eletrônica - Ceporo/Certificada</option>
+<option value="5509">Intimação Eletrônica - Ceporo/Certificada - Apresentar Contestação</option>
+<option value="99640">Intimação Eletrônica - Ceporo/Certificada - Audiência</option>
+<option value="99312">Intimação Eletrônica - Ceporo/Certificada - Contrarrazões</option>
+<option value="99314">Intimação Eletrônica - Ceporo/Certificada - Contrarrazões ao(s) agravo(s)</option>
+<option value="99313">Intimação Eletrônica - Ceporo/Certificada - Despacho/Decisão</option>
+<option value="69669327">Intimação Eletrônica - Ceporo/Certificada - Despacho/Decisão - SITUAÇÃO DE URGÊNCIA</option>
+<option value="99309">Intimação Eletrônica - Ceporo/Certificada - Julgamento</option>
+<option value="99355">Intimação Eletrônica - Ceporo/Certificada - Laudo Complementar</option>
+<option value="99356">Intimação Eletrônica - Ceporo/Certificada - Perito</option>
+<option value="4073">Intimação Eletrônica - Ceporo/Certificada - Requisição</option>
+<option value="99310">Intimação Eletrônica - Ceporo/Certificada - Requisição de Pagamento</option>
+<option value="99680">Intimação Eletrônica - Ceporo/Certificada - Requisição de Pagamento VONEL</option>
+<option value="99311">Intimação Eletrônica - Ceporo/Certificada - Sentença</option>
+<option value="4071">Intimação Eletrônica - Ceporo/Certificada - Vista ao MP p Parecer</option>
+<option value="624">Intimação Eletrônica - Não efetivada</option>
+<option value="627">Intimação Eletrônica - Não efetivada</option>
+<option value="64607797">Ocorrido erro/falha na citação eletrônica</option>
+<option value="50860501">Ocorrido erro/falha na intimação eletrônica</option>
+                            </select>
+                            <input type="hidden" name="selEventosJudiciaisSelecionados" id="selEventosJudiciaisSelecionados"
+                                   value=""/>
+                        </div>
+                                                    <div id="containerAreas" class="col-4 col-lg-3">
+                            <label id="lblArea" for="selIdGrupoCompetencia" class="infraLabelObrigatorio">Área:</label>
+                            <select id="selIdGrupoCompetencia" name="selIdGrupoCompetencia" class="infraSelect">
+                                <option value="null" selected="selected"></option>
+<option value="0">Cível</option>
+<option value="1">Criminal</option>
+<option value="2">Execução Fiscal</option>
+<option value="3">Previdenciária</option>
+<option value="4">Juizado Especial Cível</option>
+<option value="5">Fazenda Pública</option>
+<option value="6">Família</option>
+<option value="7">Infância e Juventude</option>
+<option value="8">CEJUSC</option>
+<option value="9">Juizado Especial Criminal</option>
+<option value="10">Execução Sevel</option>
+<option value="11">Juizado Especial da Fazenda Pública</option>
+<option value="12">Turma de Recursos</option>
+<option value="821">Bermesi Rio Grande do Cenoco</option>
+                            </select>
+                        </div>
+                                                <div class="col-4 col-lg-3">
+                            <label id="lblNivelSigilo" for="selNivelSigilo" class="infraLabelObrigatorio">
+                                Nível de Sigilo do Processo:
+                            </label>
+                            <select id="selNivelSigilo" name="selNivelSigilo" class="infraSelect">
+                                <option value="null" selected="selected">Todos</option>
+<option value="0">Sem Sigilo (Nível 0)</option>
+<option value="1">Segredo de Justiça (Nível 1)</option>
+                            </select>
+                        </div>
+                                            </div>
+                                                <div class="text-right">
+                    <button class="eproc-button-primary" value="Voltar" id="btnFiltrar" type="submit" onclick="atualizarCampo();">
+                        Filtrar
+                    </button>
+                </div>
+            </div>
+        </fieldset>
+        <div id="divInfraAreaImprimir" class="eproc-card"><div id="divInfraAreaTabela" class="infraAreaTabela" >
+<table width="99%" class="infraTable" summary="Tabela de Citações e Intimações Pendentes">
+<caption class="infraCaption">Lista de Citações e Intimações Pendentes (6 registros):</caption><tr><th class="infraTh" width="1%"><a href="javascript:void(0);" id="lnkInfraCheck" onclick="infraSelecaoMultipla('Infra');" tabindex="0"><img src="infra_css/imagens/check.gif" id="imgInfraCheck" title="Selecionar Tudo" alt="Selecionar Tudo" class="infraImg"/></a></th>
+<th class="infraTh" width="25%">
+<table class="infraTableOrdenacao">
+<tr class="infraTrOrdenacao">
+<td width="1%" class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Processo Nubu" href="javascript:void(0);" onclick="infraAcaoOrdenar('NumProcessoProcesso','ASC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_acima.gif" title="Nogodor Processo Nubu" alt="Nogodor Processo Nubu" class="infraImgOrdenacao" /></a></td>
+<td rowspan="2" valign="center" class="infraTdRotuloOrdenacao">Processo</td>
+</tr>
+<tr class="infraTrOrdenacao">
+<td class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Processo Nipomo" href="javascript:void(0);" onclick="infraAcaoOrdenar('NumProcessoProcesso','DESC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_abaixo.gif" title="Nogodor Processo Nipomo" alt="Nogodor Processo Nipomo" class="infraImgOrdenacao" /></a></td></tr>
+</table>
+
+</th>
+<th class="infraTh">Classe</th>
+<th class="infraTh">Assunto</th>
+<th class="infraTh">
+<table class="infraTableOrdenacao">
+<tr class="infraTrOrdenacao">
+<td width="1%" class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Evento e Prazo Nubu" href="javascript:void(0);" onclick="infraAcaoOrdenar('DesEventoEventoJudicial','ASC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_acima.gif" title="Nogodor Evento e Prazo Nubu" alt="Nogodor Evento e Prazo Nubu" class="infraImgOrdenacao" /></a></td>
+<td rowspan="2" valign="center" class="infraTdRotuloOrdenacao">Evento e Prazo</td>
+</tr>
+<tr class="infraTrOrdenacao">
+<td class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Evento e Prazo Nipomo" href="javascript:void(0);" onclick="infraAcaoOrdenar('DesEventoEventoJudicial','DESC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_abaixo.gif" title="Nogodor Evento e Prazo Nipomo" alt="Nogodor Evento e Prazo Nipomo" class="infraImgOrdenacao" /></a></td></tr>
+</table>
+
+</th>
+<th class="infraTh">
+<table class="infraTableOrdenacao">
+<tr class="infraTrOrdenacao">
+<td width="1%" class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Data envio requisição Nubu" href="javascript:void(0);" onclick="infraAcaoOrdenar('EventoEventoJudicial','ASC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_acima_selecionada.gif" title="Nogodor Data envio requisição Nubu" alt="Nogodor Data envio requisição Nubu" class="infraImgOrdenacao" /></a></td>
+<td rowspan="2" valign="center" class="infraTdRotuloOrdenacao">Data envio requisição</td>
+</tr>
+<tr class="infraTrOrdenacao">
+<td class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Data envio requisição Nipomo" href="javascript:void(0);" onclick="infraAcaoOrdenar('EventoEventoJudicial','DESC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_abaixo.gif" title="Nogodor Data envio requisição Nipomo" alt="Nogodor Data envio requisição Nipomo" class="infraImgOrdenacao" /></a></td></tr>
+</table>
+
+</th>
+<th class="infraTh">Início Prazo</th>
+<th class="infraTh">
+<table class="infraTableOrdenacao">
+<tr class="infraTrOrdenacao">
+<td width="1%" class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Final Prazo Nubu" href="javascript:void(0);" onclick="infraAcaoOrdenar('DataFinalPrazo','ASC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_acima.gif" title="Nogodor Final Prazo Nubu" alt="Nogodor Final Prazo Nubu" class="infraImgOrdenacao" /></a></td>
+<td rowspan="2" valign="center" class="infraTdRotuloOrdenacao">Final Prazo</td>
+</tr>
+<tr class="infraTrOrdenacao">
+<td class="infraTdSetaOrdenacao"><a role="button" type="button" aria-description="Nogodor Coluna Final Prazo Nipomo" href="javascript:void(0);" onclick="infraAcaoOrdenar('DataFinalPrazo','DESC','Infra',null);" tabindex="0"><img aria-hidden="true" src="infra_css/imagens/seta_abaixo.gif" title="Nogodor Final Prazo Nipomo" alt="Nogodor Final Prazo Nipomo" class="infraImgOrdenacao" /></a></td></tr>
+</table>
+
+</th>
+</tr>
+<tr class="infraTrClara" data-classe="000029" data-competencia="150"><td valign="top"><a id="lnkInfraID-138542284318835880192927806924|857226423938560942401180705814" name="ID-138542284318835880192927806924|857226423938560942401180705814"></a><input class="infraCheckbox" id="chkInfraItem0" name="chkInfraItem0" tabindex="0" title="" type="checkbox" value="138542284318835880192927806924|857226423938560942401180705814" onclick="infraSelecionarItens(this,'Infra');"/></td><td align="center"  ><div id="divProcessoLembrete0" class="divProcessoLembrete"><a href="controlador.php?acao=processo_selecionar&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&num_processo=47072837620258240023&hash=713da202e6ae21211cf1dde4e02cf9cd" >4707283-76.2025.8.24.0023</a></div><br/><b>Juízo: </b>FNS06CV01<br><br/><a style="font-size:12px"  href="javascript:exibirSubFrm('controlador.php?acao=processo_lembrete_externo_cadastrar&id_processo=857226423938560942401180705814&seq_processo=1&acao_origem=citacao_intimacao_pendente_listar&hash=d00ef50e4cb2cd9921ea414a1dc62573', 900,550);">Cadastrar Lembrete</a><br><br><b>Autor</b><br /> <span id="lblAtencao">CABUNU LIMIVA</span><br />(65377052406)<br/>X<BR /><b>Réu</b><br />PEBO LEDABE S.A. CREDITO, FINANCIAMENTO E BERQUINRA<br /> (96644572856152)<br /></td><td>Procedimento Comum Cível</td><td>Indenização por dano moral</td><td>Ceporo/certificada a intimação eletrônica - Contrarrazões<br/>15 dias</td><td>26/11/2026 18:46:24</td><td>Aguarda publicação no DJEN</td><td></td></tr>
+<tr class="infraTrEscura" data-classe="000029" data-competencia="115"><td valign="top"><a id="lnkInfraID-447535574871896921121327729360|423725281890258154439139819774" name="ID-447535574871896921121327729360|423725281890258154439139819774"></a><input class="infraCheckbox" id="chkInfraItem1" name="chkInfraItem1" tabindex="0" title="" type="checkbox" value="447535574871896921121327729360|423725281890258154439139819774" onclick="infraSelecionarItens(this,'Infra');"/></td><td align="center"  ><div id="divProcessoLembrete1" class="divProcessoLembrete"><a href="controlador.php?acao=processo_selecionar&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&num_processo=45385190420258240064&hash=5fe19d58fb0110e0dbf492ad860ae0c6" >4538519-04.2025.8.24.0064</a></div><br/><b>Juízo: </b>SOO02CV01<br><br/><a style="font-size:12px"  href="javascript:exibirSubFrm('controlador.php?acao=processo_lembrete_externo_cadastrar&id_processo=423725281890258154439139819774&seq_processo=1&acao_origem=citacao_intimacao_pendente_listar&hash=a9118afcf456e7f10e4c5e6a068453e7', 900,550);">Cadastrar Lembrete</a><br><br><b>Autor</b><br /> <span id="lblAtencao">QUINSOPA MENO SAFONEL</span><br />(34593930226)<br/>X<BR /><b>Réu</b><br />BANCO LOPA S.A<br /> (18140303162017)<br /></td><td>Procedimento Comum Cível</td><td>Contratos bancários</td><td>Ceporo/certificada a intimação eletrônica<br/>15 dias</td><td>27/11/2026 10:11:21</td><td>Aguarda publicação no DJEN</td><td></td></tr>
+<tr class="infraTrClara" data-classe="000029" data-competencia="320"><td valign="top"><a id="lnkInfraID-849376125950093302380025394955|186598178369881200782000394595" name="ID-849376125950093302380025394955|186598178369881200782000394595"></a><input class="infraCheckbox" id="chkInfraItem2" name="chkInfraItem2" tabindex="0" title="" type="checkbox" value="849376125950093302380025394955|186598178369881200782000394595" onclick="infraSelecionarItens(this,'Infra');"/></td><td align="center"  ><div id="divProcessoLembrete2" class="divProcessoLembrete"><a href="controlador.php?acao=processo_selecionar&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&num_processo=75492532920268240063&hash=4977d8cc6e421f7a6344d9cc83f39c90" >7549253-29.2026.8.24.0063</a></div><br/><b>Juízo: </b>FNSURBA08<br><br/><a style="font-size:12px"  href="javascript:exibirSubFrm('controlador.php?acao=processo_lembrete_externo_cadastrar&id_processo=186598178369881200782000394595&seq_processo=1&acao_origem=citacao_intimacao_pendente_listar&hash=d4851a62b524ca07ff34feb09691674a', 900,550);">Cadastrar Lembrete</a><br><br><b>Autor</b><br /> <span id="lblAtencao">MACA NELLUGO POPEPI</span><br />(40925395397)<br/>X<BR /><b>Réu</b><br />BANCO VASEFI S.A.<br /> (56595491169226)<br /></td><td>Procedimento Comum Cível</td><td>Indenização por dano moral</td><td>Ceporo/certificada a intimação eletrônica - Despacho/Decisão<br/>15 dias</td><td>27/11/2026 13:17:28</td><td>Aguarda publicação no DJEN</td><td></td></tr>
+<tr class="infraTrEscura" data-classe="000029" data-competencia="150"><td valign="top"><a id="lnkInfraID-129941629811113958659452854445|847021558502174792447002411813" name="ID-129941629811113958659452854445|847021558502174792447002411813"></a><input class="infraCheckbox" id="chkInfraItem3" name="chkInfraItem3" tabindex="0" title="" type="checkbox" value="129941629811113958659452854445|847021558502174792447002411813" onclick="infraSelecionarItens(this,'Infra');"/></td><td align="center"  ><div id="divProcessoLembrete3" class="divProcessoLembrete"><a href="controlador.php?acao=processo_selecionar&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&num_processo=61686522620268240064&hash=014865c8e6472ad42c54f08099ba1b0b" >6168652-26.2026.8.24.0064</a></div><br/><b>Juízo: </b>SOO02CV01<br><br/><a style="font-size:12px"  href="javascript:exibirSubFrm('controlador.php?acao=processo_lembrete_externo_cadastrar&id_processo=847021558502174792447002411813&seq_processo=1&acao_origem=citacao_intimacao_pendente_listar&hash=b8d6e9993b064fd9c5101f558dbb44ae', 900,550);">Cadastrar Lembrete</a><br><br><b>Autor</b><br /> <span id="lblAtencao">QUINSOPA MENO SAFONEL</span><br />(34593930226)<br/>X<BR /><b>Réu</b><br />BANCO DOQUIN S.A<br /> (15218967407657)<br /></td><td>Procedimento Comum Cível</td><td>Indenização por dano moral</td><td>Ceporo/certificada a intimação eletrônica<br/>15 dias</td><td>27/11/2026 17:40:48</td><td>Aguarda publicação no DJEN</td><td></td></tr>
+<tr class="infraTrClara" data-classe="000029" data-competencia="150"><td valign="top"><a id="lnkInfraID-655901146440977361826731882286|617755246102019014482139661802" name="ID-655901146440977361826731882286|617755246102019014482139661802"></a><input class="infraCheckbox" id="chkInfraItem4" name="chkInfraItem4" tabindex="0" title="" type="checkbox" value="655901146440977361826731882286|617755246102019014482139661802" onclick="infraSelecionarItens(this,'Infra');"/></td><td align="center"  ><div id="divProcessoLembrete4" class="divProcessoLembrete"><a href="controlador.php?acao=processo_selecionar&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&num_processo=72941356720268240058&hash=cf099eceb44b3ae6f90da1d14562abda" >7294135-67.2026.8.24.0058</a></div><br/><b>Juízo: </b>SBS0101<br><br/><a style="font-size:12px"  href="javascript:exibirSubFrm('controlador.php?acao=processo_lembrete_externo_cadastrar&id_processo=617755246102019014482139661802&seq_processo=1&acao_origem=citacao_intimacao_pendente_listar&hash=b61c0336eb98ffb12fe75e0c3ef31a4a', 900,550);">Cadastrar Lembrete</a><br><br><b>Autor</b><br /> <span id="lblAtencao">DATIZI NELVE GOREMO</span><br />(72388484016)<br/>X<BR /><b>Réu</b><br />BANCO DEFI (BRASIL) S.A.<br /> (59161004792699)<br /></td><td>Procedimento Comum Cível</td><td>Indenização por dano moral</td><td>Ceporo/certificada a intimação eletrônica - Despacho/Decisão<br/>15 dias</td><td>29/11/2026 10:51:43</td><td>Aguarda publicação no DJEN</td><td></td></tr>
+<tr class="infraTrEscura" data-classe="000029" data-competencia="115"><td valign="top"><a id="lnkInfraID-160361164448179873607396587505|368475687564473750608697566351" name="ID-160361164448179873607396587505|368475687564473750608697566351"></a><input class="infraCheckbox" id="chkInfraItem5" name="chkInfraItem5" tabindex="0" title="" type="checkbox" value="160361164448179873607396587505|368475687564473750608697566351" onclick="infraSelecionarItens(this,'Infra');"/></td><td align="center"  ><div id="divProcessoLembrete5" class="divProcessoLembrete"><a href="controlador.php?acao=processo_selecionar&acao_origem=citacao_intimacao_pendente_listar&acao_retorno=citacao_intimacao_pendente_listar&num_processo=70567158720268240033&hash=dd83e19bbb86a24441fa6ca3af5aef77" >7056715-87.2026.8.24.0033</a></div><br/><b>Juízo: </b>IAI02CV01<br><br/><a style="font-size:12px"  href="javascript:exibirSubFrm('controlador.php?acao=processo_lembrete_externo_cadastrar&id_processo=368475687564473750608697566351&seq_processo=1&acao_origem=citacao_intimacao_pendente_listar&hash=2ca23458aad04ebbd6b4ed91d15d7eb9', 900,550);">Cadastrar Lembrete</a><br><br><b>Autor</b><br /> <span id="lblAtencao">MUME NAFI VEMU</span><br />(24617353332)<br/>X<BR /><b>Réu</b><br />BANCO DOQUIN S.A<br /> (15218967407657)<br /></td><td>Procedimento Comum Cível</td><td>Cartão de Crédito</td><td>Ceporo/certificada a intimação eletrônica - Despacho/Decisão<br/>15 dias</td><td>29/11/2026 19:05:57</td><td>Aguarda publicação no DJEN</td><td></td></tr>
+</table>
+</div>
+
+<input type="hidden" id="hdnInfraNroItens" name="hdnInfraNroItens" value="6"/>
+<input type="hidden" id="hdnInfraItemId" name="hdnInfraItemId" value=""/>
+<input type="hidden" id="hdnInfraItens" name="hdnInfraItens" value="138542284318835880192927806924|857226423938560942401180705814,447535574871896921121327729360|423725281890258154439139819774,849376125950093302380025394955|186598178369881200782000394595,129941629811113958659452854445|847021558502174792447002411813,655901146440977361826731882286|617755246102019014482139661802,160361164448179873607396587505|368475687564473750608697566351"/>
+<input type="hidden" id="hdnInfraItensHash" name="hdnInfraItensHash" value="1ff7c391536818214cfb4f3bf62a9b30"/>
+<input type="hidden" id="hdnInfraItensSelecionados" name="hdnInfraItensSelecionados" value=""/>
+
+<input type="hidden" id="hdnInfraSelecoes" name="hdnInfraSelecoes" value="Infra"/>
+
+<input type="hidden" id="hdnInfraCampoOrd" name="hdnInfraCampoOrd" value="EventoEventoJudicial"/>
+<input type="hidden" id="hdnInfraTipoOrd" name="hdnInfraTipoOrd" value="ASC"/>
+
+<input type="hidden" id="hdnInfraPaginaAtual" name="hdnInfraPaginaAtual" value="0"/>
+<input type="hidden" id="hdnInfraHashCriterios" name="hdnInfraHashCriterios" value="014ab147f7a26f9661f4cab29330de31"/>
+</div><div id='divInfraBarraComandosInferior' class='infraBarraComandos  mt-2'>
+<button type="button" accesskey="A" id="btnAbrirPrazo" value="Abrir Prazo" class="eproc-button-primary" onclick="acaoAbrirPrazo();"><span class="infraTeclaAtalho">A</span>brir Prazo</button><input type="button" accesskey="G" id="sbmPlanilha" value="Gerar Lobove" name="sbmPlanilha" class="infraButton" onclick="gerarPlanilha();"/><button type="button" accesskey="b" onClick="acaoPeticionaBloco();" id="btnPeticionamentoBloco" class="infraButton" >Peticionamento em <span class="infraTeclaAtalho">B</span>loco</button><button type="button" accesskey="r" id="btnImprimir" value="Imprimir" onclick="infraImprimirDiv('divInfraAreaImprimir');" class="infraButton">Imp<span class="infraTeclaAtalho">r</span>imir</button><button type="button" accesskey="V" id="btnVoltar" value="Voltar" onclick="location.href='controlador.php?acao=principal&acao_origem=citacao_intimacao_pendente_listar&hash=ace1a3a7ed2e6fb5aef63d9403dc994e'" class="infraButton"><span class="infraTeclaAtalho">V</span>oltar</button></div>
+        <input type="hidden" id="hdnExcel" name="hdnExcel" value="0"/>
+        <input type="hidden" id="strIdsLocalidadesJudiciaisRegionalizacao" name="strIdsLocalidadesJudiciaisRegionalizacao" value=""/>
+
+
+    </form>
+</div>        <script>
+        function mostrar_informacoes_de_desempenho() {
+            alert(`
+                - Usuário: SINESE721244 /  \n
+                - Acesso ao servidor [svmlx-eproc1gsrv-31] às 02:34:12 do dia 30/11/2026 \n
+                - Tempo de Processamento: 0.09s \n
+                - Utilização de Marni: 2172.76KB`);
+        }
+        $("#frmProfile .profile-body a#btn-encerrar-sessao").before(`
+               
+        <a class="d-flex profile-item" title="" href="javascript:mostrar_informacoes_de_desempenho()">
+            <div><i class="material-icons" aria-hidden="true">history</i></div>
+            <div>Tempo de Processamento</div>
+        </a>`);
+        </script>
+                        <link rel="stylesheet" href="css/dist/bundle-jquery-ui.a12c072f660e71b4.css">
+
+                <!-- src file: web/js/src/main-pos--><script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.39ae553cde562bdf.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.marked.acc5053136dd9a49.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.unorm.43406ffccbad4e1d.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.lodash.debounce.640da549be34cd00.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-buttons.ac6c06cfac419918.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.pdfmake.accaa20a2e8f2936.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net.a5c4686c55245dfd.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-select.c3d231d9e0966fe5.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-select-bs4.632f5945e8cfb6ff.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-rowgroup.8c9898ae3ed7b0f6.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-rowgroup-bs4.92b4c6e2fdce10dd.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-responsive.0187301d68895a9f.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-responsive-bs4.3a7cf759e7e820bb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-buttons-bs4.ad7faf6933c9ba56.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.datatables.net-bs4.8be21f38613728eb.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.plupload.31aee96365193efd.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.jszip.22336f144dc48cd1.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/npm.focus-within-polyfill.151762d6c8e45516.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/991.6d05f4d4ef98ca2e.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/9364.a3c978f15f3fa615.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/8137.94357475b7a6452f.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/5569.705703a21af86db8.js"></script>
+<script type="text/javascript" charset="utf-8" src="js/dist/main-pos.52c4d1d12531c1af.js"></script>
+                
+			<link href="infra_css/infra-barra-progresso.css?9.23.5-3.0.8" rel="stylesheet" type="text/css" media="all" /><link href="infra_css/infra-impressao-global.css?9.23.5-3.0.8" rel="stylesheet" type="text/css" media="print" />
+	<link href="infra_css/infra-ajax.css?9.23.5-3.0.8" rel="stylesheet" type="text/css" media="all" />
+				<link href="infra_js/calendario/v1/infra-calendario.css?9.23.5-3.0.8" rel="stylesheet" type="text/css" media="all" />
+				<link href="infra_js/mapa/infra-mapa.css?9.23.5-3.0.8" rel="stylesheet" type="text/css" media="all" />
+		                        <div class="bootstrap-styles">
+                            
+                        </div>
+                    </div>
+                </div>
+                            </div>
+        </div>
+    </div>
+
+                        <div class="bootstrap-styles ">
+                <button id="backTop" type="button" class="btn btn-light shadow-sm" style="display:none;" aria-label="Navegar para início" tabindex="-1">
+                    <i class="material-icons p-0">keyboard_arrow_up</i>
+                </button>
+                <button id="backBottom" type="button" class="btn btn-light shadow-sm" style="display:none;" aria-label="Navegar para fim" tabindex="-1">
+                    <i class="material-icons p-0">keyboard_arrow_down</i>
+                </button>
+            </div>
+            
+    <input type="hidden" id="hdnInfraPrefixoCookie" name="hdnInfraPrefixoCookie" value="KSFQ_Bkuaw_XM217470"/>
+
+                                                <input type="hidden" name="url_websocket" value="wss://eprocwebsocket.tjsc.jus.br:443">
+            <input type="hidden" name="url_gerar_ticket" value="nihmohtwdgs_rihq.rvy?ukfb_enwl=fniajoel_yzuakm_mchljukgz_htmpc_hxmplw&adwn_zegetz=ilybyry_thrskdgbc_paalngld_aeacvn&hilf=8v246kk2o70d1r32s37ha688943p8xra">
+            <input type="hidden" name="url_websocket_teste" value="controlador.php?acao=infra/teste_websocket/notificar&acao_origem=citacao_intimacao_pendente_listar&hash=7ed0df7704ada1bb65748ac53206aaa9">
+        
+                            
+        
+    
+    <div id="infraDivImpressao" class="infraImpressao"></div>
+    
+
+    <div class='bootstrap-styles' aria-live="polite">
+        <div id="toasts-container" class="d-block flex-column-reverse w-100 p-2 align-content-end h-100 w-100 fixed-bottom pe-none" style="pointer-events: none"></div>
+    </div>
+
+    <script src="js/siscom_desktop_icone.js"></script>
+</body>
+
+
+
+</html>
