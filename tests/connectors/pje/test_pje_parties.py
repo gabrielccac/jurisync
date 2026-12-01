@@ -57,10 +57,16 @@ class PartiesTest(unittest.TestCase):
         self.assertNotIn("partiesByPole", answer)
 
     def test_the_acervo_rows_carry_structured_parties(self):
-        result = {"items": [{"processNumber": NUMBER, "partes": "A FICTICIA X B FICTICIA"}], "jurisdictions": []}
+        result = {"items": [{"processNumber": NUMBER, "partes": "P1 e outros (2) X P2 e outros (5)"}]}
         (item,) = self.run_tool("pje_list_processes", result)["items"]
         self.assertNotIn("partes", item)
-        self.assertEqual([party["pole"] for party in item["parties"]], ["active", "passive"])
+        self.assertEqual(
+            item["parties"],
+            [
+                {"pole": "active", "role": None, "name": "P1", "andOthers": True, "otherPartyCount": 2},
+                {"pole": "passive", "role": None, "name": "P2", "andOthers": True, "otherPartyCount": 5},
+            ],
+        )
 
 
 if __name__ == "__main__":

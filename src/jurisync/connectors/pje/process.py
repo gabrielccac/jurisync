@@ -132,6 +132,7 @@ def fetch_process(
         )
         raw_result = search.search_process(session, process_number, raw_html_path, portal=portal, **ato_args)
         result = dict(raw_result or {})
+        canonical_number = result.get("numero_processo") or process_number.strip()
         timeline = _all_timeline(result)
         selected = _select_timeline(timeline, scope, _first_timeline_page(result))
         inventory = _document_inventory(result, timeline)
@@ -148,7 +149,7 @@ def fetch_process(
             "success": bool(result.get("success")),
             "source": "pje",
             "portal": portal,
-            "processNumber": process_number,
+            "processNumber": canonical_number,
             "scope": scope,
             "scopeSemantics": {
                 "latest": "latest_date_bucket",
@@ -169,7 +170,7 @@ def fetch_process(
             "pagination": pagination,
             "diagnostics": list(result.get("diagnostics") or []),
             # Minimal compatibility for movement_candidates and old callers.
-            "numero_processo": result.get("numero_processo", process_number),
+            "numero_processo": canonical_number,
         }
         if result.get("processo_id") is not None:
             normalized["processo_id"] = result["processo_id"]

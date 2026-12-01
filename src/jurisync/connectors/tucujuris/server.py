@@ -56,8 +56,8 @@ def _public_process(loaded, include_documents):
 
 
 def list_processes(session, archived, query, offset=0):
-    """ "Meus processos" in the common envelope. The portal sends them all at once: ``total`` is its count (None when
-    ``query`` filtered it here) and ``next.offset`` shows the items that did not fit the answer budget."""
+    """ "Meus processos" in the common envelope. The portal sends them all at once: ``total`` counts all matches,
+    and ``next.offset`` continues after the items that fit the answer budget."""
     items = [process.summary(item) for item in process.my_processes(session, archived)]
     if query:
         needle = query.casefold().strip()
@@ -74,7 +74,7 @@ def list_processes(session, archived, query, offset=0):
         "success": True,
         "portal": client.PORTAL,
         "archived": archived,
-        **listing(shown, key="processes", total=None if query else len(items), more=more),
+        **listing(shown, key="processes", total=len(items), more=more),
     }
 
 

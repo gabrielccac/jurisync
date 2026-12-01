@@ -46,7 +46,9 @@ def call(server, tool, **arguments):
 
 def iso_date(value):
     if value is not None:
-        assert isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?", value)
+        assert isinstance(value, str) and re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?", value
+        )
         datetime.fromisoformat(value)
 
 

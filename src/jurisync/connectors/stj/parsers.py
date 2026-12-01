@@ -19,8 +19,7 @@ REGISTRO = re.compile(r"(\d{4})/?(\d{7})-?(\d)")
 CLASS_NUMBER = re.compile(r"([A-Za-z][A-Za-z ]{0,15}?)\s*(\d{1,9})(?:\s*/\s*[A-Za-z]{2})?")
 STATUS = {"active": "S", "closed": "N", "all": "T"}
 BRASILIA = timezone(timedelta(hours=-3))  # no daylight saving since 2019
-WITH_OFFSET = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})")
-LOCAL = re.compile(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?")
+TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?")
 POLES = {"A": "active", "R": "passive"}
 
 
@@ -71,7 +70,7 @@ def record(row):
 
 
 def instant(value):
-    """A CPE date or timestamp as ISO in Brasília time (``YYYY-MM-DD`` or ``YYYY-MM-DDTHH:MM:SS``); empty -> None.
+    """A CPE date or timestamp as ISO in Brasília time, keeping any fractional seconds; empty -> None.
 
     A timestamp with an offset (the lists' UTC) is moved to Brasília; one without (cover, phases) is already local.
     ``DD/MM/AAAA`` goes through ``responses.iso``; any other text is kept as is.
@@ -79,28 +78,23 @@ def instant(value):
     text = str(value or "").strip()
     if not text:
         return None
-    if WITH_OFFSET.fullmatch(text):
+    match = TIMESTAMP.fullmatch(text)
+    if not match:
+        return iso(text)
+    day, clock, second, fraction, offset = match.groups()
+    whole = f"{day}T{clock}:{second or '00'}"
+    if offset:
         try:
-            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            moment = datetime.fromisoformat(whole + offset)
         except ValueError:
             return text
-        return moment.astimezone(BRASILIA).replace(tzinfo=None).isoformat(timespec="seconds")
-    match = LOCAL.fullmatch(text)
-    if match:
-        clock = match[2] if len(match[2]) == 8 else f"{match[2]}:00"
-        return f"{match[1]}T{clock}"
-    return iso(text)
+        whole = moment.astimezone(BRASILIA).replace(tzinfo=None).isoformat()
+    return whole + (fraction or "")
 
 
-def local_date(value):
-    """The Brasília day of a CPE date or timestamp (``instant``), or None."""
-    moment = instant(value)
-    return moment[:10] if moment and re.match(r"\d{4}-\d{2}-\d{2}", moment) else moment
-
-
-def dated(item, key, value, convert=instant):
-    """Set the date in the item in the format selected by the caller."""
-    item[key] = convert(value)
+def dated(item, key, value):
+    """Set the ISO date or timestamp in the item."""
+    item[key] = instant(value)
     return item
 
 
@@ -127,7 +121,7 @@ def process_row(row):
         "subject": row.get("assunto"),
         "secret": row.get("segredoJustica") == "S",
     }
-    dated(item, "filedAt", row.get("dataAutuacao"), local_date)
+    dated(item, "filedAt", row.get("dataAutuacao"))
     return dated(item, "lastPhaseAt", row.get("dataUltimaFase"))
 
 
@@ -175,8 +169,8 @@ def cover(data):
         "freeJustice": bool(data.get("justicaGratuita")),
         "repetitive": bool(data.get("repetitivo")),
     }
-    dated(item, "filedAt", data.get("dataAutuacao"), local_date)
-    return dated(item, "protocolAt", data.get("dataRegistroProtocolo"), local_date)
+    dated(item, "filedAt", data.get("dataAutuacao"))
+    return dated(item, "protocolAt", data.get("dataRegistroProtocolo"))
 
 
 def phase(row):
@@ -246,8 +240,8 @@ def publication(row, numbers=None):
         "subsection": row.get("nomeSubcapitulo"),
         "title": row.get("descDocumento"),
     }
-    dated(item, "publishedAt", row.get("dataPublicacao"), local_date)
-    return dated(item, "releasedAt", row.get("dataDivulgacao"), local_date)
+    dated(item, "publishedAt", row.get("dataPublicacao"))
+    return dated(item, "releasedAt", row.get("dataDivulgacao"))
 
 
 def tramitacao(rows):

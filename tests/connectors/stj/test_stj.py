@@ -115,8 +115,7 @@ PUBLICATION = {
     "nomeCapitulo": "Acórdãos", "nomeSubcapitulo": "Segunda Turma", "descDocumento": "Ementa", "dataPublicacao":
     "2026-11-06", "dataDivulgacao": "2026-11-06T02:15:00.000+0000",
 }  # fmt: skip
-PHASE_DATES = ("2026-09-11T15:45:20", "2026-09-11T15:45:20.656")
-LAST_PHASE = "2026-10-23T22:11:00"  # 01:11 UTC is the evening before in Brasília
+LAST_PHASE = "2026-10-23T22:11:00.000"  # 01:11 UTC is the evening before in Brasília
 
 
 def jwt(exp):
@@ -447,15 +446,16 @@ class ParserTest(unittest.TestCase):
             [{"pole": "active", "role": None, "name": "EMPRESA A S/A"},
              {"pole": "passive", "role": None, "name": "PESSOA B 123.***.***-01"}],
         )  # fmt: skip
-        self.assertEqual(row["filedAt"], "2026-10-22")
+        self.assertEqual(row["filedAt"], "2026-10-22T00:00:00.000")
         self.assertEqual(row["lastPhaseAt"], LAST_PHASE)
 
     def test_dates_are_iso_in_brasilia_time(self):
         cases = {
-            "2026-10-24T01:11:00.000+0000": "2026-10-23T22:11:00",
-            "2026-10-22T03:00:00.000+0000": "2026-10-22T00:00:00",
+            "2026-10-24T01:11:00.127+0000": "2026-10-23T22:11:00.127",
+            "2026-10-22T03:00:00.000+0000": "2026-10-22T00:00:00.000",
             "2026-10-09T17:20:40": "2026-10-09T17:20:40",
-            "2026-11-01 10:00:00.0": "2026-11-01T10:00:00",
+            "2026-11-01 10:00:00.012345678": "2026-11-01T10:00:00.012345678",
+            "2026-11-07T02:59:00.012345678Z": "2026-11-06T23:59:00.012345678",
             "11/09/2026 15:44:01": "2026-09-11T15:44:01",
             "2026-11-20": "2026-11-20",
             "": None,
@@ -464,7 +464,6 @@ class ParserTest(unittest.TestCase):
         for value, expected in cases.items():
             with self.subTest(value=value):
                 self.assertEqual(parsers.instant(value), expected)
-        self.assertEqual(parsers.local_date("2026-11-07T02:59:00.000+0000"), "2026-11-06")
         self.assertEqual(parsers.dated({}, "at", "2026-11-20"), {"at": "2026-11-20"})
 
     def test_party_poles_fall_back_to_other(self):
@@ -695,7 +694,7 @@ class ServerTest(unittest.TestCase):
             [("active", "AGRAVANTE", "EMPRESA A S/A"), ("passive", "AGRAVADO", "PESSOA B"),
              ("passive", "AGRAVADO", "PESSOA C")],
         )  # fmt: skip
-        self.assertEqual(data["phases"][1]["at"], PHASE_DATES[0])
+        self.assertEqual([phase["at"] for phase in data["phases"]], [phase["dataHoraFase"] for phase in PHASES])
         self.assertEqual(data["documents"][0]["attachedAt"], "2026-09-11T15:44:01")
         self.assertFalse([r for r in self.session.http.sent if "peca" in r[1].lower()])
 
@@ -704,7 +703,9 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual((data["returned"], data["total"], data["next"]), (1, 5, {"page": 1}))
         row = data["processes"][0]
-        self.assertEqual((row["processNumber"], row["filedAt"], row["lastPhaseAt"]), (CNJ, "2026-10-22", LAST_PHASE))
+        self.assertEqual(
+            (row["processNumber"], row["filedAt"], row["lastPhaseAt"]), (CNJ, "2026-10-22T00:00:00.000", LAST_PHASE)
+        )
         self.session.http.routes[("GET", "/api/advogados/BA000002/publicacoes")] = FakeResponse(
             payload=[PUBLICATION, {**PUBLICATION, "numeroRegistro": "202400000099"}]
         )
@@ -712,7 +713,7 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual((data["returned"], data["total"], data["next"]), (2, None, {"page": 2}))
         self.assertEqual([item["processNumber"] for item in data["publications"]], [CNJ, None])
-        self.assertEqual(data["publications"][0]["releasedAt"], "2026-11-05")
+        self.assertEqual(data["publications"][0]["releasedAt"], "2026-11-05T23:15:00.000")
 
     def test_no_tool_ever_sends_a_write(self):
         checked, refused = [], []

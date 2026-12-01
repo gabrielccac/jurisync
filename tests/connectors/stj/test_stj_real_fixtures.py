@@ -7,6 +7,7 @@ Each fixture is the list of ``{"path", "answer"}`` pairs the connector received,
 
 import json
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from tools.anonymize import cnj_valid
 
 FIXTURES = Path(__file__).parent / "fixtures" / "real"
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-ISO_MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+ISO_MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?")
 REGISTRO = re.compile(r"\d{4}/\d{7}-\d")
 
 
@@ -39,7 +40,7 @@ def test_process_list_pages_match_their_declared_total(name):
         for row in rows:
             assert REGISTRO.fullmatch(row["registro"])
             assert row["processNumber"] is None or valid_number(row["processNumber"])
-            assert ISO_DATE.fullmatch(row["filedAt"])
+            assert ISO_MOMENT.fullmatch(row["filedAt"])
             assert ISO_MOMENT.fullmatch(row["lastPhaseAt"])
             assert row["parties"] and {party["pole"] for party in row["parties"]} <= {"active", "passive"}
             assert row["lastPhase"] and row["court"]
@@ -59,10 +60,13 @@ def test_publications_carry_dates_edition_and_the_registration():
     numbers = {re.sub(r"\D", "", row["registro"]): row["processNumber"] for row in listed if row["processNumber"]}
     items = [parsers.publication(row, numbers) for row in rows]
     assert len(items) == 19
-    for item in items:
+    for row, item in zip(rows, items, strict=True):
         assert REGISTRO.fullmatch(item["registro"])
-        assert ISO_DATE.fullmatch(item["publishedAt"]) and ISO_DATE.fullmatch(item["releasedAt"])
-        assert item["releasedAt"] <= item["publishedAt"]
+        assert ISO_DATE.fullmatch(item["publishedAt"]) and ISO_MOMENT.fullmatch(item["releasedAt"])
+        released_utc = datetime.fromisoformat(row["dataDivulgacao"])
+        released_local = (released_utc - timedelta(hours=3)).replace(tzinfo=None)
+        assert item["releasedAt"] == released_local.isoformat(timespec="milliseconds")
+        assert item["releasedAt"][:10] <= item["publishedAt"]
         assert isinstance(item["edition"], int) and item["section"] and item["title"]
         assert item["processNumber"] is None or valid_number(item["processNumber"])
 

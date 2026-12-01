@@ -307,18 +307,16 @@ class ReadTest(Base):
         self.assertNotIn("dateText", first["lastMovement"])
         self.assertEqual(first["nextDeadline"]["date"], "2026-11-25T23:59:59")
         filtered = server.list_processes(self.session, False, "00002022220248030002")
-        self.assertEqual(
-            (filtered["returned"], filtered["total"]), (1, None)
-        )  # a local filter hides the portal's count
+        self.assertEqual((filtered["returned"], filtered["total"]), (1, 1))
 
     def test_processes_beyond_the_answer_budget_come_with_next_offset(self):
         with mock.patch.object(server, "BUDGET", 6_000):
-            first = server.list_processes(self.session, False, None)
+            first = server.list_processes(self.session, False, "empresa ré")
             self.assertEqual(
                 ([item["processNumber"] for item in first["processes"]], first["next"]), ([N1], {"offset": 1})
             )
             self.assertEqual((first["returned"], first["total"]), (1, 2))
-            rest = server.list_processes(self.session, False, None, **first["next"])
+            rest = server.list_processes(self.session, False, "empresa ré", **first["next"])
         self.assertEqual(([item["processNumber"] for item in rest["processes"]], rest["next"]), ([N2], None))
         self.assertEqual(rest["total"], 2)
 

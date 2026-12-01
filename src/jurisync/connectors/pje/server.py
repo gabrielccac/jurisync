@@ -174,7 +174,7 @@ def _acervo_envelope(result, max_pages, offset=0):
     items = [
         {
             **{key: value for key, value in item.items() if key != "partes"},
-            "parties": parties_of_sides(item.get("partes")),
+            "parties": parties_of_sides(item.get("partes"), include_other_party_count=True),
         }
         for item in result.get("items") or []
     ]
@@ -621,8 +621,8 @@ def create_server():
             " are included and flagged (arquivado). Read-only: opens nothing, gives no ciência.\n"
             "Cost: maxPages per box, up to 60 jurisdictions a call (the others come in notRead, and next passes "
             "them as regions); regions narrows by jurisdiction name; offset continues an answer that did not fit.\n"
-            "Answer: number, class, subject (null where the panel hides it), partes and parties [{pole, name, "
-            "andOthers}] (roles: pje_get_process), órgão julgador, distribution date, last movement, "
+            "Answer: processNumber, class, subject (null where hidden), parties [{pole, name, andOthers?, "
+            "otherPartyCount?}] (roles: pje_get_process), órgão julgador, distribution date, last movement, "
             "jurisdiction, box, arquivado. complete is true only when every box was read in full and matches the "
             "counters (PJe 1.x: first page only). " + ENVELOPE
         ),

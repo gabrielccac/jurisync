@@ -188,8 +188,9 @@ Helpers em `jurisync.core.responses`:
   marca cada texto cortado com `truncated: {shown, total, nextOffset}`; a tool aceita `offset` para ler o resto
   (`pje_read_documents`). Tool sem `offset` usa `fitted`: um documento lido sozinho fica com o limite do conector e
   vários repartem `TEXT_BUDGET`, com uma `note` mandando ler menos documentos por chamada.
-- **Listas:** `listing(items, key=..., total=..., more=...)` dá `{<key>: [...], returned, total, next}`; `total` é o
-  que o portal informa (ou `null`, também quando um filtro local o torna desconhecido) e `next` são os argumentos a
+- **Listas:** `listing(items, key=..., total=..., more=...)` dá `{<key>: [...], returned, total, next}`; `total`
+  conta todos os itens que atendem aos filtros, quando o portal informa a contagem ou a tool carrega a lista completa.
+  Quando a contagem é desconhecida, `total` é `null`. `next` são os argumentos a
   trocar na mesma chamada, mantendo todos os outros como estavam, para ler o resto (`{"maxPages": 10}`), ou `null`
   quando esta tool não lê mais. A chamada nova lê de novo desde a primeira página. Conector novo usa o envelope; os antigos migram
   quando forem tocados, mantendo as chaves que as skills já leem. Já migradas: `pje_list_intimacoes`,
@@ -214,7 +215,9 @@ Helpers em `jurisync.core.responses`:
   que as tools aceitam; o `projudi_get_process` do TJGO traz o CNJ e o `shortNumber`.
 - **Partes:** `parties: [{pole, role, name, taxId?}]`; `pole` é `active`, `passive` ou `other`,
   `role` o papel processual (ou `null` onde a lista só mostra os dois lados) e `taxId` sai com o CPF mascarado
-  (`core.redaction.mask_cpf`). No PJe, o Acervo e a consulta de processo usam `parties`. O Eproc usa `role`,
+  (`core.redaction.mask_cpf`). No PJe, o Acervo e a consulta de processo usam `parties`. Quando o painel abrevia
+  um polo com “e outros”, a parte tem `andOthers: true`. Se o painel indicar quantos, `otherPartyCount` é o número
+  de partes adicionais naquele polo. O Eproc usa `role`,
   `name` e `taxId`; a Relação de Processos informa `pole` e devolve `role: null`.
 - **Ciência pendente:** linha de lista de intimações traz `cienciaPendente` (booleano), como no PJe e no Projudi; no
   Eproc é `true` nas filas `pending*` e `art334`. Vale para a linha; o bloco `ciencia` da leitura olha o processo
@@ -222,8 +225,8 @@ Helpers em `jurisync.core.responses`:
 - **camelCase:** chave de resposta é camelCase. No PJe, `responses.camel` converte chaves snake_case antes de medir
   o orçamento e aplicar `fit_texts`. Em `pje_get_process`, `metadata.filedAt`, `metadata.lastDistribution`,
   `timeline[].date` e `movementCandidates[].date` saem em ISO.
-- **Datas:** ISO 8601 (`AAAA-MM-DD` ou `AAAA-MM-DDTHH:MM:SS`) em todo campo estruturado, e `null` (nunca `""`) para
-  vazio. `iso(valor)` converte a data do portal (`DD/MM/AAAA[ HH:MM[:SS]]`).
+- **Datas:** ISO 8601 (`AAAA-MM-DD` ou `AAAA-MM-DDTHH:MM:SS`, com frações de segundo quando informadas) em todo
+  campo estruturado, e `null` (nunca `""`) para vazio. `iso(valor)` converte a data do portal (`DD/MM/AAAA[ HH:MM[:SS]]`).
 - **`ciencia`** é só o bloco de estado (`core.ciencia.report`). Quem deu a ciência e quando, por expediente do PJe, é
   `cienciaDada: {por, em}`.
 - **JSON compacto:** o `JurisyncServer` troca a cópia em texto indentada do SDK pelo mesmo JSON sem espaços (25-33%

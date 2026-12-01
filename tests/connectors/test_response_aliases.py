@@ -6,11 +6,12 @@ import pytest
 
 from jurisync.connectors.eproc import parsers as eproc_parsers
 from jurisync.connectors.eproc import server as eproc_server
-from jurisync.connectors.pje import inbox
+from jurisync.connectors.pje import inbox, kz_documents
 from jurisync.connectors.pje import server as pje_server
 from jurisync.connectors.stj import server as stj_server
 from tests.connectors.eproc.test_eproc_real_fixtures import TJSC
 from tests.connectors.eproc.test_eproc_real_fixtures import fixture as eproc_fixture
+from tests.connectors.pje import test_pje_kz as pje_kz
 from tests.connectors.pje.test_pje_real_fixtures import fixture as pje_fixture
 from tests.connectors.stj.test_stj_real_fixtures import answers
 
@@ -31,9 +32,9 @@ def assert_no_aliases(value, removed):
 @pytest.mark.parametrize(
     ("system", "removed"),
     [
-        ("pje", {"ciencia", "partiesByPole", "textTruncated"}),
-        ("eproc", {"number", "textTruncated"}),
-        ("stj", {"cnj", "defendant", "plaintiff", "textTruncated"}),
+        ("pje", {"ciencia"}),
+        ("eproc", {"number"}),
+        ("stj", {"cnj", "defendant", "plaintiff"}),
     ],
 )
 def test_portal_captures_reach_mcp_without_response_aliases(monkeypatch, system, removed):
@@ -64,3 +65,33 @@ def test_portal_captures_reach_mcp_without_response_aliases(monkeypatch, system,
         rows = rows[key]
     assert rows
     assert_no_aliases(result.structured_content, removed)
+
+
+def test_pje_process_returns_the_canonical_number_and_structured_parties(monkeypatch):
+    monkeypatch.setattr(pje_server.sessions, "run", lambda _, read: read(pje_kz.Session()))
+    result = asyncio.run(
+        pje_server.create_server().call_tool(
+            "pje_get_process", {"portal": "trt7-1g", "processNumber": f"  {pje_kz.NUMBER}  "}
+        )
+    )
+    assert not result.is_error
+    assert result.structured_content["parties"]
+    assert_no_aliases(result.structured_content, {"partiesByPole", "numeroProcesso", "numero_processo"})
+    assert result.structured_content["processNumber"] == pje_kz.NUMBER
+
+
+def test_pje_document_read_returns_the_truncation_block(monkeypatch):
+    text = "Texto sintetico. " * 100
+    monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", text))
+    monkeypatch.setattr(pje_server.sessions, "run", lambda _, read: read(pje_kz.Session()))
+    result = asyncio.run(
+        pje_server.create_server().call_tool(
+            "pje_read_documents",
+            {"portal": "trt7-1g", "processNumber": pje_kz.NUMBER, "documentIds": ["9000005"], "textLimit": 200},
+        )
+    )
+    assert not result.is_error
+    (document,) = result.structured_content["documents"]
+    assert document["text"] == text[:200]
+    assert document["truncated"] == {"shown": 200, "total": len(text), "nextOffset": 200}
+    assert_no_aliases(result.structured_content, {"textTruncated"})
