@@ -65,27 +65,34 @@ class PortalSetup:
         )
 
 
+def _read_toml(path):
+    """A TOML file's tables; None when the file does not exist."""
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
 def load_setup(name):
     """Read ``portals.toml`` and validate it against the portal registry."""
     path = credentials.customer_dir(name) / "portals.toml"
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise ValueError(f"customer {name!r} has no portals.toml at {path}") from None
+    data = _read_toml(path)
+    if data is None:
+        raise ValueError(f"customer {name!r} has no portals.toml at {path}")
     setups = {}
     for key, entry in data.items():
         if key == RESERVED_TABLE:
             continue
-        portals.get(key)  # unknown or unwired portals fail loudly
+        portal = portals.get(key)  # unknown or unwired portals fail loudly
         method = entry.get("method")
         if method not in METHODS:
             raise ValueError(f"{name}/{key}: method must be one of {', '.join(METHODS)}")
-        if method == "a3_totp" and portals.get(key).system not in CERTIFICATE_SYSTEMS:
+        if method == "a3_totp" and portal.system not in CERTIFICATE_SYSTEMS:
             raise ValueError(f"{name}/{key}: a3_totp is a PJe or Eproc login")
         secrets = entry.get("secrets", [])
         if not isinstance(secrets, list) or not all(isinstance(item, str) and item for item in secrets):
             raise ValueError(f"{name}/{key}: secrets must be a list of variable names")
-        setups[key] = PortalSetup(key, method, tuple(portals.get(key).variable_names(group) for group in secrets))
+        setups[key] = PortalSetup(key, method, tuple(portal.variable_names(group) for group in secrets))
     pinned = data.get(RESERVED_TABLE, {}).get("set") or {}
     switches = certificate_switches(setups)
     for key in setups:
@@ -148,22 +155,17 @@ def _declared_methods(name, path, mtime, size):
 
 def extra_variables(name):
     """Variables declared in the customer's ``[env]`` table: ``(required, optional)`` name lists."""
-    path = credentials.customer_dir(name) / "portals.toml"
-    try:
-        table = tomllib.loads(path.read_text(encoding="utf-8")).get(RESERVED_TABLE, {})
-    except FileNotFoundError:
-        return [], []
+    table = (_read_toml(credentials.customer_dir(name) / "portals.toml") or {}).get(RESERVED_TABLE, {})
     return list(table.get("secrets", [])), list(table.get("optional", []))
 
 
 def fixed_variables(name):
     """Variables the profile pins to a value: ``<PREFIX>_CERT=true`` of each portal declared with a certificate method,
     then the ``[env].set`` table (e.g. ADVBOX_ALLOW_WRITES = "true")."""
-    path = credentials.customer_dir(name) / "portals.toml"
-    try:
-        table = tomllib.loads(path.read_text(encoding="utf-8")).get(RESERVED_TABLE, {})
-    except FileNotFoundError:
+    data = _read_toml(credentials.customer_dir(name) / "portals.toml")
+    if data is None:
         return {}
+    table = data.get(RESERVED_TABLE, {})
     switches = {variable: "true" for variable, on in certificate_switches(load_setup(name)).items() if on}
     return {**switches, **{str(key): str(value) for key, value in (table.get("set") or {}).items()}}
 
@@ -173,10 +175,7 @@ def settings(name=None):
     name = name or credentials.customer_name()
     if not name:
         return {}
-    try:
-        return tomllib.loads((credentials.customer_dir(name) / "settings.toml").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
+    return _read_toml(credentials.customer_dir(name) / "settings.toml") or {}
 
 
 HOSTED_MODES = ("hosted", "local")
@@ -253,11 +252,7 @@ def declared_groups(name):
     """The variable groups the customer's ``portals.toml`` declares, each as the set of names that stand for one
     value (``A|B`` alternatives with every prefix of the portal, current and legacy): portal secrets and
     ``optional``, ``[env]`` secrets and optional. Empty without a profile."""
-    path = credentials.customer_dir(name) / "portals.toml"
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
+    data = _read_toml(credentials.customer_dir(name) / "portals.toml") or {}
     groups = []
     for key, entry in data.items():
         for group in [*entry.get("secrets", []), *entry.get("optional", [])]:
