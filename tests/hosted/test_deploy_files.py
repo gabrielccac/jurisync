@@ -12,9 +12,10 @@ def test_installer_stops_existing_service_before_replacing_code_and_migrating():
     lines = [line.partition("#")[0].rstrip() for line in script.splitlines()]
     stop = lines.index("  systemctl stop jurisync-hosted.service")
     copy = next(i for i, line in enumerate(lines) if line.startswith("rsync "))
+    stop_before_migration = lines.index("systemctl stop jurisync-hosted.service")
     migrate = lines.index("jurisync-admin init >/dev/null")
     start = lines.index("systemctl start jurisync-hosted.service")
-    assert stop < copy < migrate < start
+    assert stop < copy < stop_before_migration < migrate < start
 
 
 def test_quick_tunnel_leaves_a_stopped_hosted_service_down():

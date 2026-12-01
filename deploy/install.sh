@@ -117,6 +117,8 @@ fi
 systemctl daemon-reload
 
 echo "== store"
+# An older quick-tunnel unit may have requested a restart while the code was being installed.
+systemctl stop jurisync-hosted.service
 jurisync-admin init >/dev/null   # discard the generated key on stdout, but surface migration errors
 install -d -m 0700 -o jurisync -g jurisync "$STATE/hosted"
 
