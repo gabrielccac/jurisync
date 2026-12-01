@@ -33,12 +33,14 @@ import base64
 import re
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from curl_cffi import requests
 
 from jurisync import customers, portals
 from jurisync.connectors.jpe import parsers
+from jurisync.core import keycloak
 from jurisync.core.certificate import issuer_path, java_pkipath64, load_configured, sign_mensagem
 from jurisync.core.documents import read_limited
 from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
@@ -544,11 +546,25 @@ def _sso_login(http, portal, html, page_url, username, password, account, *, clo
     otp_form = parsers.soup_of(response_html(response)).find("form", id=OTP_FORM)
     if otp_form is None or not otp_form.get("action"):
         raise credential_refusal(response_html(response), JpeError)
-    otp_url = check(urljoin(response.url, otp_form["action"]))
-    code = fresh_code(account, clock=clock, sleep=sleep)
-    response = _send(http, portal, "POST", otp_url, check=check, data={"otp": code, "login": "Validar"})
-    if response.status_code not in REDIRECTS:
-        raise LoginRejected("PDPJ SSO did not accept the authenticator code", reason="otp_refused")
+
+    def post_code(url, data):
+        answer = _send(http, portal, "POST", url, check=check, data=data)
+        if answer.status_code not in REDIRECTS:
+            raise LoginRejected("PDPJ SSO did not accept the authenticator code", reason="otp_refused")
+        return answer
+
+    # One code, as in the PJe password login: a refused code is not answered again.
+    response = keycloak.answer_otp(
+        SimpleNamespace(url=response.url, text=response_html(response)),
+        account,
+        post_code,
+        check=check,
+        label="PDPJ SSO",
+        button="Validar",
+        attempts=1,
+        first=lambda account: fresh_code(account, clock=clock, sleep=sleep),
+        final=None,  # the HTTP status of the answer decides (post_code), not a form left in its body
+    )
     response = _follow(http, portal, response, check=check)
     landing = response_html(response)
     if (urlsplit(response.url).hostname or "") != portal.host:

@@ -284,43 +284,46 @@ def _answer_otp(session, response, account, config, *, sleep=time.sleep, clock=t
     A form shown again after both codes is a real refusal (``LoginRejected``, ``otp_refused``) with the SSO's own
     message. Anything else is returned for the caller to recognise: no further code is ever sent.
     """
-    for attempt in range(2):
-        form = _otp_form(response)
-        if form is None or not form.get("action"):
-            return response
-        account = account() if callable(account) else account
-        action = urllib.parse.urljoin(response.url, form["action"])
-        require_allowed_url(action)
-        if attempt:
-            log.info(
-                "%s SSO refused the code (%s); answering with the next window's",
-                config.key,
-                alert_text(BeautifulSoup(response.text, "html.parser")) or "no message",
-            )
-        code = (
-            next_code(account, sleep=sleep, now=clock()) if attempt else fresh_code(account, clock=clock, sleep=sleep)
+
+    def post_code(action, data):
+        answer = session.post(action, data=data, impersonate=IMPERSONATE, allow_redirects=False, timeout=60)
+        log_request("POST", action, answer.status_code)
+        return follow(answer) if follow else _follow(session, answer)
+
+    def retrying(refused):
+        log.info(
+            "%s SSO refused the code (%s); answering with the next window's",
+            config.key,
+            alert_text(BeautifulSoup(refused.text, "html.parser")) or "no message",
         )
-        refused = response
-        response = session.post(
-            action,
-            data={"otp": code, "login": "Validar"},
-            impersonate=IMPERSONATE,
-            allow_redirects=False,
-            timeout=60,
-        )
-        log_request("POST", action, response.status_code)
-        response = follow(response) if follow else _follow(session, response)
-    if _otp_form(response) is not None:
+
+    def refusal(response, refused):
         alert = alert_text(BeautifulSoup(response.text, "html.parser")) or alert_text(
             BeautifulSoup(refused.text, "html.parser")
         )
-        raise LoginRejected(
+        return LoginRejected(
             f"{config.key}: the SSO refused the authenticator code twice, in two windows"
             + (f' (SSO message: "{alert}")' if alert else " (the form came back without a message)")
             + "; check the TOTP secret chosen for this account (OTP_PROFILE_MATCH/INDEX)",
             reason="otp_refused",
         )
-    return response
+
+    return keycloak.answer_otp(
+        response,
+        account,
+        post_code,
+        check=require_allowed_url,
+        label=config.key,
+        button="Validar",
+        pause=None,
+        # The module's own names, read at each call: tests and callers that stand in for them keep doing so.
+        first=lambda account: fresh_code(account, clock=clock, sleep=sleep),
+        then=lambda account: next_code(account, sleep=sleep, now=clock()),
+        refused=refusal,
+        on_retry=retrying,
+        clock=clock,
+        sleep=sleep,
+    )
 
 
 def _submit_certificate(session, page, config, signer, mensagem):

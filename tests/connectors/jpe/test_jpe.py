@@ -224,6 +224,49 @@ class LoginTests(unittest.TestCase):
         self.assertTrue(code["otp"][0].isdigit())
         self.assertEqual(session.cache["home_url"], HOST + "/rupe/portaljus/jpe/inicio.rupe")
 
+    def sso_routes(self, otp_page, after_code):
+        login_page = (
+            b'<form id="kc-form-login" action="https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/authenticate'
+            b'?session_code=x"><input name="username"/><input name="password"/></form>'
+        )
+        return FakeHttp(
+            {
+                ("GET", HOST + ENTRY): [Response(body=fixture("portal_principal.html"), content_type="text/html")],
+                ("POST", HOST + "/rupe/loginSsoKeycloakServlet"): redirect(SSO_AUTH),
+                ("GET", SSO + "/auth/realms/pje/protocol/openid-connect/auth"): Response(body=login_page),
+                ("POST", SSO + "/auth/realms/pje/login-actions/authenticate"): [Response(body=otp_page), after_code],
+                ("GET", HOST + "/rupe/loginSsoKeycloakServlet/callback"): redirect(
+                    HOST + "/rupe/portaljus/jpe/inicio.rupe"
+                ),
+                ("GET", HOST + "/rupe/portaljus/jpe/inicio.rupe"): Response(body=fixture("synthetic_home.html")),
+            }
+        )
+
+    def test_sso_code_answered_by_a_redirect_is_followed_even_with_the_form_in_its_body(self):
+        # The HTTP status decides after the code: a 302 is accepted whatever its body carries.
+        otp_page = (
+            b'<form id="kc-otp-login-form" action="https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/'
+            b'authenticate?step=otp"><input name="otp"/></form>'
+        )
+        accepted = Response(302, otp_page, headers={"Location": HOST + "/rupe/loginSsoKeycloakServlet/callback?code=x"})
+        http = self.sso_routes(otp_page, accepted)
+        with mock.patch.dict(os.environ, SSO_ENV, clear=True):
+            session = client.login(http_factory=lambda: http, clock=lambda: 1_000_000_005.0, sleep=lambda _: None)
+        self.assertEqual(session.route, "sso")
+        self.assertEqual(len(http.posted()), 3)
+
+    def test_sso_code_form_to_another_host_is_refused_before_any_code_is_made(self):
+        otp_page = b'<form id="kc-otp-login-form" action="https://elsewhere.example/otp"><input name="otp"/></form>'
+        http = self.sso_routes(otp_page, redirect(HOST + "/rupe/loginSsoKeycloakServlet/callback?code=x"))
+        with (
+            mock.patch.dict(os.environ, SSO_ENV, clear=True),
+            mock.patch.object(client, "fresh_code", side_effect=AssertionError("code made")) as fresh,
+            self.assertRaises(UnsafeUrlError),
+        ):
+            client.login(http_factory=lambda: http, clock=lambda: 1_000_000_005.0, sleep=lambda _: None)
+        fresh.assert_not_called()
+        self.assertEqual(len(http.posted()), 2)
+
     def test_sso_login_follows_the_http_bounce_of_the_jpe_host_on_https(self):
         # Seen live 30/11/2026: after the callback the servlet redirects to http:// on its own host.
         login_page = (

@@ -2,13 +2,22 @@
 pages look like, in one place. The form ids of each step, where each theme puts the message of a refused step, which
 wording is a refusal (password, expired password, blocked account) and which is only a broken flow, and the username
 the PDPJ theme expects. Connectors keep their own requests and their own route checks; they read the pages here.
+
+It also holds the step every one of those logins shares (the end of this module): answer the code form
+(``kc-otp-login-form``) with one code, or with two in two windows. A connector hands in how a step is sent (``post``:
+its own client, fingerprint, redirect following and what it checks on the answer) and which addresses a form may post
+to (``check``); what differs per court stays in the connector, beside its comments.
 """
 
 import re
+import time
+from html import unescape as html_unescape
+from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
 from jurisync.core.session_pool import LoginFailed, LoginRejected
+from jurisync.core.totp import answer_code
 
 PDPJ_SSO_HOST = "sso.cloud.pje.jus.br"  # the national SSO of the PDPJ (realm pje)
 LOGIN_FORM = "kc-form-login"  # user and password (PDPJ, Eproc, Projudi themes)
@@ -191,3 +200,112 @@ def login_form_id(html):
 def credentials_form(username, password, form_id):
     """What the SSO's login form posts: the user and password, the PJeOffice fields empty."""
     return {"username": sso_username(username, form_id), "password": password, "pjeoffice-code": "", "phrase": ""}
+
+
+# --- The steps of a Keycloak login -----------------------------------------------------------------------------------
+
+
+# A field that would make the court remember the device or the choice ("remember me", "trust this device", eproc's
+# "liberar dispositivo", "definir como padrão"): a login never sends it.
+PERSISTENT_CHOICE = re.compile(r"remember|trust|device|liberar|padrao|padr[aã]o", re.I)
+
+
+def hidden_fields(form):
+    """The hidden inputs of a form (what a browser posts besides the fields the user fills), never a persistent
+    choice (``PERSISTENT_CHOICE``)."""
+    return {
+        field["name"]: field.get("value", "")
+        for field in form.find_all("input", attrs={"type": "hidden"})
+        if field.get("name") and not PERSISTENT_CHOICE.search(field["name"])
+    }
+
+
+def otp_form(page):
+    """The code form (``kc-otp-login-form``) of a response, when it carries one with an action; else None."""
+    form = find_form(getattr(page, "text", "") or "", OTP_FORM)
+    return form if form is not None and form.get("action") else None
+
+
+def any_otp_form(page):
+    """The code form of a response, with or without an action; else None."""
+    return find_form(getattr(page, "text", "") or "", OTP_FORM)
+
+
+def answer_otp(
+    page,
+    account,
+    post,
+    *,
+    check,
+    label,
+    button=None,
+    hidden=False,
+    attempts=2,
+    pause=0,
+    first=None,
+    then=None,
+    refused=None,
+    on_retry=None,
+    empty_action=False,
+    unescape=False,
+    final="form",
+    clock=time.time,
+    sleep=time.sleep,
+):
+    """Answer Keycloak's code form and return the response after it (``page`` itself when no code is asked).
+
+    The code is posted as ``otp`` to the form's own action (resolved against the page and passed through ``check``)
+    with ``post(url, data)``, which sends it the connector's way and may raise on the answer. The destination is
+    checked before the code is made or waited for. ``button`` is the value of the form's ``login`` submit, as the
+    court's theme names it ("Validar", "Entrar", "Sign In"; None: not sent); ``hidden`` adds the form's hidden inputs.
+    ``empty_action`` posts a form without an action to the page's own URL (as a browser does) instead of leaving it
+    unanswered; ``unescape`` undoes an action escaped twice by the theme (``&amp;amp;``).
+
+    ``attempts=1`` sends one code only; with two, a form shown again gets the next window's code
+    (``core.totp.answer_code``, which also takes ``pause``, ``first``, ``then``, ``refused`` and ``on_retry``).
+    After the last code, ``final`` says what is a refusal (``LoginRejected``, ``otp_refused``): ``"form"`` the code
+    form still shown, with or without an action; ``"target"`` the form still shown with an action that passes
+    ``check`` (a destination ``check`` refuses raises its own error); None nothing: ``post`` already decided.
+    """
+
+    def form_of(current):
+        form = any_otp_form(current)
+        if form is None or not (form.get("action") or empty_action):
+            return None
+        return form
+
+    def target(current, form):
+        action = form.get("action") or ""
+        return form, check(urljoin(current.url, html_unescape(action) if unescape else action))
+
+    def checked(current):
+        form = form_of(current)
+        if form is not None:
+            target(current, form)
+        return form
+
+    def submit(current, aimed, code):
+        form, url = aimed
+        data = hidden_fields(form) if hidden else {}
+        data["otp"] = code
+        if button is not None:
+            data["login"] = button
+        return post(url, data)
+
+    return answer_code(
+        page,
+        account,
+        form_of,
+        submit,
+        label=label,
+        pause=pause,
+        attempts=attempts,
+        first=first,
+        then=then,
+        refused=refused,
+        on_retry=on_retry,
+        target=target,
+        final={"form": any_otp_form, "target": checked, None: False}[final],
+        clock=clock,
+        sleep=sleep,
+    )
