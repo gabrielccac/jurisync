@@ -400,21 +400,7 @@ def hearings_form(html, config):
     split = urllib.parse.urlsplit(action)
     if split.path.removeprefix(config.root) != HEARINGS_PAGE or "actionType=listar" not in split.query:
         raise base.ProjudiParseError("Projudi hearings form posts somewhere other than its own list")
-    fields = {}
-    for field in form.find_all(["input", "select"]):
-        name, kind = field.get("name"), (field.get("type") or "").lower()
-        if not name or kind in {"button", "submit", "image", "reset", "checkbox"}:
-            continue
-        if kind == "radio":
-            if field.has_attr("checked"):
-                fields[name] = field.get("value", "")
-            continue
-        if field.name == "select":
-            chosen = field.find_all("option", selected=True) or field.find_all("option")[:1]
-            fields[name] = chosen[-1].get("value", "") if chosen else ""
-        else:
-            fields[name] = field.get("value", "")
-    return action, fields
+    return action, dict(_form_fields(form))
 
 
 def list_form(html, config):
@@ -432,6 +418,11 @@ def list_form(html, config):
         "listar"
     ):
         raise base.ProjudiParseError("TJAM list form posts somewhere other than its own list")
+    return action, _form_fields(form)
+
+
+def _form_fields(form):
+    """``[(name, value)]`` a browser posts for ``form``: no button, row checkbox or unchecked radio."""
     fields = []
     for field in form.find_all(["input", "select"]):
         name, kind = field.get("name"), (field.get("type") or "").lower()
@@ -444,7 +435,7 @@ def list_form(html, config):
             fields.append((name, chosen[-1].get("value", "") if chosen else ""))
         else:
             fields.append((name, field.get("value", "")))
-    return action, fields
+    return fields
 
 
 def desk_counts(html):
