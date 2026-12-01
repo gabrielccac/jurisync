@@ -170,7 +170,6 @@ def _hearing_row(row, cells, base_url):
     return {
         "id": None,
         "processNumber": text(link),
-        "number": text(link),
         "url": _href(link.get("href"), base_url),
         "court": _court(process_cell),
         "collegiate": collegiate,
@@ -211,7 +210,6 @@ def _process_row(row, base_url):
     return {
         "id": (row.select_one("input.infraCheckbox[value]") or {}).get("value"),
         "processNumber": text(link),
-        "number": text(link),
         "url": _href(link.get("href"), base_url),
         "court": _court(process_cell),
         "parties": parties or _labelled_parties(process_cell),
@@ -310,16 +308,14 @@ def parse_lawyer_process_report(html, base_url):
         items.append(
             {
                 "processNumber": text(link),
-                "number": text(link),
                 "url": _href(link.get("href"), base_url),
                 "court": text(cells[1]).removeprefix(text(link)).strip(),
                 "caseClass": text(cells[2]),
                 # "Autores Principais" and "Réu(s)" hold the active and passive poles; the procedural role (Autor,
                 # Requerente on TRF4, Apelante on TRF6...) is not on this page, only in the process (parties[].role).
-                # role (AUTOR/REU) is the old name of pole, kept for one cycle (docs/padroes.md).
                 "parties": [
-                    {"pole": pole, "role": role, "name": name}
-                    for index, pole, role in ((3, "active", "AUTOR"), (4, "passive", "REU"))
+                    {"pole": pole, "role": None, "name": name}
+                    for index, pole in ((3, "active"), (4, "passive"))
                     for name in cells[index].stripped_strings
                 ],
                 "location": text(cells[5]),
@@ -462,12 +458,8 @@ def _document(anchor, base_url):
 
 
 # The portal's cover-page field ids (txtNumProcesso, txtClasse, ...) mapped to the connector's field names. On a
-# 2nd-degree court "judge" is the Relator(a). An id not mapped here goes under "extra" with its raw name. For one cycle
-# (docs/padroes.md) every raw key that used to sit at the top still does: the renamed LEGACY_COVER_KEYS and any
-# unmapped id. In the captures of TJSC 1G, TRF4 2G, TRF6 2G and TJRJ 1G (27/11/2026) these three were the only ids
-# outside the original eight.
+# 2nd-degree court "judge" is the Relator(a). An id not mapped here goes under "extra" with its raw name.
 COVER_FIELDS = {
-    "NumProcesso": "number",
     "Classe": "caseClass",
     "Competencia": "competence",
     "Autuacao": "filedAt",
@@ -479,20 +471,17 @@ COVER_FIELDS = {
     "OrgaoColegiado": "collegiateBody",
     "NumRequis": "paymentRequestNumber",
 }
-LEGACY_COVER_KEYS = ("MagistradoAtuante", "OrgaoColegiado", "NumRequis")
 
 
 def _cover(soup):
     cover, extra = {}, {}
     for node in soup.select("#fldCapa [id^=txt]"):
         key, value = node.get("id", "txt")[3:], text(node)
-        if value:
+        if value and key != "NumProcesso":
             if key in COVER_FIELDS:
                 cover[COVER_FIELDS[key]] = value
             else:
                 extra[key] = value
-            if key in LEGACY_COVER_KEYS or key not in COVER_FIELDS:
-                cover[key] = value
     fieldset = soup.select_one("#fldCapa")
     if fieldset:
         cover.setdefault("caseClassCode", fieldset.get("data-classe"))
@@ -781,7 +770,6 @@ def parse_hearing_list(html, base_url):
             items.append(
                 {
                     "processNumber": text(link),
-                    "number": text(link),
                     "url": _href(link.get("href"), base_url),
                     "court": court,
                     "parties": [

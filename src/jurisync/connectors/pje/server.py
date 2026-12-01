@@ -49,8 +49,8 @@ from jurisync.core.responses import (
     TEXT_BUDGET,
     camel,
     compact,
-    dated,
     fit_texts,
+    iso_dates,
     listing,
     more_pages,
     slice_budget,
@@ -131,15 +131,14 @@ def _answered(result):
 
 
 def _process_dates(result):
-    """pje_get_process dates in ISO: the camelCase copies of the cover dates (the snake keys keep the page's text), each
-    timeline day and each movement candidate, whose text stays in dateText for one cycle."""
+    """Convert process metadata, timeline and movement candidate dates to ISO."""
     metadata = result.get("metadata") or {}
     for key in ("filedAt", "lastDistribution"):
         if key in metadata:
             metadata[key] = iso_pt(metadata[key])
     for day in [*(result.get("timeline") or []), *(result.get("movementCandidates") or [])]:
-        if isinstance(day, dict) and iso_pt(day.get("date")) != day.get("date"):
-            day["dateText"], day["date"] = day["date"], iso_pt(day["date"])
+        if isinstance(day, dict) and "date" in day:
+            day["date"] = iso_pt(day["date"])
     return result
 
 
@@ -155,7 +154,7 @@ def _inbox_envelope(result, max_pages):
     for box in boxes:
         for row in box.get("rows") or []:
             if "ciencia" in row:
-                row["cienciaDada"] = row["ciencia"]
+                row["cienciaDada"] = row.pop("ciencia")
     if "total" in result:
         total = result["total"]
     else:
@@ -172,7 +171,13 @@ def _inbox_envelope(result, max_pages):
 def _acervo_envelope(result, max_pages, offset=0):
     """The common list envelope of the Acervo: ``next`` shows the rest of the items read when they did not fit the
     answer budget (``offset``), then reads the jurisdictions left unread, then deeper pages."""
-    items = [{**item, "parties": parties_of_sides(item.get("partes"))} for item in result.get("items") or []]
+    items = [
+        {
+            **{key: value for key, value in item.items() if key != "partes"},
+            "parties": parties_of_sides(item.get("partes"), include_other_party_count=True),
+        }
+        for item in result.get("items") or []
+    ]
     rest = len(compact({key: value for key, value in result.items() if key != "items"}))
     shown = slice_budget(items, offset=offset, reserve=rest, budget=BUDGET)
     if offset + len(shown) < len(items):
@@ -207,11 +212,10 @@ def _pauta_envelope(result, max_pages, offset=0):
 
 
 def _push_item(item):
-    """A Push row in the common format: empty texts as None, the inclusion date in ISO (its text in registeredAtText for
-    one cycle) and the alternate e-mail masked."""
+    """A Push row with empty texts as None, the inclusion date in ISO and the alternate e-mail masked."""
     item = {key: (None if value == "" else value) for key, value in item.items()}
     item["alternateEmail"] = mask_email(item.get("alternateEmail"))
-    return dated(item, "registeredAt")
+    return iso_dates(item, "registeredAt")
 
 
 def _window(date_from, date_to):
@@ -351,8 +355,8 @@ def create_server():
                 lambda session: fetch_process(processNumber, scope, portal=portal, session=session, max_pages=maxPages),
             )
         result["movement_candidates"] = movement_candidates(result)
+        result.pop("numero_processo", None)
         if isinstance(result.get("parties"), dict):
-            result["partiesByPole"] = result["parties"]
             result["parties"] = party_entries(result["parties"])
         return _process_dates(_answered(result))
 
@@ -585,7 +589,7 @@ def create_server():
     @server.tool(
         name="pje_list_watched_processes",
         title="List PJe Push watched processes",
-        description="List the PJe Push registry (Processos cadastrados): limit rows from offset, with total and hasMore; while hasMore, call again with offset += limit (next gives it). total is null when pages were left unread and the portal shows no count; complete is true only when the whole registry was read (a portal that prints no count is complete when its last page has no next page). Items: processNumber, registeredAt (ISO; its text in registeredAtText for one cycle), alternateEmail (masked), observation, processId; empty values are null. "
+        description="List the PJe Push registry (Processos cadastrados): limit rows from offset, with total and hasMore; while hasMore, call again with offset += limit (next gives it). total is null when pages were left unread and the portal shows no count; complete is true only when the whole registry was read (a portal that prints no count is complete when its last page has no next page). Items: processNumber, registeredAt (ISO), alternateEmail (masked), observation, processId; empty values are null. "
         + ENVELOPE
         + " processNumber returns only that process' registrations (total 0: not watched). Registrations only, no movements. Read-only.",
         annotations=READ_ONLY,
@@ -617,8 +621,8 @@ def create_server():
             " are included and flagged (arquivado). Read-only: opens nothing, gives no ciência.\n"
             "Cost: maxPages per box, up to 60 jurisdictions a call (the others come in notRead, and next passes "
             "them as regions); regions narrows by jurisdiction name; offset continues an answer that did not fit.\n"
-            "Answer: number, class, subject (null where the panel hides it), partes and parties [{pole, name, "
-            "andOthers}] (roles: pje_get_process), órgão julgador, distribution date, last movement, "
+            "Answer: processNumber, class, subject (null where hidden), parties [{pole, name, andOthers?, "
+            "otherPartyCount?}] (roles: pje_get_process), órgão julgador, distribution date, last movement, "
             "jurisdiction, box, arquivado. complete is true only when every box was read in full and matches the "
             "counters (PJe 1.x: first page only). " + ENVELOPE
         ),

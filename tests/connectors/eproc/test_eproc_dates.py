@@ -1,4 +1,4 @@
-"""Eproc answers carry ISO dates, null when empty, and the portal's text for one cycle in <field>Text."""
+"""Eproc answers carry ISO dates, and null when empty."""
 
 import asyncio
 import unittest
@@ -30,7 +30,7 @@ class DatesTest(unittest.TestCase):
             (item["requestedAt"], item["deadlineStart"], item["deadlineEnd"]),
             ("2026-11-05T17:00:38", None, "2026-12-02T23:59:59"),
         )
-        self.assertEqual(item["requestedAtText"], "05/11/2026 17:00:38")
+        self.assertNotIn("requestedAtText", item)
         self.assertNotIn("deadlineStartText", item)
 
     def test_a_deadline_start_in_words_is_kept(self):
@@ -45,9 +45,7 @@ class DatesTest(unittest.TestCase):
         self.assertEqual((item["lastEventAt"], item["filedAt"]), ("2026-09-21T12:19:13", "2026-07-16T15:54:12"))
         hearing = {"start": "12/05/2027 15:30:00", "end": ""}
         (item,) = self.call("eproc_list_audiencias", "list_hearings", {"audiencias": [hearing]})["audiencias"]
-        self.assertEqual(
-            (item["start"], item["end"], item["startText"]), ("2027-05-12T15:30:00", None, "12/05/2027 15:30:00")
-        )
+        self.assertEqual((item["start"], item["end"]), ("2027-05-12T15:30:00", None))
 
     def test_the_process_timeline_cover_and_hearings(self):
         result = {
@@ -65,14 +63,13 @@ class DatesTest(unittest.TestCase):
         answer = self.call("eproc_get_process", "fetch_process", result, processNumber="0000001-00.2026.4.04.7200")
         self.assertEqual(answer["metadata"]["cover"]["filedAt"], "2026-07-16T15:54:12")
         self.assertEqual(answer["timeline"][0]["dateTime"], "2026-09-21T12:19:13")
-        self.assertEqual(answer["timeline"][0]["dateTimeText"], "21/09/2026 12:19:13")
+        self.assertNotIn("dateTimeText", answer["timeline"][0])
         self.assertEqual(answer["documentInventory"][0]["date"], "2026-10-01T09:00:00")
         self.assertEqual(answer["documentInventory"][1], {"id": "10"})
         self.assertEqual(answer["audiencias"][0]["end"], "2027-05-12T16:30:00")
         self.assertEqual(answer["prazos"][0]["dateTime"], "2026-11-06T10:00:00")
         (row,) = answer["ciencia"]["intimacoes"]
-        self.assertEqual((row["requestedAt"], row["requestedAtText"], row["deadlineEnd"]), (
-            "2026-11-05T17:00:38", "05/11/2026 17:00:38", None))  # fmt: skip
+        self.assertEqual((row["requestedAt"], row["deadlineEnd"]), ("2026-11-05T17:00:38", None))
         self.assertEqual(answer["ciencia"]["eventos"][0]["dateTime"], "2026-11-05T17:00:38")
 
     def test_hearing_notice_rows_carry_session_dates(self):

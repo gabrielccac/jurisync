@@ -17,7 +17,7 @@ connector `src/jurisync/connectors/eproc/` (read-only).
   read-only da seção "Listas do menu" abaixo.
 - As duas tools de lista aceitam `processNumber` (filtro aplicado aqui sobre as linhas lidas: nenhuma das duas listas
   do portal tem campo de número; com o filtro, `total` do envelope é o achado quando a lista foi lida inteira, senão
-  `null`); todo item traz `processNumber` ao lado de `number`, que fica por um ciclo.
+  `null`); todo item traz `processNumber`.
 - Ações no allowlist (`READ_ACTIONS`/`AJAX_ACTIONS`): as 2 filas + `painel_adv_listar`,
   `processo_pesquisa_rapida`, `processo_selecionar`, `processo_consulta_listar`,
   `relatorio_processo_procurador_listar`, `arvore_documento_listar`,
@@ -103,8 +103,8 @@ As seis listas da seção "Audiências" do painel, lidas pelo link que o própri
   listas foram lidas até o fim, senão `null`. Sem filtro, `total` é a soma dos contadores do portal.
 - `maxPages` (1 a 10) segue o paginador Infra de cada lista (reposta o formulário com `hdnInfraPaginaAtual`, como a
   Relação de Processos); resposta acima de `core.responses.BUDGET` é cortada e `next` traz `{"maxPages", "offset"}`.
-- Itens: `processNumber` (com `number`, o nome antigo), `start`/`end` em ISO (`startText`/`endText` com
-  o texto do portal por um ciclo) e `date` (o dia de `start`); sem data, o item vai para o fim em qualquer ordem. `lists[]` diz por
+- Itens com `processNumber`, `start`/`end` em ISO e `date` (o dia de `start`). Sem data, o item vai para o fim
+  em qualquer ordem. `lists[]` diz por
   lista `count`, `complete` (a legenda "(N registros)" manda: menos linhas lidas que N é incompleto),
   `totalItems`, `totalPages` e `problem` (fora do painel, erro do portal, layout não reconhecido, página que não
   bateu).
@@ -210,8 +210,7 @@ faz o mesmo GET (ou o POST do filtro da própria lista, como a página faz) e l�
 formulário que age; cada ação lida entra explicitamente em `READ_ACTIONS`, e os testes provam que as ações de
 abrir/escrever das mesmas telas continuam bloqueadas. Portal cujo menu não tem a ação responde o erro
 `[not_available]` (o portal não oferece a lista; não é falha da leitura). Todas usam o envelope de lista
-(`returned`, `total`, `next`) e datas ISO por `responses.dated` (o texto do portal em `<campo>Text` por um
-ciclo, como no #34; nas colunas por cabeçalho, `<cabeçalho>Text`).
+(`returned`, `total`, `next`) e datas ISO por `responses.iso_dates`.
 
 ### Mensagens: `eproc_list_mensagens`
 

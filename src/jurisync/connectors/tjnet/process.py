@@ -22,6 +22,7 @@ from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import InputError, NotFound
 from jurisync.core.redaction import mask_cpf
+from jurisync.core.responses import capped_text
 
 MAX_TEXT_CHARACTERS = 60_000
 MAX_DOCUMENTS = 5
@@ -236,8 +237,7 @@ def read_documents(session, process_number, document_ids):
             {
                 "documentId": document_id,
                 **described,
-                "text": text[:MAX_TEXT_CHARACTERS],
-                "textTruncated": len(text) > MAX_TEXT_CHARACTERS,
+                **capped_text(text, MAX_TEXT_CHARACTERS),
             }
         )
     return number, documents, ciencia.report(ciencia.UNKNOWN, CIENCIA_AVISO)

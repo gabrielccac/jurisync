@@ -25,6 +25,7 @@ from jurisync.core.documents import validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
 from jurisync.core.redaction import mask_cpf
+from jurisync.core.responses import capped_text
 
 MAX_TEXT_CHARACTERS = 60_000
 STATUSES = tuple(parsers.COMMUNICATION_MENU)
@@ -406,8 +407,7 @@ def read_documents(session, process_number, document_ids):
                 "format": file_format(content, content_type),
                 "bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
-                "text": text[:MAX_TEXT_CHARACTERS],
-                "textTruncated": len(text) > MAX_TEXT_CHARACTERS,
+                **capped_text(text, MAX_TEXT_CHARACTERS),
             }
         )
     return data["number"], results, read

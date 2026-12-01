@@ -56,8 +56,8 @@ def _public_process(loaded, include_documents):
 
 
 def list_processes(session, archived, query, offset=0):
-    """ "Meus processos" in the common envelope. The portal sends them all at once: ``total`` is its count (None when
-    ``query`` filtered it here) and ``next.offset`` shows the items that did not fit the answer budget."""
+    """ "Meus processos" in the common envelope. The portal sends them all at once: ``total`` counts all matches,
+    and ``next.offset`` continues after the items that fit the answer budget."""
     items = [process.summary(item) for item in process.my_processes(session, archived)]
     if query:
         needle = query.casefold().strip()
@@ -74,8 +74,7 @@ def list_processes(session, archived, query, offset=0):
         "success": True,
         "portal": client.PORTAL,
         "archived": archived,
-        **listing(shown, key="processes", total=None if query else len(items), more=more),
-        "count": len(items),
+        **listing(shown, key="processes", total=len(items), more=more),
     }
 
 
@@ -89,7 +88,6 @@ def list_documents(session, process_number, movement_id):
     return {
         "success": True,
         "processNumber": data["processNumber"],
-        "number": data["number"],
         "movementId": movement_id,
         "documents": [process.public_file(file, data) for file in files.values()],
         "pendingCienciaMovements": data["pendingCienciaMovements"],
@@ -106,9 +104,9 @@ def create_server():
         name="tucujuris_list_processes",
         title="List Tucujuris processes",
         description=(
-            "List the account's TJAP processes ('Meus processos'): processNumber (number is its old name, kept for one "
-            "cycle), class, court, parties ([{pole, role, name}]), involvement, last movement, next deadline. "
-            f"{ENVELOPE} count keeps, for one cycle, its old meaning: every process found (all pages). lastMovement.date and nextDeadline.date: {DATES} "
+            "List the account's TJAP processes ('Meus processos'): processNumber, class, court, parties "
+            "([{pole, role, name}]), involvement, last movement, next deadline. "
+            f"{ENVELOPE} lastMovement.date and nextDeadline.date: {DATES} "
             "Read-only."
         ),
         annotations=READ_ONLY,

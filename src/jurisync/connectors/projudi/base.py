@@ -25,6 +25,7 @@ from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import read_limited, validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.http import REDIRECTS, TIMEOUT, impersonate_for, log_request, require_url
+from jurisync.core.responses import capped_text
 from jurisync.core.session_pool import SessionExpired
 
 MAX_TEXT_CHARACTERS = 60_000
@@ -354,8 +355,7 @@ def read_documents(adapter, session, portal, process_number, document_ids, *, ci
                 "format": file_format(content, content_type),
                 "bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
-                "text": text[:MAX_TEXT_CHARACTERS],
-                "textTruncated": len(text) > MAX_TEXT_CHARACTERS,
+                **capped_text(text, MAX_TEXT_CHARACTERS),
             }
         )
     return process["number"], results, ciencia

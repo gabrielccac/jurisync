@@ -107,7 +107,7 @@ def _report_pages(session, body, first, endpoint, *, max_pages, portal):
     """
     base_url = portals.eproc(portal).base_url
     items = list(first["items"])
-    seen = {item.get("number") for item in items}
+    seen = {item.get("processNumber") for item in items}
     pagination = dict(first["pagination"])
     total, total_pages = pagination.get("totalItems"), pagination.get("totalPages")
     notes = []
@@ -129,7 +129,7 @@ def _report_pages(session, body, first, endpoint, *, max_pages, portal):
         if parsed["diagnostics"]:
             notes.append(f"report_page_{page + 2}_failed")
             break
-        numbers = {item.get("number") for item in parsed["items"]}
+        numbers = {item.get("processNumber") for item in parsed["items"]}
         if (
             parsed["pagination"].get("page") != page + 1
             or parsed["pagination"].get("totalItems") != total

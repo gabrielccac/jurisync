@@ -3,15 +3,17 @@
 import datetime
 import re
 from html import unescape
+from typing import NotRequired
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
 from jurisync.core import cnj
+from jurisync.core.contracts import Party
 from jurisync.core.jsf import jsf_data, response_html  # noqa: F401 - the PJe modules import them from here
 
 SIDES = re.compile(r"\s+[Xx]\s+")
-AND_OTHERS = re.compile(r"\s+e outros(?:\s*\(\d+\))?$", re.IGNORECASE)
+AND_OTHERS = re.compile(r"\s+e outros(?:\s*\((\d+)\))?$", re.IGNORECASE)
 PARTY = re.compile(r"^(?P<name>.*?)(?:\s+-\s+(?:CPF|CNPJ):\s*(?P<taxId>[^()]*?))?(?:\s+\((?P<role>[^()]*)\))?$")
 POLES = {"active": "active", "passive": "passive", "other_interested": "other"}
 
@@ -32,17 +34,29 @@ def iso_pt(value):
         return value
 
 
-def parties_of_sides(text):
-    """``[{pole, role, name}]`` of a list's "AUTHOR X DEFENDANT" text, ``andOthers`` when a side has more parties.
+class SideParty(Party):
+    andOthers: NotRequired[bool]
+    otherPartyCount: NotRequired[int]
+
+
+def parties_of_sides(text: str | None, *, include_other_party_count: bool = False) -> list[SideParty]:
+    """Parties of a list's "AUTHOR X DEFENDANT" text, with ``andOthers`` and the optional printed count.
 
     The lists show no role, only the two sides, so ``role`` is None (the process has it: pje_get_process).
     """
     parties = []
-    for pole, side in zip(("active", "passive"), SIDES.split(text or "", maxsplit=1), strict=False):
+    sides = SIDES.split(text or "", maxsplit=1)
+    for pole, side in zip(("active", "passive"), sides, strict=False):
         others = AND_OTHERS.search(side)
         name = (side[: others.start()] if others else side).strip()
-        if name:
-            parties.append({"pole": pole, "role": None, "name": name, **({"andOthers": True} if others else {})})
+        if not name:
+            continue
+        party: SideParty = {"pole": pole, "role": None, "name": name}
+        if others:
+            party["andOthers"] = True
+            if include_other_party_count and (count := others.group(1)):
+                party["otherPartyCount"] = int(count)
+        parties.append(party)
     return parties
 
 

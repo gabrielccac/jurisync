@@ -235,7 +235,7 @@ def test_process_read_keeps_the_existing_shape():
     assert "9100002" in ids and "9000005" in ids
     assert result["expedientes"]["total"] == 3
     assert isinstance(result["expedientes"]["abertos"], list)
-    pending = [e for e in result["expedientes"]["items"] if e["ciencia"] is None]
+    pending = [e for e in result["expedientes"]["items"] if e["cienciaDada"] is None]
     assert [e["expedienteId"] for e in pending] == ["7000003"]
     assert not result["pagination"]["more_pages_possible"] and result["pagination"]["complete"]
     assert result["audiencias"] == [] and not result["diagnostics"]

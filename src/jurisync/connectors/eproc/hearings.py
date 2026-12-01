@@ -6,7 +6,7 @@ from jurisync import portals
 from jurisync.connectors.eproc.client import HEARING_SITUATIONS, _iso_date, _redact, fetch, session_context
 from jurisync.connectors.eproc.parsers import parse_hearing_list, parse_panel, report_page_request
 from jurisync.core import cnj
-from jurisync.core.responses import BUDGET, dated, listing, slice_budget
+from jurisync.core.responses import BUDGET, iso_dates, listing, slice_budget
 
 MAX_HEARING_PAGES = 10
 HEARING_PAGER = 'form[action]:has(input[name="hdnInfraPaginaAtual"])'
@@ -79,9 +79,7 @@ def _read_lists(session, panel, lists_by_kind, kind, *, panel_url, max_pages, po
         if "problem" in entry:
             problems.append(f"the {list_kind} list: {entry['problem']}")
         items.extend(
-            # ISO start/end (portal text in startText/endText for one cycle) before the budget is measured.
-            dated({"kind": list_kind, **item, "date": _iso_date(item["start"])}, "start", "end")
-            for item in found
+            iso_dates({"kind": list_kind, **item, "date": _iso_date(item["start"])}, "start", "end") for item in found
         )
     return items, lists, problems
 

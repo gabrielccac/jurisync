@@ -1,4 +1,4 @@
-"""PJe parties in the common shape [{pole, role, name, taxId?}], with the old texts kept for one cycle."""
+"""PJe parties in the common shape [{pole, role, name, taxId?}]."""
 
 import asyncio
 import unittest
@@ -50,17 +50,23 @@ class PartiesTest(unittest.TestCase):
         self.assertFalse(answer.is_error)
         return answer.structured_content
 
-    def test_get_process_keeps_the_old_groups_for_a_cycle(self):
+    def test_get_process_exposes_only_structured_parties(self):
         groups = {"active": ["PARTE FICTICIA (AUTOR)"], "passive": []}
         answer = self.run_tool("pje_get_process", {"parties": groups, "timeline": []}, processNumber=NUMBER)
         self.assertEqual(answer["parties"], [{"pole": "active", "role": "AUTOR", "name": "PARTE FICTICIA"}])
-        self.assertEqual(answer["partiesByPole"], groups)
+        self.assertNotIn("partiesByPole", answer)
 
-    def test_the_acervo_rows_carry_parties_beside_partes(self):
-        result = {"items": [{"processNumber": NUMBER, "partes": "A FICTICIA X B FICTICIA"}], "jurisdictions": []}
+    def test_the_acervo_rows_carry_structured_parties(self):
+        result = {"items": [{"processNumber": NUMBER, "partes": "P1 e outros (2) X P2 e outros (5)"}]}
         (item,) = self.run_tool("pje_list_processes", result)["items"]
-        self.assertEqual(item["partes"], "A FICTICIA X B FICTICIA")
-        self.assertEqual([party["pole"] for party in item["parties"]], ["active", "passive"])
+        self.assertNotIn("partes", item)
+        self.assertEqual(
+            item["parties"],
+            [
+                {"pole": "active", "role": None, "name": "P1", "andOthers": True, "otherPartyCount": 2},
+                {"pole": "passive", "role": None, "name": "P2", "andOthers": True, "otherPartyCount": 5},
+            ],
+        )
 
 
 if __name__ == "__main__":

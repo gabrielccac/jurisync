@@ -139,7 +139,7 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
 
 def list_documents(adapter, session, portal, process_number, movement_id, *, ciencia):
     process, index = base.load_process(adapter, session, portal, process_number)
-    answer = {"success": True, "processNumber": process["number"], "number": process["number"]}
+    answer = {"success": True, "processNumber": process["number"]}
     ciencia = base.opened_block(process, ciencia)
     if movement_id:
         known = {movement["movementId"] for movement in process["movements"] if movement.get("movementId")}
@@ -329,7 +329,6 @@ def create_server(keys=None):
             return {
                 "success": True,
                 "processNumber": number,
-                "number": number,
                 "documents": documents,
                 **fitted(documents),
                 "ciencia": ciencia,
