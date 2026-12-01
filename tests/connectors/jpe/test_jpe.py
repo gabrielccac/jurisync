@@ -330,6 +330,23 @@ class LoginTests(unittest.TestCase):
             http.posted()[0]["data"], {"j_username": ["advogada.exemplo"], "j_password": ["synthetic-password"]}
         )
 
+    def test_own_login_skips_malformed_frame_before_home(self):
+        shell = HOST + "/rupe/portaljus/jpe/inicio.rupe"
+        home = "/rupe/portaljus/jpe/home.rupe"
+        http = FakeHttp(
+            {
+                ("GET", HOST + ENTRY): Response(body=fixture("portal_principal.html")),
+                ("POST", HOST + "/rupe/j_security_check"): redirect(shell),
+                ("GET", shell): Response(
+                    body=f'<iframe src="https://["></iframe><iframe src="{home}"></iframe>'.encode()
+                ),
+                ("GET", HOST + home): Response(body=fixture("synthetic_home.html")),
+            }
+        )
+        with mock.patch.dict(os.environ, OWN_ENV, clear=True):
+            session = client.login(http_factory=lambda: http)
+        self.assertEqual(session.home.url, HOST + home)
+
     def test_own_login_refused(self):
         http = FakeHttp(
             {

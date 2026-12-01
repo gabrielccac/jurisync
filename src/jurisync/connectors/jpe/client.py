@@ -431,8 +431,8 @@ def _unframe(http, portal, page):
         return page
     soup = parsers.soup_of(page.html)
     for frame in soup.find_all(["frame", "iframe"], src=True):
-        url = urljoin(page.url, frame["src"])
         try:
+            url = urljoin(page.url, frame["src"])
             require_jpe(portal, url)
         except (UnsafeUrlError, ValueError):
             continue  # The shell can embed unrelated frames, such as banners, with external or invalid URLs.
