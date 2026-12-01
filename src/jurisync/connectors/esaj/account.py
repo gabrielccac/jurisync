@@ -311,16 +311,56 @@ SEARCH_KEYS = {
 FIRST_INSTANCE_KEYS = ("precatoria", "delegacia", "cda")
 
 
+FIELD_LIMIT = 2_000  # characters a text field of a search row keeps; a longer one is cut and marked in ``truncated``
+
+
 def search_row(item):
     """A consultation row in the common party shape: ``parties`` instead of the ``partes``/``parte`` pair that
-    esaj_list_processes keeps for its older readers."""
-    row = {}
+    esaj_list_processes keeps for its older readers. A text longer than ``FIELD_LIMIT`` (a party's name too) is cut
+    and ``truncated`` names it with ``{shown, total}``, so no single row outgrows the answer."""
+    row, cut = {}, {}
+
+    def short(name, value):
+        if isinstance(value, str) and len(value) > FIELD_LIMIT:
+            cut[name] = {"shown": FIELD_LIMIT, "total": len(value)}
+            return value[:FIELD_LIMIT]
+        return value
+
     for key, value in item.items():
         if key == "partes":
-            row["parties"] = value
+            row["parties"] = [
+                {name: short(f"parties[{index}].{name}", text) for name, text in (party or {}).items()}
+                if isinstance(party, dict)
+                else party
+                for index, party in enumerate(value or [])
+            ]
         elif key != "parte":
-            row[key] = value
+            row[key] = short(key, value)
+    if cut:
+        row["truncated"] = cut
     return row
+
+
+def fit_row(row, room):
+    """``row`` within ``room`` characters: a row whose parties alone outgrow it keeps the first parties that fit and
+    says how many in ``truncated.parties``."""
+    parties = row.get("parties")
+    if len(compact(row)) + 1 <= room or not isinstance(parties, list):
+        return row
+    kept = dict(row, parties=[])
+    kept["truncated"] = {**row.get("truncated", {}), "parties": {"shown": 0, "total": len(parties)}}
+    for party in parties:
+        kept["parties"].append(party)
+        kept["truncated"]["parties"]["shown"] += 1
+        if len(compact(kept)) + 1 > room:
+            kept["parties"].pop()
+            kept["truncated"]["parties"]["shown"] -= 1
+            break
+    return kept
+
+
+def row_key(item):
+    return (item["codigo"], item["processNumber"])
 
 
 def search_processes(session, portal, by, term, instancia="1g", max_pages=1, page=1, offset=0):
@@ -350,36 +390,48 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
         raise ValueError(f"searchBy {by} exists only in the first instance (instancia 1g)")
     application = available[instancia]
     room = BUDGET - MARGIN
-    first, total, found, known, used, largest, more = page, None, [], set(), 0, 0, None
+    first, total, found, used, largest, more = page, None, [], 0, 0, None
+    # A row is the portal's repeat (given once) when its process is already on the page before it or earlier on its
+    # own page. The rule looks only at those two pages, so a search walked through next gives the same rows, in the
+    # same order, as one read with more pages: a call that starts after page 1 reads the page before it again.
+    previous = []
+    if page > 1:
+        earlier, _count, _response = oab_answer(
+            session, portal, adapter, term, page - 1, application, SEARCH_KEYS[by], refuse_broad=True
+        )
+        previous = [row_key(item) for item in earlier]
+        time.sleep(LIST_PAUSE)
     while True:
         items, count, _response = oab_answer(
             session, portal, adapter, term, page, application, SEARCH_KEYS[by], refuse_broad=True
         )
         total = count if total is None else total
-        fresh, size, index = 0, 0, offset
+        keys = [row_key(item) for item in items]
+        # A page past the end that the portal answers with the last one again ends the search.
+        if keys and keys == previous:
+            break
+        size, index = 0, offset
         while index < len(items):
-            key = (items[index]["codigo"], items[index]["processNumber"])
-            if key not in known:  # a row the portal repeats is given once
-                row = search_row(items[index])
+            if keys[index] not in previous and keys[index] not in keys[:index]:
+                row = fit_row(search_row(items[index]), room)
                 length = len(compact(row)) + 1
                 # Measured before it goes in; at least one row per answer, so next always moves on.
                 if found and used + length > room:
                     break
                 found.append(row)
-                known.add(key)
-                used, size, fresh = used + length, size + length, fresh + 1
+                used, size = used + length, size + length
             index += 1
         if index < len(items):
             more = {"page": page, "offset": index}
             break
         largest = max(largest, size)
-        ended = not fresh or total is None or (page - 1) * PAGE_SIZE + len(items) >= total
+        ended = not items or total is None or (page - 1) * PAGE_SIZE + len(items) >= total
         if ended:
             break
         if page - first + 1 >= max_pages or used + largest > room:
             # Not read: a page as large as the largest so far would not fit; the next call starts there.
             more = {"page": page + 1, "offset": 0}
             break
-        page, offset = page + 1, 0
+        page, offset, previous = page + 1, 0, keys
         time.sleep(LIST_PAUSE)
     return listing(found, total=total, more=more, instancia=instancia, consultation=application)

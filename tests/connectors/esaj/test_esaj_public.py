@@ -361,7 +361,8 @@ def test_a_long_search_stops_within_the_answer_budget_and_says_where_to_go_on(mo
     # next.page goes on from there; the last page ends the search.
     asked.clear()
     result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20, page=19)
-    assert asked == [19, 20] and result["next"] is None and result["returned"] == 50
+    # The page before is read again only to know the rows it already gave.
+    assert asked == [18, 19, 20] and result["next"] is None and result["returned"] == 50
 
 
 def walk(monkeypatch, pages, max_pages):
@@ -404,6 +405,55 @@ def test_a_first_page_too_large_for_one_answer_is_cut_too(monkeypatch):
     answers = walk(monkeypatch, pages, 1)
     assert answers[0]["next"] == {"page": 1, "offset": answers[0]["returned"]} and answers[0]["returned"] < 25
     assert given(answers) == expected(pages)
+
+
+def test_a_row_the_next_page_repeats_is_given_once_when_next_is_followed(monkeypatch):
+    # Seen in review: the portal repeats the last process of a page at the top of the next; with maxPages=1 it was
+    # given twice, since each call forgot the rows of the one before.
+    first, second = rows(1), rows(2)
+    second.insert(0, dict(first[-1]))
+    pages = {1: first, 2: second[:25], 3: second[25:] + rows(3, count=5)}
+    for max_pages in (1, 3):
+        answers = walk(monkeypatch, pages, max_pages)
+        assert given(answers) == [row["codigo"] for row in first + second[1:] + rows(3, count=5)], max_pages
+
+
+def test_a_page_of_repeats_only_does_not_end_the_search(monkeypatch):
+    # Seen in review: a page whose rows were all given before ended the search before the pages after it.
+    first = rows(1)
+    pages = {1: first, 2: [dict(row) for row in reversed(first)], 3: rows(3)}
+    for max_pages in (1, 3):
+        answers = walk(monkeypatch, pages, max_pages)
+        assert given(answers) == expected({1: first, 3: pages[3]}), max_pages
+
+
+def test_a_page_the_portal_answers_again_past_the_end_ends_the_search(monkeypatch):
+    def answer(session, portal, adapter, term, page, application, kind, **options):
+        return rows(1), None if page == 1 else 999, None
+
+    monkeypatch.setattr(account, "oab_answer", answer)
+    monkeypatch.setattr(account, "LIST_PAUSE", 0)
+    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 5, page=2)
+    assert result["returned"] == 0 and result["next"] is None
+
+
+def test_no_single_row_outgrows_the_answer(monkeypatch):
+    from jurisync.core.responses import BUDGET, compact
+
+    # Seen in review: a synthetic 65.000-character subject gave a 65.135-character answer.
+    huge = rows(1, count=2)
+    huge[0]["assunto"] = "z" * 65_000
+    huge[1]["partes"] = [{"pole": "passive", "role": "Reqdo", "name": f"Pessoa {index} " + "n" * 1_900} for index in range(80)]
+    huge[1]["classe"] = "c" * 70_000
+    answers = walk(monkeypatch, {1: huge}, 1)
+    for result in answers:
+        assert len(compact(result)) <= BUDGET
+    items = [item for result in answers for item in result["items"]]
+    assert [item["codigo"] for item in items] == ["P1X0", "P1X1"]
+    assert items[0]["truncated"]["assunto"] == {"shown": account.FIELD_LIMIT, "total": 65_000}
+    assert len(items[0]["assunto"]) == account.FIELD_LIMIT
+    assert items[1]["truncated"]["classe"]["total"] == 70_000
+    assert 0 < items[1]["truncated"]["parties"]["shown"] < 80 == items[1]["truncated"]["parties"]["total"]
 
 
 def test_an_offset_out_of_a_page_is_refused():
