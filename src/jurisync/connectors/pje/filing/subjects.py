@@ -24,18 +24,20 @@ def has_subject_code(table, code):
 
 
 class SubjectsMixin:
+    def _query_subjects(self, html, soup, term, page):
+        fields = jsf.form_fields(html, "r_processoAssuntoListSearchForm")
+        fields[jsf.field(soup, "assuntoCompleto")["name"]] = term
+        fields["r_processoAssuntoListSearchForm:page"] = page
+        fields["r_processoAssuntoListSearchForm:searching"] = "true"
+        search = jsf.field(soup, "r_processoAssuntoListSearchForm:search")
+        return self.submit(UPDATE_URL, html, fields, search)
+
     def search_subjects(self, draft_url, search_term, page=1):
         """List PJe assunto choices without associating one with the draft."""
         if not search_term.strip() or page < 1:
             raise ValueError("Subject search needs text and a positive page number")
         html = self.get(draft_url)
-        soup = BeautifulSoup(html, "html.parser")
-        fields = jsf.form_fields(html, "r_processoAssuntoListSearchForm")
-        query = jsf.field(soup, "assuntoCompleto")
-        fields[query["name"]] = search_term.strip()
-        fields["r_processoAssuntoListSearchForm:page"] = str(page)
-        fields["r_processoAssuntoListSearchForm:searching"] = "true"
-        html = self.submit(UPDATE_URL, html, fields, jsf.field(soup, "r_processoAssuntoListSearchForm:search"))
+        html = self._query_subjects(html, BeautifulSoup(html, "html.parser"), search_term.strip(), str(page))
         soup = BeautifulSoup(html, "html.parser")
         table = soup.find(id="r_processoAssuntoListList")
         if table is None:
@@ -70,13 +72,7 @@ class SubjectsMixin:
         already_added = has_subject_code(associated, subject["code"])
         if already_added:
             return {"alreadyAdded": True, "subjectCode": subject["code"]}
-        fields = jsf.form_fields(html, "r_processoAssuntoListSearchForm")
-        query = jsf.field(soup, "assuntoCompleto")
-        fields[query["name"]] = subject["search"]
-        fields["r_processoAssuntoListSearchForm:page"] = "1"
-        fields["r_processoAssuntoListSearchForm:searching"] = "true"
-        search = jsf.field(soup, "r_processoAssuntoListSearchForm:search")
-        html = self.submit(UPDATE_URL, html, fields, search)
+        html = self._query_subjects(html, soup, subject["search"], "1")
         soup = BeautifulSoup(html, "html.parser")
         table = soup.find(id="r_processoAssuntoListList")
         matches = [

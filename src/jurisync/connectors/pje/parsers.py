@@ -238,15 +238,20 @@ def detail_matches_process_number(html, process_number):
     return canonical in set(cnj.WORD.findall(html))
 
 
-def recaptcha_search_action(html):
-    """Resolve the hidden A4J action invoked by PJe's visible Pesquisar button."""
-    script = re.search(r"executarPesquisaReCaptcha\s*=\s*function\s*\([^)]*\)\s*\{(.*?)\};", html, re.S)
+def _js_search_action(html, function, label):
+    """The one fPP A4J action the page's JS function declares."""
+    script = re.search(rf"{function}\s*=\s*function\s*\([^)]*\)\s*\{{(.*?)\}};", html, re.S)
     actions = (
         set(re.findall(r"similarityGroupingId['\"]\s*:\s*['\"](fPP:[^'\"]+)", script.group(1))) if script else set()
     )
     if len(actions) != 1:
-        raise RuntimeError("Could not uniquely discover the PJe reCAPTCHA search action")
+        raise RuntimeError(f"Could not uniquely discover the PJe {label} search action")
     return actions.pop()
+
+
+def recaptcha_search_action(html):
+    """Resolve the hidden A4J action invoked by PJe's visible Pesquisar button."""
+    return _js_search_action(html, "executarPesquisaReCaptcha", "reCAPTCHA")
 
 
 def submit_function_search_action(html):
@@ -258,13 +263,7 @@ def submit_function_search_action(html):
     """
     if re.search(r"captchaAtivo\s*=\s*true", html):
         raise RuntimeError("This PJe asks for reCAPTCHA before searching; open the process in the browser")
-    script = re.search(r"submeterPesquisa\s*=\s*function\s*\([^)]*\)\s*\{(.*?)\};", html, re.S)
-    actions = (
-        set(re.findall(r"similarityGroupingId['\"]\s*:\s*['\"](fPP:[^'\"]+)", script.group(1))) if script else set()
-    )
-    if len(actions) != 1:
-        raise RuntimeError("Could not uniquely discover the PJe submeterPesquisa search action")
-    return actions.pop()
+    return _js_search_action(html, "submeterPesquisa", "submeterPesquisa")
 
 
 def extract_documents(block_html, download_pattern, base_url):
