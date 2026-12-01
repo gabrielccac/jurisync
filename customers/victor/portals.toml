@@ -1,7 +1,4 @@
-# Victor's portal access. Method and secret names only; the values go in the
-# gitignored customers/victor/.env (see .env.example in this directory).
-# "A|B" means either variable is enough.
-#
+# Victor's portal access. Method and secret names only; values in the gitignored customers/victor/.env.
 # One A1 certificate serves every PJe below; [env].set switches the TRF1 portals to the certificate login.
 # The authenticator is declared per portal prefix (same export, as in customers/wesley): TRF5 keeps its earlier
 # PJE_TRF5_* names and each TRF1 instance reads PJE_1G_/PJE_2G_2FA_DATA (the SSO asks Victor's account for the
