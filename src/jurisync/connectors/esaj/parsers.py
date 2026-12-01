@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup
 
-from jurisync.core.mcp import sanitize_diagnostics
+from jurisync.core.mcp import _REDACTIONS, sanitize_diagnostics
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import dated, iso
 
@@ -18,6 +18,13 @@ def redact_text(value):
     return re.sub(
         r"(?:token|ticket|signature|hash|cookie|csrf|CASTGC|JSESSIONID)\s*[=:]\s*\S+", "[redacted]", text, flags=re.I
     )
+
+
+def detail_text(value):
+    """Use the diagnostics redactions, leaving the length limit to the process paginator."""
+    for pattern, replacement in _REDACTIONS:
+        value = pattern.sub(replacement, value)
+    return " ".join(value.split())
 
 
 def public_json(value):
@@ -115,7 +122,7 @@ def process(html, number):
     for name in FIELDS:
         node = page.find(id=name)
         if node:
-            fields[name] = sanitize_diagnostics(" ".join(node.get_text(" ", strip=True).split()))
+            fields[name] = detail_text(node.get_text(" ", strip=True))
     for label, name in LABELLED_FIELDS.items():
         value = labelled(page, label)
         if value:
@@ -151,7 +158,7 @@ def incident_class(page, number):
     for node in page.select(".unj-larger"):
         text = " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
         if text.endswith(f"({number})"):
-            return sanitize_diagnostics(text[: -len(number) - 2].strip()) or None
+            return detail_text(text[: -len(number) - 2]) or None
     return None
 
 
@@ -171,9 +178,9 @@ def too_many(html):
     return "muitos processos para os parâmetros informados" in text
 
 
-def party_text(text):
+def party_text(text, sanitize=sanitize_diagnostics):
     """A party's or lawyer's name as shown, CPF masked (docs/padroes.md, section 5); None when empty."""
-    return sanitize_diagnostics(mask_cpf(" ".join(str(text or "").replace("\xa0", " ").split()))) or None
+    return sanitize(mask_cpf(" ".join(str(text or "").replace("\xa0", " ").split()))) or None
 
 
 def party_role(text):
@@ -181,10 +188,10 @@ def party_role(text):
     return " ".join(str(text or "").replace("\xa0", " ").split()).rstrip(":").strip() or None
 
 
-def party(role, name):
+def party(role, name, sanitize=sanitize_diagnostics):
     """One party in the common shape: ``{pole, role, name}``; the consultation shows no CPF/CNPJ, so no taxId."""
     role = party_role(role)
-    return {"pole": party_pole(role), "role": role, "name": party_text(name)}
+    return {"pole": party_pole(role), "role": role, "name": party_text(name, sanitize)}
 
 
 def party_cell(role, cell):
@@ -200,8 +207,8 @@ def party_cell(role, cell):
         elif node.name not in ("br", "input"):
             current.append(node.get_text(" ", strip=True))
     texts.append(current)
-    lawyers = [name for name in (party_text(" ".join(text)) for text in texts[1:]) if name]
-    return {**party(role, " ".join(texts[0])), "advogados": lawyers}
+    lawyers = [name for name in (party_text(" ".join(text), detail_text) for text in texts[1:]) if name]
+    return {**party(detail_text(role), " ".join(texts[0]), detail_text), "advogados": lawyers}
 
 
 # Roles by pole, as e-SAJ prints them, in full or abbreviated ("Reqte", "Exectdo", "Apelada:"), lowercase without
@@ -264,7 +271,7 @@ def labelled(page, label):
         if " ".join(node.get_text(" ", strip=True).split()) == label:
             value = node.find_next_sibling()
             if value is not None:
-                return sanitize_diagnostics(" ".join(value.get_text(" ", strip=True).split())) or None
+                return detail_text(value.get_text(" ", strip=True)) or None
     return None
 
 
@@ -273,7 +280,7 @@ def header_tags(displayed):
     if displayed is None or displayed.parent is None:
         return []
     tags = (" ".join(tag.get_text(" ", strip=True).split()) for tag in displayed.parent.select(".unj-tag"))
-    return list(dict.fromkeys(sanitize_diagnostics(tag) for tag in tags if tag))
+    return list(dict.fromkeys(detail_text(tag) for tag in tags if tag))
 
 
 # Section titles of the detail page (first and second instance) and the key each one gets in the result.
@@ -315,7 +322,7 @@ def section_rows(tables):
             # A row that does not fit the header is not data: "Não há ..." or the notes printed under a block.
             if not any(cells) or len(cells) != len(headers):
                 continue
-            row = {key: sanitize_diagnostics(value) or None for key, value in zip(headers, cells, strict=True)}
+            row = {key: detail_text(value) or None for key, value in zip(headers, cells, strict=True)}
             number = CNJ.search(" ".join(cells))
             if number:
                 row["processNumber"] = number.group(0)
@@ -357,7 +364,7 @@ def movements(html):
             continue
         movement = {
             "date": cells[0].get_text(" ", strip=True),
-            "text": sanitize_diagnostics(cells[-1].get_text(" ", strip=True)),
+            "text": detail_text(cells[-1].get_text(" ", strip=True)),
             "documents": movement_documents(row),
         }
         result.append(dated(movement, "date"))
@@ -408,7 +415,7 @@ def movement_documents(row):
                 "accessStatus": "flow_required",
             },
         )
-        title = sanitize_diagnostics(link.get_text(" ", strip=True))
+        title = detail_text(link.get_text(" ", strip=True))
         if len(title) > len(entry["title"]):
             entry["title"] = title
         if entry["sequence"] is None and check:
@@ -443,12 +450,21 @@ def movement_page(html):
         link = page.find(id="linkMaisRecolherMovimentacoes")
         cursor = link.get("data-cursor") if link is not None else None
     meta = page.find(id="metaPaginaMovimentacoes")
-    if not cursor and meta is not None and meta.get("data-tem-mais-paginas") == "true":
-        cursor = meta.get("data-cursor")
+    if meta is not None and meta.get("data-tem-mais-paginas") == "true":
+        cursor = cursor or meta.get("data-cursor")
+        if not cursor:
+            from jurisync.connectors.esaj.base import EsajParseError
+
+            raise EsajParseError("e-SAJ did not return the next movements page cursor")
     for node in (page.find(id="trCursorMovimentacoes"), meta):
         if node is not None:
             node.decompose()
-    return movements(str(page)), cursor or None
+    rows = movements(str(page))
+    if not rows and (cursor or (meta is None and not page.find(id="tabelaPrimeiraPaginaMovimentacoes"))):
+        from jurisync.connectors.esaj.base import EsajParseError
+
+        raise EsajParseError("e-SAJ did not return a movements page")
+    return rows, cursor or None
 
 
 def records_need_password(html):
@@ -550,7 +566,7 @@ FOUND = re.compile(r"(\d+)\s+Processos?\s+encontrados?", re.I)
 DATE = re.compile(r"\d{2}/\d{2}/\d{4}")
 
 
-def listing_row(row, prefix):
+def listing_row(row, prefix, class_text=sanitize_diagnostics):
     """One result row of a consultation list (first or second instance), or None when it links another application."""
     link = row.select_one("a.linkProcesso[href]")
     parts = urlsplit(link["href"]) if link else None
@@ -559,9 +575,9 @@ def listing_row(row, prefix):
     query = parse_qs(parts.query)
     number = CNJ.search(link.get_text(" ", strip=True))
 
-    def text(selector):
+    def text(selector, sanitize=sanitize_diagnostics):
         found = row.select_one(selector)
-        return sanitize_diagnostics(" ".join(found.get_text(" ", strip=True).split())) if found else None
+        return sanitize(" ".join(found.get_text(" ", strip=True).split())) if found else None
 
     # The second instance names the same blocks differently (nomeParticipante, assuntoProcesso, dataLocalDistribuicao).
     received = text(".dataLocalDistribuicaoProcesso, .dataLocalDistribuicao") or ""
@@ -576,7 +592,7 @@ def listing_row(row, prefix):
             "foro": query.get("processo.foro", [None])[0],
             "partes": [party(role, name)] if party_text(name) else [],
             "parte": {"papel": party_role(role), "nome": party_text(name)},
-            "classe": text(".classeProcesso"),
+            "classe": text(".classeProcesso", class_text),
             "assunto": text(".assuntoPrincipalProcesso, .assuntoProcesso"),
             "recebidoEm": date.group(0) if date else None,
             "local": place.strip(" -") or None,
@@ -585,7 +601,7 @@ def listing_row(row, prefix):
     )
 
 
-def process_listing(html, prefix):
+def process_listing(html, prefix, *, full_class=False):
     """``(items, total)`` of a consultation result list (``#listagemDeProcessos``, one ``divProcesso...`` per case).
 
     Each item carries what the row shows: number, code and foro of its detail link, the party the search matched with
@@ -604,7 +620,8 @@ def process_listing(html, prefix):
         raise EsajParseError("e-SAJ did not return a process list")
     counter = page.find(id="contadorDeProcessos") or page.select_one(".resultadoPaginacao")
     found = FOUND.search(counter.get_text(" ", strip=True)) if counter else None
-    rows = (listing_row(row, prefix) for row in listing.find_all("div", id=re.compile(r"^divProcesso")))
+    class_text = detail_text if full_class else sanitize_diagnostics
+    rows = (listing_row(row, prefix, class_text) for row in listing.find_all("div", id=re.compile(r"^divProcesso")))
     return [item for item in rows if item], int(found.group(1)) if found else None
 
 

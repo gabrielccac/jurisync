@@ -327,7 +327,7 @@ def test_get_process_reports_the_panel_ciencia_without_holding_the_read(monkeypa
         calls.append(("check", number))
         return {"estado": "nenhuma", "aviso": "prazo aberto"}
 
-    def load(session, portal, number, instancia, code):
+    def load(session, portal, number, instancia, code, **kwargs):
         calls.append(("load", instancia))
         return {"instancia": instancia, "processNumber": number}
 

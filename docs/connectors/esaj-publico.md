@@ -31,9 +31,27 @@ precatórios.
 - `esaj_get_process` e `esaj_search_processes` tentam o login do escritório; sem login (`login_missing`) ou com o login
   recusado, leem a consulta pública numa sessão nova, sem login, e a resposta traz `acesso`: `modo`
   (`consulta_publica`), `motivo` (o código do login), `aviso` e `foraDoAlcance`. O bloco `ciencia` é `nenhuma`: a
-  consulta pública não abre intimação nem documento, e os prazos do painel não são conferidos. A resposta pública de
-  `esaj_get_process` fica dentro de 60 mil caracteres: texto acima de 2.000 é cortado e as listas maiores perdem os
-  últimos itens; `truncated` resume em contagens (`textFields`, cada lista cortada como `{shown, total}`).
+  consulta pública não abre intimação nem documento, e os prazos do painel não são conferidos.
+- Com ou sem login, o JSON de `esaj_get_process` cabe em 60 mil caracteres. A capa acompanha cada resposta. Partes,
+  movimentações, seções, etiquetas (`tags`) e alternativas de 2º grau (`alternatives`) entram na mesma paginação.
+  Passe `next.offset` e `next.check` juntos, preservando os demais argumentos. O `check` é um hash curto das linhas
+  entregues até o `offset`, na ordem em que saíram. Cada chamada relê do início para validar todas essas linhas e
+  preencher a resposta. Quando a releitura diverge, `[results_changed]` pede para recomeçar.
+- `returned` conta as linhas desta resposta e `total` conta as linhas do processo quando o histórico foi lido até o
+  fim. Enquanto houver páginas de movimentação a buscar, `total` vem `null` e `next` permite continuar. A leitura
+  de movimentações usa até 400 requisições de páginas AJAX e 90 segundos contados desde o início da chamada.
+  As tentativas compartilham os dois limites, inclusive após um novo login. As 400 requisições limitam a carga
+  mesmo quando o portal responde rápido e cobrem cerca de 2.000 movimentações no formato de cinco por página
+  do TJSP em 1º grau. Quando um limite interrompe a leitura, ou o portal repete um cursor ou uma página, a resposta
+  traz `total: null`, `next: null`, `movementsTruncated` e `movementsAviso` indicando que o restante deve ser
+  consultado no portal ou nos autos. A resposta traz as linhas disponíveis a partir do `offset` se a releitura
+  conseguiu confirmar o prefixo. Se uma página falhar, o aviso pede para refazer a consulta do início. Se a primeira
+  página AJAX falhar, a resposta pode trazer a amostra da capa.
+- `truncated` informa os comprimentos `{shown, total}` de textos sanitizados cortados em 2.000 caracteres.
+  Os avisos da capa ficam em `truncated.fields`, e os de `tags` ficam em `truncated.tags` com `index` na lista da
+  resposta. Em listas internas, como `parties[].advogados`, `shown` é o número de itens incluídos e `total` é o
+  número de itens da lista original. Quando presente, `textFields` conta os textos acima de 2.000 caracteres na
+  lista original, incluindo os de itens omitidos. `shown` pode ser igual a `total` quando só há cortes de texto.
 - `esaj_search_processes` devolve as linhas no envelope de lista, com `parties` no formato comum. Lê a partir de
   `page` (linha `offset`) até `maxPages` páginas de 25. Cada linha é medida antes de entrar: uma página que não cabe
   inteira no orçamento da resposta é cortada por linhas, e `next` traz `{"page": n, "offset": k, "check": h}`, a
@@ -55,7 +73,6 @@ precatórios.
   mesmo com `ESAJ_BRIDGE_MODE=attach`/`auto`: o Chrome do operador pode estar logado no tribunal. Toda página da ponte
   é conferida onde terminou (origem exata do portal: https, host e porta padrão; e só `open.do`, `search.do` e
   `show.do` da consulta de 1º grau), com endereço e HTML lidos na mesma avaliação, não só onde foi pedida.
-- Com login funcionando, nada muda: mesmas tools, mesmos campos, sem `acesso`.
 
 ## Escritório sem login no tribunal (local e hospedado)
 
