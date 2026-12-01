@@ -177,5 +177,7 @@ def check_ciencia(session, portal, number):
     except SessionExpired:
         raise
     except (common.EsajBlocked, RuntimeError, RequestException):
-        return ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
+        block = ciencia.report(ciencia.UNKNOWN, CIENCIA_UNKNOWN)
+        block["motivo"] = "Não foi possível confirmar quais processos têm prazo aberto no painel do e-SAJ."
+        return block
     return ciencia.report(ciencia.NONE, OPEN_DEADLINE) if open_deadline else ciencia.report(ciencia.NONE)
