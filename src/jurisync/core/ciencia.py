@@ -11,6 +11,10 @@ to read, but the user must always know what the read did:
 ``intimacoes`` lists the pending items involved when known, and ``aviso`` is the Portuguese text to relay.
 """
 
+from collections.abc import Iterable, Mapping
+
+from jurisync.core.contracts import Ciencia, CienciaState
+
 NONE, GIVEN, PENDING, UNKNOWN = "nenhuma", "dada", "pendente", "desconhecida"
 STATES = (NONE, GIVEN, PENDING, UNKNOWN)
 
@@ -35,10 +39,10 @@ RULE = (
 # drops an argument a tool does not declare (tests/hosted/test_tool_surface.py).
 
 
-def report(state, aviso="", intimacoes=()):
+def report(state: CienciaState, aviso: str = "", intimacoes: Iterable[Mapping[str, object]] = ()) -> Ciencia:
     if state not in STATES:
         raise ValueError(f"ciência state must be one of {', '.join(STATES)}")
-    block: dict[str, object] = {"estado": state}
+    block: Ciencia = {"estado": state}
     if intimacoes:
         block["intimacoes"] = list(intimacoes)
     if aviso:
