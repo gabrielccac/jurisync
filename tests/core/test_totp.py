@@ -148,7 +148,31 @@ class GeneratedWindowsTest(unittest.TestCase):
             otp.at(60)
         self.assertEqual(inner, [1])
         self.assertEqual(outer, [1, 2])
-        self.assertEqual(_WATCHERS, [])
+        self.assertEqual(_WATCHERS.get(), ())
+
+    def test_a_block_neither_sees_nor_refuses_codes_made_by_another_thread(self):
+        import threading
+
+        from jurisync.core.totp import generated_windows
+
+        otp = totp({"secret": SECRET})
+        other = {}
+
+        def elsewhere():
+            try:
+                other["code"] = otp.at(45)  # another account's login, same window, another thread
+            except Exception as error:  # noqa: BLE001 - the assertion below reports it
+                other["error"] = error
+
+        with generated_windows(refuse={1}) as seen:
+            worker = threading.Thread(target=elsewhere)
+            worker.start()
+            worker.join()
+            otp.at(60)
+        self.assertNotIn("error", other)
+        self.assertEqual(other["code"], otp.at(45))
+        self.assertIsNone(seen.refused)
+        self.assertEqual(seen, [2])
 
     def test_a_refused_window_makes_no_code(self):
         from jurisync.core.totp import WindowInUse, generated_windows

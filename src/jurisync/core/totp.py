@@ -14,6 +14,7 @@ import hashlib
 import re
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import cast
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -240,7 +241,9 @@ def parse_index(value, name):
         raise ValueError(f"{name} must be an integer") from None
 
 
-_WATCHERS = []  # the ``generated_windows`` blocks open, innermost last
+# The ``generated_windows`` blocks open in this context (thread or task), innermost last: a code another thread makes
+# for its own login is neither seen nor refused by them.
+_WATCHERS: ContextVar[tuple] = ContextVar("jurisync_totp_watchers", default=())
 
 
 class WindowInUse(RuntimeError):
@@ -255,30 +258,30 @@ class Windows(list):
 
 class _Totp(pyotp.TOTP):
     def generate_otp(self, input):  # noqa: A002 - pyotp's name
-        for seen, refuse in _WATCHERS:
+        watchers = _WATCHERS.get()
+        for seen, refuse in watchers:
             if input in refuse:
                 seen.refused = input
                 raise WindowInUse(f"a code of window {input} was already used")
-        for seen, _ in _WATCHERS:
+        for seen, _ in watchers:
             seen.append(input)
         return super().generate_otp(input)
 
 
 @contextmanager
 def generated_windows(refuse=()):
-    """The windows (``timecode``: time // period) of every code generated in this process during the block, in the
-    order generated: when a code was really made, not when the login that sent it began or ended.
+    """The windows (``timecode``: time // period) of every code generated during the block by its own thread (or
+    task), in the order generated: when a code was really made, not when the login that sent it began or ended.
+    Codes other threads make meanwhile are not seen nor refused.
 
     A code about to be made in a window of ``refuse`` is not made: ``WindowInUse`` is raised before anything is sent
     and the window is kept in ``refused`` (a clock that moved back after the caller checked it)."""
     seen = Windows()
-    watcher = (seen, frozenset(refuse))
-    _WATCHERS.append(watcher)
+    token = _WATCHERS.set((*_WATCHERS.get(), (seen, frozenset(refuse))))
     try:
         yield seen
     finally:
-        # By identity: two blocks with the same windows are equal lists, and the other one must stay.
-        del _WATCHERS[next(index for index, item in enumerate(_WATCHERS) if item[0] is seen)]
+        _WATCHERS.reset(token)
 
 
 def key_of(account):
