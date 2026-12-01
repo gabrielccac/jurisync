@@ -436,18 +436,24 @@ def _choose_profile(session, config, response):
 
 
 def _otp_step(session, config, response, account):
-    def action(page):
-        return _form(page.text, page.url, config, keycloak.OTP_FORM)[0]
+    """Keycloak's code form (``kc-otp-login-form``): the current code, then the next window's (``keycloak.answer_otp``)."""
 
-    def submit(page, url, code):
-        data = {"otp": code, "login": "Sign In"}
+    def post_code(url, data):
         return _follow(
             session,
             config,
             session.post(url, data=data, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT),
         )
 
-    return answer_code(response, account, action, submit, label="eproc", pause=1)
+    return keycloak.answer_otp(
+        response,
+        account,
+        post_code,
+        check=lambda url: require_login_url(config, url),
+        label="eproc",
+        button="Sign In",
+        pause=1,
+    )
 
 
 # Courts whose certificate login is the local form, not Keycloak. TJMS 1G was here until its root started redirecting to

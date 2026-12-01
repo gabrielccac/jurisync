@@ -21,7 +21,6 @@ from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
 from jurisync.connectors.eproc.certificate import _choose_profile, _landing
 from jurisync.core import a3, keycloak, mtls
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
-from jurisync.core.totp import answer_code
 
 MTLS_HOST = re.compile(r"document\.location\.host\s*=\s*'([a-z0-9.-]+)'", re.I)
 
@@ -93,18 +92,21 @@ def _keycloak_x509(session, page, mtls_host, signer):
 
 
 def _submit_otp(session, response, portal):
-    """Answer Keycloak's OTP form with the portal TOTP; one retry with the next code, as the browser login does."""
+    """Answer Keycloak's OTP form with the portal TOTP; one retry with the next code, as the browser login does.
 
-    def submit(page, form, code):
-        action = urljoin(page.url, html.unescape(form["action"]))
-        return session.post(action, data={"otp": code, "login": "Entrar"}, impersonate="chrome", timeout=60)
+    The code goes to the form's own action, on the SSO host that served it (the redirects are followed by the client).
+    """
 
-    return answer_code(
+    def post_code(url, data):
+        return session.post(url, data=data, impersonate="chrome", timeout=60)
+
+    return keycloak.answer_otp(
         response,
         lambda: portal_totp_account(portal),
-        lambda page: keycloak.find_form(page.text, keycloak.OTP_FORM),
-        submit,
+        post_code,
+        check=lambda url: url,
         label="eproc",
+        button="Entrar",
     )
 
 
