@@ -135,13 +135,13 @@ signed in once, set `JURISYNC_REQUIRE_TOKEN_RESOURCE=1` in `/etc/jurisync/jurisy
 
    Keep a secure copy of the two-key credential before removing the temporary file. The service and new
    administration commands now write only with the new key and read with both. The rotation below can run while
-   requests are served. The next attempt at a portal drops any cooldown sealed by the previous master key,
-   so allow active cooldowns to finish before switching keys.
+   requests are served.
 
 2. Run `sudo jurisync-admin vault rotate`. It reciphers vault entries, user MFA secrets and encrypted filing
-   process numbers and recalculates the filing HMACs. Every office commits independently. If interrupted, rerun the
-   same command with the same installed credential. A completed office remains readable, including if interrupted
-   while removing the transitional copy of its vault file.
+   process numbers and recalculates the filing HMACs. It also updates the seals for portal login cooldowns that
+   still match the office's credentials. Every office commits independently. If interrupted, rerun the same command
+   with the same installed credential. A completed office remains readable, including if interrupted while removing
+   the transitional copy of its vault file.
 
    Jobs created before encrypted process numbers were available only have a HMAC. If the command lists a missing
    job ID, get the number from the authorized original record and place it in a private JSON file readable by

@@ -273,6 +273,11 @@ class Vault:
         (their signature) without holding anything a copy of the store could be searched for."""
         return _seal(self._keys[self.key_id], text)
 
+    def matches_old_seal(self, text, sealed):
+        return any(
+            hmac.compare_digest(_seal(key, text), sealed) for key_id, key in self._keys.items() if key_id != self.key_id
+        )
+
     def encrypt_secret(self, context, text):
         """Encrypt a store value, bound to its purpose and owner."""
         nonce = secrets.token_bytes(12)

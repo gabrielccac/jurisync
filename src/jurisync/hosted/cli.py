@@ -108,6 +108,10 @@ def vault_rotation(args, say):
             store.vault_rotation_pending(vault) or any(vault.entry_needs_rotation(tenant) for tenant in vault.entries())
         ):
             raise ValueError("Há segredos com a chave anterior. Execute 'vault rotate' novamente.")
+        if retire:
+            ledger = access.StoredRefusals(store, vault)
+            for tenant in store.vault_tenants():
+                ledger.reseal_tenant(tenant)
         config = vault.rotation_config(retire=retire)
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as output:

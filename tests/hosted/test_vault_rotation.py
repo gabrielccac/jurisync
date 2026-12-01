@@ -9,9 +9,12 @@ import pytest
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from jurisync.hosted import cli
+from jurisync.core.session_pool import LoginDeferred, LoginRejected
+from jurisync.hosted import access, cli
 from jurisync.hosted.store import Store
 from jurisync.hosted.vault import FORMAT, generate_key, load_key
+
+from .test_refused_logins import Portal
 
 TENANT = "office-a"
 OTHER = "office-b"
@@ -214,3 +217,35 @@ def test_active_key_authenticates_envelope_version_and_secret_context(state, mon
     active._path(TENANT).write_text(json.dumps(tampered), encoding="utf-8")
     with pytest.raises(RuntimeError, match="does not open"):
         active.get(TENANT)
+
+
+@pytest.mark.parametrize("called_during_rotation", [False, True])
+def test_refused_portal_login_stays_blocked_after_the_old_key_is_retired(state, monkeypatch, called_during_rotation):
+    store, previous, _ = state
+    office = store.tenant(TENANT)
+    portal = Portal()
+    with access.stored_refusals(store, previous), access.tenant_scope(office, VALUES, FILES):
+        with pytest.raises(LoginRejected) as refused:
+            portal.pool.check(PORTAL)
+    original = store.refusal(TENANT, PORTAL)
+    active = prepare(previous, monkeypatch)
+    if called_during_rotation:
+        with access.stored_refusals(store, active), access.tenant_scope(office, VALUES, FILES):
+            with pytest.raises(LoginDeferred) as held:
+                portal.pool.check(PORTAL)
+            assert held.value.retry_at == refused.value.retry_at
+            assert store.refusal(TENANT, PORTAL)["signature"] != original["signature"]
+    cli.main(["vault", "rotate"], say=lambda _: None)
+    target = active.root.parent / "active.credential"
+    cli.main(["vault", "retire", "--out", str(target)], say=lambda _: None)
+    monkeypatch.setenv("JURISYNC_VAULT_KEY", target.read_text(encoding="utf-8"))
+    single = cli.open_vault()
+    assert not single.has_old_keys
+    with access.stored_refusals(store, single), access.tenant_scope(office, VALUES, FILES):
+        with pytest.raises(LoginDeferred) as held:
+            portal.pool.check(PORTAL)
+    assert portal.sent == 1
+    assert held.value.retry_at == refused.value.retry_at
+    resealed = store.refusal(TENANT, PORTAL)
+    assert resealed.pop("signature") != original.pop("signature")
+    assert resealed == original

@@ -642,6 +642,8 @@ class Store:
         return {row[0] for row in self._read("select id from tenants union select tenant from filing_jobs")}
 
     def rotate_vault_tenant(self, vault, tenant, process_map):
+        from jurisync.hosted.access import StoredRefusals
+
         if vault.store_path.resolve() != self.path.resolve():
             raise ValueError("Vault rotation must use the corresponding store")
         rotation = secrets.token_hex(16)
@@ -649,6 +651,7 @@ class Store:
         with vault.locked(tenant):
             with self._filing_write() as db:
                 self._rotate_filing_processes(db, vault, tenant, process_map, prefix)
+                StoredRefusals(self, vault).reseal_tenant(tenant)
                 for mfa in db.execute(
                     "select m.email, m.secret from user_mfa m join users u on u.email = m.email where u.tenant = ?",
                     (tenant,),
@@ -1486,8 +1489,20 @@ class Store:
     def clear_refusal(self, tenant, portal):
         self._run("delete from login_refusals where tenant = ? and portal = ?", tenant, portal)
 
-    def refusals(self):
-        rows = self._report("select * from login_refusals order by tenant, portal")
+    def reseal_refusal(self, tenant, portal, previous, current):
+        self._run(
+            "update login_refusals set signature = ? where tenant = ? and portal = ? and signature = ?",
+            current,
+            tenant,
+            portal,
+            previous,
+        )
+
+    def refusals(self, tenant=None):
+        if tenant is None:
+            rows = self._report("select * from login_refusals order by tenant, portal")
+        else:
+            rows = self._read("select * from login_refusals where tenant = ? order by portal", tenant)
         return [{**dict(row), "counted": json.loads(row["counted"])} for row in rows]
 
     def forget_check(self, tenant, portal):
