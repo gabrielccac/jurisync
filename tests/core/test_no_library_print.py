@@ -43,7 +43,8 @@ def _library_prints(path, relative):
             # Decorators, defaults and annotations run when the module is imported; only the body is the CLI.
             for child in [*node.decorator_list, node.args, *([node.returns] if node.returns else [])]:
                 visit(child, allowed)
-            cli = allowed or node.name == "main" or (relative, node.name) in CLI_FUNCTIONS
+            # ``main`` counts only as a module-level function: a method or nested ``main`` is ordinary library code.
+            cli = allowed or (top and node.name == "main") or (relative, node.name) in CLI_FUNCTIONS
             for child in node.body:
                 visit(child, cli)
             return
@@ -67,8 +68,6 @@ def test_print_only_in_command_line_entry_points():
     found = []
     for path in sorted(SRC.rglob("*.py")):
         relative = path.relative_to(SRC).as_posix()
-        if path.name == "__main__.py":  # only ever run as ``python -m``: the whole module is the command line
-            continue
         found += _library_prints(path, relative)
     assert found == [], "library code logs with logging, not print: " + ", ".join(found)
 
@@ -104,3 +103,16 @@ def test_import_time_code_of_a_cli_function_is_library_code(tmp_path):
     module = tmp_path / "m.py"
     module.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
     assert _library_prints(module, "m.py") == ["m.py:1", "m.py:5"]
+
+
+def test_only_a_module_level_main_is_a_command_line(tmp_path):
+    lines = [
+        "class Tool:",
+        "    def main(self):",
+        "        print('method')",
+        "def main():",
+        "    print('ok')",
+    ]
+    module = tmp_path / "m.py"
+    module.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
+    assert _library_prints(module, "m.py") == ["m.py:3"]
