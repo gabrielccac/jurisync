@@ -1,4 +1,4 @@
-# Projudi TJRR — exploração pública e plano do adapter
+# Projudi TJRR — exploração pública
 
 ## Validação ao vivo (2026-11-30, só leitura)
 
@@ -18,7 +18,6 @@ explícita para o 2º e o 3º (o 1º e o 2º pararam no conector, não no portal
 
 Nada foi aberto: nenhuma requisição a `intimacao.do`, a documento ou a arquivo.
 
-
 Levantamento **read-only** em **2026-11-05**, sem credenciais, sem cadastro e
 sem enviar formulários de autenticação. Cobre o portal
 `https://projudi.tjrr.jus.br/projudi/`, o Keycloak
@@ -29,23 +28,6 @@ sem enviar formulários de autenticação. Cobre o portal
 Nenhum número de processo, parte, OAB, CPF, cookie ou conteúdo de documento
 foi registrado neste relatório. Onde havia risco de dado pessoal, a coleta foi
 interrompida e o comportamento foi descrito apenas pela estrutura da página.
-
-## Resumo
-
-| Capacidade | Situação |
-|---|---|
-| Login por CPF + senha no Keycloak | **Observado** (formulário público; não autenticado) |
-| MFA/TOTP obrigatório | **Documentado pelo tribunal**; etapa pós-senha não observada sem credencial |
-| Login por certificado A1/mTLS no TJRR | **Não utilizável** no portal atual; rota legada aponta para o TJPR e falha |
-| Login PDPJ | **Não observado**; `autoSSO` é SSO local, não PDPJ |
-| `autoSSO=true` | **Observado**; apenas redireciona para `tjpr/autenticacao.do` |
-| Frameset `home.do` | **Observado** |
-| Sessão por cookie | **Observado** (pré-login) |
-| Consulta pública por número/OAB | **Formulário e API observados** na SPA; busca não executada por causa do captcha |
-| Movimentações e documentos públicos | **Endpoints e modelo observados** na SPA; acesso não executado por causa do captcha |
-| Abrir processo e ler documentos na sessão autenticada | **Desconhecido**; exige credencial |
-| Credenciamento de advogado | **Manual**, via OAB-RR/TJRR; não há auto-registro |
-| Bloqueio geográfico | **Documentado**; IP no exterior exige liberação excepcional |
 
 ## Hosts e URLs
 
@@ -634,194 +616,6 @@ Para o conector **read-only**, nenhum certificado é necessário. Não reutiliza
 | Encoding | ISO-8859-1 | ISO-8859-1 |
 | Release | Geração nova | `v5.12.33.1` |
 
-## Desenho do adapter
-
-### Flavor e registro
-
-O TJRR não é `tjgo-servlet` nem o `legacy-frameset` puro (TJAM). É
-**legacy + Keycloak + TOTP + `_tj`**. Proposta:
-
-```python
-Portal(
-    "tjrr-1g",
-    "projudi",
-    "TJRR",
-    "1g",
-    "projudi.tjrr.jus.br",
-    "/projudi/",
-    "password_totp",
-    "TJRR_1G",
-    region="23",
-    justice="8",
-    wired=False,
-    guess_by_number=False,
-    flavor="legacy-keycloak",
-)
-```
-
-Ajustar também `Portal.login_url` para usar
-`tjpr/autenticacao.do` no flavor `legacy-keycloak` (hoje o default é
-`usuario/logon.do?actionType=inicio`, que também redireciona, mas é menos
-canônico).
-
-### Módulos sugeridos
-
-```text
-src/jurisync/connectors/projudi/
-  base.py              # sessão, cookies, erros, texto/PDF, limites (comum)
-  tjgo.py              # flavor tjgo-servlet (já validado)
-  legacy_keycloak.py   # login Keycloak/TOTP + navegação com _tj
-  tjrr.py              # config/parsers específicos do TJRR
-  parsers_tjrr.py      # HTML de processo/movimentações/documentos + forms
-  server.py            # tools MCP; escolhe o adapter pelo portal
-```
-
-Se o login Keycloak for extraído para `core/keycloak.py`, ele serve para TJRR,
-TJPR e futuros portais. Reutilizar `core.totp` (`parse_accounts`, `totp`,
-`next_code`) e o precedente de `connectors/eproc/auth.py`, que já preenche
-`#username`, `#password`, `#kc-login` e `#otp` e copia cookies para
-`curl_cffi`.
-
-### Autenticação
-
-Ordem de preferência:
-
-1. **HTTP puro com `curl_cffi`** — o formulário Keycloak é HTML simples, sem
-   JS obrigatório, sem captcha e sem CSRF visível. Fluxo:
-   - `GET /projudi/` para obter `JSESSIONID`;
-   - `GET /projudi/tjpr/autenticacao.do`, seguir o 302 até a página de login;
-   - parsear a `action` absoluta do form e os hidden `session_code`,
-     `execution`, `client_id`, `tab_id`;
-   - `POST` com `username` (CPF), `password`, `login=Entrar`;
-   - se vier a página de OTP (`#kc-otp-login-form`, `#otp`), postar o TOTP;
-   - se vier a página de configuração (`QR code`), abortar com
-     `mfa_setup_required`;
-   - seguir o callback com `code`/`state`, preservando o cookie
-     `OAuth_Token_Request_State`;
-   - validar a sessão com uma página protegida e detectar redirect ao Keycloak.
-2. **SeleniumBase** — fallback se o Keycloak passar a exigir JS, device
-   confirmation ou captcha. Reutilizar os seletores de `eproc/auth.py` e copiar
-   o cookie jar para `curl_cffi`.
-3. **Certificado/mTLS** — não suportado no TJRR; não implementar.
-4. **Consulta pública** — não suportada para automação por causa do captcha.
-
-O `login=true` na URL de autorização pode forçar nova autenticação. O conector
-deve iniciar o fluxo uma vez e reutilizar a sessão; não chamar
-`autenticacao.do` a cada operação.
-
-### Configuração
-
-```text
-TJRR_1G_USERNAME=<CPF, só dígitos>
-TJRR_1G_PASSWORD=<senha>
-TJRR_1G_2FA_DATA=<otpauth://... ou base32>
-TJRR_1G_2FA_QR=<caminho do QR, alternativa>
-# Opcional para bootstrap manual:
-TJRR_1G_SESSION_COOKIES=<JSON do cookie jar>
-```
-
-Não usar `PJE_A1_P12`/`PJE_A1_PIN` para o TJRR. O segredo TOTP é tão sensível
-quanto a senha: guardar em secret manager, nunca no repositório, nunca em log.
-Se o cliente não puder fornecer o segredo, o conector não consegue operar
-desacompanhado; oferecer apenas bootstrap manual de cookies, com validade curta.
-
-### Sessão
-
-- Uma sessão por cliente/portal, com lock distribuído; nunca dois logins
-  simultâneos para o mesmo CPF (limite de 5 acessos).
-- Guardar o cookie jar completo (Projudi + Keycloak) em memória ou storage
-  criptografado; nunca logar `Set-Cookie`.
-- Renovar com `usuario/logon.do?actionType=realimentarSessao` antes do timeout
-  (padrão 60 min) ou antes de cada operação, com intervalo mínimo.
-- Se a resposta for `302` para o Keycloak, “A sessao expirou” ou
-  “Conteúdo inacessível”, refazer login e reabrir o processo; o contexto de
-  processo provavelmente se perde.
-- Tratar `400` no callback como falha de login; não repetir em loop.
-
-### Navegação e `_tj`
-
-O adapter deve ser um **crawler de links/forms**, não um cliente REST:
-
-```text
-login -> home.do
-  -> extrair links com _tj
-  -> seguir "Buscas" / "Busca Processual Simples"
-  -> preencher o form com o número CNJ (action + _tj exatos)
-  -> se houver lista, escolher o número exato
-  -> abrir processo
-  -> parsear cabeçalho, partes, movimentações
-  -> para cada movimentação, parsear documentos/links
-  -> download: GET no href exato (com _tj), sem montar URL
-```
-
-Regras:
-
-- extrair `_tj` e `jsessionid` da página atual; não reutilizar entre páginas;
-- se a página mudar, reextrair os tokens;
-- se vier “Conteúdo inacessível”, voltar um passo e refazer a navegação;
-- não paralelizar navegação na mesma sessão;
-- intervalo mínimo de 1–2 s entre requisições e backoff em `429`/`5xx`;
-- HTML em `ISO-8859-1`; decodificar antes de parsear/strip.
-
-### Dados e documentos
-
-- `document_id` exposto ao MCP deve ser **opaco** (hash/índice interno), nunca
-  `_tj`, `jsessionid` ou URL bruta.
-- Manter em memória o mapa `document_id -> href` da sessão.
-- Download devolve bytes + `Content-Type` + nome sugerido; extração de texto
-  reutiliza `core.document_text`/`core.pdf`.
-- PDFs escaneados → `ocr_needed`; HTMLs → strip de tags.
-- Processos em segredo/restritos → `access_denied`, sem tentar contornar.
-- Se o TJRR exigir “abrir processo” antes de listar documentos (como o TJGO),
-  guardar o contexto por processo e reabrir após re-login.
-
-### Tools MCP
-
-| Tool | Entrada | Saída |
-|---|---|---|
-| `projudi_get_process` | `portal`, `process_number`, `include_documents` | metadados, partes, movimentações e lista de documentos |
-| `projudi_list_documents` | `portal`, `process_number`, `movement_id` opcional | movimentações + documentos |
-| `projudi_read_documents` | `portal`, `process_number`, `document_ids` (máx. 5) | texto + `status` (`extracted`/`ocr_needed`/`access_denied`) |
-| `projudi_download_document` | `portal`, `process_number`, `document_id` | arquivo em `JURISYNC_DOCUMENTS_DIR` + metadados |
-
-Todas read-only; nenhuma tool de peticionamento/assinatura. Todas aceitam
-`portal` para o mesmo servidor atender TJGO, TJPR e TJRR.
-
-### Erros
-
-| Sinal | Significado | Ação |
-|---|---|---|
-| Página de login Keycloak com erro | credencial inválida | `invalid_credentials`, não repetir |
-| Página de OTP com erro | TOTP inválido/expirado | `mfa_invalid`, tentar próxima janela uma vez |
-| Página de QR/configuração | MFA ainda não configurado | `mfa_setup_required`, pedir ação humana |
-| “Account is locked” / bloqueio | 5 tentativas ou 5 sessões | `account_locked`, parar e acionar suporte |
-| `302` para Keycloak em página interna | sessão expirada | `session_expired`, re-login |
-| “A sessao expirou” | sessão/token expirado | re-login e reabrir processo |
-| “Conteúdo inacessível” | `_tj` inválido para a sessão | voltar um passo e reextrair |
-| `400` “Requisição inválida” no callback | code/state inválido | `login_failed` |
-| `401` “Captcha expirado” na SPA | captcha ausente/expirado | `captcha_required` (não usar na automação) |
-| `429` | rate limit | backoff exponencial |
-
-### Testes
-
-Offline (sem credenciais):
-
-- parsing do frameset/home e da página de login Keycloak;
-- parsing do form de reset e da página de OTP (fixtures redigidas);
-- parsing de `_tj`/`jsessionid` em links e forms;
-- detecção de “A sessao expirou”/“Conteúdo inacessível”;
-- parsing das páginas públicas e da API de consulta (erro 401/429);
-- extração de texto de PDF/HTML.
-
-Live (opt-in, read-only):
-
-1. login com CPF/senha/TOTP;
-2. abrir um processo do próprio cliente pelo número;
-3. listar movimentações e documentos;
-4. baixar 1 PDF e 1 HTML;
-5. extrair texto dos dois;
-6. repetir via MCP stdio.
-
 ## Riscos
 
 1. **TOTP é o bloqueio principal**: sem o segredo, não há automação; com
@@ -854,32 +648,6 @@ Live (opt-in, read-only):
     sem aviso; monitorar e retestar.
 14. **Assinatura**: o conector é read-only; não implementar assinatura,
     peticionamento ou qualquer escrita.
-
-## Perguntas abertas
-
-1. Qual é a rota exata do redirect pós-callback e qual marcador confirma
-   “logado” (nome no cabeçalho, link “Sair”, cookie)?
-2. O campo de OTP é `otp` e o `credentialId` é obrigatório? Há `client_data`?
-3. O TOTP pode ser provisionado para automação (segredo exportável) ou só via
-   QR code no primeiro login?
-4. Existe conta de serviço/API key para escritórios, ou apenas a conta pessoal
-   do advogado?
-5. Quais são as rotas/parâmetros de busca, abertura, movimentações e documentos
-   na sessão autenticada?
-6. O processo precisa ser “aberto” na sessão antes de listar documentos?
-7. Como funcionam processos em segredo, acesso excepcional e
-   `visibilidadeexterna`?
-8. O 2º grau usa rotas `recursal` separadas ou o mesmo fluxo com parâmetro?
-9. Qual é o timeout real do servidor (além dos 60 min do JS)?
-10. O TJRR aceita A1 ICP-Brasil externo para assinatura ou só o certificado
-    emitido pelo sistema?
-11. O PDPJ está habilitado para algum perfil? `podeAcessarPDPJ` é usado?
-12. A rota de certificado continuará apontando para o TJPR ou será corrigida
-    para um host do TJRR?
-13. A SPA de consulta pública permite reutilizar o token de captcha por quanto
-    tempo? (Não usar na automação; apenas entender.)
-14. Há WebAuthn/passkey para alguns usuários? O formulário público só mostra
-    senha.
 
 ## Evidências
 

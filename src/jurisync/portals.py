@@ -30,6 +30,19 @@ ENV_PREFIX_EXCEPTIONS = {
 LEGACY_NAMES = {"USERNAME": ("USUARIO",), "PASSWORD": ("SENHA",), "2FA_DATA": ("EXPORT_DATA",)}
 
 
+# Login page of each system, under the portal's root; Projudi's depends on its flavor (Portal.login_url).
+LOGIN_PATHS = {
+    "pje": "login.seam",
+    "esaj": "sajcas/login",
+    "tucujuris": "pages/login/login.html",  # a static page; the login itself is a JSON POST to /api/
+    "jpe": "portaljus/intranet/principal.rupe?contexto=jpe",
+    "tjnet": "portaldoadvogado/",  # public page with the CPF/CAPTCHA form; the login is a JSON POST
+    # The Eproc root redirects to the SSO login. The externo_controlador.php
+    # path is 403-blocked on some deployments (e.g. TJRS behind Cloudflare).
+    "eproc": "",
+}
+
+
 @dataclass(frozen=True)
 class Portal:
     key: str  # unique within its system: "trf1-1g", "trf4-1g-sc"
@@ -84,26 +97,10 @@ class Portal:
 
     @property
     def login_url(self):
-        if self.system == "pje":
-            return self.url("login.seam")
-        if self.system == "esaj":
-            return self.url("sajcas/login")
         if self.system == "projudi":
             entry = {"tjgo-servlet": "LogOn", "legacy-keycloak": "autenticacao.do"}  # the Keycloak entry starts the SSO
             return self.url(self.login_path or entry.get(self.flavor, "usuario/logon.do?actionType=inicio"))
-        if self.system == "tucujuris":
-            return self.url("pages/login/login.html")  # a static page; the login itself is a JSON POST to /api/
-        if self.system == "jpe":
-            return self.url("portaljus/intranet/principal.rupe?contexto=jpe")
-        if self.system == "tjnet":
-            return self.url(
-                "portaldoadvogado/"
-            )  # public page with the CPF/CAPTCHA form; the login is a JSON POST  # public page holding all three logins
-        if self.system == "eproc":
-            # The Eproc root redirects to the SSO login. The externo_controlador.php
-            # path is 403-blocked on some deployments (e.g. TJRS behind Cloudflare).
-            return self.base_url
-        return self.url("externo_controlador.php")
+        return self.url(LOGIN_PATHS.get(self.system, "externo_controlador.php"))
 
     @property
     def search_url(self):
@@ -217,166 +214,11 @@ PORTALS = {
         # Labor courts (CNJ J=5): TRT7/TRT18 1G/2G share one host told apart by the path; TST is its own
         # PJe-JT host (its cases keep the TRT number, so only its host points there). Same national
         # SSO/certificate mechanics as the other PJes.
-        Portal(
-            "trt7-1g", "pje", "TRT7", "1g", "pje.trt7.jus.br", "/primeirograu/", "certificate_totp", "TRT7_1G",
-            region="07", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt7-2g", "pje", "TRT7", "2g", "pje.trt7.jus.br", "/segundograu/", "certificate_totp", "TRT7_2G",
-            region="07", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt4-1g", "pje", "TRT4", "1g", "pje.trt4.jus.br", "/primeirograu/", "certificate_totp", "TRT4_1G",
-            region="04", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt4-2g", "pje", "TRT4", "2g", "pje.trt4.jus.br", "/segundograu/", "certificate_totp", "TRT4_2G",
-            region="04", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt9-1g", "pje", "TRT9", "1g", "pje.trt9.jus.br", "/primeirograu/", "certificate_totp", "TRT9_1G",
-            region="09", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt9-2g", "pje", "TRT9", "2g", "pje.trt9.jus.br", "/segundograu/", "certificate_totp", "TRT9_2G",
-            region="09", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt2-1g", "pje", "TRT2", "1g", "pje.trt2.jus.br", "/primeirograu/", "certificate_totp", "TRT2_1G",
-            region="02", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt2-2g", "pje", "TRT2", "2g", "pje.trt2.jus.br", "/segundograu/", "certificate_totp", "TRT2_2G",
-            region="02", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt18-1g", "pje", "TRT18", "1g", "pje.trt18.jus.br", "/primeirograu/", "certificate_totp", "TRT18_1G",
-            region="18", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt18-2g", "pje", "TRT18", "2g", "pje.trt18.jus.br", "/segundograu/", "certificate_totp", "TRT18_2G",
-            region="18", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt12-1g", "pje", "TRT12", "1g", "pje.trt12.jus.br", "/primeirograu/", "certificate_totp", "TRT12_1G",
-            region="12", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt12-2g", "pje", "TRT12", "2g", "pje.trt12.jus.br", "/segundograu/", "certificate_totp", "TRT12_2G",
-            region="12", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt15-1g", "pje", "TRT15", "1g", "pje.trt15.jus.br", "/primeirograu/", "certificate_totp", "TRT15_1G",
-            region="15", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt15-2g", "pje", "TRT15", "2g", "pje.trt15.jus.br", "/segundograu/", "certificate_totp", "TRT15_2G",
-            region="15", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt1-1g", "pje", "TRT1", "1g", "pje.trt1.jus.br", "/primeirograu/", "certificate_totp", "TRT1_1G",
-            region="01", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt1-2g", "pje", "TRT1", "2g", "pje.trt1.jus.br", "/segundograu/", "certificate_totp", "TRT1_2G",
-            region="01", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt5-1g", "pje", "TRT5", "1g", "pje.trt5.jus.br", "/primeirograu/", "certificate_totp", "TRT5_1G",
-            region="05", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt5-2g", "pje", "TRT5", "2g", "pje.trt5.jus.br", "/segundograu/", "certificate_totp", "TRT5_2G",
-            region="05", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt20-1g", "pje", "TRT20", "1g", "pje.trt20.jus.br", "/primeirograu/", "certificate_totp", "TRT20_1G",
-            region="20", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt20-2g", "pje", "TRT20", "2g", "pje.trt20.jus.br", "/segundograu/", "certificate_totp", "TRT20_2G",
-            region="20", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt6-1g", "pje", "TRT6", "1g", "pje.trt6.jus.br", "/primeirograu/", "certificate_totp", "TRT6_1G",
-            region="06", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt6-2g", "pje", "TRT6", "2g", "pje.trt6.jus.br", "/segundograu/", "certificate_totp", "TRT6_2G",
-            region="06", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt10-1g", "pje", "TRT10", "1g", "pje.trt10.jus.br", "/primeirograu/", "certificate_totp", "TRT10_1G",
-            region="10", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt10-2g", "pje", "TRT10", "2g", "pje.trt10.jus.br", "/segundograu/", "certificate_totp", "TRT10_2G",
-            region="10", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt17-1g", "pje", "TRT17", "1g", "pje.trt17.jus.br", "/primeirograu/", "certificate_totp", "TRT17_1G",
-            region="17", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt17-2g", "pje", "TRT17", "2g", "pje.trt17.jus.br", "/segundograu/", "certificate_totp", "TRT17_2G",
-            region="17", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt19-1g", "pje", "TRT19", "1g", "pje.trt19.jus.br", "/primeirograu/", "certificate_totp", "TRT19_1G",
-            region="19", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt19-2g", "pje", "TRT19", "2g", "pje.trt19.jus.br", "/segundograu/", "certificate_totp", "TRT19_2G",
-            region="19", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt23-1g", "pje", "TRT23", "1g", "pje.trt23.jus.br", "/primeirograu/", "certificate_totp", "TRT23_1G",
-            region="23", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt23-2g", "pje", "TRT23", "2g", "pje.trt23.jus.br", "/segundograu/", "certificate_totp", "TRT23_2G",
-            region="23", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt24-1g", "pje", "TRT24", "1g", "pje.trt24.jus.br", "/primeirograu/", "certificate_totp", "TRT24_1G",
-            region="24", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt24-2g", "pje", "TRT24", "2g", "pje.trt24.jus.br", "/segundograu/", "certificate_totp", "TRT24_2G",
-            region="24", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt3-1g", "pje", "TRT3", "1g", "pje.trt3.jus.br", "/primeirograu/", "certificate_totp", "TRT3_1G",
-            region="03", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt3-2g", "pje", "TRT3", "2g", "pje.trt3.jus.br", "/segundograu/", "certificate_totp", "TRT3_2G",
-            region="03", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt11-1g", "pje", "TRT11", "1g", "pje.trt11.jus.br", "/primeirograu/", "certificate_totp", "TRT11_1G",
-            region="11", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt11-2g", "pje", "TRT11", "2g", "pje.trt11.jus.br", "/segundograu/", "certificate_totp", "TRT11_2G",
-            region="11", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt14-1g", "pje", "TRT14", "1g", "pje.trt14.jus.br", "/primeirograu/", "certificate_totp", "TRT14_1G",
-            region="14", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt14-2g", "pje", "TRT14", "2g", "pje.trt14.jus.br", "/segundograu/", "certificate_totp", "TRT14_2G",
-            region="14", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt21-1g", "pje", "TRT21", "1g", "pje.trt21.jus.br", "/primeirograu/", "certificate_totp", "TRT21_1G",
-            region="21", justice="5", flavor="kz",
-        ),
-        Portal(
-            "trt21-2g", "pje", "TRT21", "2g", "pje.trt21.jus.br", "/segundograu/", "certificate_totp", "TRT21_2G",
-            region="21", justice="5", flavor="kz",
-        ),
+        *(Portal(f"trt{n}-{instance}", "pje", f"TRT{n}", instance, f"pje.trt{n}.jus.br",
+                 "/primeirograu/" if instance == "1g" else "/segundograu/", "certificate_totp",
+                 f"TRT{n}_{instance.upper()}", region=f"{n:02}", justice="5", flavor="kz")
+          for n in (7, 4, 9, 2, 18, 12, 15, 1, 5, 20, 6, 10, 17, 19, 23, 24, 3, 11, 14, 21)
+          for instance in ("1g", "2g")),
         Portal(
             "tst", "pje", "TST", "2g", "pje.tst.jus.br", "/tst/", "certificate_totp", "TST",
             region="00", justice="5", guess_by_number=False, flavor="kz",

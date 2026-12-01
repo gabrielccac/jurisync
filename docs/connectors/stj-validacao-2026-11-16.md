@@ -4,27 +4,6 @@ Grupo `stj`, branch `val/stj`. Primeiro exploramos o acesso eletrônico do advog
 script). Depois, com a aprovação do usuário, implementamos o conector `connectors/stj` (veja `docs/connectors/stj.md`)
 e o validamos pelo servidor MCP com 1 login. Nos dois casos, só leituras e nenhuma ciência.
 
-## Resumo
-
-| Portal | Cliente | Login | Utils (teste manual pela API) | Status |
-|---|---|---|---|---|
-| `stj` (CPE, cpe.web.stj.jus.br) | anaflavia (A1, OAB GO051632) | OK: mTLS A1, sem 2FA | ver a tabela de tools abaixo | ✅ login + utils (conector `stj`) |
-
-### Tools do conector, ao vivo pelo servidor MCP (create_server + call_tool, 1 login)
-
-| Tool | Chamada | Resultado |
-|---|---|---|
-| `stj_list_processes` | `status=all` | OK: 5 processos (total 5) |
-| `stj_list_processes` | `status=active, page_size=5` | OK: 2 |
-| `stj_get_process` | CNJ `1000132-00.2025.8.11.0045` | OK: AREsp 9000002/MT, Segunda Seção, 4 partes com advogados, 3 andamentos, 112 peças no índice |
-| `stj_get_process` | registro `2026/0000001-0`, sem documentos | OK |
-| `stj_get_process` | `AREsp 9000001` (classe e número) | erro "No STJ process". Causa: o front manda a classe em maiúsculas (`ARESP`) e recebe registro(s) como string. Corrigido offline com teste (commit 7339221); a revalidação ao vivo ficou para a próxima rodada (sem segundo login) |
-| `stj_read_documents` | AREsp 9000002, peça 1 (Petição Inicial da origem) | OK: PDF de 214 KB, `extracted`, 29 mil caracteres |
-| `stj_download_document` | AREsp 9000001 (`5200133-00.2026.8.09.0051`), peça 1 (Agravo de Instrumento da origem) | OK: PDF de 851 KB salvo como `STJ_202600000001_1.pdf` |
-| `stj_list_publications` | padrão (OAB principal `GO051632`) | OK: 4 publicações do DJe STJ legado, a mais recente de 2022 |
-
-Nenhuma resposta trouxe a autorização de peça nem o token. Só foram lidas peças da origem, nenhum ato do STJ.
-
 ## 1. Como o advogado acessa hoje
 
 - **Central do Processo Eletrônico (CPE)**: `https://cpe.web.stj.jus.br/` (o antigo `cpe.stj.jus.br` redireciona para ele).
@@ -103,31 +82,6 @@ Base `https://cpe.web.stj.jus.br/api`, cabeçalho `authorization: <jwt>`.
 
 Funcionou com `requests` puro (sem curl_cffi/impersonate). Na API autenticada não houve Cloudflare nem WAF. Para A3, o
 `core.mtls.fetch` (tlslite com o token) basta, porque só esse POST usa o certificado.
-
-## 5. Plano de conector (`connectors/stj`), implementado (tools com nomes finais na seção acima)
-
-1. `auth.py`: login mTLS (A1 por `requests`/`curl_cffi` `cert=`; A3 por `core.mtls.fetch`). Antes, checa
-   `isCredenciado` e recusa `novoCredenciado`. Guarda o JWT no `session_pool` e renova quando faltarem menos de 10 min
-   para o `exp` ou quando vier 401. Credenciais: `STJ_A1_P12`/`STJ_A1_PIN` com fallback para `PJE_A1_*`
-   (`certificate.credential_names("STJ")`).
-2. `client.py`: `list_processes(tramitando)`, `resolve(cnj|classe+número)`, `get_process(registro)` (capa, fases,
-   partes, índice), `read_document(registro, sequencialPeca)` (autorização + PDF, depois texto via `core.document_text`),
-   `pending_early_notice(registro)` (só a lista da ciência antecipada, nunca a inclusão).
-3. `server.py` (MCP): `stj_list_processes`, `stj_get_process`, `stj_list_documents`, `stj_read_documents`. Intimações
-   continuam no DJEN; o `djen` pode enriquecer pelo `stj_get_process` quando `resolve_portal` der `stj`.
-4. Testes offline com fixtures JSON sanitizadas (formatos da seção 2) e lista de bloqueio dos endpoints de escrita.
-5. Opcional: login por CPF+senha+TOTP (QR do STJ) para quem não tem A1. Exige o reCAPTCHA do login por senha, então
-   provavelmente precisa de navegador. Não vale a pena enquanto houver A1.
-
-Esforço: login e cliente, ~1 dia; servidor MCP, testes e integração com o DJEN, ~1 a 2 dias.
-
-## 6. Mudança de código nesta branch
-
-- Conector `src/jurisync/connectors/stj/` (client, parsers, server), registrado em pyproject, `.mcp.json`,
-  `install/serve.py`, `install/setup.py` e `hosted/app.py`. Testes em `tests/connectors/stj/test_stj.py`.
-- `portals.py`: o portal `stj` (agora `wired=True`) passa a ter `host="stj.jus.br"` (domínio pai, que captura links de `processo.`, `ww2.`
-  e `cpe.web.`), `auth="certificate_mtls"`, `env_prefix="STJ"` e CNJ `justice="3"`/`region="00"`.
-  Teste em `tests/connectors/djen/test_djen.py` cobre os hosts e o CNJ J=3 TR=00.
 
 ## Pendências
 
