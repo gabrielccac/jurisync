@@ -134,20 +134,20 @@ def credential_ids(system, key, method):
     return tuple(filter(None, ids))
 
 
-# Systems whose certificate logins (``certificate_mtls`` / ``certificate_a3``) may still ask for a TOTP code when an
-# authenticator is configured for the portal (e.g. Eproc after A1, PJe SSO, Projudi Keycloak).
-CODE_AFTER_CERTIFICATE_SYSTEMS = frozenset({"eproc", "pje", "projudi"})
-CODE_AFTER_CERTIFICATE_METHODS = frozenset({"certificate_mtls", "certificate_a3"})
+# Systems whose certificate logins (any ``certificate_*`` method, including ``certificate_mtls``, ``certificate_a3``
+# and Eproc's ``certificate_challenge``) may still ask for a TOTP code when an authenticator is configured for the
+# portal. Projudi's TJGO uses mutual TLS without TOTP, and TJPR/TJRR already use ``password_totp``.
+CODE_AFTER_CERTIFICATE_SYSTEMS = frozenset({"eproc", "pje"})
 
 
 def asks_code(portal, method):
-    """Whether this login may send an authenticator code: a ``*_totp`` method (including JPe's PDPJ/SSO route), or a
-    certificate login (``certificate_mtls`` / ``certificate_a3``) on a system that may ask a code after the certificate
-    when an authenticator account is configured (``<PREFIX>_2FA_DATA`` or ``_2FA_QR``). Methods that never send a TOTP
-    code (such as JPe's own login with ``AUTH=jpe`` or plain ``password``) return False."""
+    """Whether this login may send an authenticator code: a ``*_totp`` method (including JPe's PDPJ/SSO route and
+    Projudi TJPR/TJRR), or a certificate login on a system that may ask a code after the certificate when an
+    authenticator account is configured (``<PREFIX>_2FA_DATA`` or ``_2FA_QR``). Methods that never send a TOTP code
+    (such as JPe's own login with ``AUTH=jpe``, plain ``password``, or Projudi TJGO's mTLS) return False."""
     if method.endswith("_totp"):
         return True
-    if portal.system in CODE_AFTER_CERTIFICATE_SYSTEMS and method in CODE_AFTER_CERTIFICATE_METHODS:
+    if portal.system in CODE_AFTER_CERTIFICATE_SYSTEMS and method.startswith("certificate"):
         return bool(portal.env("2FA_DATA") or portal.env("2FA_QR"))
     return False
 

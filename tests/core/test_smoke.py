@@ -457,6 +457,59 @@ def test_jpe_own_password_login_does_not_share_totp_even_with_2fa_data_set(monke
     assert smoke.otp_accounts(jpe_sso_target) == smoke.otp_accounts(pje_target) != ()
 
 
+def test_projudi_tjgo_mtls_does_not_share_totp_even_with_2fa_data_set(monkeypatch):
+    """Projudi TJGO uses A1 mutual TLS with no TOTP step: an otp_refused on PJe with the same _2FA_DATA must not
+    leave tjgo-1g untried."""
+    for name in list(smoke.os.environ):
+        if name.startswith(("TRF1_", "TJGO_", "PJE_", "JURISYNC_CUSTOMER")):
+            monkeypatch.delenv(name)
+    export = "otpauth://totp/PDPJ?secret=JBSWY3DPEHPK3PXP&period=60"
+    monkeypatch.setenv("TRF1_1G_USERNAME", "000.000.001-91")
+    monkeypatch.setenv("TRF1_1G_PASSWORD", "Fict1cia-123")
+    monkeypatch.setenv("TRF1_1G_2FA_DATA", export)
+    monkeypatch.setenv("TJGO_1G_2FA_DATA", export)
+
+    pje_target = smoke.Target(
+        "pje", "trf1-1g", "password_totp", smoke.credential_ids("pje", "trf1-1g", "password_totp")
+    )
+    tjgo_target = smoke.Target(
+        "projudi",
+        "tjgo-1g",
+        "certificate_mtls",
+        smoke.credential_ids("projudi", "tjgo-1g", "certificate_mtls"),
+        smoke.period_of("projudi", "tjgo-1g", "certificate_mtls"),
+    )
+    assert smoke.otp_accounts(tjgo_target) == ()
+    assert tjgo_target.period == smoke.TOTP_PERIOD
+
+    tried, results = run_with([pje_target, tjgo_target], {"trf1-1g": LoginFailed("otp", reason="otp_refused")})
+    assert tried == ["trf1-1g", "tjgo-1g"]
+    assert results["tjgo-1g"].status == "ok"
+
+
+def test_eproc_certificate_challenge_shares_totp_when_configured(monkeypatch):
+    """Eproc routes any certificate_* method (including certificate_challenge) to the A1 login, which may ask for a
+    TOTP code when an authenticator is configured."""
+    for key in ("tjsc-1g", "tjsc-2g"):
+        monkeypatch.setenv(
+            portals.get(key).env_name("2FA_DATA"), "otpauth://totp/TJSC?secret=JBSWY3DPEHPK3PXP&period=60"
+        )
+    one = smoke.Target(
+        "eproc",
+        "tjsc-1g",
+        "certificate_challenge",
+        smoke.credential_ids("eproc", "tjsc-1g", "certificate_challenge"),
+    )
+    two = smoke.Target(
+        "eproc",
+        "tjsc-2g",
+        "certificate_challenge",
+        smoke.credential_ids("eproc", "tjsc-2g", "certificate_challenge"),
+    )
+    assert smoke.otp_accounts(one) == smoke.otp_accounts(two) != ()
+    assert smoke.period_of("eproc", "tjsc-1g", "certificate_challenge") == 60
+
+
 def test_the_summary_groups_every_result_by_category():
     results = [
         smoke.Result("trf1-1g", "password_totp", "ok", category="ok"),
