@@ -10,6 +10,7 @@ from curl_cffi.requests.exceptions import RequestException
 from jurisync.connectors.advbox.client import UnconfirmedWriteError, _plain, positive_integer
 from jurisync.connectors.advbox.parsers import base_url, parse_file_tree, parse_uploaded_file
 from jurisync.connectors.advbox.session import SessionExpiredError, require_writes
+from jurisync.connectors.advbox.session import _origin as session_origin
 from jurisync.core import credentials
 from jurisync.core.documents_dir import FOLDER_FILE_PATTERN, save_folder_file
 from jurisync.core.pdf import analyze_document, available_path, ocr_deadline
@@ -57,8 +58,9 @@ def _max_text_chars():
 
 
 def _origin(url):
-    parts = urlsplit(url)
-    return parts.scheme, parts.hostname, parts.port
+    """The session's origin of ``url`` (``https://host`` and ``https://host:443`` are one); an empty url is no origin,
+    never the configured one."""
+    return session_origin(url) if url else None
 
 
 def _traverses(text):
