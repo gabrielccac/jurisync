@@ -823,6 +823,7 @@ transcription = [
 dev = [
     { name = "pyright" },
     { name = "pytest" },
+    { name = "pytest-xdist" },
     { name = "ruff" },
 ]
 
@@ -856,6 +857,7 @@ provides-extras = ["transcription", "captcha-ocr", "pdf-ocr"]
 dev = [
     { name = "pyright", specifier = "==1.1.414" },
     { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "ruff", specifier = "==0.16.10" },
 ]
 

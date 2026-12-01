@@ -120,7 +120,11 @@ class OfficeLimitTest(unittest.TestCase):
             async with anyio.create_task_group() as group:
                 for tenant in ("office-a", "office-a", "office-a", "office-b"):
                     group.start_soon(call, tenant)
-                await anyio.sleep(0.5)
+                # Waits for the refusal and the three started calls, not a fixed time: a loaded machine (xdist) is slow.
+                with anyio.fail_after(10):
+                    while not (results and len(started) == 3):
+                        await anyio.sleep(0.02)
+                await anyio.sleep(0.2)  # room for a wrong fourth start or second refusal to show up
                 self.assertEqual(len(started), 3)  # two of office-a and office-b's; the third was never started
                 ((tenant, refused),) = results
                 leave.set()

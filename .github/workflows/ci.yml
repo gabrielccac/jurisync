@@ -18,7 +18,8 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
-      - run: uv run pytest
+      # In parallel (pytest-xdist): one worker per CPU; worksteal rebalances the few long subprocess tests.
+      - run: uv run pytest -n auto --dist worksteal
       # Informational: a new advisory must not break unrelated pushes. ecdsa (via tlslite-ng) has no fix upstream.
       - name: pip-audit
         continue-on-error: true
@@ -34,4 +35,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked
-      - run: uv run pytest
+      - run: uv run pytest -n auto --dist worksteal
