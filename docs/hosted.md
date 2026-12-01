@@ -156,29 +156,21 @@ stay for older setups.
 
 ## Provisioning every office
 
-`customers/<name>/portals.toml` is the source of each office's portals. On our machine:
+`customers/<name>/portals.toml` is the source of each office's portals; the commands, in order, are in
+`deploy/README.md`, section 2.
 
-```bash
-uv run jurisync-hosted provision export --out ~/rollout --passphrase-file ~/.config/jurisync/rollout.passphrase \
-  --customers-dir ~/orca/jurisync/customers --customer victor fernanda
-```
+`provision export` (our machine) keeps per office the portals the server can log in to and says why the others stay
+out: A3 portals (`*_A3_PIN`), portals with a declared secret missing in the office's own `.env` (the shared root
+`.env` is never read), systems not served. Legacy names (`*_USUARIO`, `*_SENHA`, `*_EXPORT_DATA`) are stored
+under the standard names; QR images become `*_2FA_DATA`; the A1 file becomes bytes; the office's own write grants go
+along; pinned values (`[env].set`) stay in the profile, which the server reads on every call. Connectors follow from
+the kept portals (+ `advbox`/`juridiq` when their login is set, + `djen`).
 
-Per office it keeps the portals the server can log in to and says why the others stay out: A3 portals (`*_A3_PIN`),
-portals with a declared secret missing in the office's own `.env` (the shared root `.env` is never read), systems not
-served. Legacy names (`*_USUARIO`, `*_SENHA`, `*_EXPORT_DATA`) are stored under the standard names; QR images become
-`*_2FA_DATA`; the A1 file becomes bytes; the office's own write grants go along; pinned values (`[env].set`) stay in
-the profile, which the server reads on every call. Connectors follow
-from the kept portals (+ `advbox`/`juridiq` when their login is set, + `djen`). Output: `plan.json` (names, reasons,
-users; no values), `<office>.jurisync` sealed with the rollout passphrase (a 0600 file kept apart from the folder,
-never printed) and `profiles/<customer>/` (five customer folders are not in the repository).
-
-On the server, `jurisync-admin provision apply <folder> --passphrase-file <file>` creates or updates the tenants,
-installs the profiles in `JURISYNC_CUSTOMERS_DIR`, stores each bundle without a login and adds the plan's users with
-random passwords written to a 0600 file. An `ADVBOX_DEVICE_ID` already in the vault (the server renews it) is kept over
-the bundle's, also on `import-bundle`; `--replace-renewed` takes the bundle's. Switching an office to local deletes
-its vault entry, users and login checks. The first login of each portal is `deploy/check-office.sh <office>`, from the
-server, one portal at a time. A login that needs a person is left out of that round and noted in the plan instead:
-ADVBOX without a verified device, and a portal whose login mails a code to the lawyer (tjnet, `password_email`).
+`provision apply` (server) also installs the profiles in `JURISYNC_CUSTOMERS_DIR`. An `ADVBOX_DEVICE_ID` already in
+the vault (the server renews it) is kept over the bundle's, also on `import-bundle`; `--replace-renewed` takes the
+bundle's. Switching an office to local deletes its vault entry, users and login checks. A login that needs a person is
+left out of the first-login round and noted in the plan instead: ADVBOX without a verified device, and a portal whose
+login mails a code to the lawyer (tjnet, `password_email`).
 
 ### Local-only offices
 
