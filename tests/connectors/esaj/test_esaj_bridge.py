@@ -585,3 +585,29 @@ def test_worker_preserves_cdp_http_error_during_search(monkeypatch):
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [HTTPError("http://127.0.0.1:9222/json/version", 503, "Service Unavailable", None, None), TimeoutError("slow")],
+)
+def test_a_down_browser_endpoint_is_not_reported_as_a_captcha(monkeypatch, failure):
+    class Down:
+        enabled = True
+
+        def __init__(self, isolated=False):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def search(self, portal, params, cookies=()):
+            raise failure
+
+    monkeypatch.setattr(bridge, "BrowserBridge", Down)
+    monkeypatch.setattr(bridge, "bridge_cookies", lambda *_args: [])
+    with pytest.raises(type(failure)):
+        search.bridge_search(None, "tjms-esaj", NUMBER)
