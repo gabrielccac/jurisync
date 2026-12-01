@@ -89,10 +89,18 @@ def wanted_names(portal_keys, customer):
         setup = setups.get(key)
         if setup is None:
             raise ValueError(f"{key} is not declared in customers/{customer}/portals.toml")
-        for group in setup.secrets:
+        if setup.method == customers.PUBLIC:
+            continue  # no login: nothing of it is stored
+        for group in provisioning.required_groups(setup):
             names.update(name.strip() for name in group.split("|"))
         # Fields a profile may leave undeclared but the login reads (wesley's TRF1 takes PJE_1G_2FA_DATA).
-        names |= access.portal_names(portals.get(key))
+        config = portals.get(key)
+        names |= access.portal_names(config)
+        if setup.method.startswith("certificate"):
+            # A certificate login may use the system's own A1 or fall back to the shared A1/PIN
+            # (core.certificate.credential_names), even when [env] or secrets omits PJE_A1_*.
+            system = config.system.upper()
+            names |= {f"{system}_A1_P12", f"{system}_A1_PIN", access.A1_FILE, access.A1_PIN}
     if portal_keys:
         # The office-wide names of [env] (the A1 certificate, a CPF): a service's own names only with that service.
         required, optional = customers.extra_variables(customer)
@@ -101,7 +109,61 @@ def wanted_names(portal_keys, customer):
             for name in [*required, *optional]
             if not any(name in service_names for service_names in SERVICE_NAMES.values())
         }
-    return names
+    public = public_portal_name(customer)
+    return {name for name in names if not public(name)}
+
+
+def public_portals(customer):
+    """The portals ``customer`` declares without a login (method "public")."""
+    setups = customers.load_setup(customer) if customer else {}
+    return {key for key, setup in setups.items() if setup.method == customers.PUBLIC}
+
+
+def public_portal_name(customer):
+    """A test of whether a variable configures only portals the customer declares without a login (method
+    "public"): their user, password, certificate, PIN or TOTP, under the portal's prefix or its system's
+    (``ESAJ_A1_P12``), even when [env] lists it or it is a per-portal setting (``TJSP_ESAJ_CERT``), never goes to the
+    vault. With no portal logging in with a certificate, the shared A1 (``PJE_A1_P12`` and its PIN) has no reader
+    either. The A1 a system has for itself (``ESAJ_A1_P12`` and its PIN) stays only while a portal of that system logs
+    in with a certificate (the connector's rule, ``esaj.cas.uses_password``: a declared ``certificate_*`` method), even
+    if a password portal still lists it in ``secrets``. Any portal logging in with a certificate also keeps the shared
+    A1 (``PJE_A1_P12`` and ``PJE_A1_PIN``), which ``core.certificate.credential_names`` falls back to. A name a portal
+    with a login also reads stays."""
+    public, logins, public_prefixes, login_prefixes = set(), set(), set(), set()
+    public_systems, certificate_systems = set(), set()
+    setups = customers.load_setup(customer) if customer else {}
+    for key, setup in setups.items():
+        config = portals.get(key)
+        system = config.system.upper()
+        names = access.portal_names(config) | {name.strip() for group in setup.secrets for name in group.split("|")}
+        prefixes = {*config.env_prefixes, f"{system}_"}
+        if setup.method == customers.PUBLIC:
+            public, public_prefixes = public | names, public_prefixes | prefixes
+            public_systems.add(system)
+        else:
+            logins, login_prefixes = logins | names, login_prefixes | prefixes
+            if setup.method.startswith("certificate"):
+                certificate_systems.add(system)
+                logins |= {f"{system}_A1_P12", f"{system}_A1_PIN", access.A1_FILE, access.A1_PIN}
+    unused_a1 = {
+        name
+        for system in public_systems - certificate_systems
+        if system != "PJE" or not certificate_systems
+        for name in (f"{system}_A1_P12", f"{system}_A1_PIN")
+    }
+    if public and not certificate_systems:
+        unused_a1 |= {access.A1_FILE, access.A1_PIN}
+    logins -= unused_a1
+    public = (public - logins) | unused_a1
+    public_prefixes = tuple(public_prefixes - login_prefixes)
+    login_prefixes = tuple(login_prefixes)
+
+    def test(name):
+        if name in logins:
+            return False
+        return name in public or (name.startswith(public_prefixes) and not name.startswith(login_prefixes))
+
+    return test
 
 
 # Per-portal settings that go with the secrets: login method and route, the TOTP profile chosen at setup, the cache
@@ -116,11 +178,12 @@ SETTING_SUFFIXES = (
 )
 
 
-def normalize(values, files, wanted=None):
-    """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes."""
+def normalize(values, files, wanted=None, refused=None):
+    """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes.
+    ``refused`` (a test on the name) drops a name before anything is read, the per-portal settings too."""
     out_values, out_files = {}, {}
     for name, value in values.items():
-        if never_hosted(name, value):
+        if never_hosted(name, value) or (refused is not None and refused(name)):
             continue
         if wanted is not None and name not in wanted and not name.endswith(SETTING_SUFFIXES):
             continue
@@ -144,7 +207,7 @@ def missing_groups(portal_keys, customer, values, files):
     setups = customers.load_setup(customer)
     missing = {}
     for key in [key for key in portal_keys if key not in SERVICE_NAMES]:
-        for group in setups[key].secrets:
+        for group in provisioning.required_groups(setups[key]):
             names = [name.strip() for name in group.split("|")]
             if not any(name in present or name.removesuffix("_QR") + "_DATA" in present for name in names):
                 missing.setdefault(key, []).append(group)
@@ -168,11 +231,15 @@ def import_bundle(args, say):
             values[variable] = name
             files[variable] = opened["files"][name]
         wanted = wanted_names(args.portal, tenant["customer"]) if args.portal else None
+        # Nothing of a portal declared without a login, with or without --portal: not from the bundle, and what the
+        # vault kept of it from an earlier login goes.
+        public = public_portal_name(tenant["customer"])
         merge(
             vault,
             tenant,
-            *normalize(values, files, wanted),
+            *normalize(values, files, wanted, public),
             say,
+            dropped=public,
             portal_keys=args.portal,
             check=args.check,
             store=store,
@@ -200,15 +267,25 @@ def forget_changed_sessions(office, before, after):
                     access.forget(key)
 
 
-def merge(vault, office, values, files, say, *, portal_keys=None, check=False, store=None, replace_renewed=False):
-    """Add ``values``/``files`` to the office's vault (a store row); with ``check``, only after each login gets in."""
+def merge(
+    vault, office, values, files, say, *, portal_keys=None, check=False, store=None, replace_renewed=False, dropped=None
+):
+    """Add ``values``/``files`` to the office's vault (a store row); with ``check``, only after each login gets in.
+    ``dropped`` (a test on the name, ``public_portal_name``) removes from the vault what an earlier import stored for
+    a portal now declared without a login: an office that moved to the public consultation keeps no old password."""
     tenant, customer = office["id"], office["customer"]
     current_values, current_files = vault.get(tenant)
     values = keep_renewed(current_values, values, replace_renewed)
     current_values.update(values)
     current_files.update(files)
     if check:
-        targets = [key for key in portal_keys or () if key in access.check_targets()]
+        public = public_portals(customer)
+        for key in [key for key in portal_keys or () if key in public]:
+            say(f"{key}: sem login (só a consulta pública), nada a validar")
+        targets = [key for key in portal_keys or () if key in access.check_targets() and key not in public]
+        if not targets and any(key in public for key in portal_keys or ()):
+            check = False
+    if check:
         if not targets:
             raise SystemExit(
                 f"--check precisa de --portal com ao menos um portal ou serviço ({', '.join(SERVICE_NAMES)})"
@@ -224,10 +301,18 @@ def merge(vault, office, values, files, say, *, portal_keys=None, check=False, s
         values = keep_renewed(current_values, values, replace_renewed)
         current_values.update(values)
         current_files.update(files)
+        removed = sorted(name for name in [*current_values, *current_files] if dropped is not None and dropped(name))
+        for name in removed:
+            current_values.pop(name, None)
+            current_files.pop(name, None)
         vault.put(tenant, current_values, current_files)
     forget_changed_sessions(office, before, (current_values, current_files))
     if store is not None:
         store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
+        if removed:
+            store.log(tenant, "operador", "credenciais removidas", ", ".join(removed))
+    if removed:
+        say(f"{tenant}: removidos do cofre (portal sem login): {', '.join(removed)}")
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
     say("Nomes no cofre: " + ", ".join(sorted(current_values) + sorted(current_files)))
     for portal, groups in missing_groups(portal_keys, customer, current_values, current_files).items():

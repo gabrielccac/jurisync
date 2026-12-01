@@ -172,6 +172,8 @@ def login_refusal(html):
 def login(portal, *, pin=None, p12_path=None, session=None):
     """An authenticated ``requests.Session``: the A1 certificate when the account has one, else login and password."""
     config = portals.esaj(portal)
+    if customers.declared_method(config) == customers.PUBLIC:
+        raise MissingLogin("This office uses this e-SAJ without a login (public consultation only)")
     password_login = uses_password(config)
     if password_login:
         account = password_credentials(config)

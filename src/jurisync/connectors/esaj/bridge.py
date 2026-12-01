@@ -11,7 +11,11 @@ browser is available the caller keeps reporting ``captcha_required``.
 The session cookies of one lawyer are put in that browser, so each mode keeps them apart from the next call:
 ``launch`` always opens a Chrome of its own on a temporary profile and a debugging port Chrome picks, and removes the
 profile afterwards; ``attach`` uses the Chrome the operator runs and deletes the cookies it injected when it is done;
-``auto`` attaches when one is reachable and launches otherwise.
+``auto`` attaches when one is reachable and launches otherwise. A read without login (``isolated``) always launches:
+the operator's Chrome may be logged in on the court, and a public read must not see that login.
+
+Every page the bridge returns is checked where it ended up (the portal's exact origin and a page of its public
+consultation), not only where it was sent.
 """
 
 import contextlib
@@ -39,7 +43,9 @@ DEFAULT_PROFILE = "~/.cache/jurisync/esaj-chrome"
 DEFAULT_TIMEOUT = 60
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 MODES = ("off", "attach", "launch", "auto")
-_ALLOWED_SUFFIXES = ("/open.do", "/search.do", "/show.do")
+# The pages of the public consultation the bridge may return, under the first-instance application only.
+_ALLOWED_PAGES = ("open.do", "search.do", "show.do")
+_SNAPSHOT = "({url: location.href, html: document.documentElement.outerHTML})"
 _LAUNCH_LOCK = threading.Lock()  # one Chrome start at a time, so two calls never race for a profile or a port
 
 
@@ -133,10 +139,13 @@ class BrowserBridge:
     Use it as a context manager: leaving the block stops the Chrome it launched and removes its temporary profile.
     """
 
-    def __init__(self, mode=None, endpoint=None, profile=None, timeout=None, max_bytes=None):
+    def __init__(self, mode=None, endpoint=None, profile=None, timeout=None, max_bytes=None, isolated=False):
         self.mode = (mode or _env("ESAJ_BRIDGE_MODE", "off")).lower()
         if self.mode not in MODES:
             raise BrowserBridgeError(f"ESAJ_BRIDGE_MODE must be one of {', '.join(MODES)}")
+        # A read without login never attaches: the operator's Chrome may carry a login on the court.
+        if isolated and self.mode in ("attach", "auto"):
+            self.mode = "launch"
         # Hosted, every call launches a Chrome of its own: an operator's browser would hold several offices' cookies,
         # and its endpoint and profile are machine settings no office may point elsewhere.
         hosted = bool(credentials.tenant())
@@ -300,9 +309,7 @@ class BrowserBridge:
             result = tab.evaluate(self._script(prefix, params))
             if not isinstance(result, dict) or result.get("status") != 200:
                 raise BrowserBridgeError("The consultation page did not answer the search")
-            final = urllib.parse.urlsplit(result.get("url") or "")
-            if final.hostname != config.host or not final.path.endswith(_ALLOWED_SUFFIXES):
-                raise BrowserBridgeError("The consultation answered from an unexpected address")
+            self._check_address(config, result.get("url"), "The consultation answered from an unexpected address")
             html = result.get("html") or ""
             if len(html.encode("utf-8")) > self.max_bytes:
                 raise BrowserBridgeError("The consultation page is larger than the bridge limit")
@@ -311,20 +318,39 @@ class BrowserBridge:
     def fetch(self, portal, url, cookies=()):
         """A portal page loaded in the browser, for pages the portal serves only to a browser (behind its CAPTCHA)."""
         config = portals.esaj(portal)
-        parts = urllib.parse.urlsplit(url)
-        if parts.scheme != "https" or parts.hostname != config.host:
-            raise BrowserBridgeError("Browser bridge received a URL outside the portal")
-        if not parts.path.endswith(_ALLOWED_SUFFIXES):
-            raise BrowserBridgeError("Browser bridge received an unexpected endpoint")
+        self._check_address(config, url, "Browser bridge received a URL outside the portal's consultation")
         with self._tab(config, cookies) as tab:
             tab.call("Page.navigate", {"url": url})
             self._wait_until(
                 tab, "document.readyState", lambda state: state == "complete", 0.3, "The page did not finish loading"
             )
-            html = tab.evaluate("document.documentElement.outerHTML") or ""
+            # Where the navigation ended (after any redirect) and its HTML, read in one evaluation: a page off the
+            # portal's consultation is never read, and no later navigation can slip between the address and the HTML.
+            page = tab.evaluate(_SNAPSHOT)
+            if not isinstance(page, dict):
+                raise BrowserBridgeError("The page could not be read")
+            final = page.get("url") or ""
+            self._check_address(config, final, "The page was redirected outside the portal's consultation")
+            html = page.get("html") or ""
             if len(html.encode("utf-8")) > self.max_bytes:
                 raise BrowserBridgeError("The page is larger than the bridge limit")
-            return {"status": 200, "url": url, "html": html}
+            return {"status": 200, "url": final, "html": html}
+
+    @staticmethod
+    def _check_address(config, url, failure):
+        """``url`` must be on the portal's exact origin (https, its host, the default port) and one of the pages of
+        its public consultation (``open.do``, ``search.do``, ``show.do`` of the first-instance application)."""
+        parts = urllib.parse.urlsplit(url or "")
+        try:
+            port = parts.port
+        except ValueError:
+            raise BrowserBridgeError(failure) from None
+        origin = parts.scheme == "https" and parts.hostname == config.host and port in (None, 443)
+        if not origin or parts.username is not None or parts.password is not None:
+            raise BrowserBridgeError(failure)
+        prefix = consultation(config.key)
+        if parts.path not in {f"/{prefix}/{page}" for page in _ALLOWED_PAGES}:
+            raise BrowserBridgeError(failure)
 
     @staticmethod
     def _close(endpoint, target):

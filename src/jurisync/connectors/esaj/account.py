@@ -8,12 +8,14 @@ consultations take the same search with ``dePesquisa``. The account's OABs come 
 are the public consultations: nothing in them opens an intimação or a document.
 """
 
+import hashlib
 import re
 import time
 import urllib.parse
 
 from jurisync.connectors.esaj import common, search
-from jurisync.core.responses import listing
+from jurisync.core.errors import InputError
+from jurisync.core.responses import BUDGET, MARGIN, compact, listing
 
 MAX_LIST_PAGES = 40
 PAGE_SIZE = 25  # rows of a consultation page
@@ -47,22 +49,23 @@ def account_oabs(session, portal):
     return oabs
 
 
-def oab_params(oab):
+def oab_params(oab, kind="NUMOAB"):
+    """The first-instance form's search by ``kind`` (``cbPesquisa``: NUMOAB, NMPARTE, DOCPARTE...)."""
     return {
         "conversationId": "",
-        "cbPesquisa": "NUMOAB",
+        "cbPesquisa": kind,
         "dadosConsulta.valorConsulta": oab,
         "dadosConsulta.tipoNuProcesso": "UNIFICADO",
         "cdForo": "-1",
     }
 
 
-def appeal_params(oab):
+def appeal_params(oab, kind="NUMOAB"):
     """The second-instance (and Colégio Recursal) form: the term goes in ``dePesquisa``."""
     return {
         "conversationId": "",
         "paginaConsulta": "0",
-        "cbPesquisa": "NUMOAB",
+        "cbPesquisa": kind,
         "dePesquisa": oab,
         "tipoNuProcesso": "UNIFICADO",
         "localPesquisa.cdLocal": "-1",
@@ -116,18 +119,23 @@ def oab_page(session, portal, adapter, oab, page, application=None):
     return oab_answer(session, portal, adapter, oab, page, application)[:2]
 
 
-def oab_answer(session, portal, adapter, oab, page, application=None):
-    """``oab_page`` with the page's response too (its rows link the incidents loaded on demand)."""
+def oab_answer(session, portal, adapter, oab, page, application=None, kind="NUMOAB", refuse_broad=False):
+    """``oab_page`` with the page's response too (its rows link the incidents loaded on demand). ``kind`` searches the
+    term by another key of the same form (``SEARCH_KEYS``). ``refuse_broad`` (the public search) refuses a term the
+    portal finds too many processes for; without it (esaj_list_processes) that answer is treated like any page the
+    consultation did not understand, as before."""
     from jurisync.connectors.esaj import parsers
 
     application = application or adapter.CONSULTATION
     first = application == adapter.CONSULTATION
     path = f"{application}/search.do" if page == 1 else f"{application}/trocarPagina.do"
-    params = oab_params(oab) if first else appeal_params(oab)
+    params = oab_params(oab, kind) if first else appeal_params(oab, kind)
     if page > 1:
         params = params | {"paginaConsulta": str(page)}
 
     def understood(response):
+        if refuse_broad and parsers.too_many(response.content):
+            raise ValueError("The portal found too many processes for this term: refine it (a fuller name or number)")
         if parsers.captcha(response.content):
             return None
         if is_detail(response, application):
@@ -289,3 +297,203 @@ def more_pages(searches, max_pages):
     ]
     pages = min(max(needed, default=0), MAX_LIST_PAGES)
     return {"maxPages": pages} if pages > max_pages else None
+
+
+# The consultation form's search keys (``cbPesquisa``) by the names esaj_search_processes takes. The last three are
+# only in the first instance's form (TJSP, seen live on 2026-12-01).
+SEARCH_KEYS = {
+    "parte": "NMPARTE",
+    "documento": "DOCPARTE",
+    "advogado": "NMADVOGADO",
+    "oab": "NUMOAB",
+    "precatoria": "PRECATORIA",
+    "delegacia": "DOCDELEG",
+    "cda": "NUMCDA",
+}
+FIRST_INSTANCE_KEYS = ("precatoria", "delegacia", "cda")
+
+
+FIELD_LIMIT = 2_000  # characters a text field of a search row keeps; a longer one is cut and counted in ``truncated``
+
+
+def search_row(item):
+    """A consultation row in the common party shape: ``parties`` instead of the ``partes``/``parte`` pair that
+    esaj_list_processes keeps for its older readers. A text longer than ``FIELD_LIMIT`` (a party's name too) is cut.
+    ``truncated`` sums the cuts up in a size that does not grow with them: a row field cut as ``{shown, total}`` (the
+    row has a fixed few), and ``parties`` as ``{shown, total, textFields}`` (the party texts cut), so no single row
+    outgrows the answer."""
+    row, cut, party_cuts = {}, {}, 0
+
+    def short(value):
+        if isinstance(value, str) and len(value) > FIELD_LIMIT:
+            return value[:FIELD_LIMIT]
+        return value
+
+    for key, value in item.items():
+        if key == "partes":
+            parties = []
+            for party in value or []:
+                if isinstance(party, dict):
+                    party_cuts += sum(isinstance(text, str) and len(text) > FIELD_LIMIT for text in party.values())
+                    party = {name: short(text) for name, text in party.items()}
+                parties.append(party)
+            row["parties"] = parties
+        elif key != "parte":
+            if isinstance(value, str) and len(value) > FIELD_LIMIT:
+                cut[key] = {"shown": FIELD_LIMIT, "total": len(value)}
+            row[key] = short(value)
+    if party_cuts:
+        total = len(row.get("parties") or [])
+        cut["parties"] = {"shown": total, "total": total, "textFields": party_cuts}
+    if cut:
+        row["truncated"] = cut
+    return row
+
+
+def fit_row(row, room):
+    """``row`` within ``room`` characters: a row whose parties alone outgrow it keeps the first parties that fit and
+    says how many in ``truncated.parties``."""
+    parties = row.get("parties")
+    if len(compact(row)) + 1 <= room or not isinstance(parties, list):
+        return row
+    truncated = dict(row.get("truncated") or {})
+    summary = {"shown": 0, "total": len(parties)} | {
+        key: value for key, value in (truncated.get("parties") or {}).items() if key == "textFields"
+    }
+    kept = dict(row, parties=[], truncated=truncated | {"parties": summary})
+    for party in parties:
+        kept["parties"].append(party)
+        summary["shown"] += 1
+        if len(compact(kept)) + 1 > room:
+            kept["parties"].pop()
+            summary["shown"] -= 1
+            break
+    return kept
+
+
+def row_key(item):
+    return (item["codigo"], item["processNumber"])
+
+
+CHECK_LENGTH = 12
+
+
+def results_changed():
+    return InputError(
+        "The portal's results changed since the call that gave next (a process left or came in before it): going "
+        "on would skip or repeat a process",
+        code="results_changed",
+        next_step="refaça a busca do início, sem page, offset e check.",
+    )
+
+
+def walked_check(by, term, instancia, keys):
+    """``next.check``: a short print (SHA-256, 12 hex) of the search and of the rows the portal listed up to the place
+    ``next`` points to, so the next call can tell the list did not change before it."""
+    text = "\n".join([by, instancia, term, *(f"{codigo}|{number}" for codigo, number in keys)])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:CHECK_LENGTH]
+
+
+def search_processes(session, portal, by, term, instancia="1g", max_pages=1, page=1, offset=0, check=None):
+    """The consultation's search by ``by`` (a ``SEARCH_KEYS`` name) in one instance, from row ``offset`` of ``page``
+    on, up to ``max_pages`` pages and only the rows that fit the answer budget: the rows esaj_list_processes gives
+    (with ``parties``), without the incidents a row loads on demand. Every row is measured before it goes in, so a
+    page that does not fit whole is cut by rows; ``next`` is ``{"page": n, "offset": k, "check": h}``, the first row
+    not given, so the next call goes on with exactly the rows left (none lost, none repeated). ``check`` prints the
+    rows listed before that place (``walked_check``): when the portal's list changed in between, the call fails with
+    ``results_changed`` instead of skipping or repeating a process. It needs no login."""
+    if by not in SEARCH_KEYS:
+        raise ValueError(f"searchBy must be one of {', '.join(SEARCH_KEYS)}")
+    term = " ".join(str(term or "").split())
+    if by == "oab":
+        term = re.sub(r"[^0-9A-Za-z]", "", term).upper()
+    if not 3 <= len(term) <= 200:
+        raise ValueError("term must have 3 to 200 characters")
+    if not isinstance(max_pages, int) or isinstance(max_pages, bool) or not 1 <= max_pages <= MAX_LIST_PAGES:
+        raise ValueError(f"maxPages must be between 1 and {MAX_LIST_PAGES}")
+    if not isinstance(page, int) or isinstance(page, bool) or not 1 <= page <= MAX_LIST_PAGES:
+        raise ValueError(f"page must be between 1 and {MAX_LIST_PAGES}")
+    if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset < PAGE_SIZE:
+        raise ValueError(f"offset must be between 0 and {PAGE_SIZE - 1}")
+    resuming = page > 1 or offset > 0
+    if resuming and not (isinstance(check, str) and re.fullmatch(rf"[0-9a-f]{{{CHECK_LENGTH}}}", check)):
+        raise InputError("page and offset go on a search only with the check of the same next", code="invalid_input")
+    adapter = common.adapter_for(portal)
+    available = consultations(adapter)
+    if instancia not in available:
+        raise ValueError(f"instancia must be among {', '.join(available)} on this portal")
+    if by in FIRST_INSTANCE_KEYS and instancia != "1g":
+        raise ValueError(f"searchBy {by} exists only in the first instance (instancia 1g)")
+    application = available[instancia]
+    room = BUDGET - MARGIN
+    first, total, found, used, largest, more = page, None, [], 0, 0, None
+
+    def read(number):
+        nonlocal total
+        items, count, _response = oab_answer(
+            session, portal, adapter, term, number, application, SEARCH_KEYS[by], refuse_broad=True
+        )
+        if total is not None and count is not None and count != total:
+            raise results_changed()
+        if total is None:
+            total = count
+        if (
+            number > 1
+            and total is not None
+            and (number - 1) * PAGE_SIZE < total
+            and (number - 1) * PAGE_SIZE + len(items) > total
+        ):
+            raise results_changed()
+        return items
+
+    # A row is the portal's repeat (given once) when its process is on any page before it or earlier on its own page.
+    # A call that starts after page 1 reads the pages before it again to know which processes they gave, so next
+    # carries only the place to go on (no client data) and a search walked through next gives the same rows, in the
+    # same order, as one read with more pages.
+    # Every row listed so far, in the portal's order, for next.check.
+    seen, walked = set(), []
+    for earlier in range(1, page):
+        items = read(earlier)
+        if not items and (total is None or (earlier - 1) * PAGE_SIZE < total):
+            raise results_changed()
+        seen.update(row_key(item) for item in items)
+        walked.extend(row_key(item) for item in items)
+        time.sleep(LIST_PAUSE)
+    while True:
+        items = read(page)
+        if resuming and page == first:
+            before = walked + [row_key(item) for item in items[:offset]]
+            if len(items) < offset or walked_check(by, term, instancia, before) != check:
+                raise results_changed()
+        if not items and ((resuming and page == first) or (total is not None and (page - 1) * PAGE_SIZE < total)):
+            raise results_changed()
+        size, index = 0, 0
+        while index < len(items):
+            key = row_key(items[index])
+            if index >= offset and key not in seen:
+                row = fit_row(search_row(items[index]), room)
+                length = len(compact(row)) + 1
+                # Measured before it goes in; at least one row per answer, so next always moves on.
+                if found and used + length > room:
+                    break
+                found.append(row)
+                used, size = used + length, size + length
+            seen.add(key)
+            walked.append(key)
+            index += 1
+        if index < len(items):
+            more = {"page": page, "offset": index, "check": walked_check(by, term, instancia, walked)}
+            break
+        largest = max(largest, size)
+        # Only the portal's end (an empty page, or its count reached) ends the search, never a page whose rows were
+        # all given before: the pages after it may still bring new processes.
+        ended = not items or total is None or (page - 1) * PAGE_SIZE + len(items) >= total
+        if ended or page >= MAX_LIST_PAGES:
+            break
+        if page - first + 1 >= max_pages or used + largest > room:
+            # Not read: a page as large as the largest so far would not fit; the next call starts there.
+            more = {"page": page + 1, "offset": 0, "check": walked_check(by, term, instancia, walked)}
+            break
+        page, offset = page + 1, 0
+        time.sleep(LIST_PAUSE)
+    return listing(found, total=total, more=more, instancia=instancia, consultation=application)

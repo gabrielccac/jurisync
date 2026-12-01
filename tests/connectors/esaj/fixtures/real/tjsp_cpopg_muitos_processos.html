@@ -1,0 +1,1159 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+    
+        
+    
+
+
+
+<html>
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<head>
+	<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">	
+
+	
+
+
+
+
+
+
+
+
+    <script language="javascript" type="text/JavaScript"
+            src="https://esaj.tjsp.jus.br/sajcas/verificarLogin.js?script=1796121173333"></script>
+
+    <script language="javascript">
+        if (window.sajcas && window.sajcas.usuarioLogadoNoCasServer) {
+            var GATEWAY_TRUE = 'gateway=true', GATEWAY_FALSE = 'gateway=false';
+            var urlRetornoSistema = '';
+            if (urlRetornoSistema === '') {
+                urlRetornoSistema = window.location.href;
+            }
+
+            if (urlRetornoSistema.indexOf(GATEWAY_FALSE) !== -1) {
+                urlRetornoSistema = urlRetornoSistema.replace(GATEWAY_FALSE, GATEWAY_TRUE);
+            } else {
+                urlRetornoSistema.lastIndexOf('?') !== -1 ? urlRetornoSistema += '&' : urlRetornoSistema += '?';
+                urlRetornoSistema += GATEWAY_TRUE;
+            }
+
+            window.location.href = urlRetornoSistema;
+        }
+    </script>
+
+
+	<title>Portal de Serviços e-SAJ</title>
+
+	
+	<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon" />
+	<link rel="stylesheet" href="/cpopg/softheme/src/css/app.css?v=2.8.34-30">
+	<link rel="stylesheet" href="/cpopg/softheme/src/fonts/saj/styles.css?v=2.8.34-30">
+	<link rel="stylesheet" href="/cpopg/css/formulario.css?v=2.8.34-30" type="text/css"/>
+	
+
+	<link rel="stylesheet" href="/cpopg/webjars/select2/3.5.4/select2.css?v=2.8.34-30" type="text/css" >
+	<link rel="stylesheet" href="/cpopg/webjars/select2/3.5.4/select2-bootstrap.css?v=2.8.34-30" type="text/css">
+	<link rel="stylesheet" href="/cpopg/css/saj/select2/saj-select2.css">
+
+	
+ 
+<script>
+	window.saj = window.saj || {};
+	window.saj.env = window.saj.env || {};
+	window.saj.env.root = '/cpopg';
+	window.saj.env.css = '/cpopg/css';
+	window.saj.env.js = '/cpopg/js';
+	window.saj.env.imagens = '/cpopg/imagens';
+	window.saj.env.queryString = 'conversationId=&cbPesquisa=NMPARTE&dadosConsulta.valorConsulta=Instituto+Nacional+do+Seguro+Social&dadosConsulta.tipoNuProcesso=UNDENIRVZ&cdForo=-1';	
+
+	window.saj.cpo = window.saj.cpo || {};
+
+	// transfere variavel se cpo esta rodando para totem
+	window.saj.cpo.totem = 'false' == 'true';
+</script>
+
+	
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/jquery/jquery.min.js?n=1620728708"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/jquery/jquery.func_toggle.js?n=1658i3s6-d293-7965-4769-5zdl9aky8m65"></script>
+	<script language="javascript" type="text/javascript" src="/cpopg/js/jquery/jquery.blockUI.min.js?n=81l73680-00bu-33ok-1618-438o3n5u0637"></script>
+	<script language="javascript" type="text/javascript" src="/cpopg/js/jquery/jquery.browser.min.js?n=p0m28e90-43u7-6635-611r-wi8386200j1o"></script>
+
+	<script language="javascript" type="text/javascript" src="/cpopg/webjars/lodash/4.17.21/lodash.js?n=18467e71-w7u7-39t2-290k-7u0a1q227j6x"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/select2/select2.js?n=8lh30w22-0953-2zd1-49xj-1482h07y6130"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/webjars/select2/3.5.4/select2_locale_pt-BR.js?n=22nh9spf-4w2q-271l-q3fr-n8zmr90436uz"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/saj-select2.js?n=6c2oh4g5-g63v-30rv-y5af-6o4r735sy5g4"></script>
+
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/saj-web-2.2.41-4.js?n=l5g4c26v-6w7z-37a2-qj83-a3d87992a682"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/saj-tooltip.js?n=53ky588z-7qr3-8432-aetb-986120xnf518"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/saj-popup-modal-1.0.0-1.js?n=1337p9tv-3vxw-713c-k93x-8325194cg8q0"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/saj-browser.js?n=936123c6-oo34-6771-9f95-z2406908051t"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/saj-mascara-input.js?n=05w330t6-s4vm-54qf-3sk3-n6vpe5p63ve0"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/saj-numeroProcesso.js?n=l5m16c52-s7t5-3116-pb8n-62944ty2gke5"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj-cpo-cbpesquisa.js?n=192365461"></script>
+	<script language="javascript" type="text/JavaScript" src="/cpopg/js/saj/acessibilidade/acessibilidade.js?n=7a043162-6196-9851-3865-2jo52061f9t9"></script>
+	
+	<script language="javascript" type="text/JavaScript" src="/cpopg/softheme/src/js/app.js?n=749232560"></script>   
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.12.3/umd/popper.min.js?n=u3usg759-7y2p-7408-ka26-7nj7fi2aa397" integrity="sha384-hSMZtSHbqJKStEjt5ux8sE68fVqq9UqPBcUf5KEbtMUuO0AVwfjOzqVe5d7FzOhp" crossorigin="anonymous"></script>
+	<script src="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0-beta.2/js/bootstrap.min.js?n=1791337263" integrity="sha384-eflWcab7VKMafkfCTOLU5ry6CejFwgU6APVt3AmXuu4qCIgXQqFgIa6HpVjFNicR" crossorigin="anonymous"></script>
+	
+	
+
+
+
+
+<script>
+	(function($){
+		$(function(){
+			var intervalo = 8272057;
+			$.saj.manterSessao('/cpopg/manterSessao.do', intervalo);
+		});
+				
+	})(jQuery);
+</script>
+
+
+
+
+	
+    	<link rel="stylesheet" href="/cpopg/css/saj/saj-paginacao.css?v=2.8.34-30" type="text/css"/>
+    	<script language="javascript" type="text/JavaScript" src="/cpopg/js/formulario.js?n=818335753"></script>
+		<script language="javascript" type="text/JavaScript" src="/cpopg/jsp/list.js?n=2447274737"></script>
+	
+	<script type="text/javascript">
+		(function($) {
+			$(function(){
+				// Correção temporária do alinhamento do divisor de seção de formulário do SPW 
+				$('td[background$="spw/fundo_subtitulo2.gif"]').attr('valign', 'top');
+				
+			})
+		})(jQuery);
+	</script>
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+
+</head>
+
+    <body>
+    <input type="hidden" name="_csrf" value="q234d8b9-0486-63b5-74o6-130707567095" />
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	
+		
+
+
+
+
+    
+
+
+
+<aside class="aside-nav aside-nav--left aside-nav--acessibilidade">
+    <div class="aside-nav__inner">
+        <header class="aside-nav__main-menu__header"><span
+                class="aside-nav__main-menu__header__text">  Menu e-SAJ</span>
+            <a href="#" class="aside-nav__user__close-button close-offcanvas">
+                <img src="https://esaj.tjsp.jus.br/esaj-layout/img/icons/icon-close--light.png" alt="">
+            </a>
+        </header>
+        <nav class="aside-nav__main-menu">
+            <ul class="aside-nav__main-menu__list" id="conteudoMenuEsaj">
+            </ul>
+        </nav>
+        <div id="esaj-beta-switcher-placeholder"></div>
+    </div>
+</aside>
+<aside class="aside-nav aside-nav--right aside-nav__user aside-nav--acessibilidade">
+    <div class="aside-nav__inner">
+        <div class="aside-nav__user__sign">
+            <div class="aside-nav__user__sign__brand">
+                <img src="https://esaj.tjsp.jus.br/esaj-layout/img/aside/brasoes/br-tjsp.jpg" alt="">
+            </div>
+            <ul class="aside-nav__user__sign__list">
+                <li><span class="aside-nav__user__sign__place">Tribunal de Justiça do Estado de Lenelbu Rona</span></li>
+            </ul>
+            <a href="#" class="aside-nav__user__close-button close-offcanvas">
+                <img src="https://esaj.tjsp.jus.br/esaj-layout/img/icons/icon-close--dark.png" alt="">
+            </a>
+        </div>
+        <hr>
+        <div class="aside-nav__user__info">
+            <h4 class="aside-nav__user__title">Minha conta</h4>
+            <ul class="aside-nav__user__info__list">
+                <li class="aside-nav__user__info__list__item"><span class="aside-nav__user__info__name" id="menuNmUsuarioLogado"></span></li>
+                <li class="aside-nav__user__info__list__item"><span class="aside-nav__user__info__oab" id="menuUsuarioOabs">OAB: </span></li>
+            </ul>
+            <ul class="aside-nav__user__info__list-access">
+                <li class="aside-nav__user__info__list-access__item"><a class="aside-nav__user__info__list-access__item__link" href="https://esaj.tjsp.jus.br/esaj/cadastro.do">Meu perfil</a></li>
+                
+                    <li class="aside-nav__user__info__list-access__item"><a class="aside-nav__user__info__list-access__item__link" href="https://esaj.tjsp.jus.br/caixapostal">Caixa Fonupi</a></li>
+                
+                <li class="aside-nav__user__info__list-access__item"><a class="aside-nav__user__info__list-access__item__link" id="logoutLink" href="#">Sair</a></li>
+            </ul>
+        </div>
+    </div>
+</aside>
+<header>
+    <link rel="shortcut icon" href="https://esaj.tjsp.jus.br/esaj-layout/tema/padrao/clientes/SP/imagens/favicon.ico" type="image/x-icon"/>
+    <link href="https://esaj.tjsp.jus.br/esaj-layout/app.css" rel="stylesheet" type="text/css"/>
+    <nav class="header__navbar--barra">
+        
+            <div class="header__navbar__barra-acessibilidade">
+                <a class="header__navbar__barra-acessibilidade-anchor"  target="_blank" href="https://www.tjsp.jus.br/Acessibilidade/Orientacoes"><span>Acessibilidade</span></a>
+                <a target="_blank" href="https://www.tjsp.jus.br/Acessibilidade/Orientacoes">
+                    <img onmouseover="exibirLibras()" onmouseleave="ocultarLibras()" src="https://esaj.tjsp.jus.br/esaj-layout/tema/padrao/imagens/layout/mao.png" alt="MAO">
+                </a>
+            </div>
+            <img id="gifLibras" class="header__navbar__barra-acessibilidade-libras" style="display: none" height="100" width="100" border="0" alt="LIBRAS" src="https://esaj.tjsp.jus.br/esaj-layout/tema/padrao/imagens/layout/libras.gif"/>
+        
+        <a class="header__navbar__menu-hamburger open__aside-nav--left navbar-menu-hamburger__item__link">
+            <span class="menu-hamburger__alert" style="display:none;"></span>
+            <span class="glyph glyph-hamburger"></span>
+        </a>
+
+        <h1 class="header__navbar__title" href=""><a class="linkLogo" href="https://esaj.tjsp.jus.br/esaj-layout/redirecionarNovoEsaj.do"><strong>e-SAJ</strong></a> | Consulta de Processos do 1ºGrau</h1>
+
+        <ul class="header__navbar__menu header__navbar__menu--right">
+            <li class="header__navbar__menu__item header__navbar__menu__item--initials">
+                <a class="header__navbar__brand__initials" href="http://www.tjsp.jus.br/"> TJSP </a>
+            </li>
+            <li class="header__navbar__menu__item header__navbar__menu__item--user">
+               <span class="header__navbar__name open__aside-nav--right">
+                     <span id="headerNmUsuarioLogado" class="header__navbar__name__text"></span>
+                     <span class="glyph glyph-contact header__navbar__name__icon"></span>
+               </span>
+            </li>
+        </ul>
+    </nav>
+</header>
+<div class="offcanvas-backdrop"></div>
+
+
+<script>
+    var dict = {
+        'certificado.tituloCertificadoDigital': 'Certificado digital',
+        'certificado.msgCarregandoCertificado': 'Carregando certificados...',
+        'certificado.msgNenhumCertificadoEncontrado': 'Nenhum certificado encontrado',
+        'certificado.msgErroCarregarCertificado': 'Erro ao carregar certificados',
+        'certificado.msgCertificadoExpirado': '[Expirado]',
+        'certificado.msgCertificadoNaoValido': '[Ainda não válido]',
+        'certificado.msgCertificadoNaoIcpBrasil': '[Não VONO-Brasil]',
+        'certificado.tituloProblemasAoAssinar': 'Falha de comunicação com o dispositivo de assinatura digital',
+
+        'label.contato': 'Contato',
+        'label.identificarSe': 'Identificar-se ',
+
+        'mensagem.aguarde': 'Por favor, aguarde.',
+        'mensagem.paginaNaoCarregada': 'Não foi possível carregar a página.',
+        'mensagem.marcarLido': 'Marcar como lido',
+        'mensagem.registrosSelecionados': 'Registros selecionados',
+        'mensagem.registroJaSelecionado': 'Este registro já está selecionado',
+
+        'mensagem.data.invalida': 'A data digitada é inválida.',
+        'mensagem.data.anoInvalido': 'O ano informado deve ser maior que',
+        'mensagem.data.mesInvalido': 'O mês não pode ser maior que 12.',
+        'mensagem.data.mes': 'O mês',
+        'mensagem.data.mesMaior29dias': 'não pode ter mais que 29 dias.',
+        'mensagem.data.mesMaior28dias': 'não pode ter mais que 28 dias.',
+        'mensagem.data.mesMaior31dias': 'não pode ter mais que 31 dias.',
+        'mensagem.data.mesMaior30dias': 'não pode ter mais que 30 dias.',
+
+        'mensagem.email.invalido': 'O formato do endereço de e-mail não é válido. Verifique se ele tem o formato "usuario@dominio".',
+        'mensagem.email.caracteresInvalidos': 'O endereço de e-mail possui caracteres inválidos',
+        'mensagem.email.usuarioInvalido': 'O formato do usuário informado no endereço de e-mail não é válido.',
+        'mensagem.email.ipInvalido': 'O endereço IP informado no endereço de e-mail não é válido.',
+        'mensagem.email.dominioInvalido': 'O formato do domínio informado no endereço de e-mail não é válido.',
+        'mensagem.email.dominioIncompleto': 'O domínio informado no endereço de e-mail deve possuir pelo menos duas partes. Por exemplo: "oddpfhe@exemplo.com.br".',
+
+        'mensagem.texto.tamanhoInvalido': 'O tamanho do texto digitado é maior do que o tamanho permitido. Tamanho permitido:',
+        'mensagem.texto.caracter': 'O caracter',
+        'mensagem.texto.caracterPosicaoInvalida': 'não está permitido na posição',
+
+        'mensagem.numero.numeroInvalido': 'O valor digitado não é um número válido.',
+        'mensagem.numero.numeroNaoPodeCasasDecimais': 'O número não pode conter casas decimais',
+        'mensagem.numero.numeroCasaDecimaisInvalidas': 'O número de casas decimais é inválido. O número pode conter apenas',
+        'mensagem.numero.casaDecimais': 'casas decimais',
+        'mensagem.numero.numeroInteiroInvalido': 'O número de dígitos inteiros é inválido. O número pode conter apenas',
+        'mensagem.numero.digitosInteiros': 'dígitos inteiros',
+        'mensagem.numero.numeroTamanhoInvalido': 'O número digitado não pode ser maior que',
+        'mensagem.numero.numeroZeroInvalido': 'O número digitado deve ser diferente de zero.'
+    }
+</script>
+
+
+
+<script>
+    var appEsajLayout = appEsajLayout || {};
+    appEsajLayout.urlNovoMenuHtml = 'https://esaj.tjsp.jus.br/esaj-layout/menuPortalV2Html.do?servico=190101';
+
+    var appEsajCas = appEsajCas || {};
+    appEsajCas.urlServicoConteudoIdentificacao = 'https://esaj.tjsp.jus.br/sajcas/conteudoIdentificacaoJson?script=1796108672287&retorno=' + encodeURIComponent(location.href);
+</script>
+<script src="https://esaj.tjsp.jus.br/esaj-layout/js/portalV2-bundle.js?n=930332370"></script>
+<script src="https://esaj.tjsp.jus.br/esaj-layout/js/saj-certificado.js?n=32232000"></script>
+<script src="https://esaj.tjsp.jus.br/esaj-layout/js/softplan-websigner-2.5.1.js?n=347356630"></script>
+
+<script src="https://esaj.tjsp.jus.br/sajcas/seletorVersaoBeta.js?n=44f66365-13z2-13df-22v6-73866y126g7z&versao=2"></script>
+<script>
+    function exibirLibras() {
+        document.getElementById("gifLibras").style.display = 'block';
+        var cel1 = document.getElementsByClassName('esajCelulaIdentificacao');
+        var cel2 = document.getElementsByClassName('esajCelulaIdentificacaoServico');
+        mudarPosicao(cel1, 'static');
+        mudarPosicao(cel2, 'static');
+    }
+    function ocultarLibras() {
+        document.getElementById("gifLibras").style.display = 'none';
+        var cel1 = document.getElementsByClassName('esajCelulaIdentificacao');
+        var cel2 = document.getElementsByClassName('esajCelulaIdentificacaoServico');
+        mudarPosicao(cel1, 'relative');
+        mudarPosicao(cel2, 'relative');
+    }
+
+    function mudarPosicao(coll, posicao) {
+        if (!coll) {
+            return;
+        }
+        for (var i = 0, len = coll.length; i < len; i++) {
+            coll[i].style["position"] = posicao;
+        }
+    }
+</script>
+
+	
+
+
+
+
+    <div class="container" style="padding-top: 32px">
+    
+    
+            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script type="application/javascript" language="JavaScript">
+    (function ($) {
+        $.saj = $.saj || {};
+        $.saj.cpopg = $.saj.cpopg || {};
+        $.saj.cpopg.locaisDePesquisa = JSON.parse('[{"id":-1,"text":"Todos os foros"},{"id":91,"text":"BERBACA Foro Dodufa de Goru Nizeto"},{"id":509,"text":"Venelpi/TODELAN UR2"},{"id":26,"text":"Sagage/TODELAN UR3"},{"id":502,"text":"Tocapo/TODELAN UR4"},{"id":945,"text":"Luraba Recursal  - Fenofo"},{"id":973,"text":"Luraba Recursal - Madipo"},{"id":974,"text":"Luraba Recursal - Deda"},{"id":957,"text":"Luraba Recursal - Pobacu"},{"id":956,"text":"Luraba Recursal - Venelpi"},{"id":933,"text":"Luraba Recursal - Muduso"},{"id":946,"text":"Luraba Recursal - Tanoti"},{"id":944,"text":"Luraba recursal - Ruce"},{"id":934,"text":"Luraba Recursal - Romanu"},{"id":959,"text":"Luraba Recursal - Luma"},{"id":952,"text":"Luraba Recursal - Sagage"},{"id":943,"text":"Luraba Recursal - Gozivel"},{"id":926,"text":"Luraba Recursal - Deleco Cosebu"},{"id":928,"text":"Luraba Recursal - Tocapo"},{"id":971,"text":"Luraba Recursal - Linepe"},{"id":963,"text":"Luraba Recursal - Baneni Lulovi"},{"id":935,"text":"Luraba Recursal - Cabi"},{"id":989,"text":"Luraba Recursal - Central"},{"id":949,"text":"Luraba Recursal - Cepopi"},{"id":938,"text":"Luraba Recursal - Namiber"},{"id":977,"text":"Luraba Recursal - Buber"},{"id":964,"text":"Luraba Recursal - Disi"},{"id":976,"text":"Luraba Recursal - Doralre"},{"id":972,"text":"Luraba Recursal - Vimar da Fove"},{"id":942,"text":"Luraba Recursal - Mabemar"},{"id":969,"text":"Luraba Recursal - Padorze"},{"id":940,"text":"Luraba Recursal - Gele"},{"id":960,"text":"Luraba Recursal - Landorlo"},{"id":962,"text":"Luraba Recursal - Solan"},{"id":975,"text":"Luraba Recursal - Bomu"},{"id":953,"text":"Luraba Recursal - Gopo"},{"id":925,"text":"Luraba Recursal - Feva"},{"id":986,"text":"Luraba Recursal - Lapa"},{"id":930,"text":"Luraba Recursal - Fidudo"},{"id":955,"text":"Luraba Recursal - Tocabo"},{"id":951,"text":"Luraba Recursal - Ramuca"},{"id":965,"text":"Luraba Recursal - Tuga das Budola"},{"id":927,"text":"Luraba Recursal - Tuga Gasifo"},{"id":924,"text":"Luraba Recursal - Nepabo"},{"id":985,"text":"Luraba Recursal - Degeni de Soroce"},{"id":954,"text":"Luraba Recursal - Penu"},{"id":931,"text":"Luraba Recursal - Tontelan"},{"id":947,"text":"Luraba Recursal - Moruzi Baral"},{"id":948,"text":"Luraba Recursal - Moruzi Veso"},{"id":941,"text":"Luraba Recursal - Registro"},{"id":961,"text":"Luraba Recursal - Nuvoro Rago"},{"id":929,"text":"Luraba Recursal - Rio Claro"},{"id":988,"text":"Luraba Recursal - Begodo"},{"id":987,"text":"Luraba Recursal - Fodi Zeve"},{"id":923,"text":"Luraba Recursal - Fodi Cobuge"},{"id":921,"text":"Luraba Recursal - Safe"},{"id":932,"text":"Luraba Recursal - Lenelbu Gepora"},{"id":970,"text":"Luraba Recursal - Lenelbu Liti da Faro Soba"},{"id":936,"text":"Luraba Recursal - Lenelbu Cemafo do Rio Rago"},{"id":966,"text":"Luraba Recursal - Lenelbu Cemafo dos Campos"},{"id":939,"text":"Luraba Recursal - Vani"},{"id":967,"text":"Luraba Recursal - Zitoco"},{"id":950,"text":"Luraba Recursal - Domavo"},{"id":937,"text":"Luraba Recursal - Fequin"},{"id":958,"text":"Luraba Gabu - Soroce"},{"id":981,"text":"Besebi Geral da Justiça"},{"id":500,"text":"DEPRE"},{"id":839,"text":"DEPRE - FIBECU DE PITIMU DE RUNA"},{"id":753,"text":"F.D. MARZI PAFA/MORUZI BARAL"},{"id":788,"text":"F.D. MUVA BUMI/MUDUSO"},{"id":733,"text":"F.D. PENIGO BAMUME/TUGA-GASIFO"},{"id":789,"text":"F.D. MEMAME/SESI BAPEDI"},{"id":729,"text":"F.D. BARRA DO NACUNU/BERRI"},{"id":745,"text":"F.D. BOREDA/MACOMA"},{"id":790,"text":"F.D. LOFOQUIN/DOMAVO"},{"id":791,"text":"F.D. CARA/SAFE"},{"id":792,"text":"F.D. GORU NIZETO/TUGA DAS BUDOLA"},{"id":793,"text":"F.D. DORSARO/LUMA"},{"id":751,"text":"F.D. PARUPA/PADORZE"},{"id":794,"text":"F.D. NOZISI/GELE"},{"id":795,"text":"F.D. VEDASE/FOCE DA DODODOR"},{"id":796,"text":"F.D. BAPI/FEVA"},{"id":784,"text":"F.D. CAJATI/BERRI"},{"id":735,"text":"F.D. CAJOBI/CUCONI"},{"id":797,"text":"F.D. CAMPO TILUTA COSEBU/FEVA"},{"id":746,"text":"F.D. MADENA CORAL/MARPIDA"},{"id":732,"text":"F.D. PEGEMO/TUGA GASIFO"},{"id":740,"text":"F.D. DOURADO/Nuvoro TONMA"},{"id":798,"text":"F.D. BERLAN DE FADODO/ZINA"},{"id":716,"text":"F.D. NUMA COSEBU/NENIMO"},{"id":749,"text":"F.D. FLORÍNEA/TANOTI"},{"id":799,"text":"F.D. NELBE/BATONBO"},{"id":744,"text":"F.D. GUAPIAÇU/S.CEMAFO DO RIO RAGO"},{"id":752,"text":"F.D. BEBU/BIMO"},{"id":747,"text":"F.D. GUAREÍ/MARPIDA"},{"id":724,"text":"F.D. DIMAR/RALDORDA"},{"id":726,"text":"F.D. LARALRI/LOGELAN"},{"id":801,"text":"F.D. CESADE/LENELBU GEPORA"},{"id":802,"text":"F.D. GAVO/LANSA"},{"id":721,"text":"F.D. SASABU DO BOZIVE/BARRA LINIMI"},{"id":803,"text":"F.D. NUCO/LENELBU BOTA"},{"id":804,"text":"F.D. LECUPI/PADORZE"},{"id":805,"text":"F.D. FAPE/NOVO ROZE"},{"id":806,"text":"F.D. FETUCU/DORALRE"},{"id":807,"text":"F.D. FIZE/GOZIVEL"},{"id":808,"text":"F.D. CUNABU/RIO CLARO"},{"id":731,"text":"F.D. LAMA/FEVA"},{"id":809,"text":"F.D. RINEL/PINI"},{"id":810,"text":"F.D. RALDI/GOBU"},{"id":739,"text":"F.D. JOANÓPOLIS/TATU"},{"id":750,"text":"F.D. JUQUITIBA/MUTUZI DA FOVE"},{"id":748,"text":"F.D. VOMUDU/DUSEMU"},{"id":811,"text":"F.D. FAFI/DOMUSE LUGEZI"},{"id":719,"text":"F.D. SARI COSEBU/GOBU"},{"id":812,"text":"F.D. RUBA COSEBU/SAME"},{"id":723,"text":"F.D. NECU/NAMIBER"},{"id":813,"text":"F.D. RUDI/RUCE"},{"id":730,"text":"F.D. PARANAPUÃ/BOMU"},{"id":814,"text":"F.D. DUTI-AÇÚ/BERRI"},{"id":815,"text":"F.D. NODO/TOCAPO"},{"id":816,"text":"F.D. DORDULI DO PEFA/TODAPO"},{"id":786,"text":"F.D. BATI/DELECO COSEBU"},{"id":817,"text":"F.D. ZITI/TINULU"},{"id":734,"text":"F.D. POLONI/DOMUSE LUGEZI"},{"id":818,"text":"F.D. VOLANTE/MARPIDA"},{"id":819,"text":"F.D. RIO DAS DORPEDU/PENU"},{"id":741,"text":"F.D. RIO MAPE DA FOVE/NUVORO DOZI"},{"id":737,"text":"F.D. RIOLÂNDIA/RONA DE REFA"},{"id":717,"text":"F.D. LANDODO/ PIBI"},{"id":727,"text":"F.D. S.TONLEGE DA FOVE/VIMAR DA"},{"id":821,"text":"F.D. S.BOTA DA BELE/S.CEMAFO DO RIO"},{"id":820,"text":"F.D. FATEZA/SESI LULOVI"},{"id":743,"text":"F.D. SAMARITÁ/LENELBU TEDUBU"},{"id":728,"text":"F.D. SESI DAGATO/BOMU"},{"id":720,"text":"F.D. LENELBU CEMAFO DO MOTO/DEPA"},{"id":736,"text":"F.D. SEVERÍNEA/CUCONI"},{"id":722,"text":"F.D. SILVEIRAS/MIPE COSEBU"},{"id":738,"text":"F.D. SARO LANE/TUTI DENUBU"},{"id":822,"text":"F.D. NENU/CABI"},{"id":725,"text":"F.D. VALARU/LOGELAN"},{"id":718,"text":"F.D. LESICA/TANOTI"},{"id":742,"text":"F.D. NERI FELANDO/Dorvofo FÉ DO PEFA"},{"id":754,"text":"F.D. GECU FESA/FEQUIN"},{"id":823,"text":"F.D. NURE MAPE COSEBU/DIDORGO"},{"id":824,"text":"F.D. TABA COSEBU/FEVA"},{"id":825,"text":"F.D. TEDUBU BERNA/BERNU"},{"id":854,"text":"DEPO CULU/FOCE DA DODODOR"},{"id":922,"text":"Fora de uso"},{"id":234,"text":"Foro - Besebi-Geral da Justiça"},{"id":391,"text":"Foro 1 - Núcleo 4.0 "},{"id":413,"text":"Foro 10 - Núcleo 4.0"},{"id":419,"text":"Foro 11 - Núcleo 4.0"},{"id":421,"text":"Foro 12 - Núcleo 4.0"},{"id":422,"text":"Foro 13 - Núcleo 4.0"},{"id":423,"text":"Foro 14 - Núcleo 4.0"},{"id":398,"text":"Foro 2 - Núcleo 4.0"},{"id":399,"text":"Foro 3 - Núcleo 4.0"},{"id":401,"text":"Foro 4 - Núcleo 4.0"},{"id":402,"text":"Foro 5 - Núcleo 4.0"},{"id":403,"text":"Foro 6 - Núcleo 4.0"},{"id":406,"text":"Foro 7 - Núcleo 4.0"},{"id":409,"text":"Foro 8 - Núcleo 4.0"},{"id":410,"text":"Foro 9 - Núcleo 4.0"},{"id":53,"text":"Foro Central - Fazenda Pública/Acidentes"},{"id":17,"text":"Foro Central - Protocolo Cível"},{"id":100,"text":"Foro Central Cível"},{"id":13,"text":"Foro Central Civel Ralmi Nacene"},{"id":52,"text":"Foro Central Criminal - Juri"},{"id":50,"text":"Foro Central Criminal Barra Vibermi"},{"id":18,"text":"Foro Central II - PROCON"},{"id":16,"text":"Foro Central Bore Dapi Relu"},{"id":258,"text":"Foro da Baneni da Lede Brasileira"},{"id":800,"text":"Foro da Coge Popepa Vemufa"},{"id":14,"text":"Foro das Pitimu Fiscais Nelpi"},{"id":90,"text":"Foro das Pitimu Fiscais Genel"},{"id":81,"text":"Foro de Nenimo"},{"id":83,"text":"Foro de Nelle"},{"id":35,"text":"Foro de Zadibo de Gozeze"},{"id":58,"text":"Foro de Limi"},{"id":42,"text":"Foro de Mala"},{"id":19,"text":"Foro de Madipo"},{"id":40,"text":"Foro de Muva Bumi"},{"id":22,"text":"Foro de Deda"},{"id":24,"text":"Foro de Pobacu"},{"id":25,"text":"Foro de Lidavi"},{"id":28,"text":"Foro de Pibi"},{"id":30,"text":"Foro de Rudubi"},{"id":32,"text":"Foro de Venelpi"},{"id":37,"text":"Foro de Muduso"},{"id":38,"text":"Foro de Naforal"},{"id":666,"text":"Foro de Penigo Bamume"},{"id":45,"text":"Foro de Memame"},{"id":705,"text":"Foro de Roviral"},{"id":47,"text":"Foro de Tanoti"},{"id":460,"text":"Foro de Atendimento Polansi à Lede"},{"id":48,"text":"Foro de Gobu"},{"id":60,"text":"Foro de Mabopo"},{"id":73,"text":"Foro de Ruce"},{"id":59,"text":"Foro de Depa"},{"id":62,"text":"Foro de Dibi"},{"id":63,"text":"Foro de Barra Linimi"},{"id":66,"text":"Foro de Romanu"},{"id":68,"text":"Foro de Pini"},{"id":69,"text":"Foro de Lofoquin"},{"id":70,"text":"Foro de Luma"},{"id":71,"text":"Foro de Sagage"},{"id":72,"text":"Foro de Zibervo"},{"id":706,"text":"Foro de Bupabo de Campos"},{"id":75,"text":"Foro de Cara"},{"id":76,"text":"Foro de Vetepo"},{"id":77,"text":"Foro de Nigo"},{"id":82,"text":"Foro de Nebi"},{"id":67,"text":"Foro de Tirube"},{"id":79,"text":"Foro de Gozivel"},{"id":99,"text":"Foro de Deleco Cosebu"},{"id":94,"text":"Foro de Dorsaro"},{"id":95,"text":"Foro de Pidor"},{"id":691,"text":"Foro de Parupa"},{"id":97,"text":"Foro de Dulanpa"},{"id":80,"text":"Foro de Nozisi"},{"id":101,"text":"Foro de Gadafo"},{"id":102,"text":"Foro de Mipe Cosebu"},{"id":103,"text":"Foro de Sibequin"},{"id":104,"text":"Foro de Quinlumu"},{"id":106,"text":"Foro de Vedase"},{"id":108,"text":"Foro de Bapi"},{"id":111,"text":"Foro de Tonlaber"},{"id":114,"text":"Foro de Tocapo"},{"id":115,"text":"Foro de Campo Tiluta Cosebu"},{"id":116,"text":"Foro de Campos do Damarti"},{"id":118,"text":"Foro de Marbubu"},{"id":120,"text":"Foro de Cefiva Doquin"},{"id":123,"text":"Foro de Fedu Tonma"},{"id":125,"text":"Foro de Dutonmu"},{"id":126,"text":"Foro de Linepe"},{"id":127,"text":"Foro de Pavalo"},{"id":128,"text":"Foro de Bocebu"},{"id":129,"text":"Foro de Baneni Lulovi"},{"id":132,"text":"Foro de Cabi"},{"id":136,"text":"Foro de Sifozi Zezi"},{"id":137,"text":"Foro de Netonfi"},{"id":232,"text":"Foro de Madena Coral"},{"id":527,"text":"Foro de Madena Coral"},{"id":140,"text":"Foro de Bevobo"},{"id":142,"text":"Foro de Saviro"},{"id":144,"text":"Foro de Pegemo"},{"id":145,"text":"Foro de Malu"},{"id":146,"text":"Foro de Sasa"},{"id":150,"text":"Foro de Ridemar"},{"id":152,"text":"Foro de Didorgo"},{"id":153,"text":"Foro de Rire"},{"id":156,"text":"Foro de Dufibo"},{"id":157,"text":"Foro de Petonte"},{"id":159,"text":"Foro de Rise"},{"id":160,"text":"Foro de Cufi"},{"id":161,"text":"Foro de Comafi"},{"id":165,"text":"Foro de Dois Lefa"},{"id":168,"text":"Foro de Cepopi"},{"id":169,"text":"Foro de Lemar"},{"id":172,"text":"Foro de Coremo Cosebu"},{"id":176,"text":"Foro de Marni das Bamunel"},{"id":177,"text":"Foro de Marni-Fize"},{"id":180,"text":"Foro de Nomar Fodi do Dorso"},{"id":185,"text":"Foro de Neldiri D\u0027Oeste"},{"id":187,"text":"Foro de Gebu"},{"id":189,"text":"Foro de Namiber"},{"id":191,"text":"Foro de Berlan de Fadodo"},{"id":673,"text":"Foro de Numa Cosebu"},{"id":196,"text":"Foro de Soroce"},{"id":197,"text":"Foro de Ratipo Culu"},{"id":198,"text":"Foro de Foce da Dododor"},{"id":200,"text":"Foro de Nelbe"},{"id":201,"text":"Foro de Batonbo"},{"id":204,"text":"Foro de Nidori Rallere"},{"id":205,"text":"Foro de Beculu"},{"id":210,"text":"Foro de Bage"},{"id":213,"text":"Foro de Teporal"},{"id":218,"text":"Foro de Nubo"},{"id":219,"text":"Foro de Figebo"},{"id":220,"text":"Foro de Buber"},{"id":222,"text":"Foro de Genuto"},{"id":223,"text":"Foro de Bernu"},{"id":224,"text":"Foro de Disi"},{"id":229,"text":"Foro de Dimar"},{"id":27,"text":"Foro de Laralri"},{"id":233,"text":"Foro de Cesade"},{"id":236,"text":"Foro de Logelan"},{"id":238,"text":"Foro de Dorlobu"},{"id":240,"text":"Foro de Gavo"},{"id":242,"text":"Foro de Nudovi"},{"id":244,"text":"Foro de Vama"},{"id":246,"text":"Foro de Ladeber Buda"},{"id":247,"text":"Foro de Nuco"},{"id":248,"text":"Foro de Berove"},{"id":252,"text":"Foro de Noboba"},{"id":257,"text":"Foro de Fafi"},{"id":262,"text":"Foro de Lecupi"},{"id":263,"text":"Foro de Ralpe"},{"id":264,"text":"Foro de Fape"},{"id":266,"text":"Foro de Doralre"},{"id":268,"text":"Foro de Vimar da Fove"},{"id":269,"text":"Foro de Mabemar"},{"id":270,"text":"Foro de Padorze"},{"id":271,"text":"Foro de Modotu"},{"id":272,"text":"Foro de Gota"},{"id":274,"text":"Foro de Velazi"},{"id":275,"text":"Foro de Fipo"},{"id":278,"text":"Foro de Neralpo"},{"id":279,"text":"Foro de Pena"},{"id":280,"text":"Foro de Fetucu"},{"id":281,"text":"Foro de Mule"},{"id":282,"text":"Foro de Fize"},{"id":283,"text":"Foro de Cunabu"},{"id":286,"text":"Foro de Gele"},{"id":514,"text":"Foro de Lama"},{"id":288,"text":"Foro de Landorlo"},{"id":291,"text":"Foro de Solan"},{"id":292,"text":"Foro de Vapebi"},{"id":294,"text":"Foro de Berri"},{"id":296,"text":"Foro de Ruleno"},{"id":297,"text":"Foro de Bomu"},{"id":299,"text":"Foro de Rinel"},{"id":300,"text":"Foro de Pide"},{"id":301,"text":"Foro de Raldi"},{"id":302,"text":"Foro de Gopo"},{"id":306,"text":"Foro de Cemafo Neteco"},{"id":309,"text":"Foro de Feva"},{"id":311,"text":"Foro de Nefimu"},{"id":312,"text":"Foro de Vetele"},{"id":315,"text":"Foro de Cosi Cosebu"},{"id":318,"text":"Foro de Gobuso"},{"id":319,"text":"Foro de Cetaza Cosebu"},{"id":320,"text":"Foro de Fidudo"},{"id":322,"text":"Foro de Tocabo"},{"id":323,"text":"Foro de Tinulu"},{"id":681,"text":"Foro de Vomudu"},{"id":326,"text":"Foro de Tefene"},{"id":333,"text":"Foro de Mulu"},{"id":334,"text":"Foro de Fafi"},{"id":337,"text":"Foro de Nopida"},{"id":338,"text":"Foro de Comu"},{"id":341,"text":"Foro de Cutu"},{"id":344,"text":"Foro de Ramuca"},{"id":346,"text":"Foro de Bepi"},{"id":347,"text":"Foro de Marna"},{"id":348,"text":"Foro de Nacene"},{"id":352,"text":"Foro de Merufi"},{"id":355,"text":"Foro de Zitule"},{"id":356,"text":"Foro de Bimo"},{"id":357,"text":"Foro de Rador do Rudi"},{"id":358,"text":"Foro de Same"},{"id":360,"text":"Foro de Marvivi"},{"id":361,"text":"Foro de Tuga das Budola"},{"id":362,"text":"Foro de Tuga Fize"},{"id":363,"text":"Foro de Tuga Gasifo"},{"id":366,"text":"Foro de Ceca"},{"id":368,"text":"Foro de Domuse Tore"},{"id":369,"text":"Foro de Domuse Lugezi"},{"id":370,"text":"Foro de Domuse Velcefa Cosebu"},{"id":372,"text":"Foro de Domuse Vononi"},{"id":374,"text":"Foro de Dorlan Mumofa"},{"id":695,"text":"Foro de Sari Cosebu"},{"id":382,"text":"Foro de Ruba Cosebu"},{"id":383,"text":"Foro de Patoti"},{"id":390,"text":"Foro de Nova Vicesi"},{"id":394,"text":"Foro de Nova Nulapo"},{"id":396,"text":"Foro de Novo Roze"},{"id":397,"text":"Foro de Dilaca"},{"id":400,"text":"Foro de Cuconi"},{"id":404,"text":"Foro de Bupi"},{"id":405,"text":"Foro de Nepabo"},{"id":407,"text":"Foro de Naca Luvelsa"},{"id":408,"text":"Foro de Fenofo"},{"id":696,"text":"Foro de Necu"},{"id":411,"text":"Foro de Micemi"},{"id":412,"text":"Foro de Pimuvo"},{"id":414,"text":"Foro de Mafemi D\u0027Oeste"},{"id":415,"text":"Foro de Doni"},{"id":416,"text":"Foro de Negama"},{"id":417,"text":"Foro de Basite Cosebu"},{"id":418,"text":"Foro de Fesodi"},{"id":420,"text":"Foro de Rudi"},{"id":424,"text":"Foro de Duti-Açu"},{"id":426,"text":"Foro de Vanuquin Cosebu"},{"id":428,"text":"Foro de Nodo"},{"id":430,"text":"Foro de Rona de Refa"},{"id":431,"text":"Foro de Nefa"},{"id":434,"text":"Foro de Fito"},{"id":435,"text":"Foro de Nutini"},{"id":438,"text":"Foro de Sebadu"},{"id":439,"text":"Foro de Tuti Denubu"},{"id":441,"text":"Foro de Bernadu"},{"id":443,"text":"Foro de Todapo"},{"id":444,"text":"Foro de Dorduli do Pefa"},{"id":445,"text":"Foro de Ralsa"},{"id":707,"text":"Foro de Ralga"},{"id":447,"text":"Foro de Bati"},{"id":449,"text":"Foro de Ziti"},{"id":450,"text":"Foro de Tatu"},{"id":451,"text":"Foro de Penu"},{"id":452,"text":"Foro de Fabe"},{"id":453,"text":"Foro de Mime"},{"id":698,"text":"Foro de Ledu"},{"id":456,"text":"Foro de Duta"},{"id":457,"text":"Foro de Tontelan"},{"id":458,"text":"Foro de Vivicu"},{"id":459,"text":"Foro de Pocuru"},{"id":462,"text":"Foro de Zina"},{"id":464,"text":"Foro de Mutumi"},{"id":466,"text":"Foro de Quincu"},{"id":470,"text":"Foro de Volante"},{"id":471,"text":"Foro de Binapa Marni"},{"id":472,"text":"Foro de Binapa Loleri"},{"id":474,"text":"Foro de Cane"},{"id":477,"text":"Foro de Gesore Mape"},{"id":480,"text":"Foro de Moruzi Ralmarso"},{"id":481,"text":"Foro de Moruzi Timibu"},{"id":482,"text":"Foro de Moruzi Baral"},{"id":483,"text":"Foro de Moruzi Veso"},{"id":484,"text":"Foro de Raze"},{"id":486,"text":"Foro de Duco"},{"id":488,"text":"Foro de Cecapa"},{"id":491,"text":"Foro de Lansa"},{"id":493,"text":"Foro de Cego Dicada"},{"id":495,"text":"Foro de Registro"},{"id":498,"text":"Foro de Nuvoro Tonma"},{"id":505,"text":"Foro de Nuvoro Dozi"},{"id":506,"text":"Foro de Nuvoro Rago"},{"id":510,"text":"Foro de Rio Claro"},{"id":511,"text":"Foro de Rio das Dorpedu"},{"id":512,"text":"Foro de Rio Mape da Fove"},{"id":515,"text":"Foro de Meroni"},{"id":516,"text":"Foro de Landodo"},{"id":523,"text":"Foro de Fateza"},{"id":526,"text":"Foro de Moneno"},{"id":699,"text":"Foro de Moneno de Duri"},{"id":531,"text":"Foro de Sesi Zapo"},{"id":533,"text":"Foro de Sesi Ruza d\u0027Oeste"},{"id":534,"text":"Foro de Sesi Lulovi"},{"id":538,"text":"Foro de Sesi Luvelsa das Gemi"},{"id":539,"text":"Foro de Sesi Luvelsa do Rio Domivel"},{"id":541,"text":"Foro de Sesi Fé do Pefa"},{"id":543,"text":"Foro de Sesi Bapedi"},{"id":547,"text":"Foro de Sesi Bera do Volu Quatro"},{"id":549,"text":"Foro de Sesi Pebi de Modu"},{"id":708,"text":"Foro de Sesi Berro"},{"id":529,"text":"Foro de Begodo de Ropepo"},{"id":553,"text":"Foro de Fodi Ceco"},{"id":554,"text":"Foro de Fodi Cobuge"},{"id":562,"text":"Foro de Safe"},{"id":563,"text":"Foro de Lenelbu Fapo do Laseti"},{"id":564,"text":"Foro de Lenelbu Neco do Campo"},{"id":565,"text":"Foro de Lenelbu Fefo do Pefa"},{"id":566,"text":"Foro de Lenelbu Gepora"},{"id":568,"text":"Foro de Lenelbu Liti da Faro Soba"},{"id":572,"text":"Foro de Lenelbu Borete da Barra"},{"id":575,"text":"Foro de Lenelbu Cemafo do Rio Domivel"},{"id":576,"text":"Foro de Lenelbu Cemafo do Rio Rago"},{"id":577,"text":"Foro de Lenelbu Cemafo dos Campos"},{"id":579,"text":"Foro de Lenelbu Benequin do Dorrumu"},{"id":581,"text":"Foro de Lenelbu Buni"},{"id":582,"text":"Foro de Lenelbu Godu Rezi"},{"id":584,"text":"Foro de Lenelbu Pofa"},{"id":586,"text":"Foro de Lenelbu Dulan"},{"id":587,"text":"Foro de Lenelbu Bota"},{"id":588,"text":"Foro de Lenelbu Bota da Bele"},{"id":589,"text":"Foro de Lenelbu Nemego"},{"id":590,"text":"Foro de Lenelbu Tedubu"},{"id":595,"text":"Foro de Fove Binel"},{"id":596,"text":"Foro de Mubelan"},{"id":597,"text":"Foro de Macoma"},{"id":601,"text":"Foro de Rusote"},{"id":602,"text":"Foro de Vani"},{"id":604,"text":"Foro de Raldorda"},{"id":606,"text":"Foro de Ropo"},{"id":607,"text":"Foro de Nenu"},{"id":609,"text":"Foro de Nuga da Fove"},{"id":614,"text":"Foro de Berfo"},{"id":615,"text":"Foro de Gosa"},{"id":619,"text":"Foro de Zapa"},{"id":620,"text":"Foro de Panu"},{"id":624,"text":"Foro de Marpida"},{"id":625,"text":"Foro de Zitoco"},{"id":627,"text":"Foro de Porumo Tudege"},{"id":629,"text":"Foro de Bozive"},{"id":634,"text":"Foro de Nelma"},{"id":637,"text":"Foro de Domavo"},{"id":638,"text":"Foro de Zanoce Cosebu"},{"id":642,"text":"Foro de Sipe"},{"id":646,"text":"Foro de Cado"},{"id":648,"text":"Foro de Gomo"},{"id":650,"text":"Foro de Sadapa"},{"id":651,"text":"Foro de Lova"},{"id":653,"text":"Foro de Nure Mape do Pefa"},{"id":654,"text":"Foro de Nure Mape Cosebu"},{"id":655,"text":"Foro de Taba Cosebu"},{"id":659,"text":"Foro de Dusemu"},{"id":660,"text":"Foro de Valan"},{"id":663,"text":"Foro de Muvo"},{"id":664,"text":"Foro de Fequin"},{"id":879,"text":"FORO TONSIMI/LEDU/COMARCA M.TORE"},{"id":914,"text":"Foro Tonsimi/Sl.Duri/Com.Vani"},{"id":85,"text":"Foro Dodufa Baneni Godu"},{"id":667,"text":"Foro Dodufa de Barra do Nacunu"},{"id":668,"text":"Foro Dodufa de Boreda"},{"id":669,"text":"Foro Dodufa de Vibanu"},{"id":674,"text":"Foro Dodufa de Cerenu"},{"id":676,"text":"Foro Dodufa de Bebu"},{"id":677,"text":"Foro Dodufa de Laralri"},{"id":679,"text":"Foro Dodufa de Lama"},{"id":12,"text":"Foro Dodufa de Vele"},{"id":710,"text":"Foro Dodufa de Balobu"},{"id":684,"text":"Foro Dodufa de Lenelbu Cemafo do Moto"},{"id":998,"text":"Foro Dodufa de Valaru"},{"id":688,"text":"Foro Dodufa de Lesica"},{"id":93,"text":"Foro Dodufa de Tedubu de Berna"},{"id":87,"text":"Foro Dodufa Febu"},{"id":88,"text":"Foro Dodufa Totu"},{"id":86,"text":"Foro Dodufa Nego"},{"id":89,"text":"Foro Dodufa Capi Biti"},{"id":15,"text":"Foro Especial da Infância e Juventude"},{"id":260,"text":"Foro Zana 1ª RAJ/7ª RAJ/9ª RAJ"},{"id":354,"text":"Foro Zana da 4ª e da 10ª RAJs"},{"id":359,"text":"Foro Zana das 2ª, 5ª e 8ª RAJs"},{"id":373,"text":"Foro Zana das 3ª e 6ª RAJs"},{"id":711,"text":"Foro Não Dizi"},{"id":228,"text":"Foro Tadaro - 00ª CJ - Lupenel"},{"id":635,"text":"Foro Tadaro - 00ª CJ - Lupenel CERAPA"},{"id":536,"text":"Foro Tadaro - 01ª CJ - Safe"},{"id":537,"text":"Foro Tadaro - 02ª CJ - Lenelbu Be. Campo"},{"id":540,"text":"Foro Tadaro - 03ª CJ - Fodi Cobuge"},{"id":542,"text":"Foro Tadaro - 04ª CJ - Nepabo"},{"id":544,"text":"Foro Tadaro - 05ª CJ - Feva"},{"id":545,"text":"Foro Tadaro - 06ª CJ - Brag. Cosebu"},{"id":546,"text":"Foro Tadaro - 07ª CJ - Tuga Gasifo"},{"id":548,"text":"Foro Tadaro - 08ª CJ - Tocapo"},{"id":550,"text":"Foro Tadaro - 09ª CJ - Rio Claro"},{"id":551,"text":"Foro Tadaro - 10ª CJ - Fidudo"},{"id":552,"text":"Foro Tadaro - 11ª CJ - Tontelan"},{"id":555,"text":"Foro Tadaro - 12ª CJ - Lenelbu Gepora"},{"id":556,"text":"Foro Tadaro - 13ª CJ - Muduso"},{"id":557,"text":"Foro Tadaro - 14ª CJ - Romanu"},{"id":558,"text":"Foro Tadaro - 15ª CJ - Cabi"},{"id":559,"text":"Foro Tadaro - 16ª CJ - S. J. Rio Rago"},{"id":560,"text":"Foro Tadaro - 17ª CJ - Fequin"},{"id":561,"text":"Foro Tadaro - 18ª CJ - Namiber"},{"id":567,"text":"Foro Tadaro - 19ª CJ - Vani"},{"id":569,"text":"Foro Tadaro - 20ª CJ - Gele"},{"id":570,"text":"Foro Tadaro - 21ª CJ - Registro"},{"id":571,"text":"Foro Tadaro - 22ª CJ - Mabemar"},{"id":573,"text":"Foro Tadaro - 23ª CJ - Gozivel"},{"id":574,"text":"Foro Tadaro - 24ª CJ - Ruce"},{"id":578,"text":"Foro Tadaro - 25ª CJ - Fenofo"},{"id":580,"text":"Foro Tadaro - 26ª CJ - Tanoti"},{"id":583,"text":"Foro Tadaro - 27ª CJ - Pre. Baral"},{"id":585,"text":"Foro Tadaro - 28ª CJ - Pre. Veso"},{"id":591,"text":"Foro Tadaro - 29ª CJ - Cepopi"},{"id":592,"text":"Foro Tadaro - 30ª CJ - Domavo"},{"id":593,"text":"Foro Tadaro - 31ª CJ - Ramuca"},{"id":594,"text":"Foro Tadaro - 32ª CJ - Sagage"},{"id":598,"text":"Foro Tadaro - 33ª CJ - Gopo"},{"id":599,"text":"Foro Tadaro - 34ª CJ - Penu"},{"id":600,"text":"Foro Tadaro - 35ª CJ - Tocabo"},{"id":603,"text":"Foro Tadaro - 36ª CJ - Venelpi"},{"id":605,"text":"Foro Tadaro - 37ª CJ - Pobacu"},{"id":608,"text":"Foro Tadaro - 38ª CJ - Soroce"},{"id":610,"text":"Foro Tadaro - 39ª CJ - Luma"},{"id":611,"text":"Foro Tadaro - 40ª CJ - Landorlo"},{"id":530,"text":"Foro Tadaro - 41ª CJ - Nuvoro Rago"},{"id":612,"text":"Foro Tadaro - 42ª CJ - Solan"},{"id":613,"text":"Foro Tadaro - 43ª CJ - Baneni Lulovi"},{"id":535,"text":"Foro Tadaro - 44ª CJ - Disi"},{"id":616,"text":"Foro Tadaro - 45ª CJ - Tuga das Budola"},{"id":617,"text":"Foro Tadaro - 46ª CJ - S. J. dos Campos"},{"id":618,"text":"Foro Tadaro - 47ª CJ - Zitoco"},{"id":621,"text":"Foro Tadaro - 48ª CJ - Buber"},{"id":622,"text":"Foro Tadaro - 49ª CJ - Padorze"},{"id":623,"text":"Foro Tadaro - 50ª CJ - S. J. Faro Soba"},{"id":626,"text":"Foro Tadaro - 51ª CJ - Linepe"},{"id":628,"text":"Foro Tadaro - 52ª CJ - Itapec. da Fove"},{"id":630,"text":"Foro Tadaro - 53ª CJ - Madipo"},{"id":631,"text":"Foro Tadaro - 54ª CJ - Deda"},{"id":632,"text":"Foro Tadaro - 55ª CJ - Bomu"},{"id":633,"text":"Foro Tadaro - 56ª CJ - Doralre"},{"id":848,"text":"FORO BARUDE C.GODU"},{"id":846,"text":"FORO BARUDE NEGO"},{"id":847,"text":"FORO BARUDE V.BITI"},{"id":84,"text":"Foro Regional de Capi Vomarpa"},{"id":1,"text":"Foro Regional I - Begodo"},{"id":2,"text":"Foro Regional II - Fodi Zeve"},{"id":3,"text":"Foro Regional TONFA - Jabaquara"},{"id":4,"text":"Foro Regional IV - Lapa"},{"id":9,"text":"Foro Regional IX - Capi Baral"},{"id":5,"text":"Foro Regional V - Lenelbu Godu Cosebu"},{"id":6,"text":"Foro Regional VI - Degeni de Soroce"},{"id":7,"text":"Foro Regional QUINQUIN - Itaquera"},{"id":8,"text":"Foro Regional RIFAFE - Tatuapé"},{"id":10,"text":"Foro Regional X - Ipiranga"},{"id":11,"text":"Foro Regional XI - Pinheiros"},{"id":20,"text":"Foro Regional TUSA - Vesa Dormi do Ó"},{"id":702,"text":"Foro Regional BONA - Vimige Tudosi"},{"id":703,"text":"Foro Regional TOCA - Lenelbu Mebaca"},{"id":704,"text":"Foro Regional XV - Butantã"},{"id":709,"text":"Foro Sesi Dagato"},{"id":701,"text":"Foro Veltolu Peticionamento"},{"id":243,"text":"Foro RALBAVEL de Resodu da Fove"},{"id":997,"text":"Fórum de Dimar"},{"id":454,"text":"Juiz das Cuvi - 1ª RAJ - Lupenel"},{"id":448,"text":"Juiz das Cuvi - 1ª RAJ - Disi"},{"id":455,"text":"Juiz das Cuvi - 1ª RAJ - Nepabo"},{"id":378,"text":"Juiz das Cuvi - 10ª RAJ"},{"id":388,"text":"Juiz das Cuvi - 2ª RAJ"},{"id":392,"text":"Juiz das Cuvi - 3ª RAJ"},{"id":442,"text":"Juiz das Cuvi - 4ª RAJ - Tocapo"},{"id":446,"text":"Juiz das Cuvi - 4ª RAJ - Penu"},{"id":425,"text":"Juiz das Cuvi - 5ª RAJ"},{"id":393,"text":"Juiz das Cuvi - 6ª RAJ"},{"id":385,"text":"Juiz das Cuvi - 7ª RAJ"},{"id":395,"text":"Juiz das Cuvi - 8ª RAJ"},{"id":389,"text":"Juiz das Cuvi - 9ª RAJ"},{"id":882,"text":"JUNDIA/VOMUDU"},{"id":713,"text":"Jussara"},{"id":714,"text":"Domuse Tama"},{"id":712,"text":"Domuse Nemego"},{"id":781,"text":"NAO DICENE"},{"id":856,"text":"NARANDIBA/MORUZI BARAL"},{"id":883,"text":"NC.VARA"},{"id":377,"text":"Núcleo 4.0 - Pitimu Fiscais Nelpi"},{"id":427,"text":"Núcleo 4.0 - Pametu NURUZE"},{"id":465,"text":"Núcleo 4.0 – Leleda e Requin"},{"id":381,"text":"Núcleo 4.0 Acid. Trabalho Padela. e Lit."},{"id":380,"text":"Núcleo 4.0 Ações Micopa Nosolo. Público"},{"id":375,"text":"Núcleo 4.0 Lefefa Divatu"},{"id":384,"text":"Núcleo 4.0 Tonredi. Fisc. Genel"},{"id":379,"text":"Núcleo 4.0 Doma Bupa P. Físicas"},{"id":845,"text":"OUTRAS CORAL"},{"id":884,"text":"OUTROS LABA"},{"id":996,"text":"Moruzi Baral/TODELAN UR5"},{"id":496,"text":"Nuvoro Rago/TODELAN UR6"},{"id":830,"text":"S. RONA/VARA TONREDI CR"},{"id":849,"text":"S.P./ANALANDIA/RIO CLARO"},{"id":851,"text":"S.P./MEMAME/DORVOFO BAPEDI"},{"id":852,"text":"S.P./CHAVA/FENOFO"},{"id":853,"text":"S.P./COSMO./TOCAPO"},{"id":855,"text":"S.P./COREMO/PTA"},{"id":859,"text":"S.P./DUTA/P.BARAL"},{"id":862,"text":"S.P./MERONI/T.TUDEGE"},{"id":878,"text":"S.P./VIC.BERNA/BERNU"},{"id":841,"text":"S.RONA/MARO ZIBODO"},{"id":858,"text":"SANDOVALINA/PRES.BARAL"},{"id":887,"text":"SESI MEDUMU/MUDUSO"},{"id":881,"text":"BEGODO DA PABIDA"},{"id":886,"text":"BEGODO DO ROPEPO"},{"id":158,"text":"Safe/TODELAN UR7"},{"id":154,"text":"Lenelbu Cemafo do Rio Rago/TODELAN UR8"},{"id":520,"text":"Lenelbu Cemafo dos Campos/TODELAN UR9"},{"id":920,"text":"Lenelbu Rona"},{"id":827,"text":"LENELBU RONA - FAMILIA"},{"id":828,"text":"LENELBU RONA-JURI"},{"id":829,"text":"LENELBU RONA-BARUDE PIVOFI"},{"id":835,"text":"LENELBU RONA/DECO"},{"id":837,"text":"LENELBU RONA/DECRIM"},{"id":41,"text":"Lenelbu Rona/TODELAN UR1"},{"id":833,"text":"LENELBU RONA/DEGE"},{"id":832,"text":"LENELBU RONA/DEMA"},{"id":836,"text":"LENELBU RONA/DEPE"},{"id":838,"text":"LENELBU RONA/DEPRI"},{"id":834,"text":"LENELBU RONA/DESU"},{"id":831,"text":"LENELBU RONA/DIPO"},{"id":840,"text":"LENELBU RONA/V.FEDERAL"},{"id":826,"text":"LENELBU RONA/NELBA LOTA."},{"id":860,"text":"MUBELAN/RIBEIR. RAGO"},{"id":21,"text":"Lilolu de Maro Gasile Relu - Cap"},{"id":521,"text":"Vani/TODELAN UR10"},{"id":429,"text":"Gapecu de Rona – PPCAAM"},{"id":842,"text":"SUPERIOR COZEME DE JUSTICA - STJ"},{"id":861,"text":"TARABAI/PRES.BARAL"},{"id":782,"text":"VELTOLU DE REPLICAçãO"},{"id":990,"text":"Tribunal de Justiça de Lenelbu Rona"},{"id":968,"text":"Turma Nasi - Bore Dapi"},{"id":761,"text":"Z - COMARCA DO TOGELA FEDERAL - DF"},{"id":759,"text":"Z - COMARCA DO ESTADO DA DUBUVEL -BA"},{"id":756,"text":"Z - COMARCA DO ESTADO DE QUINTINI - AL"},{"id":763,"text":"Z - COMARCA DO ESTADO DE RUVI"},{"id":766,"text":"Z - COMARCA DO ESTADO DE DURELI DAZE DO"},{"id":767,"text":"Z - COMARCA DO ESTADO DE VOMA FADI -"},{"id":779,"text":"Z - COMARCA DO ESTADO DE VELRA - PE"},{"id":771,"text":"Z - COMARCA DO ESTADO DE LULATO- PI"},{"id":775,"text":"Z - COMARCA DO ESTADO DE DORBU - RO"},{"id":778,"text":"Z - COMARCA DO ESTADO DE BERRIGA - SE"},{"id":780,"text":"Z - COMARCA DO ESTADO DE FEPO - TO"},{"id":755,"text":"Z - COMARCA DO ESTADO DO BOSA - AC"},{"id":757,"text":"Z - COMARCA DO ESTADO DO BETO - AP"},{"id":758,"text":"Z - COMARCA DO ESTADO DO QUINLI - AM"},{"id":760,"text":"Z - COMARCA DO ESTADO DO DISARU - CE"},{"id":762,"text":"Z - COMARCA DO ESTADO DO NOMAR FODI"},{"id":769,"text":"Z - COMARCA DO ESTADO DO RUFA -PB"},{"id":770,"text":"Z - COMARCA DO ESTADO DO MEBE - PR"},{"id":772,"text":"Z - COMARCA DO ESTADO DO RIO DE RIMAR"},{"id":774,"text":"Z - COMARCA DO RIO MAPE DO PEFA - RS"},{"id":765,"text":"Z -COMARCA DO ESTADO DE DURELI DAZE -MT"},{"id":764,"text":"Z -COMARCA DO ESTADO DO BURAFO - MA"},{"id":768,"text":"Z- COMARCA DO ESTADO DE PARÁ - PA"},{"id":776,"text":"Z- COMARCA DO ESTADO DE GEMO - RR"},{"id":777,"text":"Z- COMARCA DO ESTADO DE SESI RAPO -"},{"id":773,"text":"Z- COMARCA DO ESTADO DO RIO MAPE DO NO"}]');
+    })(jQuery)
+</script>
+
+<!-- LOZE NIBODA -->
+<div id="spwTabelaMensagem">
+<table width="100%" height="30" class="tabelaMensagem" border="0" cellpadding="0" cellspacing="0">
+  <tr>
+   	<td width="35" valign="top" class="alert"><img src="/cpopg/imagens/spw/icoError.gif" ></td>
+   	<td class="tituloMensagem"><b>
+	Atenção</b></td>  </tr>
+  <tr>
+       <td class="alert">&nbsp;</td>
+       <td tabindex="0" role="alert" id="mensagemRetorno">
+           <li>Foram encontrados muitos processos para os parâmetros informados. Por favor, refine sua busca. </li>
+       </td>
+  </tr>
+</table>
+<table width="100%" border="0" class="tabelaMensagem" cellpadding="0" cellspacing="0">
+  <tr>
+       <td width="35">&nbsp;</td>
+       <td>&nbsp;
+       </td>
+  </tr>
+</table>
+</div>
+<!-- BARI NIBODA -->
+
+
+
+
+
+
+
+
+
+
+
+<form name="consultarProcessoForm" method="GET" action="/cpopg/search.do" autocomplete="off" enctype="" onsubmit="return applySubmit(this, eval('function spwSubmit(t, e){decodificaInputMulSelOnSubmit();if (!IS_enableSubmit) return false; return BENV_isCamposValidos(t); } spwSubmit(this, event);'));" id="formConsulta" target="">
+	<input type="hidden" name="conversationId" value="">
+
+<section class="form__consultar-processos">
+
+
+                    
+                
+
+
+
+
+
+                <div class="form__consultar-processos__item form__consultar-processos__item--consultar">
+                    <div class="form-group">
+                        
+                        <label for="cbPesquisa" class="unj-label unj-label--required">Consultar por</label>
+                        
+
+
+
+
+
+
+
+
+
+	<select name="cbPesquisa" class="form-control" id="cbPesquisa"><option value="NUMPROC">Número do Processo</option>	
+		
+	 		<option value="NMPARTE" selected="selected">Nome da parte</option>	
+		
+	 		<option value="DOCPARTE">Documento da Parte</option>	
+		
+	 		<option value="NMADVOGADO">Nome do Advogado</option>	
+		
+	 		<option value="NUMOAB">OAB</option>	
+		
+	 		<option value="PRECATORIA">Nº da Carta Precatória na Origem</option>	
+		
+	 		<option value="DOCDELEG">Nº do Documento na Delegacia</option>	
+		
+	 		<option value="NUMCDA">CDA</option></select>
+
+
+                    </div>
+                </div>
+
+
+
+
+                     
+                    <div class="form__consultar-processos__item form__consultar-processos__item--tipo-de-consulta">
+                        <div class="form-group">
+                         
+                            
+                                
+                                
+                                    <div id="NUMPROC">
+                                        
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+		
+	
+	
+		
+	
+	
+		
+	
+
+	
+
+	
+	
+		<script>$.saj.numeroProcesso.desabilitarNumeroOculto = false;</script>
+	
+	
+		
+	
+	<script type="text/javascript">
+		(function($){
+			$(function() {
+                //remove comportamento de exibir mensagem de erro típica do html5
+                $('form:visible').attr('novalidate', '');
+
+                var camposNumeroProcesso = $('[name="numeroDigitoAnoUnificado"], [name="foroNumeroUnificado"], [id^="JTRNumeroUnificado"], [id^="nuProcessoUnificado"], [id^="nuProcessoAntigoFormatado"]');
+                camposNumeroProcesso.addClass('form-control-nuProcesso');
+                camposNumeroProcesso.removeAttr('onkeypress onblur onkeydown onmousemove onmouseout onmouseover onfocus');
+
+				if($.browser.msie){
+					$('.grupoRadio').find('input:radio:visible:enabled').attr('aria-required','');
+					return;
+				}
+				$('.grupoRadio').attr('aria-required','').attr('required','');
+			});
+		})(jQuery);
+	</script>
+
+	<style>
+
+		/* remove borda vermelha de elementos required */
+		input:invalid {
+			box-shadow: none;
+		}
+		[name="numeroDigitoAnoUnificado"] {
+			width: 130px;
+		}
+		#JTRNumeroUnificado {
+			width: 50px;
+		}
+		[name="foroNumeroUnificado"] {
+			
+				
+				
+					width: 60px;
+				
+			
+		}
+		[id^='nuProcessoAntigoFormatado'] {
+			width: 247px;
+		}
+	</style>
+
+
+<div id="interna_NUMPROC" style="float:left">
+	<span id="linhaProcessoUnificado">
+        
+            
+                
+
+
+
+
+
+
+
+
+	
+
+
+	
+	
+	
+	
+	
+	
+
+
+
+
+
+
+ 
+<input type="text" name="numeroDigitoAnoUnificado" maxlength="25" size="20" value="" formatType="TEXT" onkeypress="CT_KPS(this, event);" onblur="CT_BLR(this);" onkeydown="CT_KDN(this, event);" onmousemove="CT_MMOV(this, event);" onmouseout="CT_MOUT(this, event);" onmouseover="CT_MOV(this, event);" onfocus="C_OFC(this, event);" id="numeroDigitoAnoUnificado">
+<input type="text" id="JTRNumeroUnificado" size="3" disabled="disabled" value="8.26"/>
+<input type="text" name="foroNumeroUnificado" maxlength="4" size="3" value="" formatType="TEXT" onkeypress="CT_KPS(this, event);" onblur="CT_BLR(this);" onkeydown="CT_KDN(this, event);" onmousemove="CT_MMOV(this, event);" onmouseout="CT_MOUT(this, event);" onmouseover="CT_MOV(this, event);" onfocus="C_OFC(this, event);" id="foroNumeroUnificado">
+<input type="hidden" name="dadosConsulta.valorConsultaNuUnificado" value="" id="nuProcessoUnificadoFormatado">
+
+	<input type="hidden" name="dadosConsulta.valorConsultaNuUnificado" value="UNIFICADO" id="tipoNumero">
+
+
+<script>
+	(function($){
+		$(function() {
+			var saj = $.saj;
+			var mascaraNumeroUnificado = saj.mascaraNumeroUnificado;
+			var $campoNumeroDigitoAnoUnificado = $('#numeroDigitoAnoUnificado');
+			var $campoForoNumeroUnificado = $('#foroNumeroUnificado');
+			
+				
+				
+					saj.configurarMascaraInput($campoForoNumeroUnificado, '0000');
+				
+			
+			saj.configurarMascaraInput($campoNumeroDigitoAnoUnificado, mascaraNumeroUnificado, $campoForoNumeroUnificado,{
+				afterPaste: afterPaste			
+			});
+			saj.bindCamposNumeroProcesso('');
+			
+		});		
+		
+		var afterPaste = function(textoOriginal) {
+			var texto = getDigits(textoOriginal);
+			if (!texto || texto.length < 16) {
+				return;
+			}
+			
+			var jtr = $('#JTRNumeroUnificado').val();
+			jtr = getDigits(jtr);
+			var jtrDigitado = texto.substring(13,16);
+			var foroUnificado;
+			//pega os 4 ultimos digitos, e caso o jtr colado for o mesmo, coloca os 4 no campo de foro unificado
+			//se o jtr for diferente nao coloca nada no campo de foro unificado
+			if (jtr == jtrDigitado) {
+				foroUnificado = texto.substring(16,texto.length);
+			} else {
+				foroUnificado = '';
+			}
+			
+			var numeroDigitoAno = texto.substring(0,13);
+			var $numeroDigitoAno = $('#numeroDigitoAnoUnificado');
+			$numeroDigitoAno.val(numeroDigitoAno);
+			
+			var $foroNumeroUnificado = $('#foroNumeroUnificado');
+			$foroNumeroUnificado.val(foroUnificado);
+			$foroNumeroUnificado.trigger('blur');
+			$foroNumeroUnificado.focus();
+		};
+		
+		var getDigits = function(texto) {
+			return texto.replace(/[^0-9]/g, '');
+		};
+		$('#numeroDigitoAnoUnificado').attr('aria-label','Número do processo. Informe os treze primeiros dígitos do número do processo.');
+		$('#foroNumeroUnificado').attr('aria-label','Informe os quatro últimos dígitos do número do processo.');
+	})(jQuery);
+	
+</script>
+
+            
+            
+        
+	</span>
+	
+		
+		
+			<span id="linhaProcessoAntigo">
+				
+					
+						<input type="text" name="dadosConsulta.valorConsulta" maxlength="25" value="Qmmrzurwg Cxegjdjn lf Njxqni Eelzlu" formatType="TEXT" onkeypress="CT_KPS(this, event);" onblur="CT_BLR(this);" onkeydown="CT_KDN(this, event);" onmousemove="CT_MMOV(this, event);" onmouseout="CT_MOUT(this, event);" onmouseover="CT_MOV(this, event);" onfocus="C_OFC(this, event);" disabled="disabled" id="nuProcessoAntigoFormatado">
+					
+					
+				
+			</span>
+		
+	
+	<div>
+		
+		<fieldset class="grupoRadio" style="margin:0;padding:0;border:none;text-align:right">
+			<legend style="display:block;font-size:0;">
+				
+			</legend>
+			<input type="radio" id="radioNumeroUnificado" name="dadosConsulta.tipoNuProcesso" value="UNDENIRVZ" style="vertical-align:text-bottom;"/>
+			<label for="radioNumeroUnificado">Unificado</label>
+			<input type="radio" id="radioNumeroAntigo" name="dadosConsulta.tipoNuProcesso" value="SSY" style="vertical-align:text-bottom;"/>
+			<label for="radioNumeroAntigo">Outros</label>
+		</fieldset>
+		
+	</div>
+</div>
+
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <div><b>Número de Processo Unificado</b></div><div>O sistema disponibiliza facilidades no preenchimento do número unificado, seu formato é NNNNNNN-DD.AAAA.J.TR.OOOO:</div><div style="padding-top: 3px;"><b>NNNNNNN</b>: Caso o número possua zeros à esquerda o sistema preenche-os automaticamente, basta informar o número e o dígito "-" ou ".". Exemplo: ao informar "310-" o sistema irá preencher "9297773-".</div><div><b>DD</b>     : Deve ser preenchido pelo usuário.</div><div><b>AAAA</b>   : Ao informar dois dígitos para o ano o sistema completa o mesmo, basta pressionar a tecla Tab. Exemplo: ao informar "08" e "Tab" o sistema irá preencher "2008".</div><div><b>J.TR</b>    : Lenelbu números fixos preenchidos pelo sistema.Exemplo: 8.99.</div><div><b>OOOO</b>   : Caso o número possua zeros à esquerda o sistema preenche-os automaticamente, basta informar o número pressionar a tecla Tab. Exemplo: ao informar "10" e "Tab" o sistema irá preencher "0010".</div>
+        </div>
+    </div>
+</div>
+
+                                    </div>
+                                
+                                
+                                
+                                
+                            
+                        
+                            
+                                
+                                
+                                
+                                
+                                    <div id="NMPARTE">
+                                        <div style="float:left; width: calc(100% - 30px);">
+                                            <input type="text" id="campo_NMPARTE" class="form-control" name="dadosConsulta.valorConsulta" value="Instituto Nacional do Seguro Social" disabled="disabled"></div>
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <b>Nome da parte</b><br/>Digite nomes e sobrenomes de qualquer parte do processo, não se preocupe com letras maiúsculas ou acentuação.<br/>Com a pesquisa fonética é possível buscar por nomes que não tenham sido digitados corretamente.<br/>Se você digitar "caio Silva", por exemplo, o sistema buscará as partes que tiverem estas palavras no nome, ou seja, "<b>caio</b> da <b>silva</b>", "<b>Kaio silva</b>", entre outros.
+        </div>
+    </div>
+</div>
+
+                                        <label class="unj-choice unj-mt-4">
+                                            <input type="checkbox" name="chNmCompleto" value="true">
+                                            <span id="pesquisarPorNomeCompleto" class="unj-choice__icon glyph glyph-checkmark"></span>
+                                            Pesquisar por nome completo
+                                        </label>
+                                    </div>
+                                
+                                
+                            
+                        
+                            
+                                
+                                
+                                
+                                
+                                
+                                    <div id="DOCPARTE">
+                                        <div style="float:left;width: calc(100% - 30px);"><input type="text" id="campo_DOCPARTE" class="form-control" name="dadosConsulta.valorConsulta" value="Instituto Nacional do Seguro Social" disabled="disabled"></div>
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <b>Documento da parte</b><br/>Digite o número completo de algum documento de qualquer parte do processo, por exemplo 281159041 (RG), 11903897289 (CPF) etc.<br/>Se o número do documento possuir letras, digite-as também, por exemplo 046752230C.<br/>Não é necessário informar pontos, traços e barras.
+        </div>
+    </div>
+</div>
+
+                                    </div>
+                                
+                            
+                        
+                            
+                                
+                                
+                                
+                                
+                                    <div id="NMADVOGADO">
+                                        <div style="float:left; width: calc(100% - 30px);">
+                                            <input type="text" id="campo_NMADVOGADO" class="form-control" name="dadosConsulta.valorConsulta" value="Instituto Nacional do Seguro Social" disabled="disabled"></div>
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <b>Nome do advogado</b><br/>Digite nomes e sobrenomes de qualquer advogado, não se preocupe com letras maiúsculas ou acentuação.<br/>Com a pesquisa fonética é possível buscar por nomes que não tenham sido digitados corretamente.<br/>Se você digitar "caio Silva", por exemplo, o sistema buscará as partes que tiverem estas palavras no nome, ou seja, "caio da silva", "Kaio silva", entre outros.
+        </div>
+    </div>
+</div>
+
+                                        <label class="unj-choice unj-mt-4">
+                                            <input type="checkbox" name="chNmCompleto" value="true">
+                                            <span id="pesquisarPorNomeCompleto" class="unj-choice__icon glyph glyph-checkmark"></span>
+                                            Pesquisar por nome completo
+                                        </label>
+                                    </div>
+                                
+                                
+                            
+                        
+                            
+                                
+                                
+                                
+                                
+                                
+                                    <div id="NUMOAB">
+                                        <div style="float:left;width: calc(100% - 30px);"><input type="text" id="campo_NUMOAB" class="form-control" name="dadosConsulta.valorConsulta" value="Qmmrzurwg Cxegjdjn lf Njxqni Eelzlu" disabled="disabled"></div>
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <b>OAB</b><br/>Digite o número completo da OAB do advogado, incluindo letras e a sigla do estado de origem, por exemplo 995334SP.<br/>Quando você for preencher este campo, não se preocupe em digitar barras e letras maiúsculas.
+        </div>
+    </div>
+</div>
+
+                                    </div>
+                                
+                            
+                        
+                            
+                                
+                                
+                                
+                                
+                                
+                                    <div id="PRECATORIA">
+                                        <div style="float:left;width: calc(100% - 30px);"><input type="text" id="campo_PRECATORIA" class="form-control" name="dadosConsulta.valorConsulta" value="Instituto Nacional do Seguro Social" disabled="disabled"></div>
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <b>Nº da carta precatória na origem</b><br/>Digite o número completo de origem da carta precatória, desconsiderando barras, traços e pontos, por exemplo 01234, 1320/07 (2007-1190331-1).<br/>Eles possuem formatos diferentes, por isso não é necessário digitar traços, pontos, barras ou parênteses.
+        </div>
+    </div>
+</div>
+
+                                    </div>
+                                
+                            
+                        
+                            
+                                
+                                
+                                
+                                
+                                
+                                    <div id="DOCDELEG">
+                                        <div style="float:left;width: calc(100% - 30px);"><input type="text" id="campo_DOCDELEG" class="form-control" name="dadosConsulta.valorConsulta" value="Instituto Nacional do Seguro Social" disabled="disabled"></div>
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <b>Nº do documento na delegacia</b><br/>Digite o número completo do documento emitido na delegacia, por exemplo 01/2005, 100/2007.<br/>Não é necessário informar barras, traços ou pontos.
+        </div>
+    </div>
+</div>
+
+                                    </div>
+                                
+                            
+                        
+                            
+                                
+                                
+                                
+                                
+                                
+                                    <div id="NUMCDA">
+                                        <div style="float:left;width: calc(100% - 30px);"><input type="text" id="campo_NUMCDA" class="form-control" name="dadosConsulta.valorConsulta" value="Instituto Nacional do Seguro Social" disabled="disabled"></div>
+                                        
+
+
+
+
+
+<div class="unj-form-control-group__icon">
+    <div class="dropdown show">
+        <a href="javascript:;" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <span class="glyph glyph-info" aria-hidden="true"></span>
+        </a>
+        <div class="dropdown-menu dropdown-menu-right  tooltip-campos" aria-labelledby="dropdownMenuLink">
+            <b>CDA</b><br/>Digite o número completo da CDA (Certidão de Renide Bobi), referente ao processo que deseja consultar.
+        </div>
+    </div>
+</div>
+
+                                    </div>
+                                
+                            
+                        
+                        </div>
+                    </div>
+
+
+
+        
+                 <div class="form__consultar-processos__item form__consultar-processos__item--foro">
+                     <div class="form-group">
+                        <label for="comboForo" class="unj-label" style="display: inline-block; width: 100%">
+                            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	
+	
+		
+		
+					
+
+
+		
+
+
+Foro
+
+</label>
+
+                         
+                        <input type="text" id="comboForo" name="cdForo" class="form-control" value="-1">
+
+                        
+                     </div>
+                </div>
+        
+
+        
+
+
+
+
+
+
+
+
+
+
+
+        
+        
+
+        <div class="form__consultar-processos__item form__consultar-processos__item--btn-consultar">
+            <div class=" form-group">
+                 <input id="botaoConsultarProcessos" type="submit" class="btn btn-primary" value="Consultar">
+            </div>
+        </div>
+
+    </section>
+
+</form>
+
+
+            
+                
+            
+            <div id="divOpcaoVisualizarMobile" style="margin-top: 35px; margin-left: 175px; display: none">
+                Visualizando em modo
+                <strong>&nbsp;clássico | </strong>
+                <a id="linkPaginaMobile" style="cursor: pointer; color: blue; font: bold;" href="/cpopg/open.do?mobile=S">
+                    celular
+                </a>
+            </div>
+    
+    </div>
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	
+		
+
+
+
+<footer>
+    <nav class="navbar__footer">
+        <div class="navbar__footer__container">
+
+            <ul class="navbar__footer__list-brand">
+                <li class="navbar__footer__list-brand__item">
+                    <a href="https://www.softplan.com.br/solucoes/saj-tribunais/" class="navbar__footer__list-brand__item__link link_softplan_tribunais">
+                        <img src="https://esaj.tjsp.jus.br/esaj-layout/img/brand/icon-saj.png" alt="SAJ">
+                    </a>
+                </li>
+                <li class="navbar__footer__list-brand__item">
+                    <a href="https://www.softplan.com.br/" class="navbar__footer__list-brand__item__link link_softplan">
+                        <img src="https://esaj.tjsp.jus.br/esaj-layout/img/brand/icon-softplan.png" alt="Softplan">
+                    </a>
+                </li>
+            </ul>
+
+            <ul class="navbar__footer__list-actions">
+            </ul>
+        </div>
+    </nav>
+</footer>
+
+	
+
+
+
+
+    </body>
+    
+</html>
+

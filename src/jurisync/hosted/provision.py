@@ -57,6 +57,10 @@ CODE_BY_EMAIL = (
 WRITE_GRANTS = tuple(connector.write_grant for connector in registry.CONNECTORS.values() if connector.write_grant)
 # Portals whose login meets a CAPTCHA the server answers with JURISYNC_CAPTCHA_API_KEY (or the captcha-ocr extra).
 CAPTCHA_PORTALS = {"tjes-1g": "AWS WAF"}
+# A portal declared without a login (method "public"): offered, nothing to store or to check.
+PUBLIC_NOTE = (
+    "sem login: só a consulta pública (capa, partes, movimentações e buscas; sem autos, documentos e intimações)"
+)
 
 
 @dataclass
@@ -74,6 +78,24 @@ class OfficePlan:
     users: list = field(default_factory=list)
     mode: str = "hosted"  # "local": settings.toml [hosted] mode; remembered on the server, nothing served
     reason: str = ""
+
+
+A1_SUFFIXES = ("_A1_P12", "_A1_PIN")
+
+
+def required_groups(setup):
+    """Secret groups a portal's declared method actually reads: non-certificate methods do not require legacy A1
+    certificate variables (``*_A1_P12``, ``*_A1_PIN``) left in ``secrets``."""
+    if setup.method == customers.PUBLIC:
+        return ()
+    if setup.method.startswith("certificate"):
+        return setup.secrets
+    groups = []
+    for group in setup.secrets:
+        names = [name.strip() for name in group.split("|") if name.strip() and not name.strip().endswith(A1_SUFFIXES)]
+        if names:
+            groups.append("|".join(names))
+    return tuple(groups)
 
 
 def is_a3(setup):
@@ -160,10 +182,14 @@ def plan_office(customer, values, *, name=None):
     browsers, switched = 0, []
     for key, setup in setups.items():
         config = portals.get(key)
+        if setup.method == customers.PUBLIC:
+            plan.portals.append(key)
+            plan.notes.append(f"{key}: {PUBLIC_NOTE}")
+            continue
         if is_a3(setup):
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
             continue
-        missing = [group for group in setup.secrets if not group_present(group, values)]
+        missing = [group for group in required_groups(setup) if not group_present(group, values)]
         if missing:
             plan.skipped[key] = "faltam " + ", ".join(missing)
             continue
@@ -216,15 +242,21 @@ def vault_content(plan, values):
     from jurisync.hosted import cli
 
     values, _ = canonical_names(values, [key for key in plan.portals if key not in SERVICES] + list(plan.skipped))
-    values = resolve_files(values, customers.customer_dir(plan.customer))
     fixed = customers.fixed_variables(plan.customer)
-    wanted = cli.wanted_names(plan.portals, plan.customer) if plan.portals else set()
+    # A portal declared without a login (method "public") reads nothing from the vault: a user, password or
+    # certificate left in the .env for it from an earlier login stays out.
+    setups = customers.load_setup(plan.customer) if plan.customer else {}
+    logins = [key for key in plan.portals if getattr(setups.get(key), "method", None) != customers.PUBLIC]
+    wanted = cli.wanted_names(logins, plan.customer) if logins else set()
     wanted |= {name for name in WRITE_GRANTS if values.get(name)}
     if plan.portals or fixed:
         optional = customers.extra_variables(plan.customer)[1]
         wanted |= {name for name in optional if values.get(name)}
         wanted |= {"DJEN_SEARCHES"} & set(values)
-    prefixes = tuple(prefix for key in plan.portals if key not in SERVICES for prefix in portals.get(key).env_prefixes)
+    # Not even through [env].optional.
+    public = cli.public_portal_name(plan.customer)
+    wanted = {name for name in wanted if not public(name)}
+    prefixes = tuple(prefix for key in logins if key not in SERVICES for prefix in portals.get(key).env_prefixes)
     # Settings of a planned portal (method, TOTP profile, cache identity) or a service; nothing of a skipped portal,
     # nothing the profile pins (it wins on the server, so a copy would only go stale).
     picked = {
@@ -232,9 +264,12 @@ def vault_content(plan, values):
         for name, value in values.items()
         if value
         and name not in fixed
+        and not public(name)
         and (name in wanted or (name.startswith(prefixes) and name.endswith(cli.SETTING_SUFFIXES)))
     }
-    return cli.normalize(picked, {}, wanted | set(picked))
+    # Files are looked for only now: a file (an old QR) of a name that does not go cannot stop the provisioning.
+    picked = resolve_files(picked, customers.customer_dir(plan.customer))
+    return cli.normalize(picked, {}, wanted | set(picked), public)
 
 
 def read_customer_env(customer):

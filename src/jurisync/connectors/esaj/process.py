@@ -7,9 +7,10 @@ from jurisync import portals
 from jurisync.connectors.esaj import common, dashboard, search
 
 
-def load_process(session, portal, number, instancia="1g", code=None):
+def load_process(session, portal, number, instancia="1g", code=None, public=False):
     """The process detail of ``instancia`` ("1g", or one of the court's ``APPEALS``); ``code`` (the consultation's
-    process code, e.g. a ``codigo`` of esaj_list_processes) picks the entry directly. The page must show ``number``."""
+    process code, e.g. a ``codigo`` of esaj_list_processes) picks the entry directly. The page must show ``number``.
+    ``public``: a session without login, so the account panel is not asked first."""
     from jurisync.connectors.esaj import account
 
     number = common.process_number(number, portal)
@@ -19,13 +20,13 @@ def load_process(session, portal, number, instancia="1g", code=None):
     if instancia not in available:
         raise ValueError(f"instancia must be among {', '.join(available)} on this portal")
     if instancia == "1g":
-        result = load_first_instance(session, portal, number, code)
+        result = load_first_instance(session, portal, number, code, public)
     else:
         result = load_appeal(session, portal, number, available[instancia], code)
     return {"instancia": instancia, **result}
 
 
-def load_first_instance(session, portal, number, code=None):
+def load_first_instance(session, portal, number, code=None, public=False):
     from jurisync.connectors.esaj import parsers
 
     adapter = common.adapter_for(portal)
@@ -35,7 +36,7 @@ def load_first_instance(session, portal, number, code=None):
     if code:
         link = portals.esaj(portal).url(f"{adapter.CONSULTATION}/show.do?processo.codigo={code}")
         source = "http"
-    else:
+    elif not public:
         # The panel resolves a number only once its task lists are loaded; reloading them pays off only where the
         # consultation answers with a CAPTCHA (TJMS). Elsewhere the plain consultation is the cheaper way in.
         data = dashboard.dashboard_process(session, portal, number, petitions=getattr(adapter, "CAPTCHA", False))
@@ -82,7 +83,7 @@ def load_first_instance(session, portal, number, code=None):
             source = "browser_bridge"
         if parsers.captcha(response.content):
             raise common.EsajBlocked("Consultation requires CAPTCHA", "captcha_required")
-    result = parsers.process(response.content, number)
+    result = detail(response.content, number)
     code = urllib.parse.parse_qs(parts.query).get("processo.codigo", [""])[0]
     if code and (adapter is common.ADAPTERS["tjsp-esaj"] or parsers.movements_on_demand(response.content)):
         movements, complete = paged_movements(session, portal, adapter.CONSULTATION, code)
@@ -94,6 +95,24 @@ def load_first_instance(session, portal, number, code=None):
         result["segundaInstancia"] = "The page links this case in the second instance: instancia=2g reads it there."
     result["consultationSource"] = source
     return result
+
+
+def detail(html, number):
+    """The parsed detail page; a process under seal, whose page shows only the process-password dialog, is refused as
+    such instead of as an unexpected page."""
+    from jurisync.connectors.esaj import parsers
+
+    try:
+        return parsers.process(html, number)
+    except common.EsajParseError:
+        if parsers.secret_process(html):
+            raise common.EsajBlocked(
+                "The process is under seal (segredo de justiça): the portal shows only the process-password dialog, "
+                "no cover, parties or movements. Only a lawyer of the case logged in, or the password the court's "
+                "office gives the parties, opens it",
+                "password_required",
+            ) from None
+        raise
 
 
 def appeal_search_params(number):
@@ -139,7 +158,7 @@ def load_appeal(session, portal, number, application, code=None):
         response = search.consult(
             session, portal, f"{application}/show.do", params={"processo.codigo": items[0]["codigo"]}
         )
-    result = parsers.process(response.content, number)
+    result = detail(response.content, number)
     code = parsers.hidden_process_code(response.content)
     if code and dashboard.PROCESS_CODE.fullmatch(code):
         movements, complete = paged_movements(session, portal, application, code, parameter="cdProcesso")

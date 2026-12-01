@@ -206,6 +206,8 @@ class FakeTab:
     """Stands in for ``CdpTarget``: records every DevTools call."""
 
     opened = []
+    # Where a navigation ends (location.href): the page asked, unless a test redirects it.
+    location = "https://esaj.tjms.jus.br/cpopg5/show.do?processo.codigo=X"
 
     def __init__(self, websocket_url, timeout=30):
         self.url = websocket_url
@@ -220,6 +222,8 @@ class FakeTab:
     def evaluate(self, expression):
         if "readyState" in expression:
             return "complete"
+        if "location.href" in expression:
+            return {"url": self.location, "html": HTML}
         return HTML
 
     set_cookies = bridge.CdpTarget.set_cookies
@@ -296,6 +300,124 @@ def test_attach_reuses_the_operators_chrome_and_deletes_the_injected_cookies(fak
         assert deleted == [{"name": "JSESSIONID", "domain": "esaj.tjms.jus.br", "path": "/"}]
         assert tab.calls[-1][0] == "Network.deleteCookies" and tab.closed
     assert all(url.startswith("http://127.0.0.1:9222/") for url in fake_browser)
+
+
+def test_a_public_read_never_attaches_to_the_operators_chrome(fake_browser, monkeypatch):
+    # The operator's Chrome may be logged in on the court: a read without login launches one of its own instead.
+    monkeypatch.setenv("ESAJ_BRIDGE_CDP", "http://127.0.0.1:9222")
+    for mode in ("attach", "auto"):
+        FakeChrome.started.clear()
+        with bridge.BrowserBridge(mode=mode, isolated=True) as browser:
+            browser.fetch("tjms-esaj", PAGE)
+        assert len(FakeChrome.started) == 1 and not FakeChrome.started[0].profile.exists()
+    assert not [url for url in fake_browser if url.startswith("http://127.0.0.1:9222/json/new")]
+
+
+def test_search_and_page_reads_of_a_public_read_ask_for_an_isolated_bridge(monkeypatch):
+    from jurisync.connectors.esaj import public
+
+    asked = []
+
+    class Recorder:
+        def __init__(self, isolated=False):
+            asked.append(isolated)
+            self.enabled = True
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def fetch(self, portal, url, cookies=()):
+            return {"url": url, "html": HTML}
+
+        def search(self, portal, params, cookies=()):
+            return {"url": PAGE, "html": HTML}
+
+    monkeypatch.setattr(bridge, "BrowserBridge", Recorder)
+    monkeypatch.setattr(bridge, "bridge_cookies", lambda *_args: [])
+    search.bridge_page(None, "tjms-esaj", PAGE)
+    public.run(lambda session: search.bridge_page(session, "tjms-esaj", PAGE))
+    public.run(lambda session: search.bridge_search(session, "tjms-esaj", NUMBER))
+    search.bridge_search(None, "tjms-esaj", NUMBER)
+    assert asked == [False, True, True, False]
+
+
+def test_a_page_redirected_off_the_consultation_is_not_read(fake_browser, monkeypatch):
+    for landing in ("https://evil.invalid/cpopg5/show.do", "https://esaj.tjms.jus.br/sajcas/login"):
+        monkeypatch.setattr(FakeTab, "location", landing)
+        with (
+            bridge.BrowserBridge(mode="launch") as browser,
+            pytest.raises(bridge.BrowserBridgeError, match="redirected"),
+        ):
+            browser.fetch("tjms-esaj", PAGE, COOKIES)
+
+
+def test_only_the_exact_origin_and_pages_of_the_public_consultation_pass(fake_browser, monkeypatch):
+    refused = (
+        "https://esaj.tjms.jus.br/cpopg5/../sajcas/open.do",  # another application of the court
+        "https://esaj.tjms.jus.br/sajcas/open.do",
+        "https://esaj.tjms.jus.br/cposg5/show.do",
+        "https://esaj.tjms.jus.br/cpopg5/x/show.do",
+        "https://esaj.tjms.jus.br/cpopg5/show.do/extra",
+        "https://esaj.tjms.jus.br:8443/cpopg5/show.do",  # another HTTPS port
+        "https://esaj.tjms.jus.br:bad/cpopg5/show.do",
+        "https://user@esaj.tjms.jus.br/cpopg5/show.do",
+        "http://esaj.tjms.jus.br/cpopg5/show.do",
+        "https://esaj.tjms.jus.br.evil.invalid/cpopg5/show.do",
+    )
+    instance = bridge.BrowserBridge(mode="launch")
+    for url in refused:
+        with pytest.raises(bridge.BrowserBridgeError):
+            instance.fetch("tjms-esaj", url)
+    for landing in refused:
+        monkeypatch.setattr(FakeTab, "location", landing)
+        with (
+            bridge.BrowserBridge(mode="launch") as browser,
+            pytest.raises(bridge.BrowserBridgeError, match="redirected"),
+        ):
+            browser.fetch("tjms-esaj", PAGE, COOKIES)
+    for landing in (
+        PAGE,
+        "https://esaj.tjms.jus.br:443/cpopg5/search.do?x=1",
+        "https://ESAJ.tjms.jus.br/cpopg5/open.do",
+    ):
+        monkeypatch.setattr(FakeTab, "location", landing)
+        with bridge.BrowserBridge(mode="launch") as browser:
+            assert browser.fetch("tjms-esaj", PAGE, COOKIES) == {"status": 200, "url": landing, "html": HTML}
+
+
+def test_the_address_and_the_html_come_from_one_evaluation(fake_browser, monkeypatch):
+    expressions = []
+    original = FakeTab.evaluate
+
+    def recording(self, expression):
+        expressions.append(expression)
+        return original(self, expression)
+
+    monkeypatch.setattr(FakeTab, "evaluate", recording)
+    with bridge.BrowserBridge(mode="launch") as browser:
+        browser.fetch("tjms-esaj", PAGE, COOKIES)
+    reads = [expression for expression in expressions if "readyState" not in expression]
+    assert reads == [bridge._SNAPSHOT]
+    assert "location.href" in reads[0] and "outerHTML" in reads[0]
+
+
+def test_a_search_answered_from_another_application_or_port_is_refused(fake_browser, monkeypatch):
+    for url in ("https://esaj.tjms.jus.br/sajcas/search.do", "https://esaj.tjms.jus.br:8443/cpopg5/search.do"):
+        monkeypatch.setattr(
+            FakeTab,
+            "evaluate",
+            lambda self, expression, url=url: (
+                {"status": 200, "url": url, "html": HTML} if "fetch(" in expression else "x"
+            ),
+        )
+        with (
+            bridge.BrowserBridge(mode="launch") as browser,
+            pytest.raises(bridge.BrowserBridgeError, match="unexpected"),
+        ):
+            browser.search("tjms-esaj", {}, COOKIES)
 
 
 def test_cookies_are_deleted_from_an_attached_browser_even_when_the_page_fails(fake_browser, monkeypatch):
