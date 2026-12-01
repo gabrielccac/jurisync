@@ -842,9 +842,14 @@ class TjseTests(unittest.TestCase):
                 certificate.require_login_url(config, url)
 
     def test_a_certificate_without_a_user_in_the_realm_is_not_registered(self):
+        for apostrophe in ("'", "&#39;", "&#x27;", "&apos;"):
+            with self.subTest(apostrophe=apostrophe):
+                self._unknown_user(apostrophe)
+
+    def _unknown_user(self, apostrophe):
         refusal = (
             '<div class="alert alert-error"><span class="kc-feedback-text">'
-            "X509 certificate authentication's failed. Invalid user</span></div>"
+            f"X509 certificate authentication{apostrophe}s failed. Invalid user</span></div>"
             '<form id="kc-form-login" action="https://sso-cloud.tjse.jus.br/realms/eproc/login-actions/authenticate">'
             "</form>"
         )

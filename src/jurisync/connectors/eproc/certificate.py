@@ -61,7 +61,11 @@ SSO_WORDS = {"sso", "keycloak"}
 # ``document.location.host = 'sso-cloud.tjse.jus.br:8443'`` (seen 30/11/2026). Only that port, on that court's SSO host.
 CERT_PORTS = {"tjse-1g": 8443, "tjse-2g": 8443}
 # Keycloak's answer when the certificate is valid but no user of the realm has its CPF (TJSE, 30/11/2026).
-X509_UNKNOWN_USER = re.compile(r"X509 certificate authentication's failed\.\s*Invalid user", re.I)
+# Keycloak's sanitizer serves the apostrophe as an entity (TJSE, 01/12/2026: "authentication&#39;s failed"), so the raw
+# page text is matched with either spelling.
+X509_UNKNOWN_USER = re.compile(
+    r"X509 certificate authentication(?:'|&#39;|&#x27;|&apos;)s failed\.\s*Invalid user", re.I
+)
 
 # Courts whose certificate button moves to a separate mutual-TLS host that is not an SSO. TJTO's
 # ``acao=login_cert`` answers 302 to ``mtls.tjto.jus.br<root>externo_controlador.php?acao=login_cert&host=...``;
