@@ -80,6 +80,24 @@ class OfficePlan:
     reason: str = ""
 
 
+A1_SUFFIXES = ("_A1_P12", "_A1_PIN")
+
+
+def required_groups(setup):
+    """Secret groups a portal's declared method actually reads: non-certificate methods do not require legacy A1
+    certificate variables (``*_A1_P12``, ``*_A1_PIN``) left in ``secrets``."""
+    if setup.method == customers.PUBLIC:
+        return ()
+    if setup.method.startswith("certificate"):
+        return setup.secrets
+    groups = []
+    for group in setup.secrets:
+        names = [name.strip() for name in group.split("|") if name.strip() and not name.strip().endswith(A1_SUFFIXES)]
+        if names:
+            groups.append("|".join(names))
+    return tuple(groups)
+
+
 def is_a3(setup):
     return setup.method == "a3_totp" or any(
         name.strip().endswith("_A3_PIN") for group in setup.secrets for name in group.split("|")
@@ -171,7 +189,7 @@ def plan_office(customer, values, *, name=None):
         if is_a3(setup):
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
             continue
-        missing = [group for group in setup.secrets if not group_present(group, values)]
+        missing = [group for group in required_groups(setup) if not group_present(group, values)]
         if missing:
             plan.skipped[key] = "faltam " + ", ".join(missing)
             continue

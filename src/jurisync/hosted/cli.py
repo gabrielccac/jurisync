@@ -91,10 +91,16 @@ def wanted_names(portal_keys, customer):
             raise ValueError(f"{key} is not declared in customers/{customer}/portals.toml")
         if setup.method == customers.PUBLIC:
             continue  # no login: nothing of it is stored
-        for group in setup.secrets:
+        for group in provisioning.required_groups(setup):
             names.update(name.strip() for name in group.split("|"))
         # Fields a profile may leave undeclared but the login reads (wesley's TRF1 takes PJE_1G_2FA_DATA).
-        names |= access.portal_names(portals.get(key))
+        config = portals.get(key)
+        names |= access.portal_names(config)
+        if setup.method.startswith("certificate"):
+            # A certificate login may use the system's own A1 or fall back to the shared A1/PIN
+            # (core.certificate.credential_names), even when [env] or secrets omits PJE_A1_*.
+            system = config.system.upper()
+            names |= {f"{system}_A1_P12", f"{system}_A1_PIN", access.A1_FILE, access.A1_PIN}
     if portal_keys:
         # The office-wide names of [env] (the A1 certificate, a CPF): a service's own names only with that service.
         required, optional = customers.extra_variables(customer)
@@ -201,7 +207,7 @@ def missing_groups(portal_keys, customer, values, files):
     setups = customers.load_setup(customer)
     missing = {}
     for key in [key for key in portal_keys if key not in SERVICE_NAMES]:
-        for group in setups[key].secrets:
+        for group in provisioning.required_groups(setups[key]):
             names = [name.strip() for name in group.split("|")]
             if not any(name in present or name.removesuffix("_QR") + "_DATA" in present for name in names):
                 missing.setdefault(key, []).append(group)

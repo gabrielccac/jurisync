@@ -437,6 +437,13 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
             raise results_changed()
         if total is None:
             total = count
+        if (
+            number > 1
+            and total is not None
+            and (number - 1) * PAGE_SIZE < total
+            and (number - 1) * PAGE_SIZE + len(items) > total
+        ):
+            raise results_changed()
         return items
 
     # A row is the portal's repeat (given once) when its process is on any page before it or earlier on its own page.
@@ -460,7 +467,7 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
                 raise results_changed()
         if not items and ((resuming and page == first) or (total is not None and (page - 1) * PAGE_SIZE < total)):
             raise results_changed()
-        size, index, added = 0, 0, 0
+        size, index = 0, 0
         while index < len(items):
             key = row_key(items[index])
             if index >= offset and key not in seen:
@@ -470,20 +477,13 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
                 if found and used + length > room:
                     break
                 found.append(row)
-                used, size, added = used + length, size + length, added + 1
+                used, size = used + length, size + length
             seen.add(key)
             walked.append(key)
             index += 1
         if index < len(items):
             more = {"page": page, "offset": index, "check": walked_check(by, term, instancia, walked)}
             break
-        if (
-            not added
-            and total is not None
-            and (page - 1) * PAGE_SIZE < total
-            and (page - 1) * PAGE_SIZE + len(items) > total
-        ):
-            raise results_changed()
         largest = max(largest, size)
         # Only the portal's end (an empty page, or its count reached) ends the search, never a page whose rows were
         # all given before: the pages after it may still bring new processes.

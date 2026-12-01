@@ -601,7 +601,10 @@ def test_a_process_leaving_between_reread_and_next_page_fails_with_results_chang
         ([], 26),
         ([], None),
         (list(page1), 26),
+        (list(page1), None),
         (page1[1:] + page2, 25),
+        (page1[1:] + page2, 26),
+        (page1[1:] + page2, None),
     ):
         calls = []
 
@@ -621,6 +624,19 @@ def test_a_process_leaving_between_reread_and_next_page_fails_with_results_chang
         with pytest.raises(InputError) as raised:
             account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 1, **first["next"])
         assert raised.value.code == "results_changed" and "do início" in raised.value.next_step, page2_reply
+
+    # A stable last page (1 item left on page 2, with or without count) finishes cleanly.
+    for count in (26, None):
+        monkeypatch.setattr(
+            account,
+            "oab_answer",
+            lambda session, portal, adapter, term, page, application, kind, _c=count, **kw: (
+                (page1, 26, None) if page == 1 else (page2, _c, None)
+            ),
+        )
+        first = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 1)
+        second = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 1, **first["next"])
+        assert second["returned"] == 1 and second["total"] == 26 and second["next"] is None, count
 
 
 def test_cursor_reread_has_a_page_cap_refused_before_any_request(monkeypatch):
@@ -916,3 +932,88 @@ def test_certificate_portal_keeps_shared_pin_even_when_public_portal_keeps_old_s
         plan = provision.plan_office("acme", env)
         values, files = provision.vault_content(plan, env)
     assert values == {"PJE_A1_PIN": "pin-compartilhado"} and files == {"ESAJ_A1_P12": b"certificado-ficticio"}
+
+
+PUBLIC_WITH_CERT_UNDECLARED_SHARED_PIN = """
+[tjsp-esaj]
+method = "public"
+secrets = ["ESAJ_A1_P12|PJE_A1_P12", "ESAJ_A1_PIN|PJE_A1_PIN"]
+
+[tjal-esaj]
+method = "certificate_challenge"
+secrets = ["ESAJ_A1_P12"]
+"""
+
+
+def test_first_vault_load_keeps_shared_pin_for_certificate_portal_even_without_env_declaration(
+    office, monkeypatch, tmp_path
+):
+    # Seen in review: with TJSP public and TJAL on certificate_* omitting PJE_A1_PIN from secrets and [env],
+    # provisioning and import-bundle --portal tjal-esaj wrote ESAJ_A1_P12 without PJE_A1_PIN.
+    import contextlib
+
+    from jurisync.core import certificate
+    from jurisync.hosted import cli
+
+    folder = office / "acme"
+    (folder / "portals.toml").write_text(PUBLIC_WITH_CERT_UNDECLARED_SHARED_PIN, encoding="utf-8")
+    (folder / "a1.p12").write_bytes(b"certificado-ficticio")
+
+    assert {"PJE_A1_P12", "PJE_A1_PIN", "ESAJ_A1_P12", "ESAJ_A1_PIN"} <= cli.wanted_names(["tjal-esaj"], "acme")
+
+    env = {"ESAJ_A1_P12": "a1.p12", "PJE_A1_PIN": "pin-compartilhado"}
+    with credentials.scope("acme", {"JURISYNC_CUSTOMER": "acme"}):
+        plan = provision.plan_office("acme", env)
+        values, files = provision.vault_content(plan, env)
+    assert values == {"PJE_A1_PIN": "pin-compartilhado"}
+    assert files == {"ESAJ_A1_P12": b"certificado-ficticio"}
+    with credentials.scope("acme", values, files):
+        assert certificate.credential_names("ESAJ") == ("ESAJ_A1_P12", "PJE_A1_PIN")
+        assert certificate.is_configured("ESAJ")
+
+    vault = FakeVault({}, {})
+    opened = {
+        "env": {"PJE_A1_PIN": "pin-compartilhado"},
+        "file_vars": {"ESAJ_A1_P12": "a1.p12"},
+        "files": {"a1.p12": b"certificado-ficticio"},
+    }
+    monkeypatch.setattr(cli, "open_store", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(cli, "open_vault", lambda: vault)
+    monkeypatch.setattr(
+        cli, "require_existing", lambda store, tenant: {"id": "acme", "customer": "acme", "mode": "vault"}
+    )
+    monkeypatch.setattr(cli.credentials_bundle, "unseal", lambda text, passphrase: opened)
+    bundle, secret = tmp_path / "pacote.txt", tmp_path / "senha.txt"
+    bundle.write_text("selado", encoding="utf-8")
+    secret.write_text("senha-ficticia", encoding="utf-8")
+    args = mock.Mock(
+        tenant="acme",
+        passphrase_file=str(secret),
+        bundle=str(bundle),
+        portal=["tjal-esaj"],
+        check=False,
+        replace_renewed=False,
+    )
+    cli.import_bundle(args, lambda *a: None)
+    assert vault.values == {"PJE_A1_PIN": "pin-compartilhado"}
+    assert vault.files == {"ESAJ_A1_P12": b"certificado-ficticio"}
+    with credentials.scope("acme", vault.values, vault.files):
+        assert certificate.is_configured("ESAJ")
+
+
+def test_plan_does_not_require_legacy_a1_secrets_for_password_portal(office):
+    # Seen in review: with TJSP public and TJAL on password_totp still listing old A1 groups in secrets,
+    # removing the unused A1 values from .env caused plan_office to skip TJAL even with username and password set.
+    from jurisync.hosted import cli
+
+    (office / "acme" / "portals.toml").write_text(PASSWORD_WITH_OLD_A1_SECRETS, encoding="utf-8")
+    account_vars = {"TJAL_ESAJ_USERNAME": "usuario-ficticio", "TJAL_ESAJ_PASSWORD": "senha-ficticia"}
+    with credentials.scope("acme", {"JURISYNC_CUSTOMER": "acme"}):
+        plan = provision.plan_office("acme", account_vars)
+        values, files = provision.vault_content(plan, account_vars)
+    assert plan.portals == ["tjsp-esaj", "tjal-esaj"]
+    assert plan.skipped == {}
+    assert plan.checks == ["tjal-esaj"]
+    assert values == account_vars and files == {}
+    assert cli.missing_groups(plan.portals, "acme", values, files) == {}
+    assert not ({"ESAJ_A1_P12", "ESAJ_A1_PIN", "PJE_A1_P12", "PJE_A1_PIN"} & cli.wanted_names(["tjal-esaj"], "acme"))
