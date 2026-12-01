@@ -1007,12 +1007,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         process, files = parse_process_page(page, process_number)
         process["instance"] = "1"
         process["parties"] = self._parties(session, portal, page_url, page)
-        self._state(session)["process"] = {
-            "number": process_number,
-            "files": files,
-            "intimacoes": intimation_sources(page),
-            "page": (page_url, page),
-        }
+        self._opened(session, process_number, files, page, (page_url, page))
         return process
 
     def _open_appeal(self, session, portal, process_number):
@@ -1029,13 +1024,17 @@ class TjamAdapter(legacy.LegacyAdapter):
         for name, value in appeal.pop("fields").items():
             process["fields"].setdefault(name, value)
         process.update(instance="2", **appeal)
+        self._opened(session, process_number, files, page, None)
+        return process
+
+    def _opened(self, session, process_number, files, page, tabs):
+        """Keep the opened process: its file and intimação addresses and, for a 1º grau page, its tabs' page."""
         self._state(session)["process"] = {
             "number": process_number,
             "files": files,
             "intimacoes": intimation_sources(page),
-            "page": None,
+            "page": tabs,
         }
-        return process
 
     def process_details(self, session, portal, process, *, intimations=True):
         """What ``projudi_get_process`` adds to the opened process: the 1º grau "Dados do Processo" tab (valor da
