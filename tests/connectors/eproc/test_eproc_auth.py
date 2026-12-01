@@ -198,6 +198,7 @@ class CaptchaRoundsTests(unittest.TestCase):
     def test_login_stuck_on_the_captcha_fails_and_closes_the_browser(self):
         driver = Mock()
         with (
+            patch.dict("os.environ", {"JURISYNC_BROWSER_MODE": "in-process"}),
             patch("seleniumbase.Driver", return_value=driver),
             patch.object(auth, "_first_element", return_value=Mock()),
             patch.object(auth, "_fill_field", return_value=Mock()),

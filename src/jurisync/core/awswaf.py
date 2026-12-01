@@ -15,10 +15,11 @@ default model.
 import io
 import json
 import logging
+import os
 import re
 import time
 
-from jurisync.core import captcha, credentials
+from jurisync.core import browser_worker, captcha, credentials
 from jurisync.core.session_pool import LoginFailed
 
 log = logging.getLogger("jurisync.awswaf")
@@ -110,8 +111,6 @@ def _wait_state(driver, wanted, timeout=20):
 
 def solve(url, *, api_key=None, model=None, max_puzzles=MAX_PUZZLES, debug_dir=None):
     """Pass the WAF CAPTCHA at ``url`` in a headless browser; return its cookies."""
-    from seleniumbase import Driver
-
     api_key = api_key or captcha_api_key()
     if not api_key:
         raise LoginFailed(
@@ -119,6 +118,21 @@ def solve(url, *, api_key=None, model=None, max_puzzles=MAX_PUZZLES, debug_dir=N
             reason="captcha",
         )
     model = model or credentials.machine("JURISYNC_CAPTCHA_MODEL") or DEFAULT_MODEL
+    return browser_worker.run(
+        _solve,
+        url,
+        api_key,
+        model,
+        max_puzzles,
+        os.path.abspath(debug_dir) if debug_dir else None,
+        timeout=90 + 120 * max(0, max_puzzles),
+        failure=LoginFailed("AWS WAF CAPTCHA was not accepted", reason="captcha"),
+    )
+
+
+def _solve(url, api_key, model, max_puzzles, debug_dir):
+    from seleniumbase import Driver
+
     driver = Driver(uc=True, headless=True, locale="pt-BR")
     try:
         driver.set_window_size(1280, 900)
@@ -158,7 +172,7 @@ def solve(url, *, api_key=None, model=None, max_puzzles=MAX_PUZZLES, debug_dir=N
         final = _wait_state(driver, {"gone"}, timeout=15)
         if debug_dir:
             driver.save_screenshot(f"{debug_dir}/waf-final.png")
-            log.info("AWS WAF final: %s at %s; token=%s", final.get("state"), driver.current_url, _token(driver))
+            log.info("AWS WAF final: %s; token=%s", final.get("state"), _token(driver))
         if final.get("state") != "gone" or not _token(driver):
             raise LoginFailed("AWS WAF CAPTCHA was not accepted", reason="captcha")
         return _all_cookies(driver)

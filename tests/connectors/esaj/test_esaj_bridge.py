@@ -235,6 +235,7 @@ class FakeTab:
 
 @pytest.fixture
 def fake_browser(monkeypatch):
+    monkeypatch.setenv("JURISYNC_BROWSER_MODE", "in-process")
     FakeChrome.started, FakeTab.opened = [], []
     requested = []
 
@@ -525,3 +526,33 @@ def test_bridge_status_does_not_look_for_a_running_browser_in_launch_mode(fake_b
     assert bridge.bridge_status()["reason"] == "no_browser"
     monkeypatch.setenv("ESAJ_BRIDGE_MODE", "attach")
     assert bridge.bridge_status()["available"] is True
+
+
+def test_worker_attaches_in_a_context_that_chrome_disposes_on_disconnect(fake_browser, monkeypatch):
+    browser_ws = "ws://127.0.0.1:9222/devtools/browser/operator"
+
+    class ContextTab(FakeTab):
+        def call(self, method, params=None):
+            super().call(method, params)
+            if method == "Target.createBrowserContext":
+                return {"browserContextId": "private"}
+            if method == "Target.createTarget":
+                return {"targetId": "dedicated"}
+            return {}
+
+    monkeypatch.setattr(bridge, "CdpTarget", ContextTab)
+    monkeypatch.setattr(bridge.BrowserBridge, "_version", lambda *_: {"webSocketDebuggerUrl": browser_ws})
+    browser = bridge.BrowserBridge(mode="attach")
+    browser._run_task(browser._fetch, "tjms-esaj", PAGE, COOKIES)
+    controller, tab = FakeTab.opened
+    assert controller.calls[0] == ("Target.createBrowserContext", {"disposeOnDetach": True})
+    assert controller.calls[1][1]["browserContextId"] == "private"
+    assert tab.url == "ws://127.0.0.1:9222/devtools/page/dedicated"
+    assert any(method == "Network.setCookie" for method, _ in tab.calls)
+    assert controller.closed and tab.closed and not FakeChrome.started
+
+
+def test_worker_preserves_bridge_address_error(monkeypatch):
+    monkeypatch.setenv("JURISYNC_BROWSER_MODE", "worker")
+    with pytest.raises(bridge.BrowserBridgeError, match="^Browser bridge received a URL outside the portal"):
+        bridge.BrowserBridge(mode="launch").fetch("tjms-esaj", "https://example.test/")

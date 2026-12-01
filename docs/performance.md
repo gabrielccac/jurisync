@@ -59,6 +59,26 @@ use this selector helper. Long-running Eproc MCP servers already reuse sessions 
 Running processes must restart to load the change; separately installed packages and hosted deployments must
 also receive the updated code. This repository change alone does not update those installations.
 
+## Browser workers
+
+The Eproc browser login, AWS WAF and Tencent CAPTCHA flows, and the e-SAJ browser bridge run in a fresh
+process for each task. Concurrent requests share the machine's worker limit. The waiting queue holds twice
+that limit and serves requests in arrival order. A full queue or an expired deadline returns the connector's
+existing error for a browser task that could not finish.
+
+| Machine environment variable | Default | Effect |
+| --- | --- | --- |
+| `JURISYNC_BROWSER_MODE` | `worker` | Set to `in-process` and restart the server to restore the previous browser execution. |
+| `JURISYNC_BROWSER_MAX_WORKERS` | `2` | Maximum simultaneous browser tasks per server process. |
+| `JURISYNC_BROWSER_TIMEOUT_SECONDS` | Per task | Optional deadline in seconds, including time in the queue. Eproc defaults to 300 s, the CAPTCHA solvers scale with the puzzle limit, and e-SAJ uses `45 + 2 × ESAJ_BRIDGE_TIMEOUT`. |
+| `JURISYNC_BROWSER_MEMORY_MB` | `2048` | Memory per browser tree in MiB. Windows uses a kernel Job Object and Linux samples total resident memory every 200 ms. |
+
+The Windows Job Object and the Linux supervisor terminate owned browser processes when a task ends.
+Each task uses its own temporary directory for Chrome profiles and SeleniumBase working files.
+Local e-SAJ `attach` uses a private context in the operator's running Chrome. It receives the connector's
+cookies and closes when the worker disconnects. Eproc generates OTPs and uses the shared A3 token in
+the caller, passing only the code or the certificate step's result over the private process channel.
+
 ## Measured
 
 Server log of `pje_get_counters(trf5-1g, regions=true)` followed by `pje_list_intimacoes(trf5-1g,
