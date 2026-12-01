@@ -722,8 +722,6 @@ def parse_details(process):
 # looked it up and read its record, parties and timeline again. Those are kept a few minutes per session; the
 # expedientes are read on every call, because opening a document or an act may register a ciência.
 MEMO_SECONDS = 180
-_memo = weakref.WeakKeyDictionary()  # session -> {process number: (time, process id, record, parties, timeline)}
-_memo_guard = threading.Lock()
 
 
 MEMO_PROCESSES = 20  # per session: a batch walking hundreds of processes keeps only the last ones
@@ -741,24 +739,30 @@ def memo_store(entries, number, entry):
         del entries[next(iter(entries))]
 
 
-def _recall(session, number):
-    with _memo_guard:
-        entry = _memo.get(session, {}).get(number)
-    if entry is None or time.monotonic() - entry[0] > MEMO_SECONDS:
-        return None
-    return copy.deepcopy(entry[1:])
+class SessionMemo:
+    """Processes kept per session for ``MEMO_SECONDS``, each as ``(time, *values)`` (see ``memo_store``)."""
+
+    def __init__(self):
+        self.entries = weakref.WeakKeyDictionary()
+        self.guard = threading.Lock()
+
+    def recall(self, session, number, seconds=MEMO_SECONDS):
+        """The values kept for ``number`` on ``session``, or None when there are none or older than ``seconds``."""
+        with self.guard:
+            entry = self.entries.get(session, {}).get(number)
+        if entry is None or time.monotonic() - entry[0] > seconds:
+            return None
+        return entry[1:]
+
+    def remember(self, session, number, *values):
+        try:
+            with self.guard:
+                memo_store(self.entries.setdefault(session, {}), number, (time.monotonic(), *values))
+        except TypeError:
+            pass  # a session that cannot be weakly referenced is not remembered
 
 
-def _remember(session, number, process_id, process, parties, raw):
-    try:
-        with _memo_guard:
-            memo_store(
-                _memo.setdefault(session, {}),
-                number,
-                (time.monotonic(), process_id, *copy.deepcopy((process, parties, raw))),
-            )
-    except TypeError:
-        pass  # a session that cannot be weakly referenced is not remembered
+_memo = SessionMemo()  # session -> {process number: (time, process id, record, parties, timeline)}
 
 
 def _process_id(api, number):
@@ -783,7 +787,7 @@ def search_process(
     canonical = "{}-{}.{}.{}.{}.{}".format(*parts)
     api = Api(session, portal)
     diagnostics = []
-    kept = _recall(session, canonical)
+    kept = copy.deepcopy(_memo.recall(session, canonical))
     if kept is not None:
         process_id, process, parties, raw = kept
     else:
@@ -808,8 +812,8 @@ def search_process(
             {"somenteDocumentosAssinados": "false", "buscarMovimentos": "true", "buscarDocumentos": "true"},
             label="PJe timeline",
         )
-        if parties is not None:
-            _remember(session, canonical, process_id, process, parties, raw)  # an incomplete read is not kept
+        if parties is not None:  # an incomplete read is not kept
+            _memo.remember(session, canonical, process_id, *copy.deepcopy((process, parties, raw)))
         parties = parties or {}
     truncated = len(raw) > MAX_TIMELINE
     raw = raw[:MAX_TIMELINE]

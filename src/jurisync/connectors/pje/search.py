@@ -11,9 +11,6 @@ declares (parsers.submit_function_search_action).
 
 import copy
 import re
-import threading
-import time
-import weakref
 from html import unescape
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -130,24 +127,12 @@ def _safe_page_url(candidate, detail_url):
 # get_process, read_documents and read_expediente_ato on one process each searched it and read its detail page
 # again (6-8 requests). The lookup and the detail page are kept a few minutes per session; the Expedientes tab is
 # read on every call, because opening a document or an act may register a ciência.
-_memo = weakref.WeakKeyDictionary()  # session -> {process number: (time, lookup, detail page)}
-_memo_guard = threading.Lock()
+_memo = kz.SessionMemo()  # session -> {process number: (time, lookup, detail page)}
 
 
 def _recall(session, number):
-    with _memo_guard:
-        entry = _memo.get(session, {}).get(number)
-    if entry is None or time.monotonic() - entry[0] > MEMO_SECONDS:
-        return None, None
-    return entry[1], copy.deepcopy(entry[2])
-
-
-def _remember(session, number, lookup, page):
-    try:
-        with _memo_guard:
-            kz.memo_store(_memo.setdefault(session, {}), number, (time.monotonic(), lookup, copy.deepcopy(page)))
-    except TypeError:
-        pass  # a session that cannot be weakly referenced is not remembered
+    kept = _memo.recall(session, number, MEMO_SECONDS)
+    return (kept[0], copy.deepcopy(kept[1])) if kept else (None, None)
 
 
 def search_process(
@@ -342,7 +327,7 @@ def _read_detail(
             break  # a kept page whose tab no longer answers in full may have lost its ViewState: read it again
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the Expedientes tab was not read in full"})
-    _remember(session, canonical_number, lookup, page)
+    _memo.remember(session, canonical_number, lookup, copy.deepcopy(page))
     pericia_items = None
     if not ato_expediente and pericias.has_tab(page["html"]):
         try:
