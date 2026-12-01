@@ -238,8 +238,9 @@ def _keyring_pin(serial):
     for service, account in ((KEYRING_SERVICE, f"a3-pin:{serial}"), (GERID_KEYRING_SERVICE, f"pin:{serial}")):
         try:
             pin = keyring.get_password(service, account)
-        except Exception:  # noqa: BLE001 - a locked or missing keyring falls through to the next source
-            continue  # A locked or missing keyring falls through to the next source.
+        except Exception as error:  # noqa: BLE001 - keyring backends can fail differently; try the next source
+            log.debug("A3 keyring lookup failed (%s)", type(error).__name__)
+            continue
         if pin:
             return pin
     return None

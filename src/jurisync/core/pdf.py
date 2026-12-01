@@ -1,11 +1,14 @@
 """PDF text and metadata via pdf-inspector, plus safe local download paths."""
 
+import logging
 import os
 import time
 from pathlib import Path
 from typing import Literal
 
 from jurisync.core import ocr as ocr_settings
+
+log = logging.getLogger(__name__)
 
 
 def attachment_mime_type(content, filename):
@@ -135,8 +138,8 @@ def analyze_document(content, filename, *, max_text_chars=500_000, ocr=False, oc
             }
         except OcrSkipped as reason:
             skipped = {"ocrSkipped": str(reason)}
-        except Exception:  # noqa: BLE001 - OCR runtime or model unavailable; native extraction follows
-            pass  # OCR runtime (PDFium/ONNX) or a model unavailable; fall back to native extraction.
+        except Exception as error:  # noqa: BLE001 - OCR runtime or model unavailable; native extraction follows
+            log.debug("PDF OCR failed, falling back to native extraction (%s)", type(error).__name__)
     try:
         return {"mimeType": mime_type, **extract_pdf_metadata(content, max_text_chars), **skipped}
     except Exception as error:  # noqa: BLE001 - pypdf raises many types; the text goes back as pdfExtractionError

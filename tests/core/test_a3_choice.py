@@ -41,6 +41,22 @@ CA = _cert("AC", ca=True)
 TOKEN = [(b"1", OLD), (b"2", PERSON), (b"3", COMPANY), (b"9", CA)]
 
 
+def test_keyring_failure_logs_only_its_type_and_tries_the_next_source(caplog):
+    serial = "serial-ficticio-p1"
+    pin = "pin-ficticio-p1"
+    details = f"{serial} {pin} Pessoa Fictícia 000.000.000-00 https://example.invalid/?token=p1"
+    with (
+        mock.patch("keyring.get_password", side_effect=[RuntimeError(details), pin]),
+        caplog.at_level("DEBUG", logger=a3.__name__),
+    ):
+        assert a3._keyring_pin(serial) == pin
+
+    (record,) = caplog.records
+    assert record.getMessage() == "A3 keyring lookup failed (RuntimeError)"
+    assert record.args == ("RuntimeError",)
+    assert record.exc_info is None
+
+
 def test_several_holders_without_a_choice_are_refused_with_the_setup_command():
     with pytest.raises(RuntimeError, match="a3 choose"):
         a3.certificate_chain(TOKEN)

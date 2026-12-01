@@ -43,7 +43,15 @@ from jurisync.connectors.jpe import parsers
 from jurisync.core import keycloak
 from jurisync.core.certificate import issuer_path, java_pkipath64, load_configured, sign_mensagem
 from jurisync.core.documents import read_limited
-from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
+from jurisync.core.http import (
+    REDIRECTS,
+    TIMEOUT,
+    UnsafeUrlError,
+    follow_redirects,
+    impersonate_for,
+    log_request,
+    require_url,
+)
 from jurisync.core.jsf import a4j_submit, jsf_data, response_html
 from jurisync.core.keycloak import OTP_FORM, PDPJ_SSO_HOST, credential_refusal, credentials_form, login_form_id
 from jurisync.core.redaction import url_shape
@@ -426,8 +434,8 @@ def _unframe(http, portal, page):
         url = urljoin(page.url, frame["src"])
         try:
             require_jpe(portal, url)
-        except Exception:  # noqa: BLE001 - a frame elsewhere (a banner, a chat) is simply not the app
-            continue
+        except (UnsafeUrlError, ValueError):
+            continue  # The shell can embed unrelated frames, such as banners, with external or invalid URLs.
         response = _follow(http, portal, _send(http, portal, "GET", url, referer=page.url))
         inner = Page(response.url, response_html(response))
         if response.status_code == 200 and parsers.is_authenticated(inner.html):

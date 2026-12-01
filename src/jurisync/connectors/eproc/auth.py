@@ -1,6 +1,7 @@
 """eproc browser login and PHP session extraction."""
 
 import html as html_lib
+import logging
 import time
 import urllib.parse
 from http.cookiejar import Cookie
@@ -12,6 +13,8 @@ from jurisync import portals
 from jurisync.core import keycloak
 from jurisync.core.session_pool import LoginFailed, LoginRejected
 from jurisync.core.totp import answer_code, configured_account
+
+log = logging.getLogger(__name__)
 
 PANEL_MARKER = "acao=painel_adv_listar"
 PANEL_MARKERS = (PANEL_MARKER, "acao=painel_advogado_listar")  # TNU names its panel the second way
@@ -61,8 +64,10 @@ def dismiss_alert(driver):
         text = ""
     try:
         alert.accept()
-    except Exception:  # noqa: BLE001 - the alert closed itself
-        pass
+    except _selenium_errors().NoAlertPresentException:
+        pass  # The alert can close between reading it and accepting it.
+    except Exception as error:  # noqa: BLE001 - keep the alert text if the browser fails to accept it
+        log.debug("Eproc alert could not be accepted (%s)", type(error).__name__)
     return text
 
 
@@ -87,7 +92,8 @@ def page_hint(driver, limit=160):
                 text = " ".join((driver.get_text(selector) or "").split())
                 if text:
                     return keycloak.mask(text)[:limit]
-        except Exception:  # noqa: BLE001 - best effort diagnostics
+        except Exception as error:  # noqa: BLE001 - continue probing other selectors if the browser fails
+            log.debug("Eproc login page hint could not be read (%s)", type(error).__name__)
             continue
     return ""
 
@@ -298,8 +304,8 @@ def _classic_cert_login(driver, config):
     for name, value in cert.cookies().items():
         try:
             driver.add_cookie({"name": name, "value": value, "path": "/"})
-        except Exception:  # noqa: BLE001 - a cookie the browser refuses is not fatal here
-            pass
+        except Exception as error:  # noqa: BLE001 - continue the certificate login if a cookie cannot be added
+            log.debug("Eproc certificate login cookie could not be added (%s)", type(error).__name__)
     driver.get(target)
     time.sleep(1)
     return wait_for_step(driver)

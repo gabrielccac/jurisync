@@ -18,6 +18,7 @@ import argparse
 import fnmatch
 import getpass
 import json
+import logging
 import os
 import re
 import shutil
@@ -31,6 +32,8 @@ from jurisync.core.session_pool import EXPLANATIONS, login_reason
 from jurisync.core.totp import match_for_tribunal, parse_accounts, select_account, unique_match
 from jurisync.install import credentials_bundle
 from jurisync.paths import USER_ENV_FILE
+
+log = logging.getLogger(__name__)
 
 FILE_SUFFIXES = ("_P12", "_PFX")  # variables that hold the path of a certificate file
 # Settings of the computer a bundle is installed on: a bundle never sets them.
@@ -203,8 +206,8 @@ def check_login(key):
         return False, failure(error)
     try:
         session.close()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as error:  # noqa: BLE001 - a cleanup failure does not undo a successful login check
+        log.debug("Eproc setup login session could not be closed (%s)", type(error).__name__)
     return True, "login ok"
 
 
@@ -218,8 +221,8 @@ def check_pje(key):
         return False, failure(error)
     try:
         session.close()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as error:  # noqa: BLE001 - a cleanup failure does not undo a successful login check
+        log.debug("PJe setup login session could not be closed (%s)", type(error).__name__)
     return True, "login ok"
 
 
