@@ -1,3 +1,4 @@
+import itertools
 import json
 
 import pytest
@@ -18,10 +19,46 @@ def test_one_attempt_each_and_a_wait_between_portal_logins():
         say=lambda _line: None,
         attempt=lambda target: tried.append(target.key),
         wait=waits.append,
+        clock=lambda: 0.0,
     )
     assert tried == ["trf1-1g", "trf1-2g", "advbox"]
     assert len(waits) == 1  # before the second authenticator login; a service asks no code
     assert [result.status for result in results] == ["ok", "ok", "ok"]
+
+
+def test_only_a_second_code_of_the_same_account_in_the_same_window_waits():
+    now = [0.0]
+    waits = []
+
+    def attempt(_target):
+        now[0] += 5  # each login takes 5 s
+
+    def wait(_say):
+        waits.append(now[0])
+        now[0] += 30 - now[0] % 30  # the next window
+
+    found = [
+        shared("trf1-1g", "otp:a"),
+        shared("tjto-1g", "otp:b"),  # another account: no wait
+        shared("tjmg-1g", "certificate:c", method="certificate_mtls"),  # no code: no wait
+        shared("trf1-2g", "otp:a"),  # account a again in the same window: waits
+        shared("trf5-1g", "otp:a"),  # account a again, its last code was in the new window: waits again
+    ]
+    results = smoke.run(found, say=lambda _line: None, attempt=attempt, wait=wait, clock=lambda: now[0])
+    assert [result.status for result in results] == ["ok"] * 5
+    assert waits == [15.0, 35.0]
+
+
+def test_spread_spaces_one_accounts_logins_between_the_others():
+    found = [shared(f"a{index}", "otp:a") for index in range(4)] + [
+        shared("b0", "otp:b"),
+        shared("m0", "certificate:c", method="certificate_mtls"),
+        shared("m1", "certificate:c", method="certificate_mtls"),
+    ]
+    order = [target.key for target in smoke.spread(found)]
+    assert sorted(order) == sorted(target.key for target in found)
+    assert [key for key in order if key.startswith("a")] == ["a0", "a1", "a2", "a3"]  # registry order kept
+    assert all(not (first.startswith("a") and second.startswith("a")) for first, second in itertools.pairwise(order))
 
 
 def test_a_refusal_stops_the_run_and_the_rest_is_not_tried():

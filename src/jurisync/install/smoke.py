@@ -21,7 +21,9 @@ in the cloud A3's app) leaves out the other A3 logins: a few wrong PINs lock the
 and that session serves every login of the run (``core.a3.held_token``). When nothing tells which credential a
 refused login used, the rest of the run is not tried.
 
-Consecutive logins wait for a new authenticator window, because portals refuse a code already used. With a customer,
+A login waits for a new authenticator window only when its authenticator account already gave a code in the
+current one, because a portal refuses a code already used; logins without a code, or with another account's, go
+straight on, and the order spreads each account's logins across the run so they rarely wait. With a customer,
 the portals its ``portals.toml`` declares and that have no credentials are listed as "credencial faltando", never
 tried. The run ends with a summary by category. Results carry codes and times, never values.
 """
@@ -267,6 +269,26 @@ def login(target):
     registry.get(target.system).pool().verify(target.key, fresh)
 
 
+def otp_accounts(target):
+    """The authenticator accounts whose code this login sends: its ``otp:`` ids, one unknown account when the login
+    asks a code but which account gives it is not known, none when it asks no code."""
+    ids = tuple(item for item in target.shares if item.startswith("otp:"))
+    return ids or (("otp:?",) if target.method.endswith("_totp") else ())
+
+
+def spread(found):
+    """``found`` reordered so each authenticator account's logins are spaced evenly over the run, every other login
+    in between: two logins of the same account then rarely fall in the same window. Ties keep the registry order."""
+    groups = {}
+    for target in found:
+        groups.setdefault(otp_accounts(target)[:1], []).append(target)
+    place = {}
+    for members in groups.values():
+        for rank, target in enumerate(members):
+            place[id(target)] = (rank + 0.5) / len(members)
+    return sorted(found, key=lambda target: place[id(target)])
+
+
 def wait_for_new_code(say, sleep=time.sleep, clock=time.time):
     pause = TOTP_PERIOD - clock() % TOTP_PERIOD + 1
     say(f"  aguardando {int(pause)} s por um código novo do autenticador...")
@@ -288,12 +310,13 @@ def needs_person(error):
     return isinstance(error, AdvboxDeviceVerification) or login_reason(error) == "captcha"
 
 
-def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
+def run(found, *, say=print, attempt=login, wait=wait_for_new_code, clock=time.time):
     """Log in to each target once, in order. After a refusal the targets that share the refused credential are not
     tried (``BURNS``); the rest of the run is not tried only when the refused login's credentials are unknown."""
     from jurisync.core.mcp import sanitize_diagnostics
 
-    results, stopped, logged = [], None, False
+    results, stopped = [], None
+    used = {}  # authenticator account -> the last window one of its codes may have been sent in
     burned = {}  # credential id -> the target and reason that burned it
     if any(target.method.startswith("a3") for target in found):
         say("A3: responda a janela do certificado quando abrir (desktopID: PIN e e-token); uma vale para toda a rodada")
@@ -304,9 +327,9 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
             results.append(Result(target.key, target.method, "nao_testado", detail=detail, category="não testado"))
             say(f"{target.key}: não testado ({detail})")
             continue
-        if logged and target.system not in registry.SERVICES:
+        accounts = otp_accounts(target)
+        if any(used.get(account, -1) >= int(clock() // TOTP_PERIOD) for account in accounts):
             wait(say)
-        logged = True
         say(f"{target.key}: login ({target.method})...")
         began = time.monotonic()
         try:
@@ -329,6 +352,9 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
                 stopped = f"{target.key} [{reason}]"
                 say("  parando: não sei quais logins usam a mesma credencial, e outra recusa pode bloquear a conta")
             continue
+        finally:
+            for account in accounts:  # the code may have been sent at any moment of the login
+                used[account] = int(clock() // TOTP_PERIOD)
         results.append(
             Result(target.key, target.method, "ok", seconds=round(time.monotonic() - began, 1), category="ok")
         )
@@ -404,7 +430,7 @@ def main(argv=None, *, say=print):
         say(f"Erro: {error}")
         return 2
     only = {item.strip() for item in args.only.split(",") if item.strip()}
-    found = targets(only, services=args.services)
+    found = spread(targets(only, services=args.services))
     lacking = missing(args.customer.strip(), found, only)
     if not found and not lacking:
         say("Nenhum portal ou serviço com login configurado.")
