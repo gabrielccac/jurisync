@@ -8,6 +8,7 @@ are stored as SHA-256 hashes, so a copy of this file does not let anyone call th
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -111,6 +112,42 @@ create table if not exists login_refusals (
     counted text not null default '[]',
     primary key (tenant, portal)
 );
+create table if not exists filing_jobs (
+    id text primary key,
+    tenant text not null,
+    user text not null,
+    portal text not null,
+    process_hash text not null,
+    state text not null check (state in ('draft', 'ready', 'confirmed', 'sending', 'submitted', 'ambiguous', 'failed')),
+    idempotency_key text not null,
+    draft_hash text,
+    receipt_ref text,
+    created real not null,
+    updated real not null,
+    unique (tenant, idempotency_key)
+);
+create table if not exists filing_audit (
+    id integer primary key autoincrement check (id > 0),
+    job_id text not null references filing_jobs(id),
+    event text not null,
+    actor text not null,
+    at real not null,
+    detail text not null
+);
+create index if not exists filing_audit_by_job on filing_audit (job_id, id);
+create trigger if not exists filing_audit_no_update before update on filing_audit
+begin
+    select raise(abort, 'filing audit is append-only');
+end;
+create trigger if not exists filing_audit_no_delete before delete on filing_audit
+begin
+    select raise(abort, 'filing audit is append-only');
+end;
+create trigger if not exists filing_audit_no_replace before insert on filing_audit
+when exists (select 1 from filing_audit where id = new.id)
+begin
+    select raise(abort, 'filing audit is append-only');
+end;
 create table if not exists tokens (
     digest text primary key,
     kind text not null,
@@ -130,6 +167,15 @@ create table if not exists tokens (
 CALLS_KEPT = 90 * 24 * 3600
 SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
 MIN_PASSWORD = 12
+FILING_REFERENCE = re.compile(r"[0-9a-f]{32}")
+FILING_PREVIOUS_STATE = {
+    "ready": "draft",
+    "confirmed": "ready",
+    "sending": "confirmed",
+    "submitted": "sending",
+    "ambiguous": "sending",
+    "failed": "sending",
+}
 
 
 def digest(secret):
@@ -263,6 +309,94 @@ class Store:
         """A list or a count for the operator, on the connection that never holds up a request's lookups."""
         with self._report_lock:
             return self._reports.execute(sql, args).fetchall()
+
+    # Court filing jobs and their append-only history
+
+    @contextmanager
+    def _filing_write(self):
+        """Commit the job and audit together, syncing the WAL before a caller acts on the result."""
+        with self._lock:
+            self._db.execute("pragma synchronous = full")
+            try:
+                with self._db:
+                    self._db.execute("begin immediate")
+                    yield self._db
+            finally:
+                self._db.execute("pragma synchronous = normal")
+
+    def create_filing_job(self, tenant, *, user, portal, process_hash, idempotency_key):
+        """Create a draft for the office or return the job already associated with this idempotency key."""
+        if not FILING_REFERENCE.fullmatch(user) or not FILING_REFERENCE.fullmatch(process_hash):
+            raise ValueError("Filing user and process references must be vault seals")
+        if not portal or not idempotency_key:
+            raise ValueError("A portal and an idempotency key are required")
+        key = digest(f"{tenant}:{idempotency_key}")
+        with self._filing_write() as db:
+            now = time.time()
+            rows = db.execute(
+                "insert into filing_jobs (id, tenant, user, portal, process_hash, state, idempotency_key, created, updated) "
+                "select ?, id, ?, ?, ?, 'draft', ?, ?, ? from tenants where id = ? and mode = 'hosted' "
+                "on conflict (tenant, idempotency_key) do nothing returning *",
+                (secrets.token_hex(16), user, portal, process_hash, key, now, now, tenant),
+            ).fetchall()
+            if rows:
+                job = rows[0]
+                db.execute(
+                    "insert into filing_audit (job_id, event, actor, at, detail) values (?, 'draft', ?, ?, '')",
+                    (job["id"], user, now),
+                )
+                return dict(job)
+            job = db.execute(
+                "select * from filing_jobs where tenant = ? and idempotency_key = ?", (tenant, key)
+            ).fetchone()
+            if job is None:
+                raise ValueError("Filing requires a hosted tenant")
+            return dict(job)
+
+    def filing_job(self, tenant, job_id):
+        rows = self._read("select * from filing_jobs where tenant = ? and id = ?", tenant, job_id)
+        return dict(rows[0]) if rows else None
+
+    def transition_filing_job(self, tenant, job_id, state, *, actor, draft_hash=None, receipt_ref=None):
+        """Apply one allowed transition and record who made it. A stale, missing or invalid transition is an error."""
+        previous = FILING_PREVIOUS_STATE.get(state)
+        if previous is None:
+            raise ValueError("Invalid filing job state")
+        if not FILING_REFERENCE.fullmatch(actor):
+            raise ValueError("Filing actor reference must be a vault seal")
+        if (state == "ready") != (draft_hash is not None) or (
+            draft_hash is not None and not re.fullmatch(r"[0-9a-f]{64}", draft_hash)
+        ):
+            raise ValueError("The ready transition requires a SHA-256 draft hash")
+        if (state == "submitted") != (receipt_ref is not None) or (
+            receipt_ref is not None and not FILING_REFERENCE.fullmatch(receipt_ref)
+        ):
+            raise ValueError("The submitted transition requires an opaque receipt ID")
+        with self._filing_write() as db:
+            now = time.time()
+            rows = db.execute(
+                "update filing_jobs set state = ?, updated = ?, "
+                "draft_hash = coalesce(?, draft_hash), receipt_ref = coalesce(?, receipt_ref) "
+                "where tenant = ? and id = ? and state = ? "
+                "and exists (select 1 from tenants where id = filing_jobs.tenant and mode = 'hosted') returning *",
+                (state, now, draft_hash, receipt_ref, tenant, job_id, previous),
+            ).fetchall()
+            if not rows:
+                raise ValueError("Filing job missing or transition invalid for its current state")
+            db.execute(
+                "insert into filing_audit (job_id, event, actor, at, detail) values (?, ?, ?, ?, ?)",
+                (job_id, state, actor, now, previous),
+            )
+            return dict(rows[0])
+
+    def filing_audit(self, tenant, job_id):
+        rows = self._read(
+            "select a.* from filing_audit a join filing_jobs j on j.id = a.job_id "
+            "where j.tenant = ? and j.id = ? order by a.id",
+            tenant,
+            job_id,
+        )
+        return [dict(row) for row in rows]
 
     # Tenants and users
 
