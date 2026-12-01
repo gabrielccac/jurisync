@@ -15,7 +15,6 @@ block saying what it opened, for the client's agent to decide.
 import hashlib
 import re
 
-from jurisync import portals
 from jurisync.connectors.tucujuris import client
 from jurisync.core import ciencia
 from jurisync.core.cnj import digits as _digits
@@ -543,7 +542,3 @@ def comunicacoes(session, situacao="naolidas", periodo="ultimos10dias", process_
         ],
         "comunicacoes": [comunicacao(item) for item in items or [] if isinstance(item, dict)],
     }
-
-
-def portal_key():
-    return portals.tucujuris(client.PORTAL).key
