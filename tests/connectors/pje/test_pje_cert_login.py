@@ -325,7 +325,7 @@ class OtpClassification(unittest.TestCase):
         signer = Mock()
         signer.sign.return_value = b"sig"
         signer.chain64.return_value = "chain"
-        codes = iter(["111111", "222222"])
+        codes = self.codes = iter(["111111", "222222"])
         with (
             patch.object(cert_login.native_signer, "post_result"),
             patch.object(cert_login, "fresh_code", side_effect=lambda *a, **k: next(codes)),
@@ -342,6 +342,36 @@ class OtpClassification(unittest.TestCase):
         self.assertEqual(caught.exception.reason, "otp_refused")
         self.assertIn('SSO message: "Código inválido."', str(caught.exception))
         self.assertEqual(sso.otp_posts, ["111111", "222222"])
+
+    def test_a_form_without_destination_after_both_codes_is_otp_refused_with_its_message(self):
+        from jurisync.core.session_pool import LoginRejected
+
+        bare = '<span id="input-error">Código inválido.</span><form id="kc-otp-login-form"><input name="otp"></form>'
+        sso = FakeSso([FakeSso.page(SSO, REFUSED), FakeSso.page(SSO, bare)])
+        with self.assertRaises(LoginRejected) as caught:
+            self.login(sso)
+        self.assertEqual(caught.exception.reason, "otp_refused")
+        self.assertIn('SSO message: "Código inválido."', str(caught.exception))
+        self.assertEqual(sso.otp_posts, ["111111", "222222"])
+
+    def test_a_form_to_another_host_is_refused_before_any_code_is_made_or_waited_for(self):
+        elsewhere = '<form id="kc-otp-login-form" action="https://elsewhere.example/otp"><input name="otp"></form>'
+        # On the first form (no code made) and on the form shown again (no wait for the next window).
+        for answers, posts in (([], []), ([FakeSso.page(SSO, elsewhere)], ["111111"])):
+            sso = FakeSso(answers)
+            if not answers:
+                sso.post = lambda url, data=None, **kwargs: FakeSso.page(SSO, elsewhere)
+            with (
+                self.subTest(posts=posts),
+                patch.object(cert_login.log, "info") as info,
+                self.assertRaises(RuntimeError) as caught,
+            ):
+                self.login(sso)
+            self.assertIn("elsewhere.example", str(caught.exception))
+            self.assertEqual(sso.otp_posts, posts)
+            # The codes not sent were never made, and no retry was announced.
+            self.assertEqual(len(list(self.codes)), 2 - len(posts))
+            self.assertFalse([call for call in info.call_args_list if "refused the code" in call.args[0]])
 
     def test_a_code_refused_once_is_answered_in_the_next_window_and_logs_in(self):
         home = '<a href="/pje/logout.seam">Sair</a><input name="javax.faces.ViewState" value="1">'

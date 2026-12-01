@@ -563,6 +563,7 @@ def _sso_login(http, portal, html, page_url, username, password, account, *, clo
         button="Validar",
         attempts=1,
         first=lambda account: fresh_code(account, clock=clock, sleep=sleep),
+        final=None,  # the HTTP status of the answer decides (post_code), not a form left in its body
     )
     response = _follow(http, portal, response, check=check)
     landing = response_html(response)

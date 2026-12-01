@@ -11,6 +11,7 @@ to (``check``); what differs per court stays in the connector, beside its commen
 
 import re
 import time
+from html import unescape as html_unescape
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
@@ -225,6 +226,11 @@ def otp_form(page):
     return form if form is not None and form.get("action") else None
 
 
+def any_otp_form(page):
+    """The code form of a response, with or without an action; else None."""
+    return find_form(getattr(page, "text", "") or "", OTP_FORM)
+
+
 def answer_otp(
     page,
     account,
@@ -240,30 +246,56 @@ def answer_otp(
     then=None,
     refused=None,
     on_retry=None,
+    empty_action=False,
+    unescape=False,
+    final="form",
     clock=time.time,
     sleep=time.sleep,
 ):
     """Answer Keycloak's code form and return the response after it (``page`` itself when no code is asked).
 
     The code is posted as ``otp`` to the form's own action (resolved against the page and passed through ``check``)
-    with ``post(url, data)``, which sends it the connector's way and may raise on the answer. ``button`` is the value
-    of the form's ``login`` submit, as the court's theme names it ("Validar", "Entrar", "Sign In"; None: not sent);
-    ``hidden`` adds the form's hidden inputs. ``attempts=1`` sends one code only; with two, a form shown again gets the
-    next window's code (``core.totp.answer_code``, which also takes ``pause``, ``first``, ``then``, ``refused``
-    and ``on_retry``). A form still shown after the last code is ``LoginRejected`` (``otp_refused``).
+    with ``post(url, data)``, which sends it the connector's way and may raise on the answer. The destination is
+    checked before the code is made or waited for. ``button`` is the value of the form's ``login`` submit, as the
+    court's theme names it ("Validar", "Entrar", "Sign In"; None: not sent); ``hidden`` adds the form's hidden inputs.
+    ``empty_action`` posts a form without an action to the page's own URL (as a browser does) instead of leaving it
+    unanswered; ``unescape`` undoes an action escaped twice by the theme (``&amp;amp;``).
+
+    ``attempts=1`` sends one code only; with two, a form shown again gets the next window's code
+    (``core.totp.answer_code``, which also takes ``pause``, ``first``, ``then``, ``refused`` and ``on_retry``).
+    After the last code, ``final`` says what is a refusal (``LoginRejected``, ``otp_refused``): ``"form"`` the code
+    form still shown, with or without an action; ``"target"`` the form still shown with an action that passes
+    ``check`` (a destination ``check`` refuses raises its own error); None nothing: ``post`` already decided.
     """
 
-    def submit(current, form, code):
+    def form_of(current):
+        form = any_otp_form(current)
+        if form is None or not (form.get("action") or empty_action):
+            return None
+        return form
+
+    def target(current, form):
+        action = form.get("action") or ""
+        return form, check(urljoin(current.url, html_unescape(action) if unescape else action))
+
+    def checked(current):
+        form = form_of(current)
+        if form is not None:
+            target(current, form)
+        return form
+
+    def submit(current, aimed, code):
+        form, url = aimed
         data = hidden_fields(form) if hidden else {}
         data["otp"] = code
         if button is not None:
             data["login"] = button
-        return post(check(urljoin(current.url, form["action"])), data)
+        return post(url, data)
 
     return answer_code(
         page,
         account,
-        otp_form,
+        form_of,
         submit,
         label=label,
         pause=pause,
@@ -272,6 +304,8 @@ def answer_otp(
         then=then,
         refused=refused,
         on_retry=on_retry,
+        target=target,
+        final={"form": any_otp_form, "target": checked, None: False}[final],
         clock=clock,
         sleep=sleep,
     )

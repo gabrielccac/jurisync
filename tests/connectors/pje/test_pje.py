@@ -69,6 +69,33 @@ class PjeChecks(unittest.TestCase):
             with self.subTest(action=action), self.assertRaises(RuntimeError):
                 auth.form_action(f"<form id='loginForm' action='{action}'></form>", action, "loginForm")
 
+    def test_password_login_follows_a_redirect_after_the_code_even_with_the_form_in_its_body(self):
+        # The HTTP status of the answer decides, as before the common code step: a redirect is followed.
+        sso = "https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/authenticate"
+        otp = f'<form id="{keycloak.OTP_FORM}" action="{sso}?execution=otp"><input name="otp"></form>'
+        home = "https://pje1g.trf1.jus.br/pje/Painel/home.seam"
+
+        def page(url, text="", status=200, location=None):
+            return SimpleNamespace(
+                status_code=status, url=url, text=text, headers={"Location": location} if location else {}
+            )
+
+        session = Mock()
+        session.get.side_effect = [
+            page(portals.pje("trf1-1g").login_url, status=302, location=sso),
+            page(sso, f'<form id="{keycloak.LOGIN_FORM}" action="{sso}?execution=login"></form>'),
+            page(home, '<a href="/pje/logout.seam">Sair</a><input name="javax.faces.ViewState" value="1">'),
+        ]
+        session.post.side_effect = [page(sso, otp), page(sso, otp, status=302, location=home)]
+        with (
+            patch.object(auth.requests, "Session", return_value=session),
+            patch.object(auth, "fresh_code", return_value="123456"),
+        ):
+            logged, landed = auth._login_once("user", "secret", {"secret": "x"}, None, None, "trf1-1g")
+        self.assertIs(logged, session)
+        self.assertEqual(landed.url, home)
+        self.assertEqual(session.post.call_args.kwargs["data"], {"otp": "123456", "login": "Validar"})
+
     def test_portal_routing_and_session_reuse(self):
         for portal, number in (
             ("trf1-1g", "1024853-70.2023.4.01.3400"),

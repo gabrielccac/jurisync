@@ -238,6 +238,78 @@ def test_answer_otp_without_a_code_form_sends_nothing():
     assert keycloak.answer_otp(page, reading, pytest.fail, check=pytest.fail, label="x") is page
 
 
+def test_answer_otp_checks_the_destination_before_making_the_code():
+    def refuse(url):
+        raise RuntimeError("unsafe")
+
+    with pytest.raises(RuntimeError, match="unsafe"):
+        keycloak.answer_otp(Answer(OTP_PAGE), ACCOUNT, pytest.fail, check=refuse, label="x", first=pytest.fail)
+
+
+def test_answer_otp_final_says_what_is_a_refusal_after_the_last_code():
+    bare = Answer(f'<form id="{keycloak.OTP_FORM}"><input name="otp"></form>')
+
+    def answer(final, after, check=lambda url: url):
+        return keycloak.answer_otp(
+            Answer(OTP_PAGE),
+            ACCOUNT,
+            lambda url, data: after,
+            check=check,
+            label="x",
+            attempts=1,
+            first=lambda account: "1",
+            final=final,
+        )
+
+    with pytest.raises(LoginRejected, match="otp_refused|rejected"):
+        answer("form", bare)  # the form shown again, even without a destination
+    assert answer("target", bare) is bare  # no destination: nothing to post to, the caller reads the page
+    assert answer(None, Answer(OTP_PAGE)).text == OTP_PAGE  # post already decided
+
+    seen = []
+
+    def once(url):
+        if seen:
+            raise RuntimeError("unsafe")
+        seen.append(url)
+        return url
+
+    with pytest.raises(RuntimeError, match="unsafe"):
+        answer("target", Answer(OTP_PAGE), check=once)  # a refused destination keeps its own error
+
+
+def test_answer_otp_without_an_action_posts_to_the_page_itself_when_asked():
+    sent = []
+    page = Answer(f'<form id="{keycloak.OTP_FORM}" action=""><input name="otp"></form>')
+    assert keycloak.answer_otp(page, ACCOUNT, pytest.fail, check=pytest.fail, label="x") is page
+    keycloak.answer_otp(
+        page,
+        ACCOUNT,
+        lambda url, data: sent.append(url) or Answer(),
+        check=lambda url: url,
+        label="x",
+        empty_action=True,
+        first=lambda account: "1",
+    )
+    assert sent == [page.url]
+
+
+def test_answer_otp_undoes_a_twice_escaped_action_when_asked():
+    sent = []
+    page = Answer(f'<form id="{keycloak.OTP_FORM}" action="/auth?a=1&amp;amp;b=2"><input name="otp"></form>')
+    for unescape in (False, True):
+        keycloak.answer_otp(
+            page,
+            ACCOUNT,
+            lambda url, data: sent.append(url) or Answer(),
+            check=lambda url: url,
+            label="x",
+            unescape=unescape,
+            first=lambda account: "1",
+        )
+    assert sent == ["https://sso.example/auth?a=1&amp;b=2", "https://sso.example/auth?a=1&b=2"]
+
+
 def test_the_eproc_keycloak_message_masks_identifiers():
     from jurisync.connectors.eproc.a3 import eproc_message
 

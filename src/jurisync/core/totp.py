@@ -283,6 +283,8 @@ def answer_code(
     then=None,
     refused=None,
     on_retry=None,
+    target=None,
+    final=None,
     clock=time.time,
     sleep=time.sleep,
 ):
@@ -299,6 +301,11 @@ def answer_code(
     first code instead of ``fresh_code``, ``then(account)`` the second instead of ``next_code``; ``on_retry(page)``
     runs before the second code; ``refused(page, previous)`` is the exception raised when the form is still asked
     (``previous`` is the page the last code answered).
+
+    ``target(page, form)`` runs once the account is read and before anything else of the attempt (the retry hook, the
+    pause, the code): it validates where the form posts and its result is what ``submit`` receives as ``form``.
+    ``final(page)`` is how the form is looked for after the last code (default ``form_of``); ``final=False`` returns
+    that page as is, for flows whose ``submit`` already decided on the answer.
     """
     previous = page
     for attempt in range(attempts):
@@ -306,6 +313,8 @@ def answer_code(
         if form is None:
             return page
         account = account() if callable(account) else account
+        if target is not None:
+            form = target(page, form)
         if attempt:
             if on_retry is not None:
                 on_retry(page)
@@ -315,7 +324,9 @@ def answer_code(
         else:
             code = first(account) if first is not None else fresh_code(account, clock=clock, sleep=sleep)
         previous, page = page, submit(page, form, code)
-    if form_of(page) is not None:
+    if final is False:
+        return page
+    if (final or form_of)(page) is not None:
         if refused is not None:
             raise refused(page, previous)
         raise LoginRejected(f"{label} rejected the OTP", reason="otp_refused")
