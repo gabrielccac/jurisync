@@ -20,7 +20,7 @@ from jurisync import portals
 from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
 from jurisync.connectors.eproc.certificate import _choose_profile, _landing, require_login_url
 from jurisync.core import a3, keycloak, mtls
-from jurisync.core.http import follow_redirects, require_url
+from jurisync.core.http import REDIRECTS, follow_redirects, require_url
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 
 MTLS_HOST = re.compile(r"document\.location\.host\s*=\s*'([a-z0-9.-]+)'", re.I)
@@ -96,17 +96,32 @@ def _submit_otp(session, response, portal, *, sso_host):
     """Answer Keycloak's OTP form with the portal TOTP; one retry with the next code, as the browser login does.
 
     The code goes to the form's own action, only on the SSO host the login started on (``sso_host``, where the
-    certificate was confirmed); an action present but empty is the page's own URL, as the browser posts it. The
-    redirects after it are followed by hand, each hop checked as in the A1 login (portal, its court's SSO): a 307/308
-    elsewhere would resend the code.
+    certificate was confirmed); an action present but empty is the page's own URL, as the browser posts it. A form
+    without the ``action`` attribute is an error (nothing is sent). The redirects after it are followed by hand: a
+    307/308 keeps the POST and its body (as the browser and the former automatic redirects did) only on ``sso_host``
+    and is refused elsewhere before anything is resent; a 301/302/303 becomes a GET, each hop checked as in the A1
+    login (portal, its court's SSO).
     """
     config = portals.eproc(portal)
+    form = keycloak.any_otp_form(response)
+    if form is not None and form.get("action") is None:
+        raise RuntimeError(f"{config.key} Keycloak code form has no action: no code was sent")
 
     def post_code(url, data):
         response = session.post(url, data=data, impersonate="chrome", allow_redirects=False, timeout=60)
-        return follow_redirects(
-            session, response, check=lambda hop: require_login_url(config, hop), impersonate="chrome", hops=14
-        )
+        for _ in range(14):
+            location = response.headers.get("Location")
+            if response.status_code not in REDIRECTS or not location:
+                break
+            hop = urljoin(response.url, location)
+            if response.status_code in (307, 308):
+                require_url(hop, hosts={sso_host}, label="eproc Keycloak code redirect")
+                response = session.post(hop, data=data, impersonate="chrome", allow_redirects=False, timeout=60)
+            else:
+                return follow_redirects(
+                    session, response, check=lambda hop: require_login_url(config, hop), impersonate="chrome", hops=14
+                )
+        return response
 
     return keycloak.answer_otp(
         response,
