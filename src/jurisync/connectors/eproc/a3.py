@@ -18,9 +18,9 @@ from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
-from jurisync.connectors.eproc.certificate import _choose_profile, _landing
+from jurisync.connectors.eproc.certificate import _choose_profile, _landing, require_login_url
 from jurisync.core import a3, keycloak, mtls
-from jurisync.core.http import require_url
+from jurisync.core.http import follow_redirects, require_url
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 
 MTLS_HOST = re.compile(r"document\.location\.host\s*=\s*'([a-z0-9.-]+)'", re.I)
@@ -96,11 +96,17 @@ def _submit_otp(session, response, portal, *, sso_host):
     """Answer Keycloak's OTP form with the portal TOTP; one retry with the next code, as the browser login does.
 
     The code goes to the form's own action, only on the SSO host the login started on (``sso_host``, where the
-    certificate was confirmed); the redirects are followed by the client.
+    certificate was confirmed); an action present but empty is the page's own URL, as the browser posts it. The
+    redirects after it are followed by hand, each hop checked as in the A1 login (portal, its court's SSO): a 307/308
+    elsewhere would resend the code.
     """
+    config = portals.eproc(portal)
 
     def post_code(url, data):
-        return session.post(url, data=data, impersonate="chrome", timeout=60)
+        response = session.post(url, data=data, impersonate="chrome", allow_redirects=False, timeout=60)
+        return follow_redirects(
+            session, response, check=lambda hop: require_login_url(config, hop), impersonate="chrome", hops=14
+        )
 
     return keycloak.answer_otp(
         response,
@@ -110,6 +116,7 @@ def _submit_otp(session, response, portal, *, sso_host):
         label="eproc",
         button="Entrar",
         unescape=True,  # the theme escapes the action twice (``&amp;amp;``)
+        empty_action="blank",
     )
 
 

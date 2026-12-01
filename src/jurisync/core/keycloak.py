@@ -259,7 +259,7 @@ def answer_otp(
     checked before the code is made or waited for. ``button`` is the value of the form's ``login`` submit, as the
     court's theme names it ("Validar", "Entrar", "Sign In"; None: not sent); ``hidden`` adds the form's hidden inputs.
     ``empty_action`` posts a form without an action to the page's own URL (as a browser does) instead of leaving it
-    unanswered; ``unescape`` undoes an action escaped twice by the theme (``&amp;amp;``).
+    unanswered; ``"blank"`` does so only for an action attribute present but empty (``action=""``); ``unescape`` undoes an action escaped twice by the theme (``&amp;amp;``).
 
     ``attempts=1`` sends one code only; with two, a form shown again gets the next window's code
     (``core.totp.answer_code``, which also takes ``pause``, ``first``, ``then``, ``refused`` and ``on_retry``).
@@ -270,9 +270,12 @@ def answer_otp(
 
     def form_of(current):
         form = any_otp_form(current)
-        if form is None or not (form.get("action") or empty_action):
+        if form is None:
             return None
-        return form
+        action = form.get("action")
+        if action or empty_action is True or (empty_action == "blank" and action is not None):
+            return form
+        return None
 
     def target(current, form):
         action = form.get("action") or ""

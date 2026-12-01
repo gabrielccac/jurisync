@@ -166,7 +166,7 @@ def test_stj_without_registration_is_not_registered():
 
 def test_eproc_a3_keycloak_otp_refusal_is_a_rejection():
     form = '<form id="kc-otp-login-form" action="/realms/eproc/login-actions/authenticate"></form>'
-    page = SimpleNamespace(url="https://sso.tjrs.jus.br/realms/eproc/", text=form)
+    page = SimpleNamespace(url="https://sso.tjrs.jus.br/realms/eproc/", text=form, status_code=200, headers={})
     session = mock.Mock()
     session.post.return_value = page
     with (

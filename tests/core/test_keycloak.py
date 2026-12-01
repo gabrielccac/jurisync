@@ -157,7 +157,7 @@ def test_each_keycloak_connector_reads_the_pages_from_core(system):
     assert re.search(r"jurisync\.core\.keycloak|from jurisync\.core import [^\n]*\bkeycloak\b", text)
 
 
-# eproc/auth.py is the browser login (CSS selectors, no payload). The others move to answer_otp in their own PRs.
+# eproc/auth.py is the browser login (CSS selectors, no payload); every other connector answers through answer_otp.
 NOT_YET_ON_ANSWER_OTP: set[str] = set()
 
 
