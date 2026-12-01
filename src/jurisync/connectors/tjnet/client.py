@@ -21,12 +21,22 @@ Every new login costs a person a code, so the panel session's cookies are kept i
 (``session_file``, like the PJe cookie cache): after a restart ``open_session`` tries them first and only logs in when
 the portal no longer opens the panel with them. How long the TJSE keeps a session was not measured live.
 
+Processes (mapped live on 01/12/2026, JURI-54 follow-up). The panel is a frameset: the menu is ``menu.wsp``. The
+"Número do Processo" search (``POST consultas/respnumprocesso.wsp``, ``TMP_NPRO``) needs no reCAPTCHA (its script is
+commented out in the form) and answers with a "Processo Materializado" link to
+``materializacao-api.tjse.jus.br/app/materializacao/<CNJ>/<JWT>``. That JWT is the lawyer's, lasts 12 h and opens,
+as ``Authorization: Bearer``, the JSON API the TJSE's own viewer uses: ``integracao-legado`` (process, movements,
+parties, each movement's attachments) and ``documento-api`` (a document's file by its hash). One search per session
+yields the token for every process the account sees; ``api_token`` keeps it until shortly before it expires.
+
 Safety: the password is posted once per login and a refusal is ``LoginRejected``, never retried. The CAPTCHA is
 only answered when two readings agree (otherwise a new picture is fetched), so a misread does not spend the attempt.
 Every request goes through ``guard``: GETs on www.tjse.jus.br under the login page, the CAPTCHA or
-``/tjnet/portaladv/*.wsp``, and exactly the three login POSTs. Nothing that logs out or changes the account is sent.
+``/tjnet/portaladv/*.wsp``, exactly the three login POSTs and the process search POST. The API takes only GETs on the
+paths ``API_PATHS`` lists (``api_guard``). Nothing that logs out or changes the account is sent.
 """
 
+import base64
 import hashlib
 import io
 import json
@@ -57,8 +67,26 @@ LOGIN = "/tjnet/portaladv/loginjsoncpf.wsp"
 HOME = "/tjnet/portaladv/index.wsp"
 GENERATE = "/autenticacao/rest/auth/generate2f"
 VALIDATE = "/autenticacao/rest/auth/validateToken"
-POSTS = frozenset({LOGIN, GENERATE, VALIDATE})
+MENU = "/tjnet/portaladv/menu.wsp"
+SEARCH_FORM = "/tjnet/portaladv/consultas/consultaUnificadaNumProcesso.wsp"
+SEARCH = "/tjnet/portaladv/consultas/respnumprocesso.wsp"
+POSTS = frozenset({LOGIN, GENERATE, VALIDATE, SEARCH})
 PANEL = "/tjnet/portaladv/"
+LEGACY_API = "https://integracao-legado.tjse.jus.br/api/v1"
+DOCUMENT_API = "https://documento-api.tjse.jus.br/v1"
+# The only API requests the connector sends (GET): a TJSE process, its movements or a party, a movement's
+# attachments, and a document's file by its hash.
+TJSE_NUMBER = r"\d{7}-\d{2}\.\d{4}\.8\.25\.\d{4}"
+API_PATHS = {
+    "integracao-legado.tjse.jus.br": re.compile(
+        rf"/api/v1/processos/{TJSE_NUMBER}(?:/movimentos(?:/\d{{1,12}}/anexos)?|/partes/\d{{1,12}})?"
+    ),
+    "documento-api.tjse.jus.br": re.compile(r"/v1/documentos/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
+}
+TOKEN_LINK = re.compile(
+    r"https://materializacao-api\.tjse\.jus\.br/app/materializacao/[\d.-]+/([\w-]+\.[\w-]+\.[\w-]+)"
+)
+TOKEN_MARGIN = 300  # seconds before the token's expiry when a new search is made instead
 # Paths and words of requests that end the session or change the account: refused even under PANEL.
 FORBIDDEN = re.compile(r"logout|logoff|sair|senha|alterar|excluir|cadastr|credenc|peticion|protocol", re.I)
 # Words of a link that opens or acknowledges an act (and may give ciência): refused in a URL and in a menu label.
@@ -110,6 +138,8 @@ class Session:
     http: object
     portal: object
     home: Page
+    token: str | None = None  # the API's bearer token (``api_token``), never shown nor logged
+    token_expires: float = 0.0
 
     def close(self):
         self.http.close()
@@ -156,6 +186,17 @@ def guard(portal, method, url):
     if path in (ENTRY, CAPTCHA) or (path.startswith(PANEL) and path.endswith(".wsp")):
         return url
     raise UnsafeRequest(f"refused: GET {path} is not a page the connector reads")
+
+
+def api_guard(url):
+    """``url`` when it is one of the API requests ``API_PATHS`` allows; ``UnsafeRequest`` otherwise."""
+    parts = urlsplit(url)
+    pattern = API_PATHS.get((parts.hostname or "").lower())
+    if parts.scheme != "https" or pattern is None or parts.port not in (None, 443):
+        raise UnsafeRequest("refused: API request outside the TJSE process API")
+    if parts.username or parts.password or parts.query or not pattern.fullmatch(parts.path):
+        raise UnsafeRequest(f"refused: GET {parts.path} is not an API read the connector makes")
+    return url
 
 
 def password_hash(password):
@@ -234,8 +275,11 @@ def read_captcha(
         if response.status_code != 200 or not response.content:
             raise TjnetError(f"tjnet CAPTCHA answered HTTP {response.status_code}")
         png = captcha_png(response.content)
-        first = read_locally(png, CAPTCHA_LENGTH) or read_with_model(png, length=CAPTCHA_LENGTH)
-        second = read_with_model(png, length=CAPTCHA_LENGTH)
+        try:
+            first = read_locally(png, CAPTCHA_LENGTH) or read_with_model(png, length=CAPTCHA_LENGTH)
+            second = read_with_model(png, length=CAPTCHA_LENGTH)
+        except image_captcha.UnreadableCaptcha:
+            continue
         if first and first == second:
             return first
     raise image_captcha.UnreadableCaptcha("tjnet CAPTCHA: the readings never agreed; no password was sent")
@@ -487,6 +531,66 @@ def _code_message(emails, again=False):
         f"{head} to {where}. Ask the user for it, call tjnet_verify_login_code with it, then repeat this call "
         f"(the code is waited for {CODE_TTL // 60} minutes; the password is not sent again meanwhile)"
     )
+
+
+def token_expiry(token):
+    """The ``exp`` of a JWT (seconds since the epoch), 0 when it cannot be read. Only that claim is decoded: the
+    others name the lawyer and are never kept."""
+    try:
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return float(claims.get("exp") or 0)
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def api_token(session, number, *, clock=time.time):
+    """The API token: the one kept in the session while it is valid, else a new "Número do Processo" search for
+    ``number``, whose answer carries it. ``NotFound`` when the portal shows no such process to the account."""
+    if session.token and clock() < session.token_expires - TOKEN_MARGIN:
+        return session.token
+    from jurisync.core.errors import NotFound
+
+    portal = session.portal
+    form = portal.url(SEARCH_FORM) + "?tmp.origem=2"
+    get(session.http, portal, form, referer=portal.url(MENU))
+    response = _request(
+        session.http, portal, "POST", portal.url(SEARCH) + "?tmp_origem=2", referer=form,
+        data={"g-recaptcha-response": "", "TMP_NPRO": number, "TMP_QTDE": ""},
+    )  # fmt: skip
+    if response.status_code in (301, 302, 303) and urlsplit(response.headers.get("location") or "").path == ENTRY:
+        raise TjnetSessionExpired("tjnet sent the session back to the login page")
+    if response.status_code >= 400:
+        raise TjnetError(f"tjnet process search answered HTTP {response.status_code}")
+    html = response.content.decode("latin-1")
+    if is_login_page(html):
+        raise TjnetSessionExpired("tjnet answered the process search with its login page")
+    match = TOKEN_LINK.search(html)
+    if not match:
+        raise NotFound(
+            f"the TJSE Portal do Advogado shows no process {number} to this account (not found, sealed, or of "
+            "another system)"
+        )
+    session.token, session.token_expires = match.group(1), token_expiry(match.group(1)) or clock() + 3600
+    return session.token
+
+
+def api_get(session, url, number, *, accept="application/json", clock=time.time):
+    """One API GET with the account's token; a refused token (401/403) gets one new search and one retry."""
+    api_guard(url)
+    for attempt in range(2):
+        token = api_token(session, number, clock=clock)
+        response = session.http.request(
+            "GET", url, impersonate=impersonate_for(session.portal), timeout=TIMEOUT, allow_redirects=False,
+            headers={"Authorization": f"Bearer {token}", "Accept": accept,
+                     "Origin": "https://materializacao-api.tjse.jus.br"},
+        )  # fmt: skip
+        log_request("GET", url, response.status_code)
+        if response.status_code in (401, 403) and attempt == 0:
+            session.token = None
+            continue
+        return response
+    return response
 
 
 def refresh(portal_key, session):

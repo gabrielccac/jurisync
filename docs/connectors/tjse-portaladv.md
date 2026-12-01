@@ -4,10 +4,9 @@ Conector `connectors/tjnet`, servidor MCP `jurisync-tjnet` (`python -m jurisync.
 `tribunais` do servidor hospedado. Portal `tjse-portaladv` em `portals.py` (sistema `tjnet`, prefixo
 `TJSE_PORTALADV`, CNJ J=8, TR=25). O host é o site público do TJSE, por isso um número sozinho nunca aponta para cá.
 
-> **Status: não validado ao vivo.** Login e leituras foram escritos a partir do JavaScript público e testados só com
-> páginas fictícias. Em 30/11/2026, a tentativa ao vivo (cliente Hérica) foi interrompida antes do código do e-mail e
-> não leu nada. Pendentes: um login real, a forma real do painel e das listas (os parsers leem por rótulo e cabeçalho
-> de tabela) e a conferência de que nenhuma entrada de menu escolhida registra ciência.
+> **Status: validado ao vivo em 01/12/2026** (conta de um escritório cliente): login com o código do e-mail, painel, e processos de
+> 1º e 2º grau lidos pela API do portal, com partes, movimentos, documentos, leitura do texto e download. Ainda não
+> verificado: se ler um documento pela API registra algo no portal (as intimações do TJSE saem no DJEN).
 
 Este portal não é o Eproc do TJSE (`tjse-1g`/`tjse-2g`): a conta do advogado no Portal do Advogado não serve no
 SSO do Eproc.
@@ -59,8 +58,8 @@ arquivo é apagado e segue um login normal; se o portal está fora do ar, o arqu
 grava a sessão que abriu, então a chamada seguinte do servidor já a usa. `portal remove`, `certificate remove` e um
 novo `portal check` apagam o arquivo.
 
-> **Pendente de validação ao vivo:** quanto tempo o TJSE mantém a sessão (ociosa e total) e se ele a prende ao IP ou ao
-> navegador. Se a sessão durar pouco, o arquivo só cobre restarts curtos e o código volta a ser pedido.
+> **Medido em 01/12/2026:** a sessão continuava aberta 60 minutos depois do login, com leituras no meio. O tempo
+> ocioso máximo e se o TJSE prende a sessão ao IP ou ao navegador ainda não foram medidos.
 
 Variáveis: `TJSE_PORTALADV_USERNAME` (o CPF) e `TJSE_PORTALADV_PASSWORD`. Método no `portals.toml`:
 `password_email`.
@@ -70,25 +69,44 @@ Variáveis: `TJSE_PORTALADV_USERNAME` (o CPF) e `TJSE_PORTALADV_PASSWORD`. Méto
 | Ferramenta | O que faz |
 | --- | --- |
 | `tjnet_get_panel()` | Título e entradas do menu do painel (rótulo e caminho), só as que o `guard` aceita. |
-| `tjnet_list_intimacoes()` | Abre a entrada do menu de intimações e lê a tabela como o portal mostra: `processNumber` (CNJ da linha) e `columns`. Bloco `ciencia`: `pendente` com os processos listados. |
-| `tjnet_list_processes(query)` | Abre a entrada "Meus Processos" e lê a tabela; `query` filtra por dígitos ou parte do nome da parte. |
+| `tjnet_get_process(process_number, include_documents)` | Capa (classe, assuntos, vara e comarca, datas, valor, marcadores como sigilo e trânsito), partes (`pole`, `role`, `name`, `taxId` mascarado, advogados), os 100 movimentos mais novos e, com `include_documents`, o `documentId` dos arquivos de cada movimento (dos 40 movimentos mais novos que têm arquivo). |
+| `tjnet_read_documents(process_number, document_ids)` | Texto de 1 a 5 documentos, com o bloco `ciencia`. |
+| `tjnet_download_document(process_number, document_id)` | Salva um documento na pasta compartilhada (`savedAs`). |
 | `tjnet_verify_login_code(code)` | Entrega o código do e-mail ao login que espera por ele. |
 
-As páginas do painel ainda não tinham sido vistas logado quando o conector foi escrito: a entrada do menu é escolhida
-pelo rótulo, e as tabelas são lidas pela linha de cabeçalho. Uma página sem tabela devolve `recognized: false`, e um
-painel sem a entrada devolve `NotRecognized` com os rótulos que tem, em vez de um palpite.
+### Como o portal é lido (mapeado ao vivo em 01/12/2026)
+
+- O painel (`index.wsp`) é um frameset: o menu fica em `menu.wsp`. O menu **não tem lista de intimações**: o TJSE
+  publica as intimações no DJEN (use as tools `djen_*`), e os avisos do painel apontam para lá. "Processos
+  Distribuídos" e "Tramitados por Advogado" são relatórios por período que exigem escolher o advogado por nome, e não
+  são lidos.
+- A consulta "Número do Processo" (`POST consultas/respnumprocesso.wsp`, campo `TMP_NPRO`) **não exige reCAPTCHA**: o
+  script do reCAPTCHA está comentado no formulário. A página de resultado pede um código de segurança em imagem para
+  mostrar os movimentos, mas traz o link "Processo Materializado" para
+  `materializacao-api.tjse.jus.br/app/materializacao/<CNJ>/<JWT>`.
+- Esse JWT é da advogada, vale 12 horas e serve para **qualquer processo** que a conta vê. Com ele em
+  `Authorization: Bearer`, a API JSON que o visualizador do próprio TJSE usa responde: `integracao-legado.tjse.jus.br/
+  api/v1/processos/{cnj}` (capa), `/movimentos`, `/partes/{id}`, `/movimentos/{id}/anexos`, e
+  `documento-api.tjse.jus.br/v1/documentos/{hash}` (o arquivo, em geral PDF). O conector faz uma busca por sessão para
+  pegar o token e o guarda até 5 minutos antes de expirar; um 401/403 da API gera uma busca nova e uma nova tentativa.
+- Os autos inteiros (`materializacao-api…/v1/materializacoes/{cnj}`) têm limite de 7 pedidos a cada 5 minutos e não
+  são usados: os documentos são baixados um a um.
+- Das partes, só saem nome, papel, polo, CPF mascarado (CNPJ inteiro) e advogados; endereço, e-mail, nascimento e
+  filiação que a API traz ficam de fora.
 
 ## Segurança e ciência
 
 `client.guard` aceita só `www.tjse.jus.br` na porta padrão: GETs na página de login, no CAPTCHA e em
-`/tjnet/portaladv/*.wsp`, e exatamente os três POSTs do login. Recusa antes de enviar qualquer caminho com sair,
+`/tjnet/portaladv/*.wsp`, e exatamente os três POSTs do login e o POST da consulta por número. `client.api_guard` aceita
+na API só GETs nos caminhos de leitura listados acima (processo, movimentos, partes, anexos e documento por hash). Recusa antes de enviar qualquer caminho com sair,
 logout, senha, alterar, excluir, cadastro, credenciamento, peticionamento ou protocolo, e qualquer link com ciência,
 tomar, visualizar, abrir, ler, lida, leitura ou marcar na URL ou no rótulo (esses rótulos nem entram no menu lido). O
 painel mostra só o caminho dos links, sem a query string.
 
 Pela Lei 11.419/2006, art. 5º, a intimação eletrônica se considera feita quando o advogado a consulta no portal. O
-manual diz o mesmo de clicar no processo no relatório de intimações. Por isso nenhum link de linha das listas é
-seguido: as linhas são lidas como estão, e o bloco `ciencia` informa as pendentes.
+TJSE publica as intimações no DJEN, e o conector não abre nenhum relatório de intimações. As leituras de documento
+respondem `ciencia.estado = desconhecida`, com um aviso para conferir a intimação e o prazo no DJEN, porque não foi
+verificado se a leitura pela API registra algo no portal.
 
 Fontes: [entrada e JavaScript público do portal](https://www.tjse.jus.br/portaldoadvogado/), manual do Portal do
 Advogado (`portal_advogado.pdf`, linkado na entrada).

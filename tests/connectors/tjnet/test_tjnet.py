@@ -1,14 +1,16 @@
 """TJSE Portal da Advocacia (tjnet) against SYNTHETIC pages.
 
-The login answers follow the public login page's script (30/11/2026). The panel and its lists had not been seen logged
-in: the HTML here is invented to exercise the menu choice and the table reading. Names, CPFs and numbers are invented.
+The login answers follow the public login page's script (30/11/2026); the frameset, the process search and the API's
+JSON follow what was seen logged in on 01/12/2026, rebuilt by hand. Names, CPFs, numbers and tokens are invented.
 """
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,8 +19,9 @@ from urllib.parse import urlsplit
 from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync import portals, registry
-from jurisync.connectors.tjnet import client, reads, server
+from jurisync.connectors.tjnet import client, process, reads, server
 from jurisync.core import ciencia, image_captcha
+from jurisync.core.errors import InputError, NotFound
 from jurisync.core.session_pool import LoginRejected, MissingLogin, SessionPool
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -48,6 +51,9 @@ class Response:
         self.content = content if content is not None else text.encode("utf-8")
         self.headers = headers or {}
 
+    def json(self):
+        return json.loads(self.text)
+
 
 class FakeHttp:
     """Routes ``(METHOD, path)`` to answers (a list answers in turn) and records every request."""
@@ -61,7 +67,7 @@ class FakeHttp:
         if self.closed:
             raise RuntimeError("SessionClosed: the HTTP session was used after close")
         path = urlsplit(url).path
-        self.requests.append({"method": method, "url": url, "path": path, "data": data})
+        self.requests.append({"method": method, "url": url, "path": path, "data": data, "headers": headers or {}})
         answer = self.routes.get((method, path))
         if answer is None:
             raise AssertionError(f"unexpected request {method} {path}")
@@ -80,11 +86,10 @@ def routes(extra=None):
     base = {
         ("GET", client.ENTRY): Response(text=fixture("synthetic_login.html")),
         ("POST", client.LOGIN): Response(text=json.dumps({"validaToken": "0"})),
-        ("GET", client.HOME): Response(text=fixture("synthetic_painel.html")),
+        ("GET", client.HOME): Response(text=fixture("synthetic_frameset.html")),
+        ("GET", client.MENU): Response(text=fixture("synthetic_painel.html")),
         ("POST", client.GENERATE): Response(text=json.dumps({"tokenIdentificacaoEmail": "tok-exemplo"})),
         ("POST", client.VALIDATE): Response(text=""),
-        ("GET", "/tjnet/portaladv/relintimacoes.wsp"): Response(text=fixture("synthetic_intimacoes.html")),
-        ("GET", "/tjnet/portaladv/meusprocessos.wsp"): Response(text=fixture("synthetic_meus_processos.html")),
     }
     base.update(extra or {})
     return base
@@ -129,6 +134,7 @@ class PortalTests(Base):
             ("GET", HOST + "/tjnet/portaladv/relintimacoes.wsp?tmp.tipo=1"),
             ("POST", HOST + client.LOGIN),
             ("POST", HOST + client.VALIDATE),
+            ("POST", HOST + client.SEARCH + "?tmp_origem=2"),
         )
         for method, url in allowed:
             self.assertEqual(client.guard(self.portal, method, url), url)
@@ -165,7 +171,7 @@ class LoginTests(Base):
             posted["data"],
             {"tmp.cpf": CPF, "tmp.senha": hashlib.md5(PASSWORD.encode()).hexdigest(), "tmp.valorcaptcha": "123456"},
         )
-        self.assertIn("Meus Processos", session.home.html)
+        self.assertIn("downFrame", session.home.html)
 
     def test_mailed_code_is_awaited_without_sending_the_password_again(self):
         http = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
@@ -189,7 +195,7 @@ class LoginTests(Base):
             json.loads(http.posts(client.VALIDATE)[0]["data"]),
             {"tokenIdentificacao": "tok-exemplo", "tokenValidacao": "4321", "cpf": CPF},
         )
-        self.assertIn("Meus Processos", session.home.html)
+        self.assertIn("downFrame", session.home.html)
         with self.assertRaises(ValueError):
             client.submit_code("4321")  # nothing waits any more
 
@@ -262,14 +268,14 @@ class LoginTests(Base):
                 http = FakeHttp(answers)
                 session = self.login(http, **options)
                 self.assertFalse(http.closed)
-                self.assertEqual(reads.list_processes(session)["returned"], 3)
+                self.assertIn("Meus Processos", [entry["label"] for entry in reads.home(session)["menu"]])
         http = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
         with self.assertRaises(client.CodeRequired):
             self.login(http)
         client.submit_code("4321")
         session = self.login(http)
         self.assertFalse(http.closed)
-        self.assertEqual(reads.list_intimacoes(session)["returned"], 2)
+        self.assertTrue(reads.home(session)["menu"])
 
     def test_refusals_are_not_retried(self):
         cases = (
@@ -300,6 +306,34 @@ class LoginTests(Base):
         )
         self.assertEqual(code, "333333")
         self.assertEqual(len(http.requests), 2)
+
+    def test_captcha_unreadable_reply_moves_to_the_next_picture(self):
+        http = FakeHttp({("GET", client.CAPTCHA): Response(content=picture())})
+        replies = iter(["Não consigo ler", "444444", "444444"])
+
+        def read_with_model(png, length):
+            reply = next(replies)
+            return image_captcha.parse_reply(reply, length)
+
+        code = client.read_captcha(
+            http, self.portal, read_locally=lambda png, length: None, read_with_model=read_with_model
+        )
+        self.assertEqual(code, "444444")
+        self.assertEqual(len(http.requests), 2)
+        self.assertEqual(http.posts(), [])
+
+    def test_captcha_unreadable_on_every_picture_sends_no_password(self):
+        http = FakeHttp({("GET", client.CAPTCHA): Response(content=picture())})
+
+        def read_with_model(png, length):
+            raise image_captcha.UnreadableCaptcha("CAPTCHA model reply is not a 6-character code")
+
+        with self.assertRaises(image_captcha.UnreadableCaptcha):
+            client.read_captcha(
+                http, self.portal, read_locally=lambda png, length: None, read_with_model=read_with_model
+            )
+        self.assertEqual(len(http.requests), client.CAPTCHA_PICTURES)
+        self.assertEqual(http.posts(), [])
 
     def test_captcha_never_agreeing_sends_no_password(self):
         http = FakeHttp({("GET", client.CAPTCHA): Response(content=picture())})
@@ -346,39 +380,258 @@ class ReadTests(Base):
         self.assertNotIn("12345678909", panel)
         self.assertIn('"/tjnet/portaladv/relintimacoes.wsp"', panel)
 
-    def test_intimacoes_are_listed_never_opened(self):
+    def test_the_menu_is_read_from_the_frame_of_a_frameset_panel(self):
         session, http = self.session()
         before = len(http.requests)
-        result = reads.list_intimacoes(session)
-        self.assertEqual([item["path"] for item in http.requests[before:]], ["/tjnet/portaladv/relintimacoes.wsp"])
-        self.assertEqual(result["returned"], 2)
-        self.assertEqual(
-            [item["processNumber"] for item in result["intimacoes"]],
-            ["0000101-11.2025.8.25.0001", "0000202-22.2024.8.25.0002"],
-        )
-        self.assertNotIn("456.789", json.dumps(result, ensure_ascii=False))
-        self.assertEqual(result["ciencia"]["estado"], ciencia.PENDING)
-        self.assertEqual(len(result["ciencia"]["intimacoes"]), 2)
+        reads.home(session)
+        self.assertEqual([item["path"] for item in http.requests[before:]], [client.MENU])
 
-    def test_processes_filtered_by_party(self):
-        session, _ = self.session()
-        result = reads.list_processes(session)
-        self.assertEqual((result["returned"], result["recognized"]), (3, True))
-        found = reads.list_processes(session, "joao ficticio")
-        self.assertEqual([item["processNumber"] for item in found["processes"]], ["0000202-22.2024.8.25.0002"])
-        self.assertEqual(reads.list_processes(session, "0303")["returned"], 1)
-
-    def test_a_panel_without_the_entry_says_what_it_has(self):
-        session, _ = self.session()
+    def test_a_panel_without_frames_is_its_own_menu(self):
+        session, http = self.session()
         session.home = client.Page(session.home.url, '<a href="/tjnet/portaladv/outro.wsp">Outro</a>')
-        with self.assertRaises(reads.NotRecognized) as raised:
-            reads.list_intimacoes(session)
-        self.assertIn("Outro", str(raised.exception))
+        before = len(http.requests)
+        self.assertEqual(reads.home(session)["menu"], [{"label": "Outro", "path": "/tjnet/portaladv/outro.wsp"}])
+        self.assertEqual(http.requests[before:], [])
 
     def test_back_to_the_login_page_is_an_expired_session(self):
         session, http = self.session()
         http.routes[("GET", client.HOME)] = Response(302, headers={"location": "/portaldoadvogado/"})
         self.assertIsNone(client.refresh(client.PORTAL, session))
+
+
+NUMBER = "0000101-11.2025.8.25.0001"
+API = f"/api/v1/processos/{NUMBER}"
+DOCUMENT = "0f0e0d0c-0b0a-4909-8807-060504030201"
+
+
+def token(exp=4_000_000_000, user="Fulana"):
+    """A JWT shaped like the portal's (invented claims); only ``exp`` is read."""
+
+    def part(data):
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'HS256'})}.{part({'exp': exp, 'name': user, 'sub': CPF})}.assinatura-ficticia"
+
+
+def search_page(jwt):
+    return Response(text=fixture("synthetic_busca_processo.html").replace("JWT_PLACEHOLDER", jwt))
+
+
+PROCESS = {
+    "numeroUnico": NUMBER,
+    "classe": {"id": 7, "descricao": "Procedimento Comum Cível"},
+    "classeCNJ": {"id": 7, "descricao": "Procedimento Comum Cível"},
+    "materia": {"id": 1, "descricao": "Cível"},
+    "acao": {"id": 2, "descricao": "Indenização"},
+    "assuntos": [{"id": 1, "descricao": "Empréstimo consignado", "assuntoPrincipal": True}],
+    "competencia": {"id": 3, "descricao": "1ª Vara Cível de Exemplo", "comarca": {"id": 4, "descricao": "Exemplo"}},
+    "ultimoDestino": {"id": 5, "descricao": "Gabinete"},
+    "dataDistribuicao": "2025-03-01",
+    "dataJulgamento": None,
+    "valorCausa": 1000.5,
+    "virtual": True,
+    "sigiloso": False,
+    "processoPartes": [1, 2],
+}
+PARTIES = {
+    1: {
+        "tipo": {"id": 1, "descricao": "Autor"},
+        "parte": {
+            "nome": "MARIA FICTICIA",
+            "numeroCpfCnpj": CPF,
+            "email": "maria@exemplo.test",
+            "dataNascimento": "1970-01-01",
+            "nomeMae": "MAE FICTICIA",
+        },
+        "endereco": {"logradouro": "Rua Exemplo", "numero": "1"},
+        "advogados": [{"advogado": {"nome": "ADVOGADA EXEMPLO", "oab": "1234", "ufOab": "SE", "cpf": CPF}}],
+    },
+    2: {
+        "tipo": {"id": 2, "descricao": "Réu"},
+        "parte": {"razaoSocial": "BANCO EXEMPLO SA", "numeroCpfCnpj": "11222333000181"},
+        "advogados": [],
+    },
+}
+MOVEMENTS = [
+    {
+        "id": 10,
+        "data": "2025-03-01",
+        "hora": "09:00:00",
+        "texto": "Distribuído",
+        "anexos": True,
+        "tipoMovimento": {"descricao": "Distribuição"},
+        "destino": {"descricao": "Cartório"},
+    },
+    {
+        "id": 11,
+        "data": "2025-04-02",
+        "hora": "10:30:00",
+        "texto": "<b>Despacho</b> proferido",
+        "anexos": False,
+        "tipoMovimento": {"descricao": "Despacho"},
+        "tipoMovimentoCNJ": {"descricao": "Mero expediente"},
+    },
+]
+ATTACHMENTS = [
+    {
+        "id": 1,
+        "hash": DOCUMENT,
+        "nomeArquivo": "inicial.pdf",
+        "tipo": {"descricao": "Petição Inicial"},
+        "data": "2025-03-01",
+    }
+]
+
+
+def api_routes(jwt=None):
+    jwt = jwt or token()
+    page = f"<html><body><p>Processo {NUMBER}</p><p>{'Texto da petição inicial. ' * 40}</p></body></html>"
+    return routes(
+        {
+            ("GET", client.SEARCH_FORM): Response(text="<form></form>"),
+            ("POST", client.SEARCH): search_page(jwt),
+            ("GET", API): Response(text=json.dumps(PROCESS)),
+            ("GET", f"{API}/partes/1"): Response(text=json.dumps(PARTIES[1])),
+            ("GET", f"{API}/partes/2"): Response(text=json.dumps(PARTIES[2])),
+            ("GET", f"{API}/movimentos"): Response(text=json.dumps(MOVEMENTS)),
+            ("GET", f"{API}/movimentos/10/anexos"): Response(text=json.dumps(ATTACHMENTS)),
+            ("GET", f"/v1/documentos/{DOCUMENT}"): Response(text=page, headers={"content-type": "text/html"}),
+        }
+    )
+
+
+class ProcessTests(Base):
+    def session(self, answers=None):
+        http = FakeHttp(answers or api_routes())
+        return self.login(http), http
+
+    def test_process_parties_and_movements(self):
+        session, http = self.session()
+        result = process.get_process(session, NUMBER.replace("-", "").replace(".", ""))
+        self.assertEqual(result["number"], NUMBER)
+        self.assertEqual(
+            (result["class"], result["court"], result["district"]),
+            ("Procedimento Comum Cível", "1ª Vara Cível de Exemplo", "Exemplo"),
+        )
+        self.assertEqual(result["subjects"], [{"name": "Empréstimo consignado", "main": True}])
+        self.assertEqual(result["flags"], ["electronic"])
+        author, defendant = result["parties"]
+        self.assertEqual((author["pole"], author["role"], author["taxId"]), ("active", "Autor", "123.***.***-09"))
+        self.assertEqual(author["lawyers"], [{"name": "ADVOGADA EXEMPLO", "oab": "1234/SE"}])
+        self.assertEqual(
+            (defendant["pole"], defendant["name"], defendant["taxId"]),
+            ("passive", "BANCO EXEMPLO SA", "11222333000181"),
+        )
+        self.assertEqual([item["movementId"] for item in result["movements"]], [11, 10])  # newest first
+        self.assertEqual(result["movements"][0]["description"], "Despacho proferido")
+        self.assertEqual(result["movements"][0]["date"], "2025-04-02T10:30:00")
+        self.assertNotIn("documents", result)
+        shown = json.dumps(result, ensure_ascii=False)
+        for private in ("maria@exemplo.test", "1970-01-01", "MAE FICTICIA", "Rua Exemplo", "456.789", CPF):
+            self.assertNotIn(private, shown)
+        api = [item for item in http.requests if "jus.br/api" in item["url"]]
+        self.assertTrue(api)
+        for item in api:
+            self.assertTrue(item["headers"]["Authorization"].startswith("Bearer "))
+
+    def test_documents_are_listed_from_the_movements_that_have_files(self):
+        session, http = self.session()
+        result = process.get_process(session, NUMBER, include_documents=True)
+        self.assertEqual(result["documentCount"], 1)
+        self.assertEqual(
+            result["documents"][0],
+            {
+                "documentId": DOCUMENT,
+                "movementId": 10,
+                "name": "inicial.pdf",
+                "type": "Petição Inicial",
+                "date": "2025-03-01",
+            },
+        )
+        self.assertNotIn(f"{API}/movimentos/11/anexos", [item["path"] for item in http.requests])
+
+    def test_one_search_gives_the_token_for_every_read(self):
+        session, http = self.session()
+        process.get_process(session, NUMBER)
+        process.get_process(session, NUMBER)
+        (search,) = http.posts(client.SEARCH)
+        self.assertEqual(search["data"]["TMP_NPRO"], NUMBER)
+        self.assertEqual(search["data"]["g-recaptcha-response"], "")
+
+    def test_an_expiring_token_is_renewed_before_use(self):
+        session, http = self.session(api_routes(token(exp=1000)))
+        client.api_token(session, NUMBER, clock=lambda: 0)
+        client.api_token(session, NUMBER, clock=lambda: 1000 - client.TOKEN_MARGIN + 1)
+        self.assertEqual(len(http.posts(client.SEARCH)), 2)
+        self.assertEqual(client.token_expiry("nao-e-um-jwt"), 0.0)
+
+    def test_a_refused_token_gets_one_new_search(self):
+        answers = api_routes()
+        answers[("GET", API)] = [Response(401), Response(text=json.dumps(PROCESS))]
+        session, http = self.session(answers)
+        self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+        self.assertEqual(len(http.posts(client.SEARCH)), 2)
+
+    def test_a_search_without_the_viewer_link_is_not_found(self):
+        answers = api_routes()
+        answers[("POST", client.SEARCH)] = Response(text="<html><p>Processo não encontrado</p></html>")
+        session, _ = self.session(answers)
+        with self.assertRaises(NotFound):
+            process.get_process(session, NUMBER)
+
+    def test_a_search_answered_with_the_login_page_is_an_expired_session(self):
+        answers = api_routes()
+        answers[("POST", client.SEARCH)] = Response(302, headers={"location": client.ENTRY})
+        session, _ = self.session(answers)
+        with self.assertRaises(client.TjnetSessionExpired):
+            process.get_process(session, NUMBER)
+
+    def test_only_tjse_numbers_are_asked(self):
+        session, http = self.session()
+        before = len(http.requests)
+        for wrong in ("0000101-11.2025.8.26.0001", "123", "0000101-11.2025.4.05.0001"):
+            with self.subTest(wrong=wrong), self.assertRaises(InputError):
+                process.get_process(session, wrong)
+        with self.assertRaises(InputError):
+            process.read_documents(session, NUMBER, ["../etc/passwd"])
+        self.assertEqual(len(http.requests), before)
+
+    def test_api_guard(self):
+        allowed = (
+            f"{client.LEGACY_API}/processos/{NUMBER}",
+            f"{client.LEGACY_API}/processos/{NUMBER}/movimentos",
+            f"{client.LEGACY_API}/processos/{NUMBER}/movimentos/12/anexos",
+            f"{client.LEGACY_API}/processos/{NUMBER}/partes/3",
+            f"{client.DOCUMENT_API}/documentos/{DOCUMENT}",
+        )
+        for url in allowed:
+            self.assertEqual(client.api_guard(url), url)
+        refused = (
+            f"http://integracao-legado.tjse.jus.br/api/v1/processos/{NUMBER}",
+            f"https://materializacao-api.tjse.jus.br/v1/materializacoes/{NUMBER}",
+            f"{client.LEGACY_API}/processos/{NUMBER}/movimentos/12/integras",
+            f"{client.LEGACY_API}/processos/0000101-11.2025.8.26.0001",
+            f"{client.LEGACY_API}/processos/{NUMBER}?x=1",
+            f"{client.DOCUMENT_API}/documentos/{DOCUMENT}/../x",
+            f"https://exemplo.test/api/v1/processos/{NUMBER}",
+        )
+        for url in refused:
+            with self.subTest(url=url), self.assertRaises(client.UnsafeRequest):
+                client.api_guard(url)
+
+    def test_documents_are_read_and_saved_with_the_ciencia_block(self):
+        session, _ = self.session()
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        with mock.patch.dict(os.environ, {"JURISYNC_DOCUMENTS_DIR": folder}):
+            number, (read,), block = process.read_documents(session, NUMBER, [DOCUMENT])
+            self.assertEqual((number, read["documentId"], read["format"]), (NUMBER, DOCUMENT, "html"))
+            self.assertIn("Texto da petição inicial", read["text"])
+            self.assertEqual(block["estado"], ciencia.UNKNOWN)
+            self.assertIn("DJEN", block["aviso"])
+            saved = process.download_document(session, NUMBER, DOCUMENT)
+            self.assertEqual((saved["saved"], saved["savedAs"]), (True, "00001011120258250001_0f0e0d0c.html"))
+            self.assertEqual(saved["ciencia"]["estado"], ciencia.UNKNOWN)
+            self.assertTrue((Path(folder) / saved["savedAs"]).is_file())
 
 
 class ServerTests(Base):
@@ -392,13 +645,13 @@ class ServerTests(Base):
         with mock.patch.object(server, "sessions", pool):
             app = server.create_server()
             with self.assertRaises(ToolError) as raised:
-                asyncio.run(app.call_tool("tjnet_list_intimacoes", {}))
+                asyncio.run(app.call_tool("tjnet_get_panel", {}))
             self.assertIn("[code_required]", str(raised.exception))
             asyncio.run(app.call_tool("tjnet_verify_login_code", {"code": "4321"}))
-            result = asyncio.run(app.call_tool("tjnet_list_intimacoes", {}))
+            result = asyncio.run(app.call_tool("tjnet_get_panel", {}))
         self.assertFalse(result.is_error)
         self.assertEqual(len(http.posts(client.LOGIN)), 1)
-        self.assertEqual(result.structured_content["ciencia"]["estado"], ciencia.PENDING)
+        self.assertIn("Meus Processos", [entry["label"] for entry in result.structured_content["menu"]])
 
 
 if __name__ == "__main__":

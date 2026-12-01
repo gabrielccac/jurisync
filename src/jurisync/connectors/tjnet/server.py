@@ -1,11 +1,12 @@
-"""TJSE Portal da Advocacia (tjnet) MCP server. Read-only: the panel's menu, the intimações and processes lists.
+"""TJSE Portal da Advocacia (tjnet) MCP server. Read-only: the panel's menu and processes by number, with their
+documents.
 
 One portal (``tjse-portaladv``). The login (CPF + password + image CAPTCHA) mails a code to the lawyer: the first read
 answers ``code_required``, the user reads the code to the agent, ``tjnet_verify_login_code`` hands it over and the
 read is repeated; the password is not sent again while the code is awaited (``client.CODE_TTL``). The session then
 stays in memory (``SessionPool``) and its cookies in a private file per office (``client.session_file``), tried first
-after a restart so that it asks no new code while the portal still takes them. No intimação or process is opened: the
-lists are read as shown.
+after a restart so that it asks no new code while the portal still takes them. Processes are read through the API
+the portal opens to the lawyer (``process``); intimações are published in the DJEN (djen_* tools).
 """
 
 from typing import Annotated, Any
@@ -13,9 +14,10 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from jurisync import customers
-from jurisync.connectors.tjnet import client, reads
+from jurisync.connectors.tjnet import client, process, reads
 from jurisync.core import ciencia
-from jurisync.core.mcp import READ_ONLY, JurisyncServer, serve, tool_errors
+from jurisync.core.mcp import MAY_GIVE_CIENCIA, READ_ONLY, JurisyncServer, serve, tool_errors
+from jurisync.core.responses import fitted
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 
@@ -38,6 +40,8 @@ def call(read):
 
 def create_server():
     server = JurisyncServer("tjnet")
+    number_field = Field(description="TJSE CNJ number, with or without punctuation.", min_length=20, max_length=25)
+    document_field = Field(pattern=r"^[0-9a-f-]{36}$")
 
     @server.tool(
         name="tjnet_verify_login_code",
@@ -66,44 +70,67 @@ def create_server():
         return call(lambda session: {"success": True, "portal": client.PORTAL, **reads.home(session)})
 
     @server.tool(
-        name="tjnet_list_intimacoes",
-        title="List tjnet intimações",
+        name="tjnet_get_process",
+        title="Get TJSE process",
         description=(
-            "The intimações list of the TJSE Portal do Advogado as the portal shows it: per row processNumber (CNJ, "
-            "when the row has one) and its columns. No intimação or process is opened, so no ciência is given; "
-            f"ciencia.estado 'pendente' lists the processes with intimações waiting. {ciencia.NOTICE}. Read-only."
+            "One TJSE process: class, subjects, court, dates, flags, parties (pole, role, lawyers), newest movements "
+            "and, with include_documents, the documentId of each movement's files. Intimações are in the DJEN. "
+            "Read-only."
         ),
         annotations=READ_ONLY,
     )
-    def tjnet_list_intimacoes() -> dict[str, Any]:
-        return call(
-            lambda session: {
-                "success": True,
-                "portal": client.PORTAL,
-                **reads.list_intimacoes(session),
-                "notice": UNTRUSTED,
-            }
-        )
-
-    @server.tool(
-        name="tjnet_list_processes",
-        title="List tjnet processes",
-        description=(
-            "The processes list of the TJSE Portal do Advogado: per row processNumber (CNJ) and its columns. query "
-            "keeps rows holding those digits or words (a party name). Nothing is opened. Read-only."
-        ),
-        annotations=READ_ONLY,
-    )
-    def tjnet_list_processes(
-        query: Annotated[str | None, Field(description="Number digits or part of a party name.")] = None,
+    def tjnet_get_process(
+        process_number: Annotated[str, number_field],
+        include_documents: Annotated[bool, Field()] = False,
     ) -> dict[str, Any]:
         return call(
             lambda session: {
                 "success": True,
                 "portal": client.PORTAL,
-                **reads.list_processes(session, query),
+                **process.get_process(session, process_number, include_documents),
                 "notice": UNTRUSTED,
             }
+        )
+
+    @server.tool(
+        name="tjnet_read_documents",
+        title="Read TJSE documents",
+        description=f"Return the text of 1-5 documents of a TJSE process (documentId). {ciencia.NOTICE}.",
+        annotations=MAY_GIVE_CIENCIA,
+    )
+    def tjnet_read_documents(
+        process_number: Annotated[str, number_field],
+        document_ids: Annotated[
+            list[Annotated[str, document_field]], Field(min_length=1, max_length=process.MAX_DOCUMENTS)
+        ],
+    ) -> dict[str, Any]:
+        def read(session):
+            number, documents, block = process.read_documents(session, process_number, document_ids)
+            return {
+                "success": True,
+                "number": number,
+                "documents": documents,
+                **fitted(documents),
+                "ciencia": block,
+                "notice": UNTRUSTED,
+            }
+
+        return call(read)
+
+    @server.tool(
+        name="tjnet_download_document",
+        title="Download TJSE document",
+        description=(
+            f"Save one document of a TJSE process to the shared documents folder; returns savedAs. {ciencia.NOTICE}."
+        ),
+        annotations=MAY_GIVE_CIENCIA,
+    )
+    def tjnet_download_document(
+        process_number: Annotated[str, number_field],
+        document_id: Annotated[str, document_field],
+    ) -> dict[str, Any]:
+        return call(
+            lambda session: {"success": True, **process.download_document(session, process_number, document_id)}
         )
 
     return server
