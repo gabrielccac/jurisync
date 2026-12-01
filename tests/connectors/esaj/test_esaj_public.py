@@ -354,15 +354,25 @@ def test_a_long_search_stops_within_the_answer_budget_and_says_where_to_go_on(mo
     result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20)
     assert len(compact(result)) <= BUDGET
     assert 1 < len(asked) < 20 and result["returned"] == 25 * len(asked)
-    assert result["next"] == {"page": asked[-1] + 1, "offset": 0} and result["total"] == 500
+    assert result["next"] == {"page": asked[-1] + 1, "offset": 0, "check": printed(range(1, asked[-1] + 1))}
+    assert result["total"] == 500
     item = result["items"][0]
     assert item["parties"] == [{"pole": "active", "role": "Reqte", "name": "Pessoa Exemplo 0"}]
     assert "partes" not in item and "parte" not in item
     # next.page goes on from there; the last page ends the search.
     asked.clear()
-    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20, page=19)
+    check = printed(range(1, 19))
+    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 20, page=19, check=check)
     # The pages before are read again only to know the processes they already gave.
     assert asked == list(range(1, 21)) and result["next"] is None and result["returned"] == 50
+
+
+def printed(numbers, *extra):
+    """next.check of a search that listed every row of the pages ``numbers`` (``rows``) and then ``extra``."""
+    keys = [account.row_key(row) for number in numbers for row in rows(number)] + [
+        account.row_key(row) for row in extra
+    ]
+    return account.walked_check("parte", "Pessoa Exemplo", "1g", keys)
 
 
 def walk(monkeypatch, pages, max_pages):
@@ -403,7 +413,8 @@ def test_a_second_page_larger_than_the_first_is_cut_by_rows_and_next_gives_exact
 def test_a_first_page_too_large_for_one_answer_is_cut_too(monkeypatch):
     pages = {1: rows(1, padding=1500), 2: rows(2)}
     answers = walk(monkeypatch, pages, 1)
-    assert answers[0]["next"] == {"page": 1, "offset": answers[0]["returned"]} and answers[0]["returned"] < 25
+    shown = answers[0]["returned"]
+    assert answers[0]["next"] == {"page": 1, "offset": shown, "check": printed((), *pages[1][:shown])} and shown < 25
     assert given(answers) == expected(pages)
 
 
@@ -433,7 +444,8 @@ def test_a_page_the_portal_answers_again_past_the_end_ends_the_search(monkeypatc
 
     monkeypatch.setattr(account, "oab_answer", answer)
     monkeypatch.setattr(account, "LIST_PAUSE", 0)
-    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 5, page=3)
+    check = printed((1,), *rows(2, count=5))
+    result = account.search_processes(None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 5, page=3, check=check)
     assert result["returned"] == 0 and result["next"] is None
 
 
@@ -524,6 +536,58 @@ def test_get_process_without_a_login_stays_within_the_answer_budget(monkeypatch)
     # A small answer passes untouched.
     detail.update(fields={}, parties=[], movements=[], incidentes=[])
     assert "truncated" not in server.get_process("tjsp-esaj", NUMBER)
+
+
+def changing(monkeypatch, pages):
+    """The portal answering ``pages`` (page -> rows), which the test changes between calls."""
+
+    def answer(session, portal, adapter, term, page, application, kind, **options):
+        return pages.get(page, []), sum(len(page_rows) for page_rows in pages.values()), None
+
+    monkeypatch.setattr(account, "oab_answer", answer)
+    monkeypatch.setattr(account, "LIST_PAUSE", 0)
+    return lambda **arguments: account.search_processes(
+        None, "tjsp-esaj", "parte", "Pessoa Exemplo", "1g", 1, **arguments
+    )
+
+
+@pytest.mark.parametrize("change", ["in_at_the_top", "out_of_the_top", "out_of_the_cut_page"])
+def test_a_list_that_changed_between_calls_fails_instead_of_skipping_or_repeating_a_process(monkeypatch, change):
+    # Seen in review: next {page, offset} re-reads the pages before to dedupe, but a process leaving or coming in at
+    # the top between the calls shifted every row, and the next call skipped or repeated one.
+    from jurisync.core.errors import InputError
+
+    for padding in (120, 1500):  # next on a new page, and next inside a page cut by rows
+        pages = {1: rows(1, padding=padding), 2: rows(2, padding=padding), 3: rows(3, count=3)}
+        search = changing(monkeypatch, pages)
+        cursor = search()["next"]
+        assert cursor["check"] and len(cursor["check"]) == 12
+        if change == "in_at_the_top":
+            pages[1] = rows(9, count=1) + pages[1][:-1]
+        elif change == "out_of_the_top":
+            pages[1] = pages[1][1:] + pages[2][:1]
+        elif cursor["offset"]:  # the last row given, on the page next goes on
+            del pages[cursor["page"]][cursor["offset"] - 1]
+        else:  # the last row given, at the end of the page before
+            del pages[cursor["page"] - 1][-1]
+        with pytest.raises(InputError) as raised:
+            search(**cursor)
+        assert raised.value.code == "results_changed" and "do início" in raised.value.next_step, (change, padding)
+
+
+def test_a_list_that_did_not_change_goes_on_and_a_cursor_without_its_check_is_refused(monkeypatch):
+    from jurisync.core.errors import InputError
+
+    search = changing(monkeypatch, {1: rows(1, padding=1500), 2: rows(2)})
+    cursor = search()["next"]
+    assert search(**cursor)["items"][0]["codigo"] == f"P1X{cursor['offset']}"
+    for check in (None, "0" * 12, cursor["check"][:-1]):
+        with pytest.raises(InputError) as raised:
+            search(**{**cursor, "check": check})
+        assert raised.value.code == ("results_changed" if check == "0" * 12 else "invalid_input"), check
+    # Another term with the same cursor: the print covers the search too.
+    with pytest.raises(InputError, match="results changed"):
+        account.search_processes(None, "tjsp-esaj", "parte", "Outra Pessoa", "1g", 1, **cursor)
 
 
 def test_an_offset_out_of_a_page_is_refused():
@@ -681,3 +745,57 @@ def test_import_bundle_check_of_a_public_portal_writes_without_a_login_to_check(
     assert vault.values == {"ESCRITORIO_CPF": "00000000000"}
     assert any("tjsp-esaj: sem login" in line for line in said)
     assert any("removidos do cofre (portal sem login): TJSP_ESAJ_PASSWORD" in line for line in said)
+
+
+MIXED = """
+[tjsp-esaj]
+method = "public"
+
+[tjal-esaj]
+method = "{method}"
+secrets = {secrets}
+
+[env]
+optional = ["ESAJ_A1_P12", "ESAJ_A1_PIN"]
+"""
+PASSWORD = MIXED.format(method="password_totp", secrets='["TJAL_ESAJ_USERNAME", "TJAL_ESAJ_PASSWORD"]')
+CERTIFICATE = MIXED.format(
+    method="certificate_challenge", secrets='["ESAJ_A1_P12|PJE_A1_P12", "ESAJ_A1_PIN|PJE_A1_PIN"]'
+)
+
+
+def test_import_bundle_drops_the_e_saj_a1_when_the_e_saj_left_logs_in_with_a_password(office, monkeypatch, tmp_path):
+    # Seen in review: TJSP moved to "public" with TJAL on a password kept ESAJ_A1_P12/ESAJ_A1_PIN in the vault, the
+    # ESAJ_ prefix counting as shared with TJAL, which reads no certificate.
+    (office / "acme" / "portals.toml").write_text(PASSWORD, encoding="utf-8")
+    account = {"TJAL_ESAJ_USERNAME": "usuario-ficticio", "TJAL_ESAJ_PASSWORD": "senha-ficticia"}
+    vault = FakeVault({**account, "ESAJ_A1_PIN": "pin-ficticio"}, {"ESAJ_A1_P12": b"certificado-ficticio"})
+    said = import_into(monkeypatch, tmp_path, vault, {}, ["tjsp-esaj"], check=True)
+    assert vault.values == account and vault.files == {}
+    assert any("ESAJ_A1_P12" in line and "ESAJ_A1_PIN" in line for line in said if "removidos" in line)
+
+
+def test_import_bundle_keeps_the_e_saj_a1_while_an_e_saj_left_logs_in_with_the_certificate(
+    office, monkeypatch, tmp_path
+):
+    (office / "acme" / "portals.toml").write_text(CERTIFICATE, encoding="utf-8")
+    vault = FakeVault({"ESAJ_A1_PIN": "pin-ficticio"}, {"ESAJ_A1_P12": b"certificado-ficticio"})
+    import_into(monkeypatch, tmp_path, vault, {}, ["tjsp-esaj"], check=True)
+    assert vault.values == {"ESAJ_A1_PIN": "pin-ficticio"} and vault.files == {"ESAJ_A1_P12": b"certificado-ficticio"}
+
+
+@pytest.mark.parametrize(("profile", "kept"), [(PASSWORD, False), (CERTIFICATE, True)])
+def test_provisioning_stores_the_e_saj_a1_only_for_an_e_saj_on_the_certificate(office, profile, kept):
+    folder = office / "acme"
+    (folder / "portals.toml").write_text(profile, encoding="utf-8")
+    (folder / "a1.p12").write_bytes(b"certificado-ficticio")
+    env = {
+        "ESAJ_A1_P12": "a1.p12",
+        "ESAJ_A1_PIN": "pin-ficticio",
+        "TJAL_ESAJ_USERNAME": "usuario-ficticio",
+        "TJAL_ESAJ_PASSWORD": "senha-ficticia",
+    }
+    with credentials.scope("acme", {"JURISYNC_CUSTOMER": "acme"}):
+        plan = provision.plan_office("acme", env)
+        values, files = provision.vault_content(plan, env)
+    assert ("ESAJ_A1_PIN" in values, "ESAJ_A1_P12" in files) == (kept, kept)

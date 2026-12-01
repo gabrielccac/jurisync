@@ -117,9 +117,12 @@ def public_portal_name(customer):
     """A test of whether a variable configures only portals the customer declares without a login (method
     "public"): their user, password, certificate, PIN or TOTP, under the portal's prefix or its system's
     (``ESAJ_A1_P12``), even when [env] lists it or it is a per-portal setting (``TJSP_ESAJ_CERT``), never goes to the
-    vault. With no portal logging in at all, the shared A1 (``PJE_A1_P12`` and its PIN) has no reader either. A name a
-    portal with a login also reads stays."""
+    vault. With no portal logging in at all, the shared A1 (``PJE_A1_P12`` and its PIN) has no reader either. The A1
+    a system has for itself (``ESAJ_A1_P12`` and its PIN) stays only while a portal of that system logs in with a
+    certificate (the connector's rule, ``esaj.cas.uses_password``: a declared ``certificate_*`` method); a portal of it
+    with a password login does not keep it. A name a portal with a login also reads stays."""
     public, logins, public_prefixes, login_prefixes = set(), set(), set(), set()
+    public_systems, certificate_systems = set(), set()
     setups = customers.load_setup(customer) if customer else {}
     for key, setup in setups.items():
         config = portals.get(key)
@@ -127,8 +130,13 @@ def public_portal_name(customer):
         prefixes = {*config.env_prefixes, f"{config.system.upper()}_"}
         if setup.method == customers.PUBLIC:
             public, public_prefixes = public | names, public_prefixes | prefixes
+            public_systems.add(config.system.upper())
         else:
             logins, login_prefixes = logins | names, login_prefixes | prefixes
+            if setup.method.startswith("certificate"):
+                certificate_systems.add(config.system.upper())
+    for system in public_systems - certificate_systems:
+        public |= {f"{system}_A1_P12", f"{system}_A1_PIN"}
     if public and not login_prefixes:
         public |= {access.A1_FILE, access.A1_PIN}
     public -= logins

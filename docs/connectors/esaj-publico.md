@@ -36,8 +36,13 @@ precatórios.
   últimos itens; `truncated` resume em contagens (`textFields`, cada lista cortada como `{shown, total}`).
 - `esaj_search_processes` devolve as linhas no envelope de lista, com `parties` no formato comum. Lê a partir de
   `page` (linha `offset`) até `maxPages` páginas de 25. Cada linha é medida antes de entrar: uma página que não cabe
-  inteira no orçamento da resposta é cortada por linhas, e `next` traz `{"page": n, "offset": k}`, a primeira linha
-  não entregue, para a próxima chamada seguir exatamente dali (nenhuma linha perdida nem repetida). Um processo que o
+  inteira no orçamento da resposta é cortada por linhas, e `next` traz `{"page": n, "offset": k, "check": h}`, a
+  primeira linha não entregue, para a próxima chamada seguir exatamente dali (nenhuma linha perdida nem repetida).
+  `check` é uma impressão curta (12 hex do SHA-256 da busca e das linhas que o portal listou antes desse ponto), sem
+  dado de processo legível; `page`/`offset` só seguem uma busca junto com o `check` do mesmo `next`. Se a lista do
+  portal mudou entre as chamadas (um processo saiu ou entrou antes desse ponto), a releitura não bate com o `check` e
+  a tool responde o erro de entrada `[results_changed]` pedindo para refazer a busca do início, em vez de pular ou
+  repetir um processo. Um processo que o
   portal repete em qualquer página depois é entregue uma vez só; a chamada que começa depois da página 1 relê as
   páginas anteriores para saber o que já saiu (o `next` não carrega dado de processo). A busca só termina no fim do
   portal (página vazia ou a contagem atingida), nunca porque uma página só repetiu. Texto acima de 2.000 caracteres é

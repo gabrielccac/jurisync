@@ -373,9 +373,10 @@ def create_server(keys=None):
         offset: Annotated[
             int, Field(ge=0, le=account.PAGE_SIZE - 1, description="Rows of that page to skip, from next.offset.")
         ] = 0,
+        check: Annotated[str, Field(max_length=12, description="From next.check.")] = "",
     ) -> dict[str, Any]:
         def search(session):
-            return account.search_processes(session, portal, searchBy, term, instancia, maxPages, page, offset)
+            return account.search_processes(session, portal, searchBy, term, instancia, maxPages, page, offset, check)
 
         return public_call(portal, search, search)
 

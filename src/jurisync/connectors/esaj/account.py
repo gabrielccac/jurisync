@@ -8,11 +8,13 @@ consultations take the same search with ``dePesquisa``. The account's OABs come 
 are the public consultations: nothing in them opens an intimação or a document.
 """
 
+import hashlib
 import re
 import time
 import urllib.parse
 
 from jurisync.connectors.esaj import common, search
+from jurisync.core.errors import InputError
 from jurisync.core.responses import BUDGET, MARGIN, compact, listing
 
 MAX_LIST_PAGES = 40
@@ -373,12 +375,33 @@ def row_key(item):
     return (item["codigo"], item["processNumber"])
 
 
-def search_processes(session, portal, by, term, instancia="1g", max_pages=1, page=1, offset=0):
+CHECK_LENGTH = 12
+
+
+def results_changed():
+    return InputError(
+        "The portal's results changed since the call that gave next (a process left or came in before it): going "
+        "on would skip or repeat a process",
+        code="results_changed",
+        next_step="refaça a busca do início, sem page, offset e check.",
+    )
+
+
+def walked_check(by, term, instancia, keys):
+    """``next.check``: a short print (SHA-256, 12 hex) of the search and of the rows the portal listed up to the place
+    ``next`` points to, so the next call can tell the list did not change before it."""
+    text = "\n".join([by, instancia, term, *(f"{codigo}|{number}" for codigo, number in keys)])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:CHECK_LENGTH]
+
+
+def search_processes(session, portal, by, term, instancia="1g", max_pages=1, page=1, offset=0, check=None):
     """The consultation's search by ``by`` (a ``SEARCH_KEYS`` name) in one instance, from row ``offset`` of ``page``
     on, up to ``max_pages`` pages and only the rows that fit the answer budget: the rows esaj_list_processes gives
     (with ``parties``), without the incidents a row loads on demand. Every row is measured before it goes in, so a
-    page that does not fit whole is cut by rows; ``next`` is ``{"page": n, "offset": k}``, the first row not given,
-    so the next call goes on with exactly the rows left (none lost, none repeated). It needs no login."""
+    page that does not fit whole is cut by rows; ``next`` is ``{"page": n, "offset": k, "check": h}``, the first row
+    not given, so the next call goes on with exactly the rows left (none lost, none repeated). ``check`` prints the
+    rows listed before that place (``walked_check``): when the portal's list changed in between, the call fails with
+    ``results_changed`` instead of skipping or repeating a process. It needs no login."""
     if by not in SEARCH_KEYS:
         raise ValueError(f"searchBy must be one of {', '.join(SEARCH_KEYS)}")
     term = " ".join(str(term or "").split())
@@ -392,6 +415,9 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
         raise ValueError("page must be 1 or more")
     if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset < PAGE_SIZE:
         raise ValueError(f"offset must be between 0 and {PAGE_SIZE - 1}")
+    resuming = page > 1 or offset > 0
+    if resuming and not (isinstance(check, str) and re.fullmatch(rf"[0-9a-f]{{{CHECK_LENGTH}}}", check)):
+        raise InputError("page and offset go on a search only with the check of the same next", code="invalid_input")
     adapter = common.adapter_for(portal)
     available = consultations(adapter)
     if instancia not in available:
@@ -409,15 +435,21 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
     # A call that starts after page 1 reads the pages before it again to know which processes they gave, so next
     # carries only the place to go on (no client data) and a search walked through next gives the same rows, in the
     # same order, as one read with more pages.
-    seen = set()
+    # Every row listed so far, in the portal's order, for next.check.
+    seen, walked = set(), []
     for earlier in range(1, page):
         items, count, _response = read(earlier)
         total = count if total is None else total
         seen.update(row_key(item) for item in items)
+        walked.extend(row_key(item) for item in items)
         time.sleep(LIST_PAUSE)
     while True:
         items, count, _response = read(page)
         total = count if total is None else total
+        if resuming and page == first:
+            before = walked + [row_key(item) for item in items[:offset]]
+            if len(items) < offset or walked_check(by, term, instancia, before) != check:
+                raise results_changed()
         size, index = 0, 0
         while index < len(items):
             key = row_key(items[index])
@@ -430,9 +462,10 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
                 found.append(row)
                 used, size = used + length, size + length
             seen.add(key)
+            walked.append(key)
             index += 1
         if index < len(items):
-            more = {"page": page, "offset": index}
+            more = {"page": page, "offset": index, "check": walked_check(by, term, instancia, walked)}
             break
         largest = max(largest, size)
         # Only the portal's end (an empty page, or its count reached) ends the search, never a page whose rows were
@@ -442,7 +475,7 @@ def search_processes(session, portal, by, term, instancia="1g", max_pages=1, pag
             break
         if page - first + 1 >= max_pages or used + largest > room:
             # Not read: a page as large as the largest so far would not fit; the next call starts there.
-            more = {"page": page + 1, "offset": 0}
+            more = {"page": page + 1, "offset": 0, "check": walked_check(by, term, instancia, walked)}
             break
         page, offset = page + 1, 0
         time.sleep(LIST_PAUSE)
