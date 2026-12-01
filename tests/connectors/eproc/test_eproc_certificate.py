@@ -5,7 +5,7 @@ from unittest import mock
 from jurisync import portals
 from jurisync.connectors.eproc import certificate
 from jurisync.core.http import UnsafeUrlError
-from jurisync.core.session_pool import LoginFailed
+from jurisync.core.session_pool import LoginFailed, MissingLogin
 
 LOGIN = "https://eproc-sso.trf4.jus.br/realms/eproc/protocol/openid-connect/auth?scope=openid&state=s"
 BUTTON = "<button onclick=\"document.location.host = 'eproc-sso-certificado.trf4.jus.br';\"></button>"
@@ -840,6 +840,66 @@ class TjseTests(unittest.TestCase):
         for config, url in refused:
             with self.subTest(url=url), self.assertRaises(UnsafeUrlError):
                 certificate.require_login_url(config, url)
+
+    def run_without_authenticator(self, steps):
+        """The login with no authenticator configured: reading it raises, as ``configured_account`` does."""
+        session = FakeSession(steps)
+        missing = MissingLogin("The portal asks for a TOTP code: set TJSE_1G_2FA_DATA")
+        with (
+            mock.patch.dict("os.environ", {"PJE_A1_PIN": "pin"}, clear=True),
+            mock.patch.object(certificate, "portal_totp_account", side_effect=missing) as account,
+            mock.patch.object(certificate, "load_configured", return_value=("key", "cert", [])),
+            mock.patch.object(certificate, "client_certificate") as pem,
+        ):
+            pem.return_value.__enter__.return_value = "/tmp/a1.pem"
+            result = certificate.cert_login("tjse-1g", session=session)
+        return result, account
+
+    def test_a_court_that_opens_the_panel_after_the_certificate_needs_no_authenticator(self):
+        # TJSE opens the panel with the A1 alone: the authenticator is never read, so none has to be configured.
+        panel = "https://eproc1g.tjse.jus.br/eproc/controlador.php?acao=painel_adv_listar&hash=x"
+        proceed = (
+            '<form id="kc-x509-login-info" action="https://sso-cloud.tjse.jus.br:8443/realms/eproc/login-actions/'
+            'authenticate?s=1"><input type="hidden" name="login" value="Continuar"></form>'
+        )
+        steps = [
+            ("GET", "https://eproc1g.tjse.jus.br/eproc/", page(self.LOGIN, self.BUTTON)),
+            (
+                "GET",
+                "https://sso-cloud.tjse.jus.br:8443/",
+                page(self.LOGIN.replace(".jus.br/", ".jus.br:8443/"), proceed),
+            ),
+            ("POST", "https://sso-cloud.tjse.jus.br:8443/realms/eproc/login-actions/authenticate", page(panel)),
+        ]
+        result, account = self.run_without_authenticator(steps)
+        self.assertEqual(result[2], panel)
+        account.assert_not_called()
+
+    def test_the_panel_right_after_the_certificate_is_a_login_not_a_refusal(self):
+        panel = "https://eproc1g.tjse.jus.br/eproc/controlador.php?acao=painel_adv_listar&hash=x"
+        steps = [
+            ("GET", "https://eproc1g.tjse.jus.br/eproc/", page(self.LOGIN, self.BUTTON)),
+            ("GET", "https://sso-cloud.tjse.jus.br:8443/", page(panel)),
+        ]
+        result, account = self.run_without_authenticator(steps)
+        self.assertEqual(result[2], panel)
+        account.assert_not_called()
+
+    def test_a_code_asked_without_an_authenticator_names_the_missing_variable(self):
+        otp_form = (
+            '<form id="kc-otp-login-form" action="https://sso-cloud.tjse.jus.br/realms/eproc/login-actions/'
+            'authenticate?s=1"></form>'
+        )
+        steps = [
+            ("GET", "https://eproc1g.tjse.jus.br/eproc/", page(self.LOGIN, self.BUTTON)),
+            (
+                "GET",
+                "https://sso-cloud.tjse.jus.br:8443/",
+                page(self.LOGIN.replace(".jus.br/", ".jus.br:8443/"), otp_form),
+            ),
+        ]
+        with self.assertRaisesRegex(MissingLogin, "TJSE_1G_2FA_DATA"):
+            self.run_without_authenticator(steps)
 
     def test_a_certificate_without_a_user_in_the_realm_is_not_registered(self):
         for apostrophe in ("'", "&#39;", "&#x27;", "&apos;"):

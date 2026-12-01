@@ -59,18 +59,21 @@ sessions = SessionPool(login=authenticate, refresh=refresh_panel, close=lambda v
 
 
 def configured_portals():
-    """Eproc portals whose login is set in the current credentials; ``()`` when none is. An A3 portal is ready only
-    on the office's own computer: hosted, the token is not there (``a3.require_local``)."""
+    """Eproc portals whose login is set in the current credentials; ``()`` when none is. A certificate portal needs
+    the A1 only (its authenticator is read when the portal asks for a code); a password or A3 portal needs its
+    authenticator too. An A3 portal is ready only on the office's own computer: hosted, the token is not there
+    (``a3.require_local``)."""
 
     def ready(config):
         method = auth_method(config.key)
+        authenticator = config.env("2FA_DATA") or config.env("2FA_QR")
         if method == "a3_totp":
-            login = not credentials.tenant()
-        elif method.startswith("certificate"):
-            login = certificate.is_configured()
-        else:
-            login = config.env("USERNAME") and config.env("PASSWORD")
-        return (config.env("2FA_DATA") or config.env("2FA_QR")) and login
+            return authenticator and not credentials.tenant()
+        if method.startswith("certificate"):
+            # The A1 is the login; the authenticator is read only if the portal asks for a code after it (TJSE opens
+            # the panel with the certificate alone).
+            return certificate.is_configured()
+        return authenticator and config.env("USERNAME") and config.env("PASSWORD")
 
     return customers.profile_portals(key for key in portals.keys("eproc") if ready(portals.eproc(key)))
 
