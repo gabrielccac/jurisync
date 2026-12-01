@@ -38,10 +38,9 @@ from functools import lru_cache
 from pathlib import Path
 
 from cryptography import x509
-from cryptography.hazmat.primitives.serialization import Encoding
 
 from jurisync.core import credentials
-from jurisync.core.certificate import java_pkipath64, pkipath_encode
+from jurisync.core.certificate import java_pkipath64, pkipath64
 from jurisync.core.errors import NotEnabled
 
 log = logging.getLogger(__name__)
@@ -538,10 +537,7 @@ class A3Signer:
         return self.sign_digest_info(md5_digest_info(mensagem))
 
     def chain64(self):
-        import base64
-
-        blobs = [cert.public_bytes(Encoding.DER) for cert in self.chain]
-        return base64.b64encode(pkipath_encode(blobs)).decode("ascii")
+        return pkipath64(self.chain)
 
     def pkipath64(self):
         return java_pkipath64(self.chain)

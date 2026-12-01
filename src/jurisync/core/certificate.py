@@ -34,15 +34,21 @@ def pkipath_encode(certs_der):
     return b"\x30" + _der_length(len(body)) + body
 
 
+def pkipath64(certs, root_first=False):
+    """Base64 PkiPath of ``certs`` in their order, or reversed when ``root_first``."""
+    from cryptography.hazmat.primitives.serialization import Encoding
+
+    ordered = reversed(certs) if root_first else certs
+    return base64.b64encode(pkipath_encode([c.public_bytes(Encoding.DER) for c in ordered])).decode("ascii")
+
+
 def java_pkipath64(path):
     """Base64 of Java's ``CertPath.getEncoded("PkiPath")`` for a holder-first path: Java writes it root first.
 
     This is what PJeOffice sends as ``cadeiaCertificado``. A server decoding it with ``generateCertPath(.., "PkiPath")``
     gets the holder back at index 0; a holder-first encoding would give it the root CA instead.
     """
-    from cryptography.hazmat.primitives.serialization import Encoding
-
-    return base64.b64encode(pkipath_encode([c.public_bytes(Encoding.DER) for c in reversed(path)])).decode("ascii")
+    return pkipath64(path, root_first=True)
 
 
 def issuer_path(cert, chain):
