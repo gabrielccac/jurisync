@@ -329,39 +329,14 @@ def session_context(session, panel_html, panel_url, *, portal):
         session.close()
 
 
-def _first(mapping, *keys):
-    if not isinstance(mapping, dict):
-        return None
-    for key in keys:
-        value = mapping.get(key)
-        if value:
-            return value
-    return None
-
-
 def _panel_endpoint(panel, queue):
     action = QUEUE_KINDS.get(queue)
     if action is None:
         raise ValueError(f"queue must be one of {', '.join(QUEUE_KINDS)}")
-    if isinstance(panel, dict):
-        queues = _first(panel, "queues", "filas", "queueUrls", "queue_urls") or {}
-        value = queues.get(queue) if isinstance(queues, dict) else None
-        if isinstance(value, dict):
-            value = _first(value, "url", "href")
-        if value:
-            return value
-        advertised = panel.get("actions") or panel.get("queueActions") or {}
-        value = advertised.get(action) if isinstance(advertised, dict) else None
-        if isinstance(value, dict):
-            value = _first(value, "url", "href")
-        if value:
-            return value
-        value = panel.get(action)
-        if isinstance(value, dict):
-            value = _first(value, "url", "href")
-        if value:
-            return value
-    raise RuntimeError(f"Authenticated panel did not expose the {queue} queue")
+    endpoint = (panel.get("queues") or {}).get(queue) or (panel.get("actions") or {}).get(action)
+    if not endpoint:
+        raise RuntimeError(f"Authenticated panel did not expose the {queue} queue")
+    return endpoint
 
 
 def _state_endpoint(session, panel, queue, *, panel_url, portal):
