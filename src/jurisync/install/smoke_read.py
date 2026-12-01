@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from jurisync import registry
 from jurisync.core import ciencia, errors, intimacao
 from jurisync.core.mcp import error_text
+from jurisync.core.session_pool import REASONS
 
 LIST_PAGES = {"maxPages": 1}
 
@@ -69,7 +70,23 @@ COUNT_KEYS = frozenset(
         "panel", "menu",
     }
 )  # fmt: skip
-CODE = re.compile(r"[a-z][a-z0-9_]{1,39}")  # an error code or an exception's class name: never a portal's text
+# The codes a read may keep, all fixed by Jurisync: the login reasons (``session_pool.REASONS``), the tool error codes
+# (``core.errors``: its classes, ``describe`` and the codes connectors raise with) and this module's own. Any other
+# text in the shape of a code (``[x] y``) may be a portal's or a name: it becomes the step's fixed fallback.
+TOOL_CODES = frozenset(
+    {
+        "request_failed", "invalid_input", "not_found", "portal_error", "not_supported", "portal_unavailable",
+        "not_configured", "not_enabled", "writes_disabled", "not_available", "device_verified", "busy", "refused",
+        "local_error", "invalid_request", "process_not_found",
+    }
+)  # fmt: skip
+OWN_CODES = frozenset(
+    {
+        "tool_ausente", "nao_e_so_leitura", "sem_processo_na_lista", "ciencia_dada", "call_failed", "tool_error",
+        "read_failed",
+    }
+)  # fmt: skip
+KNOWN_CODES = frozenset(REASONS) | TOOL_CODES | OWN_CODES
 # Keys under which a list answer carries a process number, compared lowercased.
 NUMBER_KEYS = frozenset(
     {"processnumber", "process_number", "numeroprocesso", "numero_processo", "numero", "number", "processo", "process"}
@@ -132,9 +149,9 @@ def counts(answer):
 
 
 def code(text, fallback):
-    """The error code ``text`` starts with when it has the shape of one, else ``fallback`` (a fixed code)."""
+    """The error code ``text`` starts with when it is one of ``KNOWN_CODES``, else ``fallback`` (a fixed code)."""
     found = errors.code_of(text)
-    return found if CODE.fullmatch(found) else fallback
+    return found if found in KNOWN_CODES else fallback
 
 
 def _answer(result):
@@ -215,7 +232,7 @@ def saved(item):
     return {
         "tool": item.tool,
         "status": item.status,
-        "code": item.code if not item.code or CODE.fullmatch(item.code) else "tool_error",
+        "code": item.code if not item.code or item.code in KNOWN_CODES else "tool_error",
         "seconds": item.seconds,
         "counts": counts(item.counts) | {
             key: value for key, value in item.counts.items()

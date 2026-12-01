@@ -271,3 +271,25 @@ def test_compare_shows_a_read_that_changed():
     assert smoke.compare(saved("ok", ""), saved("falha", "portal_unavailable")) == [
         "trf5-1g fake_list: ok -> falha portal_unavailable"
     ]
+
+
+def test_a_code_shaped_text_that_is_not_a_known_code_becomes_the_fallback():
+    # "[x] y" from a portal or an exception: the bracket may carry a name or a number, never a Jurisync code.
+    for text in ("[fulana_de_tal] sem acesso", "[p1] x", "[oab12345] recusado", "Error executing tool t: [silva] y"):
+        assert smoke_read.code(text, "tool_error") == "tool_error"
+    hostile = smoke_read.Read("fake_list", "falha", "fulana_de_tal")
+    assert smoke_read.saved(hostile)["code"] == "tool_error"
+    assert smoke_read.saved(smoke_read.Read("fake_list", "falha", "otp_refused"))["code"] == "otp_refused"
+
+
+def test_every_fixed_code_is_known():
+    from jurisync.core import errors
+    from jurisync.core.session_pool import REASONS
+
+    classes, pending = set(), [errors.JurisyncError]
+    while pending:
+        current = pending.pop()
+        classes.add(current)
+        pending += current.__subclasses__()
+    assert {cls.code for cls in classes} | set(REASONS) <= smoke_read.KNOWN_CODES
+    assert smoke_read.code("[busy] outra chamada", "tool_error") == "busy"
