@@ -48,7 +48,7 @@ Todo login falho traz um motivo fixo (`core/session_pool.REASONS`) com a explica
 ## Portais novos (25 e 30/11)
 
 - Portais novos (25/11): `trt23-1g/2g`, `tjdft-2g`, `tjrs-2g`, `trf6-pje-1g/2g` e `tjba-eproc-1g`
-  (`connectors/portais-novos-2026-11-25.md`); `Portal.inherited` para processos que vieram de outro tribunal.
+  (`historico/portais-novos-2026-11-25.md`); `Portal.inherited` para processos que vieram de outro tribunal.
 - Portais de 30/11 (detalhes em `connectors/`):
   - STJ: listas no formato comum de intimações (`situacao`, `cienciaPendente`), validado com A1 (#57, `stj.md`).
   - JPe (`tjmg-jpe-2g`): login por certificado pela entrada `pe.tjmg.jus.br`, validado ao vivo; o PDPJ segue recusado
