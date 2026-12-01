@@ -26,7 +26,7 @@ from curl_cffi.requests.exceptions import RequestException
 from jurisync import portals
 from jurisync.connectors.pje.parsers import parse_process_number
 from jurisync.core.document_text import extract_document_text
-from jurisync.core.documents import MAX_DOCUMENT_BYTES, validate_document_ids
+from jurisync.core.documents import MAX_DOCUMENT_BYTES
 from jurisync.core.documents_dir import save_document
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request
 from jurisync.core.session_pool import SessionExpired
@@ -89,6 +89,11 @@ class Api:
             return self.get(path, params, label=label).json()
         except ValueError:
             raise RuntimeError(f"{label} did not return JSON") from None
+
+    def buckets(self):
+        return parse_buckets(
+            self.json(f"/paineladvogado/{self.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
+        )
 
     @property
     def claims(self):
@@ -228,9 +233,7 @@ def parse_buckets(items):
 def read_counters(session, portal, *, tree=False, bucket=None):
     """The panel's buckets with counts; ``tree`` lists the bodies of every non-empty bucket, ``bucket`` of one."""
     api = Api(session, portal)
-    buckets = parse_buckets(
-        api.json(f"/paineladvogado/{api.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
-    )
+    buckets = api.buckets()
     result = {
         "success": True,
         "portal": portal,
@@ -321,9 +324,7 @@ def read_inbox(session, portal, *, bucket=None, regions=None, filters=None, max_
     if unknown:
         raise ValueError(f"unknown inbox filter(s): {sorted(unknown)}")
     api = Api(session, portal)
-    buckets = parse_buckets(
-        api.json(f"/paineladvogado/{api.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
-    )
+    buckets = api.buckets()
     selected = _select_bucket(buckets, bucket)
     brief = dict(selected)
     if not selected["count"]:
@@ -397,9 +398,7 @@ def read_acervo(session, portal, *, regions=None, max_pages=25):
     dates; it shows no last movement.
     """
     api = Api(session, portal)
-    buckets = parse_buckets(
-        api.json(f"/paineladvogado/{api.user}/totalizadores", {"tipoPainelAdvogado": 0}, label="PJe panel")
-    )
+    buckets = api.buckets()
     selected = [b for b in buckets if any(word in b["label"].casefold() for word in ACERVO_BUCKETS)]
     if not selected:
         raise ValueError(f"PJe panel has no Acervo bucket; buckets on this portal: {[b['label'] for b in buckets]}")
@@ -723,8 +722,6 @@ def parse_details(process):
 # looked it up and read its record, parties and timeline again. Those are kept a few minutes per session; the
 # expedientes are read on every call, because opening a document or an act may register a ciência.
 MEMO_SECONDS = 180
-_memo = weakref.WeakKeyDictionary()  # session -> {process number: (time, process id, record, parties, timeline)}
-_memo_guard = threading.Lock()
 
 
 MEMO_PROCESSES = 20  # per session: a batch walking hundreds of processes keeps only the last ones
@@ -742,24 +739,30 @@ def memo_store(entries, number, entry):
         del entries[next(iter(entries))]
 
 
-def _recall(session, number):
-    with _memo_guard:
-        entry = _memo.get(session, {}).get(number)
-    if entry is None or time.monotonic() - entry[0] > MEMO_SECONDS:
-        return None
-    return copy.deepcopy(entry[1:])
+class SessionMemo:
+    """Processes kept per session for ``MEMO_SECONDS``, each as ``(time, *values)`` (see ``memo_store``)."""
+
+    def __init__(self):
+        self.entries = weakref.WeakKeyDictionary()
+        self.guard = threading.Lock()
+
+    def recall(self, session, number, seconds=MEMO_SECONDS):
+        """The values kept for ``number`` on ``session``, or None when there are none or older than ``seconds``."""
+        with self.guard:
+            entry = self.entries.get(session, {}).get(number)
+        if entry is None or time.monotonic() - entry[0] > seconds:
+            return None
+        return entry[1:]
+
+    def remember(self, session, number, *values):
+        try:
+            with self.guard:
+                memo_store(self.entries.setdefault(session, {}), number, (time.monotonic(), *values))
+        except TypeError:
+            pass  # a session that cannot be weakly referenced is not remembered
 
 
-def _remember(session, number, process_id, process, parties, raw):
-    try:
-        with _memo_guard:
-            memo_store(
-                _memo.setdefault(session, {}),
-                number,
-                (time.monotonic(), process_id, *copy.deepcopy((process, parties, raw))),
-            )
-    except TypeError:
-        pass  # a session that cannot be weakly referenced is not remembered
+_memo = SessionMemo()  # session -> {process number: (time, process id, record, parties, timeline)}
 
 
 def _process_id(api, number):
@@ -784,7 +787,7 @@ def search_process(
     canonical = "{}-{}.{}.{}.{}.{}".format(*parts)
     api = Api(session, portal)
     diagnostics = []
-    kept = _recall(session, canonical)
+    kept = copy.deepcopy(_memo.recall(session, canonical))
     if kept is not None:
         process_id, process, parties, raw = kept
     else:
@@ -809,8 +812,8 @@ def search_process(
             {"somenteDocumentosAssinados": "false", "buscarMovimentos": "true", "buscarDocumentos": "true"},
             label="PJe timeline",
         )
-        if parties is not None:
-            _remember(session, canonical, process_id, process, parties, raw)  # an incomplete read is not kept
+        if parties is not None:  # an incomplete read is not kept
+            _memo.remember(session, canonical, process_id, *copy.deepcopy((process, parties, raw)))
         parties = parties or {}
     truncated = len(raw) > MAX_TIMELINE
     raw = raw[:MAX_TIMELINE]
@@ -1006,19 +1009,11 @@ def fetch_document(api, process_id, document_id):
 
 
 def read_documents(process, document_ids, *, session, save=False):
-    """``documents.read_selected_documents`` for a KZ portal; ``process`` is the successful ``search_process`` result."""
+    """``documents.read_selected_documents`` for a KZ portal, which has already validated ``process`` and the ids."""
     from jurisync.connectors.pje.documents import _saved_name
 
     portal = process.get("portal")
-    config = portals.pje(portal)
     number = process.get("numero_processo")
-    if (
-        process.get("success") is not True
-        or not isinstance(number, str)
-        or not config.owns_number(parse_process_number(number))
-    ):
-        raise ValueError("A successful supported PJe process result is required")
-    validate_document_ids(document_ids)
     process_id = process.get("processo_id")
     if not isinstance(process_id, str) or not re.fullmatch(r"[0-9]+", process_id):
         raise ValueError("The adapter's numeric process ID is required")
