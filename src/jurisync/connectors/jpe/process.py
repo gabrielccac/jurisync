@@ -98,7 +98,7 @@ def communications(session, status="pendentes_leitura"):
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
     page = client.open_menu(session, parsers.COMMUNICATION_MENU[status])
-    table = parsers.find_grid(page.html, ("processo cnj",)) or parsers.find_grid(page.html, ("processo",))
+    table = parsers.find_grid(page.html, ("processo cnj",), ("processo",))
     if table is None:
         if re.search(r"nenhum (resultado|registro)", parsers.norm(parsers.text_of(parsers.soup_of(page.html)))):
             return {"status": status, "count": 0, "total": 0, "complete": True, "communications": []}
@@ -155,17 +155,9 @@ def _consulta(session):
     return client.open_menu(session, label)
 
 
-def _process_grid(page):
-    for required in (("processo cnj",), ("processo",), ("numero",)):
-        table = parsers.find_grid(page.html, required)
-        if table is not None:
-            return table
-    return None
-
-
 def _grid_page(page):
     """``([(item, row)], total, pager)`` of one page of the process grid."""
-    table = _process_grid(page)
+    table = parsers.find_grid(page.html, ("processo cnj",), ("processo",), ("numero",))
     if table is None:
         raise NotRecognized("JPe Consulta page has no process grid the connector recognizes")
     entries = []
