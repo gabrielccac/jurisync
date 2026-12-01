@@ -45,7 +45,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.responses import JSONResponse
-from starlette.routing import Mount, Route
+from starlette.routing import BaseRoute, Mount, Route
 
 from jurisync import registry
 from jurisync.core import calls, credentials, errors, guide, names
@@ -94,7 +94,7 @@ PORTAL_HELP = "Portal key of your office (the server instructions list them)."
 PORTAL_NOTE = "\nPortals of your office: "
 GROUP_LABELS = {registry.COURTS: "Tribunais"}
 # (tenant row, user e-mail) of the request, set by TenantGate.
-caller = contextvars.ContextVar("jurisync_caller", default=None)
+caller: contextvars.ContextVar[tuple[dict, str] | None] = contextvars.ContextVar("jurisync_caller", default=None)
 
 
 class NotEnabled(ToolError):
@@ -152,14 +152,14 @@ def offer(tool, field, offered, note=False):
         return None
     if "const" in field:
         return tool
-    shown = {"type": "string", "description": PORTAL_HELP}
+    shown: dict[str, object] = {"type": "string", "description": PORTAL_HELP}
     if field.get("default") in keys:
         shown["default"] = field["default"]
     schema = {**tool.input_schema, "properties": {**tool.input_schema["properties"], "portal": shown}}
     if "default" not in shown:
         # The connector's default is not this office's: the model has to name one of its portals.
         schema["required"] = [*(name for name in schema.get("required", []) if name != "portal"), "portal"]
-    update = {"input_schema": schema}
+    update: dict[str, object] = {"input_schema": schema}
     if note:
         update["description"] = (tool.description or "") + PORTAL_NOTE + ", ".join(offered) + "."
     return tool.model_copy(update=update)
@@ -229,7 +229,10 @@ class Office(MCPServer):
         served = await self.served()
         if not served:
             return f"{self.label}. Each tool name starts with its system."
-        label = lambda connector: SYSTEMS.get(connector, connector)  # noqa: E731
+
+        def label(connector: str) -> str:
+            return SYSTEMS.get(connector, connector)
+
         lines = [
             (
                 f"{self.label}: {', '.join(map(label, served))}. Each tool name starts with its system; you see only "
@@ -311,7 +314,8 @@ class Office(MCPServer):
         except BaseException as exc:
             cause = exc.__cause__ or exc
             error = type(cause).__name__
-            reason = cause.reason if getattr(cause, "reason", None) in REASONS else ""
+            reason = getattr(cause, "reason", None)
+            reason = reason if reason in REASONS else ""
             code = errors.code_of(str(exc)) if isinstance(exc, ToolError) else ""
             raise
         finally:
@@ -523,8 +527,8 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         RevocationOptions(enabled=True),
     )
     # The SDK's metadata plus RFC 9207: the redirect back to the client carries ``iss``.
-    metadata = build_metadata(issuer, None, registration, revocation)
-    metadata.authorization_response_iss_parameter_supported = True
+    server_metadata = build_metadata(issuer, None, registration, revocation)
+    server_metadata.authorization_response_iss_parameter_supported = True
     registrations = Throttle(max_failures=MAX_REGISTRATIONS)
 
     def replaced(route):
@@ -536,11 +540,11 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             endpoint = RegistrationLimit(route.app, registrations)
             return Route(REGISTRATION_PATH, endpoint=endpoint, methods=["POST", "OPTIONS"])
         if route.path == METADATA_PATH:
-            endpoint = cors_middleware(MetadataHandler(metadata).handle, ["GET", "OPTIONS"])
+            endpoint = cors_middleware(MetadataHandler(server_metadata).handle, ["GET", "OPTIONS"])
             return Route(METADATA_PATH, endpoint=endpoint, methods=["GET", "OPTIONS"])
         return route
 
-    routes = [
+    auth_routes = [
         replaced(route)
         for route in create_auth_routes(
             provider=provider,
@@ -549,10 +553,11 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             revocation_options=revocation,
         )
     ]
-    if {AUTHORIZATION_PATH, METADATA_PATH, REGISTRATION_PATH} - {route.path for route in routes}:
+    if {AUTHORIZATION_PATH, METADATA_PATH, REGISTRATION_PATH} - {route.path for route in auth_routes}:
         raise RuntimeError(
             "The MCP SDK no longer serves /authorize, /register or the metadata where the sign-in expects them"
         )
+    routes: list[BaseRoute] = [*auth_routes]
     routes += login_routes(provider, Throttle(), Throttle(max_failures=IP_MAX_FAILURES))
     routes.append(Route("/healthz", endpoint=healthz, methods=["GET"]))
     servers, closers = {}, []
@@ -574,7 +579,7 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
     routes += monitor.routes()
     # path name -> (Office, connectors it serves; None: all). Tool names already carry their connector, and Office
     # refuses a name served twice.
-    offices = {
+    offices: dict[str, tuple[Office, tuple[str, ...] | None]] = {
         name: (
             Office(
                 {name: server},

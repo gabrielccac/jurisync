@@ -14,6 +14,7 @@ import time
 import webbrowser
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import cast
 from urllib.parse import parse_qs
 
 FORMAT = "jurisync-credentials"
@@ -111,12 +112,14 @@ DONE = "<!doctype html><meta charset='utf-8'><title>Jurisync</title><p style='fo
 def passphrase_from_page(say, *, timeout=900, open_browser=True):
     """Ask for the passphrase on a one-use page bound to 127.0.0.1. Returns the passphrase."""
     token = secrets.token_urlsafe(18)
-    state = {"passphrase": None}
+    state: dict[str, str | None] = {"passphrase": None}
 
     class Handler(BaseHTTPRequestHandler):
         def _allowed(self):
             host = self.headers.get("Host", "")
-            return self.path == f"/{token}" and host == f"127.0.0.1:{self.server.server_address[1]}"
+            return (
+                self.path == f"/{token}" and host == f"127.0.0.1:{cast(tuple[str, int], self.server.server_address)[1]}"
+            )
 
         def _send(self, status, body):
             data = body.encode("utf-8")

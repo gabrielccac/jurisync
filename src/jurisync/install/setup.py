@@ -86,7 +86,7 @@ def qr_text(path):
     from PIL import Image
 
     with Image.open(path) as image:
-        codes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
+        codes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormats(zxingcpp.BarcodeFormat.QRCode))
     if len(codes) != 1:
         raise ValueError(f"Esperava um QR code na imagem, encontrei {len(codes)}")
     value = codes[0].text
@@ -666,8 +666,8 @@ def move_credentials_main(argv, *, say, clock=time.strftime):
     )
     args = parser.parse_args(argv)
     source = Path(args.arquivo or os.environ.get("JURISYNC_ENV_FILE") or customers.REPO_ROOT / ".env").expanduser()
-    target = customers.customer_env_path(args.name)
     customers.load_setup(args.name)  # an unknown office or a broken portals.toml fails before anything is touched
+    target = customers.customer_dir(args.name) / ".env"  # the office's own file, a valid name being checked above
     if not source.is_file():
         raise ValueError(f"{source} não existe")
     if source.resolve() == target.resolve():

@@ -128,7 +128,7 @@ def credential_ids(system, key, method):
     if connector.login:
         return tuple(filter(None, [fingerprint("account", *(credentials.env(name) for name in connector.login))]))
     portal = portals.get(key)
-    ids = [f"host:{portal.host}"]
+    ids: list[str | None] = [f"host:{portal.host}"]
     if method == "a3_totp":
         ids.append("certificate:a3")  # one token in the machine
     elif method.startswith("certificate"):
@@ -333,10 +333,13 @@ def login(target, read=False):
     if target.system == "pje":
         from jurisync.connectors.pje.process import authenticate
 
-        def fresh(key):
+        def pje_fresh(key):
             return authenticate(key)[0]  # the saved session would prove nothing about the login
 
+        fresh = pje_fresh
     pool = registry.get(target.system).pool()
+    if pool is None:  # targets() lists only portals of a connector with a pool, and services go above
+        raise RuntimeError(f"{target.system}: no session pool to log in with")
     if not read or target.system not in smoke_read.PLANS:
         pool.verify(target.key, fresh)
         return ()

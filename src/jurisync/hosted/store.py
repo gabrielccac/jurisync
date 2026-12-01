@@ -575,7 +575,7 @@ class Store:
 
         The operator's reports add these rows up however they group them; a call's own row never leaves SQLite.
         """
-        where, args = ["at >= ?"], [int(since)]
+        where, args = ["at >= ?"], list[int | str]([int(since)])
         if tenant:
             where.append("tenant = ?")
             args.append(tenant)
@@ -607,7 +607,7 @@ class Store:
         return self._counted("logins", "case when reason = '' then 'ok' else reason end", since, tenant)
 
     def _counted(self, table, what, since, tenant, condition=""):
-        where, args = ["at >= ?"], [int(since)]
+        where, args = ["at >= ?"], list[int | str]([int(since)])
         if tenant:
             where.append("tenant = ?")
             args.append(tenant)
