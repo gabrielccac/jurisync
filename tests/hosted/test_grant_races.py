@@ -1,6 +1,7 @@
 """One authorization code and one refresh token are redeemed once, even by two requests that read them together."""
 
 import asyncio
+import sqlite3
 import tempfile
 import threading
 import time
@@ -104,14 +105,32 @@ class GrantRaceTest(unittest.TestCase):
         record = self.code()
         self.store._run("update codes set record = ? where digest = ?", record.model_dump_json(), digest(record.code))
         self.store._run("pragma user_version = 1")
+        self.store._run("pragma wal_checkpoint(truncate)")
+        self.assertTrue(record.code.encode() in self.store.path.read_bytes())
         with Store(self.store.path) as store:
             self.assertNotIn("code", store.code(record.code)[1])
+            self.assertFalse(record.code.encode() in store.path.read_bytes())
+            wal = store.path.with_name(store.path.name + "-wal")
+            self.assertFalse(wal.exists() and record.code.encode() in wal.read_bytes())
             provider = Provider(store, "https://jurisync.example.test")
             client = OAuthClientInformationFull(client_id="cliente")
             loaded = asyncio.run(provider.load_authorization_code(client, record.code))
             self.assertEqual(loaded, record)
             issued = provider._exchange_code("cliente", loaded)
             self.assertIsNotNone(store.token(issued.access_token, "access"))
+
+    def test_code_loaded_before_the_user_loses_the_office_is_refused(self):
+        record = self.code()
+        client = OAuthClientInformationFull(client_id="cliente")
+        loaded = asyncio.run(self.provider.load_authorization_code(client, record.code))
+        self.assertIsNotNone(loaded)
+        # Model a code left behind by a previous version with nontransactional cleanup.
+        with Store(self.store.path) as operator:
+            operator._run("delete from users")
+        with self.assertRaises(TokenError) as refused:
+            self.provider._exchange_code("cliente", loaded)
+        self.assertEqual(refused.exception.error, "invalid_grant")
+        self.assertFalse(self.store._read("select 1 from tokens"))
 
     def test_a_refresh_token_rotates_once(self):
         first = self.provider._issue("cliente", "office-a", "user@office-a.test", ["jurisync"], None)
@@ -120,3 +139,12 @@ class GrantRaceTest(unittest.TestCase):
         self.assertEqual(len(issued), 1)
         self.assertEqual(refused, ["invalid_grant"])
         self.assertIsNotNone(self.store.token(issued[0].access_token, "access"))
+
+    def test_a_failed_refresh_issue_rolls_back_the_rotation(self):
+        first = self.provider._issue("cliente", "office-a", "user@office-a.test", ["jurisync"], None)
+        token = RefreshToken(token=first.refresh_token, client_id="cliente", scopes=["jurisync"])
+        self.store._run("create trigger reject_token before insert on tokens begin select raise(abort, 'test'); end")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.provider._exchange_refresh("cliente", token, [])
+        self.assertIsNotNone(self.store.token(first.access_token, "access"))
+        self.assertIsNotNone(self.store.token(first.refresh_token, "refresh"))

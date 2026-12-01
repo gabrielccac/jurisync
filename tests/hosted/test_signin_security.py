@@ -148,6 +148,32 @@ class SignInCase(unittest.TestCase):
 
 
 class BrowserBindingTest(SignInCase):
+    def test_revocation_after_password_verification_blocks_code_issuance(self):
+        email = "user@office-a.test"
+        credential = self.store.credential
+        with Store(self.store.path) as operator:
+            for revoke in (
+                lambda: operator.set_password(email, PASSWORD + "-nova"),
+                lambda: operator.add_user(email, "office-b", PASSWORD),
+                lambda: operator.remove_user(email),
+                lambda: operator.remove_tenant("office-a"),
+            ):
+                operator.add_user(email, "office-a", PASSWORD)
+                client = TestClient(self.app, base_url=BASE)
+                request_id, _ = self.authorize(client, self.register(client), pkce()[1])
+
+                def checked(email, password, revoke=revoke):
+                    found = credential(email, password)
+                    self.assertIsNotNone(found)
+                    revoke()
+                    return found
+
+                with mock.patch.object(self.store, "credential", checked):
+                    refused = self.submit(client, request_id)
+                self.assertEqual(refused.status_code, 400)
+                self.assertNotIn("location", refused.headers)
+                self.assertFalse(self.store._read("select 1 from codes"))
+
     def test_sign_in_and_code_exchange_survive_restarts(self):
         path = self.store.path
         verifier, challenge = pkce()
@@ -307,6 +333,18 @@ class SignInPageTest(SignInCase):
 class AllowedRedirectHostTest(SignInCase):
     environment = {REDIRECT_HOSTS_VAR: "app.example.test"}
 
+    def test_a_parked_callback_is_refused_after_the_host_is_removed(self):
+        callback = "https://app.example.test/cb"
+        browser = TestClient(self.app, base_url=BASE)
+        request_id, _ = self.authorize(browser, self.register(browser, callback), pkce()[1], redirect_uri=callback)
+        self.environment = {REDIRECT_HOSTS_VAR: ""}
+        with Store(self.store.path) as store:
+            with TestClient(self.build(store), base_url=BASE, cookies=browser.cookies) as restarted:
+                refused = self.submit(restarted, request_id)
+                self.assertEqual(refused.status_code, 400)
+                self.assertNotIn("location", refused.headers)
+                self.assertFalse(store._read("select 1 from codes"))
+
     def test_an_allowed_host_signs_in_with_the_warning(self):
         callback = "https://app.example.test/cb"
         client = TestClient(self.app, base_url=BASE)
@@ -333,6 +371,7 @@ class AvailabilityTest(SignInCase):
 
     def test_the_password_check_runs_off_the_event_loop(self):
         seen = []
+        check = self.store.credential
 
         def credential(email, password):
             try:
@@ -340,7 +379,7 @@ class AvailabilityTest(SignInCase):
                 seen.append("loop")
             except RuntimeError:
                 seen.append("thread")
-            return "office-a", "hash"
+            return check(email, password)
 
         client = TestClient(self.app, base_url=BASE)
         request_id, _ = self.authorize(client, self.register(client), pkce()[1])
@@ -762,18 +801,22 @@ class PasswordChangeTest(SignInCase):
         self.assertEqual(self.change(client, request_id, self.NEW).status_code, 400)
         self.assertEqual(self.store.authenticate(self.EMAIL, PASSWORD), "office-a")
 
-    def test_a_reset_or_removal_after_the_sign_in_voids_the_pending_change(self):
-        for revoke in (
-            lambda: self.store.set_password(self.EMAIL, "senha-do-operador-nova", must_change=True),
-            lambda: self.store.remove_user(self.EMAIL),
-        ):
-            self.store.add_user(self.EMAIL, "office-a", PASSWORD, must_change=True)
-            client = TestClient(self.app, base_url=BASE)
-            _, _, request_id, response = self.start(client)
-            self.assertEqual(response.status_code, 200)
-            revoke()
-            self.assertEqual(self.change(client, request_id, self.NEW).status_code, 400)
-            self.assertIsNone(self.store.authenticate(self.EMAIL, self.NEW))
+    def test_revocation_removes_a_pending_verified_password_change(self):
+        with Store(self.store.path) as operator:
+            for revoke in (
+                lambda: operator.set_password(self.EMAIL, "senha-do-operador-nova", must_change=True),
+                lambda: operator.add_user(self.EMAIL, "office-b", PASSWORD),
+                lambda: operator.remove_user(self.EMAIL),
+                lambda: operator.remove_tenant("office-a"),
+            ):
+                operator.add_user(self.EMAIL, "office-a", PASSWORD, must_change=True)
+                client = TestClient(self.app, base_url=BASE)
+                _, _, request_id, response = self.start(client)
+                self.assertEqual(response.status_code, 200)
+                revoke()
+                self.assertIsNone(self.store.pending(request_id))
+                self.assertEqual(self.change(client, request_id, self.NEW).status_code, 400)
+                self.assertIsNone(self.store.authenticate(self.EMAIL, self.NEW))
 
     def test_a_wrong_password_never_reaches_the_new_password_step(self):
         self.store.set_password(self.EMAIL, PASSWORD, must_change=True)

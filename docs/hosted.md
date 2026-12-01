@@ -49,25 +49,23 @@ stay for older setups.
 2. `/authorize` parks the request in SQLite for ten minutes and redirects to `/login`. The browser keeps a cookie
    tied to that request. The store keeps the state, PKCE challenge and any verified password-change step, with hashes
    of the request ID and cookie. A sign-in can continue after a restart or on another worker that uses the same store.
-   Completing it consumes the request and issues a code for the user's tenant in one transaction. No user is forced
-   to replace a password the operator set (`user add`,
-   `user password`, `provision apply`); any user may tick "Quero trocar minha senha" to choose a new one there. A new
-   password ends the user's other sign-ins and any authorization code not redeemed yet. A code issued before the
-   upgrade that added this (no `subject` stored) survives a password change; it lives five minutes, so this is a
-   window of the deploy only. `/register` takes 60
+   Completing it checks the current callback allowlist, then verifies the account, office and password hash in the
+   same transaction that consumes the request and issues the code. Any user may tick "Quero trocar minha senha"
+   to set a new password during sign-in. A password change, user removal or office move revokes the user's
+   verified requests, unused codes and tokens in the same transaction as the update. `/register` takes 60
    requests per address in 15 minutes, then answers 429 and logs `registration limit reached for address ...` in the
    journal (Claude and ChatGPT register from a few addresses of their own, so an onboarding wave shows there first).
 3. `/token` exchanges an unexpired code (PKCE checked by the SDK) for a one-hour access token and a 30-day refresh
    token. The code lasts five minutes and its redemption and both token inserts share a transaction, so two workers
-   can redeem it only once. The store clears expired OAuth state at startup and during regular housekeeping.
+   can redeem it only once, and only while the user still belongs to the code's office. The store clears expired
+   OAuth state at startup and during regular housekeeping.
    A refresh token rotates on use; a rotated one presented again is refused. More than
    `JURISYNC_REFRESH_REUSE_GRACE_SECONDS` (120) after its rotation, the office's history also gets one
    `refresh token reutilizado` line (client, seconds since the rotation; never the token) and the journal a warning.
    Only with `JURISYNC_REVOKE_REFRESH_REUSE=1` is every token of that sign-in revoked as well: it is off until the
    audit shows how Claude and ChatGPT behave in production (a client that retries late, or several workers sharing
    one token, would otherwise lose the whole connection). A refresh is refused once the user was removed or belongs to
-   another office. `user add` on an e-mail that already exists sets a new password (and moves it, with another
-   `--tenant`), so like any new password it ends that user's tokens and pending codes.
+   another office. Rotation and issuance share a transaction so that a concurrent revocation also ends the new pair.
 4. On each MCP request the SDK validates the token; `TenantGate` checks the tenant still exists and the token was
    issued for this resource (a token for `/tribunais/mcp` works only there, one for `/advbox/mcp` only there), then
    opens `credentials.scope(tenant, vault values)`. A URL answers 403 when none of its connectors is enabled for the
@@ -139,6 +137,10 @@ stay for older setups.
   counts another, so checking a token waits neither for a call being logged nor for a `/monitor/usage` over 90 days.
   The monitor's numbers are counted by SQLite (`Store.call_groups`, one row per office, system, portal, tool and
   user): the calls themselves never come into the server's memory.
+- The OAuth code migration discards legacy codes without a user, removes plaintext from the remaining code records,
+  rebuilds the database with `VACUUM` and forces `wal_checkpoint(TRUNCATE)` to clear old frames and flush the clean
+  pages to `store.sqlite`. If another reader prevents the checkpoint, close it and retry the startup. The migration
+  is marked complete only after the checkpoint succeeds.
 - What only changes with an office's vault entry or profile is worked out once and kept in memory
   (`access.OfficeCache`): the credentials scope, reused while the vault file (modification time, size, file id) and
   the profile's `portals.toml`/`settings.toml` (modification time, size) are the ones it was read under, and the

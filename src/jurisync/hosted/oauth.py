@@ -175,12 +175,14 @@ class Provider:
             row["client_id"], row["client_name"], AuthorizationParams.model_validate_json(row["params"]), user
         )
 
-    def complete(self, request_id, entry, email, tenant):
+    def complete(self, request_id, entry, email, tenant, current, new_password=None):
         """Issue the authorization code for a signed-in user and return where to send the browser.
 
         A request is used once: None when it is gone (expired, or completed by a parallel submit).
         """
         params = entry.params
+        if not redirect_allowed(params.redirect_uri, self.allowed_hosts):
+            return None
         code = secrets.token_urlsafe(32)
         record = AuthorizationCode(
             code=code,
@@ -193,7 +195,15 @@ class Provider:
             resource=params.resource,
             subject=email,
         )
-        if not self.store.finish_pending(request_id, code, tenant, record.model_dump(mode="json"), record.expires_at):
+        if not self.store.finish_pending(
+            request_id,
+            code,
+            tenant,
+            current,
+            record.model_dump(mode="json"),
+            record.expires_at,
+            new_password=new_password,
+        ):
             return None
         return construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state, iss=self.issuer)
 
@@ -256,16 +266,15 @@ class Provider:
 
     def _exchange_refresh(self, client_id, refresh_token, scopes):
         row = self.store.token(refresh_token.token, "refresh")
-        if row is None:
-            raise TokenError("invalid_grant", "refresh token expired or revoked")
-        if self.store.user_tenant(row["subject"]) != row["tenant"]:
-            # Removed, or moved to another office since the token was issued (a user's office always exists).
-            self.store.delete_pair(refresh_token.token)
-            raise TokenError("invalid_grant", "account no longer exists")
-        family = self.store.rotate(refresh_token.token)
-        if family is None:
-            raise TokenError("invalid_grant", "refresh token expired or revoked")
-        return self._issue(client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"], family)
+        if row is not None:
+            with self.store.transaction():
+                if self.store.user_tenant(row["subject"]) != row["tenant"]:
+                    self.store.delete_pair(refresh_token.token)
+                elif (family := self.store.rotate(refresh_token.token)) is not None:
+                    return self._issue(
+                        client_id, row["tenant"], row["subject"], scopes or row["scopes"], row["resource"], family
+                    )
+        raise TokenError("invalid_grant", "refresh token expired or revoked")
 
     def _revoke_reused(self, refresh_token):
         """An unknown refresh token may be one already rotated: the office's audit says so, and with
@@ -496,8 +505,7 @@ def login_routes(provider, throttle, address_throttle):
         email = html.escape(email, quote=True)
         return respond(CHANGE_PAGE, request_id, error, status_code, reason=reason, email=email, minimum=MIN_PASSWORD)
 
-    async def finish(request_id, entry, email, tenant):
-        target = await limits.in_control(provider.complete, request_id, entry, email, tenant)
+    def finish(request_id, target):
         if target is None:
             return EXPIRED
         response = RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})
@@ -529,13 +537,10 @@ def login_routes(provider, throttle, address_throttle):
             return change_page(request_id, email, "Servidor ocupado. Tente de novo em instantes.", 503)
         if same[0] is not None:
             return change_page(request_id, email, "Escolha uma senha diferente da atual.")
-        changed = await checked(provider.store.change_password, email, tenant, current, password)
-        if changed is None:
+        completed = await checked(provider.complete, request_id, entry, email, tenant, current, password)
+        if completed is None:
             return change_page(request_id, email, "Servidor ocupado. Tente de novo em instantes.", 503)
-        if not changed[0]:
-            return EXPIRED  # reset, moved or removed since the sign-in: that sign-in no longer counts
-        provider.store.log(tenant, email, "senha trocada pelo usuário")
-        return await finish(request_id, entry, email, tenant)
+        return finish(request_id, completed[0])
 
     async def parked(request: Request, request_id):
         return await limits.in_control(provider.pending, request_id, request.cookies.get(login_cookie(request_id)))
@@ -570,7 +575,8 @@ def login_routes(provider, throttle, address_throttle):
         if form.get("change") or await limits.in_control(provider.store.must_change, email):
             verified = await limits.in_control(provider.store.verify_pending, request_id, email, tenant, current)
             return change_page(request_id, email) if verified else EXPIRED
-        return await finish(request_id, entry, email, tenant)
+        target = await limits.in_control(provider.complete, request_id, entry, email, tenant, current)
+        return finish(request_id, target)
 
     return [
         Route(LOGIN_PATH, show, methods=["GET"]),
