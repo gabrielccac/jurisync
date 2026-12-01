@@ -1,10 +1,12 @@
 """Smoke test of the real logins: one login per configured portal and service, a check that the session is logged
-in, then the session closed. Nothing else is read, nothing is written and no ciência is given.
+in, then the session closed. Nothing else is read, nothing is written and no ciência is given; with ``--read``, each
+portal that logged in also answers a few tools that only read, on the same session (``install.smoke_read``).
 
     jurisync-smoke victor                      # every portal and service customers/victor configures
     jurisync-smoke                             # without a customer: the shared ~/.config/jurisync/.env
     jurisync-smoke victor --only trf1-1g,trf1-2g --save before.json
     jurisync-smoke victor --services           # ADVBOX and Juridiq too
+    jurisync-smoke victor --read --only trf5-1g  # after the login, counters, lists and one process cover
     jurisync-smoke --compare before.json after.json
 
 ADVBOX and Juridiq are left out unless asked for (``--services`` or by name in ``--only``): a new ADVBOX login can
@@ -39,13 +41,14 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from jurisync import customers, portals, registry
 from jurisync.core import certificate, credentials
 from jurisync.core.a3 import PinError
-from jurisync.core.session_pool import EXPLANATIONS, REFUSALS, login_reason
+from jurisync.core.session_pool import EXPLANATIONS, REASONS, REFUSALS, login_reason
+from jurisync.install import smoke_read
 
 TOTP_PERIOD = 30
 WAITS = 3  # waits for a new authenticator window before a target is skipped (a clock that keeps moving back)
@@ -82,6 +85,7 @@ SECRET_NAMES = (
     "*_PASSWORD", "*_SENHA", "*_PIN", "*_2FA_*", "*_TOTP*", "*_SECRET", "*_TOKEN", "*_KEY", "*_EMAIL", "*_USERNAME",
     "*_LOGIN", "*_CPF", "*_DEVICE_ID",
 )  # fmt: skip
+VARIABLE = re.compile(r"[A-Z][A-Z0-9_]*(?:\|[A-Z][A-Z0-9_]*)*")  # a variable name, or alternatives: never a value
 SESSION_FILES = {"advbox": "ADVBOX_SESSION_FILE", "juridiq": "JURIDIQ_SESSION_FILE"}
 
 
@@ -103,6 +107,8 @@ class Result:
     seconds: float = 0.0
     detail: str = ""
     category: str = ""  # one of CATEGORIES
+    reads: tuple = ()  # with --read, the smoke_read.Read of each step after an ok login
+    missing: tuple = ()  # the variables (names) still to set, for "credencial faltando"
 
 
 def fingerprint(kind, *values):
@@ -264,7 +270,12 @@ def missing(customer, found, only=()):
         lacking = {variable.strip() for group in setup.missing() for variable in group.split("|")}
         if lacking & set(credentials.ignored_shared[1]):
             detail += f"; estão no .env compartilhado, ignorado: jurisync-setup mover-credenciais {customer}"
-        results.append(Result(key, setup.method, "nao_testado", "login_missing", 0.0, detail, "credencial faltando"))
+        results.append(
+            Result(
+                key, setup.method, "nao_testado", "login_missing", 0.0, detail, "credencial faltando",
+                missing=tuple(setup.missing()),
+            )
+        )  # fmt: skip
     return results
 
 
@@ -311,11 +322,13 @@ def login_service(target):
             raise RuntimeError(f"{target.system}: no new session was written, so no login was proven")
 
 
-def login(target):
-    """One fresh login, the liveness check of its connector, then the session closed. Raises on failure."""
+def login(target, read=False):
+    """One fresh login, the liveness check of its connector, then the session closed. Raises on failure. With
+    ``read``, the reads of ``smoke_read`` on that session before it closes, returned (their failures are not the
+    login's)."""
     if target.system in SESSION_FILES:
         login_service(target)
-        return
+        return ()
     fresh = None
     if target.system == "pje":
         from jurisync.connectors.pje.process import authenticate
@@ -323,7 +336,17 @@ def login(target):
         def fresh(key):
             return authenticate(key)[0]  # the saved session would prove nothing about the login
 
-    registry.get(target.system).pool().verify(target.key, fresh)
+    pool = registry.get(target.system).pool()
+    if not read or target.system not in smoke_read.PLANS:
+        pool.verify(target.key, fresh)
+        return ()
+    built = smoke_read.server(target.system)
+    with pool.kept(target.key, fresh):
+        return tuple(smoke_read.read(built, target))
+
+
+def read_login(target):
+    return login(target, read=True)
 
 
 def otp_accounts(target):
@@ -413,7 +436,7 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code, clock=time.t
         windows = []
         try:
             with codes(spent) as windows:
-                attempt(target)
+                reads = tuple(attempt(target) or ())
         except Exception as error:  # noqa: BLE001 - every failure is a result of the smoke test
             if getattr(windows, "refused", None) is not None:
                 # The code was about to be made in a window already used (the clock moved back): nothing was sent.
@@ -439,11 +462,28 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code, clock=time.t
         finally:
             for account in accounts:
                 used.setdefault(account, set()).update(windows)
-        results.append(
-            Result(target.key, target.method, "ok", seconds=round(time.monotonic() - began, 1), category="ok")
-        )
+        seconds = round(time.monotonic() - began - sum(item.seconds for item in reads), 1)  # the login's own time
+        results.append(Result(target.key, target.method, "ok", seconds=seconds, category="ok", reads=reads))
         say(f"  ok ({results[-1].seconds} s)")
+        for item in reads:
+            say(f"  leitura {item.tool}: {item.status}{f' [{item.code}]' if item.code else ''} ({item.seconds} s)")
     return results
+
+
+def saved(result):
+    """What ``--save`` writes of a result: fixed codes, counts and times, never a text. ``detail`` (which may quote a
+    portal's message) is only shown on the terminal; a reason outside ``REASONS`` is saved as ``unexpected``."""
+    reason = result.reason if not result.reason or result.reason in REASONS else "unexpected"
+    return {
+        "target": result.target,
+        "method": result.method,
+        "status": result.status,
+        "reason": reason,
+        "seconds": result.seconds,
+        "category": result.category if result.category in CATEGORIES else "falha inesperada",
+        "reads": [smoke_read.saved(item) for item in result.reads],
+        "missing": [name for name in result.missing if VARIABLE.fullmatch(name)],
+    }
 
 
 def by_category(results):
@@ -466,6 +506,23 @@ def table(results):
     return "\n".join(lines)
 
 
+def read_table(results):
+    """One line per read step: the tool, its result, time, error code, counts and ciência states."""
+    lines = [f"{'alvo':22} {'tool':28} {'resultado':12} {'tempo':>7}  código / contagens / ciência"]
+    for result in results:
+        for item in result.reads:
+            counted = " ".join(f"{key}={value}" for key, value in item.counts.items())
+            states = f"ciência={','.join(item.ciencia)}" if item.ciencia else ""
+            notes = "  ".join(filter(None, [f"[{item.code}]" if item.code else "", counted, states]))
+            lines.append(f"{result.target:22} {item.tool:28} {item.status:12} {item.seconds:6.1f}s  {notes}")
+    return "\n".join(lines)
+
+
+def read_summary(results):
+    reads = [item.status for result in results for item in result.reads]
+    return f"Leitura: {reads.count('ok')} ok, {reads.count('falha')} falha, {reads.count('nao_testado')} não testada"
+
+
 def compare(before, after):
     """Lines for the targets whose method, status or reason changed between two saved runs."""
     old = {item["target"]: item for item in before["results"]}
@@ -479,6 +536,12 @@ def compare(before, after):
             lines.append(
                 f"{key}: {a['method']} {a['status']} {a['reason']} -> {b['method']} {b['status']} {b['reason']}"
             )
+        else:
+            steps = [{item["tool"]: (item["status"], item["code"]) for item in run.get("reads", ())} for run in (a, b)]
+            for tool in sorted(steps[0].keys() | steps[1].keys()):
+                old_step, new_step = (" ".join(run.get(tool, ("-", ""))).strip() for run in steps)
+                if old_step != new_step:
+                    lines.append(f"{key} {tool}: {old_step} -> {new_step}")
     return lines or ["sem diferenças de método ou resultado"]
 
 
@@ -501,6 +564,11 @@ def main(argv=None, *, say=print):
     parser.add_argument(
         "--services", action="store_true", help="inclui ADVBOX e Juridiq (o ADVBOX pode mandar um código por e-mail)"
     )
+    parser.add_argument(
+        "--read",
+        action="store_true",
+        help="depois do login, chama tools que só leem (contadores, listas, capa de um processo); nunca dão ciência",
+    )
     parser.add_argument("--save", type=Path, help="grava o resultado em JSON (sem valores de credenciais)")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("ANTES", "DEPOIS"), help="compara dois --save")
     args = parser.parse_args(argv)
@@ -522,21 +590,26 @@ def main(argv=None, *, say=print):
     say(f"{len(found)} login(s): {', '.join(target.key for target in found)}")
     if lacking:
         say(f"{len(lacking)} sem credencial (não serão tentados): {', '.join(result.target for result in lacking)}")
-    results = [*run(found, say=say), *lacking]
+    results = [*run(found, say=say, attempt=read_login if args.read else login), *lacking]
     say("")
     say(table(results))
+    if args.read:
+        say("")
+        say(read_table(results))
     say("")
     say(summary(results))
+    if args.read:
+        say(read_summary(results))
     if args.save:
         payload = {
-            "customer": args.customer,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "results": [asdict(result) for result in results],
+            "results": [saved(result) for result in results],
             "summary": by_category(results),
         }
         args.save.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         say(f"Resultado gravado em {args.save}")
-    return 0 if all(result.status == "ok" for result in results) else 1
+    reads_ok = all(item.status != "falha" for result in results for item in result.reads)
+    return 0 if reads_ok and all(result.status == "ok" for result in results) else 1
 
 
 if __name__ == "__main__":

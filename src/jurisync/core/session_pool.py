@@ -237,6 +237,7 @@ class SessionPool:
         self._locks = {}
         self._guard = threading.Lock()
         self._only = None  # the portals a local server offers; None logs in anywhere (hosted: the office decides)
+        self._kept = set()  # (tenant, portal) whose session ``kept`` holds: no new login there while it does
 
     def _wait(self, configured, name, default):
         return configured if configured is not None else _env_number(name, default)
@@ -342,6 +343,10 @@ class SessionPool:
         self._only = tuple(portals)
 
     def _new_login(self, key, portal, login=None):
+        with self._guard:
+            held = key in self._kept
+        if held:
+            raise LoginFailed(f"{portal}: the kept session is gone; no new login while it is kept")
         if self._only is not None and portal not in self._only:
             raise ValueError(
                 f"No login is configured for {portal} on this account; configured: {', '.join(self._only)}"
@@ -386,6 +391,35 @@ class SessionPool:
                 raise LoginFailed(f"{portal}: the login finished but the portal does not show a logged-in session")
         finally:
             self._close(value)
+
+    @contextmanager
+    def kept(self, portal, login=None):
+        """``verify``, then that session serves the block's calls on the portal. While the block runs the pool makes
+        no new login for this office and portal, whatever ``only`` says: a call that finds the session gone fails
+        instead of sending the credentials (or a code) again. Other offices and portals log in as always. The session
+        is closed at the end. For ``jurisync-smoke --read``, never for a running server."""
+        value = self.fresh_login(portal, login)
+        try:
+            checked = self._refresh(portal, value)
+            if checked is None:
+                raise LoginFailed(f"{portal}: the login finished but the portal does not show a logged-in session")
+        except BaseException:
+            self._close(value)
+            raise
+        key = (credentials.tenant(), portal)
+        with self._held(key):
+            self._discard(key)
+            self._entries[key] = (checked, self._clock(), credentials.signature())
+            with self._guard:
+                self._kept.add(key)
+        self._touch(key)
+        try:
+            yield
+        finally:
+            with self._held(key):
+                with self._guard:
+                    self._kept.discard(key)
+                self._discard(key)
 
     @contextmanager
     def session(self, portal):
