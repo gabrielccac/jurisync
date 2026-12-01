@@ -213,6 +213,9 @@ def desk_fields(key, page_number, lists=DESK_LISTS):
 
 
 class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
+    refresh_path = tjam.DESK
+    logged_in = staticmethod(tjam.is_logged_in_page)
+
     def _entry_url(self, session, config):
         for path in ("", "home.do"):  # the frameset, then the page it shows
             page = session.get(
@@ -232,9 +235,6 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
         state["entries"] = entries
         state["menu"] = {label: path for _section, label, path in reversed(entries)}
 
-    def refresh(self, portal, session):
-        return tjam.TjamAdapter.refresh(self, portal, session)
-
     def _menu(self, session, portal):
         self._entries(session, portal)
         return self._state(session)["menu"]
@@ -253,9 +253,7 @@ class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
         rows, total, number = [], None, 1
         while True:
             path, fields = desk_fields(key, number, lists)
-            response = self.request(session, portal, "POST", path, data=fields)
-            if response.status_code != 200:
-                raise RuntimeError(f"Projudi desk list failed (HTTP {response.status_code})")
+            response = base.ok(self.request(session, portal, "POST", path, data=fields), "desk list")
             page = parse_desk_page(parsers.decode(response.content), kind)
             if any(page["checked"].get(name) != value for name, value in radios.items()):
                 raise base.ProjudiParseError("Projudi desk answered another filter than the one asked")

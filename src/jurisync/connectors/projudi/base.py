@@ -56,6 +56,13 @@ def require_download_url(config, value):
     return require_url(value, hosts=allowed, label="Projudi download")
 
 
+def ok(response, label):
+    """The response when the portal answered 200; any other status raises ``RuntimeError``."""
+    if response.status_code != 200:
+        raise RuntimeError(f"Projudi {label} failed (HTTP {response.status_code})")
+    return response
+
+
 # --- A1 certificate -------------------------------------------------------------------------------------------------
 
 

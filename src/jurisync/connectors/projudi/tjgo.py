@@ -192,14 +192,23 @@ def _follow(session, config, response, *, cert=None):
     )
 
 
-def _login_get(session, config, url, **kwargs):
+def _send_raw(call, config, url, label, read_timeout, **kwargs):
+    """``call(url)`` (a session's ``get`` or ``post``) outside ``TjgoAdapter.request``, with ``send``'s timeouts."""
     return send(
-        lambda: session.get(
-            url, impersonate=impersonate_for(config), allow_redirects=False, timeout=LOGIN_TIMEOUTS, **kwargs
+        lambda: call(
+            url,
+            impersonate=impersonate_for(config),
+            allow_redirects=False,
+            timeout=(CONNECT_TIMEOUT, read_timeout),
+            **kwargs,
         ),
-        "login",
-        LOGIN_TIMEOUT,
+        label,
+        read_timeout,
     )
+
+
+def _login_get(session, config, url, **kwargs):
+    return _send_raw(session.get, config, url, "login", LOGIN_TIMEOUT, **kwargs)
 
 
 class TjgoAdapter(base.Adapter):
@@ -219,16 +228,8 @@ class TjgoAdapter(base.Adapter):
         if not any(cookie.name == SESSION_COOKIE for cookie in session.cookies.jar):
             raise RuntimeError("Projudi did not start a session")
         # Only asks for the certificate flow (no credential is sent), so a failed connection may be tried again.
-        started = send(
-            lambda: session.post(
-                config.url("LogOn"),
-                data={"PaginaAtual": "6"},
-                impersonate=impersonate_for(config),
-                allow_redirects=False,
-                timeout=LOGIN_TIMEOUTS,
-            ),
-            "login",
-            LOGIN_TIMEOUT,
+        started = _send_raw(
+            session.post, config, config.url("LogOn"), "login", LOGIN_TIMEOUT, data={"PaginaAtual": "6"}
         )
         location = started.headers.get("Location") or ""
         if started.status_code not in REDIRECTS or "hashFluxo" not in location:
@@ -256,16 +257,7 @@ class TjgoAdapter(base.Adapter):
         even to a live session, and a dropped one gets a 200 "sessão expirada" page."""
         config = portals.projudi(portal)
         try:
-            response = send(
-                lambda: session.get(
-                    config.url(tjgo_desk.HOME),
-                    impersonate=impersonate_for(config),
-                    allow_redirects=False,
-                    timeout=(CONNECT_TIMEOUT, LIST_TIMEOUT),
-                ),
-                "home page",
-                LIST_TIMEOUT,
-            )
+            response = _send_raw(session.get, config, config.url(tjgo_desk.HOME), "home page", LIST_TIMEOUT)
         except (RequestException, PortalTimeout):
             return None
         html = parsers.decode(response.content)
@@ -292,9 +284,7 @@ class TjgoAdapter(base.Adapter):
 
     def _page(self, response, label):
         """The decoded page of a 200 answer; a login form or "sessão expirada" means the session is gone."""
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi {label} failed (HTTP {response.status_code})")
-        html = parsers.decode(response.content)
+        html = parsers.decode(base.ok(response, label).content)
         if LOGIN_FIELDS.search(html) or tjgo_desk.is_expired(html):
             raise base.ProjudiSessionExpired("Projudi session expired")
         return html
@@ -444,12 +434,13 @@ class TjgoAdapter(base.Adapter):
             upcoming, complete = self._awaiting_publication(session, portal)
             if not complete:
                 problems.append("the Diário intimations awaiting publication could not be read in full")
-        except PortalTimeout as error:
+        except (PortalTimeout, base.ProjudiParseError) as error:
             upcoming = []
-            problems.append(str(error))
-        except base.ProjudiParseError:
-            upcoming = []
-            problems.append("the Diário intimations awaiting publication could not be read in full")
+            problems.append(
+                str(error)
+                if isinstance(error, PortalTimeout)
+                else "the Diário intimations awaiting publication could not be read in full"
+            )
         seen, items = set(), []
         portal_items = [
             {**item, "kind": "pendência do portal (aguardando leitura)"} for item in home["portal"]["items"]
@@ -563,18 +554,14 @@ class TjgoAdapter(base.Adapter):
         response = self.request(
             session, portal, "GET", "BuscaProcesso?PaginaAtual=9&PassoBusca=5&AJAX=AJAX", headers=XHR
         )
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi document index failed (HTTP {response.status_code})")
-        return parsers.parse_index(response.content)
+        return parsers.parse_index(base.ok(response, "document index").content)
 
     def movement_files(self, session, portal, movement_id):
         if not base.DOCUMENT_ID.fullmatch(movement_id or ""):
             raise ValueError("movement_id must be a numeric movement id from projudi_get_process")
         query = urllib.parse.urlencode({"AJAX": "ajax", "PaginaAtual": "8", "Id_Movimentacao": movement_id})
         response = self.request(session, portal, "GET", f"MovimentacaoArquivo?{query}", headers=XHR)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi movement files failed (HTTP {response.status_code})")
-        return parsers.parse_movement_files(response.content)
+        return parsers.parse_movement_files(base.ok(response, "movement files").content)
 
     def align_index(self, index, movements):
         return parsers.align_index(index, movements)

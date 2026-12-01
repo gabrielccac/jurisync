@@ -32,13 +32,11 @@ Safety rules:
 import re
 
 from curl_cffi import requests
-from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, legacy, parsers
-from jurisync.connectors.projudi.legacy import MissingCredentials
 from jurisync.core import tencent_captcha
-from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, log_request, require_url
+from jurisync.core.http import REDIRECTS, TIMEOUT, impersonate_for, log_request
 from jurisync.core.session_pool import LoginFailed, LoginRejected
 
 LOGIN_PAGE = "PaginaPrincipal.jsp"
@@ -57,13 +55,7 @@ CAPTCHA_ALERT = re.compile(r"captcha|verifica[cç][aã]o", re.I)
 
 def login_credentials(config):
     """``(login, password)``; raises before any request when one is missing."""
-    username = "".join(config.env("USERNAME").split())
-    password = config.env("PASSWORD")
-    missing = [config.env_name(name) for name, value in (("USERNAME", username), ("PASSWORD", password)) if not value]
-    if missing:
-        raise MissingCredentials(
-            f"precisa de login e senha da cliente: set {' and '.join(missing)} (Projudi {config.tribunal})"
-        )
+    username, password = legacy.require_credentials(config)
     if len(username) > MAX_FIELD or len(password) > MAX_FIELD:
         raise ValueError(f"{config.env_name('USERNAME')} and the password must have up to {MAX_FIELD} characters")
     return username, password
@@ -130,15 +122,10 @@ def check_login_answer(html):
 
 class TjbaAdapter(legacy.LegacyAdapter):
     flavor = "cnj-servlet"
+    refresh_path = LOGIN_PAGE  # HYPOTHESIS (no session seen): a logged-in page has no login form
 
-    def _follow(self, session, config, response):
-        return follow_redirects(
-            session,
-            response,
-            check=lambda url: require_url(url, hosts={config.host}, label="Projudi login redirect"),
-            rewrite=legacy.strip_path_params,
-            impersonate=impersonate_for(config),
-        )
+    def logged_in(self, html):
+        return not has_login_form(html)
 
     def login(self, portal, *, session=None, solve=tencent_captcha.solve):
         config = portals.projudi(portal)
@@ -162,19 +149,6 @@ class TjbaAdapter(legacy.LegacyAdapter):
         check_login_answer(parsers.decode(result.content))
         if self.refresh(portal, session) is None:
             raise RuntimeError("Projudi TJBA login did not reach an authenticated page")
-        return session
-
-    def refresh(self, portal, session):
-        """HYPOTHESIS (no session seen): a logged-in ``PaginaPrincipal.jsp`` has no login form."""
-        config = portals.projudi(portal)
-        try:
-            response = session.get(
-                config.url(LOGIN_PAGE), impersonate=impersonate_for(config), allow_redirects=False, timeout=TIMEOUT
-            )
-        except RequestException:
-            return None
-        if response.status_code != 200 or has_login_form(parsers.decode(response.content)):
-            return None
         return session
 
     def is_login_redirect(self, response):
