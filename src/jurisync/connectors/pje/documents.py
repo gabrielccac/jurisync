@@ -56,9 +56,9 @@ def read_selected_documents(process, document_ids, *, session, save=False):
         raise ValueError("Process number tribunal does not match the portal")
     validate_document_ids(document_ids)
     if config.kz:
-        from jurisync.connectors.pje import kz
+        from jurisync.connectors.pje import kz_documents
 
-        return kz.read_documents(process, document_ids, session=session, save=save)
+        return kz_documents.read_documents(process, document_ids, session=session, save=save)
     known = {}
     documents = list(process.get("document_inventory") or process.get("documentInventory") or [])
     documents.extend(

@@ -21,7 +21,7 @@ from datetime import date
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.pje import jsf, kz
+from jurisync.connectors.pje import jsf, kz_search
 from jurisync.connectors.pje.auth.sessions import is_authenticated
 from jurisync.connectors.pje.expedientes import SCROLLER_OTHER_PAGE
 from jurisync.connectors.pje.parsers import response_html
@@ -282,7 +282,7 @@ def read_pauta(session, portal, date_from, date_to, max_pages=MAX_PAGES):
         raise ValueError("dateFrom must not be after dateTo")
     config = portals.pje(portal)
     if config.kz:
-        return kz.read_pauta(session, portal, date_from, date_to, max_pages)
+        return kz_search.read_pauta(session, portal, date_from, date_to, max_pages)
     if config.pje1x:
         raise ValueError(f"{portal}: this PJe panel has no Pauta de audiência page")
     url = config.url(PAUTA_PATH)

@@ -23,7 +23,7 @@ from html import unescape
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.pje import jsf, kz, legacy
+from jurisync.connectors.pje import jsf, kz_inbox, legacy
 from jurisync.connectors.pje.acervo import CNJ_FIELDS, PANEL_SUFFIX
 from jurisync.connectors.pje.expedientes import NOTICE, PRAZO
 from jurisync.connectors.pje.parsers import response_html
@@ -675,7 +675,7 @@ def read_counters(portal, *, session=None, tree=False, bucket=None):
     if portals.pje(portal).pje1x:
         return _kz_call(portal, session, lambda s: legacy.read_counters(s, portal))
     if portals.pje(portal).kz:
-        return _kz_call(portal, session, lambda s: kz.read_counters(s, portal, tree=tree, bucket=bucket))
+        return _kz_call(portal, session, lambda s: kz_inbox.read_counters(s, portal, tree=tree, bucket=bucket))
     with _panel(portal, session) as panel:
         buckets = panel.open()
         result = {
@@ -717,7 +717,9 @@ def _read_inbox(portal, bucket, regions, filters, max_pages, session):
         return _kz_call(
             portal,
             session,
-            lambda s: kz.read_inbox(s, portal, bucket=bucket, regions=regions, filters=filters, max_pages=max_pages),
+            lambda s: kz_inbox.read_inbox(
+                s, portal, bucket=bucket, regions=regions, filters=filters, max_pages=max_pages
+            ),
         )
     with _panel(portal, session) as panel:
         selected = _select_bucket(panel.open(), bucket)

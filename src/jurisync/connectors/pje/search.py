@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from jurisync import portals
-from jurisync.connectors.pje import acervo, audiencias, jsf, kz, pericias
+from jurisync.connectors.pje import acervo, audiencias, jsf, kz_search, pericias
 from jurisync.connectors.pje.expedientes import ato_ciencia, ato_item, fetch_ato, fetch_expedientes
 from jurisync.connectors.pje.parsers import (
     detail_matches_process_number,
@@ -127,7 +127,7 @@ def _safe_page_url(candidate, detail_url):
 # get_process, read_documents and read_expediente_ato on one process each searched it and read its detail page
 # again (6-8 requests). The lookup and the detail page are kept a few minutes per session; the Expedientes tab is
 # read on every call, because opening a document or an act may register a ciência.
-_memo = kz.SessionMemo()  # session -> {process number: (time, lookup, detail page)}
+_memo = kz_search.SessionMemo()  # session -> {process number: (time, lookup, detail page)}
 
 
 def _recall(session, number):
@@ -147,7 +147,7 @@ def search_process(
 ):
     config = portals.pje(portal)
     if config.kz:
-        return kz.search_process(
+        return kz_search.search_process(
             session,
             process_number,
             raw_html_path,

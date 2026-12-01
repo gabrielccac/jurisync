@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from jurisync.connectors.pje import inbox, kz
+from jurisync.connectors.pje import inbox, kz_search
 from tools.anonymize import cnj_valid
 
 FIXTURES = Path(__file__).parent / "fixtures" / "real"
@@ -32,7 +32,7 @@ def valid_number(number):
 
 def test_kz_expedientes_page_reads_every_communication():
     page = fixture("trt3-1g_kz_expedientes.json")
-    items = kz.parse_expedientes(page["resultado"])
+    items = kz_search.parse_expedientes(page["resultado"])
     assert page["pagina"] == page["qtdPaginas"] == 3
     assert len(items) == page["tamanhoPagina"] == page["totalRegistros"] - 2 * page["tamanhoPagina"]
     assert len({item["expedienteId"] for item in items}) == len(items)
@@ -49,7 +49,7 @@ def test_kz_expedientes_page_reads_every_communication():
 
 def test_kz_pauta_hearings_have_date_process_and_status():
     page = fixture("trt15-1g_kz_pauta.json")
-    hearings = [kz.parse_hearing(item) for item in page["resultado"]]
+    hearings = [kz_search.parse_hearing(item) for item in page["resultado"]]
     assert len(hearings) == page["tamanhoPagina"] <= page["totalRegistros"]
     for hearing in hearings:
         assert valid_number(hearing["processNumber"])
