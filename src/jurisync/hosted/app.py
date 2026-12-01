@@ -52,6 +52,7 @@ from jurisync.core import calls, credentials, errors, guide, names
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, limits
+from jurisync.hosted.access import offered_portals
 from jurisync.hosted.monitor import Monitor
 from jurisync.hosted.oauth import (
     MAX_REGISTRATIONS,
@@ -131,15 +132,6 @@ def hosted_load(name):
     if connector.write_grant and "allow_writes" in parameters:
         options["allow_writes"] = True
     return connector.load(**options)
-
-
-def offered_portals(connector):
-    """The portals the current office has a login for; None for a connector without portals."""
-    spec = registry.CONNECTORS.get(connector)
-    if spec is None or not spec.portals():
-        return None
-    configured = getattr(importlib.import_module(spec.module), "configured_portals", None)
-    return tuple(configured()) if configured else spec.portals()
 
 
 def portal_field(server, name):

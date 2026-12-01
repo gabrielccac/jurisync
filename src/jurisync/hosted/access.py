@@ -13,6 +13,7 @@ The vault keeps the same variable names a local ``.env`` uses, so the connectors
 
 import hashlib
 import hmac
+import importlib
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -184,6 +185,15 @@ def check_login(portal):
 
 # Everything an office can test from the web area or `jurisync-hosted portal check`.
 SERVICES = registry.SERVICES
+
+
+def offered_portals(connector):
+    """The portals the current office has a login for; None for a connector without portals."""
+    spec = registry.CONNECTORS.get(connector)
+    if spec is None or not spec.portals():
+        return None
+    configured = getattr(importlib.import_module(spec.module), "configured_portals", None)
+    return tuple(configured()) if configured else spec.portals()
 
 
 def served_portals():
