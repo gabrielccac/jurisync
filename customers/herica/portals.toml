@@ -149,12 +149,12 @@ secrets = ["ESAJ_A1_P12|PJE_A1_P12", "ESAJ_A1_PIN|PJE_A1_PIN"]
 
 # Abaixo: QR ok, FALTA usuário e senha (eproc) ou CPF e senha (PJe com login próprio).
 [trf6-1g]
-method = "browser_totp"
-secrets = ["TRF6_USERNAME", "TRF6_PASSWORD", "TRF6_2FA_DATA|TRF6_2FA_QR"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRF6_2FA_DATA|TRF6_2FA_QR"]
 
 [trf6-2g]
-method = "browser_totp"
-secrets = ["TRF6_USERNAME", "TRF6_PASSWORD", "TRF6_2FA_DATA|TRF6_2FA_QR"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRF6_2FA_DATA|TRF6_2FA_QR"]
 
 [tjmg-1g]
 method = "certificate_mtls"
@@ -212,14 +212,114 @@ secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJPE_1G_2FA_DATA|TJPE_1G_2FA_QR"]
 method = "certificate_totp"
 secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TNU_2FA_DATA|TNU_2FA_QR"]
 
+[tjam-1g]
+method = "password_totp"
+secrets = ["TJAM_1G_USERNAME|TJAM_PROJUDI_USERNAME", "TJAM_1G_PASSWORD|TJAM_PROJUDI_PASSWORD"]
+
+[tjpr-projudi-1g]
+method = "password_totp"
+secrets = ["TJPR_PROJUDI_1G_USERNAME", "TJPR_PROJUDI_1G_PASSWORD", "TJPR_PROJUDI_1G_2FA_DATA|TJPR_PROJUDI_1G_2FA_QR"]
+
 [env]
 # The TJES 1G AWS WAF CAPTCHA is solved by a vision model on OpenRouter (core/awswaf.py).
 optional = ["OPENROUTER_API_KEY"]
 secrets = ["EASYJUR_EMAIL", "EASYJUR_PASSWORD", "CHATGURU_EMAIL", "CHATGURU_PASSWORD"]
 # Pinned values: A1 opt-ins and the OAB profile picked where the portal lists several.
-set = { TJPR_2G_USER_PROFILE = "GO022729", TJPR_1G_USER_PROFILE = "GO022729", TJSP_1G_USER_PROFILE = "SP527617", TJSP_2G_USER_PROFILE = "SP527617", TJGO_1G_USER_PROFILE = "GO22729", TJSC_1G_USER_PROFILE = "GO022729", TJSC_2G_USER_PROFILE = "GO022729" }
+set = { TJPE_2G_CERT = "true", TJMG_PJE_TR_CERT = "true", TJRJ_2G_CERT = "true", TJRS_2G_CERT = "true", TJMG_2G_CERT = "true", TRF6_CERT = "true", TJPR_2G_USER_PROFILE = "GO022729", TJPR_1G_USER_PROFILE = "GO022729", TJSP_1G_USER_PROFILE = "SP527617", TJSP_2G_USER_PROFILE = "SP527617", TJGO_1G_USER_PROFILE = "GO22729", TJSC_1G_USER_PROFILE = "GO022729", TJSC_2G_USER_PROFILE = "GO022729" }
 
 # TJMT 2G: PJe em pje2.tjmt.jus.br/pje2/ (cadastrado em 17/11). Mesmo A1 e mesmo autenticador do TJMT 1G (SSO nacional).
 [tjmt-2g]
 method = "certificate_totp"
 secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJMT_2G_2FA_DATA|TJMT_2G_2FA_QR"]
+
+# TJMG PJe (juizados, pje.tjmg.jus.br), 27/11/2026: mesmo A1 e autenticador do SSO nacional.
+[tjmg-pje-1g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJMG_PJE_1G_2FA_DATA|TJMG_PJE_1G_2FA_QR"]
+
+# Adicionados em 27/11/2026 a partir da lista de tribunais dela: mesmo A1 e autenticador do portal irmão.
+
+[tjmg-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJMG_2G_2FA_DATA|TJMG_2G_2FA_QR"]
+
+[tjrs-2g]
+method = "certificate_mtls"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJRS_2G_2FA_DATA|TJRS_2G_2FA_QR"]
+
+[tjrj-eproc-2g]
+method = "certificate_mtls"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJRJ_2G_2FA_DATA|TJRJ_2G_2FA_QR"]
+
+# Fora: Eproc TJMS: login com A1 não reconhecido pelo conector (27/11).
+
+[tjba-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJBA_2G_2FA_DATA|TJBA_2G_2FA_QR"]
+
+[tjpe-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJPE_2G_2FA_DATA|TJPE_2G_2FA_QR"]
+
+[tjdft-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJDFT_2G_2FA_DATA|TJDFT_2G_2FA_QR"]
+
+[trf5-tru]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "PJE_TRF5_TRU_2FA_DATA|PJE_TRF5_TRU_2FA_QR"]
+
+[trf5-legacy]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "PJE_TRF5_LEGACY_2FA_DATA|PJE_TRF5_LEGACY_2FA_QR"]
+
+[trf6-pje-1g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRF6_PJE_1G_2FA_DATA|TRF6_PJE_1G_2FA_QR"]
+
+[trf6-pje-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRF6_PJE_2G_2FA_DATA|TRF6_PJE_2G_2FA_QR"]
+
+[tjmg-pje-tr]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJMG_PJE_TR_2FA_DATA|TJMG_PJE_TR_2FA_QR"]
+
+[tjrj-1g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJRJ_PJE_1G_2FA_DATA|TJRJ_PJE_1G_2FA_QR"]
+
+# Fora: PJe TJRJ 2G: certificado sem cadastro no portal (27/11).
+
+# Eproc TJAL 1G (eproc1g.tjal.jus.br), 30/11/2026: A1 + autenticador do perfil Eproc/TJAL (TJAL_EPROC_*, prefixo legado).
+[tjal-eproc-1g]
+method = "certificate_mtls"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJAL_EPROC_2FA_DATA|TJAL_EPROC_2FA_QR"]
+
+# Projudi TJRR (projudi.tjrr.jus.br, Keycloak keycloak.tjrr.jus.br), 30/11/2026: mesmo CPF e senha do Projudi TJPR;
+# autenticador do perfil "PROJUDI TJRR" (TJRR_PROJUDI_*, prefixo legado). Login validado ao vivo em 30/11, mas o
+# portal foi ligado na main em 30/11; o download de arquivo ainda pode encerrar a sessão (visto em 30/11).
+[tjrr-1g]
+method = "password_totp"
+secrets = ["TJRR_1G_USERNAME", "TJRR_1G_PASSWORD", "TJRR_1G_2FA_DATA|TJRR_1G_2FA_QR|TJRR_PROJUDI_2FA_QR"]
+
+# Fora: Eproc TJSE 1G/2G (eproc1g/eproc2g.tjse.jus.br), 01/12/2026: o Keycloak do TJSE aceita o A1 e responde
+# "X509 certificate authentication's failed. Invalid user": nenhum usuário com o CPF dela nesse Eproc (cadastro no
+# tribunal). Descomentar depois do cadastro.
+# [tjse-1g]
+# method = "certificate_mtls"
+# secrets = ["PJE_A1_P12", "PJE_A1_PIN"]
+#
+# [tjse-2g]
+# method = "certificate_mtls"
+# secrets = ["PJE_A1_P12", "PJE_A1_PIN"]
+
+# JPe TJMG 2º grau (pe.tjmg.jus.br), 01/12/2026: login com o A1 assinando o desafio do loginCertificado.
+[tjmg-jpe-2g]
+method = "certificate_challenge"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN"]
+
+# Portal do Advogado do TJSE (tjnet), 01/12/2026: CPF + senha (o mesmo par do Projudi TJPR/TJRR) + código por e-mail.
+[tjse-portaladv]
+method = "password_email"
+secrets = ["TJSE_PORTALADV_USERNAME", "TJSE_PORTALADV_PASSWORD"]
