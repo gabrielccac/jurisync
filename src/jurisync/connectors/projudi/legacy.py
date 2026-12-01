@@ -16,11 +16,12 @@ import re
 import urllib.parse
 
 from bs4 import BeautifulSoup
+from curl_cffi.requests.exceptions import RequestException
 
 from jurisync import portals
 from jurisync.connectors.projudi import base, parsers
 from jurisync.core.errors import NotSupported
-from jurisync.core.http import REDIRECTS
+from jurisync.core.http import REDIRECTS, TIMEOUT, follow_redirects, impersonate_for, require_url
 from jurisync.core.session_pool import MissingLogin
 
 # The page the portal serves for a dropped session says "A sessao expirou". Every logged-in TJAM page also carries
@@ -61,6 +62,18 @@ class DocumentsBlocked(NotSupported):
         "não repita neste portal: as rotas de documento dele não foram validadas. Os dados do processo seguem "
         "disponíveis; avise o usuário se ele precisava do documento."
     )
+
+
+def require_credentials(config, normalize=lambda value: "".join(value.split())):
+    """``(login, password)``, the login as ``normalize`` writes it; raises before any request when one is missing."""
+    username = normalize(config.env("USERNAME"))
+    password = config.env("PASSWORD")
+    missing = [config.env_name(name) for name, value in (("USERNAME", username), ("PASSWORD", password)) if not value]
+    if missing:
+        raise MissingCredentials(
+            f"precisa de login e senha da cliente: set {' and '.join(missing)} (Projudi {config.tribunal})"
+        )
+    return username, password
 
 
 def session_expired(html):
@@ -139,9 +152,44 @@ def parse_process(html, number):
 
 
 class LegacyAdapter(base.Adapter):
-    """Shared reads; a subclass supplies ``login``, ``refresh`` and ``menu_labels``."""
+    """Shared reads; a subclass supplies ``login``, ``menu_labels`` and, for ``refresh``, the page a live session
+    opens (``refresh_path``) and how it looks (``logged_in``)."""
 
     menu_labels = ("Busca Processual Simples",)
+    refresh_path = ""
+
+    def logged_in(self, html):
+        raise NotImplementedError
+
+    def _hosts(self, config):
+        """The hosts a login redirect may lead to."""
+        return {config.host}
+
+    def _follow(self, session, config, response, *, cert=None):
+        hosts = self._hosts(config)
+        return follow_redirects(
+            session,
+            response,
+            check=lambda url: require_url(url, hosts=hosts, label="Projudi login redirect"),
+            rewrite=strip_path_params,
+            cert=cert,
+            impersonate=impersonate_for(config),
+        )
+
+    def refresh(self, portal, session):
+        config = portals.projudi(portal)
+        try:
+            response = session.get(
+                config.url(self.refresh_path),
+                impersonate=impersonate_for(config),
+                allow_redirects=False,
+                timeout=TIMEOUT,
+            )
+        except RequestException:
+            return None
+        if response.status_code != 200 or not self.logged_in(parsers.decode(response.content)):
+            return None
+        return session
 
     def is_login_redirect(self, response):
         """Any redirect off the portal host (an SSO) or to a login entry means the session is gone."""
@@ -163,25 +211,24 @@ class LegacyAdapter(base.Adapter):
                 raise base.ProjudiParseError("Projudi rejected a navigation link (_tj) for this session")
         return response
 
-    def _get_page(self, session, portal, url):
+    def _load_page(self, session, portal, url, method="GET", label="page", **kwargs):
+        """``(final url, page)`` of a portal URL that must answer 200."""
         config = portals.projudi(portal)
         base.require_portal_url(config, url)
-        response = self.request(session, portal, "GET", url[len(config.base_url) :])
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi page failed (HTTP {response.status_code})")
+        response = base.ok(self.request(session, portal, method, url[len(config.base_url) :], **kwargs), label)
         return response.url or url, parsers.decode(response.content)
 
     def _frame_pages(self, session, portal):
         """The portal root and the frames it points at, as ``[(url, html)]``."""
         config = portals.projudi(portal)
-        pages = [self._get_page(session, portal, config.base_url)]
+        pages = [self._load_page(session, portal, config.base_url)]
         for frame in soup(pages[0][1]).find_all(["frame", "iframe"], src=True):
             if len(pages) >= MAX_FRAME_PAGES:
                 break
             url = strip_path_params(urllib.parse.urljoin(pages[0][0], frame["src"]))
             if not url.startswith(config.base_url) or FORBIDDEN_LINK.search(url):
                 continue
-            pages.append(self._get_page(session, portal, url))
+            pages.append(self._load_page(session, portal, url))
         return pages
 
     def _menu_page(self, session, portal, labels):
@@ -189,7 +236,7 @@ class LegacyAdapter(base.Adapter):
         for page_url, html in self._frame_pages(session, portal):
             for text, url in page_links(html, page_url):
                 if url.startswith(config.base_url) and any(label.casefold() in text.casefold() for label in labels):
-                    return self._get_page(session, portal, url)
+                    return self._load_page(session, portal, url)
         raise base.ProjudiParseError(f"Projudi menu has none of the links {', '.join(labels)} for this session")
 
     def open_process(self, session, portal, process_number):
@@ -204,13 +251,11 @@ class LegacyAdapter(base.Adapter):
         base.require_portal_url(config, action)
         arguments = {"data": fields} if method == "post" else {"params": fields}
         response = self.request(session, portal, method.upper(), action[len(config.base_url) :], **arguments)
-        if response.status_code != 200:
-            raise RuntimeError(f"Projudi process search failed (HTTP {response.status_code})")
-        result = parsers.decode(response.content)
+        result = parsers.decode(base.ok(response, "process search").content)
         if not DATE.search(result):  # a result list: open the one entry that carries this number, once
             for text, link in page_links(result, response.url or url):
                 if process_number in text and link.startswith(config.base_url):
-                    result = self._get_page(session, portal, link)[1]
+                    result = self._load_page(session, portal, link)[1]
                     break
         return parse_process(result, process_number)
 
