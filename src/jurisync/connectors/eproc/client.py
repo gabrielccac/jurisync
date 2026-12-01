@@ -153,9 +153,7 @@ def require_route(value, actions=READ_ACTIONS, *, ajax=False, portal):
         label="eproc",
         allow_fragment=False,
     )
-    query = parse_qs(urlsplit(value).query)
-    key = "acao_ajax" if ajax else "acao"
-    action = query.get(key, [""])[0]
+    action = _route_action(value, ajax=ajax)
     if action not in actions:
         raise RuntimeError(f"Unexpected eproc read action: {action or 'missing'}")
     return value

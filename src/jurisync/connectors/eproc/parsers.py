@@ -227,20 +227,17 @@ def _process_row(row, base_url):
 
 
 def parse_process_list(html, base_url):
+    return parse_process_list_page(html, base_url)["items"]
+
+
+def parse_process_list_page(html, base_url):
+    """Return list items with pagination evidence from the returned form."""
     soup = BeautifulSoup(html, "html.parser")
     items = [
         item
         for row in soup.select("table.infraTable tr.infraTrClara, table.infraTable tr.infraTrEscura")
         if (item := _process_row(row, base_url))
     ]
-    # Keep the historical list return for callers that already consume it.
-    return items
-
-
-def parse_process_list_page(html, base_url):
-    """Return list items with pagination evidence from the returned form."""
-    items = parse_process_list(html, base_url)
-    soup = BeautifulSoup(html, "html.parser")
     return {"items": items, "pagination": _list_pagination(soup, items), "diagnostics": []}
 
 
