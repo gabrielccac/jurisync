@@ -982,7 +982,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         )
         process, files = parse_process_page(page, process_number)
         process["instance"] = "1"
-        process["parties"] = self._parties(session, portal, page_url, page)
+        process["parties"] = self._tab(session, portal, page_url, page, "tabPartes", parse_parties) or []
         self._opened(session, process_number, files, page, (page_url, page))
         return process
 
@@ -1019,7 +1019,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         state = self._process_files(session)
         if state.get("page"):
             page_url, page = state["page"]
-            for name, value in self._tab(session, portal, page_url, page, "tabDadosProcesso").items():
+            for name, value in (self._tab(session, portal, page_url, page, "tabDadosProcesso") or {}).items():
                 process["fields"].setdefault(name, value)
             additional = self._tab(session, portal, page_url, page, "tabDadosAdicionais")
             if additional:
@@ -1031,17 +1031,18 @@ class TjamAdapter(legacy.LegacyAdapter):
                     movement["intimacoes"] = self.movement_intimations(session, portal, path)
         return process
 
-    def _tab(self, session, portal, page_url, page, tab):
-        """``{label: value}`` of one tab of the process page: its form posted with ``selectedIcon`` (navigation)."""
+    def _tab(self, session, portal, page_url, page, tab, parse=tab_fields):
+        """``parse`` of one tab of the process page: its form posted with ``selectedIcon`` (navigation). Best effort:
+        None when the page has no such form or the portal does not answer 200."""
         config = portals.projudi(portal)
         form = legacy.soup(page).find("form", id="processoForm")
         if form is None:
-            return {}
+            return None
         action = legacy.strip_path_params(urllib.parse.urljoin(page_url, form.get("action") or ""))
         base.require_portal_url(config, action)
         fields = {**legacy.hidden_fields(form), "selectedIcon": tab}
         response = self.request(session, portal, "POST", action[len(config.base_url) :], data=fields)
-        return tab_fields(parsers.decode(response.content)) if response.status_code == 200 else {}
+        return parse(parsers.decode(response.content)) if response.status_code == 200 else None
 
     def movement_intimations(self, session, portal, path):
         """One movement's intimações (``movimentacao.do``, a list with no action; see ``INTIMATIONS_SCRIPT``)."""
@@ -1051,18 +1052,6 @@ class TjamAdapter(legacy.LegacyAdapter):
             session, portal, "POST", path.removeprefix(portals.projudi(portal).root), data={"tipoLayout": "1"}
         )
         return parse_movement_intimations(parsers.decode(base.ok(response, "movement intimações").content))
-
-    def _parties(self, session, portal, page_url, page):
-        """The parties tab: the process form posted with ``selectedIcon=tabPartes``. Best effort: [] when it differs."""
-        config = portals.projudi(portal)
-        form = legacy.soup(page).find("form", id="processoForm")
-        if form is None:
-            return []
-        action = legacy.strip_path_params(urllib.parse.urljoin(page_url, form.get("action") or ""))
-        base.require_portal_url(config, action)
-        fields = {**legacy.hidden_fields(form), "selectedIcon": "tabPartes"}
-        response = self.request(session, portal, "POST", action[len(config.base_url) :], data=fields)
-        return parse_parties(parsers.decode(response.content)) if response.status_code == 200 else []
 
     def _process_files(self, session):
         process = self._state(session).get("process")
