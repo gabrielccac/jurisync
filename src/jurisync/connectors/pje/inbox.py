@@ -23,7 +23,7 @@ from bs4 import BeautifulSoup
 
 from jurisync import portals
 from jurisync.connectors.pje import jsf, kz, legacy
-from jurisync.connectors.pje.acervo import PANEL_SUFFIX
+from jurisync.connectors.pje.acervo import CNJ_FIELDS, PANEL_SUFFIX
 from jurisync.connectors.pje.expedientes import NOTICE, PRAZO
 from jurisync.connectors.pje.parsers import response_html
 from jurisync.connectors.pje.process import login_portal
@@ -427,14 +427,6 @@ TEXT_FILTERS = {
     "oab": "itOAB",
 }
 CNJ = re.compile(r"^(\d{7})-(\d{2})\.(\d{4})\.(\d)\.(\d{2})\.(\d{4})$")
-CNJ_FIELDS = (
-    "numeroSequencial",
-    "numeroDigitoVerificador",
-    "Ano",
-    "ramoJustica",
-    "respectivoTribunal",
-    "NumeroOrgaoJustica",
-)
 INPUT_DATE = re.compile(r"^formExpedientes:j_id\d+InputDate$")
 
 

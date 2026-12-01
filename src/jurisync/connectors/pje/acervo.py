@@ -175,23 +175,15 @@ class Tab:
 
     def node(self, node):
         """Open a jurisdiction: its boxes, or (no boxes) its listing."""
-        control = node["control"]
-        body = [
-            ("AJAXREQUEST", node["container"]),
-            ("formAbaAcervo", "formAbaAcervo"),
-            ("autoScroll", ""),
-            ("javax.faces.ViewState", self.state),
-            (control, control),
-            ("ajaxSingle", control),
-            ("selectedTab", TAB),
-            ("AJAX:EVENTS_COUNT", "1"),
-        ]
-        return self._post(body, "PJe Acervo jurisdiction")
+        return self._open(node, "PJe Acervo jurisdiction")
 
     def box(self, box):
-        control = box["control"]
+        return self._open(box, "PJe Acervo box")
+
+    def _open(self, item, label):
+        control = item["control"]
         body = [
-            ("AJAXREQUEST", box["container"]),
+            ("AJAXREQUEST", item["container"]),
             ("formAbaAcervo", "formAbaAcervo"),
             ("autoScroll", ""),
             ("javax.faces.ViewState", self.state),
@@ -200,7 +192,7 @@ class Tab:
             ("selectedTab", TAB),
             ("AJAX:EVENTS_COUNT", "1"),
         ]
-        return self._post(body, "PJe Acervo box")
+        return self._post(body, label)
 
     def search(self, listing, process_number=None):
         """The listing's Pesquisar with its current filters (the CNJ number filled in when given)."""
