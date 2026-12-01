@@ -443,7 +443,9 @@ def test_no_single_row_outgrows_the_answer(monkeypatch):
     # Seen in review: a synthetic 65.000-character subject gave a 65.135-character answer.
     huge = rows(1, count=2)
     huge[0]["assunto"] = "z" * 65_000
-    huge[1]["partes"] = [{"pole": "passive", "role": "Reqdo", "name": f"Pessoa {index} " + "n" * 1_900} for index in range(80)]
+    huge[1]["partes"] = [
+        {"pole": "passive", "role": "Reqdo", "name": f"Pessoa {index} " + "n" * 1_900} for index in range(80)
+    ]
     huge[1]["classe"] = "c" * 70_000
     answers = walk(monkeypatch, {1: huge}, 1)
     for result in answers:
@@ -471,3 +473,70 @@ def test_the_public_fixtures_carry_no_valid_process_number():
     ):
         found = pattern.findall(page(name).decode("utf-8"))
         assert all(digits == "00" for digits in found), name
+
+
+ONLY_PUBLIC = """
+[tjsp-esaj]
+method = "public"
+
+[env]
+optional = ["ESAJ_A1_P12", "ESAJ_A1_PIN", "TJSP_ESAJ_A1_PIN", "PJE_A1_P12", "PJE_A1_PIN", "ESCRITORIO_CPF"]
+"""
+
+
+def test_a_profile_with_only_the_public_e_saj_stores_no_certificate_pin_or_setting(office):
+    # Seen in review: ESAJ_A1_P12/ESAJ_A1_PIN listed in [env].optional went to the vault, and an old QR whose file
+    # was removed stopped the provisioning before the filter.
+    folder = office / "acme"
+    (folder / "portals.toml").write_text(ONLY_PUBLIC, encoding="utf-8")
+    (folder / "a1.p12").write_bytes(b"certificado-ficticio")
+    env = {
+        "ESAJ_A1_P12": "a1.p12",
+        "ESAJ_A1_PIN": "pin-ficticio",
+        "TJSP_ESAJ_A1_PIN": "pin-ficticio",
+        "PJE_A1_P12": "a1.p12",
+        "PJE_A1_PIN": "pin-ficticio",
+        "TJSP_ESAJ_CERT": "true",
+        "TJSP_ESAJ_2FA_QR": "qr-removido.png",
+        "ESCRITORIO_CPF": "00000000000",
+    }
+    with credentials.scope("acme", {"JURISYNC_CUSTOMER": "acme"}):
+        plan = provision.plan_office("acme", env)
+        values, files = provision.vault_content(plan, env)
+    assert values == {"ESCRITORIO_CPF": "00000000000"} and files == {}
+
+
+def test_import_bundle_of_a_public_portal_keeps_none_of_its_settings_or_certificates(office, monkeypatch, tmp_path):
+    # Seen in review: import-bundle --portal kept TJSP_ESAJ_CERT through normalize's exception for settings.
+    import contextlib
+
+    from jurisync.hosted import cli
+
+    (office / "acme" / "portals.toml").write_text(ONLY_PUBLIC, encoding="utf-8")
+    env = {
+        "TJSP_ESAJ_CERT": "true",
+        "TJSP_ESAJ_OTP_PROFILE_INDEX": "1",
+        "ESAJ_A1_PIN": "pin-ficticio",
+        "PJE_A1_PIN": "pin-ficticio",
+        "ESCRITORIO_CPF": "00000000000",
+    }
+    opened = {"env": env, "file_vars": {"ESAJ_A1_P12": "a1.p12"}, "files": {"a1.p12": b"certificado-ficticio"}}
+    merged = []
+    monkeypatch.setattr(cli, "open_store", lambda: contextlib.nullcontext(None))
+    monkeypatch.setattr(cli, "open_vault", lambda: None)
+    monkeypatch.setattr(
+        cli, "require_existing", lambda store, tenant: {"id": "acme", "customer": "acme", "mode": "vault"}
+    )
+    monkeypatch.setattr(cli.credentials_bundle, "unseal", lambda text, passphrase: opened)
+    monkeypatch.setattr(
+        cli, "merge", lambda vault, tenant, values, files, say, **options: merged.append((values, files))
+    )
+    bundle, secret = tmp_path / "pacote.txt", tmp_path / "senha.txt"
+    bundle.write_text("selado", encoding="utf-8")
+    secret.write_text("senha-ficticia", encoding="utf-8")
+    for portal in (["tjsp-esaj"], None):
+        merged.clear()
+        args = mock.Mock(tenant="acme", passphrase_file=str(secret), bundle=str(bundle), portal=portal)
+        cli.import_bundle(args, print)
+        values, files = merged[0]
+        assert not any(name.startswith(("TJSP_ESAJ_", "ESAJ_", "PJE_A1_")) for name in values | files), portal

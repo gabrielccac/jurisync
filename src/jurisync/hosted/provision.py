@@ -224,7 +224,6 @@ def vault_content(plan, values):
     from jurisync.hosted import cli
 
     values, _ = canonical_names(values, [key for key in plan.portals if key not in SERVICES] + list(plan.skipped))
-    values = resolve_files(values, customers.customer_dir(plan.customer))
     fixed = customers.fixed_variables(plan.customer)
     # A portal declared without a login (method "public") reads nothing from the vault: a user, password or
     # certificate left in the .env for it from an earlier login stays out.
@@ -247,9 +246,12 @@ def vault_content(plan, values):
         for name, value in values.items()
         if value
         and name not in fixed
+        and not public(name)
         and (name in wanted or (name.startswith(prefixes) and name.endswith(cli.SETTING_SUFFIXES)))
     }
-    return cli.normalize(picked, {}, wanted | set(picked))
+    # Files are looked for only now: a file (an old QR) of a name that does not go cannot stop the provisioning.
+    picked = resolve_files(picked, customers.customer_dir(plan.customer))
+    return cli.normalize(picked, {}, wanted | set(picked), public)
 
 
 def read_customer_env(customer):

@@ -109,17 +109,22 @@ def wanted_names(portal_keys, customer):
 
 def public_portal_name(customer):
     """A test of whether a variable configures only portals the customer declares without a login (method
-    "public"): their user, password, certificate or TOTP, even when [env] lists it, never goes to the vault. A name a
+    "public"): their user, password, certificate, PIN or TOTP, under the portal's prefix or its system's
+    (``ESAJ_A1_P12``), even when [env] lists it or it is a per-portal setting (``TJSP_ESAJ_CERT``), never goes to the
+    vault. With no portal logging in at all, the shared A1 (``PJE_A1_P12`` and its PIN) has no reader either. A name a
     portal with a login also reads stays."""
     public, logins, public_prefixes, login_prefixes = set(), set(), set(), set()
-    for key, setup in customers.load_setup(customer).items() if customer else ():
+    setups = customers.load_setup(customer) if customer else {}
+    for key, setup in setups.items():
         config = portals.get(key)
         names = access.portal_names(config) | {name.strip() for group in setup.secrets for name in group.split("|")}
-        prefixes = set(config.env_prefixes)
+        prefixes = {*config.env_prefixes, f"{config.system.upper()}_"}
         if setup.method == customers.PUBLIC:
             public, public_prefixes = public | names, public_prefixes | prefixes
         else:
             logins, login_prefixes = logins | names, login_prefixes | prefixes
+    if public and not login_prefixes:
+        public |= {access.A1_FILE, access.A1_PIN}
     public -= logins
     public_prefixes = tuple(public_prefixes - login_prefixes)
     login_prefixes = tuple(login_prefixes)
@@ -144,11 +149,12 @@ SETTING_SUFFIXES = (
 )
 
 
-def normalize(values, files, wanted=None):
-    """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes."""
+def normalize(values, files, wanted=None, refused=None):
+    """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes.
+    ``refused`` (a test on the name) drops a name before anything is read, the per-portal settings too."""
     out_values, out_files = {}, {}
     for name, value in values.items():
-        if never_hosted(name, value):
+        if never_hosted(name, value) or (refused is not None and refused(name)):
             continue
         if wanted is not None and name not in wanted and not name.endswith(SETTING_SUFFIXES):
             continue
@@ -199,7 +205,8 @@ def import_bundle(args, say):
         merge(
             vault,
             tenant,
-            *normalize(values, files, wanted),
+            # Nothing of a portal declared without a login, with or without --portal.
+            *normalize(values, files, wanted, public_portal_name(tenant["customer"])),
             say,
             portal_keys=args.portal,
             check=args.check,
