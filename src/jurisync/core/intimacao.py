@@ -17,7 +17,8 @@ itself calls it an estimate. Without a filter, every ``list_intimacoes`` returns
 ``ATTENTION``.
 """
 
-from typing import Literal
+from jurisync.core.contracts import DeadlineKind, IntimacaoFields
+from jurisync.core.contracts import Situation as Situation
 
 AWAITING_CIENCIA = "aguardando_ciencia"
 AWAITING_PUBLICATION = "aguardando_publicacao"
@@ -27,16 +28,6 @@ NO_DEADLINE = "sem_prazo"
 ANSWERED = "respondido"
 UNKNOWN = "desconhecida"
 SITUATIONS = (AWAITING_CIENCIA, AWAITING_PUBLICATION, RUNNING, EXPIRED, NO_DEADLINE, ANSWERED, UNKNOWN)
-# SITUATIONS as a type, for the ``situacao`` filter of the tool signatures (same values, same order).
-Situation = Literal[
-    "aguardando_ciencia",
-    "aguardando_publicacao",
-    "prazo_correndo",
-    "prazo_vencido",
-    "sem_prazo",
-    "respondido",
-    "desconhecida",
-]
 # What a list returns without a filter: what still needs the lawyer.
 ATTENTION = (AWAITING_CIENCIA, AWAITING_PUBLICATION, RUNNING)
 DEADLINE_KINDS = ("portal", "estimado")
@@ -51,7 +42,7 @@ RULE = (
 )
 
 
-def fields(situacao, prazo_final=None, tipo=None):
+def fields(situacao: Situation, prazo_final: str | None = None, tipo: DeadlineKind | None = None) -> IntimacaoFields:
     """The shared keys of one item; ``prazo_final`` an ISO date string or None."""
     if situacao not in SITUATIONS:
         raise ValueError(f"situacao must be one of {', '.join(SITUATIONS)}")
