@@ -13,6 +13,8 @@ import base64
 import hashlib
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import cast
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -239,8 +241,58 @@ def parse_index(value, name):
         raise ValueError(f"{name} must be an integer") from None
 
 
+# The ``generated_windows`` blocks open in this context (thread or task), innermost last: a code another thread makes
+# for its own login is neither seen nor refused by them.
+_WATCHERS: ContextVar[tuple] = ContextVar("jurisync_totp_watchers", default=())
+
+
+class WindowInUse(RuntimeError):
+    """A code was about to be made in a window ``generated_windows(refuse=...)`` refuses: it was not made."""
+
+
+class Windows(list):
+    """The windows a ``generated_windows`` block saw; ``refused`` is the window a code was not made in, if any."""
+
+    refused = None
+
+
+class _Totp(pyotp.TOTP):
+    def generate_otp(self, input):  # noqa: A002 - pyotp's name
+        watchers = _WATCHERS.get()
+        for seen, refuse in watchers:
+            if input in refuse:
+                seen.refused = input
+                raise WindowInUse(f"a code of window {input} was already used")
+        for seen, _ in watchers:
+            seen.append(input)
+        return super().generate_otp(input)
+
+
+@contextmanager
+def generated_windows(refuse=()):
+    """The windows (``timecode``: time // period) of every code generated during the block by its own thread (or
+    task), in the order generated: when a code was really made, not when the login that sent it began or ended.
+    Codes other threads make meanwhile are not seen nor refused.
+
+    A code about to be made in a window of ``refuse`` is not made: ``WindowInUse`` is raised before anything is sent
+    and the window is kept in ``refused`` (a clock that moved back after the caller checked it)."""
+    seen = Windows()
+    token = _WATCHERS.set((*_WATCHERS.get(), (seen, frozenset(refuse))))
+    try:
+        yield seen
+    finally:
+        _WATCHERS.reset(token)
+
+
+def key_of(account):
+    """What makes an account's codes: the key bytes (however the secret was written: Base32 in any case, with or
+    without padding, from a URI or an export), the algorithm, the digits and the period."""
+    otp = totp(account)
+    return otp.byte_secret(), otp.digest().name.lower(), otp.digits, otp.interval
+
+
 def totp(account):
-    return pyotp.TOTP(
+    return _Totp(
         account["secret"],
         digits=account.get("digits", 6),
         interval=account.get("period", 30),

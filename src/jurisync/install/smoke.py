@@ -21,8 +21,9 @@ in the cloud A3's app) leaves out the other A3 logins: a few wrong PINs lock the
 and that session serves every login of the run (``core.a3.held_token``). When nothing tells which credential a
 refused login used, the rest of the run is not tried.
 
-Consecutive logins wait for a new authenticator window, because portals refuse a code already used. With a customer,
-the portals its ``portals.toml`` declares and that have no credentials are listed as "credencial faltando", never
+A login waits for a new authenticator window (of its account's own period) only when its account already made a code
+in the current one, because a portal refuses a code already used; logins without a code, or with another account's,
+go straight on, and the order interleaves the accounts so they rarely wait. With a customer, the portals its ``portals.toml`` declares and that have no credentials are listed as "credencial faltando", never
 tried. The run ends with a summary by category. Results carry codes and times, never values.
 """
 
@@ -47,6 +48,7 @@ from jurisync.core.a3 import PinError
 from jurisync.core.session_pool import EXPLANATIONS, REFUSALS, login_reason
 
 TOTP_PERIOD = 30
+WAITS = 3  # waits for a new authenticator window before a target is skipped (a clock that keeps moving back)
 # What a refusal burns: the kind of credential (``credential_ids``) that is not sent to another portal in this run.
 # "not_registered" burns nothing: the tribunal lacks the lawyer's registration, the credential itself was accepted.
 BURNS = {
@@ -89,6 +91,7 @@ class Target:
     key: str
     method: str
     shares: tuple[str, ...] = field(default=(), repr=False)  # credential_ids: what this login has in common with others
+    period: int = field(default=TOTP_PERIOD, repr=False)  # seconds of its authenticator window, when it sends a code
 
 
 @dataclass(frozen=True)
@@ -125,29 +128,70 @@ def credential_ids(system, key, method):
     elif method.startswith("certificate"):
         ids.append(fingerprint("certificate", credentials.env(certificate.credential_names(portal.env_prefix)[0])))
     else:
-        ids.append(
-            fingerprint(
-                "account",
-                portal.env("LOGIN") or portal.env("USERNAME"),
-                portal.env("LOGIN_PASSWORD") if portal.env("LOGIN") else portal.env("PASSWORD"),
-            )
-        )
-    if method.endswith("_totp"):
+        ids.append(fingerprint("account", *account_pair(system, portal)))
+    if asks_code(portal, method):
         ids.append(otp_id(portal))
     return tuple(filter(None, ids))
 
 
-def otp_id(portal):
-    """The authenticator account the portal's code comes from: the secret the export selects for it; when the export
-    cannot be read here, the export itself with the profile choice (the login will say what is wrong with it)."""
-    from jurisync.core.totp import configured_account
+# Systems whose certificate logins (any ``certificate_*`` method, including ``certificate_mtls``, ``certificate_a3``
+# and Eproc's ``certificate_challenge``) may still ask for a TOTP code when an authenticator is configured for the
+# portal. Projudi's TJGO uses mutual TLS without TOTP, and TJPR/TJRR already use ``password_totp``.
+CODE_AFTER_CERTIFICATE_SYSTEMS = frozenset({"eproc", "pje"})
+
+
+def asks_code(portal, method):
+    """Whether this login may send an authenticator code: a ``*_totp`` method (including JPe's PDPJ/SSO route and
+    Projudi TJPR/TJRR), or a certificate login on a system that may ask a code after the certificate when an
+    authenticator account is configured (``<PREFIX>_2FA_DATA`` or ``_2FA_QR``). Methods that never send a TOTP code
+    (such as JPe's own login with ``AUTH=jpe``, plain ``password``, or Projudi TJGO's mTLS) return False."""
+    if method.endswith("_totp"):
+        return True
+    if portal.system in CODE_AFTER_CERTIFICATE_SYSTEMS and method.startswith("certificate"):
+        return bool(portal.env("2FA_DATA") or portal.env("2FA_QR"))
+    return False
+
+
+def account_pair(system, portal):
+    """The user and password the login sends: for the JPe, the pair of the route its connector selects
+    (``AUTH=pdpj`` sends USERNAME/PASSWORD even with its own LOGIN also set); elsewhere LOGIN/LOGIN_PASSWORD, else
+    USERNAME/PASSWORD."""
+    if system == "jpe":
+        from jurisync.connectors.jpe.client import MissingCredentials, login_pair
+
+        try:
+            return login_pair(portal)
+        except MissingCredentials:
+            return None, None
+    if portal.env("LOGIN"):
+        return portal.env("LOGIN"), portal.env("LOGIN_PASSWORD")
+    return portal.env("USERNAME"), portal.env("PASSWORD")
+
+
+def otp_account(portal):
+    """The authenticator account the export selects for the portal; None when it is not set or cannot be read here
+    (the login will say what is wrong with it)."""
+    from jurisync.core.totp import configured_account, key_of
 
     try:
         account = configured_account(portal, None)
+        if account and account.get("secret"):
+            key_of(account)  # a secret that is not Base32 is the login's error too
+            return account
     except Exception:  # noqa: BLE001 - an unreadable export is the login's error to report, not the smoke's
-        account = None
-    if account and account.get("secret"):
-        return fingerprint("otp", account["secret"])
+        pass
+    return None
+
+
+def otp_id(portal):
+    """The authenticator account the portal's code comes from: the key, algorithm, digits and period of the account
+    the export selects for it, however the secret is written; when the export cannot be read here, the export itself
+    with the profile choice."""
+    from jurisync.core.totp import key_of
+
+    account = otp_account(portal)
+    if account:
+        return fingerprint("otp", *key_of(account))
     return fingerprint(
         "otp",
         portal.env("2FA_DATA") or portal.env("2FA_QR"),
@@ -166,6 +210,13 @@ def method_of(system, key):
         from jurisync.connectors.eproc.client import auth_method
 
         return auth_method(key)
+    if system == "jpe":
+        from jurisync.connectors.jpe.client import MissingCredentials, auth_method
+
+        try:
+            return auth_method(key)  # AUTH decides before a declared method, as the login does
+        except MissingCredentials:
+            pass
     portal = portals.get(key)
     return customers.declared_method(portal) or portal.auth
 
@@ -184,10 +235,18 @@ def targets(only=(), services=False):
             continue
         found += [(connector.name, key, method_of(connector.name, key)) for key in module.configured_portals()]
     return [
-        Target(system, key, method, credential_ids(system, key, method))
+        Target(system, key, method, credential_ids(system, key, method), period_of(system, key, method))
         for system, key, method in found
         if not only or key in only
     ]
+
+
+def period_of(system, key, method):
+    """The seconds of the authenticator window this login's code belongs to (the account's own period)."""
+    if registry.CONNECTORS[system].login or not asks_code(portals.get(key), method):
+        return TOTP_PERIOD
+    account = otp_account(portals.get(key))
+    return int(account.get("period") or TOTP_PERIOD) if account else TOTP_PERIOD
 
 
 def missing(customer, found, only=()):
@@ -267,8 +326,33 @@ def login(target):
     registry.get(target.system).pool().verify(target.key, fresh)
 
 
-def wait_for_new_code(say, sleep=time.sleep, clock=time.time):
-    pause = TOTP_PERIOD - clock() % TOTP_PERIOD + 1
+def otp_accounts(target):
+    """The authenticator accounts whose code this login sends: its ``otp:`` ids, one unknown account when the login
+    asks a code but which account gives it is not known, none when it asks no code."""
+    ids = tuple(item for item in target.shares if item.startswith("otp:"))
+    return ids or (("otp:?",) if target.method.endswith("_totp") else ())
+
+
+def spread(found):
+    """``found`` reordered so two logins of the same authenticator account (the logins without a code count as one
+    more account) are never next to each other when another order allows it: each step takes, among the accounts
+    other than the previous one, the one with most logins left. Ties and each account's own logins keep the registry
+    order."""
+    groups = {}
+    for target in found:
+        groups.setdefault(otp_accounts(target)[:1], []).append(target)
+    queues = list(groups.values())
+    order, previous = [], None
+    while any(queues):
+        ready = [queue for queue in queues if queue and queue is not previous] or [previous]
+        previous = max(ready, key=len)  # max keeps the first of equals: the registry order
+        order.append(previous.pop(0))
+    return order
+
+
+def wait_for_new_code(say, period=TOTP_PERIOD, sleep=time.sleep, clock=time.time):
+    """Until the next window starts: always between 1 and ``period`` + 1 seconds, whichever way the clock moved."""
+    pause = period - clock() % period + 1
     say(f"  aguardando {int(pause)} s por um código novo do autenticador...")
     sleep(pause)
 
@@ -288,30 +372,53 @@ def needs_person(error):
     return isinstance(error, AdvboxDeviceVerification) or login_reason(error) == "captcha"
 
 
-def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
+def run(found, *, say=print, attempt=login, wait=wait_for_new_code, clock=time.time, codes=None):
     """Log in to each target once, in order. After a refusal the targets that share the refused credential are not
-    tried (``BURNS``); the rest of the run is not tried only when the refused login's credentials are unknown."""
-    from jurisync.core.mcp import sanitize_diagnostics
+    tried (``BURNS``); the rest of the run is not tried only when the refused login's credentials are unknown.
 
-    results, stopped, logged = [], None, False
+    A login whose authenticator account already made a code in the current window waits for the next one; the
+    windows are the ones its codes were generated in (``core.totp.generated_windows``, or ``codes``). The window is
+    checked again when the code is made (``codes(spent)`` refuses the used ones): a clock that moved back between the
+    wait and the code skips the target with nothing sent, as does a clock still in a used window after ``WAITS``."""
+    from jurisync.core.mcp import sanitize_diagnostics
+    from jurisync.core.totp import generated_windows
+
+    codes = codes or generated_windows
+    results, stopped = [], None
+    used = {}  # authenticator account -> the windows its codes were generated in
     burned = {}  # credential id -> the target and reason that burned it
     if any(target.method.startswith("a3") for target in found):
         say("A3: responda a janela do certificado quando abrir (desktopID: PIN e e-token); uma vale para toda a rodada")
+
+    def skip(target, detail):
+        results.append(Result(target.key, target.method, "nao_testado", detail=detail, category="não testado"))
+        say(f"{target.key}: não testado ({detail})")
+
     for target in found:
         blocker = stopped or next((burned[item] for item in target.shares if item in burned), None)
         if blocker:
-            detail = f"parado após {blocker}" if stopped else f"mesma credencial de {blocker}"
-            results.append(Result(target.key, target.method, "nao_testado", detail=detail, category="não testado"))
-            say(f"{target.key}: não testado ({detail})")
+            skip(target, f"parado após {blocker}" if stopped else f"mesma credencial de {blocker}")
             continue
-        if logged and target.system not in registry.SERVICES:
-            wait(say)
-        logged = True
+        accounts = otp_accounts(target)
+        spent = set().union(*(used.get(account, ()) for account in accounts))
+        for _ in range(WAITS):  # a clock that keeps moving back is not waited on forever
+            if int(clock() // target.period) not in spent:
+                break
+            wait(say, target.period)
+        if int(clock() // target.period) in spent:
+            skip(target, "o relógio não saiu da janela do autenticador já usada")
+            continue
         say(f"{target.key}: login ({target.method})...")
         began = time.monotonic()
+        windows = []
         try:
-            attempt(target)
+            with codes(spent) as windows:
+                attempt(target)
         except Exception as error:  # noqa: BLE001 - every failure is a result of the smoke test
+            if getattr(windows, "refused", None) is not None:
+                # The code was about to be made in a window already used (the clock moved back): nothing was sent.
+                skip(target, "o código seria gerado numa janela do autenticador já usada; não foi enviado")
+                continue
             reason = login_reason(error)
             detail = masked(sanitize_diagnostics(f"{type(error).__name__}: {str(error)[:200]}"))
             human = (isinstance(error, PinError) and not error.reason) or (needs_person(error) and reason != "captcha")
@@ -329,6 +436,9 @@ def run(found, *, say=print, attempt=login, wait=wait_for_new_code):
                 stopped = f"{target.key} [{reason}]"
                 say("  parando: não sei quais logins usam a mesma credencial, e outra recusa pode bloquear a conta")
             continue
+        finally:
+            for account in accounts:
+                used.setdefault(account, set()).update(windows)
         results.append(
             Result(target.key, target.method, "ok", seconds=round(time.monotonic() - began, 1), category="ok")
         )
@@ -404,7 +514,7 @@ def main(argv=None, *, say=print):
         say(f"Erro: {error}")
         return 2
     only = {item.strip() for item in args.only.split(",") if item.strip()}
-    found = targets(only, services=args.services)
+    found = spread(targets(only, services=args.services))
     lacking = missing(args.customer.strip(), found, only)
     if not found and not lacking:
         say("Nenhum portal ou serviço com login configurado.")

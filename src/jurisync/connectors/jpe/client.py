@@ -62,6 +62,8 @@ ROUTES = {
     "pdpj": "sso", "sso": "sso", "jpe": "jpe", "proprio": "jpe", "own": "jpe",
     "certificado": "certificate", "certificate": "certificate", "a1": "certificate",
 }  # fmt: skip
+# The login each route makes, by the registry's method names: the A1 signs a challenge and asks no code.
+ROUTE_METHODS = {"certificate": "certificate_challenge", "jpe": "password", "sso": "password_totp"}
 CERTIFICATE_METHODS = {"certificate_challenge", "certificate_totp", "certificate_mtls"}
 # What PJeOffice sends in its ``versao`` header (the PJe connector's legacy login sends the same).
 PJEOFFICE_VERSION = "2.5.16"
@@ -159,6 +161,29 @@ def auth_route(portal):
         f"{portal.env_name('USERNAME')} (CPF), {portal.env_name('PASSWORD')} and {portal.env_name('2FA_DATA')}/"
         f"{portal.env_name('2FA_QR')} (PDPJ)"
     )
+
+
+def auth_method(key=PORTAL):
+    """The login method ``login`` makes for the portal (``auth_route``), by the registry's method names."""
+    return ROUTE_METHODS[auth_route(portals.jpe(key))]
+
+
+# The variables of the user and password each route sends (the A1 sends neither).
+ROUTE_LOGIN = {"jpe": ("LOGIN", "LOGIN_PASSWORD"), "sso": ("USERNAME", "PASSWORD")}
+
+
+def login_pair(portal, route=None):
+    """``(user, password)`` the login sends by ``route`` (default: ``auth_route``); ``(None, None)`` for the A1.
+
+    Raises ``MissingCredentials`` when either is not set: a missing one must not cost a login."""
+    route = route or auth_route(portal)
+    if route not in ROUTE_LOGIN:
+        return None, None
+    user, secret = ROUTE_LOGIN[route]
+    username, password = portal.env(user).strip(), portal.env(secret)
+    if not username or not password:
+        raise MissingCredentials(f"Set {portal.env_name(user)} and {portal.env_name(secret)}")
+    return username, password
 
 
 def otp_account(portal):
@@ -417,19 +442,11 @@ def login(portal_key=PORTAL, *, http_factory=requests.Session, clock=time.time, 
     """One login by the configured route. A refusal is ``LoginRejected`` (or ``SsoRefused``) and is never retried."""
     portal = portals.jpe(portal_key)
     route = auth_route(portal)
-    a1 = None
+    a1 = account = None
+    username, password = login_pair(portal, route)
     if route == "certificate":
         a1 = load_configured()  # (key, cert, chain); a missing A1 or PIN must not cost a login
-        username = password = account = None
-    elif route == "jpe":
-        username, password = portal.env("LOGIN").strip(), portal.env("LOGIN_PASSWORD")
-        if not username or not password:
-            raise MissingCredentials(f"Set {portal.env_name('LOGIN')} and {portal.env_name('LOGIN_PASSWORD')}")
-        account = None
-    else:
-        username, password = portal.env("USERNAME").strip(), portal.env("PASSWORD")
-        if not username or not password:
-            raise MissingCredentials(f"Set {portal.env_name('USERNAME')} and {portal.env_name('PASSWORD')}")
+    elif route == "sso":
         account = otp_account(portal)  # a configuration error must not cost a login
     http = http_factory()
     try:

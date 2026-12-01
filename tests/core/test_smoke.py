@@ -1,8 +1,10 @@
+import itertools
 import json
 
 import pytest
 
 from jurisync import portals
+from jurisync.core import totp
 from jurisync.core.session_pool import REASONS, LoginFailed, LoginRejected, SessionPool
 from jurisync.install import smoke
 
@@ -11,17 +13,187 @@ def targets(*keys):
     return [smoke.Target("pje", key, "password_totp") for key in keys]
 
 
+ACCOUNT = {"secret": "JBSWY3DPEHPK3PXP", "period": 30}  # the public example secret
+
+
+class Clock:
+    """A fake clock; ``attempt(target)`` makes a login that sends a real code (``core.totp``) at the current time."""
+
+    def __init__(self, now=0.0, takes=0.0, account=ACCOUNT):
+        self.now, self.takes, self.account, self.waits, self.tried = now, takes, account, [], []
+
+    def __call__(self):
+        return self.now
+
+    def attempt(self, target):
+        self.tried.append(target.key)
+        if target.method.endswith("_totp"):
+            totp.totp(self.account).at(self.now)
+        self.now += self.takes
+
+    def wait(self, _say, period=30):
+        self.waits.append(self.now)
+        self.now += period - self.now % period + 1
+
+
 def test_one_attempt_each_and_a_wait_between_portal_logins():
-    tried, waits = [], []
+    clock = Clock()
     results = smoke.run(
         [*targets("trf1-1g", "trf1-2g"), smoke.Target("advbox", "advbox", "password")],
         say=lambda _line: None,
-        attempt=lambda target: tried.append(target.key),
-        wait=waits.append,
+        attempt=clock.attempt,
+        wait=clock.wait,
+        clock=clock,
     )
-    assert tried == ["trf1-1g", "trf1-2g", "advbox"]
-    assert len(waits) == 1  # before the second authenticator login; a service asks no code
+    assert clock.tried == ["trf1-1g", "trf1-2g", "advbox"]
+    assert len(clock.waits) == 1  # before the second authenticator login; a service asks no code
     assert [result.status for result in results] == ["ok", "ok", "ok"]
+
+
+def test_only_a_second_code_of_the_same_account_in_the_same_window_waits():
+    clock = Clock(takes=5)
+    found = [
+        shared("trf1-1g", "otp:a"),
+        shared("tjto-1g", "otp:b"),  # another account: no wait
+        shared("tjmg-1g", "certificate:c", method="certificate_mtls"),  # no code: no wait
+        shared("trf1-2g", "otp:a"),  # account a again in the same window: waits
+        shared("trf5-1g", "otp:a"),  # account a again, its last code was in the new window: waits again
+    ]
+    results = smoke.run(found, say=lambda _line: None, attempt=clock.attempt, wait=clock.wait, clock=clock)
+    assert [result.status for result in results] == ["ok"] * 5
+    assert clock.waits == [15.0, 36.0]
+
+
+def test_the_window_is_the_one_the_code_was_made_in_not_the_one_the_login_ended_in():
+    # The code goes at 25 s (window 0) and the login ends at 35 s (window 1): the next login of the same account, at
+    # 35 s, sends a code of window 1, which no one used, so it does not wait.
+    clock = Clock(now=25.0, takes=10)
+    smoke.run(
+        targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=clock.attempt, wait=clock.wait, clock=clock
+    )
+    assert clock.waits == []
+
+
+def test_the_wait_follows_the_accounts_own_period():
+    # A 60 s account: 40 s is still the window of the code sent at 10 s; a 30 s rule would have gone straight on.
+    clock = Clock(now=10.0, takes=30, account={**ACCOUNT, "period": 60})
+    found = [smoke.Target("pje", key, "password_totp", ("otp:a",), 60) for key in ("trf1-1g", "trf1-2g")]
+    smoke.run(found, say=lambda _line: None, attempt=clock.attempt, wait=clock.wait, clock=clock)
+    assert clock.waits == [40.0]
+    assert clock.now == 61.0 + 30
+
+
+def test_a_clock_moving_back_never_sends_a_code_of_a_used_window_again():
+    sent = []
+    clock = Clock(now=40.0)  # the first code goes in window 1
+
+    def attempt(target):
+        with totp.generated_windows() as windows:
+            clock.attempt(target)
+        sent.extend(windows)
+        clock.now = 28.0  # then the clock moves back to the end of window 0
+
+    smoke.run(
+        targets("trf1-1g", "trf1-2g", "trf5-1g"), say=lambda _line: None, attempt=attempt, wait=clock.wait, clock=clock
+    )
+    assert len(sent) == len(set(sent)) == 3
+
+
+def test_a_clock_moving_back_after_the_check_sends_no_code_of_a_used_window():
+    # The first code goes at 40 s (window 1) and the login ends at 61 s (window 2, free); the second login starts,
+    # the clock moves back to 45 s and its code would be of window 1 again: it is not made and the target is skipped.
+    clock = Clock(now=40.0)
+
+    def attempt(target):
+        if clock.tried:
+            clock.now = 45.0
+        clock.attempt(target)
+        clock.now = 61.0
+
+    with totp.generated_windows() as made:
+        results = smoke.run(
+            targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=attempt, wait=clock.wait, clock=clock
+        )
+    assert made == [1]
+    assert [(result.status, result.category) for result in results] == [("ok", "ok"), ("nao_testado", "não testado")]
+    assert "janela" in results[1].detail
+
+
+def test_a_clock_still_in_a_used_window_after_the_waits_skips_the_target():
+    clock = Clock(now=40.0)
+
+    def wait(_say, _period=30):
+        clock.waits.append(clock.now)
+        clock.now = 45.0  # every wait ends back in window 1
+
+    results = smoke.run(
+        targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=clock.attempt, wait=wait, clock=clock
+    )
+    assert clock.tried == ["trf1-1g"]
+    assert len(clock.waits) == smoke.WAITS
+    assert results[1].status == "nao_testado"
+
+
+def test_a_jpe_on_the_pdpj_route_shares_the_pdpj_pair_even_with_its_own_login_set(monkeypatch):
+    portal = portals.get("tjmg-jpe-2g")
+    monkeypatch.delenv("JURISYNC_CUSTOMER", raising=False)
+    for name, value in (("AUTH", "pdpj"), ("USERNAME", "00000000191"), ("PASSWORD", "Fict1cia-pdpj")):
+        monkeypatch.setenv(portal.env_name(name), value)
+    monkeypatch.setenv(portal.env_name("LOGIN"), "p1")
+    monkeypatch.setenv(portal.env_name("LOGIN_PASSWORD"), "Fict1cia-jpe")
+    pdpj = smoke.fingerprint("account", "00000000191", "Fict1cia-pdpj")
+    assert pdpj in smoke.credential_ids("jpe", "tjmg-jpe-2g", "password_totp")
+    monkeypatch.setenv(portal.env_name("AUTH"), "jpe")
+    ids = smoke.credential_ids("jpe", "tjmg-jpe-2g", "password")
+    assert smoke.fingerprint("account", "p1", "Fict1cia-jpe") in ids
+    assert pdpj not in ids
+
+
+def test_one_secret_written_two_ways_is_one_authenticator_account(monkeypatch):
+    portal = portals.get("trf1-1g")
+    monkeypatch.delenv(portal.env_name("2FA_QR"), raising=False)
+    ids = []
+    for data in ("JBSWY3DPEHPK3PXP", "otpauth://totp/PDPJ?secret=jbswy3dpehpk3pxp"):
+        monkeypatch.setenv(portal.env_name("2FA_DATA"), data)
+        ids.append(smoke.otp_id(portal))
+    assert ids[0] == ids[1]
+    monkeypatch.setenv(portal.env_name("2FA_DATA"), "otpauth://totp/PDPJ?secret=jbswy3dpehpk3pxp&period=60")
+    assert smoke.otp_id(portal) != ids[0]  # another period makes other codes
+    assert smoke.period_of("pje", "trf1-1g", "password_totp") == 60
+
+
+@pytest.mark.parametrize(
+    ("auth", "declared", "expected"),
+    [
+        ("pdpj", "certificate_mtls", "password_totp"),  # AUTH decides before the method portals.toml declares
+        ("certificado", None, "certificate_challenge"),  # the A1 asks no code
+        ("jpe", None, "password"),
+    ],
+)
+def test_the_jpe_method_is_the_one_its_login_takes(monkeypatch, auth, declared, expected):
+    portal = portals.get("tjmg-jpe-2g")
+    monkeypatch.setenv(portal.env_name("AUTH"), auth)
+    monkeypatch.setattr(smoke.customers, "declared_method", lambda _portal: declared)
+    method = smoke.method_of("jpe", "tjmg-jpe-2g")
+    assert method == expected
+    assert bool(smoke.otp_accounts(smoke.Target("jpe", "tjmg-jpe-2g", method))) == (expected == "password_totp")
+
+
+def test_spread_spaces_one_accounts_logins_between_the_others():
+    found = [shared(f"a{index}", "otp:a") for index in range(4)] + [
+        shared("b0", "otp:b"),
+        shared("m0", "certificate:c", method="certificate_mtls"),
+        shared("m1", "certificate:c", method="certificate_mtls"),
+    ]
+    order = [target.key for target in smoke.spread(found)]
+    assert sorted(order) == sorted(target.key for target in found)
+    assert [key for key in order if key.startswith("a")] == ["a0", "a1", "a2", "a3"]  # registry order kept
+    assert all(not (first.startswith("a") and second.startswith("a")) for first, second in itertools.pairwise(order))
+
+
+def test_spread_interleaves_whenever_an_order_allows_it():
+    found = [shared(key, f"otp:{key[0]}") for key in ("a0", "a1", "a2", "b0", "c0", "d0")]
+    assert [target.key for target in smoke.spread(found)] == ["a0", "b0", "a1", "c0", "a2", "d0"]
 
 
 def test_a_refusal_stops_the_run_and_the_rest_is_not_tried():
@@ -32,7 +204,7 @@ def test_a_refusal_stops_the_run_and_the_rest_is_not_tried():
         if target.key == "trf1-1g":
             raise LoginRejected("password Fict1cia-123 refused at https://pje1g.example/login", reason="otp_refused")
 
-    results = smoke.run(targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=attempt, wait=lambda _say: None)
+    results = smoke.run(targets("trf1-1g", "trf1-2g"), say=lambda _line: None, attempt=attempt, wait=lambda *_: None)
     assert tried == ["trf1-1g"]
     assert [(result.status, result.reason) for result in results] == [("falha", "otp_refused"), ("nao_testado", "")]
     assert "https://" not in results[0].detail
@@ -44,7 +216,7 @@ def test_the_detail_carries_no_secret_cpf_or_e_mail(monkeypatch):
     def attempt(_target):
         raise LoginRejected("password Fict1cia-123 user 12345678909 (ficticia@example.com) refused")
 
-    (result,) = smoke.run(targets("trf1-1g"), say=lambda _line: None, attempt=attempt, wait=lambda _say: None)
+    (result,) = smoke.run(targets("trf1-1g"), say=lambda _line: None, attempt=attempt, wait=lambda *_: None)
     for value in ("Fict1cia-123", "12345678909", "ficticia@example.com"):
         assert value not in result.detail
 
@@ -62,7 +234,7 @@ def run_with(found, failures):
         if target.key in failures:
             raise failures[target.key]
 
-    results = smoke.run(found, say=lambda _line: None, attempt=attempt, wait=lambda _say: None)
+    results = smoke.run(found, say=lambda _line: None, attempt=attempt, wait=lambda *_: None)
     return tried, {result.target: result for result in results}
 
 
@@ -202,6 +374,142 @@ def test_a_certificate_login_shares_the_a1_and_not_an_account(monkeypatch):
     }
 
 
+def test_a_certificate_login_on_a_portal_with_an_authenticator_shares_its_account(monkeypatch):
+    """The Eproc asks a code after the A1 too (TJSC): two portals of one authenticator wait for a new window whatever
+    the method is called."""
+    monkeypatch.delenv("JURISYNC_CUSTOMER", raising=False)
+    monkeypatch.setenv("PJE_A1_P12", "/ficticio/a1.pfx")
+    monkeypatch.setenv("PJE_A1_PIN", "synthetic")
+    for key in ("tjsc-1g", "tjsc-2g"):
+        for name in ("2FA_DATA", "2FA_QR", "OTP_PROFILE_MATCH", "OTP_PROFILE_INDEX"):
+            monkeypatch.delenv(portals.get(key).env_name(name), raising=False)
+    assert not [
+        item for item in smoke.credential_ids("eproc", "tjsc-1g", "certificate_mtls") if item.startswith("otp:")
+    ]
+    for key in ("tjsc-1g", "tjsc-2g"):
+        monkeypatch.setenv(
+            portals.get(key).env_name("2FA_DATA"), "otpauth://totp/TJSC?secret=JBSWY3DPEHPK3PXP&period=60"
+        )
+    one = smoke.Target(
+        "eproc", "tjsc-1g", "certificate_mtls", smoke.credential_ids("eproc", "tjsc-1g", "certificate_mtls")
+    )
+    two = smoke.Target(
+        "eproc", "tjsc-2g", "certificate_mtls", smoke.credential_ids("eproc", "tjsc-2g", "certificate_mtls")
+    )
+    assert smoke.otp_accounts(one) == smoke.otp_accounts(two) != ()
+    assert smoke.period_of("eproc", "tjsc-1g", "certificate_mtls") == 60
+
+
+def test_jpe_own_password_login_does_not_share_totp_even_with_2fa_data_set(monkeypatch):
+    """JPe with AUTH=jpe uses its own password login (never TOTP): an otp_refused on PJe with the same _2FA_DATA must
+    not leave JPe untried."""
+    for name in list(smoke.os.environ):
+        if name.startswith(("TRF1_", "TJMG_JPE_2G_", "PJE_", "JURISYNC_CUSTOMER")):
+            monkeypatch.delenv(name)
+    export = "otpauth://totp/PDPJ?secret=JBSWY3DPEHPK3PXP&period=60"
+    monkeypatch.setenv("TRF1_1G_USERNAME", "000.000.001-91")
+    monkeypatch.setenv("TRF1_1G_PASSWORD", "Fict1cia-123")
+    monkeypatch.setenv("TRF1_1G_2FA_DATA", export)
+    monkeypatch.setenv("TJMG_JPE_2G_AUTH", "jpe")
+    monkeypatch.setenv("TJMG_JPE_2G_LOGIN", "mg123456")
+    monkeypatch.setenv("TJMG_JPE_2G_LOGIN_PASSWORD", "SenhaJpe-123")
+    monkeypatch.setenv("TJMG_JPE_2G_2FA_DATA", export)
+
+    pje_method = smoke.method_of("pje", "trf1-1g")
+    jpe_method = smoke.method_of("jpe", "tjmg-jpe-2g")
+    assert pje_method == "password_totp"
+    assert jpe_method == "password"
+
+    pje_target = smoke.Target(
+        "pje",
+        "trf1-1g",
+        pje_method,
+        smoke.credential_ids("pje", "trf1-1g", pje_method),
+        smoke.period_of("pje", "trf1-1g", pje_method),
+    )
+    jpe_target = smoke.Target(
+        "jpe",
+        "tjmg-jpe-2g",
+        jpe_method,
+        smoke.credential_ids("jpe", "tjmg-jpe-2g", jpe_method),
+        smoke.period_of("jpe", "tjmg-jpe-2g", jpe_method),
+    )
+    assert smoke.otp_accounts(pje_target) != ()
+    assert smoke.otp_accounts(jpe_target) == ()
+    assert not [item for item in jpe_target.shares if item.startswith("otp:")]
+    assert jpe_target.period == smoke.TOTP_PERIOD
+
+    tried, results = run_with([pje_target, jpe_target], {"trf1-1g": LoginFailed("otp", reason="otp_refused")})
+    assert tried == ["trf1-1g", "tjmg-jpe-2g"]
+    assert results["trf1-1g"].status == "falha"
+    assert results["trf1-1g"].reason == "otp_refused"
+    assert results["tjmg-jpe-2g"].status == "ok"
+
+    # Switching JPe to PDPJ/SSO selects password_totp and shares the authenticator account with PJe.
+    monkeypatch.setenv("TJMG_JPE_2G_AUTH", "pdpj")
+    monkeypatch.setenv("TJMG_JPE_2G_USERNAME", "000.000.001-91")
+    monkeypatch.setenv("TJMG_JPE_2G_PASSWORD", "Fict1cia-123")
+    jpe_sso_method = smoke.method_of("jpe", "tjmg-jpe-2g")
+    assert jpe_sso_method == "password_totp"
+    jpe_sso_target = smoke.Target(
+        "jpe", "tjmg-jpe-2g", jpe_sso_method, smoke.credential_ids("jpe", "tjmg-jpe-2g", jpe_sso_method)
+    )
+    assert smoke.otp_accounts(jpe_sso_target) == smoke.otp_accounts(pje_target) != ()
+
+
+def test_projudi_tjgo_mtls_does_not_share_totp_even_with_2fa_data_set(monkeypatch):
+    """Projudi TJGO uses A1 mutual TLS with no TOTP step: an otp_refused on PJe with the same _2FA_DATA must not
+    leave tjgo-1g untried."""
+    for name in list(smoke.os.environ):
+        if name.startswith(("TRF1_", "TJGO_", "PJE_", "JURISYNC_CUSTOMER")):
+            monkeypatch.delenv(name)
+    export = "otpauth://totp/PDPJ?secret=JBSWY3DPEHPK3PXP&period=60"
+    monkeypatch.setenv("TRF1_1G_USERNAME", "000.000.001-91")
+    monkeypatch.setenv("TRF1_1G_PASSWORD", "Fict1cia-123")
+    monkeypatch.setenv("TRF1_1G_2FA_DATA", export)
+    monkeypatch.setenv("TJGO_1G_2FA_DATA", export)
+
+    pje_target = smoke.Target(
+        "pje", "trf1-1g", "password_totp", smoke.credential_ids("pje", "trf1-1g", "password_totp")
+    )
+    tjgo_target = smoke.Target(
+        "projudi",
+        "tjgo-1g",
+        "certificate_mtls",
+        smoke.credential_ids("projudi", "tjgo-1g", "certificate_mtls"),
+        smoke.period_of("projudi", "tjgo-1g", "certificate_mtls"),
+    )
+    assert smoke.otp_accounts(tjgo_target) == ()
+    assert tjgo_target.period == smoke.TOTP_PERIOD
+
+    tried, results = run_with([pje_target, tjgo_target], {"trf1-1g": LoginFailed("otp", reason="otp_refused")})
+    assert tried == ["trf1-1g", "tjgo-1g"]
+    assert results["tjgo-1g"].status == "ok"
+
+
+def test_eproc_certificate_challenge_shares_totp_when_configured(monkeypatch):
+    """Eproc routes any certificate_* method (including certificate_challenge) to the A1 login, which may ask for a
+    TOTP code when an authenticator is configured."""
+    for key in ("tjsc-1g", "tjsc-2g"):
+        monkeypatch.setenv(
+            portals.get(key).env_name("2FA_DATA"), "otpauth://totp/TJSC?secret=JBSWY3DPEHPK3PXP&period=60"
+        )
+    one = smoke.Target(
+        "eproc",
+        "tjsc-1g",
+        "certificate_challenge",
+        smoke.credential_ids("eproc", "tjsc-1g", "certificate_challenge"),
+    )
+    two = smoke.Target(
+        "eproc",
+        "tjsc-2g",
+        "certificate_challenge",
+        smoke.credential_ids("eproc", "tjsc-2g", "certificate_challenge"),
+    )
+    assert smoke.otp_accounts(one) == smoke.otp_accounts(two) != ()
+    assert smoke.period_of("eproc", "tjsc-1g", "certificate_challenge") == 60
+
+
 def test_the_summary_groups_every_result_by_category():
     results = [
         smoke.Result("trf1-1g", "password_totp", "ok", category="ok"),
@@ -327,7 +635,7 @@ def test_a_device_code_needs_a_person_stops_nothing_and_no_e_mail_is_shown():
         [smoke.Target("advbox", "advbox", "password"), smoke.Target("juridiq", "juridiq", "password")],
         say=lambda _line: None,
         attempt=attempt,
-        wait=lambda _say: None,
+        wait=lambda *_: None,
     )
     assert [(result.status, result.category) for result in results] == [("falha", "requer humano"), ("ok", "ok")]
     assert "@" not in results[0].detail

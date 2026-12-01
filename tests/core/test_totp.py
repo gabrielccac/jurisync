@@ -135,3 +135,52 @@ class AnswerCodeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeneratedWindowsTest(unittest.TestCase):
+    def test_nested_blocks_each_keep_their_own_windows(self):
+        from jurisync.core.totp import _WATCHERS, generated_windows
+
+        otp = totp({"secret": SECRET})
+        with generated_windows() as outer:
+            with generated_windows() as inner:
+                otp.at(30)  # both blocks see window 1: equal lists, and the inner one leaves first
+            otp.at(60)
+        self.assertEqual(inner, [1])
+        self.assertEqual(outer, [1, 2])
+        self.assertEqual(_WATCHERS.get(), ())
+
+    def test_a_block_neither_sees_nor_refuses_codes_made_by_another_thread(self):
+        import threading
+
+        from jurisync.core.totp import generated_windows
+
+        otp = totp({"secret": SECRET})
+        other = {}
+
+        def elsewhere():
+            try:
+                other["code"] = otp.at(45)  # another account's login, same window, another thread
+            except Exception as error:  # noqa: BLE001 - the assertion below reports it
+                other["error"] = error
+
+        with generated_windows(refuse={1}) as seen:
+            worker = threading.Thread(target=elsewhere)
+            worker.start()
+            worker.join()
+            otp.at(60)
+        self.assertNotIn("error", other)
+        self.assertEqual(other["code"], otp.at(45))
+        self.assertIsNone(seen.refused)
+        self.assertEqual(seen, [2])
+
+    def test_a_refused_window_makes_no_code(self):
+        from jurisync.core.totp import WindowInUse, generated_windows
+
+        otp = totp({"secret": SECRET})
+        with generated_windows() as made, generated_windows(refuse={1}) as seen:
+            with self.assertRaises(WindowInUse):
+                otp.at(45)
+            otp.at(60)
+        self.assertEqual(seen.refused, 1)
+        self.assertEqual(made, [2])
