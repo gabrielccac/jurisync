@@ -49,11 +49,11 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import BaseRoute, Mount, Route, request_response
 
-from jurisync import registry
+from jurisync import customers, registry
 from jurisync.core import artifacts, calls, credentials, errors, file_lock, guide, names
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
-from jurisync.hosted import access, limits
+from jurisync.hosted import access, limits, protocolo
 from jurisync.hosted.access import offered_portals
 from jurisync.hosted.monitor import Monitor
 from jurisync.hosted.oauth import (
@@ -183,7 +183,7 @@ class Office(MCPServer):
     (never one it lacks), its portal keys, and the rules the tool descriptions only name (``core.guide``).
     """
 
-    def __init__(self, servers, store, *, label=None, offered=None, running=None, **options):
+    def __init__(self, servers, store, *, label=None, offered=None, running=None, audit_user=None, **options):
         """``offered(connector)`` answers the portals the calling office has: ``offered_portals`` unless the app gives
         one that remembers the answer (``access.OfficeCache``). ``running`` bounds each office's calls in progress;
         the app shares one between its endpoints."""
@@ -193,6 +193,7 @@ class Office(MCPServer):
         self.label = label
         self.offered = offered or (lambda connector: offered_portals(connector))
         self.running = running or limits.OfficeCalls()
+        self.audit_user = audit_user
         if label is not None:
             self.middleware.append(self._office_instructions)
         self.owner = {}
@@ -322,6 +323,8 @@ class Office(MCPServer):
             raise
         finally:
             duration = round((time.monotonic() - started) * 1000)
+            if self.audit_user is not None:
+                user = self.audit_user(tenant["id"], user)
             with anyio.CancelScope(shield=True):
                 await limits.in_control(
                     self.store.log_call, tenant["id"], user, connector, name, error, duration, portal, reason, code
@@ -447,6 +450,10 @@ class TenantGate:
         tenant = await limits.in_control(self.store.tenant, tenant_id) if tenant_id else None
         if tenant is None:
             return await JSONResponse({"error": "invalid_token"}, status_code=401)(scope, receive, send)
+        if self.name == registry.PROTOCOLO:
+            if not await limits.in_control(protocolo_enabled, tenant):
+                return await JSONResponse({"error": "not_found"}, status_code=404)(scope, receive, send)
+            tenant = {**tenant, "connectors": [*tenant["connectors"], registry.PROTOCOLO]}
         if token:
             audience = (token.resource or "").rstrip("/")
             if audience != self.resource and (audience or self.require_resource):
@@ -582,6 +589,10 @@ def artifact_routes(base_url, store, files, audiences, require_resource):
         if tenant is None:
             return JSONResponse({"error": "invalid_token"}, status_code=401)
         served = audiences.get(audience)
+        if served == (registry.PROTOCOLO,):
+            if not await limits.in_control(protocolo_enabled, tenant):
+                return JSONResponse({"error": "insufficient_scope"}, status_code=403)
+            served = None
         if tenant["mode"] != "hosted" or (served is not None and not set(served) & set(tenant["connectors"])):
             return JSONResponse({"error": "insufficient_scope"}, status_code=403)
         try:
@@ -625,7 +636,11 @@ def flag(name):
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_tenant=None):
+def protocolo_enabled(tenant):
+    return tenant["mode"] == "hosted" and customers.hosted_protocolo(tenant["customer"])
+
+
+def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_tenant=None, filing_adapters=None):
     """Return ``(app, close callbacks)``. ``load(name)`` returns ``(MCPServer, close)``; defaults to ``hosted_load``,
     which knows only the registry's connectors: each reads its accounts from the office's credential scope. Anything
     else (filing) reads the server's own environment and is refused there as unknown.
@@ -736,6 +751,23 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
         Office(servers, store, label="Jurisync", offered=offered, running=running, name="jurisync", version="1.0.0"),
         None,
     )
+    files = artifacts.ArtifactStore()
+    if open_tenant is None:
+        server, approval = protocolo.create_server(
+            store, vault, files, caller, provider, offices=kept, adapters=filing_adapters
+        )
+        routes.append(approval)
+        office = Office(
+            {registry.PROTOCOLO: server},
+            store,
+            running=running,
+            offered=lambda _connector: None,
+            audit_user=lambda tenant, subject: protocolo.user_ref(vault, tenant, subject),
+            name=server.name,
+            version=server.version,
+            instructions=server.instructions,
+        )
+        offices[registry.PROTOCOLO] = (office, (registry.PROTOCOLO,))
     apps = {}
     audiences = {}
     security = transport_security(base_url)
@@ -760,14 +792,13 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
             vault=vault,
             resource=resource,
             open_tenant=open_tenant,
-            require_resource=require_resource,
+            require_resource=require_resource or name == registry.PROTOCOLO,
             offices=kept,
         )
         metadata = build_resource_metadata_url(AnyHttpUrl(resource))
         endpoint = gate if open_tenant else RequireAuthMiddleware(gate, [SCOPE], metadata)
         routes.append(Mount(f"/{name}", app=endpoint) if name else Route("/mcp", endpoint=endpoint))
 
-    files = artifacts.ArtifactStore()
     routes += artifact_routes(base_url, store, files, audiences, require_resource)
 
     @asynccontextmanager

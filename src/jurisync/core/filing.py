@@ -157,8 +157,10 @@ class _FilingStore(Protocol):
         confirmation_ref: str | None = None,
         confirmation_expires_at: int | None = None,
         confirmation_key_id: str | None = None,
+        replace_confirmation: bool = False,
         allow_duplicate: bool = False,
-        reconciliation: Literal["portal_not_submitted", "human_not_submitted"] | None = None,
+        reconciliation: Literal["human_not_submitted", "portal_receipt"] | None = None,
+        permission_subject: str | None = None,
         clock: Callable[[], float] = time.time,
     ) -> Mapping[str, object]: ...
 
@@ -225,7 +227,15 @@ class FilingService:
         if adapter.verify_draft(draft_id, draft) is not True:
             raise InputError("O rascunho do portal não corresponde ao conteúdo revisado.")
 
-    def prepare(self, draft: FilingDraft, *, subject: str, idempotency_key: str, allow_duplicate: bool = False) -> str:
+    def prepare(
+        self,
+        draft: FilingDraft,
+        *,
+        subject: str,
+        idempotency_key: str,
+        allow_duplicate: bool = False,
+        remember: Callable[[str, FilingDraft], None] | None = None,
+    ) -> str:
         """Prepare once per key. A repeat of a submitted filing also needs explicit duplicate confirmation."""
         actor = self._authorize(draft, subject)
         adapter = self._adapter(draft)
@@ -267,9 +277,11 @@ class FilingService:
         ):
             raise InputError("A chave de idempotência já está vinculada a outro rascunho.")
         draft_id = str(job["id"])
+        if job["state"] != "draft" and job["draft_hash"] != draft.draft_hash:
+            raise InputError("A chave de idempotência já está vinculada a outro conteúdo.")
+        if remember is not None:
+            remember(draft_id, draft)
         if job["state"] != "draft":
-            if job["draft_hash"] != draft.draft_hash:
-                raise InputError("A chave de idempotência já está vinculada a outro conteúdo.")
             return draft_id
 
         adapter.prepare_draft(draft_id, draft)
@@ -292,13 +304,23 @@ class FilingService:
             self._job(draft_id, draft)
         return draft_id
 
+    # Tokens from the previous MCP flow require a new approval.
     def _confirmation_message(self, draft_id: str, draft: FilingDraft, token: str) -> str:
-        return f"filing-confirmation:{draft_id}:{token}:{draft.draft_hash}:{draft.model_dump_json()}"
+        return f"filing-confirmation-v2:{draft_id}:{token}:{draft.draft_hash}:{draft.model_dump_json()}"
 
     def confirm(
-        self, draft_id: str, draft: FilingDraft, *, subject: str, allow_duplicate: bool = False
+        self,
+        draft_id: str,
+        draft: FilingDraft,
+        *,
+        subject: str,
+        allow_duplicate: bool = False,
+        replace_confirmation: bool = False,
     ) -> FilingConfirmation:
-        """Issue or renew a confirmation. Set allow_duplicate only after explicit approval by the signed-in user."""
+        """Issue or renew a confirmation. Replacing a live token requires an explicit renewal request.
+
+        Set allow_duplicate only after explicit approval by the signed-in user.
+        """
         actor = self._authorize(draft, subject)
         if self._job(draft_id, draft)["state"] not in ("ready", "confirmed"):
             raise InputError("O rascunho precisa estar pronto e com o envio ainda por iniciar.")
@@ -313,7 +335,9 @@ class FilingService:
             confirmation_ref=self._vault.seal(self._confirmation_message(draft_id, draft, token)),
             confirmation_expires_at=expires_at,
             confirmation_key_id=self._vault.key_id,
+            replace_confirmation=replace_confirmation,
             allow_duplicate=allow_duplicate,
+            permission_subject=subject,
             clock=self._clock,
         )
         return FilingConfirmation(
@@ -353,6 +377,7 @@ class FilingService:
             "sending",
             actor=actor,
             confirmation_ref=stored_ref,
+            permission_subject=subject,
             clock=self._clock,
         )
         try:
@@ -378,24 +403,28 @@ class FilingService:
     def check_receipt(
         self, draft_id: str, draft: FilingDraft, *, subject: str
     ) -> FilingReceipt | Literal["not_submitted"] | None:
-        """Look up a receipt. Definitive negative evidence can resolve an ambiguous job as failed."""
+        """Look up a receipt and persist positive evidence for a sending or ambiguous job."""
         actor = self._authorize(draft, subject)
         job = self._job(draft_id, draft)
         if job["state"] not in ("sending", "ambiguous", "submitted"):
             raise InputError("O envio deste rascunho não foi iniciado ou foi recusado.")
         receipt = self._adapter(draft).check_receipt(draft_id, draft)
         if receipt == "not_submitted":
-            if job["state"] == "ambiguous":
-                self._store.transition_filing_job(
-                    draft.tenant, draft_id, "failed", actor=actor, reconciliation="portal_not_submitted"
-                )
-                return receipt
-            return None
+            return receipt if job["state"] == "ambiguous" else None
         if receipt is None:
             return None
         receipt = FilingReceipt.model_validate(receipt)
         if receipt.draft_id != draft_id or (job["state"] == "submitted" and receipt.receipt_ref != job["receipt_ref"]):
             raise InputError("O recibo não corresponde ao protocolo registrado.")
+        if job["state"] != "submitted":
+            self._store.transition_filing_job(
+                draft.tenant,
+                draft_id,
+                "submitted",
+                actor=actor,
+                receipt_ref=receipt.receipt_ref,
+                reconciliation="portal_receipt",
+            )
         return receipt
 
     def resolve_ambiguous(
@@ -408,5 +437,10 @@ class FilingService:
                 "Para liberar o envio incerto, confirme que você verificou o portal e não houve protocolo."
             )
         self._store.transition_filing_job(
-            draft.tenant, draft_id, "failed", actor=actor, reconciliation="human_not_submitted"
+            draft.tenant,
+            draft_id,
+            "failed",
+            actor=actor,
+            reconciliation="human_not_submitted",
+            permission_subject=subject,
         )

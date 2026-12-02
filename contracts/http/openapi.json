@@ -309,6 +309,9 @@
     "/.well-known/oauth-protected-resource/projudi/mcp": {
       "$ref": "#/components/pathItems/ProtectedResourceMetadata"
     },
+    "/.well-known/oauth-protected-resource/protocolo/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
     "/.well-known/oauth-protected-resource/stj/mcp": {
       "$ref": "#/components/pathItems/ProtectedResourceMetadata"
     },
@@ -1451,6 +1454,170 @@
           }
         ],
         "summary": "Consultar cabeçalhos do monitoramento"
+      }
+    },
+    "/protocolo/aprovar": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Código vinculado ao navegador e ao link de revisão, fornecido após o login.",
+            "in": "query",
+            "name": "code",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Página com o resumo do rascunho e a ação a confirmar"
+          },
+          "303": {
+            "description": "Redireciona ao login do escritório e vincula a revisão ao navegador",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "format": "uri",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Link de revisão inválido"
+          },
+          "403": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Revisão indisponível ou autenticação inválida"
+          }
+        },
+        "summary": "Autenticar o advogado e exibir o rascunho para revisão"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Cabeçalhos da página de revisão"
+          },
+          "303": {
+            "description": "Redireciona ao login do escritório"
+          },
+          "400": {
+            "description": "Link de revisão inválido"
+          },
+          "403": {
+            "description": "Revisão indisponível ou autenticação inválida"
+          }
+        },
+        "summary": "Consultar cabeçalhos da página de revisão"
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "draft_id",
+          "required": true,
+          "schema": {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "draft_hash",
+          "required": true,
+          "schema": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "action",
+          "required": true,
+          "schema": {
+            "enum": [
+              "approve",
+              "renew",
+              "release"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Token descartável de protocolo ou confirmação de liberação do envio incerto"
+          },
+          "400": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Link de revisão inválido"
+          },
+          "403": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Revisão indisponível ou autenticação inválida"
+          },
+          "413": {
+            "description": "Formulário excede o limite de tamanho"
+          }
+        },
+        "summary": "Confirmar a ação após a revisão no navegador autenticado"
       }
     },
     "/register": {

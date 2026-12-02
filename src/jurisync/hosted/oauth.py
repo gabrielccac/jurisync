@@ -71,6 +71,8 @@ MAX_CLIENT_INFO = 16 * 1024
 MAX_REGISTRATIONS = 60
 PURGE_EVERY = 3600
 LOGIN_PATH = "/login"
+FILING_APPROVAL_PATH = "/protocolo/aprovar"
+FILING_APPROVAL_CLIENT = "jurisync-internal-filing-approval"
 LOGIN_COOKIE = "jurisync_login_"
 MAX_LOGIN_BODY = 64 * 1024
 MAX_PASSWORD_CHECKS = 4
@@ -125,6 +127,8 @@ class Provider:
         return [str(uri) for uri in client.redirect_uris or () if not redirect_allowed(uri, self.allowed_hosts)]
 
     async def get_client(self, client_id):
+        if client_id == FILING_APPROVAL_CLIENT:
+            return None  # Internal sign-ins only produce browser approval codes.
         info = await limits.in_control(self.store.client, client_id)
         client = OAuthClientInformationFull.model_validate_json(info) if info else None
         return None if client is None or self.refused_redirects(client) else client
@@ -186,7 +190,10 @@ class Provider:
         A request is used once: None when it is gone (expired, or completed by a parallel submit).
         """
         params = entry.params
-        if not redirect_allowed(params.redirect_uri, self.allowed_hosts):
+        internal_review = entry.client_id == FILING_APPROVAL_CLIENT and str(params.redirect_uri).startswith(
+            f"{self.base_url}{FILING_APPROVAL_PATH}?"
+        )
+        if not internal_review and not redirect_allowed(params.redirect_uri, self.allowed_hosts):
             return None
         code = secrets.token_urlsafe(32)
         record = AuthorizationCode(

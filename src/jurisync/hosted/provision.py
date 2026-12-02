@@ -229,7 +229,7 @@ def plan_office(customer, values, *, name=None):
     served = {portals.get(key).system for key in plan.portals if key not in SERVICES}
     served |= {key for key in plan.portals if key in SERVICES} | {"djen"}
     plan.connectors = [system for system in SYSTEM_ORDER if system in served]
-    plan.endpoints = registry.endpoints(plan.connectors)
+    plan.endpoints = registry.endpoints(plan.connectors, protocolo=customers.hosted_protocolo(customer))
     known = {name for setup in setups.values() for group in setup.secrets for name in group.split("|")}
     known |= set(customers.extra_variables(customer)[0]) | set(customers.extra_variables(customer)[1])
     unserved = sorted(

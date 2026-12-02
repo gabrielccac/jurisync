@@ -22,7 +22,7 @@ from typing import Literal
 import pyotp
 from cryptography.exceptions import InvalidTag
 
-from jurisync.core.errors import InputError
+from jurisync.core.errors import InputError, NotEnabled
 from jurisync.core.filing import filing_author_message
 from jurisync.hosted.throttle import WINDOW
 from jurisync.hosted.vault import Vault, require_tenant_id
@@ -203,6 +203,21 @@ create table if not exists tokens (
     family text not null default '',
     rotated integer not null default 0
 );
+create unique index if not exists users_by_tenant_email on users (tenant, email);
+create table if not exists filing_permissions (
+    tenant text not null,
+    email text not null,
+    portal text not null,
+    user_ref text not null,
+    primary key (tenant, email, portal),
+    foreign key (tenant, email) references users(tenant, email) on delete cascade
+);
+create table if not exists filing_snapshots (
+    job_id text primary key references filing_jobs(id),
+    tenant text not null references tenants(id) on delete cascade,
+    ciphertext text not null
+);
+create index if not exists filing_snapshots_by_tenant on filing_snapshots (tenant);
 """
 
 # Tool calls and logins are kept this long, then dropped by ``purge``.
@@ -406,6 +421,26 @@ class Store:
 
     def _migrate_filing(self):
         with self._filing_write() as db:
+            permissions = {row["name"] for row in db.execute("pragma table_info(filing_permissions)")}
+            if "user_ref" not in permissions:
+                db.execute("alter table filing_permissions add column user_ref text")
+                # Legacy grants did not store an opaque reference on the row.
+                db.execute("update filing_permissions set user_ref = lower(hex(randomblob(16)))")
+            db.execute("drop trigger if exists revoke_filing_permissions_on_move")
+            for name, action, condition in (
+                ("move", "update of tenant", "when old.tenant <> new.tenant"),
+                ("delete", "delete", ""),
+            ):
+                db.execute(f"""
+                    create trigger if not exists audit_filing_permissions_on_{name} before {action} on users
+                    {condition}
+                    begin
+                        insert into audit (at, tenant, actor, action, detail)
+                        select unixepoch(), tenant, 'operador', 'protocolo revogado', portal || ' ' || user_ref
+                        from filing_permissions where tenant = old.tenant and email = old.email;
+                        delete from filing_permissions where tenant = old.tenant and email = old.email;
+                    end
+                """)
             columns = {row["name"] for row in db.execute("pragma table_info(filing_jobs)")}
             if "process_key_id" not in columns:
                 db.execute("alter table filing_jobs add column process_key_id text")
@@ -569,11 +604,13 @@ class Store:
         confirmation_ref=None,
         confirmation_expires_at=None,
         confirmation_key_id=None,
+        replace_confirmation=False,
         allow_duplicate=False,
         reconciliation=None,
+        permission_subject=None,
         clock=time.time,
     ):
-        """Apply one allowed transition and record who made it. A stale, missing or invalid transition is an error."""
+        """Apply and audit a transition. Repeating a submission with the same receipt is idempotent."""
         previous = FILING_PREVIOUS_STATE.get(state)
         if previous is None:
             raise ValueError("Invalid filing job state")
@@ -598,9 +635,13 @@ class Store:
         ):
             raise ValueError("Invalid filing confirmation key ID")
         if reconciliation is not None:
-            if state != "failed" or reconciliation not in ("portal_not_submitted", "human_not_submitted"):
+            if (state, reconciliation) not in (
+                ("failed", "human_not_submitted"),
+                ("submitted", "portal_receipt"),
+            ):
                 raise ValueError("Invalid filing reconciliation")
-            previous = "ambiguous"
+            if reconciliation == "human_not_submitted":
+                previous = "ambiguous"
         with self._filing_write() as db:
             job = db.execute(
                 "select j.* from filing_jobs j join tenants t on t.id = j.tenant "
@@ -609,11 +650,24 @@ class Store:
             ).fetchone()
             if job is None:
                 raise ValueError("Filing job missing or transition invalid for its current state")
+            if (
+                permission_subject is not None
+                and not db.execute(
+                    "select 1 from filing_permissions where tenant = ? and email = ? and portal = ?",
+                    (tenant, permission_subject, job["portal"]),
+                ).fetchone()
+            ):
+                raise NotEnabled("Usuário sem permissão para protocolar neste escritório e portal.")
+            if state == "submitted" and job["state"] == "submitted" and job["receipt_ref"] == receipt_ref:
+                return self._filing_summary(job)
+            if reconciliation == "portal_receipt" and job["state"] == "ambiguous":
+                previous = "ambiguous"
             event = state
             if state == "confirmed" and confirmation_ref is not None:
                 at = clock()
                 if job["state"] == "confirmed":
-                    if job["confirmation_expires_at"] is not None and at < job["confirmation_expires_at"]:
+                    expiry = job["confirmation_expires_at"]
+                    if not replace_confirmation and expiry is not None and at < expiry:
                         raise InputError("O rascunho já tem uma confirmação válida.")
                     previous, event = "confirmed", "confirmation_renewed"
                 if at >= confirmation_expires_at:
@@ -694,6 +748,16 @@ class Store:
             with self._filing_write() as db:
                 self._rotate_filing_processes(db, vault, tenant, process_map, prefix)
                 self._rotate_filing_authors(db, vault, tenant, author_map or {}, prefix)
+                for snapshot in db.execute(
+                    "select job_id, ciphertext from filing_snapshots where tenant = ?", (tenant,)
+                ):
+                    if not snapshot["ciphertext"].startswith(prefix):
+                        context = self.filing_snapshot_context(tenant, snapshot["job_id"])
+                        payload = vault.decrypt_secret(context, snapshot["ciphertext"])
+                        db.execute(
+                            "update filing_snapshots set ciphertext = ? where job_id = ?",
+                            (vault.encrypt_secret(context, payload), snapshot["job_id"]),
+                        )
                 StoredRefusals(self, vault).reseal_tenant(tenant)
                 for mfa in db.execute(
                     "select m.email, m.secret from user_mfa m join users u on u.email = m.email where u.tenant = ?",
@@ -761,9 +825,11 @@ class Store:
             self._read(
                 "select 1 from user_mfa where secret not like ? "
                 "union all select 1 from filing_jobs where process_key_id is null or process_key_id != ? "
-                "or process_ciphertext not like ? or author_ciphertext is null or author_ciphertext not like ? limit 1",
+                "or process_ciphertext not like ? or author_ciphertext is null or author_ciphertext not like ? "
+                "union all select 1 from filing_snapshots where ciphertext not like ? limit 1",
                 prefix,
                 vault.key_id,
+                prefix,
                 prefix,
                 prefix,
             )
@@ -1594,3 +1660,69 @@ class Store:
         self._run("delete from tokens where expires < ?", int(now))
         self._run("delete from calls where at < ?", int(now) - CALLS_KEPT)
         self._run("delete from logins where at < ?", int(now) - CALLS_KEPT)
+
+    # Hosted filing permissions and snapshots
+
+    def can_file(self, *, tenant, user, portal):
+        return bool(
+            self._read(
+                "select 1 from filing_permissions p join tenants t on t.id = p.tenant "
+                "where p.tenant = ? and p.email = ? and p.portal = ? and t.mode = 'hosted'",
+                tenant,
+                user,
+                portal,
+            )
+        )
+
+    def set_filing_permission(self, tenant, user, portal, *, allow, user_ref):
+        if not FILING_REFERENCE.fullmatch(user_ref):
+            raise ValueError("Filing user reference must be a vault seal")
+        user = user.strip().lower()
+        with self.transaction():
+            if not self._run(
+                "select 1 from users u join tenants t on t.id = u.tenant "
+                "where u.tenant = ? and u.email = ? and t.mode = 'hosted'",
+                tenant,
+                user,
+            ):
+                raise ValueError("Usuário não pertence a este escritório hospedado.")
+            if allow:
+                changed = self._run(
+                    "insert into filing_permissions (tenant, email, portal, user_ref) values (?, ?, ?, ?) "
+                    "on conflict do nothing returning 1",
+                    tenant,
+                    user,
+                    portal,
+                    user_ref,
+                )
+            else:
+                changed = self._run(
+                    "delete from filing_permissions where tenant = ? and email = ? and portal = ? returning 1",
+                    tenant,
+                    user,
+                    portal,
+                )
+            if changed:
+                action = "protocolo concedido" if allow else "protocolo revogado"
+                self.log(tenant, "operador", action, f"{portal} {user_ref}")
+
+    def remember_filing_snapshot(self, tenant, job_id, ciphertext):
+        """Keep the first snapshot bound to a job even if preparation is retried or races."""
+        with self._filing_write() as db:
+            db.execute(
+                "insert into filing_snapshots (job_id, tenant, ciphertext) "
+                "select id, tenant, ? from filing_jobs where id = ? and tenant = ? "
+                "on conflict (job_id) do nothing",
+                (ciphertext, job_id, tenant),
+            )
+            return db.execute(
+                "select ciphertext from filing_snapshots where tenant = ? and job_id = ?", (tenant, job_id)
+            ).fetchone()[0]
+
+    def filing_snapshot(self, tenant, job_id):
+        rows = self._read("select ciphertext from filing_snapshots where tenant = ? and job_id = ?", tenant, job_id)
+        return rows[0]["ciphertext"] if rows else None
+
+    @staticmethod
+    def filing_snapshot_context(tenant, job_id):
+        return f"jurisync-filing-snapshot:{tenant}:{job_id}"

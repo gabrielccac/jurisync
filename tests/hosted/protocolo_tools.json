@@ -1,0 +1,240 @@
+[
+  {
+    "name": "protocolo_create_rascunho",
+    "title": "Preparar rascunho de protocolo",
+    "description": "Prepare a rascunho for an existing process using uploaded PDFs. Does not submit.\n\n        Cost: Prepares the portal draft and attaches the PDFs in order.\n        Answer: Draft ID to inspect and confirm.",
+    "inputSchema": {
+      "properties": {
+        "process_number": {
+          "description": "CNJ process number, with or without punctuation.",
+          "title": "Process Number",
+          "type": "string"
+        },
+        "portal": {
+          "description": "Court portal key.",
+          "title": "Portal",
+          "type": "string"
+        },
+        "filing_type": {
+          "description": "One of the portal's supported petição or juntada types.",
+          "title": "Filing Type",
+          "type": "string"
+        },
+        "artifact_ids": {
+          "description": "Ordered PDF IDs.",
+          "items": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "title": "Artifact Ids",
+          "type": "array"
+        },
+        "idempotency_key": {
+          "description": "Random 32-digit lowercase hex ID. Reuse for retries.",
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Idempotency Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "process_number",
+        "portal",
+        "filing_type",
+        "artifact_ids",
+        "idempotency_key"
+      ],
+      "title": "protocolo_create_rascunhoArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "protocolo_get_capacidades",
+    "title": "Consultar capacidades de protocolo",
+    "description": "Read-only. Check whether the portal can receive petições and juntadas before preparing.\n\n        Cost: Local lookup.\n        Answer: Supported types, PDF limits and required signatures.",
+    "inputSchema": {
+      "properties": {
+        "portal": {
+          "title": "Portal",
+          "type": "string"
+        }
+      },
+      "required": [
+        "portal"
+      ],
+      "title": "protocolo_get_capacidadesArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "protocolo_get_rascunho",
+    "title": "Consultar rascunho e status",
+    "description": "Read-only. Inspect a rascunho and its recorded status.\n\n        Cost: Local lookup.\n        Answer: Draft summary, status and opaque receipt reference if recorded.",
+    "inputSchema": {
+      "properties": {
+        "draft_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Draft Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id"
+      ],
+      "title": "protocolo_get_rascunhoArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "protocolo_create_confirmacao",
+    "title": "Solicitar aprovação de rascunho de protocolo",
+    "description": "Get the draft summary and a link where the lawyer signs in and approves submission.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and approval link.",
+    "inputSchema": {
+      "properties": {
+        "draft_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Draft Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id"
+      ],
+      "title": "protocolo_create_confirmacaoArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "protocolo_update_confirmacao",
+    "title": "Solicitar renovação da aprovação de protocolo",
+    "description": "Get a review link for the lawyer to approve a replacement for a lost or expired token.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and renewal link.",
+    "inputSchema": {
+      "properties": {
+        "draft_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Draft Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id"
+      ],
+      "title": "protocolo_update_confirmacaoArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "protocolo_complete_envio",
+    "title": "Enviar protocolo confirmado",
+    "description": "Submit the confirmed rascunho only after the lawyer explicitly approves the displayed summary.\n\n        Cost: Consumes the token and attempts submission once; check the receipt if uncertain.\n        Answer: Submitted status, protocol number and opaque receipt reference.",
+    "inputSchema": {
+      "properties": {
+        "draft_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Draft Id",
+          "type": "string"
+        },
+        "confirmation_token": {
+          "description": "One-time token supplied by the approving lawyer.",
+          "format": "password",
+          "title": "Confirmation Token",
+          "type": "string",
+          "writeOnly": true
+        }
+      },
+      "required": [
+        "draft_id",
+        "confirmation_token"
+      ],
+      "title": "protocolo_complete_envioArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "protocolo_verify_recibo",
+    "title": "Conferir recibo de protocolo",
+    "description": "Look for a receipt in the portal after an attempted submission.\n\n        Cost: Portal lookup; persists a validated receipt for a job in sending or ambiguous state.\n        Answer: Recorded status and receipt if found.",
+    "inputSchema": {
+      "properties": {
+        "draft_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Draft Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id"
+      ],
+      "title": "protocolo_verify_reciboArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "protocolo_update_envio_incerto",
+    "title": "Solicitar liberação após envio incerto",
+    "description": "Get the link where the lawyer signs in to attest they checked the portal.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and attestation link.",
+    "inputSchema": {
+      "properties": {
+        "draft_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Draft Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id"
+      ],
+      "title": "protocolo_update_envio_incertoArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  }
+]

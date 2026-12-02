@@ -200,6 +200,11 @@ def settings(name=None):
 HOSTED_MODES = ("hosted", "local")
 
 
+def hosted_protocolo(name):
+    """Filing is opt-in in the office's hosted profile."""
+    return bool(name and settings(name).get("hosted", {}).get("protocolo") is True)
+
+
 def hosted_mode(name):
     """``(mode, reason)`` from the customer's ``settings.toml`` ``[hosted]`` table.
 

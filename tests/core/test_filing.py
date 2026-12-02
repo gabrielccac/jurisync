@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -88,7 +89,7 @@ class MemoryAdapter(FilingAdapter):
 def draft():
     return FilingDraft(
         tenant="office-a",
-        user="P1",
+        user="p1",
         portal="portal-a",
         court="court-a",
         process_number="P1",
@@ -102,12 +103,15 @@ def filing(tmp_path, draft):
     with Store(tmp_path / "store.sqlite") as store:
         store.add_tenant(draft.tenant, "P1")
         vault = Vault(tmp_path / "vault", bytes(32))
+        for user in ("p1", "p2"):
+            store.add_user(user, draft.tenant, "offline-test-password")
+            store.set_filing_permission(draft.tenant, user, draft.portal, allow=True, user_ref="a" * 32)
         adapter = MemoryAdapter(store)
         yield store, vault, adapter
 
 
 def authorized(*, tenant, user, portal):
-    return (tenant, portal) == ("office-a", "portal-a") and user in ("P1", "P2")
+    return (tenant, portal) == ("office-a", "portal-a") and user in ("p1", "p2")
 
 
 def service(filing, **kwargs):
@@ -138,7 +142,7 @@ def test_filing_survives_vault_rotation_and_retirement(filing, draft, tmp_path, 
     active = cli.open_vault()
     worker = service((store, active, adapter), clock=lambda: now)
     assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
-    impostor = draft.model_copy(update={"user": "P2"})
+    impostor = draft.model_copy(update={"user": "p2"})
     with pytest.raises(InputError, match="outro rascunho"):
         worker.prepare(impostor, subject=impostor.user, idempotency_key="P1")
     with pytest.raises(NotFound):
@@ -146,6 +150,7 @@ def test_filing_survives_vault_rotation_and_retirement(filing, draft, tmp_path, 
 
     rotate = ["vault", "rotate"]
     if legacy:
+        store.remove_user(draft.user)
         messages = []
         with pytest.raises(SystemExit, match="pendente"):
             cli.main(rotate, say=messages.append)
@@ -157,6 +162,9 @@ def test_filing_survives_vault_rotation_and_retirement(filing, draft, tmp_path, 
             cli.main(rotate, say=lambda _: None)
         mapping.write_text(json.dumps({draft_id: draft.user}), encoding="utf-8")
     cli.main(rotate, say=lambda _: None)
+    if legacy:
+        store.add_user(draft.user, draft.tenant, "offline-test-password")
+        store.set_filing_permission(draft.tenant, draft.user, draft.portal, allow=True, user_ref="a" * 32)
     assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
     retired = tmp_path / "active.credential"
     retire = ["vault", "retire", "--out", str(retired)]
@@ -288,8 +296,8 @@ def test_invalid_expired_cross_user_and_cross_draft_tokens(filing, draft):
     with pytest.raises(InputError, match="Token"):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token + "0")
     with pytest.raises(PermissionError):
-        worker.submit(draft_id, draft, subject="P2", confirmation_token=token)
-    other_user = draft.model_copy(update={"user": "P2"})
+        worker.submit(draft_id, draft, subject="p2", confirmation_token=token)
+    other_user = draft.model_copy(update={"user": "p2"})
     with pytest.raises(NotFound):
         worker.submit(draft_id, other_user, subject=other_user.user, confirmation_token=token)
     with pytest.raises(InputError, match="idempotência"):
@@ -312,18 +320,19 @@ def test_uncertain_submit_blocks_retry_and_allows_read_only_receipt_lookup(filin
             worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
     assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
     assert worker.check_receipt(draft_id, draft, subject=draft.user) == adapter.receipts[draft_id]
-    with pytest.raises(FilingAmbiguous):
+    with pytest.raises(InputError):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
     with pytest.raises(InputError, match="mesmo conteúdo"):
         worker.prepare(draft, subject=draft.user, idempotency_key="P2")
     assert adapter.calls.count("submit") == 1
-    assert store.filing_job(draft.tenant, draft_id)["state"] == "ambiguous"
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "submitted"
     assert [row["event"] for row in store.filing_audit(draft.tenant, draft_id)] == [
         "draft",
         "ready",
         "confirmed",
         "sending",
         "ambiguous",
+        "submitted",
     ]
 
 
@@ -354,15 +363,64 @@ def test_receipt_commit_failure_is_ambiguous_and_can_be_checked(filing, draft, e
     worker = service(filing)
     with pytest.raises(FilingAmbiguous):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
-    assert worker.check_receipt(draft_id, draft, subject=draft.user) == adapter.receipts[draft_id]
+    with pytest.raises(sqlite3.IntegrityError):
+        worker.check_receipt(draft_id, draft, subject=draft.user)
+    assert store.filing_job(draft.tenant, draft_id)["receipt_ref"] is None
     assert store.filing_job(draft.tenant, draft_id)["state"] == expected_state
     assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == expected_state
-    assert adapter.calls.count("submit") == 1
+    store._run("drop trigger reject_submitted_audit")
     if expected_state == "sending":
         adapter.receipt_missing = True
         assert worker.check_receipt(draft_id, draft, subject=draft.user) is None
         with pytest.raises(InputError, match="mesmo conteúdo"):
             worker.prepare(draft, subject=draft.user, idempotency_key="P2", allow_duplicate=True)
+        adapter.receipt_missing = False
+    receipt = adapter.receipts[draft_id]
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == receipt
+    job = store.filing_job(draft.tenant, draft_id)
+    assert job["state"] == "submitted"
+    assert job["receipt_ref"] == receipt.receipt_ref
+    assert store.filing_audit(draft.tenant, draft_id)[-1]["detail"] == "portal_receipt"
+    assert adapter.calls.count("submit") == 1
+
+
+@pytest.mark.parametrize("lookup_wins", [False, True])
+def test_concurrent_submission_and_receipt_lookup_record_one_outcome(filing, draft, monkeypatch, lookup_wins):
+    store, _, adapter = filing
+    sender, checker = service(filing), service(filing)
+    draft_id, token = prepare_and_confirm(sender, draft)
+    submit = adapter.submit
+    check = adapter.check_receipt
+    sent, looked_up = Event(), Event()
+
+    def submit_overlapping(draft_id, draft):
+        receipt = submit(draft_id, draft)
+        sent.set()
+        assert looked_up.wait(timeout=5)
+        return receipt
+
+    def check_overlapping(draft_id, draft):
+        receipt = check(draft_id, draft)
+        if not lookup_wins:
+            looked_up.set()
+            assert pending.result(timeout=5) == receipt
+        return receipt
+
+    monkeypatch.setattr(adapter, "submit", submit_overlapping)
+    monkeypatch.setattr(adapter, "check_receipt", check_overlapping)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        pending = workers.submit(sender.submit, draft_id, draft, subject=draft.user, confirmation_token=token)
+        try:
+            assert sent.wait(timeout=5)
+            receipt = checker.check_receipt(draft_id, draft, subject=draft.user)
+        finally:
+            looked_up.set()
+        assert pending.result(timeout=5) == receipt == adapter.receipts[draft_id]
+    job = store.filing_job(draft.tenant, draft_id)
+    assert job["state"] == "submitted"
+    assert job["receipt_ref"] == receipt.receipt_ref
+    outcomes = [row["detail"] for row in store.filing_audit(draft.tenant, draft_id) if row["event"] == "submitted"]
+    assert outcomes == ["portal_receipt" if lookup_wins else "sending"]
 
 
 def test_permissions_deny_by_default_and_are_rechecked_after_confirmation(filing, draft):
@@ -416,7 +474,7 @@ def test_concurrent_confirmations_with_different_keys_allow_only_one_send(filing
     store, vault, adapter = filing
     first = service(filing)
     # The same ordered content can be prepared by different users before either confirms.
-    other_draft = draft.model_copy(update={"user": "P2"})
+    other_draft = draft.model_copy(update={"user": "p2"})
     first_id = first.prepare(draft, subject=draft.user, idempotency_key="P1")
     other_id = first.prepare(other_draft, subject=other_draft.user, idempotency_key="P2")
 
@@ -471,8 +529,7 @@ def test_submitted_content_requires_audited_duplicate_confirmation(filing, draft
     assert events[3]["actor"] == store.filing_job(draft.tenant, duplicate)["user"]
 
 
-@pytest.mark.parametrize("resolution", ["portal_not_submitted", "human_not_submitted"])
-def test_ambiguous_filing_blocks_retry_until_audited_resolution(filing, draft, resolution):
+def test_ambiguous_filing_blocks_retry_until_audited_resolution(filing, draft):
     store, _, adapter = filing
     worker = service(filing)
     draft_id, token = prepare_and_confirm(worker, draft)
@@ -484,18 +541,17 @@ def test_ambiguous_filing_blocks_retry_until_audited_resolution(filing, draft, r
     with pytest.raises(InputError, match="mesmo conteúdo"):
         worker.prepare(draft, subject=draft.user, idempotency_key="P2", allow_duplicate=True)
 
-    if resolution == "portal_not_submitted":
-        adapter.receipt_missing = True
-        assert worker.check_receipt(draft_id, draft, subject=draft.user) == "not_submitted"
-    else:
-        with pytest.raises(InputError):
-            worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=False)
-        with pytest.raises(PermissionError):
-            worker.resolve_ambiguous(draft_id, draft, subject="P2", confirmed_not_submitted=True)
-        worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
+    adapter.receipt_missing = True
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == "not_submitted"
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "ambiguous"
+    with pytest.raises(InputError):
+        worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=False)
+    with pytest.raises(PermissionError):
+        worker.resolve_ambiguous(draft_id, draft, subject="p2", confirmed_not_submitted=True)
+    worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
     assert store.filing_job(draft.tenant, draft_id)["state"] == "failed"
     event = store.filing_audit(draft.tenant, draft_id)[-1]
-    assert event["detail"] == resolution
+    assert event["detail"] == "human_not_submitted"
     assert event["actor"] == store.filing_job(draft.tenant, draft_id)["user"]
 
     adapter.submit_error = None
