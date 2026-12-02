@@ -17,7 +17,7 @@ import contextvars
 import hashlib
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,8 +28,8 @@ from jurisync.paths import REPO_ROOT
 @dataclass(frozen=True)
 class Scope:
     tenant: str
-    values: dict = field(default_factory=dict)
-    files: dict = field(default_factory=dict)
+    values: dict[str, str] = field(default_factory=dict)
+    files: dict[str, bytes] = field(default_factory=dict)
     saver: Callable[[str, str], None] | None = None
     signature: str = ""
 
@@ -37,7 +37,7 @@ class Scope:
 _current: contextvars.ContextVar[Scope | None] = contextvars.ContextVar("jurisync_credentials", default=None)
 
 
-def digest(values, files, skip=()):
+def digest(values: Mapping[str, object] | None, files: Mapping[str, object] | None, skip: Iterable[str] = ()) -> str:
     """A short SHA-256 of credentials (``values`` and ``files``), ignoring the names in ``skip``."""
     hashed = hashlib.sha256()
     for kind, entries in ((b"v", values or {}), (b"f", files or {})):
@@ -50,7 +50,13 @@ def digest(values, files, skip=()):
 
 
 @contextmanager
-def scope(tenant, values=None, files=None, saver=None, signature=None):
+def scope(
+    tenant: str,
+    values: Mapping[str, str] | None = None,
+    files: Mapping[str, bytes] | None = None,
+    saver: Callable[[str, str], None] | None = None,
+    signature: str | None = None,
+) -> Iterator[None]:
     """Read every credential from ``values`` (name -> text) and ``files`` (name -> bytes) inside the block.
 
     ``saver(name, value)``, when given, stores one value in the tenant's vault entry for later requests (see ``save``).
@@ -68,19 +74,19 @@ def scope(tenant, values=None, files=None, saver=None, signature=None):
         _current.reset(token)
 
 
-def tenant():
+def tenant() -> str:
     """The tenant of the current scope, or "" for a local single-account install."""
     current = _current.get()
     return current.tenant if current else ""
 
 
-def signature():
+def signature() -> str:
     """The current scope's credentials signature; "" locally (a changed .env takes a restart)."""
     current = _current.get()
     return current.signature if current else ""
 
 
-def signature_of(keep):
+def signature_of(keep: Callable[[str], bool]) -> str:
     """The ``digest`` of the current scope's values and files whose name ``keep(name)`` accepts; "" locally."""
     current = _current.get()
     if current is None:
@@ -91,7 +97,7 @@ def signature_of(keep):
     )
 
 
-def env(name, default=""):
+def env(name: str, default: str = "") -> str:
     """A credential or per-account setting: the scope's value when hosted, ``os.environ`` locally."""
     current = _current.get()
     if current is None:
@@ -99,7 +105,7 @@ def env(name, default=""):
     return current.values.get(name, default)
 
 
-def service_credential(name):
+def service_credential(name: str) -> str:
     """A secret systemd hands the service as a file (``LoadCredential``/``LoadCredentialEncrypted``), or "".
 
     The file in ``$CREDENTIALS_DIRECTORY`` is named like the variable, so the secret is never in the environment, on
@@ -114,7 +120,7 @@ def service_credential(name):
         return ""
 
 
-def machine(name, default=""):
+def machine(name: str, default: str = "") -> str:
     """A setting of the server itself (a CAPTCHA key it pays for, a model name, a size limit), never of one office.
 
     Always the process environment or the service's systemd credentials, also inside a tenant scope: an office's vault
@@ -128,7 +134,7 @@ def machine(name, default=""):
     return os.environ.get(name) or service_credential(name) or default
 
 
-def has(name):
+def has(name: str) -> bool:
     """Whether the account has this credential, as a value or (hosted) as file bytes."""
     current = _current.get()
     if current is None:
@@ -136,7 +142,7 @@ def has(name):
     return bool(current.values.get(name, "").strip()) or name in current.files
 
 
-def read_file(name):
+def read_file(name: str) -> bytes:
     """The bytes of a file credential: the scope's bytes when hosted, the file ``os.environ[name]`` points to locally."""
     current = _current.get()
     if current is not None:
@@ -149,26 +155,26 @@ def read_file(name):
     return Path(path).expanduser().read_bytes()
 
 
-def customers_dir():
+def customers_dir() -> Path:
     return Path(os.environ.get("JURISYNC_CUSTOMERS_DIR") or REPO_ROOT / "customers")
 
 
-def customer_name():
+def customer_name() -> str:
     return env("JURISYNC_CUSTOMER").strip()
 
 
-def customer_dir(name):
+def customer_dir(name: str) -> Path:
     if not name or "/" in name or "\\" in name or name.startswith("."):
         raise ValueError(f"invalid customer name: {name!r}")
     return customers_dir() / name
 
 
-def customer_env_path(name=None):
+def customer_env_path(name: str | None = None) -> Path | None:
     name = name or customer_name()
     return customer_dir(name) / ".env" if name else None
 
 
-def save(name, value):
+def save(name: str, value: str) -> None:
     """Store a new value of one credential and use it from now on in this process.
 
     Hosted: calls the scope's ``saver(name, value)``, which must persist it in the tenant's vault entry (or raise), then
@@ -194,7 +200,7 @@ def save(name, value):
 ignored_shared = ("", ())
 
 
-def ignored_note():
+def ignored_note() -> str:
     """One sentence for a missing login: the office's credentials the shared env file holds and the loader ignores, and
     the command that moves them; "" when there are none (or inside a hosted scope). Names only."""
     customer, names = ignored_shared
@@ -207,7 +213,7 @@ def ignored_note():
     )
 
 
-def is_office_file(path, customer):
+def is_office_file(path: str | Path | None, customer: str) -> bool:
     """Whether the env file at ``path`` is the installed office ``customer``'s own: the file names it
     (``JURISYNC_CUSTOMER=<customer>``) and is not inside a repository checkout. A checkout's ``.env`` serves every
     office of that checkout, whatever line it carries: there each office's logins live in ``customers/<name>/.env``."""

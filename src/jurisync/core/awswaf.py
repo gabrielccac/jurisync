@@ -18,11 +18,19 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from curl_cffi.requests import Response, Session
 
 from jurisync.core import browser_worker, captcha, credentials
 from jurisync.core.session_pool import LoginFailed
 
 log = logging.getLogger("jurisync.awswaf")
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 DEFAULT_MODEL = "meta/muse-spark-1.3"
 TOKEN_COOKIE = "aws-waf-token"
@@ -50,12 +58,12 @@ return {
 """
 
 
-def captcha_api_key():
+def captcha_api_key() -> str:
     """The OpenRouter key that pays for CAPTCHA answers: the shared machine key, else the office's own."""
     return credentials.machine("JURISYNC_CAPTCHA_API_KEY") or credentials.env("OPENROUTER_API_KEY")
 
 
-def is_challenge(response):
+def is_challenge(response: Response) -> bool:
     """True when a response is the AWS WAF CAPTCHA page instead of the portal."""
     if response.status_code not in (202, 405):
         return False
@@ -81,7 +89,9 @@ def _tiles(png):
     return tiles
 
 
-def pick_tiles(instruction, tiles, *, api_key, model, timeout=90):
+def pick_tiles(
+    instruction: str, tiles: Sequence["Image"], *, api_key: str, model: str, timeout: float = 90
+) -> list[int]:
     """Ask the vision model which of the 9 tiles match; return 0-based indices."""
     content: list[dict] = [{"type": "text", "text": PROMPT.format(instruction=instruction)}]
     for index, tile in enumerate(tiles, 1):
@@ -109,7 +119,14 @@ def _wait_state(driver, wanted, timeout=20):
     return state
 
 
-def solve(url, *, api_key=None, model=None, max_puzzles=MAX_PUZZLES, debug_dir=None):
+def solve(
+    url: str,
+    *,
+    api_key: str | None = None,
+    model: str | None = None,
+    max_puzzles: int = MAX_PUZZLES,
+    debug_dir: str | Path | None = None,
+) -> list[dict[str, Any]]:
     """Pass the WAF CAPTCHA at ``url`` in a headless browser; return its cookies."""
     api_key = api_key or captcha_api_key()
     if not api_key:
@@ -189,6 +206,6 @@ def _token(driver):
     return any(cookie.get("name") == TOKEN_COOKIE for cookie in _all_cookies(driver))
 
 
-def apply(session, cookies):
+def apply[S: Session](session: S, cookies: Iterable[Mapping[str, Any]]) -> S:
     """Copy the WAF token cookie(s) from the browser into a curl_cffi session."""
     return captcha.copy_cookies(session, (cookie for cookie in cookies if cookie.get("name") == TOKEN_COOKIE))

@@ -16,6 +16,7 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -68,11 +69,18 @@ def _locate_runtime():
         _runtime_located = True
 
 
-def enabled():
+def enabled() -> bool:
     return os.environ.get("JURISYNC_OCR", "").strip().lower() not in {"off", "0", "false", "no"}
 
 
-def ocr_pdf(content, page_count, *, max_pages=None, seconds=None, clock=time.monotonic):
+def ocr_pdf(
+    content: bytes,
+    page_count: int,
+    *,
+    max_pages: int | None = None,
+    seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[str, bool] | None:
     """``(text, complete)`` read by OCR from the first pages of a PDF, or None when the engine is unavailable.
 
     At most ``max_pages`` pages (``JURISYNC_OCR_MAX_PAGES``, default 30) are read, a few per call, and no new call
@@ -122,7 +130,7 @@ def _sample_page():
     return buffer.getvalue()
 
 
-def fetch_models():
+def fetch_models() -> str:
     """Download the OCR models into pdf-inspector's cache (``PDF_INSPECTOR_MODEL_CACHE``) and return the text an
     offline read of a sample page then finds. Install time only: ``ocr_pdf`` never downloads."""
     import pdf_inspector
@@ -133,7 +141,7 @@ def fetch_models():
     return pdf_inspector.process_pdf_with_ocr_bytes(page, mode="force", page_numbers=[1], offline=True).markdown or ""
 
 
-def main():
+def main() -> int:
     """``python -m jurisync.core.ocr``: fetch the models; exit 1 when the offline read finds no text."""
     cache = os.environ.get("PDF_INSPECTOR_MODEL_CACHE") or "~/.cache/pdf-inspector/models"
     text = fetch_models()

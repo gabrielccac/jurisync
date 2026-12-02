@@ -14,8 +14,14 @@ import os
 import shutil
 import tempfile
 import time
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import cast
+
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
+from cryptography.x509 import Certificate
 
 from jurisync.core import credentials
 from jurisync.core.session_pool import MissingLogin
@@ -28,13 +34,13 @@ def _der_length(n):
     return bytes([0x80 | len(raw)]) + raw
 
 
-def pkipath_encode(certs_der):
+def pkipath_encode(certs_der: Iterable[bytes]) -> bytes:
     """Java CertPath PkiPath: DER SEQUENCE OF Certificate (the chain format of the PJeOffice and A3 signers)."""
     body = b"".join(certs_der)
     return b"\x30" + _der_length(len(body)) + body
 
 
-def pkipath64(certs, root_first=False):
+def pkipath64(certs: Sequence[Certificate], root_first: bool = False) -> str:
     """Base64 PkiPath of ``certs`` in their order, or reversed when ``root_first``."""
     from cryptography.hazmat.primitives.serialization import Encoding
 
@@ -42,7 +48,7 @@ def pkipath64(certs, root_first=False):
     return base64.b64encode(pkipath_encode([c.public_bytes(Encoding.DER) for c in ordered])).decode("ascii")
 
 
-def java_pkipath64(path):
+def java_pkipath64(path: Sequence[Certificate]) -> str:
     """Base64 of Java's ``CertPath.getEncoded("PkiPath")`` for a holder-first path: Java writes it root first.
 
     This is what PJeOffice sends as ``cadeiaCertificado``. A server decoding it with ``generateCertPath(.., "PkiPath")``
@@ -51,7 +57,7 @@ def java_pkipath64(path):
     return pkipath64(path, root_first=True)
 
 
-def issuer_path(cert, chain):
+def issuer_path(cert: Certificate, chain: Sequence[Certificate]) -> list[Certificate]:
     """``cert`` followed by its issuers from ``chain``, up to the root: the order a Java KeyStore keeps a chain in.
 
     A .p12 may store the CA certificates in any order; certificates that are not issuers of the path are dropped.
@@ -64,21 +70,21 @@ def issuer_path(cert, chain):
     return path
 
 
-def sign_mensagem(mensagem, key):
+def sign_mensagem(mensagem: str | bytes, key: PrivateKeyTypes) -> bytes:
     """What PJeOffice's ``cnj.autenticador`` sends for a challenge: raw MD5withRSA bytes, not a CMS envelope."""
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import padding
 
     if isinstance(mensagem, str):
         mensagem = mensagem.encode("utf-8")
-    return key.sign(mensagem, padding.PKCS1v15(), hashes.MD5())
+    return cast(RSAPrivateKey, key).sign(mensagem, padding.PKCS1v15(), hashes.MD5())
 
 
 DEFAULT_FILE = "PJE_A1_P12"
 DEFAULT_PIN = "PJE_A1_PIN"
 
 
-def credential_names(prefix=""):
+def credential_names(prefix: str = "") -> tuple[str, str]:
     """``(file_name, pin_name)`` of the A1 credentials: ``<prefix>_A1_P12``/``<prefix>_A1_PIN`` when the account sets
     that file (a certificate for one system only), otherwise the shared ``PJE_A1_P12``/``PJE_A1_PIN``."""
     if prefix and credentials.has(f"{prefix}_A1_P12"):
@@ -87,7 +93,9 @@ def credential_names(prefix=""):
     return DEFAULT_FILE, DEFAULT_PIN
 
 
-def load_a1(p12_path, pin, *, name=DEFAULT_FILE):
+def load_a1(
+    p12_path: str | Path | None, pin: str | None, *, name: str = DEFAULT_FILE
+) -> tuple[PrivateKeyTypes, Certificate, list[Certificate]]:
     """Load ``(key, cert, chain)`` from ``p12_path``, or from the account's ``name`` credential when it is None."""
     from cryptography.hazmat.primitives.serialization import pkcs12
 
@@ -100,12 +108,14 @@ def load_a1(p12_path, pin, *, name=DEFAULT_FILE):
     return key, cert, list(chain or [])
 
 
-def is_configured(prefix=""):
+def is_configured(prefix: str = "") -> bool:
     """Whether the account sets the A1 file and the PIN ``load_configured(prefix)`` reads."""
     return all(credentials.has(name) for name in credential_names(prefix))
 
 
-def load_configured(prefix="", *, pin=None, p12_path=None):
+def load_configured(
+    prefix: str = "", *, pin: str | None = None, p12_path: str | Path | None = None
+) -> tuple[PrivateKeyTypes, Certificate, list[Certificate]]:
     """``(key, cert, chain)`` of the account's A1 (``credential_names(prefix)``), honoring an explicit PIN and path."""
     file_name, pin_name = credential_names(prefix)
     pin = pin or credentials.env(pin_name)
@@ -114,7 +124,9 @@ def load_configured(prefix="", *, pin=None, p12_path=None):
     return load_a1(p12_path, pin, name=file_name)
 
 
-def write_pem(directory, key, cert, chain):
+def write_pem(
+    directory: str | Path, key: PrivateKeyTypes, cert: Certificate, chain: Iterable[Certificate]
+) -> tuple[str, str]:
     """``(cert.pem, key.pem)`` paths. cert.pem carries the intermediates: the handshake fails without the chain."""
     from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
@@ -125,7 +137,7 @@ def write_pem(directory, key, cert, chain):
     return str(cert_path), str(key_path)
 
 
-def pem_root():
+def pem_root() -> str | None:
     """A directory in memory (tmpfs) for the temporary PEM pair, None when this machine has none.
 
     The service's ``RuntimeDirectory=`` (``$RUNTIME_DIRECTORY``, under /run: systemd removes it when the service stops)
@@ -143,7 +155,7 @@ PEM_PREFIX = "jurisync-mtls-"
 STALE_PEM_SECONDS = 3600
 
 
-def remove_stale_pems(now=None):
+def remove_stale_pems(now: float | None = None) -> None:
     """Delete the ``jurisync-mtls-*`` folders a killed process left on disk (a machine without tmpfs: Windows). Under
     tmpfs nothing is done: the files never reached a disk and systemd removes the service's directory."""
     if pem_root() is not None:
@@ -160,7 +172,9 @@ def remove_stale_pems(now=None):
 
 
 @contextmanager
-def client_certificate(key, cert, chain):
+def client_certificate(
+    key: PrivateKeyTypes, cert: Certificate, chain: Iterable[Certificate]
+) -> Iterator[tuple[str, str]]:
     """The ``cert=`` pair for a TLS handshake, valid only inside the block."""
     with tempfile.TemporaryDirectory(prefix=PEM_PREFIX, dir=pem_root()) as directory:
         os.chmod(directory, 0o700)

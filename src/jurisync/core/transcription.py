@@ -33,7 +33,7 @@ def _load_model():
     return _model
 
 
-def transcribe_bytes(content, *, language=DEFAULT_LANGUAGE):
+def transcribe_bytes(content: bytes, *, language: str = DEFAULT_LANGUAGE) -> tuple[str, str]:
     """Return ``(status, text)``; never raises for missing dependencies or bad audio."""
     if not content:
         return "empty", ""

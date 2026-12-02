@@ -13,10 +13,11 @@ import base64
 import hashlib
 import re
 import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import cast
+from typing import Any, Literal, Protocol, cast, overload
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pyotp
@@ -63,7 +64,7 @@ def _proto_fields(data):
         yield field_number, wire_type, value
 
 
-def migration_accounts(encoded):
+def migration_accounts(encoded: str) -> list[dict[str, Any]]:
     """Decode a Google Authenticator export (URI or its base64 data)."""
     if encoded.startswith("otpauth-migration://"):
         encoded = parse_qs(urlsplit(encoded).query).get("data", [""])[0]
@@ -91,7 +92,7 @@ def migration_accounts(encoded):
     return accounts
 
 
-def parse_accounts(value):
+def parse_accounts(value: str) -> list[dict[str, Any]]:
     """Return every account in an otpauth URI, migration export, or raw secret."""
     value = value.strip()
     # Query parsers decode escapes themselves; decoding %2B early loses Base64 '+' characters.
@@ -127,7 +128,7 @@ def parse_accounts(value):
     return migration_accounts(value)
 
 
-def accounts_from_image(path):
+def accounts_from_image(path: str | Path) -> list[dict[str, Any]]:
     """Read the single authenticator QR code in an image."""
     import zxingcpp
     from PIL import Image
@@ -142,7 +143,9 @@ def accounts_from_image(path):
     return parse_accounts(value)
 
 
-def select_account(accounts, *, match="", index=None, label="OTP"):
+def select_account[A: Mapping[str, Any]](
+    accounts: Sequence[A], *, match: str = "", index: int | None = None, label: str = "OTP"
+) -> A:
     """Pick one TOTP account: by name/issuer substring (an exact name/issuer breaks a tie) or zero-based index when
     configured, else the only one."""
     selected = None
@@ -176,7 +179,16 @@ def select_account(accounts, *, match="", index=None, label="OTP"):
     return selected
 
 
-def portal_account(portal, accounts):
+class _OtpPortal(Protocol):
+    @property
+    def env_prefix(self) -> str: ...
+
+    def env(self, name: str, /) -> str: ...
+
+    def env_name(self, name: str, /) -> str: ...
+
+
+def portal_account[A: Mapping[str, Any]](portal: _OtpPortal, accounts: Sequence[A]) -> A:
     """This portal's account, as configured: OTP_PROFILE_MATCH (written at setup) or OTP_PROFILE_INDEX.
     Login never guesses; an export with several accounts and neither set is an error."""
     return select_account(
@@ -187,7 +199,21 @@ def portal_account(portal, accounts):
     )
 
 
-def configured_account(portal, missing: type[Exception] | None = MissingLogin, *, data=None):
+@overload
+def configured_account(
+    portal: _OtpPortal, missing: type[Exception] = MissingLogin, *, data: str | None = None
+) -> dict[str, Any]: ...
+
+
+@overload
+def configured_account(
+    portal: _OtpPortal, missing: type[Exception] | None, *, data: str | None = None
+) -> dict[str, Any] | None: ...
+
+
+def configured_account(
+    portal: _OtpPortal, missing: type[Exception] | None = MissingLogin, *, data: str | None = None
+) -> dict[str, Any] | None:
     """This portal's account from ``<PREFIX>_2FA_DATA`` (or ``data``), else from the ``<PREFIX>_2FA_QR`` image.
 
     Neither set: ``missing`` is raised before any request, or None is returned when ``missing`` is None.
@@ -205,7 +231,7 @@ def configured_account(portal, missing: type[Exception] | None = MissingLogin, *
     )
 
 
-def match_for_tribunal(accounts, tribunal):
+def match_for_tribunal(accounts: Sequence[Mapping[str, Any]], tribunal: str | None) -> str | None:
     """The OTP_PROFILE_MATCH to store for a tribunal at setup time: the issuer (or name) of the single account
     whose issuer/name names the tribunal as a whole token ("Eproc/TRF4" for TRF4; TRF1 never matches TRF10).
     None when no account or more than one account names it."""
@@ -218,7 +244,7 @@ def match_for_tribunal(accounts, tribunal):
     return unique_match(accounts, found[0]) if len(found) == 1 else None
 
 
-def unique_match(accounts, account):
+def unique_match(accounts: Sequence[Mapping[str, Any]], account: Mapping[str, Any]) -> str | None:
     """The account's issuer, else its name, when that value (used as OTP_PROFILE_MATCH) selects only this account."""
     for value in (account.get("issuer"), account.get("name")):
         if not value:
@@ -231,7 +257,7 @@ def unique_match(accounts, account):
     return None
 
 
-def parse_index(value, name):
+def parse_index(value: str | int | None, name: str) -> int | None:
     """Parse an optional zero-based index from configuration."""
     if value in (None, ""):
         return None
@@ -250,14 +276,14 @@ class WindowInUse(RuntimeError):
     """A code was about to be made in a window ``generated_windows(refuse=...)`` refuses: it was not made."""
 
 
-class Windows(list):
+class Windows(list[int]):
     """The windows a ``generated_windows`` block saw; ``refused`` is the window a code was not made in, if any."""
 
-    refused = None
+    refused: int | None = None
 
 
 class _Totp(pyotp.TOTP):
-    def generate_otp(self, input):  # noqa: A002 - pyotp's name
+    def generate_otp(self, input: int) -> str:  # noqa: A002 - pyotp's name
         watchers = _WATCHERS.get()
         for seen, refuse in watchers:
             if input in refuse:
@@ -269,7 +295,7 @@ class _Totp(pyotp.TOTP):
 
 
 @contextmanager
-def generated_windows(refuse=()):
+def generated_windows(refuse: Iterable[int] = ()) -> Iterator[Windows]:
     """The windows (``timecode``: time // period) of every code generated during the block by its own thread (or
     task), in the order generated: when a code was really made, not when the login that sent it began or ended.
     Codes other threads make meanwhile are not seen nor refused.
@@ -284,14 +310,15 @@ def generated_windows(refuse=()):
         _WATCHERS.reset(token)
 
 
-def key_of(account):
+def key_of(account: Mapping[str, Any]) -> tuple[bytes, str, int, int]:
     """What makes an account's codes: the key bytes (however the secret was written: Base32 in any case, with or
     without padding, from a URI or an export), the algorithm, the digits and the period."""
     otp = totp(account)
     return otp.byte_secret(), otp.digest().name.lower(), otp.digits, otp.interval
 
 
-def totp(account):
+def totp(account: object) -> pyotp.TOTP:
+    account = cast(Mapping[str, Any], account)
     return _Totp(
         account["secret"],
         digits=account.get("digits", 6),
@@ -300,7 +327,9 @@ def totp(account):
     )
 
 
-def next_code(account, *, sleep=None, now=None):
+def next_code(
+    account: Mapping[str, Any], *, sleep: Callable[[float], None] | None = None, now: float | None = None
+) -> str:
     """Wait for the next TOTP window and return its code.
 
     Portals reject a code that was already used in the current window, for
@@ -313,33 +342,77 @@ def next_code(account, *, sleep=None, now=None):
     return totp(account).now()
 
 
-def fresh_code(account, *, clock=time.time, sleep=time.sleep):
+def fresh_code(
+    account: Mapping[str, Any], *, clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep
+) -> str:
     """The current code, or the next window's when the current one is about to expire."""
     period = account.get("period", 30)
     now = clock()
     if period - now % period < FRESH_CODE_SECONDS:
         return next_code(account, sleep=sleep, now=now)
-    return totp(account).at(now)
+    return totp(account).at(cast(int, now))
 
 
-def answer_code(
-    page,
-    account,
-    form_of,
-    submit,
+@overload
+def answer_code[P, F](
+    page: P,
+    account: Mapping[str, Any] | Callable[[], Mapping[str, Any] | None] | None,
+    form_of: Callable[[P], F | None],
+    submit: Callable[[P, F, str], P],
     *,
-    label,
+    label: str,
     pause: float | None = 0,
-    attempts=2,
-    first=None,
-    then=None,
-    refused=None,
-    on_retry=None,
-    target=None,
-    final=None,
-    clock=time.time,
-    sleep=time.sleep,
-):
+    attempts: int = 2,
+    first: Callable[[Mapping[str, Any]], str] | None = None,
+    then: Callable[[Mapping[str, Any]], str] | None = None,
+    refused: Callable[[P, P], BaseException] | None = None,
+    on_retry: Callable[[P], object] | None = None,
+    target: None = None,
+    final: Callable[[P], object] | Literal[False] | None = None,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> P: ...
+
+
+@overload
+def answer_code[P, F, T](
+    page: P,
+    account: Mapping[str, Any] | Callable[[], Mapping[str, Any] | None] | None,
+    form_of: Callable[[P], F | None],
+    submit: Callable[[P, T, str], P],
+    *,
+    label: str,
+    pause: float | None = 0,
+    attempts: int = 2,
+    first: Callable[[Mapping[str, Any]], str] | None = None,
+    then: Callable[[Mapping[str, Any]], str] | None = None,
+    refused: Callable[[P, P], BaseException] | None = None,
+    on_retry: Callable[[P], object] | None = None,
+    target: Callable[[P, F], T],
+    final: Callable[[P], object] | Literal[False] | None = None,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> P: ...
+
+
+def answer_code[P, F, T](
+    page: P,
+    account: Mapping[str, Any] | Callable[[], Mapping[str, Any] | None] | None,
+    form_of: Callable[[P], F | None],
+    submit: Callable[[P, Any, str], P],
+    *,
+    label: str,
+    pause: float | None = 0,
+    attempts: int = 2,
+    first: Callable[[Mapping[str, Any]], str] | None = None,
+    then: Callable[[Mapping[str, Any]], str] | None = None,
+    refused: Callable[[P, P], BaseException] | None = None,
+    on_retry: Callable[[P], object] | None = None,
+    target: Callable[[P, F], T] | None = None,
+    final: Callable[[P], object] | Literal[False] | None = None,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> P:
     """Answer a code form with the current code (``fresh_code``: the next window's when the current one is about to
     end) and, when the form comes back, once with the next window's (a recent login may have spent the current one).
     Still asked after both: ``LoginRejected`` (``otp_refused``).
@@ -364,7 +437,7 @@ def answer_code(
         form = form_of(page)
         if form is None:
             return page
-        account = account() if callable(account) else account
+        account = cast(Mapping[str, Any], account() if callable(account) else account)
         if target is not None:
             form = target(page, form)
         if attempt:
@@ -375,7 +448,7 @@ def answer_code(
             code = then(account) if then is not None else next_code(account, sleep=sleep, now=clock())
         else:
             code = first(account) if first is not None else fresh_code(account, clock=clock, sleep=sleep)
-        previous, page = page, submit(page, form, code)
+        previous, page = page, submit(page, cast(T, form), code)
     if final is False:
         return page
     if (final or form_of)(page) is not None:
@@ -385,7 +458,7 @@ def answer_code(
     return page
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Print a TOTP secret from an authenticator QR image")
     parser.add_argument("image")
     parser.add_argument("--account", type=int, help="1-based account number when the QR holds several")

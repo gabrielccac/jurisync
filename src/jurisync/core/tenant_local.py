@@ -8,18 +8,20 @@ is closed and replaced.
 """
 
 import threading
+from collections.abc import Callable
+from typing import Any
 
 from jurisync.core import credentials
 
 
-class TenantLocal:
-    def __init__(self, factory, close=None):
+class TenantLocal[T]:
+    def __init__(self, factory: Callable[[], T], close: Callable[[T], None] | None = None) -> None:
         self._factory = factory
         self._close = close
-        self._instances = {}  # tenant -> (instance, credentials signature)
+        self._instances: dict[str, tuple[T, str]] = {}  # tenant -> (instance, credentials signature)
         self._lock = threading.Lock()
 
-    def get(self):
+    def get(self) -> T:
         tenant, signature = credentials.tenant(), credentials.signature()
         with self._lock:
             held = self._instances.get(tenant)
@@ -31,17 +33,17 @@ class TenantLocal:
             self._close(held[0])
         return instance
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self.get(), name)
 
-    def forget(self):
+    def forget(self) -> None:
         """Drop the current tenant's instance, e.g. after its credentials changed."""
         with self._lock:
             held = self._instances.pop(credentials.tenant(), None)
         if held is not None and self._close is not None:
             self._close(held[0])
 
-    def close(self):
+    def close(self) -> None:
         with self._lock:
             instances, self._instances = [instance for instance, _ in self._instances.values()], {}
         for instance in instances:

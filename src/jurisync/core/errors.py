@@ -16,7 +16,9 @@ import logging
 import re
 import time
 import urllib.error
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypedDict, Unpack
 
 from jurisync.core import calls, credentials, login_refusals
 from jurisync.core.session_pool import EXPLANATIONS, LoginFailed, SessionBusy, SessionExpired
@@ -27,18 +29,18 @@ SETUP = "setup"
 ACTORS = {AGENT: "agente", USER: "usuário", OPERATOR: "suporte"}
 
 
-def hosted():
+def hosted() -> bool:
     """True inside a hosted office's call, where the operator, not the user, holds the configuration."""
     return bool(credentials.tenant())
 
 
-def resolve_actor(actor):
+def resolve_actor(actor: str) -> str:
     if actor == SETUP:
         return OPERATOR if hosted() else USER
     return actor
 
 
-def setup_step(setting=""):
+def setup_step(setting: str = "") -> str:
     """The next step for something only the office's configuration can fix."""
     if hosted():
         return "não repita; peça ao usuário para acionar o suporte do Jurisync, que configura o escritório no servidor."
@@ -46,9 +48,16 @@ def setup_step(setting=""):
     return f"não repita; peça ao usuário para configurar {what} no .env do escritório ou com jurisync-setup."
 
 
-def with_setting(message, setting):
+def with_setting(message: str, setting: str) -> str:
     """The message naming the setting that fixes it, in both modes: the operator sets the same name in the vault."""
     return f"{message} ({setting})" if setting and setting not in message else message
+
+
+class _ErrorOptions(TypedDict, total=False):
+    code: str | None
+    next_step: str | None
+    retryable: bool | None
+    actor: str | None
 
 
 class JurisyncError(Exception):
@@ -59,7 +68,15 @@ class JurisyncError(Exception):
     actor = AGENT
     next_step = "leia a mensagem; não repita a mesma chamada sem mudar algo."
 
-    def __init__(self, message="", *, code=None, next_step=None, retryable=None, actor=None):
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        code: str | None = None,
+        next_step: str | None = None,
+        retryable: bool | None = None,
+        actor: str | None = None,
+    ) -> None:
         super().__init__(message)
         for name, value in (("code", code), ("next_step", next_step), ("retryable", retryable), ("actor", actor)):
             if value is not None:
@@ -104,7 +121,7 @@ class NotConfigured(JurisyncError, RuntimeError):
     code = "not_configured"
     actor = SETUP
 
-    def __init__(self, message="", *, setting="", **options):
+    def __init__(self, message: str = "", *, setting: str = "", **options: Unpack[_ErrorOptions]) -> None:
         options.setdefault("next_step", setup_step(setting))
         super().__init__(with_setting(message, setting), **options)
 
@@ -123,7 +140,7 @@ class WritesDisabled(JurisyncError, PermissionError):
     code = "writes_disabled"
     actor = SETUP
 
-    def __init__(self, message="", *, setting="", **options):
+    def __init__(self, message: str = "", *, setting: str = "", **options: Unpack[_ErrorOptions]) -> None:
         if "next_step" not in options:
             options["next_step"] = "não repita; a escrita não está liberada para este escritório. " + setup_step(
                 setting
@@ -180,7 +197,7 @@ TEST_ENDS_IT = (
 )
 
 
-def login_step(reason, retryable, retry_at, now=None):
+def login_step(reason: str, retryable: bool, retry_at: float | None, now: float | None = None) -> str:
     """The next step of a failed login. With ``retry_at`` (a refusal the pool timed) it says how long until the next
     attempt, why, and what ends the wait sooner, instead of a flat "do not repeat"."""
     explained = EXPLANATIONS[reason]
@@ -211,7 +228,7 @@ def _network_errors():
     return tuple(found)
 
 
-def describe(error):
+def describe(error: BaseException) -> Problem | None:
     """The ``Problem`` of an anticipated failure, or None for a bug (which must not reach the agent as text)."""
     text = str(error)
     if isinstance(error, JurisyncError):
@@ -244,7 +261,7 @@ def describe(error):
     return None
 
 
-def render(label, problem, clean):
+def render(label: str, problem: Problem, clean: Callable[[str], str]) -> str:
     """The agent's text: code and message, the next step, then retry, actor and the call's ref."""
     message = clean(problem.message) or "sem detalhes"
     meta = f"retryable={'true' if problem.retryable else 'false'} · quem resolve: {ACTORS.get(problem.actor, problem.actor)}"
@@ -253,7 +270,7 @@ def render(label, problem, clean):
     return f"[{problem.code}] {label}: {message}\nPróximo passo: {problem.next_step}\n{meta}"
 
 
-def code_of(text):
+def code_of(text: str | None) -> str:
     """The code a rendered error starts with (``[portal_unavailable] ...``, also after the SDK prefix
     "Error executing tool x: "), or "" for any other text."""
     found = re.match(r"(?:Error executing tool \S+: )?\[([a-z0-9_]+)\]", text or "")
@@ -271,7 +288,7 @@ UNEXPECTED = Problem(
 log = logging.getLogger(__name__)
 
 
-def summary(error):
+def summary(error: BaseException) -> str:
     """One line for a failure a batch records and moves past: ``[code] message`` (sanitized, as a tool error) when
     anticipated. A bug becomes ``[unexpected]`` with a ref, the call's or a new one outside a call (a script); its text and
     trace go only to the log, under the same ref."""

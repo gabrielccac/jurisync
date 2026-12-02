@@ -4,6 +4,7 @@ import math
 import os
 import sys
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -32,7 +33,14 @@ else:
 
 
 @contextmanager
-def locked(path, *, wait=0.0, poll=0.2, clock=time.monotonic, sleep=time.sleep):
+def locked(
+    path: str | os.PathLike[str],
+    *,
+    wait: float = 0.0,
+    poll: float = 0.2,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Iterator[None]:
     """Hold ``<path>.lock`` exclusively; wait up to ``wait`` seconds for another holder, then raise ``LockBusy``."""
     lock = Path(f"{path}.lock")
     lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

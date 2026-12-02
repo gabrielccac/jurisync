@@ -189,7 +189,7 @@ class FilingService:
         *,
         can_file: FilingPermission | None = None,
         clock: Callable[[], float] = time.time,
-    ):
+    ) -> None:
         self._store = store
         self._vault = vault
         self._adapters = dict(adapters)

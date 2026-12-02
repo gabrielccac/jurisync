@@ -235,7 +235,7 @@ def _discard(directory: Path) -> bool:
 
 
 class StagedUpload:
-    def __init__(self, directory: Path, payload: BinaryIO, max_bytes: int, tenant_bytes: int):
+    def __init__(self, directory: Path, payload: BinaryIO, max_bytes: int, tenant_bytes: int) -> None:
         self.directory = directory
         self.payload = payload
         self.max_bytes = max_bytes
@@ -268,7 +268,7 @@ class ArtifactStore:
         max_bytes: int | None = None,
         tenant_bytes: int | None = None,
         clock: Callable[[], float] = time.time,
-    ):
+    ) -> None:
         self.root = root if root is not None else STATE_DIR / "artifacts"
         self.ttl = ttl if ttl is not None else int(os.environ.get("JURISYNC_ARTIFACT_TTL_SECONDS", "86400"))
         self.max_bytes = (

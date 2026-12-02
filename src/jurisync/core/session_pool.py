@@ -25,7 +25,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 from jurisync.core import credentials, login_refusals, service
@@ -68,10 +68,10 @@ class LoginFailed(RuntimeError):
     flow_error = False  # a Keycloak flow broke before anything was refused: one fresh login may follow
     # Set by the pool on a refusal it timed: the wall time from which the next attempt is allowed, and how many
     # refusals in a row for this reason.
-    retry_at = None
+    retry_at: float | None = None
     refusals = 0
 
-    def __init__(self, message="", *, reason=None):
+    def __init__(self, message: str = "", *, reason: str | None = None) -> None:
         super().__init__(message)
         if reason is not None:
             self.reason = reason
@@ -121,15 +121,14 @@ EXPLANATIONS = {
 GATEWAY_ERRORS = (502, 503, 504)
 
 
-def require_up(response, name):
+def require_up(response: object, name: str) -> None:
     """HTTP 502, 503 or 504 at a step of a login is the portal (or its SSO) down: not a refusal, not a changed flow."""
-    if getattr(response, "status_code", None) in GATEWAY_ERRORS:
-        raise LoginFailed(
-            f"{name} is unavailable (HTTP {response.status_code}); try again later", reason="portal_unavailable"
-        )
+    status = getattr(response, "status_code", None)
+    if status in GATEWAY_ERRORS:
+        raise LoginFailed(f"{name} is unavailable (HTTP {status}); try again later", reason="portal_unavailable")
 
 
-def login_reason(error):
+def login_reason(error: BaseException) -> str:
     """The ``REASONS`` code of a failed login: the one the connector set, else what the exception type tells."""
     reason = getattr(error, "reason", None)
     if reason in REASONS:
@@ -177,7 +176,7 @@ def _ledger(action, *args, failed=None):
         return failed
 
 
-def waits(now=None):
+def waits(now: float | None = None) -> list[dict[str, str | int]]:
     """Every refusal kept, for the operator: names, times and reasons only."""
     now = time.time() if now is None else now
     return [
@@ -198,7 +197,7 @@ _login_slots = None
 _login_slots_guard = threading.Lock()
 
 
-def login_slots():
+def login_slots() -> threading.BoundedSemaphore:
     """The process-wide bound on concurrent logins, shared by every pool."""
     global _login_slots
     with _login_slots_guard:
@@ -209,20 +208,20 @@ def login_slots():
         return _login_slots
 
 
-class SessionPool:
+class SessionPool[S]:
     def __init__(
         self,
-        login,
-        refresh,
-        close,
+        login: Callable[[str], S],
+        refresh: Callable[[str, S], S | None],
+        close: Callable[[S], object],
         *,
-        revalidate_after=120,
-        idle_ttl=DEFAULT_IDLE_TTL,
-        session_wait=None,
-        login_wait=None,
-        clock=time.monotonic,
-        wall_clock=time.time,
-    ):
+        revalidate_after: float = 120,
+        idle_ttl: float | None = DEFAULT_IDLE_TTL,
+        session_wait: float | None = None,
+        login_wait: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
+    ) -> None:
         self._login = login
         self._refresh = refresh
         self._close = close
@@ -232,7 +231,9 @@ class SessionPool:
         self._login_wait = login_wait
         self._clock = clock
         self._wall_clock = wall_clock
-        self._entries = {}  # key -> (session, last successful use; -inf after a failed call, credentials signature)
+        self._entries: dict[
+            tuple[str, str], tuple[S, float, str]
+        ] = {}  # key -> (session, last successful use; -inf after a failed call, credentials signature)
         self._used = {}  # key -> last use of any kind, for idle eviction
         self._locks = {}
         self._guard = threading.Lock()
@@ -338,11 +339,11 @@ class SessionPool:
                 return  # nothing was kept, so no wait is promised
         error.retry_at, error.refusals = refusal.next_at, refusal.count
 
-    def only(self, portals):
+    def only(self, portals: Iterable[str]) -> None:
         """Refuse a login outside ``portals``: the account has no login configured there."""
         self._only = tuple(portals)
 
-    def _new_login(self, key, portal, login=None):
+    def _new_login(self, key: tuple[str, str], portal: str, login: Callable[[str], S] | None = None) -> S:
         with self._guard:
             held = key in self._kept
         if held:
@@ -374,16 +375,16 @@ class SessionPool:
         finally:
             slots.release()
 
-    def fresh_login(self, portal, login=None):
+    def fresh_login(self, portal: str, login: Callable[[str], S] | None = None) -> S:
         """A new login under the pool's rules (the wait after a refusal, login slots) that the pool does not keep; the
         caller closes it."""
         return self._new_login((credentials.tenant(), portal), portal, login)
 
-    def check(self, portal):
+    def check(self, portal: str) -> None:
         """Prove the current credentials with a fresh login under the pool's rules; nothing is kept."""
         self._close(self.fresh_login(portal))
 
-    def verify(self, portal, login=None):
+    def verify(self, portal: str, login: Callable[[str], S] | None = None) -> None:
         """A fresh login under the pool's rules, then the pool's own liveness check on it; nothing is kept. Raises
         ``LoginFailed`` when the login went through but the portal does not treat the session as logged in."""
         value = self.fresh_login(portal, login)
@@ -394,7 +395,7 @@ class SessionPool:
             self._close(value)
 
     @contextmanager
-    def kept(self, portal, login=None):
+    def kept(self, portal: str, login: Callable[[str], S] | None = None) -> Iterator[None]:
         """``verify``, then that session serves the block's calls on the portal. While the block runs the pool makes
         no new login for this office and portal, whatever ``only`` says: a call that finds the session gone fails
         instead of sending the credentials (or a code) again. Other offices and portals log in as always. The session
@@ -423,7 +424,7 @@ class SessionPool:
                 self._discard(key)
 
     @contextmanager
-    def session(self, portal):
+    def session(self, portal: str) -> Iterator[S]:
         key = (credentials.tenant(), portal)
         signature = credentials.signature()
         self._evict_idle(keep=key)
@@ -457,7 +458,7 @@ class SessionPool:
                 self._touch(key)
             self._entries[key] = (value, self._clock(), signature)
 
-    def run(self, portal, read):
+    def run[T](self, portal: str, read: Callable[[S], T]) -> T:
         """``read(session)`` on the pooled session; if it raises ``SessionExpired``, log in again once and repeat.
 
         Reads must be safe to repeat (every connector read is). A second expiry is reported to the caller, and
@@ -479,7 +480,7 @@ class SessionPool:
             self._discard(key)
         return key
 
-    def forget(self, portal):
+    def forget(self, portal: str) -> None:
         """Drop the current tenant's login for this portal, e.g. after its credentials changed.
 
         This also ends the wait that follows a refused login.
@@ -487,7 +488,7 @@ class SessionPool:
         key = self._drop(portal)
         _ledger("clear", *key)
 
-    def snapshot(self):
+    def snapshot(self) -> list[dict[str, str | int]]:
         """The open sessions of every tenant, for the operator: names, times and states only (``waits`` lists the
         refused logins of every pool)."""
         now = self._clock()
@@ -504,7 +505,7 @@ class SessionPool:
             for (tenant, portal), (_value, last_ok, _signature) in entries.items()
         ]
 
-    def close(self):
+    def close(self) -> None:
         with self._guard:
             keys = list(self._entries)
         for key in keys:

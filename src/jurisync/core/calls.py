@@ -6,31 +6,32 @@ key: never arguments or results (LGPD).
 """
 
 import secrets
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
 _call = ContextVar("jurisync_call", default="")
-_fields: ContextVar[dict | None] = ContextVar("jurisync_call_fields", default=None)
+_fields: ContextVar[dict[str, str | None] | None] = ContextVar("jurisync_call_fields", default=None)
 
 FIELDS = ("tool", "tenant", "portal")
 
 
-def current():
+def current() -> str:
     return _call.get()
 
 
-def new_id():
+def new_id() -> str:
     return "c-" + secrets.token_hex(4)
 
 
-def fields():
+def fields() -> dict[str, str | None]:
     """``{"call": id, "tool": ..., "tenant": ..., "portal": ...}`` of the call in progress (only what is known)."""
     if not _call.get():
         return {}
     return {"call": _call.get(), **(_fields.get() or {})}
 
 
-def annotate(**known):
+def annotate(**known: str | None) -> None:
     """Add fields (``FIELDS``) to the call in progress; empty values and calls not bound are ignored."""
     current_fields = _fields.get()
     if current_fields is not None:
@@ -38,7 +39,7 @@ def annotate(**known):
 
 
 @contextmanager
-def bound(**known):
+def bound(**known: str | None) -> Iterator[str]:
     """A new call id for the block, unless an outer one is already bound (the hosted Office binds before the server).
 
     ``known`` fields join the call's (``annotate``)."""

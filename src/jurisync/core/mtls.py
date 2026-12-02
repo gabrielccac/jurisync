@@ -11,15 +11,20 @@ Court login endpoints ask for the client certificate in two ways, and both are h
 TLS 1.2 only: the token signs with ``CKM_RSA_PKCS``, i.e. RSA PKCS#1 v1.5 over a DigestInfo.
 """
 
+from __future__ import annotations
+
 import socket
 import warnings
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
+from typing import TYPE_CHECKING, Never, cast
 from urllib.parse import urlencode, urljoin, urlsplit
 
 import certifi
 from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509.verification import PolicyBuilder, Store
 from tlslite import X509, HandshakeSettings, TLSConnection, X509CertChain
@@ -28,6 +33,9 @@ from tlslite.errors import TLSAbruptCloseError
 from tlslite.extensions import RenegotiationInfoExtension
 from tlslite.messages import ClientHello, Finished
 from tlslite.utils.rsakey import RSAKey
+
+if TYPE_CHECKING:
+    from jurisync.core.a3 import A3Signer
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
@@ -43,10 +51,10 @@ class Response:
     body: bytes = b""
     certificate_sent: bool = False
 
-    def header(self, name):
+    def header(self, name: str) -> str | None:
         return next((value for key, value in self.headers if key.lower() == name.lower()), None)
 
-    def cookies(self):
+    def cookies(self) -> dict[str, str]:
         result = {}
         for name, value in self.headers:
             if name.lower() == "set-cookie" and "=" in value:
@@ -55,30 +63,32 @@ class Response:
         return result
 
     @property
-    def location(self):
+    def location(self) -> str | None:
         value = self.header("Location")
         return urljoin(self.url, value) if value else None
 
     @property
-    def text(self):
+    def text(self) -> str:
         return self.body.decode("utf-8", "replace")
 
 
 class TokenRSAKey(RSAKey):
     """tlslite RSA key whose private operation is a signature made inside the A3 token."""
 
-    def __init__(self, signer):
-        public = signer.chain[0].public_key().public_numbers()
+    def __init__(self, signer: A3Signer) -> None:
+        public = cast(RSAPublicKey, signer.chain[0].public_key()).public_numbers()
         self.n, self.e = public.n, public.e
         self.key_type = "rsa"
         self._key_hash = None
         self.signer = signer
         self.signatures = 0
 
-    def hasPrivateKey(self):
+    def hasPrivateKey(self) -> bool:
         return True
 
-    def sign(self, bytes, padding="pkcs1", hashAlg=None, saltLen=None):
+    def sign(
+        self, bytes: bytes | bytearray, padding: str = "pkcs1", hashAlg: str | None = None, saltLen: int | None = None
+    ) -> bytearray:
         # In TLS 1.2 tlslite hands over the DigestInfo already (hashAlg=None); the token applies the padding.
         if padding.lower() != "pkcs1":
             raise ValueError(f"RSA scheme not supported by the token key: {padding}")
@@ -93,14 +103,14 @@ class TokenRSAKey(RSAKey):
     def _rawPrivateKeyOp(self, message):
         raise NotImplementedError("The private key stays in the token; use sign().")
 
-    def acceptsPassword(self):
+    def acceptsPassword(self) -> bool:
         return False
 
-    def write(self, password=None):
+    def write(self, password: str | bytes | None = None) -> Never:
         raise NotImplementedError("The private key does not leave the token.")
 
 
-def tls_settings():
+def tls_settings() -> HandshakeSettings:
     settings = HandshakeSettings()
     settings.minVersion = settings.maxVersion = (3, 3)  # pyright: ignore[reportAttributeAccessIssue]
     settings.rsaSchemes = ["pkcs1"]  # what the token does with CKM_RSA_PKCS
@@ -108,7 +118,7 @@ def tls_settings():
     return settings
 
 
-def tlslite_chain(certs):
+def tlslite_chain(certs: Iterable[x509.Certificate]) -> X509CertChain:
     parsed = []
     for cert in certs:
         item = X509()
@@ -125,9 +135,12 @@ def _roots():
             return Store(x509.load_pem_x509_certificates(handle.read()))
 
 
-def verify_server(connection, host):
+def verify_server(connection: TLSConnection, host: str) -> None:
     """Check the server chain and name before any byte of the request is sent."""
-    chain = [x509.load_der_x509_certificate(bytes(c.bytes)) for c in connection.session.serverCertChain.x509List]
+    chain = [
+        x509.load_der_x509_certificate(bytes(c.bytes))
+        for c in cast(X509CertChain, connection.session.serverCertChain).x509List
+    ]
     builder = PolicyBuilder().store(_roots()).time(datetime.now())
     builder.build_server_verifier(x509.DNSName(host)).verify(chain[0], chain[1:])
 
@@ -135,7 +148,7 @@ def verify_server(connection, host):
 class RenegotiatingTLSConnection(TLSConnection):
     """A tlslite client that answers one server-initiated renegotiation with its client certificate."""
 
-    def __init__(self, sock):
+    def __init__(self, sock: socket.socket) -> None:
         super().__init__(sock)
         self.client_credentials: tuple | None = None  # (tlslite chain, key, settings, server name)
         self.renegotiations = 0
@@ -212,7 +225,16 @@ def _dechunk(body):
     return out
 
 
-def fetch(url, *, signer, method="GET", cookies=None, form=None, headers=None, timeout=60):
+def fetch(
+    url: str,
+    *,
+    signer: A3Signer,
+    method: str = "GET",
+    cookies: Mapping[str, str] | None = None,
+    form: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = 60,
+) -> Response:
     """One request on a fresh connection (Connection: close), offering the token's certificate.
 
     The certificate is sent only if the server asks for it, either in the first handshake or by renegotiation.

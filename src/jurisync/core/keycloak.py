@@ -11,8 +11,10 @@ to (``check``); what differs per court stays in the connector, beside its commen
 
 import re
 import time
+from collections.abc import Callable, Mapping
 from html import unescape as html_unescape
-from typing import Any, Literal
+from types import SimpleNamespace
+from typing import Any, Literal, Protocol, cast
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
@@ -34,7 +36,7 @@ CERTIFICATE_BUTTON = "kc-login-certificate"  # the login page's "Certificado Dig
 ACCOUNT_ACTION_FORMS = ("kc-totp-settings-form", "kc-passwd-update-form", "kc-terms-form", "kc-update-profile-form")
 
 
-def find_form(html, form_id):
+def find_form(html: str | bytes | None, form_id: str) -> Tag | None:
     """The ``form`` with this id in a page, or None."""
     return BeautifulSoup(html or "", "html.parser").find("form", id=form_id)
 
@@ -110,12 +112,12 @@ FLOW_ERRORS = (
 )
 
 
-def mask(text):
+def mask(text: str) -> str:
     """The text with every CPF/CNPJ and e-mail replaced by […]: what the SSO echoes back never leaves in a message."""
     return IDENTIFIERS.sub("[…]", text)
 
 
-def alert_text(soup):
+def alert_text(soup: BeautifulSoup) -> str:
     """The SSO's own alert on the page (one line, at most 200 characters, identifiers masked), else ""."""
     for selector in ALERT_SELECTORS:
         for tag in soup.select(selector):
@@ -127,7 +129,7 @@ def alert_text(soup):
     return ""
 
 
-def credential_failure(html):
+def credential_failure(html: str | bytes) -> tuple[str, str]:
     """Return ``(kind, reason)`` for a credential POST that did not reach the OTP step, without dumping HTML.
 
     ``kind`` is ``"credentials"`` (the SSO said the username or password is wrong), ``"expired"``, ``"blocked"``
@@ -177,7 +179,7 @@ REFUSED_KINDS = {
 }
 
 
-def credential_refusal(html, other: type[Exception] = LoginFailed, detail=""):
+def credential_refusal(html: str | bytes, other: type[Exception] = LoginFailed, detail: str = "") -> Exception:
     """The exception for a credential POST that did not reach the OTP step (PJe and JPe share this SSO).
 
     A refusal is ``LoginRejected`` with its reason; anything else is ``other`` (``captcha`` for a WAF page). A
@@ -194,7 +196,7 @@ def credential_refusal(html, other: type[Exception] = LoginFailed, detail=""):
     return error
 
 
-def sso_username(username, form_id):
+def sso_username(username: str, form_id: str) -> str:
     """The username as the PDPJ theme of the PJe-JT login (``kc-form-login``) expects it: a CPF/CNPJ as digits.
 
     Its page asks for "CPF/CNPJ" and its own submit script strips ``.``, ``-`` and ``/``; the TRF-style theme
@@ -208,12 +210,12 @@ def sso_username(username, form_id):
     return value
 
 
-def login_form_id(html):
+def login_form_id(html: str | bytes) -> str:
     """The SSO theme's login form: ``loginForm`` (TRF-style) or ``kc-form-login`` (PDPJ)."""
     return TRF_LOGIN_FORM if find_form(html, TRF_LOGIN_FORM) else LOGIN_FORM
 
 
-def credentials_form(username, password, form_id):
+def credentials_form(username: str, password: str, form_id: str) -> dict[str, str]:
     """What the SSO's login form posts: the user and password, the PJeOffice fields empty."""
     return {"username": sso_username(username, form_id), "password": password, "pjeoffice-code": "", "phrase": ""}
 
@@ -226,48 +228,53 @@ def credentials_form(username, password, form_id):
 PERSISTENT_CHOICE = re.compile(r"remember|trust|device|liberar|padrao|padr[aã]o", re.I)
 
 
-def hidden_fields(form):
+def hidden_fields(form: Tag) -> dict[str, Any]:
     """The hidden inputs of a form (what a browser posts besides the fields the user fills), never a persistent
     choice (``PERSISTENT_CHOICE``)."""
     return {
-        field["name"]: field.get("value", "")
+        cast(str, field["name"]): field.get("value", "")
         for field in form.find_all("input", attrs={"type": "hidden"})
-        if field.get("name") and not PERSISTENT_CHOICE.search(field["name"])
+        if field.get("name") and not PERSISTENT_CHOICE.search(cast(str, field["name"]))
     }
 
 
-def otp_form(page):
+def otp_form(page: object) -> Tag | None:
     """The code form (``kc-otp-login-form``) of a response, when it carries one with an action; else None."""
     form = find_form(getattr(page, "text", "") or "", OTP_FORM)
     return form if form is not None and form.get("action") else None
 
 
-def any_otp_form(page):
+def any_otp_form(page: object) -> Tag | None:
     """The code form of a response, with or without an action; else None."""
     return find_form(getattr(page, "text", "") or "", OTP_FORM)
 
 
-def answer_otp(
-    page,
-    account,
-    post,
+class _OtpPage(Protocol):
+    @property
+    def url(self) -> str: ...
+
+
+def answer_otp[P: _OtpPage | SimpleNamespace](
+    page: P,
+    account: Mapping[str, Any] | Callable[[], Mapping[str, Any] | None] | None,
+    post: Callable[[str, dict[str, Any]], P],
     *,
-    check,
-    label,
-    button=None,
-    hidden=False,
-    attempts=2,
+    check: Callable[[str], str],
+    label: str,
+    button: str | None = None,
+    hidden: bool = False,
+    attempts: int = 2,
     pause: float | None = 0,
-    first=None,
-    then=None,
-    refused=None,
-    on_retry=None,
+    first: Callable[[Mapping[str, Any]], str] | None = None,
+    then: Callable[[Mapping[str, Any]], str] | None = None,
+    refused: Callable[[P, P], BaseException] | None = None,
+    on_retry: Callable[[P], object] | None = None,
     empty_action: bool | Literal["blank"] = False,
-    unescape=False,
-    final: Literal["form", "target", False] = "form",
-    clock=time.time,
-    sleep=time.sleep,
-):
+    unescape: bool = False,
+    final: Literal["form", "target", False] | None = "form",
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> P:
     """Answer Keycloak's code form and return the response after it (``page`` itself when no code is asked).
 
     The code is posted as ``otp`` to the form's own action (resolved against the page and passed through ``check``)

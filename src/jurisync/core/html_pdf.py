@@ -6,22 +6,23 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import cast
 
 CHARSET = re.compile(r"charset=([\w-]+)", re.I)
 
 
-def chrome_path():
+def chrome_path() -> str | None:
     return os.environ.get("JURISYNC_CHROME_PATH") or shutil.which("google-chrome") or shutil.which("chromium")
 
 
-def html_to_pdf(content, content_type="", timeout=60):
+def html_to_pdf(content: bytes, content_type: str | None = "", timeout: float = 60) -> bytes | None:
     """Return the PDF bytes for ``content`` or ``None`` when no browser is available or it fails."""
     chrome = chrome_path()
     if not chrome:
         return None
     charset = (CHARSET.search(content_type or "") or [None, "utf-8"])[1]
     try:
-        html = content.decode(charset, errors="replace")
+        html = content.decode(cast(str, charset), errors="replace")
     except LookupError:
         html = content.decode("utf-8", errors="replace")
     html = re.sub(r"<meta[^>]+charset[^>]*>", "", html, flags=re.I)

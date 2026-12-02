@@ -3,15 +3,16 @@
 import logging
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from jurisync.core import ocr as ocr_settings
 
 log = logging.getLogger(__name__)
 
 
-def attachment_mime_type(content, filename):
+def attachment_mime_type(content: bytes, filename: str | Path) -> str:
     if content[:5] == b"%PDF-":
         return "application/pdf"
     if content[:8] == b"\x89PNG\r\n\x1a\n":
@@ -23,7 +24,7 @@ def attachment_mime_type(content, filename):
     )
 
 
-def available_path(directory, filename):
+def available_path(directory: str | Path, filename: object) -> Path:
     """Return a new path in directory, suffixing -1, -2... instead of overwriting."""
     if (
         not isinstance(filename, str)
@@ -53,23 +54,23 @@ class OcrSkipped(Exception):
     """OCR was not run on this PDF; the message says why, and the caller reads its text layer instead."""
 
 
-def ocr_max_pages():
+def ocr_max_pages() -> int:
     return ocr_settings._setting("JURISYNC_OCR_MAX_PAGES", ocr_settings.MAX_PAGES)
 
 
-def ocr_deadline(clock=time.monotonic):
+def ocr_deadline(clock: Callable[[], float] = time.monotonic) -> float:
     """When a call that OCRs several files stops starting new OCR (``JURISYNC_OCR_SECONDS``, default 90 s)."""
     return clock() + ocr_settings._setting("JURISYNC_OCR_SECONDS", ocr_settings.SECONDS)
 
 
 def extract_pdf_with_ocr(
-    content,
+    content: bytes,
     *,
-    max_text_chars=500_000,
+    max_text_chars: int | None = 500_000,
     mode: Literal["off", "auto", "force"] = "auto",
-    deadline=None,
-    clock=time.monotonic,
-):
+    deadline: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
     """pdf-inspector's selective OCR, bounded as ``core.ocr``: never on a PDF of more than ``ocr_max_pages()`` pages,
     never once ``deadline`` passed, never with OCR off (``JURISYNC_OCR=off``), and never downloading a model.
 
@@ -106,7 +107,7 @@ def extract_pdf_with_ocr(
     }
 
 
-def extract_pdf_metadata(content, max_text_chars=500_000):
+def extract_pdf_metadata(content: bytes, max_text_chars: int | None = 500_000) -> dict[str, Any]:
     import pdf_inspector
 
     limit = _limit(max_text_chars)
@@ -123,7 +124,14 @@ def extract_pdf_metadata(content, max_text_chars=500_000):
     }
 
 
-def analyze_document(content, filename, *, max_text_chars=500_000, ocr=False, ocr_deadline=None):
+def analyze_document(
+    content: bytes,
+    filename: str | Path,
+    *,
+    max_text_chars: int | None = 500_000,
+    ocr: bool = False,
+    ocr_deadline: float | None = None,
+) -> dict[str, Any]:
     """MIME type, and for a PDF its text and metadata; with ``ocr`` its scanned pages are read by OCR within the
     limits of ``extract_pdf_with_ocr`` (``ocrSkipped`` says which one applied)."""
     mime_type = attachment_mime_type(content, filename)
