@@ -15,7 +15,7 @@ does the oral-argument sign-up (``sustentação oral``), which is a write. See `
 """
 
 import re
-from typing import Any
+from typing import Any, TypeGuard
 
 from curl_cffi import requests
 
@@ -91,10 +91,14 @@ def logged_url(address: str) -> str:
     return PROCESS_IN_PATH.sub("{process}", address)
 
 
+def _non_neg_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _message(payload: object) -> str:
     if isinstance(payload, dict):
         code, text = payload.get("codigoErro"), payload.get("mensagem")
-        return " ".join(str(part) for part in (code, text) if part)
+        return " ".join(str(part) for part in (code, text) if part is not None and part != "")
     return ""
 
 
@@ -125,7 +129,7 @@ def get(
     except ValueError:
         raise PortalError(f"{tribunal.upper()} answered {status} with JSON that does not parse") from None
     if status == 200:
-        if isinstance(payload, dict) and payload.get("codigoErro"):
+        if isinstance(payload, dict) and payload.get("codigoErro") is not None:
             raise PortalError(f"{tribunal.upper()} answered an error: {_message(payload)}")
         return payload
     if status == 404 and missing_ok:
@@ -161,10 +165,16 @@ def pauta_page(
     if not isinstance(payload, dict):
         raise PortalError(f"{tribunal.upper()} pauta: unexpected answer")
     total, pages, rows = payload.get("totalRegistros"), payload.get("qtdPaginas"), payload.get("resultado")
-    if not isinstance(total, int) or not isinstance(pages, int) or min(total, pages) < 0:
+    if not _non_neg_int(total) or not _non_neg_int(pages):
         raise PortalError(f"{tribunal.upper()} pauta: the answer has no page counts")
-    if rows is not None and not isinstance(rows, list):
-        raise PortalError(f"{tribunal.upper()} pauta: the answer has no page counts")
+    if total > 0 and pages == 0:
+        raise PortalError(f"{tribunal.upper()} pauta: inconsistent page counts ({total} rows, 0 pages)")
+    if rows is None:
+        if total != 0 or pages != 0:
+            raise PortalError(f"{tribunal.upper()} pauta: page {page} of {pages} came without its rows")
+        return payload
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise PortalError(f"{tribunal.upper()} pauta: resultado is not a list of hearings")
     if total and page <= pages and not rows:
         raise PortalError(f"{tribunal.upper()} pauta: page {page} of {pages} came without its rows")
     return payload

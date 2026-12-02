@@ -349,6 +349,17 @@ def test_pauta_day_beyond_the_page_ceiling_still_has_a_next(http):
     assert answer["next"] == {"dateFrom": "2026-12-02", "startPage": 51}
     last = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", maxPages=50, startPage=51)
     assert ([item["processId"] for item in last["items"]], last["complete"], last["next"]) == ([51], True, None)
+    assert last["total"] is None
+    filtered_last = call(
+        "jte_list_pauta",
+        tribunal="trt5",
+        orgaoJulgadorId=9,
+        dateFrom="2026-12-02",
+        status="julgado",
+        maxPages=50,
+        startPage=51,
+    )
+    assert (filtered_last["returned"], filtered_last["total"], filtered_last["complete"]) == (1, None, True)
 
 
 def test_pauta_filters_and_unknown_total_while_incomplete(http):
@@ -392,15 +403,48 @@ HUGE = "Z" * 70_000  # one portal field larger than the whole answer budget
 def test_pauta_single_huge_row_stays_under_the_budget(http):
     row = fixture("pauta_2g_page1.json")["resultado"][0]
     many = [{"nome": f"PARTE INVENTADA {index} {HUGE[:2000]}"} for index in range(200)]
-    huge = {**row, "sala": HUGE, "tipo": HUGE, "classeProcesso": HUGE, "status": HUGE, "poloPassivo": many}
+    huge = {
+        **row,
+        "idProcesso": HUGE,
+        "indice": HUGE,
+        "sala": HUGE,
+        "tipo": HUGE,
+        "classeProcesso": HUGE,
+        "status": HUGE,
+        "poloPassivo": many,
+    }
     payload = {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 1, "resultado": [huge]}
     assert len(json.dumps(payload)) > 65_000
     http(lambda *_: FakeResponse(200, payload))
     answer = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02")
     assert len(compact(answer)) <= BUDGET
+    assert answer["returned"] == 1 and answer["next"] is None
     (item,) = answer["items"]
+    assert len(item["processId"]) == parsers.TEXT_LIMIT and item["processId"].endswith("…")
     assert len(item["room"]) == parsers.TEXT_LIMIT and item["room"].endswith("…")
     assert len(item["parties"]) == parsers.PARTY_LIMIT and item["partiesOmitted"] == 201 - parsers.PARTY_LIMIT
+
+
+def test_pauta_party_filter_matches_parties_beyond_the_display_limit(http):
+    row = fixture("pauta_2g_page1.json")["resultado"][0]
+    others = [{"nome": f"PARTE FICTÍCIA {index}"} for index in range(1, 20)]
+    target = {"nome": "MARIA HELENA ALVO FICTÍCIA"}
+    extra = [{"nome": f"PARTE EXTRA {index}"} for index in range(22, 26)]
+    wide = {**row, "poloAtivo": [{"nome": "AUTOR FICTÍCIO"}], "poloPassivo": [*others, target, *extra]}
+    http(lambda *_: FakeResponse(200, {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 1, "resultado": [wide]}))
+    answer = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", party="helena alvo")
+    assert answer["returned"] == 1 and answer["total"] == 1
+    assert len(answer["items"][0]["parties"]) == parsers.PARTY_LIMIT
+    assert answer["items"][0]["partiesOmitted"] == 5
+
+
+def test_orgaos_huge_id_stays_under_the_budget_without_looping_next(http):
+    base = fixture("orgaos_2g.json")[0]
+    http(lambda *_: FakeResponse(200, [{**base, "id": HUGE, "descricao": HUGE}]))
+    answer = call("jte_list_orgaos_julgadores", tribunal="trt5")
+    assert len(compact(answer)) <= BUDGET
+    assert answer["returned"] == 1 and answer["next"] is None
+    assert len(answer["orgaos"][0]["id"]) == parsers.TEXT_LIMIT
 
 
 def test_orgaos_stay_under_the_budget_and_continue_with_offset(http):
@@ -424,6 +468,7 @@ def test_get_process_stays_under_the_budget(http):
     answer = call("jte_get_process", processNumber=NUMBER)
     assert len(compact(answer)) <= BUDGET
     assert answer["complete"] is False and 0 < len(answer["instances"]) < 800
+    assert "pje_get_process" in answer["note"]
     assert len(answer["instances"][0]["class"]) == parsers.TEXT_LIMIT
 
 
@@ -453,7 +498,12 @@ def test_pauta_input_errors(http, arguments, text):
     "payload",
     [
         {"codigoErro": "ARQ-999", "mensagem": "erro fictício"},
+        {"codigoErro": 0},
         {"pagina": 1, "tamanhoPagina": 100, "qtdPaginas": None, "totalRegistros": None},
+        {"pagina": 1, "qtdPaginas": 1, "totalRegistros": True, "resultado": []},
+        {"pagina": 1, "qtdPaginas": False, "totalRegistros": 0, "resultado": []},
+        {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 1, "resultado": [False]},
+        {"pagina": 1, "qtdPaginas": 0, "totalRegistros": 1},
         {"pagina": 1},
         {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 2},
         {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 2, "resultado": None},

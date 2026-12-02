@@ -17,6 +17,7 @@ from pydantic import Field
 
 from jurisync.core import cnj
 from jurisync.core.ciencia import NONE, report
+from jurisync.core.contracts import Party
 from jurisync.core.errors import InputError, NotFound
 from jurisync.core.mcp import READ_ONLY, JurisyncServer, serve, tool_error, tool_errors
 from jurisync.core.responses import BUDGET, DATES, ENVELOPE, MARGIN, compact, listing, slice_budget
@@ -66,7 +67,7 @@ def days(start: date, end: date) -> list[str]:
 
 @dataclass
 class PautaRead:
-    items: list[dict[str, Any]]
+    items: list[tuple[dict[str, Any], list[Party]]]
     declared: int  # rows the API counts on every day reached
     started: int  # days whose first page was read
     complete: bool
@@ -98,7 +99,9 @@ def read_pauta(
             if page == first:
                 result.started += 1
                 result.declared += total
-            result.items.extend(parsers.pauta_item(row) for row in parsers.page_rows(payload))
+            for row in parsers.page_rows(payload):
+                named = parsers.parties(row)
+                result.items.append((parsers.pauta_item(row, named=named), named))
             page += 1
     return result
 
@@ -135,7 +138,7 @@ def create_server() -> JurisyncServer:
             key = client.tribunal_key(tribunal)
             orgaos = [parsers.orgao(row) for row in client.orgaos_julgadores(http, key, instance)]
             shown = fitted_list(orgaos, offset, 500)
-            more = {"offset": offset + len(shown)} if offset + len(shown) < len(orgaos) else None
+            more = {"offset": offset + len(shown)} if shown and offset + len(shown) < len(orgaos) else None
             return {
                 "success": True,
                 "tribunal": key,
@@ -185,11 +188,11 @@ def create_server() -> JurisyncServer:
         def read(http: requests.Session) -> dict[str, Any]:
             key = client.tribunal_key(tribunal)
             pauta = read_pauta(http, key, instance, orgaoJulgadorId, period, maxPages, startPage)
-            matching = [item for item in pauta.items if parsers.matches(item, **filters)]
+            matching = [item for item, named in pauta.items if parsers.matches(item, **filters, all_parties=named)]
             # A count only for the whole period asked: unfiltered, the API's counts once every day was reached and
-            # the first day was read from its first page; filtered, only a period read to its end.
+            # the first day was read from its first page; filtered, only a period read from page 1 to its end.
             if filtered:
-                total = len(matching) if pauta.complete else None
+                total = len(matching) if pauta.complete and startPage == 1 else None
             else:
                 whole = pauta.started == len(period) and startPage == 1
                 total = pauta.declared if whole else None
@@ -206,7 +209,7 @@ def create_server() -> JurisyncServer:
             }
             shown = fitted_list(matching, offset, len(compact(head)) + 300)
             more: dict[str, object] | None = None
-            if offset + len(shown) < len(matching):
+            if shown and offset + len(shown) < len(matching):
                 more = {"offset": offset + len(shown)}
             elif pauta.resume is not None:
                 day, page = pauta.resume
@@ -246,8 +249,16 @@ def create_server() -> JurisyncServer:
                 "ciencia": report(NONE, PUBLIC),
                 "notice": UNTRUSTED,
             }
-            shown = fitted_list(found, 0, len(compact(head)) + 300)
-            return {**head, "instances": shown, "complete": len(shown) == len(found)}
+            cut_note = (
+                f"Resposta cortada no limite de {BUDGET} caracteres ({{shown}} de {len(found)} registros exibidos); "
+                "para consultar o processo completo por instância, use pje_get_process."
+            )
+            shown = fitted_list(found, 0, len(compact({**head, "note": cut_note})) + 300)
+            complete = len(shown) == len(found)
+            answer: dict[str, Any] = {**head, "instances": shown, "complete": complete}
+            if not complete:
+                answer["note"] = cut_note.format(shown=len(shown))
+            return answer
 
         return call(read)
 

@@ -20,6 +20,12 @@ def _text(value: object) -> str | None:
     return text or None
 
 
+def _id(value: object) -> int | str | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if abs(value) < 10**30 else _text(value)
+    return _text(value)
+
+
 def folded(value: object) -> str:
     """Lower case without accents, for the local filters (``José`` matches ``jose``)."""
     text = unicodedata.normalize("NFKD", str(value or "")).casefold()
@@ -47,7 +53,7 @@ def orgao(row: Mapping[str, Any]) -> dict[str, Any]:
     raw = row.get("endereco")
     address: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
     return {
-        "id": row.get("id"),
+        "id": _id(row.get("id")),
         "acronym": _text(row.get("sigla")),
         "name": _text(row.get("descricao")),
         "collegiate": bool(row.get("ojc")),
@@ -68,23 +74,23 @@ def parties(row: Mapping[str, Any]) -> list[Party]:
     return found
 
 
-def pauta_item(row: Mapping[str, Any]) -> dict[str, Any]:
+def pauta_item(row: Mapping[str, Any], *, named: list[Party] | None = None) -> dict[str, Any]:
     """One row of the pauta: a process in a sessão de julgamento (2nd degree) or an audiência (1st degree)."""
-    named = parties(row)
+    all_parties = parties(row) if named is None else named
     item: dict[str, Any] = {
         "processNumber": process_number(row.get("numeroProcesso")),
-        "processId": row.get("idProcesso"),
+        "processId": _id(row.get("idProcesso")),
         "date": moment(row.get("data")),
-        "order": row.get("indice"),
+        "order": _id(row.get("indice")),
         "class": _text(row.get("classeProcesso")),
         "kind": _text(row.get("tipo")),
         "status": _text(row.get("status")),
         "room": _text(row.get("sala")),
-        "parties": named[:PARTY_LIMIT],
+        "parties": all_parties[:PARTY_LIMIT],
         "digitalCourt": bool(row.get("juizoDigital")),
     }
-    if len(named) > PARTY_LIMIT:
-        item["partiesOmitted"] = len(named) - PARTY_LIMIT
+    if len(all_parties) > PARTY_LIMIT:
+        item["partiesOmitted"] = len(all_parties) - PARTY_LIMIT
     video = _text(row.get("urlAudienciaVirtual"))
     if video:
         item["videoUrl"] = video
@@ -95,7 +101,10 @@ def page_counts(payload: Mapping[str, Any]) -> tuple[int, int]:
     """``(total rows, pages)`` the API declares for one órgão and day."""
     total = payload.get("totalRegistros")
     pages = payload.get("qtdPaginas")
-    return (total if isinstance(total, int) else 0, pages if isinstance(pages, int) else 0)
+    return (
+        total if isinstance(total, int) and not isinstance(total, bool) else 0,
+        pages if isinstance(pages, int) and not isinstance(pages, bool) else 0,
+    )
 
 
 def page_rows(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -103,11 +112,19 @@ def page_rows(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [row for row in rows if isinstance(row, Mapping)]
 
 
-def matches(item: Mapping[str, Any], *, number: str = "", party: str = "", status: str = "") -> bool:
+def matches(
+    item: Mapping[str, Any],
+    *,
+    number: str = "",
+    party: str = "",
+    status: str = "",
+    all_parties: Iterable[Mapping[str, Any]] | None = None,
+) -> bool:
     """Whether a parsed pauta item passes the local filters (all given ones must match)."""
     if number and cnj.digits(item.get("processNumber")) != number:
         return False
-    if party and not any(party in folded(entry["name"]) for entry in item.get("parties") or ()):
+    party_list = item.get("parties") or () if all_parties is None else all_parties
+    if party and not any(party in folded(entry["name"]) for entry in party_list):
         return False
     return not (status and status not in folded(item.get("status")))
 
@@ -118,7 +135,7 @@ def basic_data(rows: Iterable[Mapping[str, Any]], instance: str) -> list[dict[st
         {
             "instance": instance,
             "processNumber": process_number(row.get("numero")),
-            "processId": row.get("id"),
+            "processId": _id(row.get("id")),
             "class": _text(row.get("classe")),
             "orgaoJulgadorCode": _text(row.get("codigoOrgaoJulgador")),
             "secret": bool(row.get("segredoJustica")),
