@@ -25,7 +25,7 @@ def json_bytes(value):
 
 def mcp_snapshot(tools, instructions):
     # Keep identifiers from parameter examples out of the committed snapshots.
-    filing_examples = {"profile": "P1", "runId": "P1-2026-10-16"}
+    filing_examples = {"profile": "p1", "runId": "p1-2026-10-16"}
     for tool in tools:
         for name, field in tool["inputSchema"].get("properties", {}).items():
             if isinstance(field, dict) and (description := field.get("description")):
