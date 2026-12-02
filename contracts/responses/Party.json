@@ -1,0 +1,46 @@
+{
+  "properties": {
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "pole": {
+      "enum": [
+        "active",
+        "passive",
+        "other"
+      ],
+      "title": "Pole",
+      "type": "string"
+    },
+    "role": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Role"
+    },
+    "taxId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Taxid"
+    }
+  },
+  "required": [
+    "pole",
+    "role",
+    "name"
+  ],
+  "title": "Party",
+  "type": "object"
+}

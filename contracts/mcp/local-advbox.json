@@ -1,0 +1,1511 @@
+{
+  "instructions": null,
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Mark a PENDING task completed. Fails unless ADVBOX confirms. Needs ADVBOX_ALLOW_WRITES.",
+      "inputSchema": {
+        "properties": {
+          "dryRun": {
+            "default": false,
+            "description": "Change nothing; return the task. Use first.",
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "expectComments": {
+            "default": "",
+            "description": "Text the current comment must contain, else refused.",
+            "maxLength": 255,
+            "title": "Expectcomments",
+            "type": "string"
+          },
+          "postId": {
+            "pattern": "^\\d+$",
+            "title": "Postid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId"
+        ],
+        "title": "complete_taskArguments",
+        "type": "object"
+      },
+      "name": "advbox_complete_task",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "complete_taskDictOutput",
+        "type": "object"
+      },
+      "title": "Complete ADVBOX task"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Create a flat (one level) folder in a customer's files. Idempotent: an existing same-name folder is returned with existing=true. If creation is unconfirmed the error says it MAY exist. Needs ADVBOX_ALLOW_WRITES.",
+      "inputSchema": {
+        "properties": {
+          "customerId": {
+            "pattern": "^\\d+$",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "Send nothing. Use first.",
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "One level, e.g. 'Documentos pessoais'.",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customerId",
+          "name"
+        ],
+        "title": "create_folderArguments",
+        "type": "object"
+      },
+      "name": "advbox_create_folder",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "create_folderDictOutput",
+        "type": "object"
+      },
+      "title": "Create ADVBOX customer folder"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Create a task on a lawsuit. Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Needs ADVBOX_ALLOW_WRITES; attachments also ADVBOX_UPLOAD_FOLDER.",
+      "inputSchema": {
+        "$defs": {
+          "Attachment": {
+            "properties": {
+              "contentBase64": {
+                "minLength": 1,
+                "title": "Contentbase64",
+                "type": "string"
+              },
+              "contentType": {
+                "default": "application/pdf",
+                "maxLength": 127,
+                "title": "Contenttype",
+                "type": "string"
+              },
+              "filename": {
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Filename",
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentBase64"
+            ],
+            "title": "Attachment",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "attachmentFiles": {
+            "default": [],
+            "description": "savedAs names in the shared documents folder, e.g. [\"ata.pdf\"].",
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Attachmentfiles",
+            "type": "array"
+          },
+          "attachments": {
+            "default": [],
+            "description": "Inline base64 files; max 5 with attachmentFiles.",
+            "items": {
+              "$ref": "#/$defs/Attachment"
+            },
+            "maxItems": 5,
+            "title": "Attachments",
+            "type": "array"
+          },
+          "comments": {
+            "default": "",
+            "description": "Plain-text task note.",
+            "maxLength": 2000,
+            "title": "Comments",
+            "type": "string"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "Date",
+            "type": "string"
+          },
+          "deadline": {
+            "default": "",
+            "description": "YYYY-MM-DD.",
+            "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+            "title": "Deadline",
+            "type": "string"
+          },
+          "dedupeKey": {
+            "default": "",
+            "description": "What this task answers, e.g. a DJEN communication id.",
+            "maxLength": 80,
+            "pattern": "^[^\\[\\]\\r\\n]*$",
+            "title": "Dedupekey",
+            "type": "string"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "Return the body without sending. Use first.",
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "guests": {
+            "description": "User IDs from advbox_list_members, always a JSON list, e.g. [961].",
+            "items": {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Guests",
+            "type": "array"
+          },
+          "hour": {
+            "default": "",
+            "description": "HH:MM 24h.",
+            "pattern": "^(\\d{2}:\\d{2})?$",
+            "title": "Hour",
+            "type": "string"
+          },
+          "lawsuitId": {
+            "pattern": "^\\d+$",
+            "title": "Lawsuitid",
+            "type": "string"
+          },
+          "stageId": {
+            "default": "",
+            "description": "Stage to move the lawsuit to after creation (advbox_list_task_filters stages).",
+            "pattern": "^\\d*$",
+            "title": "Stageid",
+            "type": "string"
+          },
+          "subStageId": {
+            "default": "",
+            "description": "Sub-stage (Etapa) from a dryRun's subStageOptions. Empty: first of a new stage, else current.",
+            "pattern": "^\\d*$",
+            "title": "Substageid",
+            "type": "string"
+          },
+          "tasksId": {
+            "description": "Task type id (advbox_list_workflow_tasks).",
+            "pattern": "^\\d+$",
+            "title": "Tasksid",
+            "type": "string"
+          },
+          "workflowId": {
+            "default": "",
+            "description": "Workflow template id; empty for a single task.",
+            "pattern": "^\\d*$",
+            "title": "Workflowid",
+            "type": "string"
+          },
+          "workflowLimit": {
+            "default": "",
+            "description": "Max workflow steps to create; empty = all.",
+            "pattern": "^\\d*$",
+            "title": "Workflowlimit",
+            "type": "string"
+          },
+          "workflowSequence": {
+            "default": "1",
+            "description": "Position in the workflow.",
+            "pattern": "^\\d*$",
+            "title": "Workflowsequence",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lawsuitId",
+          "tasksId",
+          "guests",
+          "date"
+        ],
+        "title": "create_taskArguments",
+        "type": "object"
+      },
+      "name": "advbox_create_task",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "create_taskDictOutput",
+        "type": "object"
+      },
+      "title": "Create ADVBOX task"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Soft-delete a task (scope for recurring tasks); it leaves listings, attachments survive. Destructive: confirm with the user first. Fails unless ADVBOX confirms. Needs ADVBOX_ALLOW_WRITES.",
+      "inputSchema": {
+        "properties": {
+          "comments": {
+            "default": "",
+            "description": "Note recorded with the deletion.",
+            "maxLength": 2000,
+            "title": "Comments",
+            "type": "string"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "Change nothing; return the task. Use first.",
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "expectComments": {
+            "default": "",
+            "description": "Text the current comment must contain, else refused.",
+            "maxLength": 255,
+            "title": "Expectcomments",
+            "type": "string"
+          },
+          "postId": {
+            "pattern": "^\\d+$",
+            "title": "Postid",
+            "type": "string"
+          },
+          "scope": {
+            "default": "this",
+            "description": "'this' only, or 'future'/'all' recurring copies.",
+            "enum": [
+              "this",
+              "future",
+              "all"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId"
+        ],
+        "title": "delete_taskArguments",
+        "type": "object"
+      },
+      "name": "advbox_delete_task",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "delete_taskDictOutput",
+        "type": "object"
+      },
+      "title": "Delete ADVBOX task"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Save a file (url) or folder zip (zipUrl) from advbox_list_files as a new local file (never overwrites); PDFs return text.",
+      "inputSchema": {
+        "properties": {
+          "filename": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Save-as name; default from the URL.",
+            "title": "Filename"
+          },
+          "url": {
+            "description": "URL from advbox_list_files.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "download_fileArguments",
+        "type": "object"
+      },
+      "name": "advbox_download_file",
+      "title": "Download ADVBOX file"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Download and parse up to maxFiles of a customer folder and subfolders: PDF text per file, totals, truncation flag.",
+      "inputSchema": {
+        "properties": {
+          "customerId": {
+            "pattern": "^\\d+$",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "folder": {
+            "description": "Folder path from advbox_list_files.",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Folder",
+            "type": "string"
+          },
+          "maxFiles": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Maxfiles",
+            "type": "integer"
+          },
+          "ocr": {
+            "default": true,
+            "description": "OCR scanned PDFs (slower).",
+            "title": "Ocr",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "customerId",
+          "folder"
+        ],
+        "title": "download_folderArguments",
+        "type": "object"
+      },
+      "name": "advbox_download_folder",
+      "title": "Download and parse ADVBOX folder"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Details of one activity (Atividade) by postId. Does not mark it viewed. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "postId": {
+            "pattern": "^\\d+$",
+            "title": "Postid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId"
+        ],
+        "title": "activity_detailsArguments",
+        "type": "object"
+      },
+      "name": "advbox_get_activity",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "activity_detailsDictOutput",
+        "type": "object"
+      },
+      "title": "Get ADVBOX activity details"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lawsuit report: phase, court, action type, responsible, intimações with full text, task/movement history. To fit output limits use taskSearch (e.g. a DJEN id, to check whether it was handled), maxTasks, maxNotices, maxTextChars; the compact block reports totals before cutting. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "includeMovements": {
+            "default": true,
+            "title": "Includemovements",
+            "type": "boolean"
+          },
+          "includePublications": {
+            "default": true,
+            "title": "Includepublications",
+            "type": "boolean"
+          },
+          "includeTasks": {
+            "default": true,
+            "title": "Includetasks",
+            "type": "boolean"
+          },
+          "includeTransactions": {
+            "default": true,
+            "title": "Includetransactions",
+            "type": "boolean"
+          },
+          "lawsuitId": {
+            "pattern": "^\\d+$",
+            "title": "Lawsuitid",
+            "type": "string"
+          },
+          "maxNotices": {
+            "default": 0,
+            "description": "0 = default cap.",
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Maxnotices",
+            "type": "integer"
+          },
+          "maxTasks": {
+            "default": 0,
+            "description": "0 = default cap.",
+            "maximum": 500,
+            "minimum": 0,
+            "title": "Maxtasks",
+            "type": "integer"
+          },
+          "maxTextChars": {
+            "default": 0,
+            "description": "Max chars per text; 0 = no cut.",
+            "maximum": 20000,
+            "minimum": 0,
+            "title": "Maxtextchars",
+            "type": "integer"
+          },
+          "taskSearch": {
+            "default": "",
+            "description": "Keep only tasks containing this text.",
+            "maxLength": 255,
+            "title": "Tasksearch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lawsuitId"
+        ],
+        "title": "lawsuit_reportArguments",
+        "type": "object"
+      },
+      "name": "advbox_get_lawsuit_report",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "lawsuit_reportDictOutput",
+        "type": "object"
+      },
+      "title": "Get ADVBOX lawsuit report"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Authenticate headlessly with the configured trusted device. Read-only.",
+      "inputSchema": {
+        "properties": {},
+        "title": "ensure_sessionArguments",
+        "type": "object"
+      },
+      "name": "advbox_get_session",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "ensure_sessionDictOutput",
+        "type": "object"
+      },
+      "title": "Ensure ADVBOX session"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Search and page customers. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "page": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "pageSize": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Pagesize",
+            "type": "integer"
+          },
+          "search": {
+            "default": "",
+            "description": "Empty = no filter.",
+            "maxLength": 255,
+            "title": "Search",
+            "type": "string"
+          }
+        },
+        "title": "list_customersArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_customers",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "list_customersDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX customers"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Folders (with zipUrl) and files (with url) of a customer; files are customer-scoped. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "customerId": {
+            "pattern": "^\\d+$",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "folder": {
+            "default": "",
+            "description": "Subfolder path as listed; empty = root.",
+            "maxLength": 255,
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customerId"
+        ],
+        "title": "list_filesArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_files",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "list_filesDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX customer files"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "External partners (PARCEIRO) of one lawsuit, also selectable as task responsibles. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "lawsuitId": {
+            "pattern": "^\\d+$",
+            "title": "Lawsuitid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lawsuitId"
+        ],
+        "title": "list_lawsuit_partnersArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_lawsuit_partners",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "list_lawsuit_partnersDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX lawsuit partners"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Search and page lawsuits. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "dateFrom": {
+            "default": "",
+            "description": "Created from; empty = none.",
+            "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+            "title": "Datefrom",
+            "type": "string"
+          },
+          "dateUntil": {
+            "default": "",
+            "description": "Created until; empty = none.",
+            "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+            "title": "Dateuntil",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "pageSize": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Pagesize",
+            "type": "integer"
+          },
+          "search": {
+            "default": "",
+            "description": "Empty = no filter.",
+            "maxLength": 255,
+            "title": "Search",
+            "type": "string"
+          },
+          "sortBy": {
+            "default": "parties",
+            "description": "'created' recommended; 'movement' is often empty.",
+            "enum": [
+              "parties",
+              "type",
+              "created",
+              "movement"
+            ],
+            "title": "Sortby",
+            "type": "string"
+          },
+          "sortDir": {
+            "default": "asc",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Sortdir",
+            "type": "string"
+          }
+        },
+        "title": "list_lawsuitsArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_lawsuits",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "list_lawsuitsDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX lawsuits"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Collaborators and sector groups (with member ids) usable as task responsibles. Read-only.",
+      "inputSchema": {
+        "properties": {},
+        "title": "list_membersArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_members",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "list_membersDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX members"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Intimações received by the office, with postId and status. Give period or dateFrom+dateTo; page while hasMore. Text: advbox_get_activity(postId). Fails if the account lacks the Intimações module. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "dateFrom": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Datefrom"
+          },
+          "dateTo": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dateto"
+          },
+          "page": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "pageSize": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Pagesize",
+            "type": "integer"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "today",
+                  "3d",
+                  "7d",
+                  "30d"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Window ending today; or use dateFrom/dateTo.",
+            "title": "Period"
+          },
+          "processNumber": {
+            "default": "",
+            "description": "Exact CNJ with punctuation.",
+            "pattern": "^(\\d{7}-\\d{2}\\.\\d{4}\\.\\d\\.\\d{2}\\.\\d{4})?$",
+            "title": "Processnumber",
+            "type": "string"
+          },
+          "responsible": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "One user ID from advbox_list_members (a number, not a list).",
+            "title": "Responsible"
+          },
+          "tribunal": {
+            "default": "",
+            "description": "Court acronym, e.g. 'TRF5'; empty = all.",
+            "maxLength": 40,
+            "title": "Tribunal",
+            "type": "string"
+          }
+        },
+        "title": "list_publicationsArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_publicacoes",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "list_publicationsDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX publications (intimações)"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Filter options ({id, label}) for advbox_search_tasks: taskTypes, stages, groups, lawsuitTypes, situations, priorities. Read-only.",
+      "inputSchema": {
+        "properties": {},
+        "title": "task_filtersArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_task_filters",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "task_filtersDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX task filter options"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Ordered steps of a workflow template (task ids, default responsibles) for advbox_create_task. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "workflowId": {
+            "pattern": "^\\d+$",
+            "title": "Workflowid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflowId"
+        ],
+        "title": "workflow_tasksArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_workflow_tasks",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "workflow_tasksDictOutput",
+        "type": "object"
+      },
+      "title": "Get ADVBOX workflow steps"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Workflow templates (task models); steps via advbox_list_workflow_tasks. Read-only.",
+      "inputSchema": {
+        "properties": {},
+        "title": "list_workflowsArguments",
+        "type": "object"
+      },
+      "name": "advbox_list_workflows",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "list_workflowsDictOutput",
+        "type": "object"
+      },
+      "title": "List ADVBOX task templates"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Copy a customer folder (with subfolders), unparsed, into a shared-documents subfolder (e.g. for filing_prepare). Never overwrites (repeated names get a suffix); refused names are adjusted and reported with renamedFrom.",
+      "inputSchema": {
+        "properties": {
+          "customerId": {
+            "pattern": "^\\d+$",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "folder": {
+            "description": "Folder path from advbox_list_files.",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Folder",
+            "type": "string"
+          },
+          "into": {
+            "description": "Shared-documents subfolder, e.g. the filing runId.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "title": "Into",
+            "type": "string"
+          },
+          "maxFiles": {
+            "default": 50,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Maxfiles",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "customerId",
+          "folder",
+          "into"
+        ],
+        "title": "save_folderArguments",
+        "type": "object"
+      },
+      "name": "advbox_save_folder",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "save_folderDictOutput",
+        "type": "object"
+      },
+      "title": "Save an ADVBOX folder into the shared documents folder"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Search tasks (Tarefas) by text and/or filters (ids from advbox_list_task_filters). search matches title, comment, customer, process number (CNJ, NB, atoms like 'ABRIR INTIMAÇÃO'). Without responsible, a text search covers every member, a listing without text only you. Completed tasks need dateFrom and dateTo. Filters matching thousands of tasks are refused. Returns compact tasks (important/urgent/viewed only for your own), total and hasMore. Read-only.",
+      "inputSchema": {
+        "properties": {
+          "allResponsibles": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "true: every member; false: only you.",
+            "title": "Allresponsibles"
+          },
+          "completed": {
+            "default": "pendentes",
+            "description": "'concluidas' needs dateFrom/dateTo.",
+            "enum": [
+              "pendentes",
+              "concluidas"
+            ],
+            "title": "Completed",
+            "type": "string"
+          },
+          "dateFrom": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Task start from.",
+            "title": "Datefrom"
+          },
+          "dateTo": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Task start until.",
+            "title": "Dateto"
+          },
+          "detailChars": {
+            "default": 400,
+            "description": "Max chars of each detail; 0 removes it.",
+            "maximum": 5000,
+            "minimum": 0,
+            "title": "Detailchars",
+            "type": "integer"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Groups"
+          },
+          "lawsuitTypes": {
+            "anyOf": [
+              {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lawsuittypes"
+          },
+          "page": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "pageSize": {
+            "default": 25,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Pagesize",
+            "type": "integer"
+          },
+          "priorities": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "normal",
+                    "urgente",
+                    "importante"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Priorities"
+          },
+          "responsible": {
+            "anyOf": [
+              {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "User IDs (advbox_list_members), JSON list; omit for everyone.",
+            "title": "Responsible"
+          },
+          "search": {
+            "default": "",
+            "description": "Empty = no filter.",
+            "maxLength": 255,
+            "title": "Search",
+            "type": "string"
+          },
+          "stage": {
+            "default": "",
+            "description": "Empty = all.",
+            "pattern": "^\\d*$",
+            "title": "Stage",
+            "type": "string"
+          },
+          "taskType": {
+            "default": "",
+            "description": "taskTypes id; empty = all.",
+            "pattern": "^(\\d+|publications|schedule)?$",
+            "title": "Tasktype",
+            "type": "string"
+          }
+        },
+        "title": "search_tasksArguments",
+        "type": "object"
+      },
+      "name": "advbox_search_tasks",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "search_tasksDictOutput",
+        "type": "object"
+      },
+      "title": "Search ADVBOX tasks"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Move a lawsuit to another stage (Fase; ids from advbox_list_task_filters stages) and sub-stage (Etapa); nothing else changes. Unknown ids are refused before sending. Returns previous and new stage: call with previous to undo. Confirmed by re-reading the lawsuit, otherwise fails saying NOT confirmed. dryRun also returns the stage's subStageOptions. Needs ADVBOX_ALLOW_WRITES.",
+      "inputSchema": {
+        "properties": {
+          "dryRun": {
+            "default": false,
+            "description": "Return the plan without sending. Use first.",
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "lawsuitId": {
+            "pattern": "^\\d+$",
+            "title": "Lawsuitid",
+            "type": "string"
+          },
+          "stageId": {
+            "description": "Stage id (Fase) from advbox_list_task_filters stages, e.g. '3'.",
+            "pattern": "^\\d+$",
+            "title": "Stageid",
+            "type": "string"
+          },
+          "subStageId": {
+            "default": "",
+            "description": "Sub-stage (Etapa) from a dryRun's subStageOptions. Empty: first of a new stage, else current.",
+            "pattern": "^\\d*$",
+            "title": "Substageid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lawsuitId",
+          "stageId"
+        ],
+        "title": "update_lawsuit_stageArguments",
+        "type": "object"
+      },
+      "name": "advbox_update_lawsuit_stage",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "update_lawsuit_stageDictOutput",
+        "type": "object"
+      },
+      "title": "Change ADVBOX lawsuit stage"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Edit a PENDING task; omitted fields stay. IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Needs ADVBOX_ALLOW_WRITES.",
+      "inputSchema": {
+        "$defs": {
+          "Attachment": {
+            "properties": {
+              "contentBase64": {
+                "minLength": 1,
+                "title": "Contentbase64",
+                "type": "string"
+              },
+              "contentType": {
+                "default": "application/pdf",
+                "maxLength": 127,
+                "title": "Contenttype",
+                "type": "string"
+              },
+              "filename": {
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Filename",
+                "type": "string"
+              }
+            },
+            "required": [
+              "filename",
+              "contentBase64"
+            ],
+            "title": "Attachment",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "appendComments": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Paragraph added to the end of the comment.",
+            "title": "Appendcomments"
+          },
+          "attachmentFiles": {
+            "default": [],
+            "description": "savedAs names, e.g. [\"ata.pdf\"].",
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Attachmentfiles",
+            "type": "array"
+          },
+          "attachments": {
+            "default": [],
+            "description": "Inline base64 files; max 5 with attachmentFiles.",
+            "items": {
+              "$ref": "#/$defs/Attachment"
+            },
+            "maxItems": 5,
+            "title": "Attachments",
+            "type": "array"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Replaces the whole comment; omit to keep.",
+            "title": "Comments"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Omit to keep.",
+            "title": "Date"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'' clears; omit to keep.",
+            "title": "Deadline"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "Return the body without sending. Use first.",
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "expectComments": {
+            "default": "",
+            "description": "Text the current comment must contain, else refused.",
+            "maxLength": 255,
+            "title": "Expectcomments",
+            "type": "string"
+          },
+          "guests": {
+            "anyOf": [
+              {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "User IDs, JSON list, e.g. [961]; omit to keep.",
+            "title": "Guests"
+          },
+          "hour": {
+            "anyOf": [
+              {
+                "pattern": "^(\\d{2}:\\d{2})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'' clears; omit to keep.",
+            "title": "Hour"
+          },
+          "postId": {
+            "pattern": "^\\d+$",
+            "title": "Postid",
+            "type": "string"
+          },
+          "removeFiles": {
+            "default": [],
+            "description": "Attachment names to delete.",
+            "items": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Removefiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "postId"
+        ],
+        "title": "update_taskArguments",
+        "type": "object"
+      },
+      "name": "advbox_update_task",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "update_taskDictOutput",
+        "type": "object"
+      },
+      "title": "Update ADVBOX task"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Upload files from the shared documents folder (savedAs names from court tools or advbox_download_file) into an existing customer folder. Stored as <name>_<number>.<ext> (storedName). On a clear refusal, files already uploaded are deleted again. If ADVBOX does not answer, the error says which files MAY be uploaded: list the folder and send only what is missing. Not idempotent: repeating uploads copies. Types: pdf, png, jpg, jpeg, mp3, txt, doc, docx, odt, xls, xlsx; max 25 MB each. Needs ADVBOX_ALLOW_WRITES.",
+      "inputSchema": {
+        "properties": {
+          "customerId": {
+            "pattern": "^\\d+$",
+            "title": "Customerid",
+            "type": "string"
+          },
+          "dryRun": {
+            "default": false,
+            "description": "Check without uploading. Use first.",
+            "title": "Dryrun",
+            "type": "boolean"
+          },
+          "files": {
+            "description": "Shared-documents file names, no paths, e.g. [\"procuracao.pdf\"].",
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "folder": {
+            "description": "Folder path from advbox_list_files, e.g. '00-PROTOCOLAR'.",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[^\\\\\\x00-\\x1f]*$",
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "customerId",
+          "folder",
+          "files"
+        ],
+        "title": "upload_filesArguments",
+        "type": "object"
+      },
+      "name": "advbox_upload_files",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "upload_filesDictOutput",
+        "type": "object"
+      },
+      "title": "Upload files into an ADVBOX customer folder"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "When a call says ADVBOX sent a device code, ask the user and pass it (3 attempts). newDevice=true only if a call says the account has no verified device, or the user says the stored one stopped working, and the user agrees to receive a code; then pass it. Changes the account's trusted devices; no write grant needed.",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "default": "",
+            "description": "Code ADVBOX sent; empty with newDevice=true.",
+            "maxLength": 32,
+            "title": "Code",
+            "type": "string"
+          },
+          "newDevice": {
+            "default": false,
+            "description": "Only with the user's agreement: ADVBOX e-mails a code.",
+            "title": "Newdevice",
+            "type": "boolean"
+          }
+        },
+        "title": "verify_deviceArguments",
+        "type": "object"
+      },
+      "name": "advbox_verify_device",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "verify_deviceDictOutput",
+        "type": "object"
+      },
+      "title": "Verify ADVBOX device"
+    }
+  ]
+}

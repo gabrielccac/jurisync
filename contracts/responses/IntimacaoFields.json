@@ -1,0 +1,50 @@
+{
+  "properties": {
+    "prazoFinal": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Prazofinal"
+    },
+    "prazoFinalTipo": {
+      "anyOf": [
+        {
+          "enum": [
+            "portal",
+            "estimado"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Prazofinaltipo"
+    },
+    "situacao": {
+      "enum": [
+        "aguardando_ciencia",
+        "aguardando_publicacao",
+        "prazo_correndo",
+        "prazo_vencido",
+        "sem_prazo",
+        "respondido",
+        "desconhecida"
+      ],
+      "title": "Situacao",
+      "type": "string"
+    }
+  },
+  "required": [
+    "situacao",
+    "prazoFinal",
+    "prazoFinalTipo"
+  ],
+  "title": "IntimacaoFields",
+  "type": "object"
+}

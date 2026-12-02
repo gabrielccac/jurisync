@@ -1,0 +1,35 @@
+{
+  "properties": {
+    "aviso": {
+      "title": "Aviso",
+      "type": "string"
+    },
+    "estado": {
+      "enum": [
+        "nenhuma",
+        "dada",
+        "pendente",
+        "desconhecida"
+      ],
+      "title": "Estado",
+      "type": "string"
+    },
+    "intimacoes": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Intimacoes",
+      "type": "array"
+    },
+    "motivo": {
+      "title": "Motivo",
+      "type": "string"
+    }
+  },
+  "required": [
+    "estado"
+  ],
+  "title": "Ciencia",
+  "type": "object"
+}

@@ -1,0 +1,1765 @@
+{
+  "components": {
+    "pathItems": {
+      "ProtectedResourceMetadata": {
+        "get": {
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ProtectedResourceMetadata"
+                  }
+                }
+              },
+              "description": "Metadados OAuth do recurso protegido"
+            }
+          },
+          "summary": "Metadados OAuth do recurso protegido"
+        },
+        "head": {
+          "responses": {
+            "200": {
+              "description": "Cabeçalhos dos metadados"
+            }
+          },
+          "summary": "Consultar cabeçalhos"
+        },
+        "options": {
+          "responses": {
+            "200": {
+              "description": "Origem, método e cabeçalhos permitidos"
+            },
+            "400": {
+              "description": "Preflight recusado"
+            }
+          },
+          "summary": "Verificar o preflight CORS"
+        }
+      }
+    },
+    "schemas": {
+      "Artifact": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pages": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "pages",
+          "sha256",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "AuthorizationServerMetadata": {
+        "properties": {
+          "authorization_endpoint": {
+            "format": "uri",
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "const": true
+          },
+          "code_challenge_methods_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "grant_types_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "issuer": {
+            "format": "uri",
+            "type": "string"
+          },
+          "registration_endpoint": {
+            "format": "uri",
+            "type": "string"
+          },
+          "response_types_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revocation_endpoint": {
+            "format": "uri",
+            "type": "string"
+          },
+          "scopes_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token_endpoint": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint"
+        ],
+        "type": "object"
+      },
+      "ClientMetadata": {
+        "properties": {
+          "client_name": {
+            "type": "string"
+          },
+          "grant_types": {
+            "items": {
+              "enum": [
+                "authorization_code",
+                "refresh_token"
+              ]
+            },
+            "type": "array"
+          },
+          "redirect_uris": {
+            "items": {
+              "format": "uri",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "response_types": {
+            "items": {
+              "const": "code"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "token_endpoint_auth_method": {
+            "enum": [
+              "none",
+              "client_secret_post",
+              "client_secret_basic"
+            ]
+          }
+        },
+        "required": [
+          "redirect_uris"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "error_description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "ProtectedResourceMetadata": {
+        "properties": {
+          "authorization_servers": {
+            "items": {
+              "format": "uri",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bearer_methods_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resource": {
+            "format": "uri",
+            "type": "string"
+          },
+          "resource_name": {
+            "type": "string"
+          },
+          "scopes_supported": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "resource",
+          "authorization_servers"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "MonitorBearer": {
+        "description": "Token do operador do serviço.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "OAuthBearer": {
+        "description": "Token OAuth com escopo jurisync.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Rotas HTTP do Jurisync. As ferramentas e instruções do transporte MCP têm snapshots próprios.",
+    "title": "Jurisync hospedado",
+    "version": "0.2.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationServerMetadata"
+                }
+              }
+            },
+            "description": "Metadados do servidor OAuth"
+          }
+        },
+        "summary": "Metadados do servidor OAuth"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Cabeçalhos dos metadados"
+          }
+        },
+        "summary": "Consultar cabeçalhos"
+      },
+      "options": {
+        "responses": {
+          "200": {
+            "description": "Origem, método e cabeçalhos permitidos"
+          },
+          "400": {
+            "description": "Preflight recusado"
+          }
+        },
+        "summary": "Verificar o preflight CORS"
+      }
+    },
+    "/.well-known/oauth-protected-resource/advbox/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/djen/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/eproc/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/esaj/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/jpe/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/juridiq/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/pje/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/projudi/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/stj/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/tjnet/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/tribunais/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/.well-known/oauth-protected-resource/tucujuris/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
+    "/artifacts": {
+      "post": {
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Filename",
+            "required": false,
+            "schema": {
+              "description": "Nome do arquivo codificado como componente de URL",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/pdf": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Artifact"
+                }
+              }
+            },
+            "description": "Artefato criado"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "PDF inválido ou envio interrompido"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token inválido ou ausente"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token sem acesso ao escritório ou conector"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Tempo limite de envio atingido"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Arquivo acima do limite"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Tipo diferente de application/pdf"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Validação do PDF falhou"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Muitos uploads em andamento"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Armazenamento indisponível"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Cota de armazenamento excedida"
+          }
+        },
+        "security": [
+          {
+            "OAuthBearer": []
+          }
+        ],
+        "summary": "Enviar PDF temporário para o escritório"
+      }
+    },
+    "/artifacts/{artifact_id}": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {},
+              "application/pdf": {}
+            },
+            "description": "Arquivo para download",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token inválido ou ausente"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token sem acesso ao escritório ou conector"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Artefato expirado ou indisponível neste escritório"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Armazenamento indisponível"
+          }
+        },
+        "security": [
+          {
+            "OAuthBearer": []
+          }
+        ],
+        "summary": "Baixar um artefato temporário do escritório"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Cabeçalhos do arquivo"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token inválido ou ausente"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token sem acesso ao escritório ou conector"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Artefato expirado ou indisponível neste escritório"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Armazenamento indisponível"
+          }
+        },
+        "security": [
+          {
+            "OAuthBearer": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do artefato"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "artifact_id",
+          "required": true,
+          "schema": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/authorize": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "redirect_uri",
+            "required": false,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "response_type",
+            "required": true,
+            "schema": {
+              "const": "code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge_method",
+            "required": false,
+            "schema": {
+              "const": "S256",
+              "default": "S256"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource",
+            "required": false,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirecionamento ao login com cookie de vínculo ao navegador, ou ao cliente com erro OAuth",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Pedido de autorização inválido"
+          }
+        },
+        "summary": "Iniciar autorização OAuth com PKCE"
+      },
+      "head": {
+        "responses": {
+          "400": {
+            "description": "Pedido de autorização sem parâmetros de formulário"
+          }
+        },
+        "summary": "Consultar cabeçalhos do autorizador OAuth"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "code_challenge": {
+                    "type": "string"
+                  },
+                  "code_challenge_method": {
+                    "const": "S256",
+                    "default": "S256"
+                  },
+                  "redirect_uri": {
+                    "format": "uri",
+                    "type": "string"
+                  },
+                  "resource": {
+                    "format": "uri",
+                    "type": "string"
+                  },
+                  "response_type": {
+                    "const": "code"
+                  },
+                  "scope": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "client_id",
+                  "response_type",
+                  "code_challenge"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "302": {
+            "description": "Redirecionamento ao login com cookie de vínculo ao navegador, ou ao cliente com erro OAuth",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Pedido de autorização inválido"
+          },
+          "413": {
+            "description": "Corpo acima do limite"
+          }
+        },
+        "summary": "Iniciar autorização OAuth por formulário"
+      }
+    },
+    "/healthz": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Processo disponível"
+          }
+        },
+        "summary": "Verificar se o processo responde"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Processo disponível"
+          }
+        },
+        "summary": "Consultar cabeçalhos da verificação de saúde"
+      }
+    },
+    "/login": {
+      "get": {
+        "description": "A requisição deve vir do navegador que iniciou a autorização.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "request",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Formulário de login, troca de senha ou verificação em duas etapas"
+          },
+          "400": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Pedido expirado ou sem vínculo com o navegador"
+          },
+          "403": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Cadastro de autenticador obrigatório"
+          }
+        },
+        "summary": "Abrir formulário de login"
+      },
+      "head": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "request",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cabeçalhos da página"
+          },
+          "400": {
+            "description": "Pedido expirado ou sem vínculo com o navegador"
+          },
+          "403": {
+            "description": "Cadastro de autenticador obrigatório"
+          }
+        },
+        "summary": "Consultar cabeçalhos da página de login"
+      },
+      "post": {
+        "description": "A senha é verificada primeiro. Quando a conta exige verificação em duas etapas, o navegador envia o código TOTP ou de recuperação no formulário seguinte, junto com a nova senha se houver troca pendente.",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "change": {
+                        "type": "string"
+                      },
+                      "email": {
+                        "format": "email",
+                        "type": "string"
+                      },
+                      "password": {
+                        "format": "password",
+                        "type": "string"
+                      },
+                      "request": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "request",
+                      "email",
+                      "password"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "confirm": {
+                        "format": "password",
+                        "type": "string"
+                      },
+                      "mfa_code": {
+                        "description": "Código TOTP ou de recuperação quando a conta exige verificação em duas etapas.",
+                        "type": "string"
+                      },
+                      "new_password": {
+                        "format": "password",
+                        "type": "string"
+                      },
+                      "request": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "request",
+                      "new_password",
+                      "confirm"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "mfa_code": {
+                        "description": "Código TOTP ou de recuperação após a validação da senha.",
+                        "type": "string"
+                      },
+                      "request": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "request",
+                      "mfa_code"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Próximo formulário para login, troca de senha ou verificação em duas etapas"
+          },
+          "302": {
+            "description": "Volta ao cliente com o código de autorização",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Pedido expirado, sem vínculo com o navegador ou código inválido ou já utilizado"
+          },
+          "403": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Cadastro obrigatório ausente ou autenticador suspenso"
+          },
+          "413": {
+            "description": "Corpo acima do limite"
+          },
+          "429": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Muitas tentativas de login ou de verificação"
+          },
+          "503": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Servidor ocupado ou autenticador indisponível"
+          }
+        },
+        "summary": "Entrar, trocar senha ou concluir verificação em duas etapas"
+      }
+    },
+    "/monitor/calls": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "office",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "connector",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "portal",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "errors",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar chamadas recentes"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do monitoramento"
+      }
+    },
+    "/monitor/portals": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar disponibilidade dos portais"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do monitoramento"
+      }
+    },
+    "/monitor/sessions": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar sessões e recusas de login"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do monitoramento"
+      }
+    },
+    "/monitor/status": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar estado do serviço hospedado"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do monitoramento"
+      }
+    },
+    "/monitor/usage": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "office",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar uso agregado"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Dados operacionais"
+          },
+          "401": {
+            "description": "Token de monitoramento inválido"
+          },
+          "404": {
+            "description": "Monitoramento desabilitado"
+          },
+          "429": {
+            "description": "Muitas tentativas de autenticação"
+          }
+        },
+        "security": [
+          {
+            "MonitorBearer": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do monitoramento"
+      }
+    },
+    "/register": {
+      "options": {
+        "responses": {
+          "200": {
+            "description": "Origem, método e cabeçalhos permitidos"
+          },
+          "400": {
+            "description": "Preflight recusado"
+          }
+        },
+        "summary": "Verificar o preflight CORS"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientMetadata"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ClientMetadata"
+                    },
+                    {
+                      "properties": {
+                        "client_id": {
+                          "type": "string"
+                        },
+                        "client_id_issued_at": {
+                          "type": "integer"
+                        },
+                        "client_secret": {
+                          "type": "string"
+                        },
+                        "client_secret_expires_at": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "client_id",
+                        "client_id_issued_at"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Metadados e credenciais atribuídas ao cliente"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Metadados ou URI de redirecionamento recusados"
+          },
+          "413": {
+            "description": "Corpo acima do limite"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Muitos registros deste endereço"
+          }
+        },
+        "summary": "Registrar um cliente OAuth"
+      }
+    },
+    "/revoke": {
+      "options": {
+        "responses": {
+          "200": {
+            "description": "Origem, método e cabeçalhos permitidos"
+          },
+          "400": {
+            "description": "Preflight recusado"
+          }
+        },
+        "summary": "Verificar o preflight CORS"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "client_secret": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  },
+                  "token_type_hint": {
+                    "enum": [
+                      "access_token",
+                      "refresh_token"
+                    ]
+                  }
+                },
+                "required": [
+                  "client_id",
+                  "token",
+                  "client_secret"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso, inclusive para token desconhecido"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Pedido inválido"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Autenticação do cliente recusada"
+          },
+          "413": {
+            "description": "Corpo acima do limite"
+          }
+        },
+        "summary": "Revogar um token OAuth"
+      }
+    },
+    "/token": {
+      "options": {
+        "responses": {
+          "200": {
+            "description": "Origem, método e cabeçalhos permitidos"
+          },
+          "400": {
+            "description": "Preflight recusado"
+          }
+        },
+        "summary": "Verificar o preflight CORS"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "properties": {
+                      "client_id": {
+                        "type": "string"
+                      },
+                      "client_secret": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "code_verifier": {
+                        "type": "string"
+                      },
+                      "grant_type": {
+                        "const": "authorization_code"
+                      },
+                      "redirect_uri": {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      "resource": {
+                        "format": "uri",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "grant_type",
+                      "client_id",
+                      "code",
+                      "code_verifier"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "client_id": {
+                        "type": "string"
+                      },
+                      "client_secret": {
+                        "type": "string"
+                      },
+                      "grant_type": {
+                        "const": "refresh_token"
+                      },
+                      "refresh_token": {
+                        "type": "string"
+                      },
+                      "resource": {
+                        "format": "uri",
+                        "type": "string"
+                      },
+                      "scope": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "grant_type",
+                      "client_id",
+                      "refresh_token"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "const": "Bearer"
+                    }
+                  },
+                  "required": [
+                    "access_token",
+                    "token_type"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Token OAuth"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Concessão ou pedido inválido"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Autenticação do cliente recusada"
+          },
+          "413": {
+            "description": "Corpo acima do limite"
+          }
+        },
+        "summary": "Trocar código de autorização ou renovar token"
+      }
+    }
+  }
+}

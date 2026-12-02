@@ -1,0 +1,22 @@
+{
+  "properties": {
+    "nextOffset": {
+      "title": "Nextoffset",
+      "type": "integer"
+    },
+    "shown": {
+      "title": "Shown",
+      "type": "integer"
+    },
+    "total": {
+      "title": "Total",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "shown",
+    "total"
+  ],
+  "title": "Truncated",
+  "type": "object"
+}
