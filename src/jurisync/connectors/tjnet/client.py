@@ -90,9 +90,12 @@ API_PATHS = {
     "documento-api.tjse.jus.br": re.compile(r"/v1/documentos/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
 }
 JWT_VALUE = re.compile(r"^[\w-]+\.[\w-]+\.[\w-]+$")
-JS_COMMENTS = re.compile(r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|//[^\n]*|/\*[\s\S]*?\*/')
 OAUTH_TOKEN = re.compile(
     r"""sessionStorage\.setItem\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
+)
+JS_OAUTH_SCAN = re.compile(
+    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|"""
+    r"""\bsessionStorage\s*\.\s*setItem\s*\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
 )
 TOKEN_LINK = re.compile(
     r"https://materializacao-api\.tjse\.jus\.br/app/materializacao/[\d.-]+/([\w-]+\.[\w-]+\.[\w-]+)"
@@ -594,25 +597,36 @@ def _code_message(emails, again=False):
     )
 
 
-def token_expiry(token):
-    """The ``exp`` of a JWT (seconds since the epoch), 0 when it cannot be read. Only that claim is decoded: the
-    others name the lawyer and are never kept."""
+def _token_exp_claim(token):
+    """The raw numeric ``exp`` claim of a JWT (including ``0.0``), or ``None`` when absent or unreadable."""
     try:
         payload = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        return float(claims.get("exp") or 0)
+        if not isinstance(claims, dict):
+            return None
+        value = claims.get("exp")
+        if value is None or isinstance(value, bool):
+            return None
+        return float(value)
     except (IndexError, ValueError, TypeError, AttributeError):
-        return 0.0
+        return None
+
+
+def token_expiry(token):
+    """The ``exp`` of a JWT (seconds since the epoch), 0 when it cannot be read. Only that claim is decoded: the
+    others name the lawyer and are never kept."""
+    expiry = _token_exp_claim(token)
+    return expiry if expiry is not None else 0.0
 
 
 def _oauth_token_from_html(html):
-    """Extract the OAuth JWT from ``<script>`` tags in ``main.wsp``, ignoring HTML and JS comments."""
+    """Extract the OAuth JWT from ``<script>`` tags in ``main.wsp``, ignoring HTML/JS comments and string literals."""
     soup = BeautifulSoup(html or "", "html.parser")
     for script in soup.find_all("script"):
-        source = JS_COMMENTS.sub(lambda match: match.group(1) or "", script.string or script.get_text())
-        found = OAUTH_TOKEN.search(source)
-        if found:
-            return found.group(1)
+        source = script.string or script.get_text()
+        for match in JS_OAUTH_SCAN.finditer(source):
+            if match.group(1):
+                return match.group(1)
     return None
 
 
@@ -628,11 +642,15 @@ def _materializacao_token(html):
         href = anchor["href"]
         if not isinstance(href, str):
             continue
-        parts = urlsplit(href.strip())
+        try:
+            parts = urlsplit(href.strip())
+            port = parts.port
+        except ValueError:
+            continue
         if (
             parts.scheme != "https"
             or (parts.hostname or "").lower() != "materializacao-api.tjse.jus.br"
-            or parts.port not in (None, 443)
+            or port not in (None, 443)
         ):
             continue
         match = MATERIALIZACAO_PATH.fullmatch(parts.path)
@@ -650,8 +668,8 @@ def _usable_main_token(token, now, rejected):
     """Whether a JWT read from ``main.wsp`` is fresh enough to use without falling back to ``respnumprocesso.wsp``."""
     if not token or (rejected and token == rejected):
         return False
-    expiry = token_expiry(token)
-    return not (expiry and expiry <= now)
+    expiry = _token_exp_claim(token)
+    return not (expiry is not None and expiry <= now)
 
 
 def api_token(session, number, *, clock=time.time, rejected=None):
@@ -671,7 +689,8 @@ def api_token(session, number, *, clock=time.time, rejected=None):
             raise TjnetSessionExpired("tjnet answered the panel main frame with its login or expired-session page")
         token = _oauth_token_from_html(main_page.html)
         if _usable_main_token(token, now, rejected):
-            session.token, session.token_expires = token, token_expiry(token) or now + 3600
+            expiry = _token_exp_claim(token)
+            session.token, session.token_expires = token, expiry if expiry is not None else now + 3600
             return session.token
 
         form = portal.url(SEARCH_FORM) + "?tmp.origem=2"
@@ -708,7 +727,8 @@ def api_token(session, number, *, clock=time.time, rejected=None):
             f"the TJSE Portal do Advogado shows no process {number} to this account (not found, sealed, or of "
             "another system)"
         )
-    session.token, session.token_expires = found, token_expiry(found) or now + 3600
+    expiry = _token_exp_claim(found)
+    session.token, session.token_expires = found, expiry if expiry is not None else now + 3600
     return session.token
 
 

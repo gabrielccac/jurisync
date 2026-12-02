@@ -650,15 +650,17 @@ class ProcessTests(Base):
                 self.assertEqual(api_auths, [f"Bearer {first_jwt}", f"Bearer {second_jwt}"])
 
     def test_expired_main_token_falls_back_to_search(self):
-        expired_jwt = token(exp=100, user="Vencido")
         fresh_jwt = token(exp=4_000_000_000, user="Valido")
-        answers = api_routes(fresh_jwt)
-        answers[("GET", client.MAIN)] = main_page(expired_jwt)
-        session, http = self.session(answers)
-        self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
-        self.assertEqual(len(http.posts(client.SEARCH)), 1)
-        api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
-        self.assertEqual(api_auths, [f"Bearer {fresh_jwt}"])
+        for exp in (0, 100):
+            with self.subTest(exp=exp):
+                expired_jwt = token(exp=exp, user="Vencido")
+                answers = api_routes(fresh_jwt)
+                answers[("GET", client.MAIN)] = main_page(expired_jwt)
+                session, http = self.session(answers)
+                self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+                self.assertEqual(len(http.posts(client.SEARCH)), 1)
+                api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+                self.assertEqual(api_auths, [f"Bearer {fresh_jwt}"])
 
     def test_repeated_refused_main_token_falls_back_to_search(self):
         stale_jwt = token(exp=4_000_000_000, user="Recusado")
@@ -675,23 +677,44 @@ class ProcessTests(Base):
                 api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
                 self.assertEqual(api_auths, [f"Bearer {stale_jwt}", f"Bearer {fallback_jwt}"])
 
-    def test_commented_oauth_token_in_main_is_ignored_and_falls_back_to_search(self):
-        fake_jwt = token(exp=4_000_000_000, user="Comentado")
-        real_jwt = token(exp=4_000_003_600, user="BuscaReal")
-        commented_main = (
+    def test_commented_or_string_oauth_token_in_main_is_ignored(self):
+        fake_jwt = token(exp=4_000_000_000, user="Exemplo")
+        real_jwt = token(exp=4_000_003_600, user="Real")
+        script_with_noise = (
             "<html><head>"
             f"<!-- <script>sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}');</script> -->"
             "<script>"
             f"// sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}');\n"
             f"/* sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}'); */\n"
+            f'var ex1 = \'sessionStorage.setItem("OAuth Token", "{fake_jwt}")\';\n'
+            f"var ex2 = \"sessionStorage.setItem('OAuth Token', '{fake_jwt}')\";\n"
+            f"var ex3 = `sessionStorage.setItem(\"OAuth Token\", '{fake_jwt}')`;\n"
             "var url = 'https://www.tjse.jus.br';\n"
+            f"sessionStorage.setItem(\"OAuth Token\",'{real_jwt}');\n"
             "</script></head><body></body></html>"
         )
-        answers = api_routes(real_jwt)
-        answers[("GET", client.MAIN)] = Response(text=commented_main)
+        answers = api_routes(token(exp=4_000_007_200, user="Busca"))
+        answers[("GET", client.MAIN)] = Response(text=script_with_noise)
         session, http = self.session(answers)
         self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
-        self.assertEqual(len(http.posts(client.SEARCH)), 1)
+        self.assertEqual(http.posts(client.SEARCH), [])
+        api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+        self.assertEqual(api_auths, [f"Bearer {real_jwt}"])
+
+    def test_malformed_links_in_search_do_not_break_fallback(self):
+        real_jwt = token(exp=4_000_003_600, user="Busca")
+        answers = api_routes(main_token=False)
+        answers[("POST", client.SEARCH)] = Response(
+            text=(
+                "<html>"
+                '<a href="https://[">quebrado</a>'
+                f'<a href="https://materializacao-api.tjse.jus.br:99999/app/materializacao/{NUMBER}/">porta</a>'
+                f'<a href="https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/{real_jwt}">ok</a>'
+                "</html>"
+            )
+        )
+        session, http = self.session(answers)
+        self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
         api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
         self.assertEqual(api_auths, [f"Bearer {real_jwt}"])
 
