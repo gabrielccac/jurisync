@@ -52,6 +52,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import unquote, urljoin, urlsplit
 
+from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from jurisync import portals
@@ -88,13 +89,15 @@ API_PATHS = {
     ),
     "documento-api.tjse.jus.br": re.compile(r"/v1/documentos/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
 }
+JWT_VALUE = re.compile(r"^[\w-]+\.[\w-]+\.[\w-]+$")
+JS_COMMENTS = re.compile(r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|//[^\n]*|/\*[\s\S]*?\*/')
 OAUTH_TOKEN = re.compile(
     r"""sessionStorage\.setItem\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
 )
 TOKEN_LINK = re.compile(
     r"https://materializacao-api\.tjse\.jus\.br/app/materializacao/[\d.-]+/([\w-]+\.[\w-]+\.[\w-]+)"
 )
-EMPTY_TOKEN_LINK = re.compile(r"""https://materializacao-api\.tjse\.jus\.br/app/materializacao/[\d.-]+/(?:["'\s>]|$)""")
+MATERIALIZACAO_PATH = re.compile(r"^/app/materializacao/[\d.-]+/([^/]*)$")
 TOKEN_MARGIN = 300  # seconds before the token's expiry when a new search is made instead
 # Paths and words of requests that end the session or change the account: refused even under PANEL.
 FORBIDDEN = re.compile(r"logout|logoff|sair|senha|alterar|excluir|cadastr|credenc|peticion|protocol", re.I)
@@ -602,11 +605,62 @@ def token_expiry(token):
         return 0.0
 
 
-def api_token(session, number, *, clock=time.time):
+def _oauth_token_from_html(html):
+    """Extract the OAuth JWT from ``<script>`` tags in ``main.wsp``, ignoring HTML and JS comments."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    for script in soup.find_all("script"):
+        source = JS_COMMENTS.sub(lambda match: match.group(1) or "", script.string or script.get_text())
+        found = OAUTH_TOKEN.search(source)
+        if found:
+            return found.group(1)
+    return None
+
+
+def _materializacao_token(html):
+    """Inspect ``<a href>`` links to ``materializacao-api.tjse.jus.br/app/materializacao/<CNJ>/<token>``.
+
+    Returns ``("token", jwt)``, ``("empty", None)`` when the link exists with an empty token segment (even with a
+    query string or fragment), or ``("missing", None)`` when no such link is present.
+    """
+    saw_empty = False
+    soup = BeautifulSoup(html or "", "html.parser")
+    for anchor in soup.find_all("a", href=True):
+        href = anchor["href"]
+        if not isinstance(href, str):
+            continue
+        parts = urlsplit(href.strip())
+        if (
+            parts.scheme != "https"
+            or (parts.hostname or "").lower() != "materializacao-api.tjse.jus.br"
+            or parts.port not in (None, 443)
+        ):
+            continue
+        match = MATERIALIZACAO_PATH.fullmatch(parts.path)
+        if not match:
+            continue
+        candidate = match.group(1)
+        if JWT_VALUE.fullmatch(candidate):
+            return "token", candidate
+        if candidate == "":
+            saw_empty = True
+    return ("empty", None) if saw_empty else ("missing", None)
+
+
+def _usable_main_token(token, now, rejected):
+    """Whether a JWT read from ``main.wsp`` is fresh enough to use without falling back to ``respnumprocesso.wsp``."""
+    if not token or (rejected and token == rejected):
+        return False
+    expiry = token_expiry(token)
+    return not (expiry and expiry <= now)
+
+
+def api_token(session, number, *, clock=time.time, rejected=None):
     """The API token: the one kept in the session while it is valid, else read from ``main.wsp`` (which mints the
     lawyer's OAuth JWT in ``sessionStorage`` and initializes the portal session's token), falling back to a
-    "Número do Processo" search when ``main.wsp`` carries no token."""
-    if session.token and clock() < session.token_expires - TOKEN_MARGIN:
+    "Número do Processo" search when ``main.wsp`` carries no usable token (empty, already expired, or equal to
+    ``rejected``)."""
+    now = clock()
+    if session.token and now < session.token_expires - TOKEN_MARGIN:
         return session.token
     from jurisync.core.errors import NotFound
 
@@ -615,10 +669,9 @@ def api_token(session, number, *, clock=time.time):
         main_page = get(session.http, portal, portal.url(MAIN), referer=portal.url(INDEX2), expired_on_403=True)
         if is_expired_page(main_page.html):
             raise TjnetSessionExpired("tjnet answered the panel main frame with its login or expired-session page")
-        match = OAUTH_TOKEN.search(main_page.html)
-        if match:
-            token = match.group(1)
-            session.token, session.token_expires = token, token_expiry(token) or clock() + 3600
+        token = _oauth_token_from_html(main_page.html)
+        if _usable_main_token(token, now, rejected):
+            session.token, session.token_expires = token, token_expiry(token) or now + 3600
             return session.token
 
         form = portal.url(SEARCH_FORM) + "?tmp.origem=2"
@@ -644,9 +697,9 @@ def api_token(session, number, *, clock=time.time):
     except TjnetSessionExpired:
         forget_session(portal.key)
         raise
-    match = TOKEN_LINK.search(html)
-    if not match:
-        if EMPTY_TOKEN_LINK.search(html):
+    kind, found = _materializacao_token(html)
+    if kind != "token" or not found:
+        if kind == "empty":
             raise TjnetError(
                 "tjnet returned a Processo Materializado link without an API token (the portal session did not mint "
                 "an OAuth token)"
@@ -655,15 +708,16 @@ def api_token(session, number, *, clock=time.time):
             f"the TJSE Portal do Advogado shows no process {number} to this account (not found, sealed, or of "
             "another system)"
         )
-    session.token, session.token_expires = match.group(1), token_expiry(match.group(1)) or clock() + 3600
+    session.token, session.token_expires = found, token_expiry(found) or now + 3600
     return session.token
 
 
 def api_get(session, url, number, *, accept="application/json", clock=time.time):
-    """One API GET with the account's token; a refused token (401/403) gets one new search and one retry."""
+    """One API GET with the account's token; a refused token (401/403) gets one renewal and one retry."""
     api_guard(url)
+    rejected = None
     for attempt in range(2):
-        token = api_token(session, number, clock=clock)
+        token = api_token(session, number, clock=clock, rejected=rejected)
         response = session.http.request(
             "GET", url, impersonate=impersonate_for(session.portal), timeout=TIMEOUT, allow_redirects=False,
             headers={"Authorization": f"Bearer {token}", "Accept": accept,
@@ -671,6 +725,7 @@ def api_get(session, url, number, *, accept="application/json", clock=time.time)
         )  # fmt: skip
         log_request("GET", url, response.status_code)
         if response.status_code in (401, 403) and attempt == 0:
+            rejected = token
             session.token = None
             continue
         return response

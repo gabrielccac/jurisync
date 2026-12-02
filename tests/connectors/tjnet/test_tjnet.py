@@ -118,7 +118,7 @@ class PortalTests(Base):
         self.assertEqual(self.portal.login_url, HOST + "/portaldoadvogado/")
         self.assertEqual(self.portal.env_name("USERNAME"), "TJSE_PORTALADV_USERNAME")
         self.assertEqual(registry.of_portal(client.PORTAL).name, "tjnet")
-        self.assertNotIn(self.portal, portals.for_process("0000101-11.2025.8.25.0001"))
+        self.assertNotIn(self.portal, portals.for_process("0000101-00.2025.8.25.0001"))
 
     def test_password_is_the_pages_md5(self):
         self.assertEqual(client.password_hash(PASSWORD), hashlib.md5(PASSWORD.encode()).hexdigest())
@@ -453,7 +453,7 @@ class ReadTests(Base):
             self.assertEqual(len(ok_http.requests), 2)
 
 
-NUMBER = "0000101-11.2025.8.25.0001"
+NUMBER = "0000101-00.2025.8.25.0001"
 API = f"/api/v1/processos/{NUMBER}"
 DOCUMENT = "0f0e0d0c-0b0a-4909-8807-060504030201"
 
@@ -635,11 +635,65 @@ class ProcessTests(Base):
         self.assertEqual(client.token_expiry("nao-e-um-jwt"), 0.0)
 
     def test_a_refused_token_gets_one_new_main_read(self):
-        answers = api_routes()
-        answers[("GET", API)] = [Response(401), Response(text=json.dumps(PROCESS))]
+        first_jwt = token(exp=4_000_000_000, user="Fulana1")
+        second_jwt = token(exp=4_000_003_600, user="Fulana2")
+        for status in (401, 403):
+            with self.subTest(status=status):
+                answers = api_routes(first_jwt)
+                answers[("GET", client.MAIN)] = [main_page(first_jwt), main_page(second_jwt)]
+                answers[("GET", API)] = [Response(status), Response(text=json.dumps(PROCESS))]
+                session, http = self.session(answers)
+                self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+                self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
+                self.assertEqual(http.posts(client.SEARCH), [])
+                api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+                self.assertEqual(api_auths, [f"Bearer {first_jwt}", f"Bearer {second_jwt}"])
+
+    def test_expired_main_token_falls_back_to_search(self):
+        expired_jwt = token(exp=100, user="Vencido")
+        fresh_jwt = token(exp=4_000_000_000, user="Valido")
+        answers = api_routes(fresh_jwt)
+        answers[("GET", client.MAIN)] = main_page(expired_jwt)
         session, http = self.session(answers)
         self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
-        self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
+        self.assertEqual(len(http.posts(client.SEARCH)), 1)
+        api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+        self.assertEqual(api_auths, [f"Bearer {fresh_jwt}"])
+
+    def test_repeated_refused_main_token_falls_back_to_search(self):
+        stale_jwt = token(exp=4_000_000_000, user="Recusado")
+        fallback_jwt = token(exp=4_000_003_600, user="Busca")
+        for status in (401, 403):
+            with self.subTest(status=status):
+                answers = api_routes(fallback_jwt)
+                answers[("GET", client.MAIN)] = main_page(stale_jwt)
+                answers[("GET", API)] = [Response(status), Response(text=json.dumps(PROCESS))]
+                session, http = self.session(answers)
+                self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+                self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
+                self.assertEqual(len(http.posts(client.SEARCH)), 1)
+                api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+                self.assertEqual(api_auths, [f"Bearer {stale_jwt}", f"Bearer {fallback_jwt}"])
+
+    def test_commented_oauth_token_in_main_is_ignored_and_falls_back_to_search(self):
+        fake_jwt = token(exp=4_000_000_000, user="Comentado")
+        real_jwt = token(exp=4_000_003_600, user="BuscaReal")
+        commented_main = (
+            "<html><head>"
+            f"<!-- <script>sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}');</script> -->"
+            "<script>"
+            f"// sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}');\n"
+            f"/* sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}'); */\n"
+            "var url = 'https://www.tjse.jus.br';\n"
+            "</script></head><body></body></html>"
+        )
+        answers = api_routes(real_jwt)
+        answers[("GET", client.MAIN)] = Response(text=commented_main)
+        session, http = self.session(answers)
+        self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+        self.assertEqual(len(http.posts(client.SEARCH)), 1)
+        api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+        self.assertEqual(api_auths, [f"Bearer {real_jwt}"])
 
     def test_a_search_without_the_viewer_link_is_not_found(self):
         answers = api_routes(main_token=False)
@@ -649,16 +703,19 @@ class ProcessTests(Base):
             process.get_process(session, NUMBER)
 
     def test_a_search_with_an_empty_materializacao_token_is_an_error_not_not_found(self):
-        answers = api_routes(main_token=False)
-        answers[("POST", client.SEARCH)] = Response(
-            text=(
-                '<html><a href="https://materializacao-api.tjse.jus.br/app/materializacao/'
-                '0000101-00.2025.8.25.0001/">[Processo Materializado]</a></html>'
-            )
-        )
-        session, _ = self.session(answers)
-        with self.assertRaises(client.TjnetError):
-            process.get_process(session, NUMBER)
+        for href in (
+            f"https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/",
+            f"https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/?origem=2",
+            f"https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/#topo",
+        ):
+            with self.subTest(href=href):
+                answers = api_routes(main_token=False)
+                answers[("POST", client.SEARCH)] = Response(
+                    text=f'<html><a href="{href}">[Processo Materializado]</a></html>'
+                )
+                session, _ = self.session(answers)
+                with self.assertRaises(client.TjnetError):
+                    process.get_process(session, NUMBER)
 
     def test_a_search_answered_with_the_login_page_is_an_expired_session(self):
         cases = (
@@ -721,7 +778,7 @@ class ProcessTests(Base):
     def test_only_tjse_numbers_are_asked(self):
         session, http = self.session()
         before = len(http.requests)
-        for wrong in ("0000101-11.2025.8.26.0001", "123", "0000101-11.2025.4.05.0001"):
+        for wrong in ("0000101-00.2025.8.26.0001", "123", "0000101-00.2025.4.05.0001"):
             with self.subTest(wrong=wrong), self.assertRaises(InputError):
                 process.get_process(session, wrong)
         with self.assertRaises(InputError):
@@ -742,7 +799,7 @@ class ProcessTests(Base):
             f"http://integracao-legado.tjse.jus.br/api/v1/processos/{NUMBER}",
             f"https://materializacao-api.tjse.jus.br/v1/materializacoes/{NUMBER}",
             f"{client.LEGACY_API}/processos/{NUMBER}/movimentos/12/integras",
-            f"{client.LEGACY_API}/processos/0000101-11.2025.8.26.0001",
+            f"{client.LEGACY_API}/processos/0000101-00.2025.8.26.0001",
             f"{client.LEGACY_API}/processos/{NUMBER}?x=1",
             f"{client.DOCUMENT_API}/documentos/{DOCUMENT}/../x",
             f"https://exemplo.test/api/v1/processos/{NUMBER}",
@@ -761,7 +818,7 @@ class ProcessTests(Base):
             self.assertEqual(block["estado"], ciencia.UNKNOWN)
             self.assertIn("DJEN", block["aviso"])
             saved = process.download_document(session, NUMBER, DOCUMENT)
-            self.assertEqual((saved["saved"], saved["savedAs"]), (True, "00001011120258250001_0f0e0d0c.html"))
+            self.assertEqual((saved["saved"], saved["savedAs"]), (True, "00001010020258250001_0f0e0d0c.html"))
             self.assertEqual(saved["ciencia"]["estado"], ciencia.UNKNOWN)
             self.assertTrue((Path(folder) / saved["savedAs"]).is_file())
 
