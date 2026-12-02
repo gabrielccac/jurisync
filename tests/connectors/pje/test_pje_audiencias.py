@@ -435,6 +435,9 @@ class KzResponses(KzSession):
     [
         {"codigoErro": "EXEMPLO"},
         {"resultado": {"item": {}}},
+        {"totalRegistros": 0, "resultado": {}},
+        {"totalRegistros": 0, "resultado": ""},
+        {"totalRegistros": 0, "resultado": False},
         {"resultado": ["linha"]},
         {"totalRegistros": 3, "resultado": None},
     ],

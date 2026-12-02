@@ -94,13 +94,15 @@ def _pauta_page(response):
         raise RuntimeError("PJe pauta de audiência did not return JSON") from None
     if not isinstance(data, dict):
         raise RuntimeError("PJe pauta de audiência did not return a paged list")
+    total = data.get("totalRegistros")
     rows = data.get("resultado")
-    if rows is None and data.get("totalRegistros") != 0:
-        raise RuntimeError("PJe pauta de audiência answered without resultado")
-    rows = rows or []
+    if rows is None:
+        if isinstance(total, bool) or total != 0:
+            raise RuntimeError("PJe pauta de audiência answered without resultado")
+        rows = []
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise RuntimeError("PJe pauta de audiência resultado is not a list of hearings")
-    return data.get("totalRegistros"), data.get("qtdPaginas") or 0, rows
+    return total, data.get("qtdPaginas") or 0, rows
 
 
 def read_pauta(session, portal, date_from, date_to, max_pages):
