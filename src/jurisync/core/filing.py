@@ -403,7 +403,7 @@ class FilingService:
     def check_receipt(
         self, draft_id: str, draft: FilingDraft, *, subject: str
     ) -> FilingReceipt | Literal["not_submitted"] | None:
-        """Look up a receipt and persist positive evidence for an ambiguous job."""
+        """Look up a receipt and persist positive evidence for a sending or ambiguous job."""
         actor = self._authorize(draft, subject)
         job = self._job(draft_id, draft)
         if job["state"] not in ("sending", "ambiguous", "submitted"):
@@ -416,7 +416,7 @@ class FilingService:
         receipt = FilingReceipt.model_validate(receipt)
         if receipt.draft_id != draft_id or (job["state"] == "submitted" and receipt.receipt_ref != job["receipt_ref"]):
             raise InputError("O recibo não corresponde ao protocolo registrado.")
-        if job["state"] == "ambiguous":
+        if job["state"] != "submitted":
             self._store.transition_filing_job(
                 draft.tenant,
                 draft_id,

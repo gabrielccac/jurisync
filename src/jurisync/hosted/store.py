@@ -610,7 +610,7 @@ class Store:
         permission_subject=None,
         clock=time.time,
     ):
-        """Apply one allowed transition and record who made it. A stale, missing or invalid transition is an error."""
+        """Apply and audit a transition. Repeating a submission with the same receipt is idempotent."""
         previous = FILING_PREVIOUS_STATE.get(state)
         if previous is None:
             raise ValueError("Invalid filing job state")
@@ -640,7 +640,8 @@ class Store:
                 ("submitted", "portal_receipt"),
             ):
                 raise ValueError("Invalid filing reconciliation")
-            previous = "ambiguous"
+            if reconciliation == "human_not_submitted":
+                previous = "ambiguous"
         with self._filing_write() as db:
             job = db.execute(
                 "select j.* from filing_jobs j join tenants t on t.id = j.tenant "
@@ -657,8 +658,10 @@ class Store:
                 ).fetchone()
             ):
                 raise NotEnabled("Usuário sem permissão para protocolar neste escritório e portal.")
-            if reconciliation == "portal_receipt" and job["state"] == "submitted" and job["receipt_ref"] == receipt_ref:
-                return dict(job)
+            if state == "submitted" and job["state"] == "submitted" and job["receipt_ref"] == receipt_ref:
+                return self._filing_summary(job)
+            if reconciliation == "portal_receipt" and job["state"] == "ambiguous":
+                previous = "ambiguous"
             event = state
             if state == "confirmed" and confirmation_ref is not None:
                 at = clock()

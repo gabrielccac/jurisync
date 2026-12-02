@@ -30,7 +30,7 @@ from jurisync.core.filing import (
     filing_author_message,
 )
 from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_error, tool_errors
-from jurisync.hosted import limits, oauth
+from jurisync.hosted import access, limits, oauth
 from jurisync.hosted.store import digest
 
 LABEL = "Jurisync Protocolo"
@@ -57,7 +57,16 @@ def user_ref(vault, tenant, subject):
     return vault.seal(filing_author_message(tenant, subject)) if subject else ""
 
 
-def create_server(store, vault, files, caller, provider, *, adapters: Mapping[str, FilingAdapter] | None = None):
+def create_server(
+    store,
+    vault,
+    files,
+    caller,
+    provider,
+    *,
+    offices: access.OfficeCache,
+    adapters: Mapping[str, FilingAdapter] | None = None,
+):
     available = dict(ADAPTERS if adapters is None else adapters)
     filing = FilingService(store, vault, available, can_file=store.can_file)
     server = ProtocoloServer(f"jurisync-{registry.PROTOCOLO}", instructions=INSTRUCTIONS)
@@ -259,7 +268,7 @@ def create_server(store, vault, files, caller, provider, *, adapters: Mapping[st
     def protocolo_verify_recibo(draft_id: OpaqueId) -> dict:
         """Look for a receipt in the portal after an attempted submission.
 
-        Cost: Portal lookup; persists a validated receipt for an ambiguous submission.
+        Cost: Portal lookup; persists a validated receipt for a job in sending or ambiguous state.
         Answer: Recorded status and receipt if found."""
         with tool_errors(LABEL):
             _, draft = load_draft(draft_id)
@@ -328,7 +337,8 @@ def create_server(store, vault, files, caller, provider, *, adapters: Mapping[st
         if action == "release":
             filing.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
             return page("<p>Envio incerto liberado. Você pode solicitar um novo rascunho.</p>")
-        confirmation = filing.confirm(draft_id, draft, subject=draft.user, replace_confirmation=action == "renew")
+        with offices.scope(office):
+            confirmation = filing.confirm(draft_id, draft, subject=draft.user, replace_confirmation=action == "renew")
         return page(
             "<p>Envie este token de uso único ao cliente MCP para concluir o protocolo em até cinco minutos.</p>"
             f'<output id="confirmation-token">{confirmation.confirmation_token.get_secret_value()}</output>'

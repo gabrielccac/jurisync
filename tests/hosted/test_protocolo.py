@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from starlette.testclient import TestClient
 
+from jurisync.core import credentials
 from jurisync.hosted import cli, protocolo
 from jurisync.hosted.app import DEV_FLAG, build_app
 from tests.core.test_filing import MemoryAdapter
@@ -113,6 +114,28 @@ class ProtocoloTest(OfficeCase):
         result = browser.post(review["approvalUrl"], data={"code": code})
         self.assertEqual(result.status_code, 200, result.text)
         return re.findall(r'<output id="confirmation-token">([^<]+)', result.text)[0]
+
+    def test_browser_approval_and_renewal_use_the_owners_vault(self):
+        self.grant()
+        seen = []
+        verify = self.adapter.verify_draft
+
+        def verify_with_credentials(draft_id, draft):
+            seen.append((credentials.tenant(), credentials.env("PJE_A1_PIN"), credentials.env("PJE_PASSWORD")))
+            return verify(draft_id, draft)
+
+        with (
+            mock.patch.dict(os.environ, {"PJE_A1_PIN": "process-pin", "PJE_PASSWORD": "process-password"}),
+            TestClient(self.app, base_url=BASE) as browser,
+        ):
+            token, send = self.connect(browser)
+            artifact, _ = self.upload(browser, token)
+            ref = self.ok(send, "create_rascunho", self.args(artifact))
+            args = {"draft_id": ref["draftId"]}
+            with mock.patch.object(self.adapter, "verify_draft", side_effect=verify_with_credentials):
+                self.approve(browser, self.ok(send, "create_confirmacao", args))
+                self.approve(browser, self.ok(send, "update_confirmacao", args))
+        assert seen == [("office-a", "pin-office-a", "")] * 2
 
     def test_full_flow_with_upload_restart_renewal_and_receipt(self):
         self.grant()

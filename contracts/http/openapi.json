@@ -1460,7 +1460,7 @@
       "get": {
         "parameters": [
           {
-            "description": "C?digo vinculado ao navegador e ao link de revis?o, fornecido ap?s o login.",
+            "description": "Código vinculado ao navegador e ao link de revisão, fornecido após o login.",
             "in": "query",
             "name": "code",
             "schema": {
@@ -1477,10 +1477,10 @@
                 }
               }
             },
-            "description": "P?gina com o resumo do rascunho e a a??o a confirmar"
+            "description": "Página com o resumo do rascunho e a ação a confirmar"
           },
           "303": {
-            "description": "Redireciona ao login do escrit?rio e vincula a revis?o ao navegador",
+            "description": "Redireciona ao login do escritório e vincula a revisão ao navegador",
             "headers": {
               "Location": {
                 "schema": {
@@ -1498,7 +1498,7 @@
                 }
               }
             },
-            "description": "Link de revis?o inv?lido"
+            "description": "Link de revisão inválido"
           },
           "403": {
             "content": {
@@ -1508,27 +1508,27 @@
                 }
               }
             },
-            "description": "Revis?o indispon?vel ou autentica??o inv?lida"
+            "description": "Revisão indisponível ou autenticação inválida"
           }
         },
-        "summary": "Autenticar o advogado e exibir o rascunho para revis?o"
+        "summary": "Autenticar o advogado e exibir o rascunho para revisão"
       },
       "head": {
         "responses": {
           "200": {
-            "description": "Cabe?alhos da p?gina de revis?o"
+            "description": "Cabeçalhos da página de revisão"
           },
           "303": {
-            "description": "Redireciona ao login do escrit?rio"
+            "description": "Redireciona ao login do escritório"
           },
           "400": {
-            "description": "Link de revis?o inv?lido"
+            "description": "Link de revisão inválido"
           },
           "403": {
-            "description": "Revis?o indispon?vel ou autentica??o inv?lida"
+            "description": "Revisão indisponível ou autenticação inválida"
           }
         },
-        "summary": "Consultar cabe?alhos da p?gina de revis?o"
+        "summary": "Consultar cabeçalhos da página de revisão"
       },
       "parameters": [
         {
@@ -1591,7 +1591,7 @@
                 }
               }
             },
-            "description": "Token descart?vel de protocolo ou confirma??o de libera??o do envio incerto"
+            "description": "Token descartável de protocolo ou confirmação de liberação do envio incerto"
           },
           "400": {
             "content": {
@@ -1601,7 +1601,7 @@
                 }
               }
             },
-            "description": "Link de revis?o inv?lido"
+            "description": "Link de revisão inválido"
           },
           "403": {
             "content": {
@@ -1611,13 +1611,13 @@
                 }
               }
             },
-            "description": "Revis?o indispon?vel ou autentica??o inv?lida"
+            "description": "Revisão indisponível ou autenticação inválida"
           },
           "413": {
-            "description": "Formul?rio excede o limite de tamanho"
+            "description": "Formulário excede o limite de tamanho"
           }
         },
-        "summary": "Confirmar a a??o ap?s a revis?o no navegador autenticado"
+        "summary": "Confirmar a ação após a revisão no navegador autenticado"
       }
     },
     "/register": {

@@ -753,7 +753,9 @@ def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_te
     )
     files = artifacts.ArtifactStore()
     if open_tenant is None:
-        server, approval = protocolo.create_server(store, vault, files, caller, provider, adapters=filing_adapters)
+        server, approval = protocolo.create_server(
+            store, vault, files, caller, provider, offices=kept, adapters=filing_adapters
+        )
         routes.append(approval)
         office = Office(
             {registry.PROTOCOLO: server},

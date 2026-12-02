@@ -363,23 +363,64 @@ def test_receipt_commit_failure_is_ambiguous_and_can_be_checked(filing, draft, e
     worker = service(filing)
     with pytest.raises(FilingAmbiguous):
         worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
-    if expected_state == "ambiguous":
-        with pytest.raises(sqlite3.IntegrityError):
-            worker.check_receipt(draft_id, draft, subject=draft.user)
-        assert store.filing_job(draft.tenant, draft_id)["receipt_ref"] is None
+    with pytest.raises(sqlite3.IntegrityError):
+        worker.check_receipt(draft_id, draft, subject=draft.user)
+    assert store.filing_job(draft.tenant, draft_id)["receipt_ref"] is None
     assert store.filing_job(draft.tenant, draft_id)["state"] == expected_state
     assert store.filing_audit(draft.tenant, draft_id)[-1]["event"] == expected_state
     store._run("drop trigger reject_submitted_audit")
-    assert worker.check_receipt(draft_id, draft, subject=draft.user) == adapter.receipts[draft_id]
-    assert store.filing_job(draft.tenant, draft_id)["state"] == (
-        "submitted" if expected_state == "ambiguous" else "sending"
-    )
-    assert adapter.calls.count("submit") == 1
     if expected_state == "sending":
         adapter.receipt_missing = True
         assert worker.check_receipt(draft_id, draft, subject=draft.user) is None
         with pytest.raises(InputError, match="mesmo conteúdo"):
             worker.prepare(draft, subject=draft.user, idempotency_key="P2", allow_duplicate=True)
+        adapter.receipt_missing = False
+    receipt = adapter.receipts[draft_id]
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == receipt
+    job = store.filing_job(draft.tenant, draft_id)
+    assert job["state"] == "submitted"
+    assert job["receipt_ref"] == receipt.receipt_ref
+    assert store.filing_audit(draft.tenant, draft_id)[-1]["detail"] == "portal_receipt"
+    assert adapter.calls.count("submit") == 1
+
+
+@pytest.mark.parametrize("lookup_wins", [False, True])
+def test_concurrent_submission_and_receipt_lookup_record_one_outcome(filing, draft, monkeypatch, lookup_wins):
+    store, _, adapter = filing
+    sender, checker = service(filing), service(filing)
+    draft_id, token = prepare_and_confirm(sender, draft)
+    submit = adapter.submit
+    check = adapter.check_receipt
+    sent, looked_up = Event(), Event()
+
+    def submit_overlapping(draft_id, draft):
+        receipt = submit(draft_id, draft)
+        sent.set()
+        assert looked_up.wait(timeout=5)
+        return receipt
+
+    def check_overlapping(draft_id, draft):
+        receipt = check(draft_id, draft)
+        if not lookup_wins:
+            looked_up.set()
+            assert pending.result(timeout=5) == receipt
+        return receipt
+
+    monkeypatch.setattr(adapter, "submit", submit_overlapping)
+    monkeypatch.setattr(adapter, "check_receipt", check_overlapping)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        pending = workers.submit(sender.submit, draft_id, draft, subject=draft.user, confirmation_token=token)
+        try:
+            assert sent.wait(timeout=5)
+            receipt = checker.check_receipt(draft_id, draft, subject=draft.user)
+        finally:
+            looked_up.set()
+        assert pending.result(timeout=5) == receipt == adapter.receipts[draft_id]
+    job = store.filing_job(draft.tenant, draft_id)
+    assert job["state"] == "submitted"
+    assert job["receipt_ref"] == receipt.receipt_ref
+    outcomes = [row["detail"] for row in store.filing_audit(draft.tenant, draft_id) if row["event"] == "submitted"]
+    assert outcomes == ["portal_receipt" if lookup_wins else "sending"]
 
 
 def test_permissions_deny_by_default_and_are_rechecked_after_confirmation(filing, draft):

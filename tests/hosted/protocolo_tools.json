@@ -190,7 +190,7 @@
   {
     "name": "protocolo_verify_recibo",
     "title": "Conferir recibo de protocolo",
-    "description": "Look for a receipt in the portal after an attempted submission.\n\n        Cost: Portal lookup; persists a validated receipt for an ambiguous submission.\n        Answer: Recorded status and receipt if found.",
+    "description": "Look for a receipt in the portal after an attempted submission.\n\n        Cost: Portal lookup; persists a validated receipt for a job in sending or ambiguous state.\n        Answer: Recorded status and receipt if found.",
     "inputSchema": {
       "properties": {
         "draft_id": {

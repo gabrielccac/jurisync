@@ -177,10 +177,11 @@ draft → ready → confirmed → sending → submitted | ambiguous | failed
 ```
 
 `ready` records the SHA-256 digest of the reviewed draft and `submitted` records an opaque receipt ID.
-`ambiguous` means the portal may have received the filing. Definitive negative evidence or the lawyer's attestation
-can move it to `failed` before another attempt. SQLite serializes competing transitions, and each transition commits
-with its audit event. Filing writes sync the WAL at commit so that `sending` can be recorded durably before a portal
-request.
+`ambiguous` means the portal may have received the filing. A validated portal receipt can move either `sending`
+or `ambiguous` to `submitted`. For an `ambiguous` job, a negative lookup reports evidence for review. Moving to
+`failed` requires the signed-in draft owner to attest that they checked the portal and the filing did not occur.
+SQLite serializes competing transitions, and each transition commits with its audit event. Filing writes sync the
+WAL at commit so that `sending` can be recorded durably before a portal request.
 
 The caller normalizes the process number for its portal and uses
 `vault.filing_process_seal(tenant, portal, process_number)` to get `process_hash` and `process_key_id` for the job.
@@ -227,7 +228,7 @@ adapters. A portal without an adapter returns `[not_supported]`.
    renewal link. A new approval on that page replaces the old token.
 3. The lawyer supplies the token for `protocolo_complete_envio`, which also requires the draft ID. Use
    `protocolo_get_rascunho` for recorded status and `protocolo_verify_recibo` to check the portal. A validated
-   receipt for an ambiguous filing records the receipt reference and changes the status to `submitted`.
+   receipt for a job in `sending` or `ambiguous` records the receipt reference and changes the status to `submitted`.
 4. If the outcome remains `ambiguous`, call `protocolo_update_envio_incerto` and give the lawyer the review link.
    After checking the portal, the signed-in draft owner can attest on that page that the filing did not occur.
    The attestation changes the status to `failed`, allowing a new preparation.
