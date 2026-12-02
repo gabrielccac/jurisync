@@ -11,11 +11,13 @@ from jurisync.connectors.eproc import server as eproc
 from jurisync.connectors.esaj import common as esaj_http
 from jurisync.connectors.esaj import dashboard, search
 from jurisync.connectors.esaj import server as esaj
+from jurisync.connectors.jpe import server as jpe
 from jurisync.connectors.pje import kz_documents
 from jurisync.connectors.pje import server as pje
 from jurisync.connectors.projudi import server as projudi
 from jurisync.connectors.projudi import tjgo_desk
 from jurisync.connectors.stj import server as stj
+from jurisync.connectors.tjnet import server as tjnet
 from jurisync.core import ciencia, intimacao
 from jurisync.core.contracts import Ciencia, IntimacaoFields, Listing, Party, Truncated
 from tests.connectors.eproc import fakes as eproc_fakes
@@ -25,12 +27,14 @@ from tests.connectors.eproc import test_eproc_process_report as eproc_report
 from tests.connectors.eproc import test_eproc_real_fixtures as eproc_pages
 from tests.connectors.esaj import test_esaj_process as esaj_process
 from tests.connectors.esaj import test_esaj_real_fixtures as esaj_pages
+from tests.connectors.jpe import test_jpe as jpe_pages
 from tests.connectors.pje import test_pje_kz as pje_kz
 from tests.connectors.projudi import test_projudi as projudi_process
 from tests.connectors.projudi import test_projudi_real_fixtures as projudi_pages
 from tests.connectors.projudi import test_tjpr as tjpr_desk
 from tests.connectors.stj import test_stj as stj_cpe
 from tests.connectors.stj import test_stj_real_fixtures as stj_pages
+from tests.connectors.tjnet import test_tjnet as tjnet_pages
 
 CIENCIA = TypeAdapter(Ciencia)
 INTIMACAO_FIELDS = TypeAdapter(IntimacaoFields)
@@ -314,3 +318,72 @@ def test_stj_inbox_and_process_limited_page_contracts(monkeypatch):
     process = call(server, "stj_get_process", process=stj_cpe.REGISTRO)
     check_parties(process["parties"])
     check_ciencia(process["ciencia"])
+
+
+@pytest.mark.parametrize(("deadline", "expected"), [("15/12/2026", "2026-12-15"), ("15 dias", None)])
+def test_jpe_inbox_contract(monkeypatch, deadline, expected):
+    routes = jpe_pages.home_routes()
+    path = jpe_pages.HOST + "/rupe/portaljus/jpe/comunicacoes.rupe?situacao=PL"
+    page = jpe_pages.fixture("synthetic_pendentes_leitura.html")
+    page = page.replace(b"<th>Urgente", b"<th>Prazo</th><th>Urgente")
+    page = page.replace(b'<td><input type="checkbox"', f'<td>{deadline}</td><td><input type="checkbox"'.encode())
+    routes[("GET", path)] = jpe_pages.Response(body=page)
+    session, http = jpe_pages.logged_in(routes)
+    offline_session(monkeypatch, jpe, session)
+    server = jpe.create_server()
+
+    answer = call(server, "jpe_list_intimacoes")
+    check_listing(answer, answer["communications"])
+    check_intimacoes(answer["communications"])
+    (row,) = answer["communications"]
+    assert answer["status"] == "pendentes_leitura" and answer["count"] == answer["total"] == 1
+    assert row["situacao"] == intimacao.AWAITING_CIENCIA and row["cienciaPendente"] is True
+    assert (row["deadline"], row["prazoFinal"], row["prazoFinalTipo"]) == (
+        deadline,
+        expected,
+        "portal" if expected else None,
+    )
+
+    empty = call(server, "jpe_list_intimacoes", status="lidas")
+    check_listing(empty, empty["communications"])
+    assert empty["total"] == 0
+    assert http.posted() == []
+
+
+def test_jpe_process_list_contract(monkeypatch):
+    session, _ = jpe_pages.logged_in()
+    offline_session(monkeypatch, jpe, session)
+    server = jpe.create_server()
+
+    answer = call(server, "jpe_list_processes")
+    check_listing(answer, answer["processes"])
+    assert answer["total"] == 2 and answer["complete"]
+
+    filtered = call(server, "jpe_list_processes", query="000202")
+    check_listing(filtered, filtered["processes"])
+    assert filtered["count"] == filtered["total"] == 1
+    assert filtered["portalTotal"] == 2 and filtered["complete"]
+    assert filtered["processes"][0]["number"] == jpe_pages.N_FREE
+
+
+def test_tjnet_process_and_document_contracts(monkeypatch):
+    portal = tjnet.client.config()
+    session = tjnet.client.Session(
+        tjnet_pages.FakeHttp(tjnet_pages.api_routes()),
+        portal,
+        tjnet.client.Page(portal.url(tjnet.client.HOME), tjnet_pages.fixture("synthetic_frameset.html")),
+    )
+    offline_session(monkeypatch, tjnet, session)
+    server = tjnet.create_server()
+    arguments = {"process_number": tjnet_pages.NUMBER}
+
+    process = call(server, "tjnet_get_process", **arguments, include_documents=True)
+    check_parties(process["parties"])
+    iso_date(process.get("distributedAt"))
+    for movement in process["movements"]:
+        iso_date(movement["date"])
+    assert process["documents"][0]["documentId"] == tjnet_pages.DOCUMENT
+
+    read = call(server, "tjnet_read_documents", **arguments, document_ids=[tjnet_pages.DOCUMENT])
+    check_ciencia(read["ciencia"])
+    assert read["ciencia"]["estado"] == ciencia.UNKNOWN
