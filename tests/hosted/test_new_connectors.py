@@ -222,6 +222,12 @@ class FakeTjse:
             if self.cookies.get("JSESSIONID") not in self.live:
                 return self.answer(status=302, headers={"location": tjnet.ENTRY})
             return self.answer(text=(TJNET_PAGES / "synthetic_painel.html").read_text(encoding="utf-8"))
+        if (method, path) == ("GET", tjnet.SEARCH_FORM):
+            if self.panel != 200:
+                return self.answer(status=self.panel)
+            if self.cookies.get("JSESSIONID") not in self.live:
+                return self.answer(status=302, headers={"location": "/tjnet/sessaoExpirou.wsp"})
+            return self.answer(text="<form></form>")
         raise AssertionError(f"unexpected request {method} {path}")
 
     @staticmethod
@@ -361,7 +367,9 @@ class TjnetSavedSessionTest(TjnetCase):
         with mock.patch.object(server, "sessions", pool), access.tenant_scope(self.OFFICE, self.VALUES, {}):
             html = server.call(lambda session: session.home.html)
         self.assertIn("Meus Processos", html)
-        self.assertEqual(http.requests, [("GET", tjnet.HOME, None)])  # no password, no CAPTCHA, no code
+        self.assertEqual(
+            http.requests, [("GET", tjnet.HOME, None), ("GET", tjnet.SEARCH_FORM, None)]
+        )  # no password, no CAPTCHA, no code
         self.assertTrue(self.kept.exists())
 
     def test_another_office_never_opens_it(self):

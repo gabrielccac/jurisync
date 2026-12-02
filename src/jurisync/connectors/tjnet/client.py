@@ -239,11 +239,25 @@ EXPIRED_PATH = re.compile(r"sessaoexpirou", re.I)
 EXPIRED_HTML = re.compile(r"sess[aã]o\s+expirou|sessaoexpirou", re.I)
 
 
+def _decode_html(response):
+    content = getattr(response, "content", None)
+    if isinstance(content, (bytes, bytearray)):
+        try:
+            return bytes(content).decode("utf-8")
+        except UnicodeDecodeError:
+            return bytes(content).decode("latin-1")
+    return response.text
+
+
 def is_expired_redirect(portal, url):
     """Whether a redirect target on ``portal.host`` sends the session to the login or ``/tjnet/sessaoExpirou.wsp``."""
     parts = urlsplit(url or "")
-    if parts.hostname and (
-        parts.scheme != "https" or parts.hostname.lower() != portal.host or parts.port not in (None, 443)
+    if (
+        parts.scheme != "https"
+        or (parts.hostname or "").lower() != portal.host
+        or parts.port not in (None, 443)
+        or parts.username
+        or parts.password
     ):
         return False
     path = parts.path
@@ -263,7 +277,7 @@ def get(http, portal, url, *, referer=None, expired_on_403=False):
             raise TjnetSessionExpired("tjnet refused the session (HTTP 403)")
         if response.status_code >= 400:
             raise TjnetError(f"tjnet answered HTTP {response.status_code}")
-        return Page(url, response.text)
+        return Page(url, _decode_html(response))
     raise TjnetError("tjnet redirected too many times")
 
 
@@ -339,8 +353,11 @@ def _refusal(data):
 
 
 def _open_panel(http, portal):
-    home = get(http, portal, portal.url(HOME), referer=portal.login_url)
-    if is_login_page(home.html):
+    try:
+        home = get(http, portal, portal.url(HOME), referer=portal.login_url)
+    except TjnetSessionExpired:
+        raise LoginRejected("tjnet accepted the login but did not open the panel", reason="unexpected") from None
+    if is_expired_page(home.html):
         raise LoginRejected("tjnet accepted the login but did not open the panel", reason="unexpected")
     session = Session(http, portal, home)
     save_session(session)
@@ -594,18 +611,16 @@ def api_token(session, number, *, clock=time.time):
             session.http, portal, "POST", portal.url(SEARCH) + "?tmp_origem=2", referer=form,
             data={"g-recaptcha-response": "", "TMP_NPRO": number, "TMP_QTDE": ""},
         )  # fmt: skip
-        if response.status_code in (301, 302, 303, 307, 308) and is_expired_redirect(
-            portal, urljoin(portal.url(SEARCH), response.headers.get("location") or "")
-        ):
-            raise TjnetSessionExpired("tjnet sent the session back to the login or expired-session page")
+        if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("location"):
+            target = urljoin(portal.url(SEARCH), response.headers["location"])
+            if is_expired_redirect(portal, target):
+                raise TjnetSessionExpired("tjnet sent the session back to the login or expired-session page")
+            guard(portal, "GET", target)
         if response.status_code == 403:
             raise TjnetSessionExpired("tjnet refused the process search session (HTTP 403)")
         if response.status_code >= 400:
             raise TjnetError(f"tjnet process search answered HTTP {response.status_code}")
-        try:
-            html = response.content.decode("utf-8")
-        except UnicodeDecodeError:
-            html = response.content.decode("latin-1")
+        html = _decode_html(response)
         if is_expired_page(html):
             raise TjnetSessionExpired("tjnet answered the process search with its login or expired-session page")
     except TjnetSessionExpired:

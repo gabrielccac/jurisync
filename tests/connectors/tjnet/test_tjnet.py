@@ -649,6 +649,10 @@ class ProcessTests(Base):
                 Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=X"}),
             ),
             (("GET", client.SEARCH_FORM), Response(403)),
+            (
+                ("GET", client.SEARCH_FORM),
+                Response(content="<html><body>Sua sessão expirou.</body></html>".encode("latin-1")),
+            ),
         )
         for route, answer in cases:
             with self.subTest(route=route, status=answer.status_code):
@@ -663,13 +667,20 @@ class ProcessTests(Base):
                 forget.assert_called_once_with(client.PORTAL)
 
     def test_redirect_to_another_host_named_sessao_expirou_is_still_refused(self):
-        answers = api_routes()
-        answers[("GET", client.SEARCH_FORM)] = Response(
-            302, headers={"location": "https://evil.example/tjnet/sessaoExpirou.wsp"}
+        cases = (
+            (("GET", client.SEARCH_FORM), "https://evil.example/tjnet/sessaoExpirou.wsp"),
+            (("GET", client.SEARCH_FORM), "javascript:/tjnet/sessaoExpirou.wsp"),
+            (("GET", client.SEARCH_FORM), "https://user:pass@www.tjse.jus.br/tjnet/sessaoExpirou.wsp"),
+            (("POST", client.SEARCH), "https://evil.example/tjnet/sessaoExpirou.wsp"),
+            (("POST", client.SEARCH), "http://www.tjse.jus.br/tjnet/sessaoExpirou.wsp"),
         )
-        session, _ = self.session(answers)
-        with self.assertRaises(client.UnsafeRequest):
-            process.get_process(session, NUMBER)
+        for route, location in cases:
+            with self.subTest(route=route, location=location):
+                answers = api_routes()
+                answers[route] = Response(302, headers={"location": location})
+                session, _ = self.session(answers)
+                with self.assertRaises(client.UnsafeRequest):
+                    process.get_process(session, NUMBER)
 
     def test_only_tjse_numbers_are_asked(self):
         session, http = self.session()
@@ -764,10 +775,49 @@ class ServerTests(Base):
         with mock.patch.object(server, "sessions", pool), mock.patch.object(client, "forget_session") as forget:
             app = server.create_server()
             with self.assertRaises(ToolError) as raised:
-                asyncio.run(app.call_tool("tjnet_get_process", {"process_number": NUMBER}))
+                asyncio.run(app.call_tool("tjnet_get_process", {"process_number": "0000101-00.2025.8.25.0001"}))
         self.assertIn("[code_required]", str(raised.exception))
         self.assertNotIn("is not a page the connector reads", str(raised.exception))
         forget.assert_called_once_with(client.PORTAL)
+
+    def test_expired_menu_on_get_panel_forgets_disk_session_and_relogins(self):
+        expired_http = FakeHttp(
+            routes({("GET", client.MENU): Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp"})})
+        )
+        fresh_http = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
+        sessions_list = [
+            client.Session(
+                expired_http,
+                self.portal,
+                client.Page(self.portal.url(client.HOME), fixture("synthetic_frameset.html")),
+            )
+        ]
+
+        def login_or_restore(portal):
+            if sessions_list:
+                return sessions_list.pop(0)
+            return client.login(portal, http_factory=lambda: fresh_http, solve=solved)
+
+        pool = SessionPool(login=login_or_restore, refresh=client.refresh, close=lambda session: session.close())
+        with mock.patch.object(server, "sessions", pool), mock.patch.object(client, "forget_session") as forget:
+            app = server.create_server()
+            with self.assertRaises(ToolError) as raised:
+                asyncio.run(app.call_tool("tjnet_get_panel", {}))
+        self.assertIn("[code_required]", str(raised.exception))
+        forget.assert_called_once_with(client.PORTAL)
+
+    def test_expired_redirect_during_login_open_panel_does_not_post_password_twice(self):
+        http = FakeHttp(routes({("GET", client.HOME): Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp"})}))
+        pool = SessionPool(
+            login=lambda portal: client.login(portal, http_factory=lambda: http, solve=solved),
+            refresh=client.refresh,
+            close=lambda session: session.close(),
+        )
+        with mock.patch.object(server, "sessions", pool):
+            app = server.create_server()
+            with self.assertRaises(ToolError):
+                asyncio.run(app.call_tool("tjnet_get_panel", {}))
+        self.assertEqual(len(http.posts(client.LOGIN)), 1)
 
 
 if __name__ == "__main__":
