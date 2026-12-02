@@ -37,13 +37,15 @@ import shutil
 import tempfile
 import time
 import tomllib
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from jurisync import customers, portals, registry
-from jurisync.hosted.store import Store
-from jurisync.hosted.vault import require_tenant_id
+from jurisync.hosted.store import Store, Tenant
+from jurisync.hosted.vault import Vault, require_tenant_id
 from jurisync.install import credentials_bundle
 
 PLAN = "plan.json"
@@ -88,7 +90,7 @@ class OfficePlan:
 A1_SUFFIXES = ("_A1_P12", "_A1_PIN")
 
 
-def required_groups(setup):
+def required_groups(setup: customers.PortalSetup) -> tuple[str, ...]:
     """Secret groups a portal's declared method actually reads: non-certificate methods do not require legacy A1
     certificate variables (``*_A1_P12``, ``*_A1_PIN``) left in ``secrets``."""
     if setup.method == customers.PUBLIC:
@@ -103,13 +105,13 @@ def required_groups(setup):
     return tuple(groups)
 
 
-def is_a3(setup):
+def is_a3(setup: customers.PortalSetup) -> bool:
     return setup.method == "a3_totp" or any(
         name.strip().endswith("_A3_PIN") for group in setup.secrets for name in group.split("|")
     )
 
 
-def a3_switch(config, values):
+def a3_switch(config: portals.Portal, values: Mapping[str, str]) -> str | None:
     """The variable that sends this portal to the A3 token in a local install, if any is on."""
     system = {"pje": "PJE_AUTH", "eproc": "EPROC_AUTH"}.get(config.system)
     for name in (*(f"{prefix}_AUTH" for prefix in (config.env_prefix, *config.legacy_env_prefixes)), system):
@@ -118,7 +120,7 @@ def a3_switch(config, values):
     return None
 
 
-def canonical_names(values, keys):
+def canonical_names(values: Mapping[str, str], keys: Iterable[str]) -> tuple[dict[str, str], dict[str, str]]:
     """``(values, renamed)``: each portal's legacy field names (``_USUARIO``, ``_SENHA``, ``_EXPORT_DATA``) as the
     standard ones under the same prefix. A standard name already set wins; the legacy one is dropped either way.
 
@@ -141,7 +143,7 @@ def canonical_names(values, keys):
     return values, renamed
 
 
-def group_present(group, values):
+def group_present(group: str, values: Mapping[str, str]) -> bool:
     """Whether any name of an ``A|B`` group has a value (a QR image counts for its ``_2FA_DATA`` text)."""
     names = [name.strip() for name in group.split("|")]
     return any(
@@ -149,7 +151,7 @@ def group_present(group, values):
     )
 
 
-def resolve_files(values, directory):
+def resolve_files(values: Mapping[str, str], directory: Path) -> dict[str, str]:
     """File variables and QR images as absolute paths (a relative one is relative to the customer folder)."""
     from jurisync.install.setup import is_file_variable
 
@@ -170,7 +172,7 @@ def resolve_files(values, directory):
     return out
 
 
-def plan_office(customer, values, *, name=None):
+def plan_office(customer: str, values: Mapping[str, str], *, name: str | None = None) -> OfficePlan:
     """The office's plan from its profile and the names in its own .env (values are only checked for presence)."""
     setups = customers.load_setup(customer)
     mode, reason = customers.hosted_mode(customer)
@@ -242,7 +244,7 @@ def plan_office(customer, values, *, name=None):
     return plan
 
 
-def vault_content(plan, values):
+def vault_content(plan: OfficePlan, values: Mapping[str, str]) -> tuple[dict[str, str], dict[str, bytes]]:
     """``(values, files)`` for the office's vault: only what its planned portals and services read."""
     from jurisync.hosted import cli
 
@@ -277,17 +279,17 @@ def vault_content(plan, values):
     return cli.normalize(picked, {}, wanted | set(picked), public)
 
 
-def read_customer_env(customer):
+def read_customer_env(customer: str) -> dict[str, str]:
     from jurisync.install.setup import read_env
 
     return read_env(customers.customer_env_path(customer))
 
 
-def all_customers():
+def all_customers() -> list[str]:
     return [name for name in customers.names() if (customers.customer_dir(name) / "portals.toml").is_file()]
 
 
-def write_private(path, text):
+def write_private(path: str | Path, text: str) -> None:
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -295,7 +297,7 @@ def write_private(path, text):
         output.write(text)
 
 
-def rollout_passphrase(path, *, create):
+def rollout_passphrase(path: str | Path, *, create: bool) -> str:
     """The passphrase that seals every bundle of a rollout, from a 0600 file; created on export, never printed."""
     path = Path(path).expanduser()
     if path.is_file():
@@ -312,7 +314,14 @@ def rollout_passphrase(path, *, create):
     return text
 
 
-def export(out, passphrase_file, *, only=None, names=None, say=print):
+def export(
+    out: str | Path,
+    passphrase_file: str | Path,
+    *,
+    only: Collection[str] | None = None,
+    names: Mapping[str, str] | None = None,
+    say: Callable[[str], None] = print,
+) -> list[OfficePlan]:
     out = Path(out).expanduser()
     if out.resolve() in Path(passphrase_file).expanduser().resolve().parents:
         raise SystemExit(
@@ -371,7 +380,7 @@ def export(out, passphrase_file, *, only=None, names=None, say=print):
     return offices
 
 
-def summary(plan, values=None, files=None):
+def summary(plan: OfficePlan, values: int | None = None, files: int | None = None) -> str:
     if plan.mode == "local":
         return (
             f"{plan.tenant}: só local ({plan.reason}): {len(plan.skipped)} portal(is) ficam na instalação do escritório"
@@ -395,7 +404,7 @@ def summary(plan, values=None, files=None):
 
 class ProvisionStore(Store):
     @contextmanager
-    def transaction(self):
+    def transaction(self) -> Iterator[None]:
         # add_user uses its own transaction elsewhere and joins the office transaction here.
         with self._lock:
             if self._db.in_transaction:
@@ -405,7 +414,7 @@ class ProvisionStore(Store):
                     yield
 
 
-def prepare_profile(directory, office, local):
+def prepare_profile(directory: Path, office: Mapping[str, Any], local: bool) -> dict[Path, bytes]:
     customer = office["customer"]
     target = customers.customer_dir(customer)
     source = directory / "profiles" / customer
@@ -440,7 +449,9 @@ def prepare_profile(directory, office, local):
     return files
 
 
-def read_bundle(directory, tenant, customer, passphrase):
+def read_bundle(
+    directory: Path, tenant: str, customer: str, passphrase: str
+) -> tuple[dict[str, str], dict[str, bytes]]:
     opened = credentials_bundle.unseal((directory / f"{tenant}.jurisync").read_text(encoding="utf-8"), passphrase)
     if opened["customer"] != customer:
         raise SystemExit(f"{tenant}.jurisync é de {opened['customer']}, não de {customer}")
@@ -452,7 +463,7 @@ def read_bundle(directory, tenant, customer, passphrase):
     return values, files
 
 
-def write_atomic(path, data, mode=0o600):
+def write_atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
@@ -470,7 +481,7 @@ def _restore_file(backup, path):
     backup.unlink(missing_ok=True)
 
 
-def remember_file(undo, backups, path):
+def remember_file(undo: ExitStack, backups: list[Path], path: Path) -> None:
     backup = path.with_name(f".{path.name}.{secrets.token_hex(8)}.bak")
     try:
         os.link(path, backup)
@@ -481,7 +492,15 @@ def remember_file(undo, backups, path):
         backups.append(backup)
 
 
-def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace_renewed=False, say=print):
+def apply(
+    directory: str | Path,
+    passphrase_file: str | Path,
+    *,
+    only: Collection[str] | None = None,
+    user_passwords: str | Path | None = None,
+    replace_renewed: bool = False,
+    say: Callable[[str], None] = print,
+) -> None:
     from jurisync.hosted import cli
 
     directory = Path(directory).expanduser()
@@ -568,7 +587,7 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
                     for backup in backups:
                         backup.unlink(missing_ok=True)
                 if changed is not None:
-                    cli.forget_changed_sessions(store.tenant(tenant), *changed)
+                    cli.forget_changed_sessions(cast(Tenant, store.tenant(tenant)), *changed)
                 for note in notes:
                     say(note)
         finally:
@@ -582,7 +601,7 @@ def apply(directory, passphrase_file, *, only=None, user_passwords=None, replace
         )
 
 
-def install_office(store, office, local, say):
+def install_office(store: Store, office: Mapping[str, Any], local: bool, say: Callable[[str], None]) -> None:
     tenant, customer = office["tenant"], office["customer"]
     connectors = () if local else office["connectors"]
     mode, reason = ("local", office.get("reason", "")) if local else ("hosted", "")
@@ -601,8 +620,18 @@ def install_office(store, office, local, say):
 
 
 def replace_vault(
-    store, vault, tenant, values, files, portal_keys, customer, say, replace_renewed=False, *, locked=False
-):
+    store: Store,
+    vault: Vault,
+    tenant: str,
+    values: Mapping[str, str],
+    files: dict[str, bytes],
+    portal_keys: Collection[str],
+    customer: str,
+    say: Callable[[str], None],
+    replace_renewed: bool = False,
+    *,
+    locked: bool = False,
+) -> tuple[tuple[dict[str, str], dict[str, bytes]], tuple[dict[str, str], dict[str, bytes]]]:
     """The office's vault becomes the bundle: names the plan dropped go, the values the server renews stay (the
     bundle's copy is the office machine's, older; ``replace_renewed`` takes it anyway)."""
     from jurisync.hosted import cli
@@ -614,7 +643,7 @@ def replace_vault(
         vault.put(tenant, values, files)
     changed = (current_values, current_files), (values, files)
     if not locked:
-        cli.forget_changed_sessions(store.tenant(tenant), *changed)
+        cli.forget_changed_sessions(cast(Tenant, store.tenant(tenant)), *changed)
     store.log(tenant, "operador", "credenciais importadas", ", ".join(sorted(values) + sorted(files)))
     say(f"{tenant}: {len(values)} valor(es) e {len(files)} arquivo(s) gravados no cofre.")
     if removed:
@@ -628,7 +657,7 @@ def replace_vault(
     return changed
 
 
-def clear_local_access(store, vault, office, say):
+def clear_local_access(store: Store, vault: Vault, office: Mapping[str, Any], say: Callable[[str], None]) -> None:
     tenant, reason = office["tenant"], office.get("reason", "")
     if vault.names(tenant) != ([], []):
         vault.delete(tenant)

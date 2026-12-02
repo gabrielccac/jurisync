@@ -19,8 +19,11 @@ import contextlib
 import hmac
 import logging
 import time
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -28,7 +31,12 @@ from jurisync import portals, registry
 from jurisync.core import credentials, session_pool
 from jurisync.core.http import impersonate_for
 from jurisync.hosted import access
+from jurisync.hosted.store import Store
 from jurisync.hosted.throttle import Throttle, request_address
+from jurisync.hosted.vault import Vault
+
+if TYPE_CHECKING:
+    from curl_cffi.requests.impersonate import BrowserTypeLiteral
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +51,7 @@ UP, REFUSING, DOWN, UNKNOWN = "no ar", "recusando", "fora do ar", "não verifica
 NO_STORE = {"Cache-Control": "no-store"}
 
 
-def probe_state(status):
+def probe_state(status: int | None) -> str:
     """``status`` is the HTTP status of the portal's address, None when it did not answer."""
     if status is None or status >= 500:
         return DOWN
@@ -51,7 +59,7 @@ def probe_state(status):
     return REFUSING if status in (403, 429) else UP
 
 
-def entries(config):
+def entries(config: portals.Portal) -> list[str]:
     """The addresses to try, in order: TRF1's edge closes the connection on every path but the application's."""
     paths = [config.root, "/"]
     if config.system == "pje":
@@ -59,21 +67,26 @@ def entries(config):
     return [f"https://{config.host}{path}" for path in dict.fromkeys(paths)]
 
 
-def fetch(url, impersonate):
+def fetch(url: str, impersonate: str | None) -> int | None:
     """The HTTP status of ``url``, None when nothing answered."""
     from curl_cffi import requests
 
     try:
-        return requests.get(url, impersonate=impersonate, allow_redirects=False, timeout=PROBE_TIMEOUT).status_code
+        return requests.get(
+            url,
+            impersonate=cast("BrowserTypeLiteral | None", impersonate),
+            allow_redirects=False,
+            timeout=PROBE_TIMEOUT,
+        ).status_code
     except Exception:  # noqa: BLE001 - a probe: any failure means nothing answered
         return None
 
 
-def percentile(ordered, share):
+def percentile(ordered: Sequence[int], share: float) -> int | None:
     return ordered[min(len(ordered) - 1, int(len(ordered) * share))] if ordered else None
 
 
-def rolled(groups, *columns):
+def rolled(groups: Iterable[Mapping[str, Any]], *columns: str) -> list[dict[str, Any]]:
     """``Store.call_groups`` rows added up per distinct value of ``columns`` (none: all of them in one row), most calls
     first. A group whose columns are all empty is left out. ``ocupadas``: calls refused as busy, never started."""
     found = {}
@@ -104,7 +117,7 @@ def rolled(groups, *columns):
     return sorted(listed, key=lambda item: -item["chamadas"])
 
 
-def number(request, name, default, highest):
+def number(request: Request, name: str, default: int, highest: int) -> int:
     try:
         value = int(request.query_params.get(name) or default)
     except ValueError:
@@ -112,13 +125,30 @@ def number(request, name, default, highest):
     return max(1, min(value, highest))
 
 
+class _Reachability(TypedDict):
+    estado: str
+    http: NotRequired[int | None]
+    ms: NotRequired[int]
+    verificado: NotRequired[int]
+
+
 class Monitor:
     def __init__(
-        self, store, vault, connectors, base_url, offered_portals, *, offices=None, get=fetch, clock=time.time
-    ):
+        self,
+        store: Store,
+        vault: Vault | None,
+        connectors: Iterable[str],
+        base_url: str,
+        offered_portals: Callable[[str], Iterable[str] | None],
+        *,
+        offices: access.OfficeCache | None = None,
+        get: Callable[[str, str | None], int | None] = fetch,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self.store = store
         self.vault = vault
-        self._offices = offices or access.OfficeCache(vault)
+        # Reports that only query SQLite can run without a vault.
+        self._offices = offices or access.OfficeCache(cast(Vault, vault))
         self.connectors = tuple(connectors)
         self.base_url = base_url
         self._offered = offered_portals
@@ -130,7 +160,7 @@ class Monitor:
 
     # What the offices have
 
-    def portals_served(self):
+    def portals_served(self) -> dict[str, list[str]]:
         """portal key -> offices with a login for it, as the server offers them now."""
         served = {}
         for office in self.store.tenants():
@@ -145,7 +175,7 @@ class Monitor:
 
     # Reachability
 
-    def probe(self):
+    def probe(self) -> None:
         def one(key):
             config, status = portals.get(key), None
             for url in entries(config):
@@ -160,7 +190,7 @@ class Monitor:
         with ThreadPoolExecutor(PROBE_WORKERS) as workers:
             self.reach = dict(workers.map(one, sorted(self.portals_served())))
 
-    async def watch(self, seconds):
+    async def watch(self, seconds: float) -> None:
         while True:
             try:
                 await asyncio.to_thread(self.probe)
@@ -168,7 +198,7 @@ class Monitor:
                 log.exception("portal probe failed")
             await asyncio.sleep(seconds)
 
-    def reachable(self, key):
+    def reachable(self, key: str) -> _Reachability:
         seen = self.reach.get(key)
         if seen is None:
             return {"estado": UNKNOWN}
@@ -179,13 +209,13 @@ class Monitor:
             "verificado": seen["em"],
         }
 
-    def record_login(self, portal, error, duration_ms):
+    def record_login(self, portal: str, error: BaseException | None, duration_ms: int) -> None:
         """``session_pool.on_login``: one row per login tried, with the reason when it failed."""
         reason = session_pool.login_reason(error) if error is not None else ""
         self.store.log_login(credentials.tenant(), portal, reason, duration_ms)
 
     @contextlib.asynccontextmanager
-    async def running(self):
+    async def running(self) -> AsyncIterator[None]:
         """Record logins, keep the refused ones in the store and watch the portals while the app runs."""
         async with contextlib.AsyncExitStack() as stack:
             if self.vault is not None:
@@ -210,7 +240,7 @@ class Monitor:
 
     # Sessions
 
-    def portal_sessions(self):
+    def portal_sessions(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """``(open sessions, refused logins)``. A refused login says why, how many times in a row, when the next
         attempt is allowed (``proxima_tentativa``) and how long until then (``libera_em_s``, 0 once it is)."""
         sessions = []
@@ -228,7 +258,7 @@ class Monitor:
 
     # Answers
 
-    def status(self):
+    def status(self) -> dict[str, Any]:
         served, (sessions, refused) = self.portals_served(), self.portal_sessions()
         states = [self.reachable(key)["estado"] for key in served]
         offices = self.store.tenants()
@@ -268,7 +298,7 @@ class Monitor:
             "sistemas": systems,
         }
 
-    def portal_list(self):
+    def portal_list(self) -> dict[str, list[dict[str, Any]]]:
         calls = {
             (row["portal"], row["tenant"]): {"em": row["at"], "ferramenta": row["tool"], "ok": bool(row["ok"])}
             for row in self.store.last_portal_calls()
@@ -308,11 +338,11 @@ class Monitor:
     def _check(row):
         return None if row is None else {"em": row["at"], "ok": bool(row["ok"])}
 
-    def sessions(self):
+    def sessions(self) -> dict[str, list[dict[str, Any]]]:
         active, refused = self.portal_sessions()
         return {"portais": active, "logins_recusados": refused, "usuarios": self.store.signed_in()}
 
-    def calls(self, request):
+    def calls(self, request: Request) -> dict[str, list[dict[str, Any]]]:
         wanted = {name: request.query_params.get(name) or "" for name in ("office", "connector", "portal")}
         rows = self.store.recent_calls(
             tenant=wanted["office"],
@@ -323,7 +353,7 @@ class Monitor:
         )
         return {"chamadas": rows}
 
-    def usage(self, request):
+    def usage(self, request: Request) -> dict[str, Any]:
         hours = number(request, "hours", 24, MAX_HOURS)
         since = self._clock() - hours * 3600
         office = request.query_params.get("office") or ""
@@ -344,7 +374,7 @@ class Monitor:
     # HTTP
 
     @staticmethod
-    def enabled():
+    def enabled() -> bool:
         return bool(credentials.machine(TOKEN).strip())
 
     def _guarded(self, answer):
@@ -366,7 +396,7 @@ class Monitor:
 
         return endpoint
 
-    def routes(self):
+    def routes(self) -> list[Route]:
         answers = {
             "status": lambda _request: self.status(),
             "portals": lambda _request: self.portal_list(),

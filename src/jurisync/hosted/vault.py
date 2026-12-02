@@ -16,8 +16,10 @@ import secrets
 import sqlite3
 import tempfile
 import threading
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import Self
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -31,7 +33,7 @@ TENANT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 LOCK_WAIT = 30
 
 
-def generate_key():
+def generate_key() -> str:
     return base64.b64encode(secrets.token_bytes(32)).decode("ascii")
 
 
@@ -41,7 +43,7 @@ def _credential():
     return os.environ.get("JURISYNC_VAULT_KEY") or service_credential("JURISYNC_VAULT_KEY")
 
 
-def load_key(value=None):
+def load_key(value: str | bytes | None = None) -> bytes:
     """Decode a single key from base64."""
     raw = value if value is not None else _credential()
     try:
@@ -53,7 +55,7 @@ def load_key(value=None):
     return key
 
 
-def require_tenant_id(tenant):
+def require_tenant_id(tenant: str) -> str:
     if not TENANT_ID.fullmatch(tenant or ""):
         raise ValueError("Tenant id: 2 to 63 lowercase letters, digits or hyphens, starting with a letter or digit")
     return tenant
@@ -73,7 +75,9 @@ def _key_id(key):
 
 
 class Vault:
-    def __init__(self, root, key, *, old_keys=(), store_path=None):
+    def __init__(
+        self, root: str | Path, key: bytes, *, old_keys: Iterable[bytes] = (), store_path: str | Path | None = None
+    ) -> None:
         self.root = Path(root)
         self.store_path = Path(store_path) if store_path is not None else self.root.parent / "store.sqlite"
         self.key_id = _key_id(key)
@@ -83,7 +87,7 @@ class Vault:
         self._locks_guard = threading.Lock()
 
     @classmethod
-    def from_config(cls, root):
+    def from_config(cls, root: str | Path) -> Self:
         raw = _credential()
         if not (raw or "").lstrip().startswith("{"):
             return cls(root, load_key(raw))
@@ -98,10 +102,10 @@ class Vault:
         return cls(root, active, old_keys=old)
 
     @property
-    def has_old_keys(self):
+    def has_old_keys(self) -> bool:
         return len(self._keys) > 1
 
-    def rotation_config(self, *, retire=False):
+    def rotation_config(self, *, retire: bool = False) -> str:
         """Credential to install for the next phase. Never writes the key into the vault or SQLite."""
         if retire:
             return base64.b64encode(self._keys[self.key_id]).decode("ascii")
@@ -121,7 +125,9 @@ class Vault:
     def _path(self, tenant):
         return self.root / f"{require_tenant_id(tenant)}.vault"
 
-    def put(self, tenant, values=None, files=None):
+    def put(
+        self, tenant: str, values: Mapping[str, str] | None = None, files: Mapping[str, bytes] | None = None
+    ) -> None:
         """Replace the tenant's credentials."""
         content = {
             "values": {str(name): str(value) for name, value in (values or {}).items()},
@@ -164,21 +170,21 @@ class Vault:
                 os.unlink(temporary)
 
     @contextmanager
-    def locked(self, tenant):
+    def locked(self, tenant: str) -> Iterator[None]:
         """Hold the tenant's entry for a read-modify-write (``get``, then ``put``): one at a time in this process and,
         through a lock file beside the entry, across processes (the server renewing a value while ``jurisync-admin``
         imports a bundle). Not re-entrant; ``file_lock.LockBusy`` after ``LOCK_WAIT`` seconds."""
         with self._lock(tenant), file_lock.locked(self._path(tenant), wait=LOCK_WAIT):
             yield
 
-    def update(self, tenant, name, value):
+    def update(self, tenant: str, name: str, value: str) -> None:
         """Set one value, keeping the rest; updates of one tenant run one at a time, in any process."""
         with self.locked(tenant):
             values, files = self.get(tenant)
             values[name] = value
             self.put(tenant, values, files)
 
-    def get(self, tenant):
+    def get(self, tenant: str) -> tuple[dict[str, str], dict[str, bytes]]:
         """``(values, files)`` for the tenant; empty when it has nothing stored."""
         record, _ = self._read(tenant)
         if record is None:
@@ -231,7 +237,7 @@ class Vault:
                     continue
         raise InvalidTag
 
-    def stage_rotation(self, tenant, rotation):
+    def stage_rotation(self, tenant: str, rotation: str) -> dict[str, str | int] | None:
         """Stage a second envelope under the file lock. Return it for compaction after the SQLite commit."""
         previous, staged = self._read(tenant)
         if previous is None:
@@ -255,53 +261,53 @@ class Vault:
         )
         return current
 
-    def finish_rotation(self, tenant, record):
+    def finish_rotation(self, tenant: str, record: Mapping[str, str | int]) -> None:
         self._write(tenant, record, durable=True)
 
-    def entry_needs_rotation(self, tenant):
+    def entry_needs_rotation(self, tenant: str) -> bool:
         record, staged = self._read(tenant)
         if record is None:
             return False
         self._decrypt_entry(tenant, record)
         return staged or record.get("key_id") != self.key_id
 
-    def entries(self):
+    def entries(self) -> set[str]:
         return {require_tenant_id(path.stem) for path in self.root.glob("*.vault")}
 
-    def seal(self, text):
+    def seal(self, text: str) -> str:
         """A mark of ``text`` that only this vault's key reproduces: what the store may keep to recognize credentials
         (their signature) without holding anything a copy of the store could be searched for."""
         return _seal(self._keys[self.key_id], text)
 
-    def matches_old_seal(self, text, sealed):
+    def matches_old_seal(self, text: str, sealed: str) -> bool:
         return any(
             hmac.compare_digest(_seal(key, text), sealed) for key_id, key in self._keys.items() if key_id != self.key_id
         )
 
-    def matches_seal(self, text, sealed):
+    def matches_seal(self, text: str, sealed: str) -> bool:
         return hmac.compare_digest(self.seal(text), sealed) or self.matches_old_seal(text, sealed)
 
-    def encrypt_secret(self, context, text):
+    def encrypt_secret(self, context: str, text: str) -> str:
         """Encrypt a store value, bound to its purpose and owner."""
         nonce = secrets.token_bytes(12)
         box = AESGCM(self._keys[self.key_id]).encrypt(nonce, text.encode(), f"{self.key_id}:{context}".encode())
         return f"{self.key_id}." + base64.b64encode(nonce + box).decode("ascii")
 
-    def decrypt_secret(self, context, encrypted):
+    def decrypt_secret(self, context: str, encrypted: str) -> str:
         key_id, separator, payload = encrypted.partition(".")
         box = base64.b64decode(payload if separator else key_id, validate=True)
         aad = f"{key_id}:{context}" if separator else context
         return self._decrypt(key_id if separator else None, box[:12], box[12:], aad.encode()).decode()
 
-    def filing_process_seal(self, tenant, portal, process_number):
+    def filing_process_seal(self, tenant: str, portal: str, process_number: str) -> tuple[str, str]:
         """Return the process HMAC and its key ID. A rotation changes both."""
         return self.seal(f"filing-process:{tenant}:{portal}:{process_number}"), self.key_id
 
-    def filing_process_seals(self, tenant, portal, process_number):
+    def filing_process_seals(self, tenant: str, portal: str, process_number: str) -> dict[str, str]:
         text = f"filing-process:{tenant}:{portal}:{process_number}"
         return {key_id: _seal(key, text) for key_id, key in self._keys.items()}
 
-    def stamp(self, tenant):
+    def stamp(self, tenant: str) -> tuple[int, int, int] | None:
         """What changes whenever the tenant's entry is written (a new file each time): modification time, size and file
         id, without reading or decrypting it. None when the tenant has nothing stored."""
         try:
@@ -310,10 +316,10 @@ class Vault:
             return None
         return stat.st_mtime_ns, stat.st_size, stat.st_ino
 
-    def names(self, tenant):
+    def names(self, tenant: str) -> tuple[list[str], list[str]]:
         """The credential names stored for a tenant, never the values."""
         values, files = self.get(tenant)
         return sorted(values), sorted(files)
 
-    def delete(self, tenant):
+    def delete(self, tenant: str) -> None:
         self._path(tenant).unlink(missing_ok=True)

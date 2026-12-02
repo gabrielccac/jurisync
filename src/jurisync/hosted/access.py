@@ -15,12 +15,19 @@ import hashlib
 import hmac
 import importlib
 import threading
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from jurisync import customers, portals, registry
 from jurisync.core import credentials, login_refusals, session_pool
 from jurisync.core.login_refusals import Refusal
+from jurisync.hosted.store import Store, Tenant
+from jurisync.hosted.vault import Vault
+
+if TYPE_CHECKING:
+    from curl_cffi.requests import Session
 
 PASSWORD = "password"
 CERTIFICATE = "certificate"
@@ -42,7 +49,7 @@ PORTAL_FIELDS = (
 )
 
 
-def portal_names(config):
+def portal_names(config: portals.Portal) -> set[str]:
     """Every vault name that configures this portal, current and legacy prefixes."""
     return {
         f"{prefix}_{field}" for prefix in (config.env_prefix, *config.legacy_env_prefixes) for field in PORTAL_FIELDS
@@ -59,7 +66,7 @@ class CertificateInfo:
     expired: bool
 
 
-def read_certificate(data, pin):
+def read_certificate(data: bytes | None, pin: str | None) -> CertificateInfo:
     """Open an A1 file with its PIN; ValueError in Portuguese when it does not open."""
     import datetime
 
@@ -84,14 +91,14 @@ def read_certificate(data, pin):
     )
 
 
-def certificate_names(files):
+def certificate_names(files: Iterable[str]) -> list[str]:
     """The A1 files in a vault: the office's shared one first, then those a system has for itself
     (``<PREFIX>_A1_P12``, read by ``core.certificate.credential_names``)."""
     own = sorted(name for name in files if name.endswith("_A1_P12") and name != A1_FILE)
     return [*([A1_FILE] if A1_FILE in files else []), *own]
 
 
-def certificates(values, files):
+def certificates(values: Mapping[str, str], files: Mapping[str, bytes]) -> list[tuple[str, CertificateInfo | None]]:
     """``[(file name, CertificateInfo)]`` of every A1 in a vault; the info is None when the file does not open with
     the PIN the login would use (its own ``<PREFIX>_A1_PIN``, else the shared one)."""
     found = []
@@ -119,13 +126,13 @@ class PortalState:
 INSTANCES = {"1g": "1º grau", "2g": "2º grau"}
 
 
-def portal_label(config):
+def portal_label(config: portals.Portal) -> str:
     if config.key.endswith("-tru"):
         return f"{config.tribunal} · Turma Regional de Uniformização"
     return f"{config.tribunal} · {INSTANCES.get(config.instance, config.instance)}"
 
 
-def portal_state(config, values, files):
+def portal_state(config: portals.Portal, values: Mapping[str, str], files: Mapping[str, bytes]) -> PortalState:
     def read(field):
         for prefix in (config.env_prefix, *config.legacy_env_prefixes):
             value = values.get(f"{prefix}_{field}", "").strip()
@@ -142,14 +149,14 @@ def portal_state(config, values, files):
     )
 
 
-def without_portal(values, config):
+def without_portal(values: Mapping[str, str], config: portals.Portal) -> dict[str, str]:
     return {name: value for name, value in values.items() if name not in portal_names(config)}
 
 
 # Login check
 
 
-def fresh_pje_login(portal):
+def fresh_pje_login(portal: str) -> "Session":
     from jurisync.connectors.pje.auth.sessions import auth_method
 
     if auth_method(portal) == "certificate_totp":
@@ -163,7 +170,7 @@ def fresh_pje_login(portal):
     return login_session(*password_credentials(portal), config.login_url, config.host, portal=portal)[0]
 
 
-def check_login(portal):
+def check_login(portal: str) -> None:
     """Log in to the portal with the current credential scope and close the session. Raises on failure."""
     from jurisync.connectors.pje.auth.sessions import is_authenticated
     from jurisync.connectors.pje.server import sessions
@@ -180,7 +187,7 @@ def check_login(portal):
 SERVICES = registry.SERVICES
 
 
-def offered_portals(connector):
+def offered_portals(connector: str) -> tuple[str, ...] | None:
     """The portals the current office has a login for; None for a connector without portals."""
     spec = registry.CONNECTORS.get(connector)
     if spec is None or not spec.portals():
@@ -189,16 +196,16 @@ def offered_portals(connector):
     return tuple(configured()) if configured else spec.portals()
 
 
-def served_portals():
+def served_portals() -> tuple[str, ...]:
     """Every portal of every connector, in registry order."""
     return tuple(key for connector in registry.CONNECTORS.values() for key in connector.portals())
 
 
-def check_targets():
+def check_targets() -> tuple[str, ...]:
     return (*served_portals(), *SERVICES)
 
 
-def check(target, ask_code=None):
+def check(target: str, ask_code: Callable[[tuple[str, ...]], str | None] | None = None) -> None:
     """Log in to a portal, ADVBOX or Juridiq with the current credential scope. Raises on failure.
 
     A fresh login is forced: a cached cookie or token would otherwise pass without proving the new password.
@@ -237,7 +244,7 @@ def check(target, ask_code=None):
     raise ValueError(f"Unknown access {target}")
 
 
-def forget(target):
+def forget(target: str) -> None:
     """After a change: drop the office's open login and cached cookie or token for this access."""
     if target in portals.keys("pje"):
         return forget_sessions(target)
@@ -266,7 +273,7 @@ def forget(target):
     raise ValueError(f"Unknown access {target}")
 
 
-def forget_sessions(portal):
+def forget_sessions(portal: str) -> None:
     """Drop the pooled login and the cookie cache of this portal for the current tenant."""
     from jurisync.connectors.pje.auth.sessions import cache_path
 
@@ -286,7 +293,7 @@ def forget_sessions(portal):
 SERVER_RENEWED = ("ADVBOX_DEVICE_ID",)
 
 
-def tenant_values(tenant, values):
+def tenant_values(tenant: Tenant, values: Mapping[str, str]) -> dict[str, str]:
     """What a call of this office reads: its vault ``values``, its customer and its profile's pinned values
     (``[env].set``). The profile wins over the vault: the configuration chosen at setup lives in portals.toml."""
     values = dict(values)
@@ -296,7 +303,12 @@ def tenant_values(tenant, values):
     return values
 
 
-def tenant_scope(tenant, values, files, saver=None):
+def tenant_scope(
+    tenant: Tenant,
+    values: Mapping[str, str],
+    files: Mapping[str, bytes],
+    saver: Callable[[str, str], None] | None = None,
+) -> AbstractContextManager[None]:
     """The credentials scope of an office (a store row) as the server opens it for every call."""
     values = tenant_values(tenant, values)
     signature = credentials.digest(values, files, skip=SERVER_RENEWED)
@@ -311,11 +323,11 @@ class StoredRefusals:
     gives nothing to search the credentials for.
     """
 
-    def __init__(self, store, vault):
+    def __init__(self, store: Store, vault: Vault) -> None:
         self.store = store
         self.vault = vault
 
-    def get(self, tenant, portal, signature):
+    def get(self, tenant: str, portal: str, signature: str) -> Refusal | None:
         row = self.store.refusal(tenant, portal)
         if row is None:
             return None
@@ -333,7 +345,7 @@ class StoredRefusals:
         self.store.reseal_refusal(row["tenant"], row["portal"], row["signature"], expected)
         return True
 
-    def reseal_tenant(self, tenant):
+    def reseal_tenant(self, tenant: str) -> None:
         """Keep the cooldown of each portal whose current credentials still match the stored seal."""
         rows = self.store.refusals(tenant)
         if not rows or (office := self.store.tenant(tenant)) is None:
@@ -342,7 +354,7 @@ class StoredRefusals:
             for row in rows:
                 self._reseal(row, login_refusals.signature(row["portal"]))
 
-    def put(self, tenant, portal, signature, refusal):
+    def put(self, tenant: str, portal: str, signature: str, refusal: Refusal) -> None:
         self.store.save_refusal(
             tenant,
             portal,
@@ -354,10 +366,10 @@ class StoredRefusals:
             refusal.counted,
         )
 
-    def clear(self, tenant, portal):
+    def clear(self, tenant: str, portal: str) -> None:
         self.store.clear_refusal(tenant, portal)
 
-    def all(self):
+    def all(self) -> list[tuple[str, str, Refusal]]:
         return [(row["tenant"], row["portal"], self._refusal(row)) for row in self.store.refusals()]
 
     @staticmethod
@@ -366,7 +378,7 @@ class StoredRefusals:
 
 
 @contextmanager
-def stored_refusals(store, vault):
+def stored_refusals(store: Store, vault: Vault) -> Iterator[None]:
     """Inside the block every session pool keeps its refused logins in the store."""
     previous = session_pool.refusals
     session_pool.refusals = StoredRefusals(store, vault)
@@ -376,7 +388,7 @@ def stored_refusals(store, vault):
         session_pool.refusals = previous
 
 
-def profile_stamp(customer):
+def profile_stamp(customer: str) -> tuple[tuple[str, str | None], ...]:
     """What changes whenever a customer's committed profile does: the path and a hash of the contents of its
     ``portals.toml`` and ``settings.toml`` (None for a file it lacks); two small files, read on every request so that
     no rewrite in place within one tick of the file system's clock goes unseen. ``()`` without a customer."""
@@ -404,13 +416,13 @@ class OfficeCache:
     entry per office and connector, so it never grows past the offices served.
     """
 
-    def __init__(self, vault):
+    def __init__(self, vault: Vault) -> None:
         self.vault = vault
         self._scopes = {}  # tenant id -> (stamps, (values, files, signature))
         self._offered = {}  # (tenant id, connector) -> ((signature, profile stamp), portals)
         self._lock = threading.Lock()
 
-    def credentials(self, tenant):
+    def credentials(self, tenant: Tenant) -> tuple[dict[str, str], dict[str, bytes], str]:
         """``(values, files, signature)`` of an office (a store row), as ``tenant_scope`` reads them."""
         stamps = (tenant["customer"], self.vault.stamp(tenant["id"]), profile_stamp(tenant["customer"]))
         with self._lock:
@@ -424,13 +436,13 @@ class OfficeCache:
             self._scopes[tenant["id"]] = (stamps, read)
         return read
 
-    def scope(self, tenant, saver=None):
+    def scope(self, tenant: Tenant, saver: Callable[[str, str], None] | None = None) -> AbstractContextManager[None]:
         """``tenant_scope`` of the office's stored credentials. The scope copies the values: what a call saves or
         changes in its own scope never reaches the kept ones."""
         values, files, signature = self.credentials(tenant)
         return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
 
-    def offered(self, connector, compute):
+    def offered(self, connector: str, compute: Callable[[str], tuple[str, ...] | None]) -> tuple[str, ...] | None:
         """``compute(connector)`` for the office of the current scope, worked out once per signature and profile."""
         key = (credentials.tenant(), connector)
         under = (credentials.signature(), profile_stamp(credentials.customer_name()))

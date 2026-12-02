@@ -20,7 +20,9 @@ import logging
 import os
 import time
 from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, suppress
+from typing import Any, BinaryIO, cast
 from urllib.parse import quote, unquote, urlsplit
 
 import anyio
@@ -39,18 +41,22 @@ from mcp.server.auth.routes import (
 )
 from mcp.server.auth.settings import ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import CallToolResult, InputRequiredResult, Tool
 from pydantic import AnyHttpUrl, ConfigDict, TypeAdapter
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
-from starlette.requests import ClientDisconnect
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import BaseRoute, Mount, Route, request_response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from jurisync import customers, registry
 from jurisync.core import artifacts, calls, credentials, errors, file_lock, guide, names
+from jurisync.core.filing import FilingAdapter
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, limits, protocolo
@@ -66,7 +72,9 @@ from jurisync.hosted.oauth import (
     login_routes,
     redirect_hosts,
 )
+from jurisync.hosted.store import Store, Tenant
 from jurisync.hosted.throttle import IP_MAX_FAILURES, Throttle
+from jurisync.hosted.vault import Vault
 
 log = logging.getLogger(__name__)
 
@@ -96,13 +104,15 @@ PORTAL_HELP = "Portal key of your office (the server instructions list them)."
 PORTAL_NOTE = "\nPortals of your office: "
 GROUP_LABELS = {registry.COURTS: "Tribunais"}
 # (tenant row, user e-mail) of the request, set by TenantGate.
-caller: contextvars.ContextVar[tuple[dict, str] | None] = contextvars.ContextVar("jurisync_caller", default=None)
+caller: contextvars.ContextVar[tuple[Tenant, str] | None] = contextvars.ContextVar("jurisync_caller", default=None)
 
 
 class NotEnabled(ToolError):
     """A call this office cannot make here, in the errors format; by default only support can enable it."""
 
-    def __init__(self, message, *, code="not_enabled", actor=errors.OPERATOR, next_step=None):
+    def __init__(
+        self, message: str, *, code: str = "not_enabled", actor: str = errors.OPERATOR, next_step: str | None = None
+    ) -> None:
         next_step = next_step or "não repita; peça ao usuário para acionar o suporte do Jurisync, que habilita isto."
         problem = errors.Problem(code, message, next_step, False, actor)
         super().__init__(errors.render("Jurisync", problem, sanitize_diagnostics))
@@ -111,18 +121,18 @@ class NotEnabled(ToolError):
 class Busy(ToolError):
     """A call that was not started and may be repeated as it is, in the errors format (``[busy]``, retryable)."""
 
-    def __init__(self, message, next_step):
+    def __init__(self, message: str, next_step: str) -> None:
         problem = errors.Problem("busy", message, next_step, True, errors.AGENT)
         super().__init__(errors.render("Jurisync", problem, sanitize_diagnostics))
 
 
-def granted(connector, tool):
+def granted(connector: str, tool: str) -> bool:
     """Whether the current office may call this tool: always, unless it is a write that needs the office's grant."""
     grant, tools = GRANTED_WRITES.get(connector, ("", ()))
     return tool not in tools or credentials.env(grant).strip().lower() == "true"
 
 
-def hosted_load(name):
+def hosted_load(name: str) -> tuple[MCPServer, Callable[[], None] | None]:
     """``Connector.load`` with every portal wired (``Office`` narrows them per office), and with the writes a connector
     registers only when allowed: each office's grant decides who sees and calls them."""
     connector = registry.get(name)
@@ -133,14 +143,15 @@ def hosted_load(name):
         options["keys"] = connector.portals()
     if connector.write_grant and "allow_writes" in parameters:
         options["allow_writes"] = True
-    return connector.load(**options)
+    server, close = connector.load(**options)
+    return server, cast(Callable[[], None] | None, close)
 
 
-def portal_field(server, name):
+def portal_field(server: MCPServer, name: str) -> dict[str, Any] | None:
     return ((server._tool_input_schema(name) or {}).get("properties") or {}).get("portal")
 
 
-def offer(tool, field, offered, note=False):
+def offer(tool: Tool, field: Mapping[str, Any] | None, offered: Sequence[str], note: bool = False) -> Tool | None:
     """A copy of ``tool`` whose ``portal`` is a plain string, without the connector's enum of every court; None when
     the tool takes none of the offered portals. With ``note`` its description ends with the offered keys.
 
@@ -167,7 +178,7 @@ def offer(tool, field, offered, note=False):
     return tool.model_copy(update=update)
 
 
-def announced(tool):
+def announced(tool: Tool) -> Tool:
     """``tool`` as listed: without an output schema that says only "an object" (what ``-> dict`` yields), which costs
     every office tokens and tells the client nothing. A schema with properties is kept; the answers do not change."""
     schema = tool.output_schema
@@ -183,7 +194,17 @@ class Office(MCPServer):
     (never one it lacks), its portal keys, and the rules the tool descriptions only name (``core.guide``).
     """
 
-    def __init__(self, servers, store, *, label=None, offered=None, running=None, audit_user=None, **options):
+    def __init__(
+        self,
+        servers: Mapping[str, MCPServer],
+        store: Store,
+        *,
+        label: str | None = None,
+        offered: Callable[[str], tuple[str, ...] | None] | None = None,
+        running: limits.OfficeCalls | None = None,
+        audit_user: Callable[[str, str], str] | None = None,
+        **options: Any,
+    ) -> None:
         """``offered(connector)`` answers the portals the calling office has: ``offered_portals`` unless the app gives
         one that remembers the answer (``access.OfficeCache``). ``running`` bounds each office's calls in progress;
         the app shares one between its endpoints."""
@@ -212,7 +233,7 @@ class Office(MCPServer):
         connector = self.owner.get(name)
         return None if connector is None else self.servers[connector]._tool_input_schema(name)
 
-    async def served(self):
+    async def served(self) -> dict[str, tuple[str, ...] | None]:
         """``{connector: its portals offered to the calling office, or None when it has no portals}`` for this
         endpoint's systems the office has: enabled, and with a login for one of its portals when the system has
         portals. Empty when the office is unknown."""
@@ -228,7 +249,7 @@ class Office(MCPServer):
                 found[connector] = offered
         return found
 
-    async def instructions_for_caller(self):
+    async def instructions_for_caller(self) -> str:
         served = await self.served()
         if not served:
             return f"{self.label}. Each tool name starts with its system."
@@ -242,7 +263,11 @@ class Office(MCPServer):
                 "the systems and portals your office has."
             )
         ]
-        portals = [f"{label(name)}: {', '.join(keys)}" for name, keys in served.items() if name in self.choosers]
+        portals = [
+            f"{label(name)}: {', '.join(cast(tuple[str, ...], keys))}"
+            for name, keys in served.items()
+            if name in self.choosers
+        ]
         if portals:
             lines.append(
                 "Portals of your office (a portal argument takes one of its system's keys; 1g/2g are the degrees): "
@@ -260,7 +285,7 @@ class Office(MCPServer):
             result = {**result, "instructions": await self.instructions_for_caller()}
         return result
 
-    async def list_tools(self):
+    async def list_tools(self) -> list[Tool]:
         tenant, _ = caller.get() or ({"connectors": []}, "")
         tools = []
         for connector, server in self.servers.items():
@@ -279,7 +304,9 @@ class Office(MCPServer):
                     tools.append(announced(tool))
         return tools
 
-    async def call_tool(self, name, arguments, context=None):
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
         with calls.bound():
             return await self._call_tool(name, arguments, context)
 
@@ -352,7 +379,7 @@ class Office(MCPServer):
         keys = spec.portals() if spec else ()
         if portal is None and len(keys) == 1:
             portal = keys[0]
-        return portal if portal in keys else ""
+        return cast(str, portal) if portal in keys else ""
 
     def _check_portal(self, connector, name, arguments, offered):
         label = SYSTEMS.get(connector, connector)
@@ -394,17 +421,17 @@ class TenantGate:
 
     def __init__(
         self,
-        app,
+        app: ASGIApp,
         *,
-        connectors,
-        store,
-        vault,
-        resource,
-        name="mcp",
-        open_tenant=None,
-        require_resource=False,
-        offices=None,
-    ):
+        connectors: Collection[str] | None,
+        store: Store,
+        vault: Vault,
+        resource: str,
+        name: str = "mcp",
+        open_tenant: str | None = None,
+        require_resource: bool = False,
+        offices: access.OfficeCache | None = None,
+    ) -> None:
         self.app = app
         self.connectors = connectors
         self.name = name
@@ -441,7 +468,7 @@ class TenantGate:
 
         return save
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         user = scope.get("user")
@@ -453,7 +480,7 @@ class TenantGate:
         if self.name == registry.PROTOCOLO:
             if not await limits.in_control(protocolo_enabled, tenant):
                 return await JSONResponse({"error": "not_found"}, status_code=404)(scope, receive, send)
-            tenant = {**tenant, "connectors": [*tenant["connectors"], registry.PROTOCOLO]}
+            tenant = cast(Tenant, {**tenant, "connectors": [*tenant["connectors"], registry.PROTOCOLO]})
         if token:
             audience = (token.resource or "").rstrip("/")
             if audience != self.resource and (audience or self.require_resource):
@@ -483,7 +510,7 @@ class TenantGate:
             caller.reset(marker)
 
 
-def transport_security(base_url):
+def transport_security(base_url: str) -> TransportSecuritySettings:
     """Host and Origin values the connectors answer to: the public address, and this machine for the health check.
 
     A request with no ``Origin`` header (Claude and ChatGPT call from their servers) passes; a browser page on another
@@ -502,13 +529,13 @@ def transport_security(base_url):
     )
 
 
-async def healthz(_request):
+async def healthz(_request: Request) -> JSONResponse:
     """For the proxy and the smoke test: the process answers. No sign-in, nothing about the offices."""
     return JSONResponse({"ok": True})
 
 
 class ArtifactDownload(StreamingResponse):
-    def __init__(self, artifact, payload):
+    def __init__(self, artifact: artifacts.Artifact, payload: BinaryIO) -> None:
         self.payload = payload
         super().__init__(
             iter(lambda: payload.read(artifacts.CHUNK_SIZE), b""),
@@ -521,7 +548,7 @@ class ArtifactDownload(StreamingResponse):
             },
         )
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         with self.payload:
             if scope["method"] == "HEAD":
                 await Response(headers=self.headers)(scope, receive, send)
@@ -535,7 +562,7 @@ UPLOAD_SLOT_TIMEOUT = 2
 UPLOAD_BODY_TIMEOUT = 60
 
 
-async def upload_artifact(request, files, tenant):
+async def upload_artifact(request: Request, files: artifacts.ArtifactStore, tenant: str) -> JSONResponse:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != artifacts.PDF:
         return JSONResponse({"error": "expected_application_pdf"}, status_code=415)
     cleanup = ExitStack()
@@ -555,7 +582,13 @@ async def upload_artifact(request, files, tenant):
     return JSONResponse(artifact.metadata(), status_code=201, headers={"Cache-Control": "no-store"})
 
 
-def artifact_routes(base_url, store, files, audiences, require_resource):
+def artifact_routes(
+    base_url: str,
+    store: Store,
+    files: artifacts.ArtifactStore,
+    audiences: Mapping[str, Collection[str] | None],
+    require_resource: bool,
+) -> list[Route]:
     global_slots = anyio.CapacityLimiter(GLOBAL_UPLOAD_SLOTS)
     office_slots: dict[str, anyio.CapacityLimiter] = {}
     office_requests: Counter[str] = Counter()
@@ -623,7 +656,7 @@ def artifact_routes(base_url, store, files, audiences, require_resource):
     ]
 
 
-async def expire_artifacts(files):
+async def expire_artifacts(files: artifacts.ArtifactStore) -> None:
     while True:
         try:
             await anyio.to_thread.run_sync(files.sweep)
@@ -632,15 +665,24 @@ async def expire_artifacts(files):
         await anyio.sleep(60)
 
 
-def flag(name):
+def flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def protocolo_enabled(tenant):
+def protocolo_enabled(tenant: Tenant) -> bool:
     return tenant["mode"] == "hosted" and customers.hosted_protocolo(tenant["customer"])
 
 
-def build_app(base_url, store, vault, connectors=("pje",), *, load=None, open_tenant=None, filing_adapters=None):
+def build_app(
+    base_url: str,
+    store: Store,
+    vault: Vault,
+    connectors: Iterable[str] = ("pje",),
+    *,
+    load: Callable[[str], tuple[MCPServer, Callable[[], None] | None]] | None = None,
+    open_tenant: str | None = None,
+    filing_adapters: Mapping[str, FilingAdapter] | None = None,
+) -> tuple[Starlette, list[Callable[[], None]]]:
     """Return ``(app, close callbacks)``. ``load(name)`` returns ``(MCPServer, close)``; defaults to ``hosted_load``,
     which knows only the registry's connectors: each reads its accounts from the office's credential scope. Anything
     else (filing) reads the server's own environment and is refused there as unknown.

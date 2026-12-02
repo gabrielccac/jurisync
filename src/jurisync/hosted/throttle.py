@@ -8,6 +8,14 @@ import ipaddress
 import os
 import threading
 import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, cast
+
+from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+if TYPE_CHECKING:
+    from uvicorn._types import ASGI3Application
 
 MAX_FAILURES = 8
 IP_MAX_FAILURES = 30  # an office shares one address, so this is looser than the per-e-mail limit
@@ -24,7 +32,13 @@ LOCAL_PROXY = "127.0.0.1"
 
 
 class Throttle:
-    def __init__(self, max_failures=MAX_FAILURES, window=WINDOW, clock=time.monotonic, max_keys=MAX_KEYS):
+    def __init__(
+        self,
+        max_failures: int = MAX_FAILURES,
+        window: float = WINDOW,
+        clock: Callable[[], float] = time.monotonic,
+        max_keys: int = MAX_KEYS,
+    ) -> None:
         self._max = max_failures
         self._window = window
         self._clock = clock
@@ -41,12 +55,12 @@ class Throttle:
             self._failures.pop(key, None)
         return recent
 
-    def blocked(self, key):
+    def blocked(self, key: str) -> bool:
         key = key[:KEY_LENGTH]
         with self._lock:
             return len(self._recent(key)) >= self._max
 
-    def fail(self, key):
+    def fail(self, key: str) -> None:
         key = key[:KEY_LENGTH]
         with self._lock:
             recent = self._recent(key)
@@ -59,11 +73,11 @@ class Throttle:
                 while len(self._failures) > self._max_keys:
                     del self._failures[next(iter(self._failures))]
 
-    def clear(self, key):
+    def clear(self, key: str) -> None:
         with self._lock:
             self._failures.pop(key[:KEY_LENGTH], None)
 
-    def __len__(self):
+    def __len__(self) -> int:
         with self._lock:
             return len(self._failures)
 
@@ -79,23 +93,24 @@ class RememberPeer:
     """ASGI: keeps the connection's own peer under ``PEER_KEY`` before an inner ``ProxyHeadersMiddleware`` replaces
     ``client`` with the forwarded address, so ``request_address`` can still tell whether the proxy on this host sent it."""
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in ("http", "websocket") and scope.get("client"):
             scope = {**scope, PEER_KEY: scope["client"][0]}
         await self.app(scope, receive, send)
 
 
-def behind_local_proxy(app):
+def behind_local_proxy(app: ASGIApp) -> RememberPeer:
     """``app`` as ``serve`` runs it: uvicorn's proxy headers trusted from this host only, and the original peer kept."""
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-    return RememberPeer(ProxyHeadersMiddleware(app, trusted_hosts=LOCAL_PROXY))
+    proxied = ProxyHeadersMiddleware(cast("ASGI3Application", app), trusted_hosts=LOCAL_PROXY)
+    return RememberPeer(cast(ASGIApp, proxied))
 
 
-def request_address(request):
+def request_address(request: Request) -> str:
     """``client_address`` of a Starlette request, reading the header the operator named in ``CLIENT_IP_HEADER``."""
     name = os.environ.get(CLIENT_IP_HEADER, "").strip()
     peer = request.client.host if request.client else ""
@@ -107,7 +122,7 @@ def request_address(request):
     )
 
 
-def client_address(peer, forwarded_for="", named="", via=None):
+def client_address(peer: str, forwarded_for: str = "", named: str = "", via: str | None = None) -> str:
     """The address to throttle a request by.
 
     ``named`` is the value of the operator's ``CLIENT_IP_HEADER``; it counts only when the connection itself (``via``,
