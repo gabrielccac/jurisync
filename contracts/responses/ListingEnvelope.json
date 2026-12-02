@@ -1,0 +1,39 @@
+{
+  "description": "Counts and continuation shared by flat and grouped listings.",
+  "properties": {
+    "next": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Next"
+    },
+    "returned": {
+      "title": "Returned",
+      "type": "integer"
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Total"
+    }
+  },
+  "required": [
+    "returned",
+    "total",
+    "next"
+  ],
+  "title": "ListingEnvelope",
+  "type": "object"
+}

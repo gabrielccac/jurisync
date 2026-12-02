@@ -1,0 +1,416 @@
+{
+  "instructions": "Jurisync DJEN: DJEN. Each tool name starts with its system; you see only the systems and portals your office has.",
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Count procedural business days (CPC art. 219) from DJEN availability to the fatal date. Base calendar: weekends, national holidays, CPC art. 220 suspension (20/12-20/01); Federal Justice also Lei 5.010/66 art. 62 and Corpus Christi. Without a local calendar for the court and period, calendarComplete is false and warnings lists local holidays to check before fixing the date. Does not infer the term from notice text nor count calendar-day (criminal) terms.",
+      "inputSchema": {
+        "properties": {
+          "availableOn": {
+            "description": "DJEN availability date, YYYY-MM-DD.",
+            "format": "date",
+            "title": "Availableon",
+            "type": "string"
+          },
+          "calendar": {
+            "anyOf": [
+              {
+                "const": "jfpe-2026-q4",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Legacy; same as court='JFPE'. Prefer court.",
+            "title": "Calendar"
+          },
+          "court": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9]{2,12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Court calendar, e.g. 'JFPE', 'TRF5'. Default: office setting, else JFPE (the only local calendar).",
+            "title": "Court"
+          },
+          "days": {
+            "description": "Business days.",
+            "maximum": 365,
+            "minimum": 1,
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "availableOn",
+          "days"
+        ],
+        "title": "deadlineArguments",
+        "type": "object"
+      },
+      "name": "djen_calculate_deadline",
+      "title": "Calculate DJEN judicial deadline"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Saved DJEN searches of this office (run by djen_search_saved). Read-only.",
+      "inputSchema": {
+        "properties": {},
+        "title": "list_saved_searchesArguments",
+        "type": "object"
+      },
+      "name": "djen_list_saved_searches",
+      "title": "List the office's saved DJEN searches"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Text of a public DJEN certidão PDF by hash, with extractionStatus (scanned: ocr_needed) and textTruncated.",
+      "inputSchema": {
+        "properties": {
+          "hash": {
+            "description": "Item 'hash' from djen_search_comunicacoes.",
+            "pattern": "^[A-Za-z0-9]{1,128}$",
+            "title": "Hash",
+            "type": "string"
+          },
+          "textLimit": {
+            "default": 50000,
+            "maximum": 100000,
+            "minimum": 1,
+            "title": "Textlimit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hash"
+        ],
+        "title": "get_certidao_textArguments",
+        "type": "object"
+      },
+      "name": "djen_read_certidao",
+      "title": "Read DJEN certidão text"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "One page of public DJEN communications for a date window and at least one key (OAB + UF, nomeAdvogado, nomeParte, texto, numeroProcesso). Item portal = issuing system key ('trf5-1g'); when inferred from the CNJ number it can list several ('trf5-1g/trf5-2g'). compact/textLimit shrink big pages (texto_chars = original length; full text: djen_read_certidao). No authentication or poll-state mutation.",
+      "inputSchema": {
+        "properties": {
+          "compact": {
+            "default": false,
+            "description": "Routing fields + one text copy.",
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "fim": {
+            "description": "YYYY-MM-DD, inclusive.",
+            "format": "date",
+            "title": "Fim",
+            "type": "string"
+          },
+          "formato": {
+            "default": "json",
+            "description": "'json': items. 'linhas' (line per item) or 'resumo' (by category; operative sentence of textLimit chars, default 140): checks + triage text.",
+            "enum": [
+              "json",
+              "linhas",
+              "resumo"
+            ],
+            "title": "Formato",
+            "type": "string"
+          },
+          "inicio": {
+            "description": "YYYY-MM-DD.",
+            "format": "date",
+            "title": "Inicio",
+            "type": "string"
+          },
+          "itens": {
+            "default": 10,
+            "maximum": 50,
+            "minimum": 5,
+            "title": "Itens",
+            "type": "integer"
+          },
+          "meio": {
+            "anyOf": [
+              {
+                "enum": [
+                  "D",
+                  "E"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'D' = Diário, 'E' = eletrônico.",
+            "title": "Meio"
+          },
+          "nomeAdvogado": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "As published.",
+            "title": "Nomeadvogado"
+          },
+          "nomeParte": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Nomeparte"
+          },
+          "numeroOab": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "OAB number without UF, e.g. '14663' or '14663-A'. Requires ufOab.",
+            "title": "Numerooab"
+          },
+          "numeroProcesso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Digits only, no punctuation.",
+            "title": "Numeroprocesso"
+          },
+          "oabVariants": {
+            "default": true,
+            "description": "true: also OAB suffixes -A -B -E -N -O -S, merged; false: exact numeroOab.",
+            "title": "Oabvariants",
+            "type": "boolean"
+          },
+          "pagina": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Pagina",
+            "type": "integer"
+          },
+          "textLimit": {
+            "default": 0,
+            "description": "Max chars per text when compact; 0 = no cut.",
+            "maximum": 100000,
+            "minimum": 0,
+            "title": "Textlimit",
+            "type": "integer"
+          },
+          "texto": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Texto"
+          },
+          "tribunal": {
+            "anyOf": [
+              {
+                "pattern": "(?i)^[A-Z0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "e.g. 'TRF5'; empty = all.",
+            "title": "Tribunal"
+          },
+          "ufOab": {
+            "anyOf": [
+              {
+                "pattern": "(?i)^[A-Z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "e.g. 'PB'.",
+            "title": "Ufoab"
+          }
+        },
+        "required": [
+          "inicio",
+          "fim"
+        ],
+        "title": "search_communicationsArguments",
+        "type": "object"
+      },
+      "name": "djen_search_comunicacoes",
+      "title": "Search DJEN communications"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Run all saved DJEN searches for one window (max 31 days) and page, merged; items as in djen_search_comunicacoes plus savedSearch. Repeat with pagina+1 while any search has more. A failed search reports error and complete=false (its items are missing). Read-only.",
+      "inputSchema": {
+        "properties": {
+          "compact": {
+            "default": true,
+            "description": "Routing fields + one text copy.",
+            "title": "Compact",
+            "type": "boolean"
+          },
+          "fim": {
+            "description": "YYYY-MM-DD, inclusive.",
+            "format": "date",
+            "title": "Fim",
+            "type": "string"
+          },
+          "formato": {
+            "default": "json",
+            "description": "'json': items. 'linhas' (line per item) or 'resumo' (by category; operative sentence of textLimit chars, default 140): checks + triage text.",
+            "enum": [
+              "json",
+              "linhas",
+              "resumo"
+            ],
+            "title": "Formato",
+            "type": "string"
+          },
+          "inicio": {
+            "description": "YYYY-MM-DD.",
+            "format": "date",
+            "title": "Inicio",
+            "type": "string"
+          },
+          "itens": {
+            "default": 50,
+            "description": "Per search.",
+            "maximum": 50,
+            "minimum": 5,
+            "title": "Itens",
+            "type": "integer"
+          },
+          "meio": {
+            "anyOf": [
+              {
+                "enum": [
+                  "D",
+                  "E"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'D' = Diário, 'E' = eletrônico.",
+            "title": "Meio"
+          },
+          "oabVariants": {
+            "default": true,
+            "description": "true: also OAB suffixes -A -B -E -N -O -S, merged; false: exact numeroOab.",
+            "title": "Oabvariants",
+            "type": "boolean"
+          },
+          "pagina": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Pagina",
+            "type": "integer"
+          },
+          "textLimit": {
+            "default": 1500,
+            "description": "Max chars per text when compact; 0 = no cut.",
+            "maximum": 100000,
+            "minimum": 0,
+            "title": "Textlimit",
+            "type": "integer"
+          },
+          "tribunal": {
+            "anyOf": [
+              {
+                "pattern": "(?i)^[A-Z0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Overrides each search's court.",
+            "title": "Tribunal"
+          }
+        },
+        "required": [
+          "inicio",
+          "fim"
+        ],
+        "title": "search_savedArguments",
+        "type": "object"
+      },
+      "name": "djen_search_saved",
+      "title": "Run the office's saved DJEN searches"
+    }
+  ]
+}

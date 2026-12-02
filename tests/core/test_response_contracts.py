@@ -5,6 +5,7 @@ import re
 from datetime import datetime
 
 import pytest
+from pydantic import TypeAdapter
 
 from jurisync.connectors.eproc import server as eproc
 from jurisync.connectors.esaj import common as esaj_http
@@ -16,7 +17,7 @@ from jurisync.connectors.projudi import server as projudi
 from jurisync.connectors.projudi import tjgo_desk
 from jurisync.connectors.stj import server as stj
 from jurisync.core import ciencia, intimacao
-from jurisync.core.contracts import Ciencia, IntimacaoFields, ListingEnvelope, Party, Truncated
+from jurisync.core.contracts import Ciencia, IntimacaoFields, Listing, Party, Truncated
 from tests.connectors.eproc import fakes as eproc_fakes
 from tests.connectors.eproc import test_eproc_ciencia as eproc_read
 from tests.connectors.eproc import test_eproc_intimacoes as eproc_panel
@@ -30,6 +31,12 @@ from tests.connectors.projudi import test_projudi_real_fixtures as projudi_pages
 from tests.connectors.projudi import test_tjpr as tjpr_desk
 from tests.connectors.stj import test_stj as stj_cpe
 from tests.connectors.stj import test_stj_real_fixtures as stj_pages
+
+CIENCIA = TypeAdapter(Ciencia)
+INTIMACAO_FIELDS = TypeAdapter(IntimacaoFields)
+LISTING = TypeAdapter(Listing[dict[str, object]])
+PARTY = TypeAdapter(Party)
+TRUNCATED = TypeAdapter(Truncated)
 
 
 def offline_session(monkeypatch, connector, session):
@@ -57,13 +64,12 @@ def nonempty_text(value):
 
 
 def check_listing(answer, rows, *, next_call=None):
-    assert ListingEnvelope.__required_keys__ <= answer.keys()
-    assert isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
+    LISTING.validate_python({**answer, "items": rows}, strict=True)
     returned, total, more = answer["returned"], answer["total"], answer["next"]
-    assert type(returned) is int and returned == len(rows)
-    assert total is None or (type(total) is int and total >= returned)
+    assert returned == len(rows)
+    assert total is None or total >= returned
     if more is not None:
-        assert isinstance(more, dict) and more and all(isinstance(key, str) for key in more)
+        assert more
         assert total is None or returned < total
     assert more == next_call
 
@@ -71,7 +77,7 @@ def check_listing(answer, rows, *, next_call=None):
 def check_intimacoes(rows):
     assert rows
     for row in rows:
-        assert IntimacaoFields.__required_keys__ <= row.keys()
+        INTIMACAO_FIELDS.validate_python(row, strict=True)
         assert row["situacao"] in intimacao.SITUATIONS
         end, kind = row["prazoFinal"], row["prazoFinalTipo"]
         iso_date(end)
@@ -91,7 +97,7 @@ def check_intimacoes(rows):
 
 
 def check_ciencia(block):
-    assert isinstance(block, dict) and Ciencia.__required_keys__ <= block.keys()
+    CIENCIA.validate_python(block, strict=True)
     assert block["estado"] in ciencia.STATES
     for key in ("aviso", "motivo"):
         if key in block:
@@ -105,11 +111,10 @@ def check_ciencia(block):
 
 def check_parties(parties, *, require_pole=True):
     assert isinstance(parties, list) and parties
-    required = Party.__required_keys__ if require_pole else Party.__required_keys__ - {"pole"}
     for party in parties:
-        assert isinstance(party, dict) and required <= party.keys()
-        if "pole" in party:
-            assert party["pole"] in ("active", "passive", "other")
+        assert isinstance(party, dict)
+        # Eproc notice queues do not include a pole, though the other party fields have the shared shape.
+        PARTY.validate_python(party if require_pole else {"pole": "other", **party}, strict=True)
         nonempty_text(party["name"])
         for key in ("role", "taxId"):
             if party.get(key) is not None:
@@ -150,9 +155,8 @@ def test_pje_process_and_document_contracts(monkeypatch):
         check_ciencia(answer["ciencia"])
         (document,) = answer["documents"]
         cut = document["truncated"]
-        assert isinstance(cut, dict) and Truncated.__required_keys__ <= cut.keys()
+        TRUNCATED.validate_python(cut, strict=True)
         shown, total, next_offset = cut["shown"], cut["total"], cut["nextOffset"]
-        assert type(shown) is type(total) is type(next_offset) is int
         assert shown == len(document["text"]) and 0 < shown < total == len(source)
         assert offset + shown == next_offset < total
         offset = next_offset
