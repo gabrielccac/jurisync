@@ -12,6 +12,7 @@ session or a login slot. Two bounds keep that from reaching everyone:
 ``JURISYNC_TOOL_THREADS`` is the size of the tools' own pool (anyio's default is 40).
 """
 
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import anyio
@@ -28,7 +29,7 @@ OFFICE_WAIT = 20
 _control: RunVar[anyio.CapacityLimiter] = RunVar("jurisync_control_threads")
 
 
-def control():
+def control() -> anyio.CapacityLimiter:
     """The limiter of the requests' own short work, one per event loop."""
     try:
         return _control.get()
@@ -38,12 +39,12 @@ def control():
         return limiter
 
 
-async def in_control(function, *args):
+async def in_control[Result, *Args](function: Callable[[*Args], Result], *args: *Args) -> Result:
     """``function(*args)`` in a worker thread that tools cannot take."""
     return await anyio.to_thread.run_sync(function, *args, limiter=control())
 
 
-def size_tool_threads():
+def size_tool_threads() -> None:
     """Set how many sync tools run at once in this event loop (the app's lifespan calls it)."""
     wanted = max(1, _env_number("JURISYNC_TOOL_THREADS", TOOL_THREADS, int))
     anyio.to_thread.current_default_thread_limiter().total_tokens = wanted
@@ -52,7 +53,7 @@ def size_tool_threads():
 class OfficeBusy(Exception):
     """The office already runs its share of calls and none ended in time; ``running`` and ``limit`` say how many."""
 
-    def __init__(self, running, limit):
+    def __init__(self, running: int, limit: int) -> None:
         super().__init__(f"{running} calls of this office are already running (limit {limit})")
         self.running = running
         self.limit = limit
@@ -61,23 +62,23 @@ class OfficeBusy(Exception):
 class OfficeCalls:
     """Counts the tool calls in progress per office, across every endpoint of the app, and bounds them."""
 
-    def __init__(self, limit=None, wait=None):
+    def __init__(self, limit: int | None = None, wait: float | None = None) -> None:
         self._limit = limit
         self._wait = wait
         self._running = {}  # tenant id -> calls in progress
         self._ended = {}  # tenant id -> event set when one of its calls ends
 
-    def limit(self):
+    def limit(self) -> int:
         if self._limit is not None:
             return self._limit
         return max(1, _env_number("JURISYNC_OFFICE_MAX_CALLS", OFFICE_MAX_CALLS, int))
 
-    def running(self, tenant=None):
+    def running(self, tenant: str | None = None) -> int:
         """Calls in progress: of one office, or of all of them."""
         return sum(self._running.values()) if tenant is None else self._running.get(tenant, 0)
 
     @asynccontextmanager
-    async def slot(self, tenant):
+    async def slot(self, tenant: str) -> AsyncIterator[None]:
         """Hold one of the office's places for the block; ``OfficeBusy`` when none frees up within the wait."""
         limit = self.limit()
         wait = self._wait if self._wait is not None else _env_number("JURISYNC_OFFICE_WAIT_SECONDS", OFFICE_WAIT)

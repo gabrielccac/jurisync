@@ -6,13 +6,16 @@ import json
 import re
 import secrets
 from collections.abc import Mapping
+from contextvars import ContextVar
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, Any, cast
 from urllib.parse import urlencode
 
 from mcp.server.auth.provider import AuthorizationParams
+from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import RequestBodyLimitMiddleware
+from mcp_types import CallToolResult, InputRequiredResult
 from pydantic import AnyUrl, Field, SecretStr, ValidationError
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse
@@ -20,6 +23,7 @@ from starlette.routing import Route, request_response
 
 from jurisync import customers, portals, registry
 from jurisync.core import cnj
+from jurisync.core.artifacts import ArtifactStore
 from jurisync.core.errors import InputError, NotEnabled, NotFound, NotSupported
 from jurisync.core.filing import (
     FilingAdapter,
@@ -27,11 +31,13 @@ from jurisync.core.filing import (
     FilingDraft,
     FilingService,
     OpaqueId,
+    _FilingStore,
     filing_author_message,
 )
 from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_error, tool_errors
 from jurisync.hosted import access, limits, oauth
-from jurisync.hosted.store import digest
+from jurisync.hosted.store import Store, Tenant, digest
+from jurisync.hosted.vault import Vault
 
 LABEL = "Jurisync Protocolo"
 INSTRUCTIONS = (
@@ -44,7 +50,9 @@ ADAPTERS: Mapping[str, FilingAdapter] = {}
 
 
 class ProtocoloServer(JurisyncServer):
-    async def call_tool(self, name, arguments, context=None):
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
         try:
             return await super().call_tool(name, arguments, context)
         except ToolError as error:
@@ -53,22 +61,23 @@ class ProtocoloServer(JurisyncServer):
             raise
 
 
-def user_ref(vault, tenant, subject):
+def user_ref(vault: Vault, tenant: str, subject: str) -> str:
     return vault.seal(filing_author_message(tenant, subject)) if subject else ""
 
 
 def create_server(
-    store,
-    vault,
-    files,
-    caller,
-    provider,
+    store: Store,
+    vault: Vault,
+    files: ArtifactStore,
+    caller: ContextVar[tuple[Tenant, str] | None],
+    provider: oauth.Provider,
     *,
     offices: access.OfficeCache,
     adapters: Mapping[str, FilingAdapter] | None = None,
-):
+) -> tuple[ProtocoloServer, Route]:
     available = dict(ADAPTERS if adapters is None else adapters)
-    filing = FilingService(store, vault, available, can_file=store.can_file)
+    # The service passes this same Vault back to the Store for snapshot encryption.
+    filing = FilingService(cast(_FilingStore, store), vault, available, can_file=store.can_file)
     server = ProtocoloServer(f"jurisync-{registry.PROTOCOLO}", instructions=INSTRUCTIONS)
 
     def identity():
@@ -273,7 +282,8 @@ def create_server(
         with tool_errors(LABEL):
             _, draft = load_draft(draft_id)
             receipt = filing.check_receipt(draft_id, draft, subject=draft.user)
-            job = store.filing_job(draft.tenant, draft_id)
+            # The job loaded above is retained even when its tenant is removed.
+            job = cast(dict[str, Any], store.filing_job(draft.tenant, draft_id))
             result = {"draftId": draft_id, "status": job["state"]}
             if receipt == "not_submitted":
                 return {**result, "portalReportsNotSubmitted": True}

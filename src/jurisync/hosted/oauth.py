@@ -27,14 +27,17 @@ import logging
 import os
 import secrets
 import time
+from collections.abc import Collection, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    IdentityAssertionParams,
     RefreshToken,
     RegistrationError,
     TokenError,
@@ -42,13 +45,15 @@ from mcp.server.auth.provider import (
 )
 from mcp.server.transport_security import RequestBodyLimitMiddleware
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from pydantic import AnyUrl
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route, request_response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from jurisync.hosted import limits
-from jurisync.hosted.store import MIN_PASSWORD, MfaFailure, client_name, digest
-from jurisync.hosted.throttle import WINDOW, request_address
+from jurisync.hosted.store import MIN_PASSWORD, MfaFailure, Store, client_name, digest
+from jurisync.hosted.throttle import WINDOW, Throttle, request_address
 
 log = logging.getLogger(__name__)
 
@@ -94,18 +99,20 @@ class Pending:
     change_password: bool = False
 
 
-def login_cookie(request_id):
+def login_cookie(request_id: str) -> str:
     """One cookie name per request, so sign-ins started side by side in one browser do not overwrite each other."""
     return LOGIN_COOKIE + hashlib.sha256(request_id.encode("utf-8")).hexdigest()[:16]
 
 
-def redirect_hosts(value):
+def redirect_hosts(value: str | None) -> frozenset[str]:
     """The extra redirect hosts an operator allows, from ``REDIRECT_HOSTS_VAR`` (comma or space separated)."""
     return frozenset(host.strip().lower() for host in (value or "").replace(",", " ").split())
 
 
 class Provider:
-    def __init__(self, store, base_url, issuer=None, allowed_hosts=()):
+    def __init__(
+        self, store: Store, base_url: str, issuer: str | None = None, allowed_hosts: Iterable[str] = ()
+    ) -> None:
         self.store = store
         self.base_url = base_url.rstrip("/")
         # RFC 9207: must be the exact string the metadata document gives as ``issuer``.
@@ -114,7 +121,7 @@ class Provider:
         self._purged = time.monotonic()
         self.store.purge()
 
-    def housekeeping(self):
+    def housekeeping(self) -> None:
         """Drop expired OAuth state from the store, at most once per ``PURGE_EVERY``."""
         now = time.monotonic()
         if now - self._purged >= PURGE_EVERY:
@@ -123,17 +130,17 @@ class Provider:
 
     # Clients
 
-    def refused_redirects(self, client):
+    def refused_redirects(self, client: OAuthClientInformationFull) -> list[str]:
         return [str(uri) for uri in client.redirect_uris or () if not redirect_allowed(uri, self.allowed_hosts)]
 
-    async def get_client(self, client_id):
+    async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         if client_id == FILING_APPROVAL_CLIENT:
             return None  # Internal sign-ins only produce browser approval codes.
         info = await limits.in_control(self.store.client, client_id)
         client = OAuthClientInformationFull.model_validate_json(info) if info else None
         return None if client is None or self.refused_redirects(client) else client
 
-    async def register_client(self, client_info):
+    async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         info = client_info.model_dump_json()
         if len(info) > MAX_CLIENT_INFO:
             raise RegistrationError("invalid_client_metadata", "client metadata is too large")
@@ -148,7 +155,7 @@ class Provider:
 
     # Authorization: park the request, send the browser to the sign-in page
 
-    async def authorize(self, client, params):
+    async def authorize(self, client: OAuthClientInformationFull | SimpleNamespace, params: AuthorizationParams) -> str:
         request_id, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         await limits.in_control(self._park, request_id, browser, client, params)
         _browser_cookie.set((request_id, browser))
@@ -166,7 +173,7 @@ class Provider:
             MAX_PENDING,
         )
 
-    def pending(self, request_id, browser):
+    def pending(self, request_id: str, browser: str | None) -> Pending | None:
         """The parked request, only for the browser that opened ``/authorize`` (it holds the cookie value)."""
         if not request_id or not browser:
             return None
@@ -184,7 +191,17 @@ class Provider:
             bool(user and row["change_password"]),
         )
 
-    def complete(self, request_id, entry, email, tenant, current, address, new_password=None, mfa_code=None):
+    def complete(
+        self,
+        request_id: str,
+        entry: Pending,
+        email: str,
+        tenant: str,
+        current: str,
+        address: str,
+        new_password: str | None = None,
+        mfa_code: str | None = None,
+    ) -> str | MfaFailure | None:
         """Issue the authorization code for a signed-in user and return where to send the browser.
 
         A request is used once: None when it is gone (expired, or completed by a parallel submit).
@@ -224,14 +241,18 @@ class Provider:
             return None
         return construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state, iss=self.issuer)
 
-    async def load_authorization_code(self, client, authorization_code):
+    async def load_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: str
+    ) -> AuthorizationCode | None:
         found = await limits.in_control(self.store.code, authorization_code)
         if found is None:
             return None
         code = AuthorizationCode.model_validate({**found[1], "code": authorization_code})
         return code if code.client_id == client.client_id else None
 
-    async def exchange_authorization_code(self, client, authorization_code):
+    async def exchange_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
+    ) -> OAuthToken:
         return await limits.in_control(self._exchange_code, client.client_id, authorization_code)
 
     def _exchange_code(self, client_id, authorization_code):
@@ -262,7 +283,7 @@ class Provider:
         self.store.save_token(refresh, kind="refresh", expires=now + REFRESH_TTL, **common)
         return OAuthToken(access_token=access, expires_in=ACCESS_TTL, refresh_token=refresh, scope=" ".join(scopes))
 
-    async def load_refresh_token(self, client, refresh_token):
+    async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str) -> RefreshToken | None:
         row = await limits.in_control(self.store.token, refresh_token, "refresh")
         if row is None:
             await limits.in_control(self._revoke_reused, refresh_token)
@@ -278,7 +299,9 @@ class Provider:
             subject=row["subject"],
         )
 
-    async def exchange_refresh_token(self, client, refresh_token, scopes):
+    async def exchange_refresh_token(
+        self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]
+    ) -> OAuthToken:
         return await limits.in_control(self._exchange_refresh, client.client_id, refresh_token, scopes)
 
     def _exchange_refresh(self, client_id, refresh_token, scopes):
@@ -316,7 +339,7 @@ class Provider:
             "token family revoked" if revoke else "recorded only",
         )
 
-    async def load_access_token(self, token):
+    async def load_access_token(self, token: str) -> AccessToken | None:
         row = await limits.in_control(self.store.token, token, "access")
         if row is None:
             return None
@@ -330,10 +353,12 @@ class Provider:
             claims={"tenant": row["tenant"]},
         )
 
-    async def revoke_token(self, token):
+    async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
         await limits.in_control(self.store.delete_pair, token.token)
 
-    async def exchange_identity_assertion(self, client, params):
+    async def exchange_identity_assertion(
+        self, client: OAuthClientInformationFull, params: IdentityAssertionParams
+    ) -> OAuthToken:
         # The SDK's protocol asks for it; the grant (SEP-990) is not enabled here, so the token endpoint never calls it.
         # Same refusal as the SDK's default.
         raise TokenError(
@@ -350,12 +375,12 @@ class BrowserBinding:
     gets the "start again" page.
     """
 
-    def __init__(self, app, provider):
+    def __init__(self, app: ASGIApp, provider: Provider) -> None:
         self.app = app
         self.prefix = f"{provider.base_url}{LOGIN_PATH}?"
         self.secure = "; Secure" if provider.base_url.startswith("https://") else ""
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
@@ -372,7 +397,7 @@ class BrowserBinding:
         finally:
             _browser_cookie.reset(context)
 
-    def cookie(self, location):
+    def cookie(self, location: str) -> str | None:
         binding = _browser_cookie.get()
         if binding is None:
             return None
@@ -389,11 +414,11 @@ class RegistrationLimit:
     """Wraps the SDK's ``/register`` endpoint, which anyone may call: past ``MAX_REGISTRATIONS`` requests in the window,
     an address gets 429 until the window moves on. Every request counts, accepted or refused."""
 
-    def __init__(self, app, throttle):
+    def __init__(self, app: ASGIApp, throttle: Throttle) -> None:
         self.app = app
         self.throttle = throttle
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope["method"] == "POST":
             address = request_address(Request(scope))
             if self.throttle.blocked(address):
@@ -408,7 +433,7 @@ class RegistrationLimit:
         await self.app(scope, receive, send)
 
 
-def reuse_grace():
+def reuse_grace() -> int:
     """Seconds after a rotation during which a reused refresh token is only refused (``REUSE_GRACE_VAR``)."""
     try:
         return max(0, int(os.environ.get(REUSE_GRACE_VAR, "").strip() or REUSE_GRACE))
@@ -416,7 +441,7 @@ def reuse_grace():
         return REUSE_GRACE
 
 
-def redirect_allowed(redirect_uri, allowed_hosts=frozenset()):
+def redirect_allowed(redirect_uri: str | AnyUrl, allowed_hosts: Collection[str] = frozenset()) -> bool:
     """Whether the code may go there: https on Claude's, ChatGPT's or an operator-allowed host, or this machine."""
     parts = urlsplit(str(redirect_uri))
     host = (parts.hostname or "").lower()
@@ -425,7 +450,7 @@ def redirect_allowed(redirect_uri, allowed_hosts=frozenset()):
     )
 
 
-def redirect_target(redirect_uri):
+def redirect_target(redirect_uri: str | AnyUrl) -> tuple[str, bool]:
     """``(what to show, known)``: known for Claude, ChatGPT and this machine; any other host gets the warning."""
     parts = urlsplit(str(redirect_uri))
     host = parts.hostname or ""
@@ -433,7 +458,7 @@ def redirect_target(redirect_uri):
     return shown, redirect_allowed(redirect_uri)
 
 
-def client_label(client_name):
+def client_label(client_name: str | None) -> str:
     name = " ".join("".join(char for char in (client_name or "") if char.isprintable()).split())[:60]
     return f"O aplicativo <strong>“{html.escape(name)}”</strong>" if name else "Um aplicativo sem nome"
 
@@ -522,7 +547,7 @@ EXPIRED = HTMLResponse(
 )
 
 
-def login_routes(provider, throttle, address_throttle):
+def login_routes(provider: Provider, throttle: Throttle, address_throttle: Throttle) -> list[Route]:
     checking = [0]  # password checks running in threads right now
 
     def respond(template, request_id, error, status_code, **fields):
@@ -667,11 +692,11 @@ def login_routes(provider, throttle, address_throttle):
         found = await checked(provider.store.credential, email, str(form.get("password", "")))
         if found is None:
             return page(request_id, entry, "Servidor ocupado. Tente de novo em instantes.", 503)
-        tenant, current = found[0] or (None, None)
-        if tenant is None:
+        if found[0] is None:
             throttle.fail(email)
             address_throttle.fail(address)
             return page(request_id, entry, "E-mail ou senha incorretos.")
+        tenant, current = found[0]
         throttle.clear(email)
         change = bool(form.get("change") or await limits.in_control(provider.store.must_change, email))
         verified = await limits.in_control(provider.store.verify_pending, request_id, email, tenant, current, change)

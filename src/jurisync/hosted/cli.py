@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -33,26 +34,26 @@ from cryptography.exceptions import InvalidTag
 from jurisync import customers, portals, registry
 from jurisync.hosted import access
 from jurisync.hosted import provision as provisioning
-from jurisync.hosted.store import FILING_REFERENCE, Store
+from jurisync.hosted.store import FILING_REFERENCE, Store, Tenant
 from jurisync.hosted.vault import Vault, generate_key, require_tenant_id
 from jurisync.install import credentials_bundle
 from jurisync.install.setup import is_file_variable  # a file on the importing machine; its bytes go into the vault
 from jurisync.paths import user_data
 
 
-def data_dir():
+def data_dir() -> Path:
     return user_data("hosted", "JURISYNC_HOSTED_DIR")
 
 
-def open_store():
+def open_store() -> Store:
     return Store(data_dir() / "store.sqlite")
 
 
-def open_vault():
+def open_vault() -> Vault:
     return Vault.from_config(data_dir() / "vault")
 
 
-def user_mfa(args, say, ask_secret):
+def user_mfa(args: argparse.Namespace, say: Callable[[str], None], ask_secret: Callable[[str], str]) -> None:
     email = args.email.strip().lower()
     try:
         with open_store() as store:
@@ -85,7 +86,7 @@ def _rotation_map(path, description):
     return mapping
 
 
-def vault_rotation(args, say):
+def vault_rotation(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     vault = open_vault()
     if args.action != "prepare" and not vault.has_old_keys:
         raise ValueError("Instale a credencial gerada por 'vault prepare' antes de rotacionar")
@@ -130,7 +131,7 @@ def vault_rotation(args, say):
     say("Credencial gravada no arquivo indicado.")
 
 
-def qr_text(raw):
+def qr_text(raw: bytes) -> str:
     from jurisync.install.setup import qr_text as decode
 
     return decode(io.BytesIO(raw))
@@ -150,13 +151,13 @@ NEVER_HOSTED_SUFFIXES = ("_A3_PIN",)
 AUTH_SUFFIX = "_AUTH"
 
 
-def never_hosted(name, value=""):
+def never_hosted(name: str, value: str = "") -> bool:
     if name.endswith(AUTH_SUFFIX):
         return value.strip().lower() == "a3"
     return name in NEVER_HOSTED or name.endswith(NEVER_HOSTED_SUFFIXES)
 
 
-def wanted_names(portal_keys, customer):
+def wanted_names(portal_keys: Collection[str], customer: str) -> set[str]:
     """The secret names the given portals read, from the customer's portals.toml, plus pinned settings."""
     names = set()
     for key in [key for key in portal_keys if key in SERVICE_NAMES]:
@@ -196,13 +197,13 @@ def wanted_names(portal_keys, customer):
     return {name for name in names if not public(name)}
 
 
-def public_portals(customer):
+def public_portals(customer: str) -> set[str]:
     """The portals ``customer`` declares without a login (method "public")."""
     setups = customers.load_setup(customer) if customer else {}
     return {key for key, setup in setups.items() if setup.method == customers.PUBLIC}
 
 
-def public_portal_name(customer):
+def public_portal_name(customer: str) -> Callable[[str], bool]:
     """A test of whether a variable configures only portals the customer declares without a login (method
     "public"): their user, password, certificate, PIN or TOTP, under the portal's prefix or its system's
     (``ESAJ_A1_P12``), even when [env] lists it or it is a per-portal setting (``TJSP_ESAJ_CERT``), never goes to the
@@ -261,7 +262,12 @@ SETTING_SUFFIXES = (
 )
 
 
-def normalize(values, files, wanted=None, refused=None):
+def normalize(
+    values: Mapping[str, str],
+    files: Mapping[str, bytes],
+    wanted: Collection[str] | None = None,
+    refused: Callable[[str], bool] | None = None,
+) -> tuple[dict[str, str], dict[str, bytes]]:
     """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes.
     ``refused`` (a test on the name) drops a name before anything is read, the per-portal settings too."""
     out_values, out_files = {}, {}
@@ -282,7 +288,9 @@ def normalize(values, files, wanted=None, refused=None):
     return out_values, out_files
 
 
-def missing_groups(portal_keys, customer, values, files):
+def missing_groups(
+    portal_keys: Iterable[str] | None, customer: str, values: Iterable[str], files: Iterable[str]
+) -> dict[str, list[str]]:
     """Per portal, the secret groups (``A|B``) with no member stored; QR names count as their _DATA form."""
     if not portal_keys or not customer:
         return {}
@@ -297,7 +305,7 @@ def missing_groups(portal_keys, customer, values, files):
     return missing
 
 
-def import_bundle(args, say):
+def import_bundle(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         vault = open_vault()
         tenant = require_existing(store, args.tenant)
@@ -330,7 +338,7 @@ def import_bundle(args, say):
         )
 
 
-def keep_renewed(current, values, replace=False):
+def keep_renewed(current: Mapping[str, str], values: Mapping[str, str], replace: bool = False) -> dict[str, str]:
     """``values`` with the vault's ``current`` value of each name the server renews (ADVBOX device id): a bundle
     carries the one the office's machine had, older than the server's. ``replace`` keeps the bundle's."""
     if replace:
@@ -338,7 +346,11 @@ def keep_renewed(current, values, replace=False):
     return {**values, **{name: current[name] for name in access.SERVER_RENEWED if current.get(name)}}
 
 
-def forget_changed_sessions(office, before, after):
+def forget_changed_sessions(
+    office: Tenant,
+    before: tuple[Mapping[str, str], Mapping[str, bytes]],
+    after: tuple[Mapping[str, str], Mapping[str, bytes]],
+) -> None:
     """Drop the session a login keeps on disk (tjnet) when the import changed that portal's credentials. Both
     accounts' files go, the one before the change and the one after: a new CPF must not leave the old one's session
     behind, nor open an old session of its own. ``before``/``after`` are ``(values, files)`` of the vault."""
@@ -351,8 +363,18 @@ def forget_changed_sessions(office, before, after):
 
 
 def merge(
-    vault, office, values, files, say, *, portal_keys=None, check=False, store=None, replace_renewed=False, dropped=None
-):
+    vault: Vault,
+    office: Tenant,
+    values: Mapping[str, str],
+    files: Mapping[str, bytes],
+    say: Callable[[str], None],
+    *,
+    portal_keys: Collection[str] | None = None,
+    check: bool = False,
+    store: Store | None = None,
+    replace_renewed: bool = False,
+    dropped: Callable[[str], bool] | None = None,
+) -> None:
     """Add ``values``/``files`` to the office's vault (a store row); with ``check``, only after each login gets in.
     ``dropped`` (a test on the name, ``public_portal_name``) removes from the vault what an earlier import stored for
     a portal now declared without a login: an office that moved to the public consultation keeps no old password."""
@@ -402,7 +424,17 @@ def merge(
         say(f"Atenção: {portal} ainda precisa de {', '.join(groups)}")
 
 
-def run_check(store, office, portal, values, files, say, ask_code=None, vault=None, no_wait=False):
+def run_check(
+    store: Store | None,
+    office: Tenant,
+    portal: str,
+    values: Mapping[str, str],
+    files: Mapping[str, bytes],
+    say: Callable[[str], None],
+    ask_code: Callable[[tuple[str, ...]], str | None] | None = None,
+    vault: Vault | None = None,
+    no_wait: bool = False,
+) -> bool:
     """Log in to one portal or service with these vault credentials, read as the server reads them; record and print
     the result. ``office`` is the store row; ``ask_code`` answers a code the login mails (``access.check``). With the
     ``vault`` (the credentials are the ones stored in it) the check shares the server's state of refused logins: it
@@ -442,13 +474,13 @@ def run_check(store, office, portal, values, files, say, ask_code=None, vault=No
     return True
 
 
-def forget(office, values, files, portal_keys):
+def forget(office: Tenant, values: Mapping[str, str], files: Mapping[str, bytes], portal_keys: Iterable[str]) -> None:
     with access.tenant_scope(office, values, files):
         for key in portal_keys:
             access.forget(key)
 
 
-def certificate_remove(args, say):
+def certificate_remove(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
@@ -468,7 +500,7 @@ def certificate_remove(args, say):
         say(f"Certificado removido do cofre de {tenant}" + (f" ({', '.join(removed)})." if removed else "."))
 
 
-def portal_list(args, say):
+def portal_list(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
@@ -515,14 +547,16 @@ def portal_list(args, say):
                 say(f"{service:<16} {registry.label(service):<9} {methods[access.PASSWORD]:<16} {'':<9}{status}")
 
 
-def served_now(office, values, files, keys):
+def served_now(
+    office: Tenant, values: Mapping[str, str], files: Mapping[str, bytes], keys: Collection[str]
+) -> set[str]:
     """Which of ``keys`` the server offers this office right now (its profile and the login in its vault)."""
     with access.tenant_scope(office, values, files):
         offered = {name: access.offered_portals(name) for name in {portals.get(key).system for key in keys}}
     return {key for key in keys if key in (offered[portals.get(key).system] or ())}
 
 
-def office_portals(office, values, checks=()):
+def office_portals(office: Tenant, values: Mapping[str, str], checks: Collection[str] = ()) -> list[str]:
     """The office's portals: its customer profile's, else those with a value in its vault or a login check."""
     served = access.served_portals()
     if office["customer"] and (customers.customer_dir(office["customer"]) / "portals.toml").is_file():
@@ -531,7 +565,7 @@ def office_portals(office, values, checks=()):
     return [key for key in served if key in checks or access.portal_names(portals.get(key)) & present]
 
 
-def portal_check(args, say, ask=None):
+def portal_check(args: argparse.Namespace, say: Callable[[str], None], ask: Callable[[str], str] | None = None) -> None:
     """``ask`` (a terminal's ``input``) reads the code a login mails to the lawyer; the code is never recorded."""
 
     def ask_code(emails):
@@ -548,7 +582,7 @@ def portal_check(args, say, ask=None):
             raise SystemExit(1)
 
 
-def portal_remove(args, say):
+def portal_remove(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         vault = open_vault()
         office = require_existing(store, args.tenant)
@@ -563,7 +597,7 @@ def portal_remove(args, say):
         say(f"{config.key}: acesso removido do cofre de {tenant}.")
 
 
-def history(args, say):
+def history(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         tenant = require_existing(store, args.tenant)["id"]
         for row in store.history(tenant, args.limit):
@@ -571,7 +605,7 @@ def history(args, say):
             say(f"{moment}  {row['actor']:<10} {row['action']}" + (f": {row['detail']}" if row["detail"] else ""))
 
 
-def calls(args, say):
+def calls(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         tenant = require_existing(store, args.tenant)["id"]
         for row in store.calls(tenant, args.limit):
@@ -582,14 +616,14 @@ def calls(args, say):
             say(f"{moment}  {row['user'] or '-'}  {row['tool']}  {result}  {row['duration_ms']} ms")
 
 
-def require_existing(store, tenant_id):
+def require_existing(store: Store, tenant_id: str) -> Tenant:
     tenant = store.tenant(tenant_id)
     if tenant is None:
         raise SystemExit(f"Escritório {tenant_id} não existe; crie com: jurisync-hosted tenant add {tenant_id}")
     return tenant
 
 
-def missing_profiles(store):
+def missing_profiles(store: Store) -> list[str]:
     """Offices whose customer profile is not on this machine (JURISYNC_CUSTOMERS_DIR)."""
     return [
         row["id"]
@@ -605,14 +639,14 @@ def missing_profiles(store):
 SHUTDOWN_SECONDS = 90
 
 
-def shutdown_seconds():
+def shutdown_seconds() -> int:
     try:
         return max(1, int(os.environ.get("JURISYNC_SHUTDOWN_SECONDS") or SHUTDOWN_SECONDS))
     except ValueError:
         return SHUTDOWN_SECONDS
 
 
-def serve(args):
+def serve(args: argparse.Namespace) -> None:
     import uvicorn
 
     from jurisync.core.http import enable_request_logging
@@ -653,7 +687,13 @@ def serve(args):
 REPLACE_RENEWED_HELP = "grava o ADVBOX_DEVICE_ID do pacote mesmo quando o servidor já renovou o seu"
 
 
-def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    say: Callable[[str], None] = print,
+    ask_secret: Callable[[str], str] = getpass.getpass,
+    ask: Callable[[str], str] | None = None,
+) -> int:
     parser = argparse.ArgumentParser(prog="jurisync-hosted", description="Servidor remoto do Jurisync.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="cria a pasta de dados e mostra uma chave nova para o cofre")

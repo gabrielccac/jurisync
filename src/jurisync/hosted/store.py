@@ -14,10 +14,11 @@ import secrets
 import sqlite3
 import threading
 import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Self, TypedDict, cast
 
 import pyotp
 from cryptography.exceptions import InvalidTag
@@ -261,7 +262,7 @@ class MfaFailure:
     request_expired: bool = False
 
 
-def totp_step(secret, code, now):
+def totp_step(secret: str, code: str, now: float) -> int | None:
     if not re.fullmatch(r"[0-9]{6}", code):
         return None
     totp = pyotp.TOTP(secret)
@@ -272,17 +273,17 @@ def totp_step(secret, code, now):
     return None
 
 
-def digest(secret):
+def digest(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
-def hash_password(password):
+def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     derived = hashlib.scrypt(password.encode("utf-8"), salt=salt, **SCRYPT)
     return f"scrypt${salt.hex()}${derived.hex()}"
 
 
-def check_password(password, stored):
+def check_password(password: str, stored: str) -> bool:
     try:
         scheme, salt, expected = stored.split("$")
     except ValueError:
@@ -293,7 +294,7 @@ def check_password(password, stored):
     return hmac.compare_digest(derived.hex(), expected)
 
 
-def client_name(info):
+def client_name(info: str | None) -> str:
     """The name an OAuth client registered with ("Claude", "ChatGPT"); empty when it gave none."""
     try:
         return str(json.loads(info or "{}").get("client_name") or "")
@@ -301,8 +302,19 @@ def client_name(info):
         return ""
 
 
+class Tenant(TypedDict):
+    id: str
+    name: str
+    customer: str
+    connectors: list[str]
+    created: int
+    mode: str
+    reason: str
+    require_mfa: int
+
+
 class Store:
-    def __init__(self, path):
+    def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
@@ -344,7 +356,7 @@ class Store:
         connection.execute("pragma query_only = on")
         return connection
 
-    def close(self):
+    def close(self) -> None:
         for connection, lock in (
             (self._db, self._lock),
             (self._reader, self._read_lock),
@@ -353,10 +365,10 @@ class Store:
             with lock:
                 connection.close()
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
     def _migrate(self):
@@ -401,7 +413,7 @@ class Store:
             return self._db.execute(sql, args).fetchall()
 
     @contextmanager
-    def transaction(self):
+    def transaction(self) -> Iterator[None]:
         """Group writes on this connection. BEGIN IMMEDIATE serializes them with writers in other processes."""
         with self._lock, self._db:
             self._db.execute("begin immediate")
@@ -478,17 +490,17 @@ class Store:
 
     def create_filing_job(
         self,
-        tenant,
+        tenant: str,
         *,
-        user,
-        portal,
-        process_hash,
-        process_key_id,
-        idempotency_key,
-        vault=None,
-        process_number=None,
-        author=None,
-    ):
+        user: str,
+        portal: str,
+        process_hash: str,
+        process_key_id: str,
+        idempotency_key: str,
+        vault: Vault | None = None,
+        process_number: str | None = None,
+        author: str | None = None,
+    ) -> dict[str, Any]:
         """Create a draft for the office or return the job already associated with this idempotency key."""
         if not FILING_REFERENCE.fullmatch(user) or not FILING_REFERENCE.fullmatch(process_hash):
             raise ValueError("Filing user and process references must be vault seals")
@@ -546,7 +558,7 @@ class Store:
                 raise ValueError("Filing requires a hosted tenant")
             return self._filing_summary(job)
 
-    def filing_job(self, tenant, job_id):
+    def filing_job(self, tenant: str, job_id: str) -> dict[str, Any] | None:
         rows = self._read("select * from filing_jobs where tenant = ? and id = ?", tenant, job_id)
         return self._filing_summary(rows[0]) if rows else None
 
@@ -565,7 +577,9 @@ class Store:
     def _filing_author_context(tenant, job_id):
         return f"jurisync-filing-author:{tenant}:{job_id}"
 
-    def filing_jobs_for_process(self, tenant, portal, process_number, *, vault):
+    def filing_jobs_for_process(
+        self, tenant: str, portal: str, process_number: str, *, vault: Vault
+    ) -> list[dict[str, Any]]:
         seals = vault.filing_process_seals(tenant, portal, process_number)
         pairs = ", ".join("(?, ?)" for _ in seals)
         values = [item for pair in seals.items() for item in pair]
@@ -588,28 +602,30 @@ class Store:
             )
         return bool(rows)
 
-    def require_filing_available(self, tenant, portal, draft_hash, *, idempotency_key, allow_duplicate):
+    def require_filing_available(
+        self, tenant: str, portal: str, draft_hash: str, *, idempotency_key: str, allow_duplicate: bool
+    ) -> None:
         rows = self._read(FILING_CONFLICTS, tenant, portal, draft_hash, digest(f"{tenant}:{idempotency_key}"))
         self._check_filing_conflicts(rows, allow_duplicate)
 
     def transition_filing_job(
         self,
-        tenant,
-        job_id,
-        state,
+        tenant: str,
+        job_id: str,
+        state: str,
         *,
-        actor,
-        draft_hash=None,
-        receipt_ref=None,
-        confirmation_ref=None,
-        confirmation_expires_at=None,
-        confirmation_key_id=None,
-        replace_confirmation=False,
-        allow_duplicate=False,
-        reconciliation=None,
-        permission_subject=None,
-        clock=time.time,
-    ):
+        actor: str,
+        draft_hash: str | None = None,
+        receipt_ref: str | None = None,
+        confirmation_ref: str | None = None,
+        confirmation_expires_at: float | None = None,
+        confirmation_key_id: str | None = None,
+        replace_confirmation: bool = False,
+        allow_duplicate: bool = False,
+        reconciliation: str | None = None,
+        permission_subject: str | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> dict[str, Any]:
         """Apply and audit a transition. Repeating a submission with the same receipt is idempotent."""
         previous = FILING_PREVIOUS_STATE.get(state)
         if previous is None:
@@ -670,7 +686,7 @@ class Store:
                     if not replace_confirmation and expiry is not None and at < expiry:
                         raise InputError("O rascunho já tem uma confirmação válida.")
                     previous, event = "confirmed", "confirmation_renewed"
-                if at >= confirmation_expires_at:
+                if confirmation_expires_at is not None and at >= confirmation_expires_at:
                     raise InputError("A confirmação expirou. Confirme o rascunho novamente.")
             if job["state"] != previous:
                 raise InputError("O rascunho mudou de estado. Confira o envio antes de tentar novamente.")
@@ -723,7 +739,7 @@ class Store:
                 )
             return self._filing_summary(saved[0])
 
-    def filing_audit(self, tenant, job_id):
+    def filing_audit(self, tenant: str, job_id: str) -> list[dict[str, Any]]:
         rows = self._read(
             "select a.* from filing_audit a join filing_jobs j on j.id = a.job_id "
             "where j.tenant = ? and j.id = ? order by a.id",
@@ -734,10 +750,12 @@ class Store:
 
     # Master key rotation
 
-    def vault_tenants(self):
+    def vault_tenants(self) -> set[str]:
         return {row[0] for row in self._read("select id from tenants union select tenant from filing_jobs")}
 
-    def rotate_vault_tenant(self, vault, tenant, process_map, *, author_map=None):
+    def rotate_vault_tenant(
+        self, vault: Vault, tenant: str, process_map: Mapping[str, str], *, author_map: Mapping[str, str] | None = None
+    ) -> None:
         from jurisync.hosted.access import StoredRefusals
 
         if vault.store_path.resolve() != self.path.resolve():
@@ -819,7 +837,7 @@ class Store:
                 (vault.seal(filing_author_message(tenant, author)), vault.encrypt_secret(context, author), job_id),
             )
 
-    def vault_rotation_pending(self, vault):
+    def vault_rotation_pending(self, vault: Vault) -> bool:
         prefix = vault.key_id + ".%"
         return bool(
             self._read(
@@ -835,7 +853,7 @@ class Store:
             )
         )
 
-    def vault_confirmations_pending(self, vault):
+    def vault_confirmations_pending(self, vault: Vault) -> bool:
         return bool(
             self._read(
                 "select 1 from filing_jobs where state = 'confirmed' and confirmation_ref is not null "
@@ -847,12 +865,21 @@ class Store:
 
     # Tenants and users
 
-    def require_available_tenant_id(self, tenant):
+    def require_available_tenant_id(self, tenant: str) -> None:
         require_tenant_id(tenant)
         if self._run("select 1 from retired_tenant_ids where id = ?", tenant):
             raise ValueError(f"Tenant ID {tenant} is permanently reserved")
 
-    def add_tenant(self, tenant, name, *, customer="", connectors=("pje",), mode="hosted", reason=""):
+    def add_tenant(
+        self,
+        tenant: str,
+        name: str,
+        *,
+        customer: str = "",
+        connectors: Iterable[str] = ("pje",),
+        mode: str = "hosted",
+        reason: str = "",
+    ) -> None:
         """``mode="local"``: an office that stays on its own install; it is remembered here with no connectors."""
         require_tenant_id(tenant)
         if mode not in ("hosted", "local"):
@@ -872,17 +899,25 @@ class Store:
         if not added:
             raise ValueError(f"Tenant ID {tenant} is permanently reserved")
 
-    def tenant(self, tenant):
+    def tenant(self, tenant: str) -> Tenant | None:
         rows = self._read("select * from tenants where id = ?", tenant)
         return self._office(rows[0]) if rows else None
 
     @staticmethod
-    def _office(row):
-        row = dict(row)
-        row["connectors"] = [name for name in row["connectors"].split(",") if name]
-        return row
+    def _office(row: sqlite3.Row) -> Tenant:
+        office = dict(row)
+        office["connectors"] = [name for name in office["connectors"].split(",") if name]
+        return cast(Tenant, office)
 
-    def update_tenant(self, tenant, *, name=None, connectors=None, mode=None, reason=None):
+    def update_tenant(
+        self,
+        tenant: str,
+        *,
+        name: str | None = None,
+        connectors: Iterable[str] | None = None,
+        mode: str | None = None,
+        reason: str | None = None,
+    ) -> None:
         """Change an office's display name, connectors or mode; its users, tokens and vault stay.
 
         A local office never has connectors: setting ``mode="local"`` clears them.
@@ -899,10 +934,10 @@ class Store:
             self._run("update tenants set connectors = ? where id = ?", ",".join(connectors), tenant)
         self._run("update tenants set connectors = '' where id = ? and mode = 'local' and connectors <> ''", tenant)
 
-    def tenants(self):
+    def tenants(self) -> list[Tenant]:
         return [self._office(row) for row in self._read("select * from tenants order by id")]
 
-    def remove_tenant(self, tenant):
+    def remove_tenant(self, tenant: str) -> None:
         with self.transaction():
             self._run("delete from portal_checks where tenant = ?", tenant)
             self._run("delete from login_refusals where tenant = ?", tenant)
@@ -913,7 +948,9 @@ class Store:
             self._run("delete from oauth_pending where verified_tenant = ?", tenant)
             self._run("delete from tenants where id = ?", tenant)
 
-    def add_user(self, email, tenant, password, *, must_change=False, admin=False):
+    def add_user(
+        self, email: str, tenant: str, password: str, *, must_change: bool = False, admin: bool = False
+    ) -> None:
         """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today.
 
         Adding an e-mail that already exists replaces its password (and moves it, when another office is given): as with
@@ -947,12 +984,12 @@ class Store:
             )
             self._end_grants(email)
 
-    def user_tenant(self, email):
+    def user_tenant(self, email: str) -> str | None:
         """The office the user belongs to now; None when there is no such user."""
         rows = self._run("select tenant from users where email = ?", email.strip().lower())
         return rows[0]["tenant"] if rows else None
 
-    def credential(self, email, password):
+    def credential(self, email: str, password: str) -> tuple[str, str] | None:
         """``(tenant id, stored hash)`` when the password matches, else None. Each password update gets a new hash."""
         rows = self._read("select tenant, password from users where email = ?", email.strip().lower())
         if not rows:
@@ -960,23 +997,23 @@ class Store:
             return None
         return (rows[0]["tenant"], rows[0]["password"]) if check_password(password, rows[0]["password"]) else None
 
-    def authenticate(self, email, password):
+    def authenticate(self, email: str, password: str) -> str | None:
         """The user's tenant id when the password matches, else None."""
         found = self.credential(email, password)
         return found[0] if found else None
 
-    def users(self, tenant=None):
+    def users(self, tenant: str | None = None) -> list[dict[str, Any]]:
         sql, args = "select email, tenant, created, admin from users", ()
         if tenant:
             sql, args = sql + " where tenant = ?", (tenant,)
         return [dict(row) for row in self._read(sql + " order by email", *args)]
 
-    def must_change(self, email):
+    def must_change(self, email: str) -> bool:
         """Whether the user has to pick a new password at the next sign-in."""
         rows = self._read("select must_change from users where email = ?", email.strip().lower())
         return bool(rows and rows[0]["must_change"])
 
-    def set_password(self, email, password, *, must_change=False):
+    def set_password(self, email: str, password: str, *, must_change: bool = False) -> None:
         if len(password) < MIN_PASSWORD:
             raise ValueError(f"Use a password of at least {MIN_PASSWORD} characters")
         email, hashed = email.strip().lower(), hash_password(password)
@@ -984,7 +1021,7 @@ class Store:
             self._run("update users set password = ?, must_change = ? where email = ?", hashed, int(must_change), email)
             self._end_grants(email)
 
-    def remove_user(self, email):
+    def remove_user(self, email: str) -> None:
         email = email.strip().lower()
         with self.transaction():
             self._end_grants(email)
@@ -998,7 +1035,7 @@ class Store:
 
     # Jurisync user MFA
 
-    def set_mfa_policy(self, tenant, required):
+    def set_mfa_policy(self, tenant: str, required: bool) -> None:
         with self.transaction():
             changed = self._run(
                 "update tenants set require_mfa = ? where id = ? and mode = 'hosted' and require_mfa != ? returning id",
@@ -1014,7 +1051,7 @@ class Store:
                 self._end_grants(user["email"])
             self.log(tenant, "operador", "política de MFA alterada", "required" if required else "optional")
 
-    def set_user_role(self, email, admin):
+    def set_user_role(self, email: str, admin: bool) -> None:
         with self.transaction():
             changed = self._run(
                 "update users set admin = ?, mfa_epoch = mfa_epoch + 1 where email = ? and admin != ? returning tenant",
@@ -1029,13 +1066,13 @@ class Store:
             self._end_grants(email)
             self.log(changed[0]["tenant"], "operador", "papel do usuário alterado", email)
 
-    def mfa_status(self, email):
+    def mfa_status(self, email: str) -> Literal["suspended", "enrolled", "missing", "optional"]:
         rows = self._read(MFA_POLICY_SQL, email)
         if rows and rows[0]["secret"] is not None:
             return "suspended" if rows[0]["totp_failures"] >= TOTP_ACCOUNT_MAX_FAILURES else "enrolled"
         return "missing" if rows and rows[0]["required"] else "optional"
 
-    def mfa_enrollment(self, email):
+    def mfa_enrollment(self, email: str) -> tuple[str, str, int]:
         rows = self._read(MFA_POLICY_SQL, email)
         if not rows:
             raise ValueError("Usuário desconhecido")
@@ -1051,7 +1088,7 @@ class Store:
     def _mfa_context(tenant, email):
         return "jurisync-mfa:" + json.dumps([tenant, email])
 
-    def enroll_mfa(self, email, enrollment, secret, code):
+    def enroll_mfa(self, email: str, enrollment: tuple[str, str, int], secret: str, code: str) -> list[str]:
         step = totp_step(secret, code.strip(), time.time())
         if step is None:
             raise ValueError("Código de confirmação incorreto. Inicie o cadastro novamente.")
@@ -1075,7 +1112,7 @@ class Store:
             self.log(tenant, "operador", "MFA cadastrado", email)
         return recovery
 
-    def reset_mfa(self, email):
+    def reset_mfa(self, email: str) -> None:
         with self.transaction():
             changed = self._run("update users set mfa_epoch = mfa_epoch + 1 where email = ? returning tenant", email)
             if not changed:
@@ -1201,7 +1238,7 @@ class Store:
 
     # OAuth clients, pending sign-ins, codes and tokens
 
-    def save_client(self, client_id, info_json):
+    def save_client(self, client_id: str, info_json: str) -> None:
         self._run(
             "insert into clients (client_id, info, created) values (?, ?, ?) "
             "on conflict(client_id) do update set info = excluded.info",
@@ -1210,11 +1247,11 @@ class Store:
             int(time.time()),
         )
 
-    def client(self, client_id):
+    def client(self, client_id: str) -> str | None:
         rows = self._read("select info from clients where client_id = ?", client_id)
         return rows[0]["info"] if rows else None
 
-    def prune_clients(self, cap):
+    def prune_clients(self, cap: int) -> int:
         """Past ``cap`` registered clients, forget the oldest ones that hold no live token. Returns how many went."""
         excess = self._run("select count(*) as total from clients")[0]["total"] - cap
         if excess <= 0:
@@ -1231,7 +1268,9 @@ class Store:
             self._run("delete from clients where client_id = ?", row["client_id"])
         return len(idle)
 
-    def save_pending(self, request_id, browser, client_id, client_name, params, ttl, cap):
+    def save_pending(
+        self, request_id: str, browser: str, client_id: str, client_name: str | None, params: str, ttl: float, cap: int
+    ) -> None:
         with self.transaction():
             now = time.time()
             self._run("delete from oauth_pending where expires < ?", now)
@@ -1251,7 +1290,7 @@ class Store:
                 cap,
             )
 
-    def pending(self, request_id):
+    def pending(self, request_id: str) -> sqlite3.Row | None:
         rows = self._read(
             "select p.*, u.password as current from oauth_pending p "
             "left join users u on u.email = p.verified_email and u.tenant = p.verified_tenant "
@@ -1261,7 +1300,9 @@ class Store:
         )
         return rows[0] if rows else None
 
-    def verify_pending(self, request_id, email, tenant, current, change_password=True):
+    def verify_pending(
+        self, request_id: str, email: str, tenant: str, current: str, change_password: bool = True
+    ) -> bool:
         return bool(
             self._run(
                 "update oauth_pending set verified_email = ?, verified_tenant = ?, credential_digest = ?, "
@@ -1280,8 +1321,18 @@ class Store:
         )
 
     def finish_pending(
-        self, request_id, code, tenant, current, record, expires, *, new_password=None, mfa_code=None, address="unknown"
-    ):
+        self,
+        request_id: str,
+        code: str,
+        tenant: str,
+        current: str,
+        record: Mapping[str, Any],
+        expires: float,
+        *,
+        new_password: str | None = None,
+        mfa_code: str | None = None,
+        address: str = "unknown",
+    ) -> bool | MfaFailure:
         email = record["subject"]
         hashed = hash_password(new_password) if new_password is not None else None
         with self.transaction():
@@ -1324,7 +1375,7 @@ class Store:
             self.save_code(code, tenant, record, expires)
             return True
 
-    def save_code(self, code, tenant, record, expires):
+    def save_code(self, code: str, tenant: str, record: Mapping[str, Any], expires: float) -> None:
         """``record["subject"]`` (the user's e-mail) is kept beside the code, so a new password can end it."""
         record = {key: value for key, value in record.items() if key != "code"}
         self._run(
@@ -1336,13 +1387,13 @@ class Store:
             str(record.get("subject") or ""),
         )
 
-    def code(self, code):
+    def code(self, code: str) -> tuple[str, dict[str, Any]] | None:
         rows = self._read("select tenant, record, expires from codes where digest = ?", digest(code))
         if not rows or rows[0]["expires"] < time.time():
             return None
         return rows[0]["tenant"], json.loads(rows[0]["record"])
 
-    def take_code(self, code, client_id):
+    def take_code(self, code: str, client_id: str) -> tuple[str, dict[str, Any]] | None:
         """Consume an unexpired code belonging to this client and return its record to the sole winner."""
         rows = self._run(
             "delete from codes where digest = ? and expires >= ? and json_extract(record, '$.client_id') = ? "
@@ -1354,7 +1405,20 @@ class Store:
         )
         return (rows[0]["tenant"], json.loads(rows[0]["record"])) if rows else None
 
-    def save_token(self, token, *, kind, client_id, tenant, subject, scopes, resource, expires, pair, family=""):
+    def save_token(
+        self,
+        token: str,
+        *,
+        kind: str,
+        client_id: str,
+        tenant: str,
+        subject: str,
+        scopes: Iterable[str],
+        resource: str | None,
+        expires: float,
+        pair: str,
+        family: str = "",
+    ) -> None:
         """``family``: the id every token descending from one sign-in carries, through each rotation; a token saved
         without one starts its own."""
         self._run(
@@ -1372,7 +1436,7 @@ class Store:
             family or pair,
         )
 
-    def token(self, token, kind):
+    def token(self, token: str, kind: str) -> dict[str, Any] | None:
         rows = self._read(
             "select * from tokens where digest = ? and kind = ? "
             "and (kind <> 'access' or exists ("
@@ -1386,7 +1450,7 @@ class Store:
         row["scopes"] = [scope for scope in row["scopes"].split(" ") if scope]
         return row
 
-    def delete_pair(self, token):
+    def delete_pair(self, token: str) -> bool:
         """Revoke a token and the access/refresh token issued with it; whether this call removed them (one statement:
         of two rotations of one refresh token only one gets True)."""
         return bool(
@@ -1396,7 +1460,7 @@ class Store:
             )
         )
 
-    def rotate(self, token):
+    def rotate(self, token: str) -> str | None:
         """Use a refresh token up: its access token goes, and the row stays as ``rotated`` until it expires so a later
         presentation is recognised (``refresh_reuse``). Returns the family for the next pair; None when this call did
         not rotate it (one statement: of two rotations of one refresh token only one gets the family)."""
@@ -1411,7 +1475,7 @@ class Store:
         self._run("delete from tokens where pair = ? and kind = 'access'", rows[0]["pair"])
         return rows[0]["family"]
 
-    def refresh_reuse(self, token, grace, *, revoke=False):
+    def refresh_reuse(self, token: str, grace: float, *, revoke: bool = False) -> dict[str, Any] | None:
         """A refresh token presented again more than ``grace`` seconds after its rotation: maybe a copy in someone
         else's hands, maybe a client that kept the old one. With ``revoke`` every token of its family goes, the live
         ones included; without it the row only becomes ``reused``, so it is reported once. Returns
@@ -1441,7 +1505,7 @@ class Store:
 
     # Audit trail and portal checks
 
-    def log(self, tenant, actor, action, detail=""):
+    def log(self, tenant: str, actor: str, action: str, detail: str = "") -> None:
         self._run(
             "insert into audit (at, tenant, actor, action, detail) values (?, ?, ?, ?, ?)",
             int(time.time()),
@@ -1451,11 +1515,22 @@ class Store:
             detail,
         )
 
-    def history(self, tenant, limit=30):
+    def history(self, tenant: str, limit: int = 30) -> list[dict[str, Any]]:
         rows = self._report("select * from audit where tenant = ? order by id desc limit ?", tenant, limit)
         return [dict(row) for row in rows]
 
-    def log_call(self, tenant, user, connector, tool, error, duration_ms, portal="", reason="", error_code=""):
+    def log_call(
+        self,
+        tenant: str,
+        user: str,
+        connector: str,
+        tool: str,
+        error: str,
+        duration_ms: int,
+        portal: str = "",
+        reason: str = "",
+        error_code: str = "",
+    ) -> None:
         """One line per tool call: who, which tool and portal, how it ended (``reason``: why a login failed;
         ``error_code``: the code of the error the agent got, as in docs/padroes.md, section 5).
 
@@ -1477,11 +1552,13 @@ class Store:
             error_code,
         )
 
-    def calls(self, tenant, limit=30):
+    def calls(self, tenant: str, limit: int = 30) -> list[dict[str, Any]]:
         rows = self._report("select * from calls where tenant = ? order by id desc limit ?", tenant, limit)
         return [dict(row) for row in rows]
 
-    def recent_calls(self, *, tenant="", connector="", portal="", errors=False, limit=100):
+    def recent_calls(
+        self, *, tenant: str = "", connector: str = "", portal: str = "", errors: bool = False, limit: int = 100
+    ) -> list[dict[str, Any]]:
         """The latest calls of every office, narrowed by the filters given."""
         where, args = [], []
         for column, value in (("tenant", tenant), ("connector", connector), ("portal", portal)):
@@ -1494,7 +1571,7 @@ class Store:
         rows = self._report(f"select * from calls{clause} order by id desc limit ?", *args, limit)
         return [dict(row) for row in rows]
 
-    def call_groups(self, since, tenant=""):
+    def call_groups(self, since: float, tenant: str = "") -> list[dict[str, Any]]:
         """The calls since ``since`` (of one office with ``tenant``) counted by SQLite, one row per office, system,
         portal, tool and user: ``chamadas``, ``erros``, ``ultima`` and ``durations``, each call's milliseconds.
 
@@ -1519,7 +1596,7 @@ class Store:
             for row in rows
         ]
 
-    def call_errors(self, since, tenant=""):
+    def call_errors(self, since: float, tenant: str = "") -> dict[str, int]:
         """How many calls since ``since`` failed for each cause (the login reason, else the error type), most first. A
         call refused as busy is not a failure of anything it would have called (``call_groups`` counts it)."""
         return self._counted(
@@ -1530,7 +1607,7 @@ class Store:
             "ok = 0 and error_code != 'busy'",
         )
 
-    def login_results(self, since, tenant=""):
+    def login_results(self, since: float, tenant: str = "") -> dict[str, int]:
         """How many portal logins since ``since`` ended each way: ``ok`` or the reason they failed, most first."""
         return self._counted("logins", "case when reason = '' then 'ok' else reason end", since, tenant)
 
@@ -1548,7 +1625,7 @@ class Store:
         )
         return {row["name"]: row["total"] for row in rows}
 
-    def last_portal_calls(self):
+    def last_portal_calls(self) -> list[dict[str, Any]]:
         """The latest call of each office on each portal that reached it (a call refused as busy did not)."""
         rows = self._report(
             "select * from calls where id in (select max(id) from calls where portal != '' and error_code != 'busy' "
@@ -1556,7 +1633,7 @@ class Store:
         )
         return [dict(row) for row in rows]
 
-    def log_login(self, tenant, portal, reason, duration_ms):
+    def log_login(self, tenant: str, portal: str, reason: str, duration_ms: int) -> None:
         """One line per portal login tried; ``reason`` is empty when it got in."""
         self._run(
             "insert into logins (at, tenant, portal, reason, duration_ms) values (?, ?, ?, ?, ?)",
@@ -1567,10 +1644,10 @@ class Store:
             duration_ms,
         )
 
-    def logins_since(self, at):
+    def logins_since(self, at: float) -> list[dict[str, Any]]:
         return [dict(row) for row in self._report("select * from logins where at >= ?", int(at))]
 
-    def signed_in(self):
+    def signed_in(self) -> list[dict[str, Any]]:
         """Users with a live sign-in, per client (Claude, ChatGPT) and address; never the tokens."""
         rows = self._report(
             "select tenant, subject, tokens.client_id, resource, clients.info, max(expires) as until, "
@@ -1592,7 +1669,7 @@ class Store:
             for row in rows
         ]
 
-    def save_check(self, tenant, portal, ok, message):
+    def save_check(self, tenant: str, portal: str, ok: bool, message: str) -> None:
         self._run(
             "insert into portal_checks (tenant, portal, ok, message, at) values (?, ?, ?, ?, ?) "
             "on conflict(tenant, portal) do update set ok = excluded.ok, message = excluded.message, at = excluded.at",
@@ -1603,18 +1680,28 @@ class Store:
             int(time.time()),
         )
 
-    def checks(self, tenant):
+    def checks(self, tenant: str) -> dict[str, dict[str, Any]]:
         rows = self._read("select portal, ok, message, at from portal_checks where tenant = ?", tenant)
         return {row["portal"]: dict(row) for row in rows}
 
     # What follows a login a portal refused (core.login_refusals), kept here so that it survives a restart
 
-    def refusal(self, tenant, portal):
+    def refusal(self, tenant: str, portal: str) -> dict[str, Any] | None:
         """The row kept for the office's portal, or None. ``signature`` is a sealed mark, never the credentials'."""
         rows = self._read("select * from login_refusals where tenant = ? and portal = ?", tenant, portal)
         return {**dict(rows[0]), "counted": json.loads(rows[0]["counted"])} if rows else None
 
-    def save_refusal(self, tenant, portal, signature, reason, refusals, refused_at, next_at, counted):
+    def save_refusal(
+        self,
+        tenant: str,
+        portal: str,
+        signature: str,
+        reason: str,
+        refusals: int,
+        refused_at: float,
+        next_at: float,
+        counted: Sequence[float],
+    ) -> None:
         self._run(
             "insert into login_refusals (tenant, portal, signature, reason, refusals, refused_at, next_at, counted) "
             "values (?, ?, ?, ?, ?, ?, ?, ?) on conflict(tenant, portal) do update set signature = excluded.signature, "
@@ -1630,10 +1717,10 @@ class Store:
             json.dumps(list(counted)),
         )
 
-    def clear_refusal(self, tenant, portal):
+    def clear_refusal(self, tenant: str, portal: str) -> None:
         self._run("delete from login_refusals where tenant = ? and portal = ?", tenant, portal)
 
-    def reseal_refusal(self, tenant, portal, previous, current):
+    def reseal_refusal(self, tenant: str, portal: str, previous: str, current: str) -> None:
         self._run(
             "update login_refusals set signature = ? where tenant = ? and portal = ? and signature = ?",
             current,
@@ -1642,17 +1729,17 @@ class Store:
             previous,
         )
 
-    def refusals(self, tenant=None):
+    def refusals(self, tenant: str | None = None) -> list[dict[str, Any]]:
         if tenant is None:
             rows = self._report("select * from login_refusals order by tenant, portal")
         else:
             rows = self._read("select * from login_refusals where tenant = ? order by portal", tenant)
         return [{**dict(row), "counted": json.loads(row["counted"])} for row in rows]
 
-    def forget_check(self, tenant, portal):
+    def forget_check(self, tenant: str, portal: str) -> None:
         self._run("delete from portal_checks where tenant = ? and portal = ?", tenant, portal)
 
-    def purge(self):
+    def purge(self) -> None:
         now = time.time()
         self._run("delete from oauth_pending where expires < ?", now)
         self._run("delete from mfa_failures where until <= ?", now)
@@ -1663,7 +1750,7 @@ class Store:
 
     # Hosted filing permissions and snapshots
 
-    def can_file(self, *, tenant, user, portal):
+    def can_file(self, *, tenant: str, user: str, portal: str) -> bool:
         return bool(
             self._read(
                 "select 1 from filing_permissions p join tenants t on t.id = p.tenant "
@@ -1674,7 +1761,7 @@ class Store:
             )
         )
 
-    def set_filing_permission(self, tenant, user, portal, *, allow, user_ref):
+    def set_filing_permission(self, tenant: str, user: str, portal: str, *, allow: bool, user_ref: str) -> None:
         if not FILING_REFERENCE.fullmatch(user_ref):
             raise ValueError("Filing user reference must be a vault seal")
         user = user.strip().lower()
@@ -1706,7 +1793,7 @@ class Store:
                 action = "protocolo concedido" if allow else "protocolo revogado"
                 self.log(tenant, "operador", action, f"{portal} {user_ref}")
 
-    def remember_filing_snapshot(self, tenant, job_id, ciphertext):
+    def remember_filing_snapshot(self, tenant: str, job_id: str, ciphertext: str) -> str:
         """Keep the first snapshot bound to a job even if preparation is retried or races."""
         with self._filing_write() as db:
             db.execute(
@@ -1719,10 +1806,10 @@ class Store:
                 "select ciphertext from filing_snapshots where tenant = ? and job_id = ?", (tenant, job_id)
             ).fetchone()[0]
 
-    def filing_snapshot(self, tenant, job_id):
+    def filing_snapshot(self, tenant: str, job_id: str) -> str | None:
         rows = self._read("select ciphertext from filing_snapshots where tenant = ? and job_id = ?", tenant, job_id)
         return rows[0]["ciphertext"] if rows else None
 
     @staticmethod
-    def filing_snapshot_context(tenant, job_id):
+    def filing_snapshot_context(tenant: str, job_id: str) -> str:
         return f"jurisync-filing-snapshot:{tenant}:{job_id}"
