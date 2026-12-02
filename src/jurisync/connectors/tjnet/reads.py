@@ -58,8 +58,8 @@ def menu_page(session):
     if "<frameset" not in session.home.html.lower():
         return session.home
     page = client.get(session.http, session.portal, session.portal.url(client.MENU), referer=session.home.url)
-    if client.is_login_page(page.html):
-        raise client.TjnetSessionExpired("tjnet sent the session back to the login page")
+    if client.is_expired_page(page.html):
+        raise client.TjnetSessionExpired("tjnet sent the session back to the login or expired-session page")
     return page
 
 

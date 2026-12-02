@@ -398,6 +398,60 @@ class ReadTests(Base):
         http.routes[("GET", client.HOME)] = Response(302, headers={"location": "/portaldoadvogado/"})
         self.assertIsNone(client.refresh(client.PORTAL, session))
 
+    def test_refresh_detects_expiry_even_when_index_wsp_answers_200(self):
+        for expired in (
+            Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=EXEMPLO"}),
+            Response(403),
+        ):
+            with self.subTest(status=expired.status_code):
+                session, http = self.session()
+                http.routes[("GET", client.SEARCH_FORM)] = expired
+                with mock.patch.object(client, "forget_session") as forget:
+                    self.assertIsNone(client.refresh(client.PORTAL, session))
+                forget.assert_called_once_with(client.PORTAL)
+
+    def test_restore_session_drops_disk_file_on_sessao_expirou_and_keeps_it_on_503(self):
+        class CookieJarHttp(FakeHttp):
+            def __init__(self, answers):
+                super().__init__(answers)
+                self.cookies = mock.Mock()
+
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        with mock.patch.dict(os.environ, {"TJNET_SESSION_DIR": folder}):
+            session_path = client.session_file(self.portal)
+            session_path.parent.mkdir(parents=True, exist_ok=True)
+            saved = {
+                "portal": client.PORTAL,
+                "cookies": [
+                    {
+                        "name": "JSESSIONID",
+                        "value": "expirado",
+                        "domain": "www.tjse.jus.br",
+                        "path": "/",
+                        "secure": True,
+                    }
+                ],
+            }
+            session_path.write_text(json.dumps(saved), encoding="utf-8")
+            expired_http = CookieJarHttp(
+                routes({("GET", client.SEARCH_FORM): Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp"})})
+            )
+            self.assertIsNone(client.restore_session(self.portal, http_factory=lambda: expired_http))
+            self.assertFalse(session_path.exists())
+            self.assertTrue(expired_http.closed)
+
+            session_path.write_text(json.dumps(saved), encoding="utf-8")
+            down_http = CookieJarHttp(routes({("GET", client.SEARCH_FORM): Response(503)}))
+            with self.assertRaises(client.TjnetError):
+                client.restore_session(self.portal, http_factory=lambda: down_http)
+            self.assertTrue(session_path.exists())
+            self.assertTrue(down_http.closed)
+
+            ok_http = CookieJarHttp(routes({("GET", client.SEARCH_FORM): Response(text="<form></form>")}))
+            restored = client.restore_session(self.portal, http_factory=lambda: ok_http)
+            self.assertIsNotNone(restored)
+            self.assertEqual(len(ok_http.requests), 2)
+
 
 NUMBER = "0000101-11.2025.8.25.0001"
 API = f"/api/v1/processos/{NUMBER}"
@@ -580,10 +634,41 @@ class ProcessTests(Base):
             process.get_process(session, NUMBER)
 
     def test_a_search_answered_with_the_login_page_is_an_expired_session(self):
+        cases = (
+            (("POST", client.SEARCH), Response(302, headers={"location": client.ENTRY})),
+            (("POST", client.SEARCH), Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=X"})),
+            (("POST", client.SEARCH), Response(403)),
+            (("POST", client.SEARCH), Response(text="<html><body>Sua sessão expirou.</body></html>")),
+            (
+                ("POST", client.SEARCH),
+                Response(content="<html><body>Sua sessão expirou.</body></html>".encode("latin-1")),
+            ),
+            (("POST", client.SEARCH), Response(text="<html><body>Sua sess&atilde;o expirou.</body></html>")),
+            (
+                ("GET", client.SEARCH_FORM),
+                Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=X"}),
+            ),
+            (("GET", client.SEARCH_FORM), Response(403)),
+        )
+        for route, answer in cases:
+            with self.subTest(route=route, status=answer.status_code):
+                answers = api_routes()
+                answers[route] = answer
+                session, _ = self.session(answers)
+                with (
+                    mock.patch.object(client, "forget_session") as forget,
+                    self.assertRaises(client.TjnetSessionExpired),
+                ):
+                    process.get_process(session, NUMBER)
+                forget.assert_called_once_with(client.PORTAL)
+
+    def test_redirect_to_another_host_named_sessao_expirou_is_still_refused(self):
         answers = api_routes()
-        answers[("POST", client.SEARCH)] = Response(302, headers={"location": client.ENTRY})
+        answers[("GET", client.SEARCH_FORM)] = Response(
+            302, headers={"location": "https://evil.example/tjnet/sessaoExpirou.wsp"}
+        )
         session, _ = self.session(answers)
-        with self.assertRaises(client.TjnetSessionExpired):
+        with self.assertRaises(client.UnsafeRequest):
             process.get_process(session, NUMBER)
 
     def test_only_tjse_numbers_are_asked(self):
@@ -652,6 +737,37 @@ class ServerTests(Base):
         self.assertFalse(result.is_error)
         self.assertEqual(len(http.posts(client.LOGIN)), 1)
         self.assertIn("Meus Processos", [entry["label"] for entry in result.structured_content["menu"]])
+
+    def test_expired_session_on_get_process_triggers_new_login_instead_of_unsafe_request(self):
+        expired_http = FakeHttp(
+            routes(
+                {
+                    ("GET", client.SEARCH_FORM): Response(
+                        302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=EXEMPLO"}
+                    )
+                }
+            )
+        )
+        fresh_http = FakeHttp(routes({("POST", client.LOGIN): Response(text=json.dumps(TWO_FACTOR))}))
+        sessions_list = [
+            client.Session(
+                expired_http, self.portal, client.Page(self.portal.url(client.HOME), fixture("synthetic_frameset.html"))
+            ),
+        ]
+
+        def login_or_restore(portal):
+            if sessions_list:
+                return sessions_list.pop(0)
+            return client.login(portal, http_factory=lambda: fresh_http, solve=solved)
+
+        pool = SessionPool(login=login_or_restore, refresh=client.refresh, close=lambda session: session.close())
+        with mock.patch.object(server, "sessions", pool), mock.patch.object(client, "forget_session") as forget:
+            app = server.create_server()
+            with self.assertRaises(ToolError) as raised:
+                asyncio.run(app.call_tool("tjnet_get_process", {"process_number": NUMBER}))
+        self.assertIn("[code_required]", str(raised.exception))
+        self.assertNotIn("is not a page the connector reads", str(raised.exception))
+        forget.assert_called_once_with(client.PORTAL)
 
 
 if __name__ == "__main__":
