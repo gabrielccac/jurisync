@@ -77,21 +77,21 @@ Variáveis: `TJSE_PORTALADV_USERNAME` (o CPF) e `TJSE_PORTALADV_PASSWORD`. Méto
 | `tjnet_download_document(process_number, document_id)` | Salva um documento na pasta compartilhada (`savedAs`). |
 | `tjnet_verify_login_code(code)` | Entrega o código do e-mail ao login que espera por ele. |
 
-### Como o portal é lido (mapeado ao vivo em 01/12/2026)
+### Como o portal é lido (mapeado ao vivo em 01/12/2026; atualizado em 02/12/2026)
 
-- O painel (`index.wsp`) é um frameset: o menu fica em `menu.wsp`. O menu **não tem lista de intimações**: o TJSE
-  publica as intimações no DJEN (use as tools `djen_*`), e os avisos do painel apontam para lá. "Processos
-  Distribuídos" e "Tramitados por Advogado" são relatórios por período que exigem escolher o advogado por nome, e não
-  são lidos.
-- A consulta "Número do Processo" (`POST consultas/respnumprocesso.wsp`, campo `TMP_NPRO`) **não exige reCAPTCHA**: o
-  script do reCAPTCHA está comentado no formulário. A página de resultado pede um código de segurança em imagem para
-  mostrar os movimentos, mas traz o link "Processo Materializado" para
-  `materializacao-api.tjse.jus.br/app/materializacao/<CNJ>/<JWT>`.
+- O painel (`index.wsp`) é um frameset: `cabecalho.wsp` sobre `index2.wsp`, que carrega `menu.wsp` ao lado de
+  `main.wsp`. O menu **não tem lista de intimações**: o TJSE publica as intimações no DJEN (use as tools `djen_*`), e
+  os avisos do painel apontam para lá. "Processos Distribuídos" e "Tramitados por Advogado" são relatórios por período
+  que exigem escolher o advogado por nome, e não são lidos.
+- Ao carregar `main.wsp` (com `Referer: index2.wsp`), o portal gera o JWT OAuth de 12 horas da advogada no servidor,
+  salva-o na sessão e o grava em `sessionStorage.setItem("OAuth Token", '<JWT>')`. Sem abrir `main.wsp` primeiro, a
+  consulta `POST consultas/respnumprocesso.wsp` devolve o link `[Processo Materializado]` com token vazio. O conector lê
+  esse JWT diretamente de `main.wsp` (com fallback na consulta `respnumprocesso.wsp` se `main.wsp` vier sem token) e o
+  guarda até 5 minutos antes de expirar; um 401/403 da API faz uma nova leitura de `main.wsp` e uma nova tentativa.
 - Esse JWT é da advogada, vale 12 horas e serve para **qualquer processo** que a conta vê. Com ele em
   `Authorization: Bearer`, a API JSON que o visualizador do próprio TJSE usa responde: `integracao-legado.tjse.jus.br/
   api/v1/processos/{cnj}` (capa), `/movimentos`, `/partes/{id}`, `/movimentos/{id}/anexos`, e
-  `documento-api.tjse.jus.br/v1/documentos/{hash}` (o arquivo, em geral PDF). O conector faz uma busca por sessão para
-  pegar o token e o guarda até 5 minutos antes de expirar; um 401/403 da API gera uma busca nova e uma nova tentativa.
+  `documento-api.tjse.jus.br/v1/documentos/{hash}` (o arquivo, em geral PDF).
 - Os autos inteiros (`materializacao-api…/v1/materializacoes/{cnj}`) têm limite de 7 pedidos a cada 5 minutos e não
   são usados: os documentos são baixados um a um.
 - Das partes, só saem nome, papel, polo, CPF mascarado (CNPJ inteiro) e advogados; endereço, e-mail, nascimento e

@@ -118,7 +118,7 @@ class PortalTests(Base):
         self.assertEqual(self.portal.login_url, HOST + "/portaldoadvogado/")
         self.assertEqual(self.portal.env_name("USERNAME"), "TJSE_PORTALADV_USERNAME")
         self.assertEqual(registry.of_portal(client.PORTAL).name, "tjnet")
-        self.assertNotIn(self.portal, portals.for_process("0000101-11.2025.8.25.0001"))
+        self.assertNotIn(self.portal, portals.for_process("0000101-00.2025.8.25.0001"))
 
     def test_password_is_the_pages_md5(self):
         self.assertEqual(client.password_hash(PASSWORD), hashlib.md5(PASSWORD.encode()).hexdigest())
@@ -453,7 +453,7 @@ class ReadTests(Base):
             self.assertEqual(len(ok_http.requests), 2)
 
 
-NUMBER = "0000101-11.2025.8.25.0001"
+NUMBER = "0000101-00.2025.8.25.0001"
 API = f"/api/v1/processos/{NUMBER}"
 DOCUMENT = "0f0e0d0c-0b0a-4909-8807-060504030201"
 
@@ -469,6 +469,10 @@ def token(exp=4_000_000_000, user="Fulana"):
 
 def search_page(jwt):
     return Response(text=fixture("synthetic_busca_processo.html").replace("JWT_PLACEHOLDER", jwt))
+
+
+def main_page(jwt):
+    return Response(text=fixture("synthetic_main.html").replace("JWT_PLACEHOLDER", jwt))
 
 
 PROCESS = {
@@ -537,11 +541,12 @@ ATTACHMENTS = [
 ]
 
 
-def api_routes(jwt=None):
+def api_routes(jwt=None, *, main_token=True):
     jwt = jwt or token()
     page = f"<html><body><p>Processo {NUMBER}</p><p>{'Texto da petição inicial. ' * 40}</p></body></html>"
     return routes(
         {
+            ("GET", client.MAIN): main_page(jwt if main_token else ""),
             ("GET", client.SEARCH_FORM): Response(text="<form></form>"),
             ("POST", client.SEARCH): search_page(jwt),
             ("GET", API): Response(text=json.dumps(PROCESS)),
@@ -604,10 +609,20 @@ class ProcessTests(Base):
         )
         self.assertNotIn(f"{API}/movimentos/11/anexos", [item["path"] for item in http.requests])
 
-    def test_one_search_gives_the_token_for_every_read(self):
+    def test_one_main_read_gives_the_token_for_every_read_without_search(self):
         session, http = self.session()
         process.get_process(session, NUMBER)
         process.get_process(session, NUMBER)
+        mains = [item for item in http.requests if item["path"] == client.MAIN]
+        self.assertEqual(len(mains), 1)
+        self.assertEqual(mains[0]["headers"]["Referer"], self.portal.url(client.INDEX2))
+        self.assertEqual(http.posts(client.SEARCH), [])
+
+    def test_falls_back_to_search_when_main_has_empty_oauth_token(self):
+        session, http = self.session(api_routes(main_token=False))
+        process.get_process(session, NUMBER)
+        process.get_process(session, NUMBER)
+        self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 1)
         (search,) = http.posts(client.SEARCH)
         self.assertEqual(search["data"]["TMP_NPRO"], NUMBER)
         self.assertEqual(search["data"]["g-recaptcha-response"], "")
@@ -616,25 +631,126 @@ class ProcessTests(Base):
         session, http = self.session(api_routes(token(exp=1000)))
         client.api_token(session, NUMBER, clock=lambda: 0)
         client.api_token(session, NUMBER, clock=lambda: 1000 - client.TOKEN_MARGIN + 1)
-        self.assertEqual(len(http.posts(client.SEARCH)), 2)
+        self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
         self.assertEqual(client.token_expiry("nao-e-um-jwt"), 0.0)
 
-    def test_a_refused_token_gets_one_new_search(self):
-        answers = api_routes()
-        answers[("GET", API)] = [Response(401), Response(text=json.dumps(PROCESS))]
+    def test_a_refused_token_gets_one_new_main_read(self):
+        first_jwt = token(exp=4_000_000_000, user="Fulana1")
+        second_jwt = token(exp=4_000_003_600, user="Fulana2")
+        for status in (401, 403):
+            with self.subTest(status=status):
+                answers = api_routes(first_jwt)
+                answers[("GET", client.MAIN)] = [main_page(first_jwt), main_page(second_jwt)]
+                answers[("GET", API)] = [Response(status), Response(text=json.dumps(PROCESS))]
+                session, http = self.session(answers)
+                self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+                self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
+                self.assertEqual(http.posts(client.SEARCH), [])
+                api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+                self.assertEqual(api_auths, [f"Bearer {first_jwt}", f"Bearer {second_jwt}"])
+
+    def test_expired_main_token_falls_back_to_search(self):
+        fresh_jwt = token(exp=4_000_000_000, user="Valido")
+        for exp in (0, 100):
+            with self.subTest(exp=exp):
+                expired_jwt = token(exp=exp, user="Vencido")
+                answers = api_routes(fresh_jwt)
+                answers[("GET", client.MAIN)] = main_page(expired_jwt)
+                session, http = self.session(answers)
+                self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+                self.assertEqual(len(http.posts(client.SEARCH)), 1)
+                api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+                self.assertEqual(api_auths, [f"Bearer {fresh_jwt}"])
+
+    def test_repeated_refused_main_token_falls_back_to_search(self):
+        stale_jwt = token(exp=4_000_000_000, user="Recusado")
+        fallback_jwt = token(exp=4_000_003_600, user="Busca")
+        for status in (401, 403):
+            with self.subTest(status=status):
+                answers = api_routes(fallback_jwt)
+                answers[("GET", client.MAIN)] = main_page(stale_jwt)
+                answers[("GET", API)] = [Response(status), Response(text=json.dumps(PROCESS))]
+                session, http = self.session(answers)
+                self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+                self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
+                self.assertEqual(len(http.posts(client.SEARCH)), 1)
+                api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+                self.assertEqual(api_auths, [f"Bearer {stale_jwt}", f"Bearer {fallback_jwt}"])
+
+    def test_commented_or_string_oauth_token_in_main_is_ignored(self):
+        fake_jwt = token(exp=4_000_000_000, user="Exemplo")
+        real_jwt = token(exp=4_000_003_600, user="Real")
+        script_with_noise = (
+            "<html><head>"
+            f"<!-- <script>sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}');</script> -->"
+            "<script>"
+            f"// sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}');\n"
+            f"/* sessionStorage.setItem(\"OAuth Token\",'{fake_jwt}'); */\n"
+            f'var ex1 = \'sessionStorage.setItem("OAuth Token", "{fake_jwt}")\';\n'
+            f"var ex2 = \"sessionStorage.setItem('OAuth Token', '{fake_jwt}')\";\n"
+            f"var ex3 = `sessionStorage.setItem(\"OAuth Token\", '{fake_jwt}')`;\n"
+            f'var ex4 = \'quebra \\\n sessionStorage.setItem("OAuth Token", "{fake_jwt}")\';\n'
+            f"var ex5 = \"quebra \\\r\n sessionStorage.setItem('OAuth Token', '{fake_jwt}')\";\n"
+            "var url = 'https://www.tjse.jus.br';\n"
+            f"sessionStorage.setItem(\"OAuth Token\",'{real_jwt}');\n"
+            "</script></head><body></body></html>"
+        )
+        answers = api_routes(token(exp=4_000_007_200, user="Busca"))
+        answers[("GET", client.MAIN)] = Response(text=script_with_noise)
         session, http = self.session(answers)
         self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
-        self.assertEqual(len(http.posts(client.SEARCH)), 2)
+        self.assertEqual(http.posts(client.SEARCH), [])
+        api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+        self.assertEqual(api_auths, [f"Bearer {real_jwt}"])
+
+    def test_malformed_links_in_search_do_not_break_fallback(self):
+        real_jwt = token(exp=4_000_003_600, user="Busca")
+        answers = api_routes(main_token=False)
+        answers[("POST", client.SEARCH)] = Response(
+            text=(
+                "<html>"
+                '<a href="https://[">quebrado</a>'
+                f'<a href="https://materializacao-api.tjse.jus.br:99999/app/materializacao/{NUMBER}/">porta</a>'
+                f'<a href="https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/{real_jwt}">ok</a>'
+                "</html>"
+            )
+        )
+        session, http = self.session(answers)
+        self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
+        api_auths = [item["headers"]["Authorization"] for item in http.requests if item["path"] == API]
+        self.assertEqual(api_auths, [f"Bearer {real_jwt}"])
 
     def test_a_search_without_the_viewer_link_is_not_found(self):
-        answers = api_routes()
+        answers = api_routes(main_token=False)
         answers[("POST", client.SEARCH)] = Response(text="<html><p>Processo não encontrado</p></html>")
         session, _ = self.session(answers)
         with self.assertRaises(NotFound):
             process.get_process(session, NUMBER)
 
+    def test_a_search_with_an_empty_materializacao_token_is_an_error_not_not_found(self):
+        for href in (
+            f"https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/",
+            f"https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/?origem=2",
+            f"https://materializacao-api.tjse.jus.br/app/materializacao/{NUMBER}/#topo",
+        ):
+            with self.subTest(href=href):
+                answers = api_routes(main_token=False)
+                answers[("POST", client.SEARCH)] = Response(
+                    text=f'<html><a href="{href}">[Processo Materializado]</a></html>'
+                )
+                session, _ = self.session(answers)
+                with self.assertRaises(client.TjnetError):
+                    process.get_process(session, NUMBER)
+
     def test_a_search_answered_with_the_login_page_is_an_expired_session(self):
         cases = (
+            (("GET", client.MAIN), Response(302, headers={"location": client.ENTRY})),
+            (("GET", client.MAIN), Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=X"})),
+            (("GET", client.MAIN), Response(403)),
+            (
+                ("GET", client.MAIN),
+                Response(content="<html><body>Sua sessão expirou.</body></html>".encode("latin-1")),
+            ),
             (("POST", client.SEARCH), Response(302, headers={"location": client.ENTRY})),
             (("POST", client.SEARCH), Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=X"})),
             (("POST", client.SEARCH), Response(403)),
@@ -656,7 +772,7 @@ class ProcessTests(Base):
         )
         for route, answer in cases:
             with self.subTest(route=route, status=answer.status_code):
-                answers = api_routes()
+                answers = api_routes(main_token=(route == ("GET", client.MAIN)))
                 answers[route] = answer
                 session, _ = self.session(answers)
                 with (
@@ -668,6 +784,8 @@ class ProcessTests(Base):
 
     def test_redirect_to_another_host_named_sessao_expirou_is_still_refused(self):
         cases = (
+            (("GET", client.MAIN), "https://evil.example/tjnet/sessaoExpirou.wsp"),
+            (("GET", client.MAIN), "javascript:/tjnet/sessaoExpirou.wsp"),
             (("GET", client.SEARCH_FORM), "https://evil.example/tjnet/sessaoExpirou.wsp"),
             (("GET", client.SEARCH_FORM), "javascript:/tjnet/sessaoExpirou.wsp"),
             (("GET", client.SEARCH_FORM), "https://user:pass@www.tjse.jus.br/tjnet/sessaoExpirou.wsp"),
@@ -676,7 +794,7 @@ class ProcessTests(Base):
         )
         for route, location in cases:
             with self.subTest(route=route, location=location):
-                answers = api_routes()
+                answers = api_routes(main_token=(route == ("GET", client.MAIN)))
                 answers[route] = Response(302, headers={"location": location})
                 session, _ = self.session(answers)
                 with self.assertRaises(client.UnsafeRequest):
@@ -685,7 +803,7 @@ class ProcessTests(Base):
     def test_only_tjse_numbers_are_asked(self):
         session, http = self.session()
         before = len(http.requests)
-        for wrong in ("0000101-11.2025.8.26.0001", "123", "0000101-11.2025.4.05.0001"):
+        for wrong in ("0000101-00.2025.8.26.0001", "123", "0000101-00.2025.4.05.0001"):
             with self.subTest(wrong=wrong), self.assertRaises(InputError):
                 process.get_process(session, wrong)
         with self.assertRaises(InputError):
@@ -706,7 +824,7 @@ class ProcessTests(Base):
             f"http://integracao-legado.tjse.jus.br/api/v1/processos/{NUMBER}",
             f"https://materializacao-api.tjse.jus.br/v1/materializacoes/{NUMBER}",
             f"{client.LEGACY_API}/processos/{NUMBER}/movimentos/12/integras",
-            f"{client.LEGACY_API}/processos/0000101-11.2025.8.26.0001",
+            f"{client.LEGACY_API}/processos/0000101-00.2025.8.26.0001",
             f"{client.LEGACY_API}/processos/{NUMBER}?x=1",
             f"{client.DOCUMENT_API}/documentos/{DOCUMENT}/../x",
             f"https://exemplo.test/api/v1/processos/{NUMBER}",
@@ -725,7 +843,7 @@ class ProcessTests(Base):
             self.assertEqual(block["estado"], ciencia.UNKNOWN)
             self.assertIn("DJEN", block["aviso"])
             saved = process.download_document(session, NUMBER, DOCUMENT)
-            self.assertEqual((saved["saved"], saved["savedAs"]), (True, "00001011120258250001_0f0e0d0c.html"))
+            self.assertEqual((saved["saved"], saved["savedAs"]), (True, "00001010020258250001_0f0e0d0c.html"))
             self.assertEqual(saved["ciencia"]["estado"], ciencia.UNKNOWN)
             self.assertTrue((Path(folder) / saved["savedAs"]).is_file())
 
@@ -753,9 +871,12 @@ class ServerTests(Base):
         expired_http = FakeHttp(
             routes(
                 {
+                    ("GET", client.MAIN): Response(
+                        302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=EXEMPLO"}
+                    ),
                     ("GET", client.SEARCH_FORM): Response(
                         302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=EXEMPLO"}
-                    )
+                    ),
                 }
             )
         )
