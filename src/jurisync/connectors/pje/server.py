@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from pydantic import Field, StringConstraints
 
 from jurisync import customers, portals
-from jurisync.connectors.pje import filing
+from jurisync.connectors.pje import filing, legacy
 from jurisync.connectors.pje.acervo import read_acervo
 from jurisync.connectors.pje.audiencias import read_pauta
 from jurisync.connectors.pje.auth.sessions import auth_method, is_authenticated
@@ -578,8 +578,13 @@ def create_server():
                 "to": expedidoAte,
                 "expedienteId": expedienteId,
             }.items()
-            if value
+            if value is not None
         }
+        with tool_errors("PJe"):  # a wrong filter never costs a login
+            if processNumber is not None and not processNumber.strip():
+                raise InputError("processNumber is empty: give a CNJ number or leave it out")
+            if portals.pje(portal).pje1x:
+                legacy.inbox_filters(portal, filters)
         result = _notifications(
             portal,
             lambda name, session: read_inbox(
