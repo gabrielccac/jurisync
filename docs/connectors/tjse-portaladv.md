@@ -53,10 +53,13 @@ esperado:
 Cada login novo custa um código a uma pessoa. Os cookies da sessão do painel ficam num arquivo privado (0600) por
 escritório e CPF, em `TJNET_SESSION_DIR` ou `~/.cache/jurisync/tjnet` (`tenants/<escritório>/` no servidor), como o
 cache de cookies do PJe. Depois de um restart, `client.open_session` (o login do pool) tenta primeiro esses cookies com
-um GET do painel: se o painel abre, nenhuma senha, CAPTCHA ou código é enviado; se o portal devolve a página de login, o
-arquivo é apagado e segue um login normal; se o portal está fora do ar, o arquivo fica. O `portal check` do operador
-grava a sessão que abriu, então a chamada seguinte do servidor já a usa. `portal remove`, `certificate remove` e um
-novo `portal check` apagam o arquivo.
+um GET do painel e um GET de verificação em `consultas/consultaUnificadaNumProcesso.wsp?tmp.origem=2` (somente leitura:
+observado em 02/12/2026 que `index.wsp` e `menu.wsp` respondem HTTP 200 mesmo com a sessão expirada, enquanto a consulta
+redireciona para `/tjnet/sessaoExpirou.wsp` ou responde HTTP 403): se a consulta abre, nenhuma senha, CAPTCHA ou código
+é enviado; se o portal redireciona para o login/`sessaoExpirou.wsp` ou devolve 403, o arquivo é apagado e segue um
+login normal; se o portal está fora do ar (5xx/rede), o arquivo fica. O `portal check` do operador grava a sessão que
+abriu, então a chamada seguinte do servidor já a usa. `portal remove`, `certificate remove` e um novo `portal check`
+apagam o arquivo.
 
 > **Medido em 01/12/2026:** a sessão continuava aberta 60 minutos depois do login, com leituras no meio. O tempo
 > ocioso máximo e se o TJSE prende a sessão ao IP ou ao navegador ainda não foram medidos.
