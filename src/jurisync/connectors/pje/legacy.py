@@ -18,6 +18,7 @@ from jurisync import portals
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.parsers import response_html
 from jurisync.core import cnj
+from jurisync.core.responses import BUDGET, compact, slice_budget
 
 PANEL_PATH = "Painel/painel_usuario/advogado.seam"
 SEARCH_FORM = "consultarProcessoForm"
@@ -208,8 +209,22 @@ FILTERS = ("from", "to", "processNumber")
 ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # A grid column dedicated to the expedition date ("Data de expedição", "Expedição"), never "Expediente".
 EXPEDITION_HEAD = re.compile(r"expedi[cç][aã]o|expedid[oa]", re.I)
-# The expedition date written inside the "Expediente" cell ("Expedição eletrônica (10/11/2026 14:00:00)").
-EXPEDITION_TEXT = re.compile(r"(?:expedi[cç][aã]o|expedid[oa])\D{0,40}?(\d{2}/\d{2}/\d{4})", re.I)
+# The expedition date written inside the "Expediente" cell: "Expedição eletrônica (10/11/2026 14:00:00)", "expedido
+# em 10/11/2026". Only connective words and ":", "(" or "-" may stand between the label and the date, so the match
+# never crosses a full stop, a ";" or another label ("Expedição sem data. Prazo: 01/01/2020" has none).
+EXPEDITION_TEXT = re.compile(
+    r"(?:expedi[cç][aã]o|expedid[oa])(?:\s+(?:eletr[oô]nica|em|no|na|de|dia)\b|\s*[:(\-])*\s*(\d{2}/\d{2}/\d{4})",
+    re.I,
+)
+# What the shared inbox code adds to each row afterwards (situação, prazo), at its longest: the budget counts it.
+ROW_ADDITIONS = {
+    "situacao": "aguardando_publicacao",
+    "prazoFinal": "0000-00-00",
+    "prazoFinalTipo": "estimado",
+    "cienciaPendente": False,
+}
+ENVELOPE_ROOM = 1_000  # the envelope keys (returned, total, next) the server adds around the answer
+FILTER_NAMES = {"from": "expedidoDe", "to": "expedidoAte", "processNumber": "processNumber"}
 
 
 def _iso_day(value, name):
@@ -223,8 +238,9 @@ def _iso_day(value, name):
 
 def inbox_filters(portal, filters):
     """The filters PJe 1.x applies on the rows it read: ``from``/``to`` (ISO days) and ``processNumber`` (its 20
-    digits). The panel has no search form, so any other key is refused before the portal is opened."""
-    filters = {key: value for key, value in (filters or {}).items() if value}
+    digits, punctuated or not). Pure: the server calls it before any login. A key the panel cannot filter by is
+    refused even with an empty value, and an empty value of a supported key is refused, never read as "no filter"."""
+    filters = {key: value for key, value in (filters or {}).items() if value is not None}
     unsupported = sorted(set(filters) - set(FILTERS))
     if unsupported:
         raise ValueError(
@@ -246,14 +262,16 @@ def expedition_date(columns):
     """The ISO expedition date of a PJe 1.x Intimações row, or None when the row does not show one.
 
     Read from a column whose header names the expedition ("Data de expedição", "Expedição") or, as the 2026 grid
-    has no such column, from the date that follows "Expedição"/"expedido" inside the "Expediente" cell. Other dates
-    (último evento, prazo, ciência) are never taken for it.
+    has no such column, from the date right after "Expedição"/"expedido" inside the "Expediente" cell. Other dates
+    (último evento, prazo, ciência) are never taken for it, nor a day that does not exist (31/02).
     """
     for head, value in columns.items():
         if EXPEDITION_HEAD.search(head) and (day := _date(value)):
             return day
-    match = EXPEDITION_TEXT.search(columns.get("Expediente") or "")
-    return _date(match.group(1)) if match else None
+    for match in EXPEDITION_TEXT.finditer(columns.get("Expediente") or ""):
+        if day := _date(match.group(1)):
+            return day
+    return None
 
 
 def _matches(row, wanted):
@@ -266,27 +284,42 @@ def _matches(row, wanted):
 
 
 def _filter_rows(rows, wanted, complete):
-    """The rows that match ``wanted``, the filtered total (None when pages were left unread) and a note."""
+    """The rows that match ``wanted``, their total (None when it cannot be known) and the notes for the user."""
     kept = [row for row in rows if _matches(row, wanted)]
-    notes = [f"Filtered by {', '.join(sorted(wanted))} on the rows read (PJe 1.x has no inbox search)."]
+    used = ", ".join(FILTER_NAMES[key] for key in FILTERS if key in wanted)
+    notes = [f"Filtro ({used}) aplicado pelo jurisync sobre as linhas lidas: o PJe 1.x não tem busca de expedientes."]
+    total = len(kept)
     if not complete:
+        total = None
         notes.append(
-            f"The bucket was not read whole ({len(rows)} rows on its first page): the filter saw only those, so "
-            "total is unknown."
+            f"A caixa não foi lida inteira ({len(rows)} linhas na primeira página): o filtro viu só essas linhas, "
+            "por isso o total é desconhecido."
         )
     undated = sum(1 for row in kept if row["expedidoEm"] is None)
     if undated and ("from" in wanted or "to" in wanted):
-        notes.append(f"{undated} row(s) show no expedition date and are kept (expedidoEm null): check them by hand.")
-    return kept, (len(kept) if complete else None), " ".join(notes)
+        total = None
+        notes.append(
+            f"{undated} linha(s) sem data de expedição legível foram mantidas (expedidoEm nulo) e podem estar fora "
+            "do período: confira-as. Por isso o total é desconhecido."
+        )
+    return kept, total, notes
+
+
+def _fit(rows, result):
+    """The first rows that fit the answer budget (``core.responses.BUDGET``) next to the rest of ``result``."""
+    reserve = len(compact(result)) + ENVELOPE_ROOM
+    shown = slice_budget([{**row, **ROW_ADDITIONS} for row in rows], reserve=reserve, budget=BUDGET)
+    return rows[: len(shown)]
 
 
 def read_inbox(session, portal, *, bucket=None, filters=None):
     """The rows of one Intimações bucket. Opening it does not notify anyone; no row is confirmed.
 
     ``filters`` (``from``/``to`` expedition days and ``processNumber``) are applied here on the rows read, as the
-    PJe 1.x panel has no inbox search: ``complete`` still says whether the bucket was read whole, ``returned`` counts
-    the rows kept and ``total`` is the filtered count, or None when pages were left unread. A row without a
-    readable expedition date is kept under a date filter and named in ``note``.
+    PJe 1.x panel has no inbox search: ``complete`` says whether the bucket was read and given whole, ``returned``
+    counts the rows given and ``total`` the rows that match, or None when that cannot be known (pages left unread,
+    or rows without a readable expedition date under a date filter, which are kept). Rows past the answer budget
+    are left out. ``note`` tells the user, in Portuguese.
     """
     config = portals.pje(portal)
     wanted = inbox_filters(portal, filters)
@@ -311,28 +344,46 @@ def read_inbox(session, portal, *, bucket=None, filters=None):
     grid = parse_grid(html)
     pending = chosen["label"].endswith("/ Pendentes")
     rows = [{**row, "expedidoEm": expedition_date(row["columns"]), "pending": pending} for row in grid["rows"]]
-    total = grid["total"] if grid["total"] is not None else chosen["count"]
-    complete = len(rows) >= total
+    bucket_total = grid["total"] if grid["total"] is not None else chosen["count"]
+    complete = len(rows) >= bucket_total
+    kept, total, notes = _filter_rows(rows, wanted, complete) if wanted else (rows, bucket_total, [])
     inbox = {
         "path": chosen["label"],
         "total": total,
         "pages": 1,
-        "returned": len(rows),
+        "returned": len(kept),
         "complete": complete,
-        "changedWhileReading": len(rows) > total,
-        "rows": rows,
+        "changedWhileReading": len(rows) > bucket_total,
+        "rows": [],
     }
     result = {"success": True, "portal": portal, "bucket": brief, "inboxes": [inbox], "complete": complete}
-    if not wanted:
-        return result
-    kept, filtered_total, note = _filter_rows(rows, wanted, complete)
-    inbox.update(rows=kept, returned=len(kept), total=filtered_total, bucketTotal=total)
-    return {**result, "total": filtered_total, "note": note}
+    if wanted:
+        inbox["bucketTotal"] = bucket_total
+        result["total"] = total
+    cut = (
+        f"Resposta cortada no limite de {BUDGET} caracteres: {{shown}} de {len(kept)} linhas. Restrinja com "
+        "expedidoDe/expedidoAte ou processNumber para ver as demais."
+    )
+    shown = _fit(kept, {**result, "note": " ".join([*notes, cut])})
+    if len(shown) < len(kept):
+        notes.append(cut.format(shown=len(shown)))
+        inbox["complete"] = result["complete"] = False
+    inbox.update(rows=shown, returned=len(shown))
+    if notes:
+        result["note"] = " ".join(notes)
+    return result
 
 
 def _date(value):
+    """The ISO day of the first DD/MM/AAAA in ``value``, or None (also for a day that does not exist, 31/02)."""
     match = DATE.search(value or "")
-    return f"{match.group(3)}-{match.group(2)}-{match.group(1)}" if match else None
+    if not match:
+        return None
+    day, month, year = (int(part) for part in match.groups())
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
 
 
 def parse_acervo_grid(html):
