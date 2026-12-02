@@ -18,14 +18,17 @@ def fake_browser(marker, release=None, *, fail=False, hang=False, consume_memory
     chrome = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(90)"], start_new_session=sys.platform == "linux"
     )
-    Path(marker).write_text(f"{os.getpid()} {chrome.pid}", encoding="ascii")
+    marker = Path(marker)
+    ready = marker.with_suffix(".tmp")
+    ready.write_text(f"{os.getpid()} {chrome.pid}", encoding="ascii")
+    ready.replace(marker)
     if fail:
         from jurisync.core.session_pool import LoginRejected
 
         raise LoginRejected("eproc rejected the OTP", reason="otp_refused")
     memory = bytearray(100 * 1024**2) if consume_memory else b""
     if hang:
-        time.sleep(90)
+        time.sleep(300)
     if release is not None:
         while not Path(release).exists():
             time.sleep(0.02)

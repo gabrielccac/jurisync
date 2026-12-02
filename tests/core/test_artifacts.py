@@ -135,6 +135,26 @@ def test_parser_timeout_kills_the_child_and_discards_staging(tmp_path, monkeypat
     assert not list(tmp_path.glob("*/*/file"))
 
 
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        (OSError("synthetic launch failure"), "Could not start PDF validation"),
+        (subprocess.CompletedProcess([], 0, stdout=b"unexpected"), "resource budget or failed"),
+    ],
+)
+def test_pdf_validator_failure_discards_staging(tmp_path, monkeypatch, outcome, message):
+    def run(_args, **_kwargs):
+        if isinstance(outcome, OSError):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(subprocess, "run", run)
+    files = artifacts.ArtifactStore(tmp_path)
+    with pytest.raises(artifacts.PDFValidationFailed, match=message):
+        files.put("office-a", "P1.pdf", BytesIO(make_pdf()))
+    assert not list(tmp_path.glob("*/*/file"))
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="The worker sets RLIMIT_AS on Linux")
 def test_pdf_worker_rejects_allocation_over_its_memory_limit(tmp_path, monkeypatch):
     run = subprocess.run
