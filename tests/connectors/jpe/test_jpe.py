@@ -738,6 +738,11 @@ class LiveShapeTests(unittest.TestCase):
         self.assertEqual(len(http.posted()), 1)
         numbers = [item["tjNumber"] for item in result["processes"]]
         self.assertEqual(len(numbers), len(set(numbers)))
+        filtered = process.list_processes(session, "000301")
+        self.assertGreater(filtered["returned"], 0)
+        self.assertIsNone(filtered["total"])
+        self.assertEqual(filtered["portalTotal"], 3)
+        self.assertIsNone(filtered["next"])
 
     def test_ajax_tab_switch_sits_on_the_shifted_table(self):
         html = (

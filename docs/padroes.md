@@ -59,12 +59,14 @@ Objetos (português para o domínio jurídico, inglês para o resto): `intimacoe
 prazo: caixa, expedientes, comunicações pendentes), `publicacoes` (diário), `comunicacoes` (DJEN), `counters`,
 `processes`, `process`, `documents`, `document`, `tasks`, `customers`, `members`, `files`, `folders`.
 
-Itens de `<sistema>_list_intimacoes`: PJe (JSF e PJe-JT), Eproc, e-SAJ, Projudi e STJ devolvem `situacao` e
-`prazoFinal` de `jurisync.core.intimacao` (`aguardando_ciencia`, `aguardando_publicacao`, `prazo_correndo`, `prazo_vencido`,
-`sem_prazo`, `respondido`, `desconhecida`), e sem filtro a lista traz o que pede atenção: aguardando ciência, aguardando
-publicação e prazo correndo. Um expediente do PJe, uma intimação do Eproc, do e-SAJ ou do Projudi é o mesmo item para o
-advogado; o portal muda, a leitura não. Tucujuris, JPe e tjnet ainda não migraram: as listas saem no formato do
-portal (Tucujuris por `situacao` `naolidas`/`lidas`, JPe por status, tjnet com as colunas da página).
+Itens de `<sistema>_list_intimacoes`: PJe (JSF e PJe-JT), Eproc, e-SAJ, Projudi, STJ e JPe devolvem `situacao`,
+`prazoFinal`, `prazoFinalTipo` e `cienciaPendente`. As situações de `jurisync.core.intimacao` são `aguardando_ciencia`,
+`aguardando_publicacao`, `prazo_correndo`, `prazo_vencido`, `sem_prazo`, `respondido` e `desconhecida`.
+Sem filtro, PJe, Eproc, e-SAJ, Projudi e STJ retornam os itens que pedem atenção (aguardando ciência, aguardando
+publicação e prazo correndo). O JPe lista uma fila por chamada, com `status` padrão `pendentes_leitura`. Para processos no
+JPe, `total` conta os resultados que correspondem à busca e `portalTotal` informa a contagem original do portal quando
+há `query`. O Tucujuris usa `situacao` `naolidas`/`lidas`. No TJSE, consulte intimações pelas tools do DJEN e use
+`tjnet_get_process` para consultar um processo por número.
 
 Renomear uma tool mantém o nome antigo em `jurisync.core.names.ALIASES`: aceito em `tools/call` (local e
 hospedado, inclusive na checagem de concessão de escrita), fora do `tools/list`. Remover um alias depende de decisão do

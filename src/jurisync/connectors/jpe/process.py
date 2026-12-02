@@ -17,18 +17,26 @@ that does not have the expected shape fails the read with ``NotRecognized`` inst
 
 import hashlib
 import re
+from datetime import datetime
 
 from jurisync.connectors.jpe import client, parsers
-from jurisync.core import ciencia
+from jurisync.core import ciencia, intimacao
 from jurisync.core.document_text import extract_document_text
 from jurisync.core.documents import validate_document_ids
 from jurisync.core.documents_dir import save_document
 from jurisync.core.errors import NotFound
 from jurisync.core.redaction import mask_cpf
-from jurisync.core.responses import capped_text
+from jurisync.core.responses import capped_text, iso, listing
 
 MAX_TEXT_CHARACTERS = 60_000
 STATUSES = tuple(parsers.COMMUNICATION_MENU)
+NOTICE_SITUATIONS: dict[str, intimacao.Situation] = {
+    "pendentes_leitura": intimacao.AWAITING_CIENCIA,
+    "pendentes_manifestacao": intimacao.RUNNING,
+    "lidas": intimacao.UNKNOWN,
+    "manifestadas": intimacao.ANSWERED,
+    "sem_manifestacao": intimacao.EXPIRED,
+}
 MAX_PAGES = 20  # 10 rows a page: 200 processes
 CIENCIA_GIVEN = (
     "Este processo tinha comunicação pendente de leitura no JPe: abrir o documento pode ter registrado a ciência e "
@@ -102,22 +110,33 @@ def communications(session, status="pendentes_leitura"):
     table = parsers.find_grid(page.html, ("processo cnj",), ("processo",))
     if table is None:
         if re.search(r"nenhum (resultado|registro)", parsers.norm(parsers.text_of(parsers.soup_of(page.html)))):
-            return {"status": status, "count": 0, "total": 0, "complete": True, "communications": []}
+            return listing([], key="communications", total=0, status=status, count=0, complete=True)
         raise NotRecognized(f"JPe '{status}' page has no comunicações grid the connector recognizes")
     items = []
     for values, _row in parsers.grid_rows(table):
         item = parsers.keyed(values)
         if isinstance(item.get("urgent"), str):
             item["urgent"] = parsers.norm(item["urgent"]) in ("sim", "s", "true")
+        # The deadline column can show a period instead of an actual date.
+        deadline = iso(item.get("deadline"))
+        if deadline:
+            try:
+                datetime.fromisoformat(deadline)
+            except ValueError:
+                deadline = None
+        item.update(intimacao.fields(NOTICE_SITUATIONS[status], deadline, "portal"))
+        item["cienciaPendente"] = status == "pendentes_leitura"
         items.append(item)
     total = parsers.result_total(table)
-    return {
-        "status": status,
-        "count": len(items),
-        "total": total if total is not None else len(items),
-        "complete": total is None or total <= len(items),
-        "communications": items,
-    }
+    complete = _last_page(parsers.pager(table)) and (total is None or total <= len(items))
+    return listing(
+        items,
+        key="communications",
+        total=len(items) if complete else total,
+        status=status,
+        count=len(items),
+        complete=complete,
+    )
 
 
 def pending_reading(session):
@@ -202,8 +221,8 @@ def my_processes(session):
 
 
 def list_processes(session, query=None):
-    items, total, paged = my_processes(session)
-    complete = paged and (total is None or total <= len(items))
+    items, portal_total, paged = my_processes(session)
+    complete = paged and (portal_total is None or portal_total <= len(items))
     if query:
         needle, wanted = parsers.norm(query), digits(query)
         items = [
@@ -212,8 +231,16 @@ def list_processes(session, query=None):
             if (wanted and (wanted in digits(item.get("number")) or wanted in digits(item.get("tjNumber"))))
             or needle in parsers.norm(" ".join(str(value) for value in item.values()))
         ]
-    # "complete" is about the portal's list: a filter applied here narrows a complete list, it does not cut it.
-    return {"count": len(items), "total": total, "complete": complete, "query": query or None, "processes": items}
+    # A local filter cannot count matches on portal pages we did not read.
+    return listing(
+        items,
+        key="processes",
+        total=len(items) if complete else (None if query else portal_total),
+        count=len(items),
+        complete=complete,
+        query=query or None,
+        **({"portalTotal": portal_total} if query else {}),
+    )
 
 
 def _view_control(row):
