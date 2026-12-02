@@ -151,8 +151,6 @@ def credential_failure(html):
         return "blocked", "The SSO refused the account itself (disabled or locked); ask the court's support" + quoted
     if any(marker in text for marker in WRONG_CREDENTIALS):
         return "credentials", "The portal rejected the username/password" + quoted
-    if has_account_action_form(soup):
-        return "unknown", "The SSO requires a manual account action before the login can finish" + quoted
     if any(marker in text for marker in ("captcha", "aws waf", "access denied")):
         return "waf", "The credential response looks like a WAF/challenge page" + quoted
     if alert and any(marker in text for marker in FLOW_ERRORS):
@@ -162,6 +160,8 @@ def credential_failure(html):
             "The SSO took the password but the court answered with its JBoss HTTP 401 page: the lawyer is probably not "
             "registered in this PJe; ask the court for the registration. Retrying will not help" + quoted
         )
+    if has_account_action_form(soup):
+        return "unknown", "The SSO requires a manual account action before the login can finish" + quoted
     if alert:
         return "unknown", "The SSO answered with an error that is not a password refusal" + quoted
     return "unknown", "The portal returned no OTP form and no SSO alert; the login page may have changed"

@@ -402,3 +402,16 @@ def test_held_token_with_a_signer_takes_no_lock(monkeypatch):
     signer = object()
     with a3.held_token(signer) as token:
         assert token is signer
+
+
+def test_credential_failure_keeps_waf_and_flow_precedence_over_account_action_form():
+    action_form = '<form id="kc-passwd-update-form" action="/update"></form>'
+    flow_html = f'<span class="kc-feedback-text">Session expired. Please login again.</span>{action_form}'
+    waf_html = f'<span class="kc-feedback-text">Access denied</span>{action_form}'
+    plain_action_html = f"<html><body>{action_form}</body></html>"
+
+    assert keycloak.credential_failure(flow_html)[0] == "flow"
+    assert keycloak.credential_failure(waf_html)[0] == "waf"
+    kind, message = keycloak.credential_failure(plain_action_html)
+    assert kind == "unknown"
+    assert "manual account action" in message
