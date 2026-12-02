@@ -22,7 +22,7 @@ from typing import Literal
 import pyotp
 from cryptography.exceptions import InvalidTag
 
-from jurisync.core.errors import InputError
+from jurisync.core.errors import InputError, NotEnabled
 from jurisync.core.filing import filing_author_message
 from jurisync.hosted.throttle import WINDOW
 from jurisync.hosted.vault import Vault, require_tenant_id
@@ -208,14 +208,10 @@ create table if not exists filing_permissions (
     tenant text not null,
     email text not null,
     portal text not null,
+    user_ref text not null,
     primary key (tenant, email, portal),
     foreign key (tenant, email) references users(tenant, email) on delete cascade
 );
-create trigger if not exists revoke_filing_permissions_on_move before update of tenant on users
-when old.tenant <> new.tenant
-begin
-    delete from filing_permissions where tenant = old.tenant and email = old.email;
-end;
 create table if not exists filing_snapshots (
     job_id text primary key references filing_jobs(id),
     tenant text not null references tenants(id) on delete cascade,
@@ -425,6 +421,26 @@ class Store:
 
     def _migrate_filing(self):
         with self._filing_write() as db:
+            permissions = {row["name"] for row in db.execute("pragma table_info(filing_permissions)")}
+            if "user_ref" not in permissions:
+                db.execute("alter table filing_permissions add column user_ref text")
+                # Legacy grants did not store an opaque reference on the row.
+                db.execute("update filing_permissions set user_ref = lower(hex(randomblob(16)))")
+            db.execute("drop trigger if exists revoke_filing_permissions_on_move")
+            for name, action, condition in (
+                ("move", "update of tenant", "when old.tenant <> new.tenant"),
+                ("delete", "delete", ""),
+            ):
+                db.execute(f"""
+                    create trigger if not exists audit_filing_permissions_on_{name} before {action} on users
+                    {condition}
+                    begin
+                        insert into audit (at, tenant, actor, action, detail)
+                        select unixepoch(), tenant, 'operador', 'protocolo revogado', portal || ' ' || user_ref
+                        from filing_permissions where tenant = old.tenant and email = old.email;
+                        delete from filing_permissions where tenant = old.tenant and email = old.email;
+                    end
+                """)
             columns = {row["name"] for row in db.execute("pragma table_info(filing_jobs)")}
             if "process_key_id" not in columns:
                 db.execute("alter table filing_jobs add column process_key_id text")
@@ -591,6 +607,7 @@ class Store:
         replace_confirmation=False,
         allow_duplicate=False,
         reconciliation=None,
+        permission_subject=None,
         clock=time.time,
     ):
         """Apply one allowed transition and record who made it. A stale, missing or invalid transition is an error."""
@@ -618,7 +635,10 @@ class Store:
         ):
             raise ValueError("Invalid filing confirmation key ID")
         if reconciliation is not None:
-            if state != "failed" or reconciliation not in ("portal_not_submitted", "human_not_submitted"):
+            if (state, reconciliation) not in (
+                ("failed", "human_not_submitted"),
+                ("submitted", "portal_receipt"),
+            ):
                 raise ValueError("Invalid filing reconciliation")
             previous = "ambiguous"
         with self._filing_write() as db:
@@ -629,6 +649,16 @@ class Store:
             ).fetchone()
             if job is None:
                 raise ValueError("Filing job missing or transition invalid for its current state")
+            if (
+                permission_subject is not None
+                and not db.execute(
+                    "select 1 from filing_permissions where tenant = ? and email = ? and portal = ?",
+                    (tenant, permission_subject, job["portal"]),
+                ).fetchone()
+            ):
+                raise NotEnabled("Usuário sem permissão para protocolar neste escritório e portal.")
+            if reconciliation == "portal_receipt" and job["state"] == "submitted" and job["receipt_ref"] == receipt_ref:
+                return dict(job)
             event = state
             if state == "confirmed" and confirmation_ref is not None:
                 at = clock()
@@ -1643,11 +1673,12 @@ class Store:
                 raise ValueError("Usuário não pertence a este escritório hospedado.")
             if allow:
                 changed = self._run(
-                    "insert into filing_permissions (tenant, email, portal) values (?, ?, ?) "
+                    "insert into filing_permissions (tenant, email, portal, user_ref) values (?, ?, ?, ?) "
                     "on conflict do nothing returning 1",
                     tenant,
                     user,
                     portal,
+                    user_ref,
                 )
             else:
                 changed = self._run(

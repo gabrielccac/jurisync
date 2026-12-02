@@ -106,8 +106,8 @@
   },
   {
     "name": "protocolo_create_confirmacao",
-    "title": "Confirmar rascunho de protocolo",
-    "description": "Issue a one-time token. Show the complete summary to the lawyer and wait for explicit approval to submit.\n\n        Cost: Verifies the portal draft.\n        Answer: Process, court, type, files with names, pages and short SHA-256, token and expiry (Unix seconds).",
+    "title": "Solicitar aprovação de rascunho de protocolo",
+    "description": "Get the draft summary and a link where the lawyer signs in and approves submission.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and approval link.",
     "inputSchema": {
       "properties": {
         "draft_id": {
@@ -123,16 +123,16 @@
       "type": "object"
     },
     "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": true
     }
   },
   {
     "name": "protocolo_update_confirmacao",
-    "title": "Renovar confirmação de protocolo",
-    "description": "Renew a lost or expired token. Show the complete summary and wait for the lawyer's explicit approval.\n\n        Cost: Verifies the portal draft and invalidates the previous token.\n        Answer: Complete review summary, new one-time token and expiry (Unix seconds).",
+    "title": "Solicitar renovação da aprovação de protocolo",
+    "description": "Get a review link for the lawyer to approve a replacement for a lost or expired token.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and renewal link.",
     "inputSchema": {
       "properties": {
         "draft_id": {
@@ -148,9 +148,9 @@
       "type": "object"
     },
     "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": true
     }
   },
@@ -166,7 +166,7 @@
           "type": "string"
         },
         "confirmation_token": {
-          "description": "One-time token issued for this draft.",
+          "description": "One-time token supplied by the approving lawyer.",
           "format": "password",
           "title": "Confirmation Token",
           "type": "string",
@@ -190,7 +190,7 @@
   {
     "name": "protocolo_verify_recibo",
     "title": "Conferir recibo de protocolo",
-    "description": "Look for a receipt in the portal after an attempted submission.\n\n        Cost: Portal lookup; definitive evidence of no submission can clear an ambiguous draft as failed.\n        Answer: Recorded status and receipt if found.",
+    "description": "Look for a receipt in the portal after an attempted submission.\n\n        Cost: Portal lookup; persists a validated receipt for an ambiguous submission.\n        Answer: Recorded status and receipt if found.",
     "inputSchema": {
       "properties": {
         "draft_id": {
@@ -214,8 +214,8 @@
   },
   {
     "name": "protocolo_update_envio_incerto",
-    "title": "Liberar novo protocolo após envio incerto",
-    "description": "Resolve an ambiguous submission only when the lawyer directly attests they checked the portal.\n\n        Cost: Requires a client with MCP form elicitation and records the signed-in user's attestation.\n        Answer: Failed status, which permits a new draft after the attestation.",
+    "title": "Solicitar liberação após envio incerto",
+    "description": "Get the link where the lawyer signs in to attest they checked the portal.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and attestation link.",
     "inputSchema": {
       "properties": {
         "draft_id": {
@@ -231,9 +231,9 @@
       "type": "object"
     },
     "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true,
-      "idempotentHint": false,
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": true
     }
   }

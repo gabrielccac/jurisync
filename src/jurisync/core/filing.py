@@ -159,7 +159,8 @@ class _FilingStore(Protocol):
         confirmation_key_id: str | None = None,
         replace_confirmation: bool = False,
         allow_duplicate: bool = False,
-        reconciliation: Literal["portal_not_submitted", "human_not_submitted"] | None = None,
+        reconciliation: Literal["human_not_submitted", "portal_receipt"] | None = None,
+        permission_subject: str | None = None,
         clock: Callable[[], float] = time.time,
     ) -> Mapping[str, object]: ...
 
@@ -303,8 +304,9 @@ class FilingService:
             self._job(draft_id, draft)
         return draft_id
 
+    # Tokens from the previous MCP flow require a new approval.
     def _confirmation_message(self, draft_id: str, draft: FilingDraft, token: str) -> str:
-        return f"filing-confirmation:{draft_id}:{token}:{draft.draft_hash}:{draft.model_dump_json()}"
+        return f"filing-confirmation-v2:{draft_id}:{token}:{draft.draft_hash}:{draft.model_dump_json()}"
 
     def confirm(
         self,
@@ -335,6 +337,7 @@ class FilingService:
             confirmation_key_id=self._vault.key_id,
             replace_confirmation=replace_confirmation,
             allow_duplicate=allow_duplicate,
+            permission_subject=subject,
             clock=self._clock,
         )
         return FilingConfirmation(
@@ -374,6 +377,7 @@ class FilingService:
             "sending",
             actor=actor,
             confirmation_ref=stored_ref,
+            permission_subject=subject,
             clock=self._clock,
         )
         try:
@@ -399,24 +403,28 @@ class FilingService:
     def check_receipt(
         self, draft_id: str, draft: FilingDraft, *, subject: str
     ) -> FilingReceipt | Literal["not_submitted"] | None:
-        """Look up a receipt. Definitive negative evidence can resolve an ambiguous job as failed."""
+        """Look up a receipt and persist positive evidence for an ambiguous job."""
         actor = self._authorize(draft, subject)
         job = self._job(draft_id, draft)
         if job["state"] not in ("sending", "ambiguous", "submitted"):
             raise InputError("O envio deste rascunho não foi iniciado ou foi recusado.")
         receipt = self._adapter(draft).check_receipt(draft_id, draft)
         if receipt == "not_submitted":
-            if job["state"] == "ambiguous":
-                self._store.transition_filing_job(
-                    draft.tenant, draft_id, "failed", actor=actor, reconciliation="portal_not_submitted"
-                )
-                return receipt
-            return None
+            return receipt if job["state"] == "ambiguous" else None
         if receipt is None:
             return None
         receipt = FilingReceipt.model_validate(receipt)
         if receipt.draft_id != draft_id or (job["state"] == "submitted" and receipt.receipt_ref != job["receipt_ref"]):
             raise InputError("O recibo não corresponde ao protocolo registrado.")
+        if job["state"] == "ambiguous":
+            self._store.transition_filing_job(
+                draft.tenant,
+                draft_id,
+                "submitted",
+                actor=actor,
+                receipt_ref=receipt.receipt_ref,
+                reconciliation="portal_receipt",
+            )
         return receipt
 
     def resolve_ambiguous(
@@ -429,5 +437,10 @@ class FilingService:
                 "Para liberar o envio incerto, confirme que você verificou o portal e não houve protocolo."
             )
         self._store.transition_filing_job(
-            draft.tenant, draft_id, "failed", actor=actor, reconciliation="human_not_submitted"
+            draft.tenant,
+            draft_id,
+            "failed",
+            actor=actor,
+            reconciliation="human_not_submitted",
+            permission_subject=subject,
         )

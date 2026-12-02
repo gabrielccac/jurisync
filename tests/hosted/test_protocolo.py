@@ -1,16 +1,16 @@
-import asyncio
 import hashlib
 import json
 import os
+import re
+import sqlite3
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
-from mcp import types
-from mcp.client import Client
 from starlette.testclient import TestClient
 
 from jurisync.hosted import cli, protocolo
-from jurisync.hosted.app import DEV_FLAG, build_app, caller
+from jurisync.hosted.app import DEV_FLAG, build_app
 from tests.core.test_filing import MemoryAdapter
 
 from .test_artifacts import make_pdf
@@ -95,6 +95,25 @@ class ProtocoloTest(OfficeCase):
         self.assertTrue(result.get("isError"), result)
         self.assertIn(message, result["content"][0]["text"])
 
+    def open_approval(self, browser, review, email=EMAIL):
+        start = browser.get(review["approvalUrl"], follow_redirects=False)
+        self.assertEqual(start.status_code, 303, start.text)
+        request_id = parse_qs(urlsplit(start.headers["location"]).query)["request"][0]
+        login = self.submit(browser, request_id, email)
+        self.assertEqual(login.status_code, 302, login.text)
+        callback = login.headers["location"]
+        return callback, parse_qs(urlsplit(callback).query)["code"][0]
+
+    def approve(self, browser, review):
+        callback, code = self.open_approval(browser, review)
+        shown = browser.get(callback)
+        self.assertEqual(shown.status_code, 200, shown.text)
+        self.assertIn(PROCESS, shown.text)
+        self.assertNotIn('id="confirmation-token"', shown.text)
+        result = browser.post(review["approvalUrl"], data={"code": code})
+        self.assertEqual(result.status_code, 200, result.text)
+        return re.findall(r'<output id="confirmation-token">([^<]+)', result.text)[0]
+
     def test_full_flow_with_upload_restart_renewal_and_receipt(self):
         self.grant()
         with TestClient(self.app, base_url=BASE) as client:
@@ -125,12 +144,20 @@ class ProtocoloTest(OfficeCase):
                     "files": [{"artifactId": artifact, "pages": 1, "sha256Short": sha, "name": "P1.pdf"}],
                 },
             )
-            self.refuse(send, "complete_envio", ref, "confirmation_token")
-            renewed = self.ok(send, "update_confirmacao", ref)
-            self.refuse(
-                send, "complete_envio", {**ref, "confirmation_token": confirmed["confirmationToken"]}, "inválido"
-            )
-            submit = {**ref, "confirmation_token": renewed["confirmationToken"]}
+            invalid = {"secret-sentinel": "private-sentinel"}
+            self.refuse(send, "complete_envio", ref, "[invalid_input]")
+            bad = self.call(send, "protocolo_complete_envio", {**ref, "confirmation_token": invalid})
+            self.assertTrue(bad["isError"])
+            self.assertIn("[invalid_input]", bad["content"][0]["text"])
+            self.assertNotIn("sentinel", json.dumps(bad))
+            self.assertNotIn("confirmationToken", confirmed)
+            with TestClient(self.rebuild(), base_url=BASE) as browser:
+                confirmation = self.approve(browser, confirmed)
+                renewed = self.ok(send, "update_confirmacao", ref)
+                self.assertNotIn("confirmationToken", renewed)
+                replacement = self.approve(browser, renewed)
+            self.refuse(send, "complete_envio", {**ref, "confirmation_token": confirmation}, "inválido")
+            submit = {**ref, "confirmation_token": replacement}
             receipt = self.ok(send, "complete_envio", submit)
             self.assertEqual(receipt["status"], "submitted")
             self.assertEqual(self.ok(send, "verify_recibo", ref), receipt)
@@ -141,7 +168,7 @@ class ProtocoloTest(OfficeCase):
         self.assertTrue(calls)
         self.assertEqual({row["user"] for row in calls}, {protocolo.user_ref(self.vault, "office-a", EMAIL)})
         serialized = json.dumps([calls, self.store.filing_audit("office-a", draft_id), self.store.history("office-a")])
-        for private in (EMAIL, PROCESS, "P1.pdf", artifact, renewed["confirmationToken"]):
+        for private in (EMAIL, PROCESS, "P1.pdf", artifact, replacement):
             self.assertNotIn(private, serialized)
 
     def test_permissions_gate_preparation_and_submission_even_with_a_token(self):
@@ -159,7 +186,7 @@ class ProtocoloTest(OfficeCase):
             self.grant()
             draft_id = self.ok(send, "create_rascunho", args)["draftId"]
             ref = {"draft_id": draft_id}
-            confirmation = self.ok(send, "create_confirmacao", ref)["confirmationToken"]
+            confirmation = self.approve(client, self.ok(send, "create_confirmacao", ref))
             _, stranger = self.connect(client, other)
             submit = {**ref, "confirmation_token": confirmation}
             self.refuse(stranger, "get_rascunho", ref, "[not_found]")
@@ -197,47 +224,88 @@ class ProtocoloTest(OfficeCase):
             self.refuse(send, "create_rascunho", self.args(artifact), "[not_found]")
             self.assertEqual(self.adapter.calls, [])
 
-    def test_ambiguous_release_requires_a_human_accepted_form(self):
+    def test_bearer_cannot_approve_or_use_a_review_bound_to_another_browser_or_hash(self):
         self.grant()
-        self.adapter.submit_error = TimeoutError()
+        with TestClient(self.app, base_url=BASE) as agent, TestClient(self.rebuild(), base_url=BASE) as browser:
+            token, send = self.connect(agent)
+            artifact, _ = self.upload(agent, token)
+            ref = {"draft_id": self.ok(send, "create_rascunho", self.args(artifact))["draftId"]}
+            review = self.ok(send, "create_confirmacao", ref)
+            url = review["approvalUrl"]
+            self.assertEqual(agent.post(url, headers={"Authorization": f"Bearer {token}"}).status_code, 403)
+            self.refuse(send, "complete_envio", {**ref, "confirmation_token": "fake"}, "[invalid_input]")
+            callback, code = self.open_approval(browser, review)
+            self.assertEqual(agent.get(callback).status_code, 403)
+            self.assertEqual(agent.post(url, data={"code": code}).status_code, 403)
+            wrong_hash = url.replace(review["draftHash"], "0" * 64)
+            self.assertEqual(browser.post(wrong_hash, data={"code": code}).status_code, 403)
+            self.assertEqual(self.store.filing_job("office-a", ref["draft_id"])["state"], "ready")
+            self.assertNotIn("submit", self.adapter.calls)
+
+    def test_revocation_immediately_before_token_consumption_blocks_sending(self):
+        self.grant()
         with TestClient(self.app, base_url=BASE) as client:
             token, send = self.connect(client)
             artifact, _ = self.upload(client, token)
             ref = {"draft_id": self.ok(send, "create_rascunho", self.args(artifact))["draftId"]}
-            confirmation = self.ok(send, "create_confirmacao", ref)["confirmationToken"]
-            self.refuse(send, "complete_envio", {**ref, "confirmation_token": confirmation}, "pode ter recebido")
+            confirmation = self.approve(client, self.ok(send, "create_confirmacao", ref))
+            transition = self.store.transition_filing_job
+
+            def revoke_before_transition(tenant, job_id, state, **kwargs):
+                if state == "sending":
+                    self.grant(allow=False)
+                return transition(tenant, job_id, state, **kwargs)
+
+            with mock.patch.object(self.store, "transition_filing_job", side_effect=revoke_before_transition):
+                self.refuse(send, "complete_envio", {**ref, "confirmation_token": confirmation}, "[not_enabled]")
+            self.assertNotIn("submit", self.adapter.calls)
+            job = self.store.filing_job("office-a", ref["draft_id"])
+            self.assertEqual(job["state"], "confirmed")
+            self.assertIsNotNone(job["confirmation_ref"])
+
+    def ambiguous(self, client):
+        self.grant()
+        self.adapter.submit_error = TimeoutError()
+        token, send = self.connect(client)
+        artifact, _ = self.upload(client, token)
+        ref = {"draft_id": self.ok(send, "create_rascunho", self.args(artifact))["draftId"]}
+        confirmation = self.approve(client, self.ok(send, "create_confirmacao", ref))
+        self.refuse(send, "complete_envio", {**ref, "confirmation_token": confirmation}, "pode ter recebido")
+        self.assertEqual(self.ok(send, "get_rascunho", ref)["status"], "ambiguous")
+        return token, send, ref
+
+    def test_ambiguous_release_requires_browser_approval(self):
+        with TestClient(self.app, base_url=BASE) as client:
+            token, send, ref = self.ambiguous(client)
+            self.adapter.receipt_missing = True
+            self.assertTrue(self.ok(send, "verify_recibo", ref)["portalReportsNotSubmitted"])
+            release = self.ok(send, "update_envio_incerto", {**ref, "confirmed_not_submitted": True})
+            url = release["approvalUrl"]
+            self.assertEqual(client.post(url, headers={"Authorization": f"Bearer {token}"}).status_code, 403)
             self.assertEqual(self.ok(send, "get_rascunho", ref)["status"], "ambiguous")
-            self.adapter.receipts.clear()
-            self.assertEqual(self.ok(send, "verify_recibo", ref)["status"], "ambiguous")
-            self.refuse(send, "update_envio_incerto", {**ref, "confirmed_not_submitted": True}, "[not_enabled]")
-
-        server = protocolo.create_server(
-            self.store, self.vault, self.app.state.artifacts, caller, adapters={PORTAL: self.adapter}
-        )
-
-        async def release(accept):
-            async def elicit(_context, params):
-                self.assertIn(PROCESS, params.message)
-                return (
-                    types.ElicitResult(action="accept", content={"portal_checked": "confirmo"})
-                    if accept
-                    else types.ElicitResult(action="decline")
-                )
-
-            marker = caller.set((self.store.tenant("office-a"), EMAIL))
-            try:
-                async with Client(server, mode="legacy", elicitation_callback=elicit) as client:
-                    return await client.call_tool("protocolo_update_envio_incerto", ref)
-            finally:
-                caller.reset(marker)
-
-        self.assertTrue(asyncio.run(release(False)).is_error)
-        accepted = asyncio.run(release(True))
-        self.assertFalse(accepted.is_error, accepted.content)
-        self.assertEqual(json.loads(accepted.content[0].text)["status"], "failed")
+            callback, code = self.open_approval(client, release)
+            self.assertIn("Conferi no portal", client.get(callback).text)
+            self.assertEqual(client.post(url, data={"code": code}).status_code, 200)
+            self.assertEqual(client.post(url, data={"code": code}).status_code, 403)
+            self.assertEqual(self.ok(send, "get_rascunho", ref)["status"], "failed")
         audit = self.store.filing_audit("office-a", ref["draft_id"])
         self.assertEqual(audit[-1]["event"], "failed")
         self.assertEqual(audit[-1]["detail"], "human_not_submitted")
+
+    def test_recovered_receipt_prevents_release_from_an_already_open_review(self):
+        with TestClient(self.app, base_url=BASE) as client:
+            _, send, ref = self.ambiguous(client)
+            release = self.ok(send, "update_envio_incerto", ref)
+            callback, code = self.open_approval(client, release)
+            self.assertEqual(client.get(callback).status_code, 200)
+            receipt = self.ok(send, "verify_recibo", ref)
+            self.assertEqual(receipt["status"], "submitted")
+            self.assertEqual(self.ok(send, "get_rascunho", ref)["receiptRef"], receipt["receiptRef"])
+            denied = client.post(release["approvalUrl"], data={"code": code})
+            self.assertEqual(denied.status_code, 403)
+            self.refuse(send, "update_envio_incerto", ref, "[invalid_input]")
+        audit = self.store.filing_audit("office-a", ref["draft_id"])
+        self.assertEqual((audit[-1]["event"], audit[-1]["detail"]), ("submitted", "portal_receipt"))
 
     def test_admin_grants_are_audited_and_do_not_follow_user_moves_or_removal(self):
         with (
@@ -260,3 +328,22 @@ class ProtocoloTest(OfficeCase):
         self.store.remove_user(EMAIL)
         self.store.add_user(EMAIL, "office-a", PASSWORD)
         self.assertFalse(self.store.can_file(tenant="office-a", user=EMAIL, portal=PORTAL))
+        revocations = [row for row in self.store.history("office-a") if row["action"] == "protocolo revogado"]
+        sealed = protocolo.user_ref(self.vault, "office-a", EMAIL)
+        self.assertEqual([row["detail"] for row in revocations], [f"{PORTAL} {sealed}"] * 3)
+
+    def test_user_move_and_removal_roll_back_if_automatic_revocation_cannot_be_audited(self):
+        self.grant()
+        self.grant(portal="trf5-2g")
+        self.store._run(
+            "create trigger reject_revocation before insert on audit when new.detail like 'trf5-2g %' "
+            "begin select raise(abort, 'test'); end"
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.add_user(EMAIL, "office-b", PASSWORD)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.remove_user(EMAIL)
+        self.assertEqual(self.store.user_tenant(EMAIL), "office-a")
+        for portal in (PORTAL, "trf5-2g"):
+            self.assertTrue(self.store.can_file(tenant="office-a", user=EMAIL, portal=portal))
+        self.assertEqual([row["action"] for row in self.store.history("office-a")], ["protocolo concedido"] * 2)

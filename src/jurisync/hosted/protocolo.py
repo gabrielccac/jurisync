@@ -1,44 +1,59 @@
 """The hosted filing workflow. Portal adapters are installed here as they become available."""
 
+import hmac
+import html
 import json
+import re
+import secrets
 from collections.abc import Mapping
-from typing import Annotated, Literal
+from types import SimpleNamespace
+from typing import Annotated
+from urllib.parse import urlencode
 
-from mcp.server.elicitation import AcceptedElicitation
-from mcp.server.mcpserver import Context
-from pydantic import BaseModel, Field, SecretStr
+from mcp.server.auth.provider import AuthorizationParams
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import RequestBodyLimitMiddleware
+from pydantic import AnyUrl, Field, SecretStr, ValidationError
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, RedirectResponse
+from starlette.routing import Route, request_response
 
-from jurisync import portals, registry
+from jurisync import customers, portals, registry
 from jurisync.core import cnj
 from jurisync.core.errors import InputError, NotEnabled, NotFound, NotSupported
 from jurisync.core.filing import FilingAdapter, FilingAttachment, FilingDraft, FilingService, OpaqueId
-from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_errors
-from jurisync.hosted import limits
+from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_error, tool_errors
+from jurisync.hosted import limits, oauth
+from jurisync.hosted.store import digest
 
 LABEL = "Jurisync Protocolo"
 INSTRUCTIONS = (
     "Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. "
-    "Antes de enviar, obtenha a confirmação, mostre o resumo completo ao advogado e aguarde a aprovação explícita. "
-    "Use o token somente no envio do rascunho confirmado. Se houver incerteza, consulte o recibo e peça ao advogado "
-    "que confira o portal antes de preparar outro envio."
+    "Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. "
+    "Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte "
+    "o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal."
 )
 ADAPTERS: Mapping[str, FilingAdapter] = {}
 
 
-class PortalCheck(BaseModel):
-    portal_checked: Literal["confirmo"] = Field(
-        description="Digite confirmo se você verificou no portal que o protocolo deste rascunho não aconteceu."
-    )
+class ProtocoloServer(JurisyncServer):
+    async def call_tool(self, name, arguments, context=None):
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as error:
+            if isinstance(error.__cause__, ValidationError):
+                raise tool_error(LABEL, InputError("Confira os campos obrigatórios e seus tipos.")) from None
+            raise
 
 
 def user_ref(vault, tenant, subject):
     return vault.seal(f"filing-user:{tenant}:{subject}") if subject else ""
 
 
-def create_server(store, vault, files, caller, *, adapters: Mapping[str, FilingAdapter] | None = None):
+def create_server(store, vault, files, caller, provider, *, adapters: Mapping[str, FilingAdapter] | None = None):
     available = dict(ADAPTERS if adapters is None else adapters)
     filing = FilingService(store, vault, available, can_file=store.can_file)
-    server = JurisyncServer(f"jurisync-{registry.PROTOCOLO}", instructions=INSTRUCTIONS)
+    server = ProtocoloServer(f"jurisync-{registry.PROTOCOLO}", instructions=INSTRUCTIONS)
 
     def identity():
         found = caller.get()
@@ -67,8 +82,8 @@ def create_server(store, vault, files, caller, *, adapters: Mapping[str, FilingA
         if vault.decrypt_secret(context, stored) != payload:
             raise InputError("A chave de idempotência já está vinculada a outro rascunho.")
 
-    def load_draft(draft_id):
-        tenant, subject = identity()
+    def load_draft(draft_id, owner=None):
+        tenant, subject = identity() if owner is None else owner
         job = store.filing_job(tenant, draft_id)
         if job is None or job["user"] != user_ref(vault, tenant, subject):
             raise NotFound("Rascunho de protocolo não encontrado.")
@@ -179,42 +194,46 @@ def create_server(store, vault, files, caller, *, adapters: Mapping[str, FilingA
                 "summary": summary(draft),
             }
 
-    def confirm(draft_id, *, replace_confirmation=False):
+    def approval_url(draft_id, draft_hash, action):
+        params = urlencode({"draft_id": draft_id, "draft_hash": draft_hash, "action": action})
+        return f"{provider.base_url}{oauth.FILING_APPROVAL_PATH}?{params}"
+
+    review_states = {"approve": ("ready", "confirmed"), "renew": ("confirmed",), "release": ("ambiguous",)}
+
+    def review(draft_id, action):
         job, draft = load_draft(draft_id)
-        if replace_confirmation and job["state"] != "confirmed":
-            raise InputError("A renovação exige um rascunho já confirmado e ainda pendente de envio.")
-        review = summary(draft, with_names=True)
-        confirmation = filing.confirm(draft_id, draft, subject=draft.user, replace_confirmation=replace_confirmation)
+        if job["state"] not in review_states[action]:
+            raise InputError("O estado do rascunho não permite essa ação.")
         return {
             "draftId": draft_id,
-            "confirmationToken": confirmation.confirmation_token.get_secret_value(),
-            "expiresAt": confirmation.expires_at,
-            "summary": review,
-            "nextStep": "Mostre este resumo ao advogado e aguarde a aprovação explícita antes do envio.",
+            "draftHash": draft.draft_hash,
+            "summary": summary(draft, with_names=action != "release"),
+            "approvalUrl": approval_url(draft_id, draft.draft_hash, action),
+            "nextStep": "Encaminhe o link ao advogado para revisão e decisão na conta do escritório.",
         }
 
-    @server.tool(title="Confirmar rascunho de protocolo", annotations=DESTRUCTIVE)
+    @server.tool(title="Solicitar aprovação de rascunho de protocolo", annotations=READ_ONLY)
     def protocolo_create_confirmacao(draft_id: OpaqueId) -> dict:
-        """Issue a one-time token. Show the complete summary to the lawyer and wait for explicit approval to submit.
+        """Get the draft summary and a link where the lawyer signs in and approves submission.
 
-        Cost: Verifies the portal draft.
-        Answer: Process, court, type, files with names, pages and short SHA-256, token and expiry (Unix seconds)."""
+        Cost: Local lookup.
+        Answer: Draft hash, complete summary and approval link."""
         with tool_errors(LABEL):
-            return confirm(draft_id)
+            return review(draft_id, "approve")
 
-    @server.tool(title="Renovar confirmação de protocolo", annotations=DESTRUCTIVE)
+    @server.tool(title="Solicitar renovação da aprovação de protocolo", annotations=READ_ONLY)
     def protocolo_update_confirmacao(draft_id: OpaqueId) -> dict:
-        """Renew a lost or expired token. Show the complete summary and wait for the lawyer's explicit approval.
+        """Get a review link for the lawyer to approve a replacement for a lost or expired token.
 
-        Cost: Verifies the portal draft and invalidates the previous token.
-        Answer: Complete review summary, new one-time token and expiry (Unix seconds)."""
+        Cost: Local lookup.
+        Answer: Draft hash, complete summary and renewal link."""
         with tool_errors(LABEL):
-            return confirm(draft_id, replace_confirmation=True)
+            return review(draft_id, "renew")
 
     @server.tool(title="Enviar protocolo confirmado", annotations=DESTRUCTIVE)
     def protocolo_complete_envio(
         draft_id: OpaqueId,
-        confirmation_token: Annotated[SecretStr, Field(description="One-time token issued for this draft.")],
+        confirmation_token: Annotated[SecretStr, Field(description="One-time token supplied by the approving lawyer.")],
     ) -> dict:
         """Submit the confirmed rascunho only after the lawyer explicitly approves the displayed summary.
 
@@ -236,46 +255,132 @@ def create_server(store, vault, files, caller, *, adapters: Mapping[str, FilingA
     def protocolo_verify_recibo(draft_id: OpaqueId) -> dict:
         """Look for a receipt in the portal after an attempted submission.
 
-        Cost: Portal lookup; definitive evidence of no submission can clear an ambiguous draft as failed.
+        Cost: Portal lookup; persists a validated receipt for an ambiguous submission.
         Answer: Recorded status and receipt if found."""
         with tool_errors(LABEL):
-            job, draft = load_draft(draft_id)
+            _, draft = load_draft(draft_id)
             receipt = filing.check_receipt(draft_id, draft, subject=draft.user)
+            job = store.filing_job(draft.tenant, draft_id)
             result = {"draftId": draft_id, "status": job["state"]}
             if receipt == "not_submitted":
-                return {**result, "status": "failed"}
+                return {**result, "portalReportsNotSubmitted": True}
             if receipt is None:
                 return {**result, "receiptRef": job["receipt_ref"]}
             return {**result, "receiptRef": receipt.receipt_ref, "protocolNumber": receipt.protocol_number}
 
-    @server.tool(title="Liberar novo protocolo após envio incerto", annotations=DESTRUCTIVE)
-    async def protocolo_update_envio_incerto(draft_id: OpaqueId, ctx: Context) -> dict:
-        """Resolve an ambiguous submission only when the lawyer directly attests they checked the portal.
+    @server.tool(title="Solicitar liberação após envio incerto", annotations=READ_ONLY)
+    def protocolo_update_envio_incerto(draft_id: OpaqueId) -> dict:
+        """Get the link where the lawyer signs in to attest they checked the portal.
 
-        Cost: Requires a client with MCP form elicitation and records the signed-in user's attestation.
-        Answer: Failed status, which permits a new draft after the attestation."""
+        Cost: Local lookup.
+        Answer: Draft hash, complete summary and attestation link."""
         with tool_errors(LABEL):
-            job, draft = await limits.in_control(load_draft, draft_id)
-            if job["state"] != "ambiguous":
-                raise InputError("Somente um envio incerto pode ser liberado.")
-            capabilities = ctx.session.client_capabilities
-            if not capabilities or not capabilities.elicitation:
-                raise NotEnabled("Use um cliente MCP que ofereça confirmação humana por formulário.")
-            answer = await ctx.elicit(
-                f"Confira no portal {draft.portal} o processo {draft.process_number}. Confirme somente se "
-                "o protocolo deste rascunho não ocorreu. A liberação permite preparar um novo envio.",
-                PortalCheck,
-            )
-            if not isinstance(answer, AcceptedElicitation):
-                raise InputError("A liberação depende da confirmação explícita do advogado.")
-            await limits.in_control(
-                lambda: filing.resolve_ambiguous(
-                    draft_id,
-                    draft,
-                    subject=draft.user,
-                    confirmed_not_submitted=answer.data.portal_checked == "confirmo",
-                )
-            )
-            return {"draftId": draft_id, "status": "failed"}
+            return review(draft_id, "release")
 
-    return server
+    def page(content, status=200):
+        return HTMLResponse(
+            '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Jurisync Protocolo</title>'
+            f"<main><h1>Jurisync Protocolo</h1>{content}</main></html>",
+            status_code=status,
+            headers={**oauth.PAGE_HEADERS, "Content-Security-Policy": "frame-ancestors 'none'; form-action 'self'"},
+        )
+
+    def decide(record, draft_id, draft_hash, action, url, challenge, code, *, submit):
+        if record is None:
+            raise NotFound("Abra novamente o link de revisão e entre na sua conta.")
+        tenant, signed_in = record
+        if (
+            signed_in["client_id"] != oauth.FILING_APPROVAL_CLIENT
+            or signed_in["redirect_uri"] != url
+            or not hmac.compare_digest(signed_in["code_challenge"], challenge)
+        ):
+            raise NotFound("Abra novamente o link de revisão e entre na sua conta.")
+        office = store.tenant(tenant)
+        if office is None or office["mode"] != "hosted" or not customers.hosted_protocolo(office["customer"]):
+            raise NotFound("Rascunho de protocolo não encontrado.")
+        job, draft = load_draft(draft_id, (tenant, signed_in["subject"]))
+        if (
+            draft.draft_hash != draft_hash
+            or job["draft_hash"] != draft_hash
+            or job["state"] not in review_states[action]
+        ):
+            raise InputError("O rascunho mudou. Abra um novo link de revisão.")
+        review_summary = summary(draft, with_names=action != "release")
+        if not submit:
+            label = {
+                "approve": "Aprovar envio deste rascunho",
+                "renew": "Aprovar envio e substituir o token anterior",
+                "release": "Conferi no portal que este envio não ocorreu. Liberar novo protocolo.",
+            }[action]
+            return page(
+                f"<p>Rascunho <code>{draft_id}</code></p><p>SHA-256 <code>{draft_hash}</code></p>"
+                f"<pre>{html.escape(json.dumps(review_summary, ensure_ascii=False, indent=2))}</pre>"
+                f'<form method="post" action="{html.escape(url, quote=True)}">'
+                f'<input type="hidden" name="code" value="{html.escape(code, quote=True)}">'
+                f'<button type="submit">{label}</button></form>'
+            )
+        if store.take_code(code, oauth.FILING_APPROVAL_CLIENT) is None:
+            raise NotFound("Abra novamente o link de revisão e entre na sua conta.")
+        if action == "release":
+            filing.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
+            return page("<p>Envio incerto liberado. Você pode solicitar um novo rascunho.</p>")
+        confirmation = filing.confirm(draft_id, draft, subject=draft.user, replace_confirmation=action == "renew")
+        return page(
+            "<p>Envie este token de uso único ao cliente MCP para concluir o protocolo em até cinco minutos.</p>"
+            f'<output id="confirmation-token">{confirmation.confirmation_token.get_secret_value()}</output>'
+        )
+
+    async def approve(request: Request):
+        draft_id = request.query_params.get("draft_id", "")
+        draft_hash = request.query_params.get("draft_hash", "")
+        action = request.query_params.get("action", "")
+        if not re.fullmatch(r"[a-f0-9]{32}", draft_id) or not re.fullmatch(r"[a-f0-9]{64}", draft_hash):
+            return page("<p>Link de revisão inválido.</p>", 400)
+        if action not in review_states:
+            return page("<p>Link de revisão inválido.</p>", 400)
+        url = approval_url(draft_id, draft_hash, action)
+        cookie = f"jurisync_approval_{draft_id}"
+        secure = provider.base_url.startswith("https://")
+        submit = request.method == "POST"
+        code = str((await request.form()).get("code", "")) if submit else request.query_params.get("code", "")
+        if not submit and not code:
+            browser = secrets.token_urlsafe(32)
+            params = AuthorizationParams(
+                state=None,
+                scopes=None,
+                redirect_uri=AnyUrl(url),
+                redirect_uri_provided_explicitly=True,
+                code_challenge=digest(browser),
+            )
+            client = SimpleNamespace(client_id=oauth.FILING_APPROVAL_CLIENT, client_name=LABEL)
+            target = await provider.authorize(client, params)
+            response = RedirectResponse(target, status_code=303, headers=oauth.PAGE_HEADERS)
+            response.set_cookie(
+                cookie,
+                browser,
+                max_age=oauth.PENDING_TTL,
+                path=oauth.FILING_APPROVAL_PATH,
+                httponly=True,
+                secure=secure,
+                samesite="lax",
+            )
+            return response
+        browser = request.cookies.get(cookie, "")
+        if not browser or not code:
+            return page("<p>Abra novamente o link de revisão e entre na sua conta.</p>", 403)
+        try:
+            record = await limits.in_control(store.code, code)
+            response = await limits.in_control(
+                lambda: decide(record, draft_id, draft_hash, action, url, digest(browser), code, submit=submit)
+            )
+        except (InputError, NotFound, PermissionError, NotSupported) as error:
+            response = page(f"<p>{html.escape(str(tool_error(LABEL, error)))}</p>", 403)
+        if submit:
+            response.delete_cookie(cookie, path=oauth.FILING_APPROVAL_PATH)
+        return response
+
+    return server, Route(
+        oauth.FILING_APPROVAL_PATH,
+        oauth.BrowserBinding(RequestBodyLimitMiddleware(request_response(approve), oauth.MAX_LOGIN_BODY), provider),
+        methods=["GET", "POST"],
+    )

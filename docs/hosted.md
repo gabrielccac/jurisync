@@ -214,20 +214,22 @@ jurisync-hosted protocolo grant escritorio-teste usuario@example.test trf5-1g
 jurisync-hosted protocolo revoke escritorio-teste usuario@example.test trf5-1g
 ```
 
-Each change records the portal and an opaque user reference. Permissions default to denied and are removed when
-the user leaves the office. The OAuth identity owns the drafts. This release registers no court adapters; a portal
-without an adapter returns `[not_supported]`.
+Each change records the portal and an opaque user reference, including automatic revocations when the user moves
+or is removed. Permissions default to denied. The OAuth identity owns the drafts. This release registers no court
+adapters. A portal without an adapter returns `[not_supported]`.
 
 1. Upload the PDFs to `POST /artifacts`, then pass their ordered IDs with the process number and filing type to
    `protocolo_create_rascunho`. Use `protocolo_get_capacidades` for portal limits and supported types.
-2. Call `protocolo_create_confirmacao`. Show the process, court, type and files (name, page count and short SHA-256)
-   to the lawyer and wait for explicit approval. `protocolo_update_confirmacao` replaces the token and returns the
-   summary for review again.
-3. Pass the draft ID and the one-use confirmation token to `protocolo_complete_envio`. Use
-   `protocolo_get_rascunho` for recorded status and `protocolo_verify_recibo` to check the portal for a receipt.
-4. If the outcome is `ambiguous` and the receipt check is inconclusive, the lawyer can check the portal and use
-   `protocolo_update_envio_incerto` through a client with MCP form elicitation to attest that no filing occurred.
-   Only then does the draft become `failed`, allowing a new preparation.
+2. Call `protocolo_create_confirmacao` and give the lawyer the review link. The draft owner signs in on the hosted
+   website, reviews the process, court, type and files, and approves the draft identified by its ID and SHA-256.
+   The approval page displays a one-use token valid for five minutes. `protocolo_update_confirmacao` returns a
+   renewal link. A new approval on that page replaces the old token.
+3. The lawyer supplies the token for `protocolo_complete_envio`, which also requires the draft ID. Use
+   `protocolo_get_rascunho` for recorded status and `protocolo_verify_recibo` to check the portal. A validated
+   receipt for an ambiguous filing records the receipt reference and changes the status to `submitted`.
+4. If the outcome remains `ambiguous`, call `protocolo_update_envio_incerto` and give the lawyer the review link.
+   After checking the portal, the signed-in draft owner can attest on that page that the filing did not occur.
+   The attestation changes the status to `failed`, allowing a new preparation.
 
 The draft snapshot is encrypted using the vault key, bound to its office and job, and removed with the office.
 The filing and call histories keep opaque references. PDFs follow the temporary artifact retention below.
