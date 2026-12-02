@@ -57,10 +57,12 @@ houver corte, indique como continuar conforme o contrato da tool. Use
 ### 4. Leitura e protocolo têm contratos explícitos
 
 Nas respostas de leitura, use os `TypedDict` de `core/contracts.py`, validados
-via `TypeAdapter` nos testes. Para escrita/protocolo, use os modelos Pydantic
+via `TypeAdapter` nos testes. Para protocolo judicial, use os modelos Pydantic
 estritos de `core/filing.py` e implemente `FilingAdapter` para o portal.
 O envio exige aprovação verificável do rascunho fora do loop autônomo.
 Use `core/artifacts.py` para armazenar e resolver anexos por tenant.
+Escritas em sistemas de gestão (ADVBOX, Juridiq) seguem seus próprios fluxos
+sob `write_grant` (`registry.py`).
 
 ### 5. Credenciais e logs passam pelos helpers
 

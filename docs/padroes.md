@@ -219,9 +219,10 @@ nos testes. Ao mudar esses contratos, `tools/list` ou rotas HTTP do hosted, rode
 e inclua o diff de [`contracts/`](../contracts/README.md) no PR. Mudanças de rota ou contrato HTTP também exigem
 atualizar o OpenAPI.
 
-Escrita e protocolo usam os modelos Pydantic estritos de `core/filing.py`. O `FilingAdapter` liga o portal ao
+O protocolo judicial usa os modelos Pydantic estritos de `core/filing.py`. O `FilingAdapter` liga o portal ao
 fluxo de protocolo, que exige aprovação verificável fora do loop autônomo. Use o `ArtifactStore` de
-`core/artifacts.py` para armazenar e recuperar anexos por tenant.
+`core/artifacts.py` para armazenar e recuperar anexos por tenant. Escritas em sistemas de gestão (ADVBOX,
+Juridiq) continuam com seus próprios fluxos sob `write_grant` (`registry.py`).
 
 ## 7. Logs
 
