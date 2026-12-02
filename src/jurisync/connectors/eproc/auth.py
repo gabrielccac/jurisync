@@ -1,8 +1,11 @@
 """eproc browser login and PHP session extraction."""
 
+import copy
 import html as html_lib
 import logging
+import re
 import time
+import unicodedata
 import urllib.parse
 from http.cookiejar import Cookie
 from typing import cast
@@ -23,6 +26,93 @@ PANEL_MARKERS = (PANEL_MARKER, "acao=painel_advogado_listar")  # TNU names its p
 
 def is_panel(value):
     return any(marker in (value or "") for marker in PANEL_MARKERS)
+
+
+# The page eproc (or its Keycloak) holds a login on when the password expired or must be changed ("Alterar Senha").
+# Seen at TJRJ eproc 1G/2G. A page counts only by its own address, form, title or message, never by a menu link
+# ("Alterar Senha" sits in the menu of every logged-in page), and never on the panel.
+PASSWORD_CHANGE_ACTION = re.compile(r"alterar_?senha|senha_?alterar|trocar_?senha|senha_?(?:trocar|expirada)", re.I)
+UPDATE_PASSWORD = re.compile(r"\bUPDATE_PASSWORD\b")  # Keycloak required action (login-actions/required-action)
+NEW_PASSWORD_FIELD = re.compile(r"password-new|password-confirm|nova_?senha|senha_?nova|confirma\w*senha", re.I)
+PASSWORD_CHANGE_TITLE = re.compile(r"\b(?:alterar|altera[cç][aã]o\s+d[ae]|trocar|troca\s+d[ae])\s+senha\b", re.I)
+EXPIRED_TEXT = re.compile(
+    r"senha\s+(?:expirou|expirada|vencida|venceu|esta\s+expirada)"
+    r"|(?:necessario|precisa|deve)\s+(?:alterar|trocar|redefinir)\s+(?:a\s+|sua\s+)?senha"
+    r"|password\s+(?:has\s+)?expired|update\s+your\s+password"
+)
+QUESTION = re.compile(r"[^.!?]*\?")
+MESSAGE_BOX = re.compile(r"error|alert|msg|mensag|feedback|aviso", re.I)
+PASSWORD_CHANGE_MESSAGE = (
+    "eproc holds the login on its password change page (Alterar Senha): the password expired and the portal "
+    "requires a new one; the lawyer has to change it in the portal, then update the configured password"
+)
+
+
+def _plain(text):
+    """Lowercase without accents, whitespace collapsed (``Necessário`` reads as ``necessario``)."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).lower().split())
+
+
+def says_expired(text):
+    """Whether a portal message says the password expired or has to be changed."""
+    return EXPIRED_TEXT.search(_plain(text or "")) is not None
+
+
+def password_change(url, html):
+    """Whether the page at ``url`` is eproc's (or its Keycloak's) forced password change, not a page linking to it."""
+    url = url or ""
+    if is_panel(url):
+        return False
+    query = urllib.parse.urlsplit(url).query
+    params = dict(urllib.parse.parse_qsl(query))
+    action = params.get("acao", "")
+    if PASSWORD_CHANGE_ACTION.search(action) or UPDATE_PASSWORD.search(query):
+        return True
+    if not html:
+        return False
+    soup = BeautifulSoup(html, "html.parser")
+    # Keycloak's UPDATE_PASSWORD form and eproc's own both ask for the new password twice.
+    passwords = soup.find_all("input", attrs={"type": re.compile("^password$", re.I)})
+    if any(NEW_PASSWORD_FIELD.search(f"{field.get('name', '')} {field.get('id', '')}") for field in passwords):
+        return True
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    if PASSWORD_CHANGE_TITLE.search(title):
+        return True
+    # A message (in ``msg=`` or in a message box/heading) counts only beside a password field and never on a
+    # logged-in ``/controlador.php`` page or from a help link/button under the login form.
+    if not passwords:
+        return False
+    if "/controlador.php" not in url and says_expired(_message_text(params.get("msg", ""))):
+        return True
+    boxes = [*soup.find_all(id=MESSAGE_BOX), *soup.find_all(class_=MESSAGE_BOX), *soup.find_all(["h1", "h2", "h3"])]
+    return any(says_expired(_box_text(box)) for box in boxes)
+
+
+def _message_text(text):
+    """A message without its questions ("Senha expirada? Clique aqui" is help, not the portal's answer)."""
+    return QUESTION.sub(" ", text or "")
+
+
+def _box_text(box):
+    """The text a message box states itself: links and buttons inside it are offers, not the message."""
+    box = copy.copy(box)
+    for offer in box.find_all(["a", "button"]):
+        offer.decompose()
+    return _message_text(" ".join(box.stripped_strings))
+
+
+def password_expired(portal=""):
+    """The refusal for a login held on the password change page: never retried until the password changes."""
+    return LoginRejected((f"{portal}: " if portal else "") + PASSWORD_CHANGE_MESSAGE, reason="password_expired")
+
+
+def _page_source(driver):
+    try:
+        source = driver.page_source
+    except Exception:  # noqa: BLE001 - a probe: an alert or a closing page reads as empty
+        return ""
+    return source if isinstance(source, str) else ""
 
 
 def _selenium_errors():
@@ -112,6 +202,10 @@ def wait_for_step(driver, timeout=25):
                     "it cannot be filled automatically"
                 ) from None
             continue
+        # First: the change page may carry an "Enviar" button or the login fields, and is neither step.
+        source = _page_source(driver)
+        if password_change(url, source):
+            raise password_expired()
         if any(has(driver, selector) for selector in LOGIN_FIELDS["otp"]):
             return "otp"
         if has(driver, CAPTCHA_INPUT):
@@ -124,7 +218,7 @@ def wait_for_step(driver, timeout=25):
             return "captcha"
         if is_panel(url) and any(has(driver, selector) for selector in (PANEL_READY, *PANEL_READY_ALT)):
             return "panel"
-        if "/controlador.php" in url and not is_panel(url) and panel_link(driver.page_source, url):
+        if "/controlador.php" in url and not is_panel(url) and panel_link(source, url):
             return "home"  # logged in, but landed on another page (e.g. TNU's contact-data notice)
         if has(driver, "#username") and any(
             has(driver, selector) for selector in ("#input-error", ".alert-error", f"#{keycloak.ERROR_MESSAGE}")
@@ -386,7 +480,13 @@ def _browser_login(username, password, portal, certificate):
             if step == "home":
                 step = open_panel(driver)
             if step == "login":
+                source = _page_source(driver)
+                url = driver.get_current_url() or ""
+                if password_change(url, source):
+                    raise password_expired(config.key)
                 hint = page_hint(driver)
+                if not source and says_expired(_message_text(hint)):
+                    raise password_expired(config.key)
                 raise LoginRejected("eproc rejected the username/password" + (f" (page: {hint})" if hint else ""))
             if step == "otp":
                 step = _answer_otp(driver, step)

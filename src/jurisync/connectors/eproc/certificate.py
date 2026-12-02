@@ -23,7 +23,14 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from jurisync import portals
-from jurisync.connectors.eproc.auth import is_panel, panel_link, portal_totp_account, session_from_cookies
+from jurisync.connectors.eproc.auth import (
+    is_panel,
+    panel_link,
+    password_change,
+    password_expired,
+    portal_totp_account,
+    session_from_cookies,
+)
 from jurisync.core import keycloak
 from jurisync.core.certificate import client_certificate, load_configured
 from jurisync.core.http import IMPERSONATE, TIMEOUT, UnsafeUrlError, follow_redirects, require_url
@@ -515,6 +522,8 @@ def _local_certificate_login(session, config, key, cert, chain, account):
             config,
             session.post(action, data=fields, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT),
         )
+    if password_change(response.url, response.text):
+        raise password_expired(config.key)
     if not is_panel(response.url) or not any(c.name == "PHPSESSID" for c in session.cookies.jar):
         require_up(response, f"{config.tribunal} eproc")
         raise RuntimeError("Local eproc certificate login did not reach the panel")
@@ -571,6 +580,8 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
         elif _form(response.text, response.url, config, keycloak.OTP_FORM)[0] is None and not is_panel(response.url):
             # TJPR skips the "Continue" form and asks the code at once, and a court without a second factor may open
             # the panel at once; anything else is a refusal.
+            if password_change(response.url, response.text):
+                raise password_expired(config.key)
             if X509_UNKNOWN_USER.search(response.text or ""):
                 raise LoginRejected(
                     f"{config.key}: the SSO accepted the certificate but has no user with its CPF (Invalid user); the "
@@ -582,6 +593,8 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
             )
         response = _otp_step(session, config, response, account)
     response = _choose_profile(session, config, response)
+    if password_change(response.url, response.text):
+        raise password_expired(config.key)
     if not is_panel(response.url):
         link = panel_link(response.text, response.url)  # landed on another page of the logged-in system
         if link:
@@ -599,6 +612,8 @@ def cert_login(portal, *, pin=None, p12_path=None, session=None):
             "the lawyer has to register in this eproc. Retrying will not help.",
             reason="not_registered",
         )
+    if password_change(response.url, response.text):
+        raise password_expired(config.key)
     if not is_panel(response.url) or not any(c.name == "PHPSESSID" for c in session.cookies.jar):
         require_up(response, f"{config.tribunal} eproc")
         raise RuntimeError(f"eproc certificate login did not reach the panel ({_landing(response)})")

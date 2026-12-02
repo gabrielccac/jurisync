@@ -16,7 +16,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from jurisync import portals
-from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
+from jurisync.connectors.eproc.auth import PANEL_MARKER, password_change, password_expired, portal_totp_account
 from jurisync.connectors.eproc.certificate import _choose_profile, _landing, require_login_url
 from jurisync.core import a3, keycloak, mtls
 from jurisync.core.http import REDIRECTS, follow_redirects, require_url
@@ -81,6 +81,8 @@ def _keycloak_x509(session, page, mtls_host, signer):
     if response.status in {301, 302, 303} and response.location:
         return session.get(response.location, impersonate="chrome", timeout=60)
     if form is None or not form.get("action"):
+        if password_change(response.url, response.text):  # Keycloak asks for a new password right after the token
+            raise password_expired()
         reason = eproc_message(response.url, response.text)
         if not reason and keycloak.find_form(response.text, keycloak.LOGIN_FORM) is not None:
             reason = "the certificate was read, but no user of this portal is linked to it (register the CPF first)"
@@ -160,6 +162,8 @@ def login(portal, *, signer=None):
         response = _choose_profile(
             session, config, _submit_otp(session, response, portal, sso_host=urlsplit(page.url).hostname)
         )
+        if password_change(response.url, response.text):
+            raise password_expired(config.key)
         if not _logged_in(response, config):
             require_up(response, f"{config.tribunal} eproc")
             reason = eproc_message(response.url, response.text) or _landing(response)
