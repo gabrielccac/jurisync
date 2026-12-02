@@ -9,6 +9,7 @@ import pytest
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from jurisync.core.filing import filing_author_message
 from jurisync.core.session_pool import LoginDeferred, LoginRejected
 from jurisync.hosted import access, cli
 from jurisync.hosted.store import Store
@@ -41,15 +42,16 @@ def state(tmp_path, monkeypatch):
 
 def create(store, vault, *, tenant=TENANT, number=NUMBER, legacy=False, ref="initial"):
     process_hash, process_key_id = vault.filing_process_seal(tenant, PORTAL, number)
-    encryption = {} if legacy else {"vault": vault, "process_number": number}
     return store.create_filing_job(
         tenant,
-        user=vault.seal("user"),
+        user=vault.seal(filing_author_message(tenant, USER)),
         portal=PORTAL,
         process_hash=process_hash,
         process_key_id=process_key_id,
         idempotency_key=ref,
-        **encryption,
+        vault=vault,
+        process_number=None if legacy else number,
+        author=USER,
     )
 
 
@@ -104,7 +106,7 @@ def test_cli_rekeys_legacy_and_modern_secrets_and_only_retires_after_all_offices
     legacy_credentials(vault, old_key)
     context, secret, legacy_secret = legacy_mfa(store, old_key)
     first = create(store, vault, legacy=True)
-    store._run("update filing_jobs set process_key_id = null where id = ?", first["id"])
+    store._run("update filing_jobs set process_key_id = null, author_ciphertext = null where id = ?", first["id"])
     modern = create(store, vault, tenant=OTHER)
     retired = create(store, vault, tenant=OTHER, number="P2", ref="retired")
     store.remove_tenant(OTHER)

@@ -137,8 +137,8 @@ signed in once, set `JURISYNC_REQUIRE_TOKEN_RESOURCE=1` in `/etc/jurisync/jurisy
    administration commands now write only with the new key and read with both. The rotation below can run while
    requests are served.
 
-2. Run `sudo jurisync-admin vault rotate`. It reciphers vault entries, user MFA secrets and encrypted filing
-   process numbers and recalculates the filing HMACs. It also updates the seals for portal login cooldowns that
+2. Run `sudo jurisync-admin vault rotate`. It reciphers vault entries, user MFA secrets, and encrypted filing
+   process numbers and authors, and recalculates their HMACs. It also updates the seals for portal login cooldowns that
    still match the office's credentials. Every office commits independently. If interrupted, rerun the same command
    with the same installed credential. A completed office remains readable, including if interrupted while removing
    the transitional copy of its vault file.
@@ -150,9 +150,15 @@ signed in once, set `JURISYNC_REQUIRE_TOKEN_RESOURCE=1` in `/etc/jurisync/jurisy
    The command verifies each supplied number against the stored HMAC and leaves an unresolved office on its
    previous versions. Remove the temporary map when done. Keep the old key installed while any job is unresolved.
 
+   For jobs with only an author HMAC, rotation first tries the office's registered users. If the original author
+   is absent, pass `--author-map /path/to/private-authors.json` with the same file protections. Map each reported
+   job ID to the exact original authenticated subject. Rotation verifies the subject against the stored HMAC.
+
 3. After `vault rotate` succeeds, stop the service and pause hosted administration commands for the final switch.
    The retirement check refuses to export a single-key credential while the database or any vault entry still
-   needs rotation.
+   needs rotation. It also refuses while a valid filing confirmation still depends on a previous key. Users can
+   submit with those confirmations during the transition. For confirmations left pending, wait up to five minutes
+   for them to expire and retry retirement. Users can confirm the same draft again after expiration.
 
    ```bash
    sudo systemctl stop jurisync-hosted
@@ -183,8 +189,10 @@ file on stdin. For a backup taken during rotation, install the saved two-key cre
 
 ### Roll back an application version
 
-Pair the previous commit with the SQLite backup taken before the upgrade migrated it. Changes made in SQLite
-after that snapshot will be lost. Prepare the previous code archive from your checkout and copy the installer
+Pair the previous commit with the SQLite database and entire `vault/` directory from the same pre-upgrade
+backup, along with the compatible vault credential saved separately for that backup. The upgrade writes v2
+vault envelopes that the previous release cannot read. Restoring the snapshot discards later database and vault
+changes. Prepare the previous code archive from your checkout and copy the installer
 from the current checkout separately, so it can enforce the stop, migrate and start order with the old code.
 
 ```bash
@@ -212,11 +220,16 @@ paths if you configured different directories.
     exit 1
   fi
   restore=$(mktemp -d)
-  trap 'rm -rf "$restore"' EXIT
-  sudo tar -xOf "/var/backups/jurisync/jurisync-$STAMP.tar.gz" "jurisync-$STAMP/store.sqlite" >"$restore/store.sqlite"
-  sudo sqlite3 "$restore/store.sqlite" 'pragma integrity_check' | grep -qx ok
+  trap 'sudo rm -rf "$restore"' EXIT
+  sudo tar -xzf "/var/backups/jurisync/jurisync-$STAMP.tar.gz" -C "$restore"
+  snapshot="$restore/jurisync-$STAMP"
+  sudo sqlite3 "$snapshot/store.sqlite" 'pragma integrity_check' | grep -qx ok
+  sudo /opt/jurisync/app/deploy/set-secret.sh JURISYNC_VAULT_KEY  # enter the credential saved for this backup
+  sudo mkdir -p "$snapshot/vault"  # backups of an empty vault may omit the directory
+  sudo install -d -m 0700 -o jurisync -g jurisync /var/lib/jurisync/hosted/vault
+  sudo rsync -a --delete --chown=jurisync:jurisync "$snapshot/vault/" /var/lib/jurisync/hosted/vault/
   sudo rm -f /var/lib/jurisync/hosted/store.sqlite-wal /var/lib/jurisync/hosted/store.sqlite-shm
-  sudo install -m 0600 -o jurisync -g jurisync "$restore/store.sqlite" /var/lib/jurisync/hosted/store.sqlite
+  sudo install -m 0600 -o jurisync -g jurisync "$snapshot/store.sqlite" /var/lib/jurisync/hosted/store.sqlite
 )
 ```
 

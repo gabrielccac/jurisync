@@ -1,6 +1,8 @@
 """Filing lifecycle against the real SQLite store and an offline adapter."""
 
 import hashlib
+import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Barrier, Event
@@ -10,6 +12,7 @@ from pydantic import ValidationError
 
 from jurisync.core.errors import InputError, NotFound, NotSupported
 from jurisync.core.filing import (
+    CONFIRMATION_TTL_SECONDS,
     FilingAdapter,
     FilingAmbiguous,
     FilingAttachment,
@@ -19,6 +22,7 @@ from jurisync.core.filing import (
     FilingRejected,
     FilingService,
 )
+from jurisync.hosted import cli
 from jurisync.hosted.store import Store
 from jurisync.hosted.vault import Vault
 
@@ -97,7 +101,7 @@ def draft():
 def filing(tmp_path, draft):
     with Store(tmp_path / "store.sqlite") as store:
         store.add_tenant(draft.tenant, "P1")
-        vault = Vault(tmp_path, bytes(32))
+        vault = Vault(tmp_path / "vault", bytes(32))
         adapter = MemoryAdapter(store)
         yield store, vault, adapter
 
@@ -115,6 +119,76 @@ def prepare_and_confirm(filing_service, draft, key="P1"):
     draft_id = filing_service.prepare(draft, subject=draft.user, idempotency_key=key)
     confirmation = filing_service.confirm(draft_id, draft, subject=draft.user)
     return draft_id, confirmation.confirmation_token.get_secret_value()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_filing_survives_vault_rotation_and_retirement(filing, draft, tmp_path, monkeypatch, legacy):
+    store, previous, adapter = filing
+    monkeypatch.setenv("JURISYNC_HOSTED_DIR", str(tmp_path))
+    monkeypatch.setenv("JURISYNC_VAULT_KEY", previous.rotation_config(retire=True))
+    now = time.time()
+    old_worker = service(filing, clock=lambda: now)
+    draft_id, token = prepare_and_confirm(old_worker, draft)
+    if legacy:
+        store._run("update filing_jobs set author_ciphertext = null, confirmation_key_id = null where id = ?", draft_id)
+
+    prepared = tmp_path / "rotating.credential"
+    cli.main(["vault", "prepare", "--out", str(prepared)], say=lambda _: None)
+    monkeypatch.setenv("JURISYNC_VAULT_KEY", prepared.read_text(encoding="utf-8"))
+    active = cli.open_vault()
+    worker = service((store, active, adapter), clock=lambda: now)
+    assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
+    impostor = draft.model_copy(update={"user": "P2"})
+    with pytest.raises(InputError, match="outro rascunho"):
+        worker.prepare(impostor, subject=impostor.user, idempotency_key="P1")
+    with pytest.raises(NotFound):
+        worker.submit(draft_id, impostor, subject=impostor.user, confirmation_token=token)
+
+    rotate = ["vault", "rotate"]
+    if legacy:
+        messages = []
+        with pytest.raises(SystemExit, match="pendente"):
+            cli.main(rotate, say=messages.append)
+        assert any("autor original" in message for message in messages)
+        mapping = tmp_path / "authors.json"
+        rotate += ["--author-map", str(mapping)]
+        mapping.write_text(json.dumps({draft_id: impostor.user}), encoding="utf-8")
+        with pytest.raises(SystemExit, match="pendente"):
+            cli.main(rotate, say=lambda _: None)
+        mapping.write_text(json.dumps({draft_id: draft.user}), encoding="utf-8")
+    cli.main(rotate, say=lambda _: None)
+    assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
+    retired = tmp_path / "active.credential"
+    retire = ["vault", "retire", "--out", str(retired)]
+    with pytest.raises(SystemExit, match="confirmações de protocolo válidas"):
+        cli.main(retire, say=lambda _: None)
+    assert not retired.exists()
+
+    if legacy:
+        now += CONFIRMATION_TTL_SECONDS + 1
+        monkeypatch.setattr("jurisync.hosted.store.time.time", lambda: now)
+        with pytest.raises(InputError, match="expirado"):
+            worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    else:
+        assert worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token).draft_id == draft_id
+    new_draft = draft.model_copy(update={"process_number": "P2"})
+    new_id, new_token = prepare_and_confirm(worker, new_draft, key="P2")
+
+    cli.main(retire, say=lambda _: None)
+    monkeypatch.setenv("JURISYNC_VAULT_KEY", retired.read_text(encoding="utf-8"))
+    single = cli.open_vault()
+    assert not single.has_old_keys
+    worker = service((store, single, adapter), clock=lambda: now)
+    assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
+    assert worker.submit(new_id, new_draft, subject=new_draft.user, confirmation_token=new_token).draft_id == new_id
+    if legacy:
+        renewed = worker.confirm(draft_id, draft, subject=draft.user)
+        assert (
+            worker.submit(
+                draft_id, draft, subject=draft.user, confirmation_token=renewed.confirmation_token.get_secret_value()
+            ).draft_id
+            == draft_id
+        )
 
 
 def test_strict_models_and_ordered_content_hash(draft):

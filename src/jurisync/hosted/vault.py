@@ -278,6 +278,9 @@ class Vault:
             hmac.compare_digest(_seal(key, text), sealed) for key_id, key in self._keys.items() if key_id != self.key_id
         )
 
+    def matches_seal(self, text, sealed):
+        return hmac.compare_digest(self.seal(text), sealed) or self.matches_old_seal(text, sealed)
+
     def encrypt_secret(self, context, text):
         """Encrypt a store value, bound to its purpose and owner."""
         nonce = secrets.token_bytes(12)

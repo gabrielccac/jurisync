@@ -74,24 +74,29 @@ def user_mfa(args, say, ask_secret):
         say(code)
 
 
+def _rotation_map(path, description):
+    if not path:
+        return {}
+    mapping = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(mapping, dict) or not all(
+        FILING_REFERENCE.fullmatch(job_id) and isinstance(value, str) and value for job_id, value in mapping.items()
+    ):
+        raise ValueError(f"O mapa deve ser um objeto JSON de IDs de job para {description}")
+    return mapping
+
+
 def vault_rotation(args, say):
     vault = open_vault()
     if args.action != "prepare" and not vault.has_old_keys:
         raise ValueError("Instale a credencial gerada por 'vault prepare' antes de rotacionar")
     with open_store() as store:
         if args.action == "rotate":
-            process_map = {}
-            if args.process_map:
-                process_map = json.loads(Path(args.process_map).read_text(encoding="utf-8"))
-                if not isinstance(process_map, dict) or not all(
-                    FILING_REFERENCE.fullmatch(job_id) and isinstance(number, str) and number
-                    for job_id, number in process_map.items()
-                ):
-                    raise ValueError("O mapa deve ser um objeto JSON de IDs de job para números originais")
+            process_map = _rotation_map(args.process_map, "números originais")
+            author_map = _rotation_map(args.author_map, "identificadores originais dos autores")
             pending = []
             for tenant in sorted(store.vault_tenants() | vault.entries()):
                 try:
-                    store.rotate_vault_tenant(vault, tenant, process_map)
+                    store.rotate_vault_tenant(vault, tenant, process_map, author_map=author_map)
                 except ValueError as error:
                     pending.append(tenant)
                     say(f"{tenant}: {error}")
@@ -104,6 +109,10 @@ def vault_rotation(args, say):
                 raise ValueError("Rotação pendente para: " + ", ".join(pending))
             return
         retire = args.action == "retire"
+        if retire and store.vault_confirmations_pending(vault):
+            raise ValueError(
+                "Há confirmações de protocolo válidas com a chave anterior. Aguarde o vencimento (até 5 min)."
+            )
         if retire and (
             store.vault_rotation_pending(vault) or any(vault.entry_needs_rotation(tenant) for tenant in vault.entries())
         ):
@@ -652,9 +661,9 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
     vault.add_parser("prepare", help="gera a chave nova e conserva a anterior para leitura").add_argument(
         "--out", required=True, help="arquivo novo para a credencial (0600)"
     )
-    vault.add_parser("rotate", help="recifra os segredos e atualiza os HMACs por escritório").add_argument(
-        "--process-map", help="JSON privado de IDs de jobs legados para os números originais"
-    )
+    rotate = vault.add_parser("rotate", help="recifra os segredos e atualiza os HMACs por escritório")
+    rotate.add_argument("--process-map", help="JSON privado de IDs de jobs legados para os números originais")
+    rotate.add_argument("--author-map", help="JSON privado de IDs de jobs legados para os identificadores dos autores")
     vault.add_parser("retire", help="prepara a credencial só com a chave atual após verificar a rotação").add_argument(
         "--out", required=True, help="arquivo novo para a credencial (0600)"
     )
