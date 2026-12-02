@@ -6,7 +6,7 @@ yet received is stopped by the portal's own receipt check (``receipt_required``)
 """
 
 import dataclasses
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
@@ -14,6 +14,7 @@ from pydantic import Field
 from jurisync import customers, portals
 from jurisync.connectors.esaj import account, cas, common, dashboard, documents, intimacoes, parsers, process, public
 from jurisync.core import ciencia, errors, intimacao
+from jurisync.core.contracts import CienciaState
 from jurisync.core.mcp import (
     MAY_GIVE_CIENCIA,
     READ_ONLY,
@@ -44,7 +45,7 @@ PUBLIC_ONLY = "This office uses this e-SAJ without a login (public consultation 
 PUBLIC_READ = "No login (or a failed one): public read; acesso says so and what it leaves out."
 # The other document tools repeat the rule in short; the full one is on esaj_read_document.
 CIENCIA_SHORT = "Ciência rules and ciencia block as in esaj_read_document."
-REFUSED = {
+REFUSED: dict[str, tuple[CienciaState, str]] = {
     "receipt_required": (
         ciencia.PENDING,
         (
@@ -80,9 +81,10 @@ def refusal(error):
     return ToolError(errors.render("e-SAJ", problem, sanitize_diagnostics))
 
 
-def needs_login(error):
+def needs_login(error: LoginFailed):
     """The login error of a tool that needs the login, its next step naming the reads that work without one."""
     problem = errors.describe(error)
+    assert problem is not None
     problem = dataclasses.replace(problem, next_step=f"{problem.next_step} {public.WITHOUT_LOGIN}")
     return ToolError(errors.render("e-SAJ", problem, sanitize_diagnostics))
 
@@ -192,7 +194,13 @@ def get_process(portal, number, instancia="1g", code=None, offset=0, check=None)
 def create_server(keys=None):
     keys = tuple(keys or portals.keys("esaj"))
     default = DEFAULT_PORTAL if DEFAULT_PORTAL in keys else keys[0]
-    Portal = Literal[keys]  # noqa: N806 - a type built from the configured portals
+
+    class PortalTypes:
+        if TYPE_CHECKING:
+            type Key = str
+        else:
+            Key = Literal[keys]
+
     portal_field = Field(description=PORTAL_HELP)
     number_field = Field(description="CNJ number with punctuation.", min_length=25, max_length=25)
     server = JurisyncServer("esaj")
@@ -202,7 +210,7 @@ def create_server(keys=None):
         annotations=READ_ONLY,
         description="Check the e-SAJ login; lists the account's OABs and services.",
     )
-    def esaj_get_session(portal: Annotated[Portal, portal_field] = default) -> dict[str, Any]:
+    def esaj_get_session(portal: Annotated[PortalTypes.Key, portal_field] = default) -> dict[str, Any]:
         return call(portal, lambda s: dashboard.get_session(s, portal))
 
     @server.tool(
@@ -214,7 +222,7 @@ def create_server(keys=None):
         "Opens nothing, marks nothing read.",
     )
     def esaj_list_messages(
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
         page: Annotated[int, Field(ge=1, le=1000, description="Mailbox page, from 1.")] = 1,
     ) -> dict[str, Any]:
         return call(portal, lambda s: dashboard.list_messages(s, portal, page))
@@ -236,9 +244,9 @@ def create_server(keys=None):
         ),
     )
     def esaj_list_intimacoes(
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
         situacao: Annotated[
-            list[Literal[intimacao.SITUATIONS]] | None,
+            list[intimacao.Situation] | None,
             Field(
                 description="Situations to return; empty: aguardando_ciencia, aguardando_publicacao, prazo_correndo."
             ),
@@ -257,7 +265,7 @@ def create_server(keys=None):
         "Read-only.",
     )
     def esaj_list_tasks(
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
         kind: Literal["intimacoes", "audiencias", "peticoes"] = "intimacoes",
         state: Literal[
             "AGUARDANDO_ASSINATURA", "AGUARDANDO_DISTRIBUICAO", "AGUARDANDO_JUNTADA", "CONCLUIDA"
@@ -283,7 +291,7 @@ def create_server(keys=None):
         f"{ENVELOPE} Opens nothing. Read-only.",
     )
     def esaj_list_audiencias(
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
         processNumber: Annotated[  # noqa: N803 - same name as the other tools
             str | None,
             Field(description="Only this process (CNJ number with punctuation).", min_length=25, max_length=25),
@@ -310,7 +318,7 @@ def create_server(keys=None):
         ),
     )
     def esaj_list_processes(
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
         maxPages: Annotated[int, Field(ge=1, le=account.MAX_LIST_PAGES, description="Pages of 25 per OAB.")] = 10,
         instancias: Annotated[
             list[Literal["1g", "2g", "colegio_recursal"]] | None,
@@ -333,7 +341,7 @@ def create_server(keys=None):
     )
     def esaj_get_process(
         processNumber: Annotated[str, number_field],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
         instancia: Annotated[
             Literal["1g", "2g", "colegio_recursal"], Field(description="Consultation to read the process in.")
         ] = "1g",
@@ -363,7 +371,7 @@ def create_server(keys=None):
     def esaj_search_processes(
         searchBy: Literal["parte", "documento", "advogado", "oab", "precatoria", "delegacia", "cda"],
         term: Annotated[str, Field(min_length=3, max_length=200)],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
         instancia: Literal["1g", "2g", "colegio_recursal"] = "1g",
         maxPages: Annotated[
             int, Field(ge=1, le=account.MAX_LIST_PAGES, description="Pages of 25; fewer if the answer fills.")
@@ -389,7 +397,7 @@ def create_server(keys=None):
     )
     def esaj_list_documents(
         processNumber: Annotated[str, number_field],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
     ) -> dict[str, Any]:
         return open_document(portal, lambda s: documents.list_documents(s, portal, processNumber))
 
@@ -401,7 +409,7 @@ def create_server(keys=None):
     def esaj_read_document(
         processNumber: Annotated[str, number_field],
         documentId: Annotated[str, Field(pattern=r"^\d+$")],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
     ) -> dict[str, Any]:
         return read_document(portal, processNumber, documentId)
 
@@ -414,7 +422,7 @@ def create_server(keys=None):
     def esaj_download_document(
         processNumber: Annotated[str, number_field],
         documentId: Annotated[str, Field(pattern=r"^\d+$")],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
     ) -> dict[str, Any]:
         return read_document(portal, processNumber, documentId, download=True)
 

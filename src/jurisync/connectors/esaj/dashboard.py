@@ -23,6 +23,7 @@ def get_session(session, portal):
     if not isinstance(value, dict) or not value.get("usuarioLogado"):
         raise common.EsajSessionExpired("e-SAJ session expired")
     result = public_json({k: value[k] for k in ("usuarioLogado", "oabs", "servicosDisponiveis") if k in value})
+    assert isinstance(result, dict)
     result["captchaBridge"] = bridge.bridge_status()
     return result
 
@@ -137,7 +138,11 @@ def hearings(session, portal):
     from jurisync.connectors.esaj import intimacoes
     from jurisync.connectors.esaj.parsers import public_json
 
-    items = panel_items(public_json(common.json_response(panel(session, portal, "audiencias"))))
+    items = []
+    for item in panel_items(public_json(common.json_response(panel(session, portal, "audiencias")))):
+        if not isinstance(item, dict):
+            raise common.EsajParseError("Unexpected hearing record in panel response")
+        items.append(item)
     numbers = intimacoes.process_numbers(session, portal, [item.get("cdProcesso") for item in items])
     for item in items:
         item["processNumber"] = numbers.get(item.get("cdProcesso"))

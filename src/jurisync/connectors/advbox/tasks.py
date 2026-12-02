@@ -1,6 +1,7 @@
 """Task writes of ``AdvboxClient`` (require ADVBOX_ALLOW_WRITES=true): create, edit, complete, delete."""
 
 import re
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from jurisync.connectors.advbox.parsers import (
@@ -8,7 +9,7 @@ from jurisync.connectors.advbox.parsers import (
     build_edit_body,
     parse_task_form,
 )
-from jurisync.connectors.advbox.session import require_writes
+from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 
 DEDUPE_KEY = re.compile(r"[^\[\]\r\n]{1,80}")
@@ -34,8 +35,27 @@ def _with_marker(comments, marker):
     return f"{comments.rstrip()}\n{marker}" if comments.strip() else marker
 
 
+if TYPE_CHECKING:
+    from jurisync.connectors.advbox.reads import ReadsMixin
+    from jurisync.connectors.advbox.stages import StagesMixin
+    from jurisync.connectors.advbox.writes import WritesMixin
+
+
 class TasksMixin:
     """Guarded task writes: each checks the task first and never replays an unconfirmed write."""
+
+    session: AdvboxSession
+    if TYPE_CHECKING:
+        workflow_steps = ReadsMixin.workflow_steps
+        search_tasks = ReadsMixin.search_tasks
+        list_activities = ReadsMixin.list_activities
+        update_lawsuit_stage = StagesMixin.update_lawsuit_stage
+        require_upload_folder = WritesMixin.require_upload_folder
+        stage_files = WritesMixin.stage_files
+        account_id = WritesMixin.account_id
+        _exclusive = WritesMixin._exclusive
+        _send_task = WritesMixin._send_task
+        _delete_s3_file = WritesMixin._delete_s3_file
 
     def _task_body(self, options):
         body = build_create_body(**options)
@@ -228,19 +248,19 @@ class TasksMixin:
                 try:
                     codes = {item["name"]: item["code"] for item in self.read_task_form(created["postId"])["files"]}
                 except Exception as error:  # noqa: BLE001 - the replacement exists: report, never raise
-                    codes = None
                     errors = [
                         {"name": name, "error": f"replacement form not read: {_plain(error)}"} for name in remove_files
                     ]
-                for name in remove_files if codes is not None else ():
-                    if name not in codes:
-                        errors.append({"name": name, "error": "not found among the replacement's attachments"})
-                        continue
-                    try:
-                        self._delete_s3_file(codes[name])
-                        removed.append(name)
-                    except Exception as error:  # noqa: BLE001 - same: the new post ID must reach the caller
-                        errors.append({"name": name, "error": _plain(error) or type(error).__name__})
+                else:
+                    for name in remove_files:
+                        if name not in codes:
+                            errors.append({"name": name, "error": "not found among the replacement's attachments"})
+                            continue
+                        try:
+                            self._delete_s3_file(codes[name])
+                            removed.append(name)
+                        except Exception as error:  # noqa: BLE001 - same: the new post ID must reach the caller
+                            errors.append({"name": name, "error": _plain(error) or type(error).__name__})
         raw = created["raw"] if isinstance(created.get("raw"), dict) else {}
         warnings = []
         if errors:

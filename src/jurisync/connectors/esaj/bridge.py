@@ -53,7 +53,7 @@ class BrowserBridgeError(RuntimeError):
     """The bridge could not produce a page: no browser, no token, or an unexpected answer."""
 
 
-def _env(name, default=""):
+def _env(name, default: str | int = ""):
     return str(credentials.env(name) or default).strip()
 
 
@@ -76,7 +76,7 @@ def _json(url, method="GET", timeout=5):
 class CdpTarget:
     """One Chrome tab, driven by the minimum of the DevTools protocol this connector needs."""
 
-    def __init__(self, websocket_url, timeout=30):
+    def __init__(self, websocket_url, timeout: float = 30):
         try:
             self._socket = websocket.create_connection(websocket_url, timeout=timeout, suppress_origin=True)
         except websocket.WebSocketException as error:

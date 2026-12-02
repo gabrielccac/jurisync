@@ -222,7 +222,7 @@ def normalize_table(payload, names):
     data = _rows(payload, "table")
     records = []
     for row in data:
-        record = {name: decode_cell(_cell(row, index)) for index, name in enumerate(names)}
+        record: dict[str, str | list[str]] = {name: decode_cell(_cell(row, index)) for index, name in enumerate(names)}
         links = list(
             dict.fromkeys(
                 match[1] for cell in row for match in re.finditer(r"""href=["']([^"']+)["']""", str(cell or ""), re.I)
