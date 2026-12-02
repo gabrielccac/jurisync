@@ -247,6 +247,16 @@ def test_hearings_read_cnj_from_the_process_column():
     assert result["rows"] == [{"local": "Sala Exemplo", "processNumber": number, "instance": "1"}]
 
 
+def test_parse_hearings_empty_table_without_process_header_returns_zero():
+    html = """
+      <table class="resultTable">
+        <thead><tr><th>Local da Audi&ecirc;ncia</th></tr></thead>
+        <tbody><tr><td>Nenhum registro encontrado</td></tr></tbody>
+      </table>
+    """
+    assert tjam.parse_hearings_page(html) == {"total": 0, "rows": []}
+
+
 class HearingsTest(unittest.TestCase):
     def setUp(self):
         wired(self)

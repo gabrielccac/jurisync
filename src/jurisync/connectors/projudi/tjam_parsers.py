@@ -175,8 +175,11 @@ def parse_hearings_page(html):
     if table is None:
         raise base.ProjudiParseError("Projudi hearings page has no result table")
     counted = SHOWING.search(clean(page))
-    if counted is None and "nenhum registro encontrado" not in clean(table).casefold():
+    empty = "nenhum registro encontrado" in clean(table).casefold()
+    if counted is None and not empty:
         raise base.ProjudiParseError("Projudi hearings page has no record count")
+    if empty and (counted is None or int(counted.group(1)) == 0):
+        return {"total": 0, "rows": []}
     headers = [_key(clean(cell)) for cell in _headers(table)]
     process_index = next(
         (index for index, header in enumerate(headers) if HEARING_COLUMNS.get(header) == "processNumber"), None
