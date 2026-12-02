@@ -106,6 +106,8 @@ def test_cli_rekeys_legacy_and_modern_secrets_and_only_retires_after_all_offices
     legacy_credentials(vault, old_key)
     context, secret, legacy_secret = legacy_mfa(store, old_key)
     first = create(store, vault, legacy=True)
+    snapshot_context = store.filing_snapshot_context(TENANT, first["id"])
+    store.remember_filing_snapshot(TENANT, first["id"], vault.encrypt_secret(snapshot_context, '{"test": true}'))
     store._run("update filing_jobs set process_key_id = null, author_ciphertext = null where id = ?", first["id"])
     modern = create(store, vault, tenant=OTHER)
     retired = create(store, vault, tenant=OTHER, number="P2", ref="retired")
@@ -157,6 +159,7 @@ def test_cli_rekeys_legacy_and_modern_secrets_and_only_retires_after_all_offices
     new_secret = store._read("select secret from user_mfa")[0]["secret"]
     assert new_secret.startswith(single.key_id + ".")
     assert single.decrypt_secret(context, new_secret) == secret
+    assert single.decrypt_secret(snapshot_context, store.filing_snapshot(TENANT, first["id"])) == '{"test": true}'
     assert {row["id"] for row in store.filing_jobs_for_process(TENANT, PORTAL, NUMBER, vault=single)} == {
         first["id"],
         current["id"],

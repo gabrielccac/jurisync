@@ -142,7 +142,7 @@ def test_filing_survives_vault_rotation_and_retirement(filing, draft, tmp_path, 
     active = cli.open_vault()
     worker = service((store, active, adapter), clock=lambda: now)
     assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
-    impostor = draft.model_copy(update={"user": "P2"})
+    impostor = draft.model_copy(update={"user": "p2"})
     with pytest.raises(InputError, match="outro rascunho"):
         worker.prepare(impostor, subject=impostor.user, idempotency_key="P1")
     with pytest.raises(NotFound):
@@ -150,6 +150,7 @@ def test_filing_survives_vault_rotation_and_retirement(filing, draft, tmp_path, 
 
     rotate = ["vault", "rotate"]
     if legacy:
+        store.remove_user(draft.user)
         messages = []
         with pytest.raises(SystemExit, match="pendente"):
             cli.main(rotate, say=messages.append)
@@ -161,6 +162,9 @@ def test_filing_survives_vault_rotation_and_retirement(filing, draft, tmp_path, 
             cli.main(rotate, say=lambda _: None)
         mapping.write_text(json.dumps({draft_id: draft.user}), encoding="utf-8")
     cli.main(rotate, say=lambda _: None)
+    if legacy:
+        store.add_user(draft.user, draft.tenant, "offline-test-password")
+        store.set_filing_permission(draft.tenant, draft.user, draft.portal, allow=True, user_ref="a" * 32)
     assert worker.prepare(draft, subject=draft.user, idempotency_key="P1") == draft_id
     retired = tmp_path / "active.credential"
     retire = ["vault", "retire", "--out", str(retired)]

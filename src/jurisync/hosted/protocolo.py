@@ -21,7 +21,14 @@ from starlette.routing import Route, request_response
 from jurisync import customers, portals, registry
 from jurisync.core import cnj
 from jurisync.core.errors import InputError, NotEnabled, NotFound, NotSupported
-from jurisync.core.filing import FilingAdapter, FilingAttachment, FilingDraft, FilingService, OpaqueId
+from jurisync.core.filing import (
+    FilingAdapter,
+    FilingAttachment,
+    FilingDraft,
+    FilingService,
+    OpaqueId,
+    filing_author_message,
+)
 from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_error, tool_errors
 from jurisync.hosted import limits, oauth
 from jurisync.hosted.store import digest
@@ -47,7 +54,7 @@ class ProtocoloServer(JurisyncServer):
 
 
 def user_ref(vault, tenant, subject):
-    return vault.seal(f"filing-user:{tenant}:{subject}") if subject else ""
+    return vault.seal(filing_author_message(tenant, subject)) if subject else ""
 
 
 def create_server(store, vault, files, caller, provider, *, adapters: Mapping[str, FilingAdapter] | None = None):
@@ -72,11 +79,8 @@ def create_server(store, vault, files, caller, provider, *, adapters: Mapping[st
         if not store.can_file(tenant=tenant, user=subject, portal=portal):
             raise NotEnabled("Usuário sem permissão para protocolar neste escritório e portal.")
 
-    def snapshot_context(tenant, draft_id):
-        return f"jurisync-filing-snapshot:{tenant}:{draft_id}"
-
     def remember(draft_id, draft):
-        context = snapshot_context(draft.tenant, draft_id)
+        context = store.filing_snapshot_context(draft.tenant, draft_id)
         payload = draft.model_dump_json(exclude={"tenant", "user"})
         stored = store.remember_filing_snapshot(draft.tenant, draft_id, vault.encrypt_secret(context, payload))
         if vault.decrypt_secret(context, stored) != payload:
@@ -85,13 +89,13 @@ def create_server(store, vault, files, caller, provider, *, adapters: Mapping[st
     def load_draft(draft_id, owner=None):
         tenant, subject = identity() if owner is None else owner
         job = store.filing_job(tenant, draft_id)
-        if job is None or job["user"] != user_ref(vault, tenant, subject):
+        if job is None or not vault.matches_seal(filing_author_message(tenant, subject), job["user"]):
             raise NotFound("Rascunho de protocolo não encontrado.")
         require_permission(tenant, subject, job["portal"])
         stored = store.filing_snapshot(tenant, draft_id)
         if stored is None:
             raise NotFound("Conteúdo do rascunho de protocolo não encontrado.")
-        data = json.loads(vault.decrypt_secret(snapshot_context(tenant, draft_id), stored))
+        data = json.loads(vault.decrypt_secret(store.filing_snapshot_context(tenant, draft_id), stored))
         draft = FilingDraft.model_validate_json(json.dumps({"tenant": tenant, "user": subject, **data}))
         return job, draft
 

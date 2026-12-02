@@ -309,6 +309,9 @@
     "/.well-known/oauth-protected-resource/projudi/mcp": {
       "$ref": "#/components/pathItems/ProtectedResourceMetadata"
     },
+    "/.well-known/oauth-protected-resource/protocolo/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
     "/.well-known/oauth-protected-resource/stj/mcp": {
       "$ref": "#/components/pathItems/ProtectedResourceMetadata"
     },
@@ -1451,6 +1454,170 @@
           }
         ],
         "summary": "Consultar cabeçalhos do monitoramento"
+      }
+    },
+    "/protocolo/aprovar": {
+      "get": {
+        "parameters": [
+          {
+            "description": "C?digo vinculado ao navegador e ao link de revis?o, fornecido ap?s o login.",
+            "in": "query",
+            "name": "code",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "P?gina com o resumo do rascunho e a a??o a confirmar"
+          },
+          "303": {
+            "description": "Redireciona ao login do escrit?rio e vincula a revis?o ao navegador",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "format": "uri",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Link de revis?o inv?lido"
+          },
+          "403": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Revis?o indispon?vel ou autentica??o inv?lida"
+          }
+        },
+        "summary": "Autenticar o advogado e exibir o rascunho para revis?o"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Cabe?alhos da p?gina de revis?o"
+          },
+          "303": {
+            "description": "Redireciona ao login do escrit?rio"
+          },
+          "400": {
+            "description": "Link de revis?o inv?lido"
+          },
+          "403": {
+            "description": "Revis?o indispon?vel ou autentica??o inv?lida"
+          }
+        },
+        "summary": "Consultar cabe?alhos da p?gina de revis?o"
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "draft_id",
+          "required": true,
+          "schema": {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "draft_hash",
+          "required": true,
+          "schema": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "action",
+          "required": true,
+          "schema": {
+            "enum": [
+              "approve",
+              "renew",
+              "release"
+            ],
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Token descart?vel de protocolo ou confirma??o de libera??o do envio incerto"
+          },
+          "400": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Link de revis?o inv?lido"
+          },
+          "403": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Revis?o indispon?vel ou autentica??o inv?lida"
+          },
+          "413": {
+            "description": "Formul?rio excede o limite de tamanho"
+          }
+        },
+        "summary": "Confirmar a a??o ap?s a revis?o no navegador autenticado"
       }
     },
     "/register": {

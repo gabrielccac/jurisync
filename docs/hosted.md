@@ -188,6 +188,7 @@ The keyed hash allows matching within one office and portal and prevents guesses
 the vault key. Pass `vault=vault` and `process_number=process_number` to `Store.create_filing_job` to also store the
 number in an encrypted envelope bound to the job. This lets rotation recompute its HMAC without another source.
 `Store.filing_jobs_for_process` checks the hashes for all configured key versions in one query during rotation.
+Rotation also re-encrypts hosted draft snapshots before the previous key can be retired.
 Legacy jobs need the original number from an authorized source. The rotation command verifies it against the old
 HMAC before accepting it. See the [deployment procedure](../deploy/README.md#rotate-the-vault-master-key).
 User and actor references are likewise produced by

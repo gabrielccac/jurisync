@@ -745,6 +745,16 @@ class Store:
             with self._filing_write() as db:
                 self._rotate_filing_processes(db, vault, tenant, process_map, prefix)
                 self._rotate_filing_authors(db, vault, tenant, author_map or {}, prefix)
+                for snapshot in db.execute(
+                    "select job_id, ciphertext from filing_snapshots where tenant = ?", (tenant,)
+                ):
+                    if not snapshot["ciphertext"].startswith(prefix):
+                        context = self.filing_snapshot_context(tenant, snapshot["job_id"])
+                        payload = vault.decrypt_secret(context, snapshot["ciphertext"])
+                        db.execute(
+                            "update filing_snapshots set ciphertext = ? where job_id = ?",
+                            (vault.encrypt_secret(context, payload), snapshot["job_id"]),
+                        )
                 StoredRefusals(self, vault).reseal_tenant(tenant)
                 for mfa in db.execute(
                     "select m.email, m.secret from user_mfa m join users u on u.email = m.email where u.tenant = ?",
@@ -812,9 +822,11 @@ class Store:
             self._read(
                 "select 1 from user_mfa where secret not like ? "
                 "union all select 1 from filing_jobs where process_key_id is null or process_key_id != ? "
-                "or process_ciphertext not like ? or author_ciphertext is null or author_ciphertext not like ? limit 1",
+                "or process_ciphertext not like ? or author_ciphertext is null or author_ciphertext not like ? "
+                "union all select 1 from filing_snapshots where ciphertext not like ? limit 1",
                 prefix,
                 vault.key_id,
+                prefix,
                 prefix,
                 prefix,
             )
@@ -1707,3 +1719,7 @@ class Store:
     def filing_snapshot(self, tenant, job_id):
         rows = self._read("select ciphertext from filing_snapshots where tenant = ? and job_id = ?", tenant, job_id)
         return rows[0]["ciphertext"] if rows else None
+
+    @staticmethod
+    def filing_snapshot_context(tenant, job_id):
+        return f"jurisync-filing-snapshot:{tenant}:{job_id}"
