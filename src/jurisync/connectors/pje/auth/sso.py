@@ -35,11 +35,10 @@ def require_allowed_url(value):
 
 
 def form_action(html, page_url, form_id):
-    soup = BeautifulSoup(html, "html.parser")
-    form = soup.find("form", id=form_id)
+    form = keycloak.find_form(html, form_id)
     if not form or not form.get("action"):
         raise RuntimeError(f"Form {form_id!r} was not returned by {url_shape(page_url)}")
-    action = urljoin(page_url, form["action"])
+    action = keycloak.resolve_form_action(form, page_url)
     require_allowed_url(action)
     return action
 

@@ -99,9 +99,7 @@ def classify_sso_page(html):
     page = soup(html)
     if legacy.has_human_verification(html):
         return "human"
-    if any(page.find("form", id=form_id) for form_id in keycloak.ACCOUNT_ACTION_FORMS) or ACCOUNT_ACTION_TEXT.search(
-        visible_text(page)
-    ):
+    if keycloak.has_account_action_form(page) or ACCOUNT_ACTION_TEXT.search(visible_text(page)):
         return "action"
     if page.find("form", id=keycloak.OTP_FORM):
         return "otp"
@@ -172,12 +170,12 @@ class KeycloakAdapter(legacy.LegacyAdapter):
             timeout=TIMEOUT,
         )
         page = self._follow(session, config, first)
-        if self._classify(config, page) != "login":
+        form = keycloak.find_form(page.text, keycloak.LOGIN_FORM)
+        if self._classify(config, page) != "login" or form is None:
             raise RuntimeError("Projudi did not open the SSO login form")
-        form = soup(page.text).find("form", id=keycloak.LOGIN_FORM)
-        action = urllib.parse.urljoin(page.url, form.get("action") or "")
+        action = keycloak.resolve_form_action(form, page.url)
         # Browser payload only: hidden fields + user + password (no "remember me", no submit button).
-        fields = {**hidden_fields(form), "username": username, "password": password}
+        fields = {**keycloak.hidden_fields(form), "username": username, "password": password}
         response = self._post(session, config, action, fields)
         state = self._classify(config, response)
         if state == "login":
