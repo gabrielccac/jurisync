@@ -689,6 +689,8 @@ class ProcessTests(Base):
             f'var ex1 = \'sessionStorage.setItem("OAuth Token", "{fake_jwt}")\';\n'
             f"var ex2 = \"sessionStorage.setItem('OAuth Token', '{fake_jwt}')\";\n"
             f"var ex3 = `sessionStorage.setItem(\"OAuth Token\", '{fake_jwt}')`;\n"
+            f'var ex4 = \'quebra \\\n sessionStorage.setItem("OAuth Token", "{fake_jwt}")\';\n'
+            f"var ex5 = \"quebra \\\r\n sessionStorage.setItem('OAuth Token', '{fake_jwt}')\";\n"
             "var url = 'https://www.tjse.jus.br';\n"
             f"sessionStorage.setItem(\"OAuth Token\",'{real_jwt}');\n"
             "</script></head><body></body></html>"

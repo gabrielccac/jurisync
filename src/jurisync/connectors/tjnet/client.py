@@ -94,7 +94,7 @@ OAUTH_TOKEN = re.compile(
     r"""sessionStorage\.setItem\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
 )
 JS_OAUTH_SCAN = re.compile(
-    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|"""
+    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`|"""
     r"""\bsessionStorage\s*\.\s*setItem\s*\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
 )
 TOKEN_LINK = re.compile(
