@@ -14,6 +14,7 @@ endpoints (encrypted payloads behind an AWS WAF token) and the process details (
 does the oral-argument sign-up (``sustentação oral``), which is a write. See ``docs/connectors/jte.md``.
 """
 
+import re
 from typing import Any
 
 from curl_cffi import requests
@@ -30,6 +31,8 @@ PAGE_SIZE = 100  # the API accepts larger pages; 100 keeps one answer well under
 LABOR_JUSTICE = "5"  # CNJ "J" segment of the Justiça do Trabalho
 # Fixed allowlist, independent of the registry: a registry entry can never steer a request to another host.
 HOSTS = frozenset(f"pje.trt{region}.jus.br" for region in range(1, 25))
+# A process number in a path never reaches the log (docs/padroes.md, section 7).
+PROCESS_IN_PATH = re.compile(r"(?<=/)\d{20}(?=/|$|\?)")
 WAF_STEP = (
     "o TRT respondeu com a verificação anti-robô (AWS WAF) e não com a API pública; tente mais tarde ou consulte "
     "no portal do TRT. Não repita em sequência."
@@ -83,6 +86,11 @@ def url(tribunal: str, path: str) -> str:
     return require_url(f"https://{host}{API}{path}", hosts=HOSTS, path_prefix=API, label=LABEL)
 
 
+def logged_url(address: str) -> str:
+    """The URL as it may be logged: a process number in the path becomes ``{process}``."""
+    return PROCESS_IN_PATH.sub("{process}", address)
+
+
 def _message(payload: object) -> str:
     if isinstance(payload, dict):
         code, text = payload.get("codigoErro"), payload.get("mensagem")
@@ -99,12 +107,17 @@ def get(
     *,
     missing_ok: bool = False,
 ) -> Any:
-    """The JSON answer of one GET on the consulta API; ``missing_ok`` turns a 404 into None."""
+    """The JSON answer of one GET on the consulta API; None for a 204 (no content) and, with ``missing_ok``, a 404.
+
+    A 200 that carries the API's error shape (``codigoErro``) is a portal error, never an empty answer.
+    """
     address = url(tribunal, path)
     headers = {"Accept": "application/json", "X-Grau-Instancia": instance_code(instance)}
     response = http.get(address, params=params, headers=headers, timeout=TIMEOUT, allow_redirects=False)
-    log_request("GET", address, response.status_code)
+    log_request("GET", logged_url(address), response.status_code)
     status = response.status_code
+    if status == 204:
+        return None
     if "json" not in (response.headers.get("content-type") or "").lower():
         raise PortalUnavailable(f"{tribunal.upper()} answered {status} without JSON", next_step=WAF_STEP)
     try:
@@ -112,6 +125,8 @@ def get(
     except ValueError:
         raise PortalError(f"{tribunal.upper()} answered {status} with JSON that does not parse") from None
     if status == 200:
+        if isinstance(payload, dict) and payload.get("codigoErro"):
+            raise PortalError(f"{tribunal.upper()} answered an error: {_message(payload)}")
         return payload
     if status == 404 and missing_ok:
         return None
@@ -127,6 +142,8 @@ def get(
 
 def orgaos_julgadores(http: requests.Session, tribunal: str, instance: str) -> list[dict[str, Any]]:
     payload = get(http, tribunal, instance, "orgaosjulgadores", {"somenteOJCs": "true"})
+    if payload is None:
+        return []
     if not isinstance(payload, list):
         raise PortalError(f"{tribunal.upper()} órgãos julgadores: unexpected answer")
     return [row for row in payload if isinstance(row, dict)]
@@ -135,11 +152,21 @@ def orgaos_julgadores(http: requests.Session, tribunal: str, instance: str) -> l
 def pauta_page(
     http: requests.Session, tribunal: str, instance: str, orgao_id: int, day: str, page: int
 ) -> dict[str, Any]:
-    """One page of the pauta of ``orgao_id`` on ``day`` (ISO date)."""
+    """One page of the pauta of ``orgao_id`` on ``day`` (ISO date), checked: ``totalRegistros`` and ``qtdPaginas``
+    are integers and a page of a non-empty pauta carries its ``resultado`` list. A 204 is an empty day."""
     params = {"pagina": str(page), "tamanhoPagina": str(PAGE_SIZE), "idOj": str(orgao_id), "data": day}
     payload = get(http, tribunal, instance, "audiencias", params)
+    if payload is None:
+        return {"pagina": page, "qtdPaginas": 0, "totalRegistros": 0, "resultado": []}
     if not isinstance(payload, dict):
         raise PortalError(f"{tribunal.upper()} pauta: unexpected answer")
+    total, pages, rows = payload.get("totalRegistros"), payload.get("qtdPaginas"), payload.get("resultado")
+    if not isinstance(total, int) or not isinstance(pages, int) or min(total, pages) < 0:
+        raise PortalError(f"{tribunal.upper()} pauta: the answer has no page counts")
+    if rows is not None and not isinstance(rows, list):
+        raise PortalError(f"{tribunal.upper()} pauta: the answer has no page counts")
+    if total and page <= pages and not rows:
+        raise PortalError(f"{tribunal.upper()} pauta: page {page} of {pages} came without its rows")
     return payload
 
 

@@ -432,7 +432,7 @@ def test_jte_pauta_orgaos_and_process_contracts(monkeypatch):
             check_parties(item["parties"])
 
     partial = call(server, "jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", maxPages=1)
-    check_listing(partial, partial["items"], next_call={"maxPages": 2})
+    check_listing(partial, partial["items"], next_call={"dateFrom": "2026-12-02", "startPage": 2})
 
     process = call(server, "jte_get_process", processNumber=jte_pages.NUMBER)
     check_ciencia(process["ciencia"])

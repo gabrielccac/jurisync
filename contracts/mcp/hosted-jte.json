@@ -8,7 +8,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Public basic data of a Justiça do Trabalho process in its TRT (taken from the CNJ number): class, órgão julgador code, sigilo, Juízo 100% Digital, in each instance that knows it. Movements and documents are behind the consulta's CAPTCHA and stay out; use the PJe tools with a login for them. Read-only, no ciência. Answer: instances [{instance, processNumber, processId, class, orgaoJulgadorCode, secret, digitalCourt}].",
+      "description": "Public basic data of a Justiça do Trabalho process in its TRT (taken from the CNJ number): class, órgão julgador code, sigilo, Juízo 100% Digital, in each instance that knows it. Movements and documents are behind the consulta's CAPTCHA and stay out; use the PJe tools with a login for them. Read-only, no ciência. Cost: one public GET per instance (two). Answer: instances [{instance, processNumber, processId, class, orgaoJulgadorCode, secret, digitalCourt}], complete.",
       "inputSchema": {
         "properties": {
           "processNumber": {
@@ -34,7 +34,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "The órgãos julgadores of a TRT in the public PJe-JT consulta: turmas and seções (2g) or varas (1g), with the id that jte_list_pauta takes. Read-only, no login, no ciência. Answer: orgaos [{id, acronym, name, collegiate, active, city, state}] in the list envelope.",
+      "description": "The órgãos julgadores of a TRT in the public PJe-JT consulta: turmas and seções (2g) or varas (1g), with the id that jte_list_pauta takes. Read-only, no login, no ciência. Cost: one public GET. Answer: orgaos [{id, acronym, name, collegiate, active, city, state}]. Paged: returned, total, next (the arguments that read more; null at the end).",
       "inputSchema": {
         "properties": {
           "instance": {
@@ -46,6 +46,13 @@
             ],
             "title": "Instance",
             "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Skip this many órgãos (from next).",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
           },
           "tribunal": {
             "description": "Regional court: trt1..trt24 (e.g. trt5 for Bahia).",
@@ -71,7 +78,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Pauta of one órgão julgador of a TRT in the public PJe-JT consulta: processes in the sessões de julgamento (2g) or audiências (1g) of each day from dateFrom to dateTo. Filters processNumber, party (name, accents ignored) and status apply to what was read. Read-only, no login, no ciência; does not sign up for sustentação oral. Cost: one request per day and per page of 100; up to 31 days, maxPages pages. Answer: items [{processNumber, date, order, class, kind, status, room, parties, digitalCourt}]. Paged: returned, total, next (the arguments that read more; null at the end). Dates are ISO.",
+      "description": "Pauta of one órgão julgador of a TRT in the public PJe-JT consulta: processes in the sessões de julgamento (2g) or audiências (1g) of each day from dateFrom to dateTo. Filters processNumber, party (name, accents ignored) and status apply to what was read. Read-only, no login, no ciência; does not sign up for sustentação oral. Cost: one request per day and per page of 100; up to 31 days, maxPages pages; next resumes where the read stopped. Answer: items [{processNumber, date, order, class, kind, status, room, parties, digitalCourt}]. Paged: returned, total, next (the arguments that read more; null at the end). Dates are ISO.",
       "inputSchema": {
         "properties": {
           "dateFrom": {
@@ -147,6 +154,13 @@
             "default": null,
             "description": "Keep only this CNJ number.",
             "title": "Processnumber"
+          },
+          "startPage": {
+            "default": 1,
+            "description": "Page of dateFrom to start at (from next).",
+            "minimum": 1,
+            "title": "Startpage",
+            "type": "integer"
           },
           "status": {
             "anyOf": [

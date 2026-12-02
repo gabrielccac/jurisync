@@ -6,7 +6,9 @@ Answers follow the common format (docs/padroes.md): list envelope, ``processNumb
 ``{pole, role, name}`` and a ``ciencia`` block that says the read registered nothing.
 """
 
+import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal
 
@@ -17,7 +19,7 @@ from jurisync.core import cnj
 from jurisync.core.ciencia import NONE, report
 from jurisync.core.errors import InputError, NotFound
 from jurisync.core.mcp import READ_ONLY, JurisyncServer, serve, tool_error, tool_errors
-from jurisync.core.responses import DATES, ENVELOPE, listing, slice_budget
+from jurisync.core.responses import BUDGET, DATES, ENVELOPE, MARGIN, compact, listing, slice_budget
 
 from . import client, parsers
 
@@ -29,6 +31,7 @@ MAX_PAGES = 50
 Instance = Literal["1g", "2g"]
 TRIBUNAL_HELP = "Regional court: trt1..trt24 (e.g. trt5 for Bahia)."
 INSTANCE_HELP = "2g: sessões de julgamento of turmas/seções; 1g: audiências of the varas."
+ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def configured_portals() -> tuple[str, ...]:
@@ -42,10 +45,14 @@ def call[T](read: Callable[[requests.Session], T]) -> T:
 
 
 def parse_day(value: str, name: str) -> date:
+    """A real calendar day written exactly ``AAAA-MM-DD`` (no ``AAAAMMDD``, no ``DD/MM/AAAA``, no empty text)."""
+    text = value.strip()
     try:
-        return date.fromisoformat(value.strip())
+        if not ISO_DAY.fullmatch(text):
+            raise ValueError(text)
+        return date.fromisoformat(text)
     except ValueError:
-        raise tool_error(client.LABEL, InputError(f"{name} must be an ISO date (AAAA-MM-DD)")) from None
+        raise tool_error(client.LABEL, InputError(f"{name} must be a real day written AAAA-MM-DD")) from None
 
 
 def days(start: date, end: date) -> list[str]:
@@ -57,35 +64,52 @@ def days(start: date, end: date) -> list[str]:
     return [(start + timedelta(days=offset)).isoformat() for offset in range(count)]
 
 
-def read_pauta(
-    http: requests.Session, tribunal: str, instance: str, orgao_id: int, dates: list[str], max_pages: int
-) -> tuple[list[dict[str, Any]], int, int, bool]:
-    """``(items, declared total, pages the whole period needs, complete)``, reading at most ``max_pages`` pages.
+@dataclass
+class PautaRead:
+    items: list[dict[str, Any]]
+    declared: int  # rows the API counts on every day reached
+    started: int  # days whose first page was read
+    complete: bool
+    resume: tuple[str, int] | None  # (day, page) where an incomplete read stopped
 
-    The pages a day needs are known once its first page is read; a day not reached counts one page.
-    """
-    items: list[dict[str, Any]] = []
-    declared = needed = read = 0
-    complete = True
-    for day in dates:
-        if read >= max_pages:
-            complete = False
-            needed += 1
-            continue
-        page, pages = 1, 1
+
+def read_pauta(
+    http: requests.Session,
+    tribunal: str,
+    instance: str,
+    orgao_id: int,
+    dates: list[str],
+    max_pages: int,
+    start_page: int = 1,
+) -> PautaRead:
+    """The pauta of ``dates``, at most ``max_pages`` pages, the first day from ``start_page`` on."""
+    result = PautaRead([], 0, 0, True, None)
+    read = 0
+    for index, day in enumerate(dates):
+        first = start_page if index == 0 else 1
+        page, pages = first, first
         while page <= pages:
             if read >= max_pages:
-                complete = False
-                break
+                result.complete, result.resume = False, (day, page)
+                return result
             payload = client.pauta_page(http, tribunal, instance, orgao_id, day, page)
             read += 1
-            if page == 1:
-                total, pages = parsers.page_counts(payload)
-                declared += total
-                needed += max(pages, 1)
-            items.extend(parsers.pauta_item(row) for row in parsers.page_rows(payload))
+            total, pages = parsers.page_counts(payload)
+            if page == first:
+                result.started += 1
+                result.declared += total
+            result.items.extend(parsers.pauta_item(row) for row in parsers.page_rows(payload))
             page += 1
-    return items, declared, needed, complete
+    return result
+
+
+def fitted_list(items: list[dict[str, Any]], offset: int, reserve: int) -> list[dict[str, Any]]:
+    """The items from ``offset`` that fit the answer budget beside ``reserve`` characters of envelope."""
+    shown = slice_budget(items, offset=offset, reserve=reserve)
+    # slice_budget always keeps one item; the parsers cap every field, so one item stays far below the budget.
+    while shown and reserve + len(compact(shown)) > BUDGET - MARGIN:
+        shown.pop()
+    return shown
 
 
 def create_server() -> JurisyncServer:
@@ -97,22 +121,26 @@ def create_server() -> JurisyncServer:
         description=(
             "The órgãos julgadores of a TRT in the public PJe-JT consulta: turmas and seções (2g) or varas (1g), with "
             "the id that jte_list_pauta takes. Read-only, no login, no ciência. "
-            "Answer: orgaos [{id, acronym, name, collegiate, active, city, state}] in the list envelope."
+            "Cost: one public GET. "
+            f"Answer: orgaos [{{id, acronym, name, collegiate, active, city, state}}]. {ENVELOPE}"
         ),
         annotations=READ_ONLY,
     )
     def jte_list_orgaos_julgadores(
         tribunal: Annotated[str, Field(min_length=1, max_length=8, description=TRIBUNAL_HELP)],
         instance: Annotated[Instance, Field(description=INSTANCE_HELP)] = "2g",
+        offset: Annotated[int, Field(ge=0, description="Skip this many órgãos (from next).")] = 0,
     ) -> dict[str, Any]:
         def read(http: requests.Session) -> dict[str, Any]:
             key = client.tribunal_key(tribunal)
             orgaos = [parsers.orgao(row) for row in client.orgaos_julgadores(http, key, instance)]
+            shown = fitted_list(orgaos, offset, 500)
+            more = {"offset": offset + len(shown)} if offset + len(shown) < len(orgaos) else None
             return {
                 "success": True,
                 "tribunal": key,
                 "instance": instance,
-                **listing(orgaos, key="orgaos", total=len(orgaos)),
+                **listing(shown, key="orgaos", total=len(orgaos), more=more),
                 "notice": UNTRUSTED,
             }
 
@@ -126,7 +154,8 @@ def create_server() -> JurisyncServer:
             "julgamento (2g) or audiências (1g) of each day from dateFrom to dateTo. Filters processNumber, party "
             "(name, accents ignored) and status apply to what was read. Read-only, no login, no ciência; does not "
             "sign up for sustentação oral. "
-            f"Cost: one request per day and per page of {client.PAGE_SIZE}; up to {MAX_DAYS} days, maxPages pages. "
+            f"Cost: one request per day and per page of {client.PAGE_SIZE}; up to {MAX_DAYS} days, maxPages pages; "
+            "next resumes where the read stopped. "
             "Answer: items [{processNumber, date, order, class, kind, status, room, parties, digitalCourt}]. "
             f"{ENVELOPE} {DATES}"
         ),
@@ -143,9 +172,10 @@ def create_server() -> JurisyncServer:
         status: Annotated[str | None, Field(description="Keep this status (e.g. Pendente, Adiado, Julgado).")] = None,
         maxPages: Annotated[int, Field(ge=1, le=MAX_PAGES)] = DEFAULT_PAGES,
         offset: Annotated[int, Field(ge=0, description="Skip this many matching items (from next).")] = 0,
+        startPage: Annotated[int, Field(ge=1, description="Page of dateFrom to start at (from next).")] = 1,
     ) -> dict[str, Any]:
         start = parse_day(dateFrom, "dateFrom")
-        period = days(start, parse_day(dateTo, "dateTo") if dateTo else start)
+        period = days(start, start if dateTo is None else parse_day(dateTo, "dateTo"))
         number = cnj.digits(processNumber)
         if processNumber and len(number) != 20:
             raise tool_error(client.LABEL, InputError("processNumber must have the 20 digits of a CNJ number"))
@@ -154,27 +184,34 @@ def create_server() -> JurisyncServer:
 
         def read(http: requests.Session) -> dict[str, Any]:
             key = client.tribunal_key(tribunal)
-            items, declared, needed, complete = read_pauta(http, key, instance, orgaoJulgadorId, period, maxPages)
-            matching = [item for item in items if parsers.matches(item, **filters)]
-            shown = slice_budget(matching, offset=offset)
-            # Unfiltered, the API's own count; filtered, only a fully read period gives a count.
-            total = declared if not filtered else len(matching) if complete else None
-            more: dict[str, int] | None = None
-            if offset + len(shown) < len(matching):
-                more = {"offset": offset + len(shown)}
-            elif not complete and maxPages < MAX_PAGES:
-                more = {"maxPages": min(max(needed, maxPages + 1), MAX_PAGES)}
-            return {
+            pauta = read_pauta(http, key, instance, orgaoJulgadorId, period, maxPages, startPage)
+            matching = [item for item in pauta.items if parsers.matches(item, **filters)]
+            # A count only for the whole period asked: unfiltered, the API's counts once every day was reached and
+            # the first day was read from its first page; filtered, only a period read to its end.
+            if filtered:
+                total = len(matching) if pauta.complete else None
+            else:
+                whole = pauta.started == len(period) and startPage == 1
+                total = pauta.declared if whole else None
+            head = {
                 "success": True,
                 "tribunal": key,
                 "instance": instance,
                 "orgaoJulgadorId": orgaoJulgadorId,
                 "dateFrom": period[0],
                 "dateTo": period[-1],
-                **listing(shown, key="items", total=total, more=more, complete=complete),
+                "complete": pauta.complete,
                 "ciencia": report(NONE, PUBLIC),
                 "notice": UNTRUSTED,
             }
+            shown = fitted_list(matching, offset, len(compact(head)) + 300)
+            more: dict[str, object] | None = None
+            if offset + len(shown) < len(matching):
+                more = {"offset": offset + len(shown)}
+            elif pauta.resume is not None:
+                day, page = pauta.resume
+                more = {"dateFrom": day, "startPage": page, **({"offset": 0} if offset else {})}
+            return {**head, **listing(shown, key="items", total=total, more=more)}
 
         return call(read)
 
@@ -185,8 +222,8 @@ def create_server() -> JurisyncServer:
             "Public basic data of a Justiça do Trabalho process in its TRT (taken from the CNJ number): class, órgão "
             "julgador code, sigilo, Juízo 100% Digital, in each instance that knows it. Movements and documents are "
             "behind the consulta's CAPTCHA and stay out; use the PJe tools with a login for them. Read-only, no "
-            "ciência. Answer: instances [{instance, processNumber, processId, class, orgaoJulgadorCode, secret, "
-            "digitalCourt}]."
+            "ciência. Cost: one public GET per instance (two). Answer: instances [{instance, processNumber, "
+            "processId, class, orgaoJulgadorCode, secret, digitalCourt}], complete."
         ),
         annotations=READ_ONLY,
     )
@@ -202,14 +239,15 @@ def create_server() -> JurisyncServer:
             ]
             if not found:
                 raise NotFound(f"{key.upper()} consulta has no process {cnj.mask(processNumber)}")
-            return {
+            head = {
                 "success": True,
                 "tribunal": key,
                 "processNumber": cnj.mask(processNumber),
-                "instances": found,
                 "ciencia": report(NONE, PUBLIC),
                 "notice": UNTRUSTED,
             }
+            shown = fitted_list(found, 0, len(compact(head)) + 300)
+            return {**head, "instances": shown, "complete": len(shown) == len(found)}
 
         return call(read)
 

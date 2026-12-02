@@ -5,6 +5,7 @@ Every fixture is fictitious (invented names, CNJ numbers with check digits 00).
 
 import asyncio
 import json
+import logging
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync.connectors.jte import client, parsers, server
+from jurisync.core import cnj
 from jurisync.core import mcp as core_mcp
 from jurisync.core.http import UnsafeUrlError
 from jurisync.core.responses import BUDGET, compact
@@ -313,19 +315,40 @@ def test_pauta_period_reads_one_request_per_empty_day(http):
     )
 
 
-def test_pauta_page_limit_says_how_to_read_more(http):
+def test_pauta_page_limit_resumes_at_the_page_not_read(http):
     http(pauta_handler({("2026-12-02", 1): "pauta_2g_page1.json", ("2026-12-02", 2): "pauta_2g_page2.json"}))
     answer = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", maxPages=1)
+    # The day was reached, so the API's count for the whole period is known even with a page left.
     assert (answer["returned"], answer["total"], answer["complete"]) == (2, 3, False)
-    assert answer["next"] == {"maxPages": 2}
+    assert answer["next"] == {"dateFrom": "2026-12-02", "startPage": 2}
+    rest = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", maxPages=1, startPage=2)
+    assert [item["processId"] for item in rest["items"]] == [103]
+    assert (rest["total"], rest["complete"], rest["next"]) == (None, True, None)  # started mid-day: no count
 
 
-def test_pauta_page_limit_counts_days_not_reached(http):
-    http(pauta_handler({("2026-12-02", 1): "pauta_2g_page1.json", ("2026-12-02", 2): "pauta_2g_page2.json"}))
+def test_pauta_total_is_unknown_while_a_day_was_not_reached(http):
+    pages = {("2026-12-02", 1): "pauta_1g.json", ("2026-12-03", 1): "pauta_1g.json"}
+    fake = http(pauta_handler(pages))
     answer = call(
-        "jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", dateTo="2026-12-04", maxPages=1
+        "jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", dateTo="2026-12-03", maxPages=1
     )
-    assert answer["next"] == {"maxPages": 4}  # two pages for the 2nd, at least one for each of the two other days
+    assert (answer["returned"], answer["total"], answer["complete"]) == (1, None, False)
+    assert answer["next"] == {"dateFrom": "2026-12-03", "startPage": 1}
+    assert [params["data"] for _, params, _ in fake.calls] == ["2026-12-02"]
+
+
+def test_pauta_day_beyond_the_page_ceiling_still_has_a_next(http):
+    def handler(path, params, grau):
+        page = int(params["pagina"])
+        row = {**fixture("pauta_2g_page2.json")["resultado"][0], "idProcesso": page}
+        return FakeResponse(200, {"pagina": page, "qtdPaginas": 51, "totalRegistros": 51, "resultado": [row]})
+
+    http(handler)
+    answer = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", maxPages=50)
+    assert (answer["returned"], answer["total"], answer["complete"]) == (50, 51, False)
+    assert answer["next"] == {"dateFrom": "2026-12-02", "startPage": 51}
+    last = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", maxPages=50, startPage=51)
+    assert ([item["processId"] for item in last["items"]], last["complete"], last["next"]) == ([51], True, None)
 
 
 def test_pauta_filters_and_unknown_total_while_incomplete(http):
@@ -336,7 +359,8 @@ def test_pauta_filters_and_unknown_total_while_incomplete(http):
     partial = call(
         "jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", status="julgado", maxPages=1
     )
-    assert (partial["returned"], partial["total"], partial["next"]) == (0, None, {"maxPages": 2})
+    assert (partial["returned"], partial["total"]) == (0, None)
+    assert partial["next"] == {"dateFrom": "2026-12-02", "startPage": 2}
     by_number = call(
         "jte_list_pauta",
         tribunal="trt5",
@@ -362,10 +386,56 @@ def test_pauta_answer_stays_under_the_budget_and_continues_with_offset(http):
     assert second["returned"] > 0
 
 
+HUGE = "Z" * 70_000  # one portal field larger than the whole answer budget
+
+
+def test_pauta_single_huge_row_stays_under_the_budget(http):
+    row = fixture("pauta_2g_page1.json")["resultado"][0]
+    many = [{"nome": f"PARTE INVENTADA {index} {HUGE[:2000]}"} for index in range(200)]
+    huge = {**row, "sala": HUGE, "tipo": HUGE, "classeProcesso": HUGE, "status": HUGE, "poloPassivo": many}
+    payload = {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 1, "resultado": [huge]}
+    assert len(json.dumps(payload)) > 65_000
+    http(lambda *_: FakeResponse(200, payload))
+    answer = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02")
+    assert len(compact(answer)) <= BUDGET
+    (item,) = answer["items"]
+    assert len(item["room"]) == parsers.TEXT_LIMIT and item["room"].endswith("…")
+    assert len(item["parties"]) == parsers.PARTY_LIMIT and item["partiesOmitted"] == 201 - parsers.PARTY_LIMIT
+
+
+def test_orgaos_stay_under_the_budget_and_continue_with_offset(http):
+    base = fixture("orgaos_2g.json")[0]
+    rows = [{**base, "id": index, "descricao": f"Órgão fictício {index} {HUGE[:400]}"} for index in range(1, 401)]
+    assert len(json.dumps(rows)) > 65_000
+    http(lambda *_: FakeResponse(200, rows))
+    first = call("jte_list_orgaos_julgadores", tribunal="trt5")
+    assert len(compact(first)) <= BUDGET
+    assert first["returned"] < 400 and first["total"] == 400
+    assert first["next"] == {"offset": first["returned"]}
+    second = call("jte_list_orgaos_julgadores", tribunal="trt5", offset=first["returned"])
+    assert len(compact(second)) <= BUDGET and second["orgaos"][0]["id"] == first["returned"] + 1
+
+
+def test_get_process_stays_under_the_budget(http):
+    row = fixture("dadosbasicos.json")[0]
+    rows = [{**row, "id": index, "classe": HUGE, "codigoOrgaoJulgador": HUGE} for index in range(400)]
+    assert len(json.dumps(rows)) > 65_000
+    http(lambda *_: FakeResponse(200, rows))
+    answer = call("jte_get_process", processNumber=NUMBER)
+    assert len(compact(answer)) <= BUDGET
+    assert answer["complete"] is False and 0 < len(answer["instances"]) < 800
+    assert len(answer["instances"][0]["class"]) == parsers.TEXT_LIMIT
+
+
 @pytest.mark.parametrize(
     ("arguments", "text"),
     [
-        ({"dateFrom": "02/12/2026"}, "ISO date"),
+        ({"dateFrom": "02/12/2026"}, "dateFrom must be a real day written AAAA-MM-DD"),
+        ({"dateFrom": "20261202"}, "dateFrom must be a real day written AAAA-MM-DD"),
+        ({"dateFrom": ""}, "dateFrom must be a real day written AAAA-MM-DD"),
+        ({"dateFrom": "2026-02-31"}, "dateFrom must be a real day written AAAA-MM-DD"),
+        ({"dateFrom": "2026-12-01", "dateTo": ""}, "dateTo must be a real day written AAAA-MM-DD"),
+        ({"dateFrom": "2026-12-01", "dateTo": "31/02/2026"}, "dateTo must be a real day written AAAA-MM-DD"),
         ({"dateFrom": "2026-12-05", "dateTo": "2026-12-01"}, "before dateFrom"),
         ({"dateFrom": "2026-12-01", "dateTo": "2027-01-15"}, "at most 31 days"),
         ({"dateFrom": "2026-12-01", "processNumber": "123"}, "20 digits"),
@@ -377,6 +447,74 @@ def test_pauta_input_errors(http, arguments, text):
     message = failure("jte_list_pauta", **{"tribunal": "trt5", "orgaoJulgadorId": 9, **arguments})
     assert "[invalid_input]" in message and text in message
     assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"codigoErro": "ARQ-999", "mensagem": "erro fictício"},
+        {"pagina": 1, "tamanhoPagina": 100, "qtdPaginas": None, "totalRegistros": None},
+        {"pagina": 1},
+        {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 2},
+        {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 2, "resultado": None},
+        {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 2, "resultado": "x"},
+    ],
+)
+def test_pauta_error_or_malformed_200_is_a_portal_error_not_an_empty_day(http, payload):
+    http(lambda *_: FakeResponse(200, payload))
+    message = failure("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02")
+    assert "[portal_error]" in message
+
+
+def test_pauta_204_is_an_empty_day_without_waf_advice(http):
+    http(lambda *_: FakeResponse(204, content_type=""))
+    answer = call("jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02")
+    assert (answer["returned"], answer["total"], answer["complete"], answer["next"]) == (0, 0, True, None)
+
+
+def test_get_process_204_in_both_instances_is_not_found_without_waf_advice(http):
+    http(lambda *_: FakeResponse(204, content_type=""))
+    message = failure("jte_get_process", processNumber=NUMBER)
+    assert "[not_found]" in message and "WAF" not in message
+
+
+def test_orgaos_error_200_is_a_portal_error(http):
+    http(lambda *_: FakeResponse(200, {"codigoErro": "ARQ-999", "mensagem": "erro fictício"}))
+    assert "[portal_error]" in failure("jte_list_orgaos_julgadores", tribunal="trt5")
+
+
+def test_get_process_never_logs_the_process_number(http, caplog):
+    http(lambda path, params, grau: FakeResponse(200, fixture("dadosbasicos.json")))
+    with caplog.at_level(logging.DEBUG):
+        call("jte_get_process", processNumber=NUMBER)
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "dadosbasicos/{process}" in text
+    assert cnj.digits(NUMBER) not in text and NUMBER not in text
+
+
+def test_logged_url_masks_only_a_process_number():
+    base = "https://pje.trt5.jus.br/pje-consulta-api/api/processos/dadosbasicos/"
+    assert client.logged_url(base + "00000010020265050001") == base + "{process}"
+    assert client.logged_url(base + "00000010020265050001?x=1") == base + "{process}?x=1"
+    assert client.logged_url("https://pje.trt5.jus.br/pje-consulta-api/api/audiencias") == (
+        "https://pje.trt5.jus.br/pje-consulta-api/api/audiencias"
+    )
+
+
+def test_portal_dates_in_brazilian_format_become_iso():
+    assert parsers.moment("02/12/2026") == "2026-12-02"
+    assert parsers.moment("02/12/2026 14:00") == "2026-12-02T14:00:00"
+    assert parsers.moment("02/12/2026 00:00") == "2026-12-02"
+    assert parsers.moment("2026-12-02T09:30:00") == "2026-12-02T09:30:00"
+    assert parsers.moment("") is None
+    row = {**fixture("pauta_1g.json")["resultado"][0], "data": "03/12/2026 08:30"}
+    assert parsers.pauta_item(row)["date"] == "2026-12-03T08:30:00"
+
+
+def test_descriptions_say_the_cost():
+    for tool in server.create_server()._tool_manager.list_tools():
+        assert "Cost:" in (tool.description or ""), tool.name
+        assert len(tool.description or "") <= 800
 
 
 def test_pauta_waf_answer_is_a_retryable_unavailability(http):

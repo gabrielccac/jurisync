@@ -6,12 +6,17 @@ from typing import Any
 
 from jurisync.core import cnj
 from jurisync.core.contracts import Party
+from jurisync.core.responses import iso
 
 POLES = (("poloAtivo", "active"), ("poloPassivo", "passive"))
+TEXT_LIMIT = 300  # characters of one text field (a name, a room): a portal oddity never fills the answer
+PARTY_LIMIT = 20  # parties kept per pauta item; the rest is counted in partiesOmitted
 
 
 def _text(value: object) -> str | None:
     text = " ".join(str(value).split()) if value is not None else ""
+    if len(text) > TEXT_LIMIT:
+        text = text[: TEXT_LIMIT - 1] + "…"
     return text or None
 
 
@@ -28,8 +33,9 @@ def process_number(value: object) -> str | None:
 
 
 def moment(value: object) -> str | None:
-    """``AAAA-MM-DDTHH:MM:SS`` as the API sends it; the bare date when the time is midnight (a sessão has no hour)."""
-    text = _text(value)
+    """ISO 8601: ``AAAA-MM-DDTHH:MM:SS`` as the API sends it, a Brazilian ``DD/MM/AAAA[ HH:MM[:SS]]`` converted; the
+    bare date when the time is midnight (a sessão has no hour)."""
+    text = iso(_text(value))
     if text is None:
         return None
     if text.endswith("T00:00:00"):
@@ -52,6 +58,7 @@ def orgao(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def parties(row: Mapping[str, Any]) -> list[Party]:
+    """Every named party, active pole first (``pauta_item`` keeps the first ``PARTY_LIMIT``)."""
     found: list[Party] = []
     for key, pole in POLES:
         for party in row.get(key) or ():
@@ -63,6 +70,7 @@ def parties(row: Mapping[str, Any]) -> list[Party]:
 
 def pauta_item(row: Mapping[str, Any]) -> dict[str, Any]:
     """One row of the pauta: a process in a sessão de julgamento (2nd degree) or an audiência (1st degree)."""
+    named = parties(row)
     item: dict[str, Any] = {
         "processNumber": process_number(row.get("numeroProcesso")),
         "processId": row.get("idProcesso"),
@@ -72,9 +80,11 @@ def pauta_item(row: Mapping[str, Any]) -> dict[str, Any]:
         "kind": _text(row.get("tipo")),
         "status": _text(row.get("status")),
         "room": _text(row.get("sala")),
-        "parties": parties(row),
+        "parties": named[:PARTY_LIMIT],
         "digitalCourt": bool(row.get("juizoDigital")),
     }
+    if len(named) > PARTY_LIMIT:
+        item["partiesOmitted"] = len(named) - PARTY_LIMIT
     video = _text(row.get("urlAudienciaVirtual"))
     if video:
         item["videoUrl"] = video

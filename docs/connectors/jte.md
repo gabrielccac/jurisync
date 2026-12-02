@@ -146,14 +146,42 @@ pode ser repetida e o erro explica o bloqueio.
 | `jte_list_pauta` | pauta de um órgão de `dateFrom` a `dateTo` (até 31 dias), com filtros locais `processNumber`, `party` (sem acento e sem diferenciar maiúsculas) e `status` | 1 por dia e por página de 100; `maxPages` até 50 |
 | `jte_get_process` | dados básicos públicos do processo nas duas instâncias; o TRT sai do CNJ (`J` = 5, `TR` = região) | 2 |
 
-As respostas usam o envelope de lista (`returned`, `total`, `next`). `next` pode ser `{"offset": n}` quando o
-orçamento de 60.000 caracteres corta a resposta, ou `{"maxPages": n}` quando faltam páginas. Os campos seguem estes
-formatos:
+As respostas usam o envelope de lista (`returned`, `total`, `next`). `next` indica como continuar:
+
+- `{"offset": n}`: o orçamento de 60.000 caracteres cortou a resposta. A chamada nova lê as mesmas páginas e pula os
+  itens já entregues. Vale para `jte_list_pauta` e `jte_list_orgaos_julgadores`.
+- `{"dateFrom": dia, "startPage": p}`: `maxPages` acabou antes do fim do período. A chamada nova retoma no dia e na
+  página que não foram lidos, inclusive num dia com mais de 50 páginas.
+
+`total` só aparece quando cobre o período pedido inteiro. Sem filtro, ele é a soma das contagens da API, desde que
+todos os dias tenham sido alcançados e a leitura tenha começado na página 1. Com filtro, ele só aparece quando o
+período foi lido até o fim. Nos outros casos, `total` é `null` e `complete` é `false`.
+
+Para caber no orçamento, cada campo de texto é cortado em 300 caracteres e cada item da pauta mantém até 20 partes;
+as demais são contadas em `partiesOmitted`. `jte_get_process` também respeita o teto e marca `complete: false` quando
+corta instâncias.
+
+Os campos seguem estes formatos:
 
 - `processNumber` é o CNJ com pontuação.
-- Datas usam ISO.
+- Datas usam ISO. Uma data que o portal envia como `DD/MM/AAAA[ HH:MM]` é convertida.
 - `parties` traz `{pole, role: null, name}`.
 - O bloco `ciencia` tem `estado: "nenhuma"` e um aviso de que a consulta pública não registra ciência.
+
+Os argumentos `dateFrom` e `dateTo` precisam estar exatamente em `AAAA-MM-DD`. Um dia inexistente, `AAAAMMDD`,
+`DD/MM/AAAA` ou texto vazio responde `invalid_input`.
+
+### Erros e log
+
+| Resposta do portal | Resultado |
+|---|---|
+| `200` com `codigoErro`, ou pauta sem `totalRegistros`/`qtdPaginas` inteiros, ou página não vazia sem `resultado` | `portal_error` (nunca pauta vazia) |
+| `204` sem corpo | dia sem pauta; em `jte_get_process`, instância sem o processo (`not_found` se nenhuma tem) |
+| HTML ou outro conteúdo sem JSON (WAF) | `portal_unavailable`, com a orientação sobre o AWS WAF |
+| `400` / `404` / `5xx` e `429` | `invalid_input` / `not_found` / `portal_unavailable` |
+
+O log HTTP nunca leva o número do processo: o segmento de 20 dígitos do caminho de `dadosbasicos` sai como
+`{process}` (`client.logged_url`).
 
 ## Pendências
 
