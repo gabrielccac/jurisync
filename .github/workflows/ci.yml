@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
@@ -17,7 +19,31 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pyright
+      - name: Prevent additions to the type baseline
+        if: github.event_name == 'pull_request'
+        run: |
+          uv run --locked python - <<'PY'
+          import json
+          import subprocess
+          from collections import Counter
+          from pathlib import Path
+
+          path = '.basedpyright/baseline.json'
+          base = 'HEAD^1'
+
+          def diagnostics(data):
+              return Counter((file, json.dumps(entry, sort_keys=True))
+                             for file, entries in json.loads(data)['files'].items()
+                             for entry in entries)
+
+          # The PR checkout is a merge commit with the target branch as its first parent.
+          if subprocess.check_output(['git', 'ls-tree', base, '--', path]):
+              previous = subprocess.check_output(['git', 'show', f'{base}:{path}'])
+              added = diagnostics(Path(path).read_bytes()) - diagnostics(previous)
+              if added:
+                  raise SystemExit(f'Type baseline adds {added.total()} entries. Fix the new diagnostics.')
+          PY
+      - run: uv run --locked basedpyright --baselinemode=lock
       # In parallel (pytest-xdist): one worker per CPU; worksteal rebalances the few long subprocess tests.
       - run: uv run pytest -n auto --dist worksteal
       # Informational: a new advisory must not break unrelated pushes. ecdsa (via tlslite-ng) has no fix upstream.
@@ -35,4 +61,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked
+      - run: uv run --locked basedpyright --baselinemode=lock
       - run: uv run pytest -n auto --dist worksteal
