@@ -19,6 +19,7 @@ posted.
 import math
 import re
 from html import unescape
+from typing import cast
 
 from bs4 import BeautifulSoup
 
@@ -94,11 +95,13 @@ def listing_fields(html, process_number=None):
     form = BeautifulSoup(html, "html.parser").find("form", id=LISTING)
     if form is None:
         return None
-    parts = dict(zip(CNJ_FIELDS, parse_process_number(process_number), strict=True)) if process_number else {}
+    parts: dict[str, str] = (
+        dict(zip(CNJ_FIELDS, parse_process_number(process_number), strict=True)) if process_number else {}
+    )
     fields = []
     for field in form.find_all(["input", "select"]):
-        name = field.get("name") or ""
-        kind = (field.get("type") or "").lower()
+        name = cast(str, field.get("name") or "")
+        kind = cast(str, field.get("type") or "").lower()
         if not name or name == "javax.faces.ViewState" or kind in {"button", "submit", "image", "reset", "checkbox"}:
             continue
         if name.startswith(f"{LISTING}:tbProcessos:"):  # the rows' own selection form
@@ -132,7 +135,7 @@ def autos_link(html, process_number):
         if process_number not in row.get_text(" "):
             continue
         for anchor in row.find_all("a", title="Autos Digitais"):
-            match = AUTOS.search(anchor.get("onclick", ""))
+            match = AUTOS.search(cast(str, anchor.get("onclick", "")))
             if match:
                 return match.group(1), match.group(2)
     return None
@@ -248,7 +251,8 @@ def parse_boxes(html, node):
     key = node["control"].split(":")[2]
     boxes = []
     for anchor in BeautifulSoup(unescape(html), "html.parser").find_all("a", id=BOX):
-        if BOX.match(anchor["id"]).group(1) != key:
+        match = BOX.match(cast(str, anchor["id"]))
+        if not match or match.group(1) != key:
             continue
         form, container, parameters = jsf.a4j_submit(anchor.get("onclick", ""))
         control = anchor["id"]

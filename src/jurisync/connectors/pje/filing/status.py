@@ -6,6 +6,7 @@ PJe can answer, so `check_pje` reads the draft's documents and compares them wit
 
 import json
 from pathlib import Path
+from typing import Any
 
 from jurisync.connectors.pje.filing.checkpoint import phase_fingerprints, pid_alive
 from jurisync.connectors.pje.filing.documents import documents_diff
@@ -89,7 +90,7 @@ def next_step(state, result):
 
 def _check_pje(client, checkpoint, payload):
     row = client._pending_row(checkpoint["draftId"], payload["author"]["name"])
-    check = {"inNaoProtocolados": row is not None}
+    check: dict[str, Any] = {"inNaoProtocolados": row is not None}
     expected = []
     if "documents" in payload:
         main = payload["documents"]["main"]

@@ -146,7 +146,7 @@ def _login_once(username, password, account, app_url, expected_app_host, portal)
         button="Validar",
         attempts=1,
         first=lambda account: fresh_code(account),
-        final=None,  # the HTTP status of the answer decides (post_code), not a form left in its body
+        final=False,  # the HTTP status of the answer decides (post_code), not a form left in its body
     )
 
     for _ in range(8):

@@ -329,7 +329,7 @@ def answer_code(
     submit,
     *,
     label,
-    pause=0,
+    pause: float | None = 0,
     attempts=2,
     first=None,
     then=None,

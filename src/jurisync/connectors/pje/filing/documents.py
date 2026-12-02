@@ -4,6 +4,7 @@ import json
 import re
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 from bs4 import BeautifulSoup
 
@@ -24,7 +25,7 @@ def documents_diff(listed, expected):
     `listed` is review_documents(); `expected` is dicts with `path` and `type`. A document is `ok` only when it is on
     the draft exactly once with its type. `unexpected` names files PJe holds that the payload does not ask for.
     """
-    diff = {"ok": [], "missing": [], "wrongType": [], "duplicates": [], "unexpected": []}
+    diff: dict[str, Any] = {"ok": [], "missing": [], "wrongType": [], "duplicates": [], "unexpected": []}
     claimed = set()
     for document in expected:
         path = Path(document["path"]).expanduser()
@@ -52,9 +53,14 @@ def documents_diff(listed, expected):
     return diff
 
 
+if TYPE_CHECKING:
+    from jurisync.connectors.pje.filing.client import DraftClient
+
+
 class DocumentsMixin:
     def documents_panel(self, draft_url):
-        html = self.open_tab(draft_url, "novoAnexo")
+        client = cast("DraftClient", self)
+        html = client.open_tab(draft_url, "novoAnexo")
         soup = BeautifulSoup(html, "html.parser")
         pdf = soup.find("input", attrs={"name": "raTipoDocPrincipal", "value": "PDF"})
         if pdf is None:
@@ -63,7 +69,7 @@ class DocumentsMixin:
             return html
         fields = jsf.form_fields(html, "formularioUpload")
         fields["raTipoDocPrincipal"] = "PDF"
-        refreshed = self.submit(UPDATE_URL, html, fields, pdf)
+        refreshed = client.submit(UPDATE_URL, html, fields, pdf)
         replacement = BeautifulSoup(refreshed, "html.parser").find(id="divArquivos")
         original = soup.find(id="divArquivos")
         if replacement is None or original is None:
@@ -78,7 +84,8 @@ class DocumentsMixin:
         return str(soup)
 
     def review_documents(self, draft_url):
-        html = self.open_tab(draft_url, "informativo", retry=True)
+        client = cast("DraftClient", self)
+        html = client.open_tab(draft_url, "informativo", retry=True)
         table = BeautifulSoup(html, "html.parser").find(id="processoDocumentoGridList")
         if table is None:
             raise RuntimeError("PJe did not render the draft document list")
@@ -90,7 +97,7 @@ class DocumentsMixin:
             file_link = row.find("a", title=re.compile(r"\.pdf\s*\(", re.I))
             if file_link is None:
                 continue
-            name = re.sub(r"\s*\([^)]*\)$", "", file_link["title"])
+            name = re.sub(r"\s*\([^)]*\)$", "", cast(str, file_link["title"]))
             documents.append(
                 {
                     "name": name,
@@ -101,6 +108,7 @@ class DocumentsMixin:
         return documents
 
     def add_main_document(self, draft_url, document, existing=None):
+        client = cast("DraftClient", self)
         path = Path(document["path"]).expanduser()
         if path.suffix.lower() != ".pdf" or not path.is_file() or path.stat().st_size > 10_000_000:
             raise ValueError("Main document must be an existing PDF of at most 10 MB")
@@ -131,11 +139,14 @@ class DocumentsMixin:
         if mode is None:
             raise RuntimeError("PJe did not render PDF mode for the main document")
         fields[selector["name"]] = kind
-        fields[description["name"]] = document.get("description", "Petição inicial")
-        fields[number["name"]] = document.get("number", "")
-        fields[mode["name"]] = "PDF"
+        description_name = cast(str, description["name"])
+        number_name = cast(str, number["name"])
+        mode_name = cast(str, mode["name"])
+        fields[description_name] = document.get("description", "Petição inicial")
+        fields[number_name] = document.get("number", "")
+        fields[mode_name] = "PDF"
         fields["uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal:file"] = ""
-        self.ajax(
+        client.ajax(
             UPDATE_URL,
             jsf.view_state(html),
             fields,
@@ -148,9 +159,9 @@ class DocumentsMixin:
             ("AJAXREQUEST", "_viewRoot"),
             ("formularioUpload", "formularioUpload"),
             (selector["name"], kind),
-            (description["name"], fields[description["name"]]),
-            (number["name"], fields[number["name"]]),
-            (mode["name"], "PDF"),
+            (description_name, fields[description_name]),
+            (number_name, fields[number_name]),
+            (mode_name, "PDF"),
             (upload_control + ":file", "C:\\fakepath\\" + upload_name(path)),
             (upload_control + ":file", ""),
             ("javax.faces.ViewState", jsf.view_state(html)),
@@ -161,20 +172,20 @@ class DocumentsMixin:
             ("ajaxSingle", upload_control),
             ("AJAX:EVENTS_COUNT", "1"),
         ]
-        self.post(UPDATE_URL, progress)
+        client.post(UPDATE_URL, progress)
         upload_url = (
             UPDATE_URL + f"?_richfaces_upload_uid={upload_uid}&{upload_control}={upload_control}"
             "&_richfaces_upload_file_indicator=true&AJAXREQUEST=_viewRoot"
         )
         multipart = {
             "formularioUpload": "formularioUpload",
-            description["name"]: fields[description["name"]],
-            number["name"]: fields[number["name"]],
-            mode["name"]: "PDF",
+            description_name: fields[description_name],
+            number_name: fields[number_name],
+            mode_name: "PDF",
             "javax.faces.ViewState": jsf.view_state(html),
         }
-        self._html(self.multipart(upload_url, multipart, upload_control + ":file", path))
-        self.post(UPDATE_URL, progress)
+        client._html(client.multipart(upload_url, multipart, upload_control + ":file", path))
+        client.post(UPDATE_URL, progress)
         completion = re.search(
             r"onuploadcomplete':function\(event\)\{A4J\.AJAX\.Submit\('formularioUpload',event,\{"
             r"'similarityGroupingId':'(uploadDocumentoPrincipalDecoration:j_id\d+)'",
@@ -183,13 +194,13 @@ class DocumentsMixin:
         save = re.search(r"gravarDocumentoPdf=function\(\).*?similarityGroupingId':'(j_id\d+)'", html, re.S)
         if not completion or not save:
             raise RuntimeError("PJe did not render the main-document completion actions")
-        completed = self.ajax(
+        completed = client.ajax(
             UPDATE_URL, jsf.view_state(html), fields, "_viewRoot", {completion.group(1): completion.group(1)}
         )
         oncomplete = BeautifulSoup(completed, "html.parser").find(id="org.ajax4jsf.oncomplete")
         if oncomplete is None or "gravarDocumentoPdf();" not in oncomplete.get_text():
             raise RuntimeError("PJe did not confirm completion of the main PDF upload")
-        saved_response = self.ajax(
+        saved_response = client.ajax(
             UPDATE_URL, jsf.view_state(html), fields, "_viewRoot", {save.group(1): save.group(1)}
         )
         saved = [
@@ -214,6 +225,7 @@ class DocumentsMixin:
         round sees it is still missing and sends it again. A document PJe holds with another type, or twice, is not
         something a rerun can fix, so it stops the run naming each one (DocumentsNeedReview).
         """
+        client = cast("DraftClient", self)
         timeline = timeline or StepTimeline(None, self, None)
         listed = existing if existing is not None else self.review_documents(draft_url)
         first = documents_diff(listed, documents)
@@ -235,7 +247,7 @@ class DocumentsMixin:
                 failures = [(Path(item["path"]).name, f"{type(error).__name__}: {str(error)[:200]}") for item in todo]
             errors.update(dict(failures))
             if failures and round_number < MAX_ROUNDS:
-                self.sleep(DELAYS[min(round_number - 1, len(DELAYS) - 1)])
+                client.sleep(DELAYS[min(round_number - 1, len(DELAYS) - 1)])
             listed = self.review_documents(draft_url)
         diff = documents_diff(listed, documents)
         self._require_fixable(diff)
@@ -316,13 +328,14 @@ class DocumentsMixin:
         The rows and their type lists come from the registration response, which stays complete; each later answer is
         only a partial update. A row that fails is skipped and returned as (file name, error) so the others still go.
         """
+        client = cast("DraftClient", self)
         html = self.documents_panel(draft_url)
         soup = BeautifulSoup(html, "html.parser")
         form = soup.find("form", id="formularioUpload")
         cid = form.find("input", attrs={"name": "cid"}) if form else None
         script = soup.find("script", id="acaoAjaxAdicionarProcessoDocumento")
         container = re.search(r"containerId':'([^']+)'", script.get_text()) if script else None
-        if cid is None or not cid.get("value") or not container:
+        if form is None or cid is None or not cid.get("value") or not container:
             raise RuntimeError("PJe did not render the supporting-document upload controls")
         paths = [Path(item["path"]).expanduser() for item in items]
         for path in paths:
@@ -337,7 +350,7 @@ class DocumentsMixin:
         if main_name is None or not main_name.get_text(" ", strip=True):
             raise RuntimeError("Add the main petition PDF before supporting documents")
         row_names = {
-            node.get("name") for node in form.find_all("select") if (node.get("name") or "").endswith(":tipoDoc")
+            name for node in form.find_all("select") if (name := cast(str, node.get("name") or "")).endswith(":tipoDoc")
         }
         base = jsf.form_fields(html, "formularioUpload")
         registration = json.dumps(
@@ -352,7 +365,7 @@ class DocumentsMixin:
             },
             ensure_ascii=False,
         )
-        html = self.ajax(
+        html = client.ajax(
             UPDATE_URL,
             jsf.view_state(html),
             base,
@@ -368,7 +381,7 @@ class DocumentsMixin:
         selects = [
             node
             for node in registered.find_all("select")
-            if (node.get("name") or "").endswith(":tipoDoc") and node.get("name") not in row_names
+            if cast(str, node.get("name") or "").endswith(":tipoDoc") and node.get("name") not in row_names
         ]
         pairs = []
         for select in selects:
@@ -401,6 +414,7 @@ class DocumentsMixin:
 
     def _save_row(self, html, base, registered, registered_fields, cid, select, item, path):
         """Set one row's type, send its bytes and save it; returns the page answer to carry into the next row."""
+        client = cast("DraftClient", self)
         prefix = select["name"].removesuffix(":tipoDoc")
         _, kind, _ = jsf.select_option(registered, select["name"], item["type"])
         fields = dict(base)
@@ -409,10 +423,10 @@ class DocumentsMixin:
         fields[select["name"]] = kind
         fields[prefix + ":descDoc"] = item.get("description", path.stem)
         fields[prefix + ":numeroDoc"] = item.get("number", "")
-        html = self.submit(UPDATE_URL, html, fields, select)
+        html = client.submit(UPDATE_URL, html, fields, select)
         fields["javax.faces.ViewState"] = jsf.view_state(html)
         upload_url = PORTAL.base_url + "seam/resource/upload?cid=" + cid
-        response = self.multipart(upload_url, fields, "file[]", path, resource=True)
+        response = client.multipart(upload_url, fields, "file[]", path, resource=True)
         confirmation = response.json()
         files = confirmation.get("arquivos", [])
         if not confirmation.get("requisicao") or len(files) != 1 or not files[0].get("upload"):
@@ -425,8 +439,8 @@ class DocumentsMixin:
         if update is None or save is None:
             raise RuntimeError(f"PJe did not render row actions for {path.name}")
         fields.pop("javax.faces.ViewState")
-        self.submit(UPDATE_URL, html, fields, update)
-        return self.submit(UPDATE_URL, html, fields, save)
+        client.submit(UPDATE_URL, html, fields, update)
+        return client.submit(UPDATE_URL, html, fields, save)
 
     def add_documents(self, draft_url, documents, timeline=None, progress=None):
         """Upload what is missing: the main petition, then the supporting files in rounds (see add_supporting_documents).

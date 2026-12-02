@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from contextlib import contextmanager, redirect_stdout
+from typing import Any, cast
 
 from jurisync import portals
 from jurisync.connectors.pje import search
@@ -240,6 +241,7 @@ def _read_ciencia(pending, unchecked):
     else:
         block = ciencia_report(ciencia.GIVEN, pending)
         if unchecked:
+            assert "aviso" in block  # ciência dada always carries an aviso
             block["aviso"] += " A lista de expedientes não pôde ser lida por inteiro: pode haver outras comunicações."
     return {**block, "motivo": UNCHECKED[unchecked]} if unchecked else block
 
@@ -333,8 +335,8 @@ def _expedientes(items, limit=30, *, complete=True):
     }
 
 
-def _redact(value):
-    return drop_keys(value, REDACTED_KEYS)
+def _redact(value: dict[str, Any]) -> dict[str, Any]:
+    return cast(dict[str, Any], drop_keys(value, REDACTED_KEYS))
 
 
 def movement_candidates(result):

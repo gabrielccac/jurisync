@@ -27,6 +27,12 @@ class PartiesTest(unittest.TestCase):
             ],
         )
 
+    def test_party_name_can_span_lines(self):
+        self.assertEqual(
+            party_entries({"active": ["PESSOA\nFICTICIA (AUTOR)"]}),
+            [{"pole": "active", "role": "AUTOR", "name": "PESSOA\nFICTICIA"}],
+        )
+
     def test_a_list_text_gives_its_two_sides(self):
         self.assertEqual(
             parties_of_sides("FULANA DE TESTE e outros X EMPRESA EXEMPLO S/A"),
