@@ -224,6 +224,21 @@ def test_active_key_authenticates_envelope_version_and_secret_context(state, mon
         active.get(TENANT)
 
 
+@pytest.mark.parametrize(
+    ("rewrite_header", "message"),
+    [(False, "unexpected header"), (True, "does not open")],
+)
+def test_vault_entry_cannot_be_replayed_under_another_tenant(state, rewrite_header, message):
+    _, vault, _ = state
+    entry = record(vault)
+    if rewrite_header:
+        entry["tenant"] = OTHER
+    vault._path(OTHER).write_text(json.dumps(entry), encoding="utf-8")
+    with pytest.raises(RuntimeError, match=message):
+        vault.get(OTHER)
+    assert vault.get(TENANT) == (VALUES, FILES)
+
+
 @pytest.mark.parametrize("called_during_rotation", [False, True])
 def test_refused_portal_login_stays_blocked_after_the_old_key_is_retired(state, monkeypatch, called_during_rotation):
     store, previous, _ = state
