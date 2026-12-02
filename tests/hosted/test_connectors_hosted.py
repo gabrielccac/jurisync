@@ -192,7 +192,7 @@ class ServerGuardsTest(unittest.TestCase):
 
         self.assertEqual(
             set(registry.CONNECTORS),
-            {"pje", "eproc", "esaj", "projudi", "stj", "tucujuris", "jpe", "tjnet", "djen", "advbox", "juridiq"},
+            {"pje", "eproc", "esaj", "projudi", "stj", "tucujuris", "jpe", "tjnet", "djen", "jte", "advbox", "juridiq"},
         )
         with self.assertRaises(ValueError):
             build_app("https://mcp.test", self.store, self.vault, ["filing"])

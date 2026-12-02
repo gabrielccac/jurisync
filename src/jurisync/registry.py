@@ -81,6 +81,8 @@ CONNECTORS = {
         Connector("jpe", "JPe", group=COURTS),
         Connector("tjnet", "Portal do Advogado TJSE", group=COURTS),
         Connector("djen", "DJEN", close=None, group=COURTS),
+        # Public PJe-JT consulta of the TRTs (pauta de sessões/audiências): no login, no portal of its own.
+        Connector("jte", "JTe", close=None, group=COURTS),
         Connector(
             "advbox",
             "ADVBOX",

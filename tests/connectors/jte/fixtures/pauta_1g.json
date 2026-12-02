@@ -1,0 +1,7 @@
+{"pagina": 1, "tamanhoPagina": 100, "qtdPaginas": 1, "totalRegistros": 1, "resultado": [
+  {"indice": 1, "data": "2026-12-03T08:30:00", "idProcesso": 201, "classeProcesso": "ATSum", "numeroProcesso": "0000004-00.2026.5.05.0004",
+   "sala": "Sala 1", "tipo": "Inicial por videoconferência", "status": "DESIGNADA",
+   "poloAtivo": [{"nome": "CICRANO FICTÍCIO", "utilizaLoginSenha": false}], "resumoPoloAtivo": "CICRANO FICTÍCIO",
+   "poloPassivo": [{"nome": "LOJA DE MENTIRA LTDA", "utilizaLoginSenha": false}], "resumoPoloPassivo": "LOJA DE MENTIRA LTDA",
+   "juizoDigital": false, "urlAudienciaVirtual": "https://videoconferencia.exemplo.invalid/sala-1"}
+]}

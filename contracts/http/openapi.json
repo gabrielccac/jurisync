@@ -297,6 +297,9 @@
     "/.well-known/oauth-protected-resource/jpe/mcp": {
       "$ref": "#/components/pathItems/ProtectedResourceMetadata"
     },
+    "/.well-known/oauth-protected-resource/jte/mcp": {
+      "$ref": "#/components/pathItems/ProtectedResourceMetadata"
+    },
     "/.well-known/oauth-protected-resource/juridiq/mcp": {
       "$ref": "#/components/pathItems/ProtectedResourceMetadata"
     },

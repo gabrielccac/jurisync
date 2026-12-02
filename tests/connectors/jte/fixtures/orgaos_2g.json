@@ -1,0 +1,8 @@
+[
+  {"id": 9, "sigla": "T01", "descricao": "Primeira Turma", "ativo": true, "ojc": true, "email": "turma1@exemplo.invalid",
+   "endereco": {"logradouro": "Rua Fictícia", "numero": "1", "bairro": "Centro", "municipio": "SALVADOR", "estado": "BA", "cep": "40000-000"},
+   "telefones": [{"ddd": "71", "numero": "30000000"}]},
+  {"id": 6, "sigla": "STP", "descricao": "Tribunal Pleno", "ativo": true, "ojc": true,
+   "endereco": {"logradouro": "Rua Fictícia", "numero": "1", "bairro": "Centro", "municipio": "SALVADOR", "estado": "BA", "cep": "40000-000"}},
+  {"id": 14, "descricao": "Análise de Recursos", "ativo": false, "ojc": true}
+]

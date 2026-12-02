@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from contextlib import contextmanager
 from datetime import datetime
 
 import pytest
@@ -12,13 +13,15 @@ from jurisync.connectors.esaj import common as esaj_http
 from jurisync.connectors.esaj import dashboard, search
 from jurisync.connectors.esaj import server as esaj
 from jurisync.connectors.jpe import server as jpe
+from jurisync.connectors.jte import client as jte_client
+from jurisync.connectors.jte import server as jte
 from jurisync.connectors.pje import kz_documents
 from jurisync.connectors.pje import server as pje
 from jurisync.connectors.projudi import server as projudi
 from jurisync.connectors.projudi import tjgo_desk
 from jurisync.connectors.stj import server as stj
 from jurisync.connectors.tjnet import server as tjnet
-from jurisync.core import ciencia, intimacao
+from jurisync.core import ciencia, cnj, intimacao
 from jurisync.core.contracts import Ciencia, IntimacaoFields, Listing, Party, Truncated
 from tests.connectors.eproc import fakes as eproc_fakes
 from tests.connectors.eproc import test_eproc_ciencia as eproc_read
@@ -28,6 +31,7 @@ from tests.connectors.eproc import test_eproc_real_fixtures as eproc_pages
 from tests.connectors.esaj import test_esaj_process as esaj_process
 from tests.connectors.esaj import test_esaj_real_fixtures as esaj_pages
 from tests.connectors.jpe import test_jpe as jpe_pages
+from tests.connectors.jte import test_jte as jte_pages
 from tests.connectors.pje import test_pje_kz as pje_kz
 from tests.connectors.projudi import test_projudi as projudi_process
 from tests.connectors.projudi import test_projudi_real_fixtures as projudi_pages
@@ -387,3 +391,49 @@ def test_tjnet_process_and_document_contracts(monkeypatch):
     read = call(server, "tjnet_read_documents", **arguments, document_ids=[tjnet_pages.DOCUMENT])
     check_ciencia(read["ciencia"])
     assert read["ciencia"]["estado"] == ciencia.UNKNOWN
+
+
+def test_jte_pauta_orgaos_and_process_contracts(monkeypatch):
+    pages = {
+        ("2026-12-02", 1): "pauta_2g_page1.json",
+        ("2026-12-02", 2): "pauta_2g_page2.json",
+        ("2026-12-03", 1): "pauta_1g.json",
+    }
+
+    def handler(path, params, grau):
+        if path == "orgaosjulgadores":
+            return jte_pages.FakeResponse(200, jte_pages.fixture("orgaos_2g.json"))
+        if path.startswith("processos/dadosbasicos/"):
+            return jte_pages.FakeResponse(200, jte_pages.fixture("dadosbasicos.json") if grau == "2" else [])
+        name = pages.get((params["data"], int(params["pagina"])), "pauta_empty.json")
+        return jte_pages.FakeResponse(200, jte_pages.fixture(name))
+
+    fake = jte_pages.FakeHttp(handler)
+
+    @contextmanager
+    def opened():
+        yield fake
+
+    monkeypatch.setattr(jte_client, "open_session", opened)
+    server = jte.create_server()
+
+    orgaos = call(server, "jte_list_orgaos_julgadores", tribunal="trt5")
+    check_listing(orgaos, orgaos["orgaos"])
+
+    pauta = call(
+        server, "jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", dateTo="2026-12-03"
+    )
+    check_listing(pauta, pauta["items"])
+    check_ciencia(pauta["ciencia"])
+    for item in pauta["items"]:
+        iso_date(item["date"])
+        assert re.fullmatch(cnj.TEXT, item["processNumber"])
+        if item["parties"]:
+            check_parties(item["parties"])
+
+    partial = call(server, "jte_list_pauta", tribunal="trt5", orgaoJulgadorId=9, dateFrom="2026-12-02", maxPages=1)
+    check_listing(partial, partial["items"], next_call={"dateFrom": "2026-12-02", "startPage": 2})
+
+    process = call(server, "jte_get_process", processNumber=jte_pages.NUMBER)
+    check_ciencia(process["ciencia"])
+    assert process["processNumber"] == jte_pages.NUMBER

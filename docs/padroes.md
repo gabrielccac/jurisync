@@ -40,7 +40,7 @@ onde o próprio sistema chama de *lawsuit*.
 ## 3. Nomes de ferramentas
 
 Padrão: `<portal>_<verbo>_<objeto>`, em snake_case, até 64 caracteres. `<portal>` é o nome do conector no
-`registry.py` (`pje`, `eproc`, `esaj`, `projudi`, `stj`, `tucujuris`, `jpe`, `djen`, `advbox`, `juridiq`).
+`registry.py` (`pje`, `eproc`, `esaj`, `projudi`, `stj`, `tucujuris`, `jpe`, `djen`, `jte`, `advbox`, `juridiq`).
 
 Verbos (inglês, fechados):
 
