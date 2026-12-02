@@ -2,11 +2,18 @@
 
 import base64
 import io
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+
+from curl_cffi.requests import Session
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 API = "https://openrouter.ai/api/v1/chat/completions"
 
 
-def picture64(image, image_format, *, scale=1, **options):
+def picture64(image: "Image", image_format: str, *, scale: float = 1, **options: object) -> str:
     """A PIL picture, enlarged ``scale`` times (LANCZOS) unless it is 1, saved as ``image_format`` in base64."""
     from PIL import Image
 
@@ -17,7 +24,7 @@ def picture64(image, image_format, *, scale=1, **options):
     return base64.b64encode(buffer.getvalue()).decode()
 
 
-def ask(content, *, api_key, model, timeout):
+def ask(content: Sequence[Mapping[str, object]], *, api_key: str, model: str, timeout: float) -> str:
     """The vision model's reply ("" when empty) to one user message made of ``content`` parts."""
     from curl_cffi import requests
 
@@ -32,7 +39,7 @@ def ask(content, *, api_key, model, timeout):
     return response.json()["choices"][0]["message"]["content"] or ""
 
 
-def copy_cookies(session, cookies):
+def copy_cookies[S: Session](session: S, cookies: Iterable[Mapping[str, Any]]) -> S:
     """Copy browser cookies into a curl_cffi session."""
     for cookie in cookies:
         session.cookies.set(

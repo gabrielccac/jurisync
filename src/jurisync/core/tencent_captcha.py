@@ -34,10 +34,19 @@ import random
 import re
 import time
 import urllib.parse
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+from curl_cffi.requests import Session
 
 from jurisync.core import browser_worker, captcha, credentials
 from jurisync.core.awswaf import DEFAULT_MODEL, captcha_api_key
 from jurisync.core.session_pool import LoginFailed
+
+if TYPE_CHECKING:
+    from PIL._imaging import PixelAccess
+    from PIL.Image import Image
 
 log = logging.getLogger("jurisync.tencent_captcha")
 
@@ -113,11 +122,11 @@ def _image(url, *, timeout=30):
 # --- Slider: where the gap is ----------------------------------------------------------------------------------------
 
 
-def piece_outline(piece):
+def piece_outline(piece: "Image") -> tuple[list[tuple[int, int]], int, int]:
     """``(points, width, height)``: the border pixels of the piece's opaque area (alpha > 128)."""
-    mask = piece.convert("RGBA").split()[3].point(lambda alpha: 255 if alpha > 128 else 0)
+    mask = piece.convert("RGBA").split()[3].point(lambda alpha: 255 if cast(int, alpha) > 128 else 0)
     width, height = mask.size
-    opaque = mask.load()
+    opaque = cast("PixelAccess", mask.load())
 
     def inside(x, y):
         return 0 <= x < width and 0 <= y < height and opaque[x, y]
@@ -131,7 +140,7 @@ def piece_outline(piece):
     return points, width, height
 
 
-def gap_scores(background, piece, top, *, start=0):
+def gap_scores(background: "Image", piece: "Image", top: int, *, start: int = 0) -> dict[int, float]:
     """``{x: score}``: how strongly the background has edges along the piece outline placed at ``(x, top)``."""
     from PIL import ImageFilter
 
@@ -139,16 +148,16 @@ def gap_scores(background, piece, top, *, start=0):
     if not points:
         raise LoginFailed("TCaptcha piece has no opaque area", reason="captcha")
     gray = background.convert("L")
-    edges = gray.filter(ImageFilter.FIND_EDGES).load()
+    edges = cast("PixelAccess", gray.filter(ImageFilter.FIND_EDGES).load())
     bg_width, bg_height = gray.size
     rows = [(x, top + y) for x, y in points if 0 <= top + y < bg_height]
     return {
-        left: sum(edges[left + x, y] for x, y in rows) / len(points)
+        left: sum(cast(int, edges[left + x, y]) for x, y in rows) / len(points)
         for left in range(max(0, start), bg_width - width + 1)
     }
 
 
-def candidates(scores, *, spread=12, count=4):
+def candidates(scores: Mapping[int, float], *, spread: int = 12, count: int = 4) -> list[tuple[float, int]]:
     """The best ``count`` local maxima of ``scores``, ``[(score, x)]`` best first, at least ``spread`` px apart."""
     found = []
     for score, x in sorted(((score, x) for x, score in scores.items()), reverse=True):
@@ -159,7 +168,9 @@ def candidates(scores, *, spread=12, count=4):
     return found
 
 
-def local_gap(background, piece, top, *, start=0):
+def local_gap(
+    background: "Image", piece: "Image", top: int, *, start: int = 0
+) -> tuple[int, bool, list[tuple[float, int]]]:
     """``(x, confident, candidates)``: the gap's left edge in background pixels by outline matching."""
     peaks = candidates(gap_scores(background, piece, top, start=start))
     if not peaks:
@@ -177,7 +188,7 @@ def _ask_model(prompt, image, *, api_key, model, timeout=90):
     return captcha.ask(content, api_key=api_key, model=model, timeout=timeout)
 
 
-def model_gap(background, size, top, *, api_key, model):
+def model_gap(background: "Image", size: int, top: int, *, api_key: str, model: str) -> int | None:
     """The gap's left edge as the vision model sees it, or None when the reply has no usable number."""
     prompt = SLIDER_PROMPT.format(
         width=background.width, height=background.height, size=size, top=top, bottom=top + size
@@ -187,7 +198,7 @@ def model_gap(background, size, top, *, api_key, model):
     return numbers[0] if len(numbers) == 1 and 0 <= numbers[0] < background.width else None
 
 
-def choose_gap(peaks, hint, *, near=30):
+def choose_gap(peaks: Sequence[tuple[float, int]], hint: int | None, *, near: int = 30) -> int:
     """The local candidate closest to the model's ``hint``; the hint itself when no candidate is near it."""
     if hint is None:
         return peaks[0][1]
@@ -195,7 +206,7 @@ def choose_gap(peaks, hint, *, near=30):
     return closest[1] if abs(closest[1] - hint) <= near else hint
 
 
-def parse_points(reply, width, height):
+def parse_points(reply: str, width: int, height: int) -> list[tuple[int, int]]:
     """``[(x, y)]`` from a model reply like ``[[10, 20], [30, 40]]``; points outside the picture are refused."""
     match = re.search(r"\[\s*\[.*\]\s*\]", reply or "", re.S)
     try:
@@ -218,7 +229,7 @@ def parse_points(reply, width, height):
 # --- Answer checks ---------------------------------------------------------------------------------------------------
 
 
-def accepted_answer(raw):
+def accepted_answer(raw: str) -> str:
     """The widget's answer when Tencent accepted it (``ret`` 0 with a real ticket), else ``LoginFailed``.
 
     A ``terror_`` ticket or an ``errorCode`` is the page script's emergency path (Tencent's script did not load):
@@ -388,16 +399,16 @@ def _solve_click(driver, state, *, api_key, model, record):
 
 
 def solve(
-    page_url,
+    page_url: str,
     *,
-    capture="onSubmit",
-    show="captchaShow()",
-    max_puzzles=MAX_PUZZLES,
-    api_key=None,
-    model=None,
-    debug_dir=None,
-    attempts=None,
-):
+    capture: str = "onSubmit",
+    show: str = "captchaShow()",
+    max_puzzles: int = MAX_PUZZLES,
+    api_key: str | None = None,
+    model: str | None = None,
+    debug_dir: str | Path | None = None,
+    attempts: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
     """Answer the TCaptcha that ``show`` opens on ``page_url``; return ``(answer_json, cookies)``.
 
     ``capture`` is the page function the widget's callback hands the answer to; it is replaced, so the browser
@@ -476,6 +487,6 @@ def _solve(page_url, capture, show, max_puzzles, api_key, model, debug_dir, prev
         driver.quit()
 
 
-def apply(session, cookies):
+def apply[S: Session](session: S, cookies: Iterable[Mapping[str, Any]]) -> S:
     """Copy the page's cookies (its session) from the browser into a curl_cffi session."""
     return captcha.copy_cookies(session, cookies)

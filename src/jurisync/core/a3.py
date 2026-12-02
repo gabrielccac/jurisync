@@ -34,11 +34,14 @@ import sys
 import threading
 import time
 import warnings
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from pathlib import Path
+from typing import Self, cast
 
 from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from jurisync.core import credentials, file_lock
 from jurisync.core.certificate import java_pkipath64, pkipath64
@@ -83,30 +86,30 @@ class PinError(RuntimeError):
     itself refused the PIN (``certificate_refused``) or no PIN is stored (``login_missing``); otherwise a person has
     to act (an authorisation not answered or cancelled in the app)."""
 
-    def __init__(self, message="", *, reason=None):
+    def __init__(self, message: str = "", *, reason: str | None = None) -> None:
         super().__init__(message)
         self.reason = reason
 
 
-def module_path():
+def module_path() -> str:
     value = os.environ.get("PJE_A3_MODULE", "").strip()
     return CLOUD_MODULES.get(value.lower(), value) or DEFAULT_MODULES.get(sys.platform, "")
 
 
-def chosen_serial():
+def chosen_serial() -> str:
     return normal_serial(os.environ.get(CHOSEN_CERTIFICATE, ""))
 
 
-def normal_serial(value):
+def normal_serial(value: str) -> str:
     """A serial as ``serial_hex`` prints it, whatever separators or case it was typed with."""
     return value.strip().lower().replace(":", "").replace(" ", "").lstrip("0")
 
 
-def serial_hex(cert):
+def serial_hex(cert: x509.Certificate) -> str:
     return format(cert.serial_number, "x")
 
 
-def approval_timeout():
+def approval_timeout() -> float:
     return float(os.environ.get("PJE_A3_APPROVAL_TIMEOUT") or APPROVAL_TIMEOUT)
 
 
@@ -114,13 +117,13 @@ def _now():
     return time.monotonic()
 
 
-def lock_path():
+def lock_path() -> Path:
     default = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "jurisync"
     return default / "a3.lock"
 
 
 @contextmanager
-def token_lock():
+def token_lock() -> Iterator[None]:
     """One process at a time on the token (parallel MCP calls, other servers using the same A3)."""
     # On Windows the holder may be waiting for a person (the cloud A3's window): retry until the approval timeout.
     wait = approval_timeout() if sys.platform == "win32" else math.inf
@@ -148,7 +151,7 @@ def _minutes(name, default):
     return float(os.environ.get(name) or default) * 60
 
 
-def drop_shared_token():
+def drop_shared_token() -> None:
     """Log out and close the process's cloud A3 session, if any."""
     token = _shared.get("token")
     _shared.clear()
@@ -180,7 +183,7 @@ def _shared_token():
 atexit.register(drop_shared_token)
 
 
-def require_local():
+def require_local() -> None:
     """Refuse an A3 login inside a hosted office's call, before anything is sent. The token (or the cloud A3's app) is
     on the office's computer; the module and PIN this process could read are the server's own, never an office's."""
     if credentials.tenant():
@@ -190,7 +193,7 @@ def require_local():
 
 
 @contextmanager
-def held_token(signer=None):
+def held_token(signer: "A3Signer | None" = None) -> Iterator["A3Signer"]:
     """``signer`` as given (tests, a caller that already holds the token), else the A3 token under ``token_lock`` for
     the whole block, so parallel logins never interleave PIN logins on it.
 
@@ -246,7 +249,7 @@ def _keyring_pin(serial):
     return None
 
 
-def stored_pin(serial):
+def stored_pin(serial: str) -> str:
     pin = os.environ.get("PJE_A3_PIN", "").strip() or _keyring_pin(serial)
     if not pin:
         raise PinError(
@@ -256,7 +259,7 @@ def stored_pin(serial):
 
 
 @lru_cache(maxsize=1)
-def system_issuers():
+def system_issuers() -> tuple[x509.Certificate, ...]:
     """The CA and root certificates of the Windows store (none elsewhere), to complete a chain the token lacks."""
     if sys.platform != "win32":
         return ()
@@ -274,7 +277,7 @@ def system_issuers():
     return tuple(found)
 
 
-def holder_certificates(certs):
+def holder_certificates[T](certs: Iterable[tuple[T, x509.Certificate]]) -> list[tuple[T, x509.Certificate]]:
     """The ``(ident, cert)`` pairs that are not a CA: the holders' own certificates."""
     leaves = []
     for ident, cert in certs:
@@ -287,7 +290,7 @@ def holder_certificates(certs):
     return leaves
 
 
-def is_company(cert):
+def is_company(cert: x509.Certificate) -> bool:
     try:
         names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except x509.ExtensionNotFound:
@@ -295,7 +298,7 @@ def is_company(cert):
     return any(name.type_id.dotted_string == ICP_BRASIL_CNPJ for name in names.get_values_for_type(x509.OtherName))
 
 
-def describe(cert):
+def describe(cert: x509.Certificate) -> str:
     """One line about a holder certificate, for choosing it: serial, holder, issuer, validity, kind."""
 
     def name(value):
@@ -311,7 +314,9 @@ def describe(cert):
     return f"{serial_hex(cert)}  {name(cert.subject)} (issuer {name(cert.issuer)}; {', '.join(notes)})"
 
 
-def certificate_chain(certs, issuers=(), chosen=""):
+def certificate_chain[T](
+    certs: Sequence[tuple[T, x509.Certificate]], issuers: Iterable[x509.Certificate] = (), chosen: str = ""
+) -> tuple[T, list[x509.Certificate]]:
     """The holder's certificate followed by its issuers found on the token, then in ``issuers`` for the ones the
     token does not carry. The holder is the only non-CA certificate, or the one whose serial is ``chosen``."""
     leaves = holder_certificates(certs)
@@ -338,14 +343,14 @@ def certificate_chain(certs, issuers=(), chosen=""):
     return ident, chain
 
 
-def md5_digest_info(message):
+def md5_digest_info(message: bytes | bytearray) -> bytes:
     return MD5_DIGEST_INFO + hashlib.md5(message).digest()
 
 
 class A3Signer:
     """Opens the token, logs in once and signs SSO challenges. Use as a context manager."""
 
-    def __init__(self, module=None, pin=None, *, select=True):
+    def __init__(self, module: str | None = None, pin: str | None = None, *, select: bool = True) -> None:
         """``select=False`` only reads the token's certificates (``certs``), for choosing one: no chain, no login."""
         import PyKCS11
 
@@ -383,10 +388,10 @@ class A3Signer:
         if self.cloud and len(self.chain) == 1:  # the cloud A3 carries the holder's certificate alone
             self.ident, self.chain = certificate_chain(certs, system_issuers(), chosen_serial())
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
     def _certificates(self):
@@ -397,11 +402,11 @@ class A3Signer:
             result.append((bytes(ident), x509.load_der_x509_certificate(bytes(value))))
         return result
 
-    def unsafe_pin_state(self):
+    def unsafe_pin_state(self) -> list[str]:
         flags = self.lib.getTokenInfo(self.slot).flags2text()
         return [text for flag, text in UNSAFE_PIN_FLAGS.items() if flag in flags]
 
-    def login(self):
+    def login(self) -> None:
         """A single C_Login. A refused PIN becomes PinError and is not retried."""
         pkcs11 = self._pkcs11
         if self.logged_in:
@@ -488,7 +493,7 @@ class A3Signer:
             self._key = keys[0]
         return self._key
 
-    def session_logged_in(self):
+    def session_logged_in(self) -> bool:
         """Whether the module still counts this session as logged in (the cloud A3's may end it on its own)."""
         pkcs11 = self._pkcs11
         try:
@@ -497,31 +502,31 @@ class A3Signer:
             return False
         return state in (pkcs11.CKS_RO_USER_FUNCTIONS, pkcs11.CKS_RW_USER_FUNCTIONS)
 
-    def sign_digest_info(self, digest_info):
+    def sign_digest_info(self, digest_info: bytes | bytearray) -> bytes:
         """RSA PKCS#1 v1.5 over a DigestInfo built by the caller (CKM_RSA_PKCS); used by TLS client auth."""
         self.login()
         mechanism = self._pkcs11.Mechanism(self._pkcs11.CKM_RSA_PKCS, None)
         key = self._private_key()
         return bytes(self._on_token(lambda: self.session.sign(key, bytes(digest_info), mechanism)))
 
-    def authorise(self):
+    def authorise(self) -> None:
         """Ask the person now: desktopID's C_Login returns at once and its window opens at the first signature (then
         each one takes under a second, idle minutes later too), so one throwaway signature of a fixed local text."""
         self.sign_digest_info(SHA256_DIGEST_INFO + hashlib.sha256(b"jurisync-a3-authorisation").digest())
 
-    def sign(self, mensagem):
+    def sign(self, mensagem: str | bytes | bytearray) -> bytes:
         """MD5withRSA over the challenge, as PJeOffice does."""
         if isinstance(mensagem, str):
             mensagem = mensagem.encode("utf-8")
         return self.sign_digest_info(md5_digest_info(mensagem))
 
-    def chain64(self):
+    def chain64(self) -> str:
         return pkipath64(self.chain)
 
-    def pkipath64(self):
+    def pkipath64(self) -> str:
         return java_pkipath64(self.chain)
 
-    def close(self):
+    def close(self) -> None:
         if self.abandoned:
             return
         try:
@@ -543,7 +548,7 @@ def _pin_set():
     print(f"PIN stored in the system keyring ({KEYRING_SERVICE} / a3-pin:{serial}).")
 
 
-def env_file():
+def env_file() -> Path:
     """The install's credentials file, where the chosen certificate is kept."""
     from jurisync.paths import USER_ENV_FILE
 
@@ -603,11 +608,11 @@ def _check(sign):
         if sign:
             message = b"jurisync-a3-selftest"
             signature = token.sign(message)
-            leaf.public_key().verify(signature, message, padding.PKCS1v15(), hashes.MD5())
+            cast(RSAPublicKey, leaf.public_key()).verify(signature, message, padding.PKCS1v15(), hashes.MD5())
             print(f"signature: ok ({len(signature)} bytes, verified with the certificate)")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="A3 token for the PJe SSO certificate login")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("pin-set", help="store the token PIN in the system keyring")

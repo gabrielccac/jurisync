@@ -76,7 +76,7 @@ _BROWSER_ENV = frozenset(
 )
 
 
-def enabled():
+def enabled() -> bool:
     return credentials.machine("JURISYNC_BROWSER_MODE", "worker").strip().lower() != "in-process"
 
 
@@ -164,7 +164,7 @@ def run[T](
     return _unwrap(result)
 
 
-def call_parent(*args):
+def call_parent(*args: object) -> Any:
     callback = _CALLBACK.get()
     if callback is None:
         raise RuntimeError("No browser callback was configured")
@@ -431,7 +431,7 @@ class _JobLimits(ctypes.Structure):
 class _WindowsJob:
     """The kernel closes the whole browser tree when this noninherited handle is closed."""
 
-    def __init__(self, memory):
+    def __init__(self, memory: int) -> None:
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # pyright: ignore[reportAttributeAccessIssue]
         handle, dword, pointer = wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p
         kernel.CreateJobObjectW.argtypes, kernel.CreateJobObjectW.restype = (pointer, wintypes.LPCWSTR), handle
@@ -454,7 +454,7 @@ class _WindowsJob:
             self.close()
             raise
 
-    def assign(self, pid):
+    def assign(self, pid: int) -> None:
         # The PID reported by the real interpreter can differ from the virtualenv launcher PID.
         with self._lock:
             if not self._handle:
@@ -468,7 +468,7 @@ class _WindowsJob:
             finally:
                 self._kernel.CloseHandle(process)
 
-    def close(self):
+    def close(self) -> None:
         with self._lock:
             self._kernel.CloseHandle(self._handle)
             self._handle = None

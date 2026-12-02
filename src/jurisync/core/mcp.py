@@ -12,12 +12,16 @@ import secrets
 import sys
 import time
 import warnings
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, cast
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
-from mcp.types import TextContent, ToolAnnotations
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import CallToolResult, InputRequiredResult, TextContent, ToolAnnotations
+from starlette.applications import Starlette
 
 from jurisync.core import calls, errors, guide, names, responses, service
 from jurisync.core.redaction import CPF_PATTERNS
@@ -58,15 +62,15 @@ MACHINE_PATTERNS = (
 NEVER_SHARED = ("JURISYNC_VAULT_KEY",)
 
 
-def is_machine_name(name):
+def is_machine_name(name: str) -> bool:
     name = name.upper()
     return name not in NEVER_SHARED and any(fnmatch.fnmatchcase(name, pattern) for pattern in MACHINE_PATTERNS)
 
 
-def env_file_pairs(path):
+def env_file_pairs(path: str | Path | None) -> Iterator[tuple[str, str]]:
     """``(name, value)`` of each KEY=VALUE line of an env file, unquoted; nothing when the file does not exist."""
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        lines = Path(cast(str | Path, path)).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return
     for line in lines:
@@ -85,12 +89,12 @@ def env_file_pairs(path):
         yield key, value
 
 
-def env_file_customer(path):
+def env_file_customer(path: str | Path) -> str:
     """The office an env file says it belongs to (its ``JURISYNC_CUSTOMER`` line), or ""."""
     return next((value.strip() for key, value in env_file_pairs(path) if key == "JURISYNC_CUSTOMER"), "")
 
 
-def load_env_lines(path, only=None, machine_only=False):
+def load_env_lines(path: str | Path, only: Container[str] | None = None, machine_only: bool = False) -> list[str]:
     """Load an env file into the environment (existing variables win); returns the names ``machine_only`` left out."""
     skipped = []
     for key, value in env_file_pairs(path):
@@ -108,7 +112,7 @@ def load_env_lines(path, only=None, machine_only=False):
     return skipped
 
 
-def run_stdio(server, on_exit=None):
+def run_stdio(server: MCPServer, on_exit: Callable[[], None] | None = None) -> None:
     """Serve over stdio while connector code keeps printing progress lines.
 
     The SDK diverts fd 1 to stderr while serving, but points it back at the
@@ -153,7 +157,7 @@ _REDACTIONS = (
 )
 
 
-def sanitize_diagnostics(value):
+def sanitize_diagnostics(value: object) -> str:
     """Strip URLs, local paths, credentials, session tokens and CPFs before text reaches the calling agent."""
     if value is None:
         return ""
@@ -163,7 +167,7 @@ def sanitize_diagnostics(value):
     return re.sub(r"\s+", " ", text).strip()[:2000]
 
 
-def sanitize_result(value):
+def sanitize_result(value: Mapping[str, Any]) -> dict[str, Any]:
     """Sanitize the error and diagnostics fields of a connector result."""
     value = dict(value)
     if isinstance(value.get("error"), str):
@@ -175,7 +179,7 @@ def sanitize_result(value):
     return value
 
 
-def require_success(label, value):
+def require_success(label: str, value: Mapping[str, Any]) -> dict[str, Any]:
     """Turn a connector's success=False result into a sanitized tool error (code ``portal_error`` unless it names one)."""
     value = sanitize_result(value)
     if value.get("success") is False:
@@ -187,7 +191,7 @@ def require_success(label, value):
 
 
 @contextmanager
-def tool_errors(label):
+def tool_errors(label: str) -> Iterator[None]:
     """Report anticipated failures (``errors.describe``) to the model as sanitized tool errors in one format.
 
     Anything else propagates: the server answers with the generic ``[unexpected]`` error and the text stays in the log.
@@ -203,7 +207,7 @@ def tool_errors(label):
         raise ToolError(errors.render(label, problem, sanitize_diagnostics)) from error
 
 
-def tool_error(label, error):
+def tool_error(label: str, error: BaseException) -> ToolError:
     """The tool error for an anticipated failure detected outside ``tool_errors``: ``raise tool_error("PJe", InputError(...))``."""
     return ToolError(errors.render(label, errors.describe(error) or errors.UNEXPECTED, sanitize_diagnostics))
 
@@ -213,7 +217,7 @@ class JurisyncServer(MCPServer):
     errors), a crash reaches the agent as the generic ``[unexpected]`` error with that ref, never its text, and an
     old tool name (``names.ALIASES``) calls the tool under its current one."""
 
-    def __init__(self, name, **options):
+    def __init__(self, name: str, **options: Any) -> None:
         options.setdefault("version", "1.0.0")
         super().__init__(name, **options)
         self._read_namespace = object()
@@ -227,15 +231,17 @@ class JurisyncServer(MCPServer):
         if self.instructions is None:
             self._lowlevel_server.instructions = guide.rules(self._tool_manager.list_tools()) or None
 
-    def run(self, *args, **options):
+    def run(self, *args: Any, **options: Any) -> None:
         self._announce_rules()
         return super().run(*args, **options)
 
-    def streamable_http_app(self, *args, **options):
+    def streamable_http_app(self, *args: Any, **options: Any) -> Starlette:
         self._announce_rules()
         return super().streamable_http_app(*args, **options)
 
-    async def call_tool(self, name, arguments, context=None):
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context | None = None
+    ) -> CallToolResult | InputRequiredResult:
         name = names.canonical(name)
         with calls.bound(tool=name, portal=portal_key(arguments)):
             started, code = time.monotonic(), "unexpected"
@@ -311,18 +317,18 @@ class JurisyncServer(MCPServer):
 PORTAL_KEY = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
 
-def portal_key(arguments):
+def portal_key(arguments: object) -> str:
     """The portal a call names, only when it has the shape of a key (any other argument value never reaches a log)."""
     value = (arguments or {}).get("portal") if isinstance(arguments, dict) else None
     return value if isinstance(value, str) and len(value) <= 32 and PORTAL_KEY.fullmatch(value) else ""
 
 
-def error_text(result):
+def error_text(result: object) -> str:
     content = getattr(result, "content", None) or []
     return content[0].text if content and isinstance(content[0], TextContent) else ""
 
 
-def compact_text(name, result):
+def compact_text(name: str, result: CallToolResult | InputRequiredResult) -> CallToolResult | InputRequiredResult:
     """Replace the SDK's indented text copy of a structured answer with compact JSON, keeping any other block (the
     ADVBOX downloads add extracted Markdown); log an answer over the budget."""
     structured = getattr(result, "structured_content", None)
@@ -346,13 +352,11 @@ LOOPBACK = ("127.0.0.1", "localhost", "[::1]")
 HTTP_SECRET_VAR = "JURISYNC_HTTP_SECRET"
 
 
-def http_settings(host="127.0.0.1", public_host=None):
+def http_settings(host: str = "127.0.0.1", public_host: str | None = None) -> TransportSecuritySettings:
     """Streamable HTTP for local installs: the SDK's DNS-rebinding check accepts only this machine's Host and Origin,
     the address bound with ``--host`` (a LAN address; not 0.0.0.0 or ::, which name no host), and ``public_host`` (the
     tunnel's address) when one is given. A page in the browser that points its own domain at 127.0.0.1 is refused.
     """
-    from mcp.server.transport_security import TransportSecuritySettings
-
     names: list[str] = list(LOOPBACK)
     if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0", "::", ""):
         names.append(f"[{host}]" if ":" in host else host)
@@ -364,7 +368,7 @@ def http_settings(host="127.0.0.1", public_host=None):
     return TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts, allowed_origins=origins)
 
 
-def http_prefix(host, public_host=None):
+def http_prefix(host: str, public_host: str | None = None) -> str:
     """The path every URL starts with: empty when only this machine reaches the server, otherwise a secret segment
     (``JURISYNC_HTTP_SECRET`` for a URL that survives restarts, else a new one per start). Whoever lacks it gets 404:
     the tunnel URL alone no longer calls the tools with this machine's credentials.
@@ -379,13 +383,13 @@ def http_prefix(host, public_host=None):
     return "/" + (secret or secrets.token_urlsafe(24))
 
 
-def http_urls(host, port, public_host, prefix, paths):
+def http_urls(host: str, port: int, public_host: str | None, prefix: str, paths: Iterable[str]) -> list[str]:
     """Where to reach each path, printed at start: the secret is in them, so they go only to this terminal."""
     base = f"https://{public_host}" if public_host else f"http://{host}:{port}"
     return [f"{base}{prefix}{path}" for path in paths]
 
 
-def serve(server, on_exit=None, argv=None):
+def serve(server: MCPServer, on_exit: Callable[[], None] | None = None, argv: Sequence[str] | None = None) -> None:
     """Run one server over stdio (default) or, with ``--http``, over streamable HTTP (for ChatGPT connectors)."""
     parser = argparse.ArgumentParser(description="Run this MCP server over stdio, or over HTTP with --http.")
     parser.add_argument("--http", action="store_true", help="serve streamable HTTP at /mcp instead of stdio")
@@ -426,7 +430,7 @@ MOVED = {
 }
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> Any:
     module = MOVED.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

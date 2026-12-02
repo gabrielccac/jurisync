@@ -4,6 +4,7 @@ On the hosted server each office gets its own subfolder, so one office never att
 """
 
 import re
+from pathlib import Path
 
 from jurisync.core import credentials
 from jurisync.paths import user_data
@@ -11,13 +12,13 @@ from jurisync.paths import user_data
 NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
-def documents_directory():
+def documents_directory() -> Path:
     root = user_data("documents", "JURISYNC_DOCUMENTS_DIR")
     tenant = credentials.tenant()
     return root / "tenants" / tenant if tenant else root
 
 
-def save_document(name, content):
+def save_document(name: str, content: bytes | bytearray | memoryview) -> str:
     """Write ``content`` under ``name`` (a plain file name) in the shared folder and return the name."""
     if not NAME_PATTERN.fullmatch(name or ""):
         raise ValueError("Saved document names use letters, digits, dot, dash and underscore only")
@@ -27,7 +28,7 @@ def save_document(name, content):
     return name
 
 
-def resolve_saved_document(name):
+def resolve_saved_document(name: str) -> Path:
     """Return the path of a previously saved document; names are confined to the shared folder."""
     if not NAME_PATTERN.fullmatch(name or ""):
         raise ValueError("Saved document names use letters, digits, dot, dash and underscore only")
@@ -45,7 +46,7 @@ def resolve_saved_document(name):
 FOLDER_FILE_PATTERN = re.compile(r"[^\W_][\w .,()\-]{0,180}")
 
 
-def save_folder_file(folder, name, content):
+def save_folder_file(folder: str, name: str, content: bytes | bytearray | memoryview) -> str:
     """Write ``content`` as ``name`` in the saved folder ``folder`` (created on demand); never overwrites.
 
     A connector that pulls a set of documents for a workflow (a filing, a review) saves them with this and hands the
@@ -64,7 +65,7 @@ def save_folder_file(folder, name, content):
     return path.name
 
 
-def resolve_saved_folder(name):
+def resolve_saved_folder(name: str) -> tuple[Path, list[Path]]:
     """The existing saved folder ``name`` (confined to the shared documents folder) and its regular files, sorted."""
     if not NAME_PATTERN.fullmatch(name or ""):
         raise ValueError("Saved folder names use letters, digits, dot, dash and underscore only")

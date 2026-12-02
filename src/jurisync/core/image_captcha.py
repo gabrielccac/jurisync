@@ -22,7 +22,7 @@ import base64
 import io
 import logging
 import re
-from typing import Any
+from typing import Any, Literal, cast
 
 from jurisync.core import captcha, credentials
 from jurisync.core.awswaf import DEFAULT_MODEL, captcha_api_key
@@ -47,20 +47,20 @@ class UnreadableCaptcha(LoginFailed):
     reason = "captcha"
 
 
-def data_uri_bytes(src):
+def data_uri_bytes(src: str | list[str] | None) -> bytes:
     """The image bytes of a ``data:image/...;base64,`` URI (how Infra embeds the CAPTCHA)."""
-    head, _, payload = (src or "").partition(",")
+    head, _, payload = cast(str, src or "").partition(",")
     if not head.startswith("data:image/") or ";base64" not in head or not payload:
         raise UnreadableCaptcha("CAPTCHA image is not an embedded base64 picture")
     return base64.b64decode(payload)
 
 
-def code_of(text, length=4):
+def code_of(text: str | None, length: int = 4) -> str | None:
     """``text`` when it is exactly ``length`` letters/digits, else None."""
     return text if re.fullmatch(rf"[A-Za-z0-9]{{{length}}}", text or "") else None
 
 
-def dark_text(image_bytes, scale=2):
+def dark_text(image_bytes: bytes, scale: int = 2) -> bytes:
     """Black where a pixel is dark and nearly gray (the code), white elsewhere; PNG bytes."""
     from PIL import Image
 
@@ -76,7 +76,7 @@ def dark_text(image_bytes, scale=2):
     return buffer.getvalue()
 
 
-def read_locally(image_bytes, length=4):
+def read_locally(image_bytes: bytes, length: int = 4) -> str | None:
     """The code read by the local OCR, or None (not installed, or not a code of the expected shape)."""
     global _local_reader
     if _local_reader is None:
@@ -92,7 +92,7 @@ def read_locally(image_bytes, length=4):
     return code_of(text, length)
 
 
-def parse_reply(reply, length=4):
+def parse_reply(reply: str, length: int = 4) -> str:
     """The code in a model reply (``"Answer: aB3x"`` -> ``"aB3x"``), or ``UnreadableCaptcha``."""
     text = (reply or "").strip().strip("`'\"").strip()
     if code_of(text, length):
@@ -103,7 +103,9 @@ def parse_reply(reply, length=4):
     raise UnreadableCaptcha(f"CAPTCHA model reply is not a {length}-character code")
 
 
-def read_with_model(image_bytes, *, length=4, api_key=None, model=None, timeout=60):
+def read_with_model(
+    image_bytes: bytes, *, length: int = 4, api_key: str | None = None, model: str | None = None, timeout: float = 60
+) -> str:
     """The code as the vision model reads it."""
     from PIL import Image
 
@@ -121,7 +123,9 @@ def read_with_model(image_bytes, *, length=4, api_key=None, model=None, timeout=
     return parse_reply(captcha.ask(content, api_key=api_key, model=model, timeout=timeout), length)
 
 
-def solve(image_bytes, *, length=4, attempt=0, api_key=None, model=None):
+def solve(
+    image_bytes: bytes, *, length: int = 4, attempt: int = 0, api_key: str | None = None, model: str | None = None
+) -> tuple[str, Literal["local", "model"]]:
     """``(code, source)`` for the picture: the local OCR on a login's first picture, the vision model otherwise."""
     if attempt == 0:
         code = read_locally(image_bytes, length)

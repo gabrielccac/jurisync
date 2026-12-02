@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -13,7 +14,7 @@ from threading import Lock
 from typing import Literal
 
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, InputRequiredResult, TextContent
 
 from jurisync.core import calls, ciencia, credentials, responses
 
@@ -29,7 +30,7 @@ READ_TTLS = {
 }
 
 
-def read_ttl(name):
+def read_ttl(name: str) -> int | None:
     default = READ_TTLS.get(name)
     if default is None or credentials.machine("JURISYNC_READ_CACHE", "on").strip().lower() in {"off", "0", "false"}:
         return None
@@ -48,7 +49,7 @@ class Usage:
     report_failed: bool = False
     lock: Lock = field(default_factory=Lock)
 
-    def fields(self):
+    def fields(self) -> tuple[int, int, bool, str]:
         with self.lock:
             return self.portal_requests, self.logins, self.source == "cache", self.source
 
@@ -57,7 +58,7 @@ usage: ContextVar[Usage | None] = ContextVar("jurisync_usage", default=None)
 
 
 class _RequestMeter(logging.Filter):
-    def filter(self, record):
+    def filter(self, record: logging.LogRecord) -> bool:
         meter = usage.get()
         if meter is not None and record.funcName == "log_request":
             with meter.lock:
@@ -75,13 +76,16 @@ class _RequestMeter(logging.Filter):
 logging.getLogger("jurisync.http").addFilter(_RequestMeter())
 
 
-def count_login():
+def count_login() -> None:
     if (meter := usage.get()) is not None:
         with meter.lock:
             meter.logins += 1
 
 
-def read_key(registration, name, arguments):
+type _ReadKey = tuple[str, str, object, str, str, bytes]
+
+
+def read_key(registration: object, name: str, arguments: Mapping[str, object]) -> _ReadKey | None:
     """Hash validated arguments, including defaults. Keep list order and leave string values untouched."""
     portal = arguments.get("portal")
     if not isinstance(portal, str) or not portal:
@@ -103,7 +107,7 @@ def _objects(value):
             yield from _objects(item)
 
 
-def gave_ciencia(data):
+def gave_ciencia(data: object) -> bool:
     try:
         return any(
             isinstance(block := item.get("ciencia"), dict) and block.get("estado") == ciencia.GIVEN
@@ -168,21 +172,28 @@ _Flight = Future[bytes | tuple[ToolError, str] | Literal["retry"] | None]
 
 
 class ReadCache:
-    def __init__(self, *, max_entries=256, max_bytes=8 * 1024 * 1024, max_flights=256, clock=time.monotonic):
+    def __init__(
+        self,
+        *,
+        max_entries: int = 256,
+        max_bytes: int = 8 * 1024 * 1024,
+        max_flights: int = 256,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.max_entries = max_entries
         self.max_bytes = max_bytes
         self.max_flights = max_flights
         self.clock = clock
         self._lock = Lock()
-        self._results: OrderedDict[tuple, tuple[float, bytes]] = OrderedDict()
+        self._results: OrderedDict[_ReadKey, tuple[float, bytes]] = OrderedDict()
         self._size = 0
-        self._flights: dict[str, dict[tuple, _Flight]] = {}
+        self._flights: dict[str, dict[_ReadKey, _Flight]] = {}
         self._flight_count = 0
 
     def _discard(self, key):
         self._size -= len(self._results.pop(key)[1])
 
-    def invalidate(self, _portal):
+    def invalidate(self, _portal: str) -> None:
         # A panel can include counters from other portals in the same office.
         tenant = credentials.tenant()
         with self._lock:
@@ -191,7 +202,13 @@ class ReadCache:
             # Detach this generation so newer readers cannot join it and old leaders cannot publish.
             self._flights.pop(tenant, None)
 
-    async def run(self, key, ttl, invoke, meter):
+    async def run(
+        self,
+        key: _ReadKey,
+        ttl: int | None,
+        invoke: Callable[[], Awaitable[CallToolResult | InputRequiredResult]],
+        meter: Usage,
+    ) -> CallToolResult | InputRequiredResult:
         try:
             asyncio.get_running_loop()
         except RuntimeError:

@@ -6,11 +6,16 @@ authenticated session to another host.
 """
 
 import logging
+from collections.abc import Callable, Container
+from typing import TypedDict, cast
 from urllib.parse import urlsplit
+
+from curl_cffi.requests import Response, Session
+from curl_cffi.requests.impersonate import BrowserTypeLiteral
 
 from jurisync.core.redaction import url_shape
 
-IMPERSONATE = "chrome"  # TLS/HTTP fingerprint presented to portals behind WAFs
+IMPERSONATE: BrowserTypeLiteral = "chrome"  # TLS/HTTP fingerprint presented to portals behind WAFs
 TIMEOUT = 30
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
@@ -21,7 +26,16 @@ class UnsafeUrlError(RuntimeError):
     pass
 
 
-def require_url(value, *, hosts, path=None, path_prefix=None, label="portal", allow_fragment=True, ports=(None, 443)):
+def require_url(
+    value: str | None,
+    *,
+    hosts: Container[str],
+    path: str | None = None,
+    path_prefix: str | None = None,
+    label: str = "portal",
+    allow_fragment: bool = True,
+    ports: Container[int | None] = (None, 443),
+) -> str:
     """Accept only https on an allowed host and port (the default one unless ``ports`` says more), without credentials.
 
     ``path`` requires an exact path; ``path_prefix`` a path prefix.
@@ -47,21 +61,25 @@ def require_url(value, *, hosts, path=None, path_prefix=None, label="portal", al
         path_prefix is not None and not parts.path.startswith(path_prefix)
     ):
         raise UnsafeUrlError(f"Unexpected {label} URL path: {url_shape(value)}")
-    return value
+    return cast(str, value)
+
+
+class _StreamOption(TypedDict, total=False):
+    stream: bool
 
 
 def follow_redirects(
-    session,
-    response,
+    session: Session,
+    response: Response,
     *,
-    check,
-    cert=None,
-    hops=10,
-    rewrite=None,
+    check: Callable[[str], object],
+    cert: str | tuple[str, str] | None = None,
+    hops: int = 10,
+    rewrite: Callable[[str], str | bytes] | None = None,
     timeout: float | tuple[float, float] = TIMEOUT,
-    impersonate=None,
-    stream=False,
-):
+    impersonate: BrowserTypeLiteral | None = None,
+    stream: bool = False,
+) -> Response:
     """Follow redirect responses by hand, validating every hop with ``check(url)`` before requesting it.
 
     ``rewrite(url)`` may adjust a hop first (e.g. an http bounce to https). A portal page can never steer an
@@ -77,31 +95,31 @@ def follow_redirects(
             break
         url = urljoin(response.url, location)
         if rewrite is not None:
-            url = rewrite(url)
+            url = cast(str, rewrite(url))
         try:
             check(url)
         finally:
             if stream:
                 response.close()
-        options = {"stream": True} if stream else {}
+        options: _StreamOption = {"stream": True} if stream else {}
         response = session.get(
             url, impersonate=impersonate or IMPERSONATE, cert=cert, allow_redirects=False, timeout=timeout, **options
         )
     return response
 
 
-def impersonate_for(config):
+def impersonate_for(config: object) -> BrowserTypeLiteral:
     """The curl_cffi profile for a portal: its own override, else the global default."""
-    return getattr(config, "impersonate", "") or IMPERSONATE
+    return cast(BrowserTypeLiteral, getattr(config, "impersonate", "") or IMPERSONATE)
 
 
-def same_endpoint(response_url, expected_url):
+def same_endpoint(response_url: str | None, expected_url: str) -> bool:
     """Whether a response landed on the expected https host and path (ignoring the query)."""
     actual, expected = urlsplit(response_url or ""), urlsplit(expected_url)
     return (actual.scheme, actual.netloc, actual.path) == ("https", expected.netloc, expected.path)
 
 
-def enable_request_logging(structured=False):
+def enable_request_logging(structured: bool = False) -> None:
     """Show request progress on stderr (CLIs and MCP servers; stdout stays clean): JSON lines with the call for a server
     (``structured``), the bare message for a CLI (``core.logs``)."""
     import sys
@@ -116,5 +134,5 @@ def enable_request_logging(structured=False):
     logger.setLevel(logging.INFO)
 
 
-def log_request(method, url, status):
+def log_request(method: str, url: str, status: int | None) -> None:
     log.info("%-4s %s -> %s", method, url_shape(url), status)

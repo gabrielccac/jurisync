@@ -31,7 +31,7 @@ class Treatment:
     """``waits``: seconds before the next attempt after the first, second, ... refusal in a row for the same reason; the
     last one repeats. ``spends``: how many wrong answers the portal counted towards locking the account."""
 
-    waits: tuple
+    waits: tuple[int, ...]
     spends: int = 0
 
 
@@ -80,7 +80,7 @@ class Refusal:
     count: int  # refusals in a row for this reason
     refused_at: float  # the last one (wall time, like the rest)
     next_at: float  # the next attempt is allowed from here on
-    counted: tuple = ()  # when each wrong answer that spends the budget was counted, oldest first
+    counted: tuple[float, ...] = ()  # when each wrong answer that spends the budget was counted, oldest first
 
 
 # Set by ``jurisync.portals`` (the core knows no portal): ``credential_names(portal)`` is a predicate on the credential
@@ -88,14 +88,14 @@ class Refusal:
 credential_names = None
 
 
-def signature(portal):
+def signature(portal: str) -> str:
     """The signature of the credentials ``portal`` logs in with, so that changing another portal's leaves its wait as
     it is. Every credential of the office when the portal's names are not known."""
     names = credential_names(portal) if credential_names is not None else None
     return credentials.signature() if names is None else credentials.signature_of(names)
 
 
-def after(previous, reason, portal, now):
+def after(previous: Refusal | None, reason: str, portal: str, now: float) -> Refusal | None:
     """The state after a refusal for ``reason`` at ``now``, given the ``previous`` one of the same credentials (or None);
     None when this reason leaves no state."""
     treatment = TREATMENTS.get(reason)
@@ -120,11 +120,11 @@ class Memory:
     A state belongs to the credentials it was made under: ``get`` with another signature forgets it.
     """
 
-    def __init__(self):
-        self._kept = {}  # (tenant, portal) -> (signature, Refusal)
+    def __init__(self) -> None:
+        self._kept: dict[tuple[str, str], tuple[str, Refusal]] = {}
         self._lock = threading.Lock()
 
-    def get(self, tenant, portal, signature):
+    def get(self, tenant: str, portal: str, signature: str) -> Refusal | None:
         with self._lock:
             kept = self._kept.get((tenant, portal))
             if kept is None:
@@ -134,21 +134,21 @@ class Memory:
                 return None
             return kept[1]
 
-    def put(self, tenant, portal, signature, refusal):
+    def put(self, tenant: str, portal: str, signature: str, refusal: Refusal) -> None:
         with self._lock:
             self._kept[(tenant, portal)] = (signature, refusal)
 
-    def clear(self, tenant, portal):
+    def clear(self, tenant: str, portal: str) -> None:
         with self._lock:
             self._kept.pop((tenant, portal), None)
 
-    def all(self):
+    def all(self) -> list[tuple[str, str, Refusal]]:
         """``(tenant, portal, Refusal)`` of every state kept, for the operator."""
         with self._lock:
             return [(tenant, portal, refusal) for (tenant, portal), (_signature, refusal) in self._kept.items()]
 
 
-def duration(seconds):
+def duration(seconds: float) -> str:
     """A wait in Portuguese: "20 s", "5 min", "1 h 30 min"."""
     seconds = max(1, math.ceil(seconds))
     if seconds < 90:

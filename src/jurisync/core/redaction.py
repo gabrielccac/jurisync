@@ -1,6 +1,7 @@
 """Keep tokens, session hashes, raw portal URLs and CPFs out of results and logs."""
 
 import re
+from collections.abc import Container
 from urllib.parse import urlsplit
 
 # A CPF keeps its first three and last two digits (docs/padroes.md, section 5): formatted in free text, after a "CPF"
@@ -14,7 +15,7 @@ CPF_PATTERNS = (
 )
 
 
-def mask_cpf(value):
+def mask_cpf[T](value: T) -> T | str:
     """The text with every CPF masked as 123.***.***-45; anything else (names, CNPJs, None) is kept."""
     if not isinstance(value, str):
         return value
@@ -26,20 +27,20 @@ def mask_cpf(value):
 EMAIL = re.compile(r"\b([A-Za-z0-9])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
 
 
-def mask_email(value):
+def mask_email[T](value: T) -> T | str:
     """The text with every e-mail address masked as ``a***@domain``; anything else is kept."""
     if not isinstance(value, str):
         return value
     return EMAIL.sub(r"\1***@\2", value)
 
 
-def url_shape(value):
+def url_shape(value: str | None) -> str:
     """Return only scheme://host/path; queries carry codes, tickets, and session hashes."""
     parts = urlsplit(value or "")
     return f"{parts.scheme.lower()}://{(parts.hostname or '').lower()}{parts.path}"
 
 
-def drop_keys(value, keys):
+def drop_keys[T](value: T, keys: Container[str]) -> T | list[object] | dict[str, object]:
     """Recursively remove keys (case-insensitive) from nested dicts and lists."""
     if isinstance(value, list):
         return [drop_keys(item, keys) for item in value]

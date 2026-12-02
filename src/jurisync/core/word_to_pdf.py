@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import cast
 from xml.dom import Node
 
 from defusedxml import minidom
@@ -29,8 +30,8 @@ def _text(node):
     return "".join(child.data for child in node.childNodes if child.nodeType == Node.TEXT_NODE)
 
 
-def freeze_xml(data):
-    document = minidom.parseString(data, forbid_dtd=True)
+def freeze_xml(data: bytes) -> tuple[bytes, int]:
+    document = minidom.parseString(cast(str, data), forbid_dtd=True)
     stack = []
     remove = []
     simple = []
@@ -86,7 +87,7 @@ def freeze_xml(data):
     return document.toxml(encoding="utf-8"), frozen + len(simple)
 
 
-def freeze_docx(source, destination):
+def freeze_docx(source: str | Path, destination: str | Path) -> int:
     frozen = 0
     with zipfile.ZipFile(source) as original, zipfile.ZipFile(destination, "w") as output:
         for item in original.infolist():
@@ -98,7 +99,7 @@ def freeze_docx(source, destination):
     return frozen
 
 
-def convert_word_to_pdf(source, destination):
+def convert_word_to_pdf(source: str | Path, destination: str | Path) -> Path:
     """Render a DOC/DOCX with isolated LibreOffice; return the output PDF path."""
     source = Path(source).resolve(strict=True)
     destination = Path(destination).resolve()

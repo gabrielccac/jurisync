@@ -18,7 +18,7 @@ EXTRA = ("event", "ok", "error_code", "duration_ms")
 
 
 class JsonFormatter(logging.Formatter):
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
         entry = {
             "at": datetime.datetime.fromtimestamp(record.created, datetime.UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
@@ -33,7 +33,7 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(entry, ensure_ascii=False, default=str)
 
 
-def formatter(structured):
+def formatter(structured: bool) -> logging.Formatter:
     """JSON lines for a server (``structured``), the bare message for a CLI; ``JURISYNC_LOG_FORMAT`` decides first."""
     chosen = os.environ.get("JURISYNC_LOG_FORMAT", "").strip().lower()
     if chosen in {"json", "text"}:

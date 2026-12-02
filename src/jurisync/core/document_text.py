@@ -98,7 +98,9 @@ def _ocr(content, page_count):
     return ("extracted_ocr" if complete else "extracted_ocr_partial"), text
 
 
-def extract_document_text(content, content_type="", process_number="", *, allow_unnumbered=False):
+def extract_document_text(
+    content: bytes, content_type: str | None = "", process_number: str = "", *, allow_unnumbered: bool = False
+) -> tuple[str, str]:
     """Return ``(status, text)`` without treating portal/error pages as evidence.
 
     HTML that does not print the process number is normally rejected as an unknown page. With
