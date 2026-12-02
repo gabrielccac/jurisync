@@ -157,6 +157,7 @@ class _FilingStore(Protocol):
         confirmation_ref: str | None = None,
         confirmation_expires_at: int | None = None,
         confirmation_key_id: str | None = None,
+        replace_confirmation: bool = False,
         allow_duplicate: bool = False,
         reconciliation: Literal["portal_not_submitted", "human_not_submitted"] | None = None,
         clock: Callable[[], float] = time.time,
@@ -225,7 +226,15 @@ class FilingService:
         if adapter.verify_draft(draft_id, draft) is not True:
             raise InputError("O rascunho do portal não corresponde ao conteúdo revisado.")
 
-    def prepare(self, draft: FilingDraft, *, subject: str, idempotency_key: str, allow_duplicate: bool = False) -> str:
+    def prepare(
+        self,
+        draft: FilingDraft,
+        *,
+        subject: str,
+        idempotency_key: str,
+        allow_duplicate: bool = False,
+        remember: Callable[[str, FilingDraft], None] | None = None,
+    ) -> str:
         """Prepare once per key. A repeat of a submitted filing also needs explicit duplicate confirmation."""
         actor = self._authorize(draft, subject)
         adapter = self._adapter(draft)
@@ -267,9 +276,11 @@ class FilingService:
         ):
             raise InputError("A chave de idempotência já está vinculada a outro rascunho.")
         draft_id = str(job["id"])
+        if job["state"] != "draft" and job["draft_hash"] != draft.draft_hash:
+            raise InputError("A chave de idempotência já está vinculada a outro conteúdo.")
+        if remember is not None:
+            remember(draft_id, draft)
         if job["state"] != "draft":
-            if job["draft_hash"] != draft.draft_hash:
-                raise InputError("A chave de idempotência já está vinculada a outro conteúdo.")
             return draft_id
 
         adapter.prepare_draft(draft_id, draft)
@@ -296,9 +307,18 @@ class FilingService:
         return f"filing-confirmation:{draft_id}:{token}:{draft.draft_hash}:{draft.model_dump_json()}"
 
     def confirm(
-        self, draft_id: str, draft: FilingDraft, *, subject: str, allow_duplicate: bool = False
+        self,
+        draft_id: str,
+        draft: FilingDraft,
+        *,
+        subject: str,
+        allow_duplicate: bool = False,
+        replace_confirmation: bool = False,
     ) -> FilingConfirmation:
-        """Issue or renew a confirmation. Set allow_duplicate only after explicit approval by the signed-in user."""
+        """Issue or renew a confirmation. Replacing a live token requires an explicit renewal request.
+
+        Set allow_duplicate only after explicit approval by the signed-in user.
+        """
         actor = self._authorize(draft, subject)
         if self._job(draft_id, draft)["state"] not in ("ready", "confirmed"):
             raise InputError("O rascunho precisa estar pronto e com o envio ainda por iniciar.")
@@ -313,6 +333,7 @@ class FilingService:
             confirmation_ref=self._vault.seal(self._confirmation_message(draft_id, draft, token)),
             confirmation_expires_at=expires_at,
             confirmation_key_id=self._vault.key_id,
+            replace_confirmation=replace_confirmation,
             allow_duplicate=allow_duplicate,
             clock=self._clock,
         )

@@ -131,9 +131,10 @@ CONNECTORS = {
 }
 SERVICES = tuple(name for name, connector in CONNECTORS.items() if connector.login)
 GROUPS = {COURTS: tuple(name for name, connector in CONNECTORS.items() if connector.group == COURTS)}
+PROTOCOLO = "protocolo"  # hosted workflow, outside the connector registry and the combined MCP server
 
 
-def endpoints(names):
+def endpoints(names, *, protocolo=False):
     """The hosted paths an office with these connectors adds: its group once, then each ungrouped one."""
     paths = []
     for name in names:
@@ -141,7 +142,7 @@ def endpoints(names):
         path = f"/{group or name}/mcp"
         if path not in paths:
             paths.append(path)
-    return paths
+    return [*paths, f"/{PROTOCOLO}/mcp"] if protocolo else paths
 
 
 def get(name):

@@ -5,8 +5,10 @@ A test that fails here means the surface grew: shorten the description or schema
 a new tool or parameter an office needs, and say so in the PR; lower it when your change shrinks the surface.
 """
 
+import json
 import os
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -21,7 +23,7 @@ from jurisync.hosted.app import PORTAL_HELP, PORTAL_NOTE, build_app
 
 from . import surface
 from .test_office_endpoint import OfficeCase
-from .test_signin_security import BASE
+from .test_signin_security import BASE, PASSWORD
 
 # Characters of compact JSON (about four per token).
 CONNECTOR_CEILINGS = {
@@ -61,6 +63,23 @@ class ToolSurfaceTest(unittest.TestCase):
                 tools, instructions = surface.tribunais(profile)
                 self.assertLessEqual(len(tools), count)
                 self.assertLessEqual(surface.size(tools, instructions), ceiling * SLACK)
+
+
+class ProtocoloToolSurfaceTest(OfficeCase):
+    def test_protocolo_tools_match_snapshot(self):
+        root = Path(self.directory.name)
+        profile = root / "office-p"
+        profile.mkdir()
+        (profile / "settings.toml").write_text("[hosted]\nprotocolo = true\n", encoding="utf-8")
+        self.store.add_tenant("office-p", "P1", customer="office-p", connectors=())
+        self.store.add_user("user@office-p.test", "office-p", PASSWORD)
+        path = "/protocolo/mcp"
+        with mock.patch.dict(os.environ, {"JURISYNC_CUSTOMERS_DIR": str(root), **self.environment}):
+            with TestClient(self.app, base_url=BASE) as client:
+                token = self.token(client, "user@office-p.test", resource=f"{BASE}{path}")
+                tools = self.mcp(client, token, path)("tools/list")["result"]["tools"]
+        snapshot = Path(__file__).with_name("protocolo_tools.json").read_text(encoding="utf-8")
+        self.assertEqual(tools, json.loads(snapshot))
 
 
 class RetiredArgumentTest(OfficeCase):

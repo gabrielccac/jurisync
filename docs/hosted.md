@@ -10,7 +10,8 @@ The PJe draft tools (`local_only_tools`) stay on the office's computer; ADVBOX a
 answer only for an office whose own grant (`ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` in its vault entry or
 `[env].set` of its profile) is `true` (`GRANTED_WRITES`); the server's environment never grants them. A court write
 (juntada, protocolo) works the same way: its connector declares `write_grant`/`write_tools` in the registry, and the
-tools stay hidden and refused on `/tribunais/mcp` for an office without that grant.
+tools stay hidden and refused on `/tribunais/mcp` for an office without that grant. The separate hosted filing
+workflow has its own office opt-in and per-user grants below.
 
 Deployment (VPS install, systemd, HTTPS, backups, smoke test): `deploy/README.md`.
 
@@ -26,6 +27,7 @@ Connectors an office adds in Claude or ChatGPT (`registry.endpoints`, also in ea
 | Jurisync Tribunais | `https://<host>/tribunais/mcp` | Every court system the office has (PJe incl. PJe-JT, Eproc, e-SAJ, Projudi, STJ, JPe, Tucujuris) and DJEN: the connectors with `group="tribunais"` in the registry. |
 | Jurisync ADVBOX | `https://<host>/advbox/mcp` | ADVBOX, for an office that uses it. |
 | Jurisync Juridiq | `https://<host>/juridiq/mcp` | Juridiq, for an office that uses it. A future management system (CRM, ...) gets its own `/<name>/mcp` the same way. |
+| Jurisync Protocolo | `https://<host>/protocolo/mcp` | Petições and juntadas in existing processes, for offices with the feature enabled. |
 
 Each URL lists only the systems enabled for the office and, per system, only its portals (tool names start with their
 system). `https://<host>/mcp` (every connector at one URL) is **deprecated**: it keeps working for the offices that
@@ -175,8 +177,8 @@ draft → ready → confirmed → sending → submitted | ambiguous | failed
 ```
 
 `ready` records the SHA-256 digest of the reviewed draft and `submitted` records an opaque receipt ID.
-`ambiguous` means the portal may have received the filing and calls for reconciliation before another attempt.
-All three outcomes are terminal. SQLite serializes competing transitions, and each creation or transition commits
+`ambiguous` means the portal may have received the filing. Definitive negative evidence or the lawyer's attestation
+can move it to `failed` before another attempt. SQLite serializes competing transitions, and each transition commits
 with its audit event. Filing writes sync the WAL at commit so that `sending` can be recorded durably before a portal
 request.
 
@@ -198,7 +200,37 @@ tenant removal for traceability. Removed office IDs stay reserved permanently so
 keep their original owner. SQLite rejects inserts and ID changes that would reassign a reserved ID.
 The migration reserves IDs of already removed offices with existing jobs.
 `Store.filing_job` and `Store.filing_audit` can still read those archived records by the original ID.
-This schema and API are the foundation for future hosted court filing tools.
+
+## Hosted Protocolo MCP
+
+Add `protocolo = true` under `[hosted]` in the server's office profile `settings.toml`. Provisioning then includes
+`/protocolo/mcp` in the office's plan. A signed-in office without the flag gets `404`. Use an OAuth token issued
+for this exact resource. The filing tools are served here only.
+
+Grant or revoke a user's permission for a portal on the server:
+
+```sh
+jurisync-hosted protocolo grant escritorio-teste usuario@example.test trf5-1g
+jurisync-hosted protocolo revoke escritorio-teste usuario@example.test trf5-1g
+```
+
+Each change records the portal and an opaque user reference. Permissions default to denied and are removed when
+the user leaves the office. The OAuth identity owns the drafts. This release registers no court adapters; a portal
+without an adapter returns `[not_supported]`.
+
+1. Upload the PDFs to `POST /artifacts`, then pass their ordered IDs with the process number and filing type to
+   `protocolo_create_rascunho`. Use `protocolo_get_capacidades` for portal limits and supported types.
+2. Call `protocolo_create_confirmacao`. Show the process, court, type and files (name, page count and short SHA-256)
+   to the lawyer and wait for explicit approval. `protocolo_update_confirmacao` replaces the token and returns the
+   summary for review again.
+3. Pass the draft ID and the one-use confirmation token to `protocolo_complete_envio`. Use
+   `protocolo_get_rascunho` for recorded status and `protocolo_verify_recibo` to check the portal for a receipt.
+4. If the outcome is `ambiguous` and the receipt check is inconclusive, the lawyer can check the portal and use
+   `protocolo_update_envio_incerto` through a client with MCP form elicitation to attest that no filing occurred.
+   Only then does the draft become `failed`, allowing a new preparation.
+
+The draft snapshot is encrypted using the vault key, bound to its office and job, and removed with the office.
+The filing and call histories keep opaque references. PDFs follow the temporary artifact retention below.
 
 ## Provisioning every office
 

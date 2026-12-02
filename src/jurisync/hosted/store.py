@@ -203,6 +203,25 @@ create table if not exists tokens (
     family text not null default '',
     rotated integer not null default 0
 );
+create unique index if not exists users_by_tenant_email on users (tenant, email);
+create table if not exists filing_permissions (
+    tenant text not null,
+    email text not null,
+    portal text not null,
+    primary key (tenant, email, portal),
+    foreign key (tenant, email) references users(tenant, email) on delete cascade
+);
+create trigger if not exists revoke_filing_permissions_on_move before update of tenant on users
+when old.tenant <> new.tenant
+begin
+    delete from filing_permissions where tenant = old.tenant and email = old.email;
+end;
+create table if not exists filing_snapshots (
+    job_id text primary key references filing_jobs(id),
+    tenant text not null references tenants(id) on delete cascade,
+    ciphertext text not null
+);
+create index if not exists filing_snapshots_by_tenant on filing_snapshots (tenant);
 """
 
 # Tool calls and logins are kept this long, then dropped by ``purge``.
@@ -569,6 +588,7 @@ class Store:
         confirmation_ref=None,
         confirmation_expires_at=None,
         confirmation_key_id=None,
+        replace_confirmation=False,
         allow_duplicate=False,
         reconciliation=None,
         clock=time.time,
@@ -613,7 +633,8 @@ class Store:
             if state == "confirmed" and confirmation_ref is not None:
                 at = clock()
                 if job["state"] == "confirmed":
-                    if job["confirmation_expires_at"] is not None and at < job["confirmation_expires_at"]:
+                    expiry = job["confirmation_expires_at"]
+                    if not replace_confirmation and expiry is not None and at < expiry:
                         raise InputError("O rascunho já tem uma confirmação válida.")
                     previous, event = "confirmed", "confirmation_renewed"
                 if at >= confirmation_expires_at:
@@ -1594,3 +1615,64 @@ class Store:
         self._run("delete from tokens where expires < ?", int(now))
         self._run("delete from calls where at < ?", int(now) - CALLS_KEPT)
         self._run("delete from logins where at < ?", int(now) - CALLS_KEPT)
+
+    # Hosted filing permissions and snapshots
+
+    def can_file(self, *, tenant, user, portal):
+        return bool(
+            self._read(
+                "select 1 from filing_permissions p join tenants t on t.id = p.tenant "
+                "where p.tenant = ? and p.email = ? and p.portal = ? and t.mode = 'hosted'",
+                tenant,
+                user,
+                portal,
+            )
+        )
+
+    def set_filing_permission(self, tenant, user, portal, *, allow, user_ref):
+        if not FILING_REFERENCE.fullmatch(user_ref):
+            raise ValueError("Filing user reference must be a vault seal")
+        user = user.strip().lower()
+        with self.transaction():
+            if not self._run(
+                "select 1 from users u join tenants t on t.id = u.tenant "
+                "where u.tenant = ? and u.email = ? and t.mode = 'hosted'",
+                tenant,
+                user,
+            ):
+                raise ValueError("Usuário não pertence a este escritório hospedado.")
+            if allow:
+                changed = self._run(
+                    "insert into filing_permissions (tenant, email, portal) values (?, ?, ?) "
+                    "on conflict do nothing returning 1",
+                    tenant,
+                    user,
+                    portal,
+                )
+            else:
+                changed = self._run(
+                    "delete from filing_permissions where tenant = ? and email = ? and portal = ? returning 1",
+                    tenant,
+                    user,
+                    portal,
+                )
+            if changed:
+                action = "protocolo concedido" if allow else "protocolo revogado"
+                self.log(tenant, "operador", action, f"{portal} {user_ref}")
+
+    def remember_filing_snapshot(self, tenant, job_id, ciphertext):
+        """Keep the first snapshot bound to a job even if preparation is retried or races."""
+        with self._filing_write() as db:
+            db.execute(
+                "insert into filing_snapshots (job_id, tenant, ciphertext) "
+                "select id, tenant, ? from filing_jobs where id = ? and tenant = ? "
+                "on conflict (job_id) do nothing",
+                (ciphertext, job_id, tenant),
+            )
+            return db.execute(
+                "select ciphertext from filing_snapshots where tenant = ? and job_id = ?", (tenant, job_id)
+            ).fetchone()[0]
+
+    def filing_snapshot(self, tenant, job_id):
+        rows = self._read("select ciphertext from filing_snapshots where tenant = ? and job_id = ?", tenant, job_id)
+        return rows[0]["ciphertext"] if rows else None

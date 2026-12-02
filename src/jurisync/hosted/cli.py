@@ -768,6 +768,12 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
         "--open-tenant", help="SÓ PARA TESTE: dispensa o login e atende como este escritório quem tiver o endereço"
     )
 
+    protocolo = commands.add_parser("protocolo", help="permissão de protocolo por usuário e portal")
+    protocolo.add_argument("action", choices=("grant", "revoke"))
+    protocolo.add_argument("tenant")
+    protocolo.add_argument("email")
+    protocolo.add_argument("portal")
+
     args = parser.parse_args(argv)
     if args.command == "init":
         data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -889,6 +895,22 @@ def main(argv=None, *, say=print, ask_secret=getpass.getpass, ask=None):
         )
     elif args.command == "serve":
         serve(args)
+    elif args.command == "protocolo":
+        from jurisync.hosted.protocolo import user_ref
+
+        try:
+            portal = portals.get(args.portal).key
+            with open_store() as store:
+                store.set_filing_permission(
+                    args.tenant,
+                    args.email,
+                    portal,
+                    allow=args.action == "grant",
+                    user_ref=user_ref(open_vault(), args.tenant, args.email.strip().lower()),
+                )
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+        say("Permissão de protocolo concedida." if args.action == "grant" else "Permissão de protocolo revogada.")
     return 0
 
 
