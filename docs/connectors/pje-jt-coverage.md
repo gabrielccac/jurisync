@@ -27,6 +27,13 @@ Validated with an A1 certificate + TOTP through the national SSO (`flavor="kz"`,
   `numeroPagina`, `tamanhoPagina`); `status` is a code (M designada, C cancelada) beside `statusDescricao`.
   `pje_get_process` lists the process' hearings from `GET /processos/id/{id}/audiencias` (status printed, room in
   `salaFisica`; an HTTP 204 is no hearing).
+- Hearings (02/12/2026): the pauta and the process list read live on trt1-1g (pauta in 2 pages, every row counted;
+  the process list with the same hearings) and trt1-2g (pauta answered empty, `totalRegistros` 0). TRT5 and TRT20
+  answer the same routes on the shared host for both degrees (without a session: `ARQ-516` on
+  `/pauta-usuarios-externos`, `ARQ-013` on an unknown route), so they take the same read; no login of theirs was
+  available to read them. The pauta's `tipo.isVirtual` is false even for "por videoconferência" with a Zoom link,
+  while the process list says true: `virtual` is also true when the type names videoconferência/telepresencial or
+  the row has `urlAudienciaVirtual`.
 - `pje_get_process` reads every expediente of the process (`kz.read_expedientes`, all pages; `expedientes_complete`
   says whether that is all of them). Nothing is refused for a row awaiting ciência (JURI-31, 30/11/2026; the
   `inbox.queue_ciencia` check this note described is no longer in the code): `pje_read_documents` and `pje_read_expediente_ato` report it in the `ciencia`
