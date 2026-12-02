@@ -21,13 +21,15 @@ Every new login costs a person a code, so the panel session's cookies are kept i
 (``session_file``, like the PJe cookie cache): after a restart ``open_session`` tries them first and only logs in when
 the portal no longer opens the panel with them. How long the TJSE keeps a session was not measured live.
 
-Processes (mapped live on 01/12/2026, JURI-54 follow-up). The panel is a frameset: the menu is ``menu.wsp``. The
-"Número do Processo" search (``POST consultas/respnumprocesso.wsp``, ``TMP_NPRO``) needs no reCAPTCHA (its script is
-commented out in the form) and answers with a "Processo Materializado" link to
-``materializacao-api.tjse.jus.br/app/materializacao/<CNJ>/<JWT>``. That JWT is the lawyer's, lasts 12 h and opens,
-as ``Authorization: Bearer``, the JSON API the TJSE's own viewer uses: ``integracao-legado`` (process, movements,
-parties, each movement's attachments) and ``documento-api`` (a document's file by its hash). One search per session
-yields the token for every process the account sees; ``api_token`` keeps it until shortly before it expires.
+Processes (mapped live on 01/12/2026, JURI-54 follow-up; updated on 02/12/2026). The panel is a frameset: ``index.wsp``
+loads ``cabecalho.wsp`` and ``index2.wsp``, which in turn loads ``menu.wsp`` and ``main.wsp``. Opening ``main.wsp``
+triggers the portal's backend to mint the lawyer's 12 h OAuth JWT, stores it in the portal session, and embeds it in
+``sessionStorage.setItem("OAuth Token", '<JWT>')`` (without opening ``main.wsp`` first, ``respnumprocesso.wsp`` renders
+a "Processo Materializado" link with an empty token). ``api_token`` reads that JWT directly from ``main.wsp`` (falling
+back to ``POST consultas/respnumprocesso.wsp`` if ``main.wsp`` carries no token) and keeps it until shortly before it
+expires. With that JWT as ``Authorization: Bearer``, the JSON API the TJSE's own viewer uses answers:
+``integracao-legado`` (process, movements, parties, each movement's attachments) and ``documento-api`` (a document's
+file by its hash).
 
 Safety: the password is posted once per login and a refusal is ``LoginRejected``, never retried. The CAPTCHA is
 only answered when two readings agree (otherwise a new picture is fetched), so a misread does not spend the attempt.
@@ -66,6 +68,8 @@ ENTRY = "/portaldoadvogado/"
 CAPTCHA = "/tjnet/Captcha.jpg"
 LOGIN = "/tjnet/portaladv/loginjsoncpf.wsp"
 HOME = "/tjnet/portaladv/index.wsp"
+INDEX2 = "/tjnet/portaladv/index2.wsp"
+MAIN = "/tjnet/portaladv/main.wsp"
 GENERATE = "/autenticacao/rest/auth/generate2f"
 VALIDATE = "/autenticacao/rest/auth/validateToken"
 MENU = "/tjnet/portaladv/menu.wsp"
@@ -84,9 +88,13 @@ API_PATHS = {
     ),
     "documento-api.tjse.jus.br": re.compile(r"/v1/documentos/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
 }
+OAUTH_TOKEN = re.compile(
+    r"""sessionStorage\.setItem\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
+)
 TOKEN_LINK = re.compile(
     r"https://materializacao-api\.tjse\.jus\.br/app/materializacao/[\d.-]+/([\w-]+\.[\w-]+\.[\w-]+)"
 )
+EMPTY_TOKEN_LINK = re.compile(r"""https://materializacao-api\.tjse\.jus\.br/app/materializacao/[\d.-]+/(?:["'\s>]|$)""")
 TOKEN_MARGIN = 300  # seconds before the token's expiry when a new search is made instead
 # Paths and words of requests that end the session or change the account: refused even under PANEL.
 FORBIDDEN = re.compile(r"logout|logoff|sair|senha|alterar|excluir|cadastr|credenc|peticion|protocol", re.I)
@@ -595,15 +603,25 @@ def token_expiry(token):
 
 
 def api_token(session, number, *, clock=time.time):
-    """The API token: the one kept in the session while it is valid, else a new "Número do Processo" search for
-    ``number``, whose answer carries it. ``NotFound`` when the portal shows no such process to the account."""
+    """The API token: the one kept in the session while it is valid, else read from ``main.wsp`` (which mints the
+    lawyer's OAuth JWT in ``sessionStorage`` and initializes the portal session's token), falling back to a
+    "Número do Processo" search when ``main.wsp`` carries no token."""
     if session.token and clock() < session.token_expires - TOKEN_MARGIN:
         return session.token
     from jurisync.core.errors import NotFound
 
     portal = session.portal
-    form = portal.url(SEARCH_FORM) + "?tmp.origem=2"
     try:
+        main_page = get(session.http, portal, portal.url(MAIN), referer=portal.url(INDEX2), expired_on_403=True)
+        if is_expired_page(main_page.html):
+            raise TjnetSessionExpired("tjnet answered the panel main frame with its login or expired-session page")
+        match = OAUTH_TOKEN.search(main_page.html)
+        if match:
+            token = match.group(1)
+            session.token, session.token_expires = token, token_expiry(token) or clock() + 3600
+            return session.token
+
+        form = portal.url(SEARCH_FORM) + "?tmp.origem=2"
         form_page = get(session.http, portal, form, referer=portal.url(MENU), expired_on_403=True)
         if is_expired_page(form_page.html):
             raise TjnetSessionExpired("tjnet answered the process search form with its login or expired-session page")
@@ -628,6 +646,11 @@ def api_token(session, number, *, clock=time.time):
         raise
     match = TOKEN_LINK.search(html)
     if not match:
+        if EMPTY_TOKEN_LINK.search(html):
+            raise TjnetError(
+                "tjnet returned a Processo Materializado link without an API token (the portal session did not mint "
+                "an OAuth token)"
+            )
         raise NotFound(
             f"the TJSE Portal do Advogado shows no process {number} to this account (not found, sealed, or of "
             "another system)"

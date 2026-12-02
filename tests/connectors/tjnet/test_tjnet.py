@@ -471,6 +471,10 @@ def search_page(jwt):
     return Response(text=fixture("synthetic_busca_processo.html").replace("JWT_PLACEHOLDER", jwt))
 
 
+def main_page(jwt):
+    return Response(text=fixture("synthetic_main.html").replace("JWT_PLACEHOLDER", jwt))
+
+
 PROCESS = {
     "numeroUnico": NUMBER,
     "classe": {"id": 7, "descricao": "Procedimento Comum Cível"},
@@ -537,11 +541,12 @@ ATTACHMENTS = [
 ]
 
 
-def api_routes(jwt=None):
+def api_routes(jwt=None, *, main_token=True):
     jwt = jwt or token()
     page = f"<html><body><p>Processo {NUMBER}</p><p>{'Texto da petição inicial. ' * 40}</p></body></html>"
     return routes(
         {
+            ("GET", client.MAIN): main_page(jwt if main_token else ""),
             ("GET", client.SEARCH_FORM): Response(text="<form></form>"),
             ("POST", client.SEARCH): search_page(jwt),
             ("GET", API): Response(text=json.dumps(PROCESS)),
@@ -604,10 +609,20 @@ class ProcessTests(Base):
         )
         self.assertNotIn(f"{API}/movimentos/11/anexos", [item["path"] for item in http.requests])
 
-    def test_one_search_gives_the_token_for_every_read(self):
+    def test_one_main_read_gives_the_token_for_every_read_without_search(self):
         session, http = self.session()
         process.get_process(session, NUMBER)
         process.get_process(session, NUMBER)
+        mains = [item for item in http.requests if item["path"] == client.MAIN]
+        self.assertEqual(len(mains), 1)
+        self.assertEqual(mains[0]["headers"]["Referer"], self.portal.url(client.INDEX2))
+        self.assertEqual(http.posts(client.SEARCH), [])
+
+    def test_falls_back_to_search_when_main_has_empty_oauth_token(self):
+        session, http = self.session(api_routes(main_token=False))
+        process.get_process(session, NUMBER)
+        process.get_process(session, NUMBER)
+        self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 1)
         (search,) = http.posts(client.SEARCH)
         self.assertEqual(search["data"]["TMP_NPRO"], NUMBER)
         self.assertEqual(search["data"]["g-recaptcha-response"], "")
@@ -616,25 +631,44 @@ class ProcessTests(Base):
         session, http = self.session(api_routes(token(exp=1000)))
         client.api_token(session, NUMBER, clock=lambda: 0)
         client.api_token(session, NUMBER, clock=lambda: 1000 - client.TOKEN_MARGIN + 1)
-        self.assertEqual(len(http.posts(client.SEARCH)), 2)
+        self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
         self.assertEqual(client.token_expiry("nao-e-um-jwt"), 0.0)
 
-    def test_a_refused_token_gets_one_new_search(self):
+    def test_a_refused_token_gets_one_new_main_read(self):
         answers = api_routes()
         answers[("GET", API)] = [Response(401), Response(text=json.dumps(PROCESS))]
         session, http = self.session(answers)
         self.assertEqual(process.get_process(session, NUMBER)["number"], NUMBER)
-        self.assertEqual(len(http.posts(client.SEARCH)), 2)
+        self.assertEqual(len([item for item in http.requests if item["path"] == client.MAIN]), 2)
 
     def test_a_search_without_the_viewer_link_is_not_found(self):
-        answers = api_routes()
+        answers = api_routes(main_token=False)
         answers[("POST", client.SEARCH)] = Response(text="<html><p>Processo não encontrado</p></html>")
         session, _ = self.session(answers)
         with self.assertRaises(NotFound):
             process.get_process(session, NUMBER)
 
+    def test_a_search_with_an_empty_materializacao_token_is_an_error_not_not_found(self):
+        answers = api_routes(main_token=False)
+        answers[("POST", client.SEARCH)] = Response(
+            text=(
+                '<html><a href="https://materializacao-api.tjse.jus.br/app/materializacao/'
+                '0000101-00.2025.8.25.0001/">[Processo Materializado]</a></html>'
+            )
+        )
+        session, _ = self.session(answers)
+        with self.assertRaises(client.TjnetError):
+            process.get_process(session, NUMBER)
+
     def test_a_search_answered_with_the_login_page_is_an_expired_session(self):
         cases = (
+            (("GET", client.MAIN), Response(302, headers={"location": client.ENTRY})),
+            (("GET", client.MAIN), Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=X"})),
+            (("GET", client.MAIN), Response(403)),
+            (
+                ("GET", client.MAIN),
+                Response(content="<html><body>Sua sessão expirou.</body></html>".encode("latin-1")),
+            ),
             (("POST", client.SEARCH), Response(302, headers={"location": client.ENTRY})),
             (("POST", client.SEARCH), Response(302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=X"})),
             (("POST", client.SEARCH), Response(403)),
@@ -656,7 +690,7 @@ class ProcessTests(Base):
         )
         for route, answer in cases:
             with self.subTest(route=route, status=answer.status_code):
-                answers = api_routes()
+                answers = api_routes(main_token=(route == ("GET", client.MAIN)))
                 answers[route] = answer
                 session, _ = self.session(answers)
                 with (
@@ -668,6 +702,8 @@ class ProcessTests(Base):
 
     def test_redirect_to_another_host_named_sessao_expirou_is_still_refused(self):
         cases = (
+            (("GET", client.MAIN), "https://evil.example/tjnet/sessaoExpirou.wsp"),
+            (("GET", client.MAIN), "javascript:/tjnet/sessaoExpirou.wsp"),
             (("GET", client.SEARCH_FORM), "https://evil.example/tjnet/sessaoExpirou.wsp"),
             (("GET", client.SEARCH_FORM), "javascript:/tjnet/sessaoExpirou.wsp"),
             (("GET", client.SEARCH_FORM), "https://user:pass@www.tjse.jus.br/tjnet/sessaoExpirou.wsp"),
@@ -676,7 +712,7 @@ class ProcessTests(Base):
         )
         for route, location in cases:
             with self.subTest(route=route, location=location):
-                answers = api_routes()
+                answers = api_routes(main_token=(route == ("GET", client.MAIN)))
                 answers[route] = Response(302, headers={"location": location})
                 session, _ = self.session(answers)
                 with self.assertRaises(client.UnsafeRequest):
@@ -753,9 +789,12 @@ class ServerTests(Base):
         expired_http = FakeHttp(
             routes(
                 {
+                    ("GET", client.MAIN): Response(
+                        302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=EXEMPLO"}
+                    ),
                     ("GET", client.SEARCH_FORM): Response(
                         302, headers={"location": "/tjnet/sessaoExpirou.wsp?wi.redirect=EXEMPLO"}
-                    )
+                    ),
                 }
             )
         )
