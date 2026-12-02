@@ -120,7 +120,9 @@ def is_logged_in_page(html):
 class KeycloakAdapter(legacy.LegacyAdapter):
     flavor = "legacy-keycloak"
     refresh_path = "home.do"
-    logged_in = staticmethod(is_logged_in_page)
+
+    def logged_in(self, html):
+        return is_logged_in_page(html)
 
     def _hosts(self, config):
         return {config.host, sso_for(config).host}
@@ -200,7 +202,7 @@ class KeycloakAdapter(legacy.LegacyAdapter):
                 attempts=1,
                 first=lambda account: fresh_code(account),
                 empty_action=True,  # no action: the page's own URL, as a browser posts it
-                final=None,  # post_code already classified the answer
+                final=False,  # post_code already classified the answer
             )
             state = self._classify(config, response)
         if state != "app":

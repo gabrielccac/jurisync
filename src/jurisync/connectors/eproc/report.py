@@ -125,8 +125,8 @@ def _report_pages(session, body, first, endpoint, *, max_pages, portal):
         url, fields = following
         url = urljoin(endpoint, url)
         body, error = fetch(session, "POST", url, data=fields, portal=portal, actions={PROCESS_REPORT_ACTION})
-        parsed = {"diagnostics": [error]} if error else parse_lawyer_process_report(body, base_url)
-        if parsed["diagnostics"]:
+        parsed = None if error else parse_lawyer_process_report(body, base_url)
+        if parsed is None or parsed["diagnostics"]:
             notes.append(f"report_page_{page + 2}_failed")
             break
         numbers = {item.get("processNumber") for item in parsed["items"]}

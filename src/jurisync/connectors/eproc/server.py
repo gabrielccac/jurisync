@@ -7,7 +7,7 @@ later calls reuse the authenticated cookies and re-read the panel. A call the po
 logs in again once and is repeated.
 """
 
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -87,12 +87,28 @@ def expired(result):
 
 def create_server(keys=None):
     keys = tuple(keys or portals.keys("eproc"))
-    Portal = Annotated[Literal[keys], Field(description=PORTAL_HELP)]  # noqa: N806 - built from the configured portals
-    Queue = Literal[tuple(QUEUE_KINDS)]  # noqa: N806 - a type built from the queue kinds
-    Process = Annotated[  # noqa: N806 - an argument type shared by the list tools
-        str | None,
-        Field(description="Only this process (CNJ number, e.g. '5000001-00.2026.4.04.7200'), among the rows read."),
-    ]
+
+    class ToolTypes:
+        if TYPE_CHECKING:
+            type Portal = str
+            type Queue = str
+            type Prazo = str
+            type Message = str
+            type Prepared = str
+            type Custas = str
+        else:
+            Portal = Annotated[Literal[keys], Field(description=PORTAL_HELP)]
+            Queue = Literal[tuple(QUEUE_KINDS)]
+            Prazo = Literal[tuple(PRAZO_FILTER)]
+            Message = Literal[tuple(MESSAGE_FILTERS)]
+            Prepared = Literal[tuple(PREPARED)]
+            Custas = Literal[tuple(CUSTAS)]
+
+        Process = Annotated[
+            str | None,
+            Field(description="Only this process (CNJ number, e.g. '5000001-00.2026.4.04.7200'), among the rows read."),
+        ]
+
     server = JurisyncServer("eproc")
 
     def call(portal, read):
@@ -143,9 +159,9 @@ def create_server(keys=None):
         annotations=READ_ONLY,
     )
     def eproc_list_intimacoes(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         queue: Annotated[
-            Queue | None,
+            ToolTypes.Queue | None,
             Field(
                 description=(
                     "Omit for what needs attention. 'pending': awaiting ciência or publication; 'pending_urgent', "
@@ -156,7 +172,7 @@ def create_server(keys=None):
                 )
             ),
         ] = None,
-        processNumber: Process = None,
+        processNumber: ToolTypes.Process = None,
     ) -> dict[str, Any]:
         with tool_errors("Eproc"):
             wanted = process_digits(processNumber)
@@ -178,7 +194,7 @@ def create_server(keys=None):
         ),
         annotations=READ_ONLY,
     )
-    def eproc_get_counters(portal: Portal) -> dict[str, Any]:
+    def eproc_get_counters(portal: ToolTypes.Portal) -> dict[str, Any]:
         return call(portal, lambda **context: read_counters(**context))
 
     @server.tool(
@@ -196,7 +212,7 @@ def create_server(keys=None):
         annotations=READ_ONLY,
     )
     def eproc_list_audiencias(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         situation: Annotated[
             Literal["upcoming", "held", "not_held"],
             Field(
@@ -251,7 +267,7 @@ def create_server(keys=None):
         annotations=READ_ONLY,
     )
     def eproc_list_processes(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         maxPages: Annotated[
             int,
             Field(ge=1, le=MAX_REPORT_PAGES, description="Pages to read (50 rows each, more on some portals)."),
@@ -263,7 +279,7 @@ def create_server(keys=None):
             ),
         ] = None,
         prazo: Annotated[
-            Literal[tuple(PRAZO_FILTER)] | None,
+            ToolTypes.Prazo | None,
             Field(description="Only processes whose intimação deadline is in this state; omitted: all."),
         ] = None,
         latestMovementFirst: Annotated[
@@ -281,7 +297,7 @@ def create_server(keys=None):
             str | None,
             Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD, last intimation day (Data Fim)."),
         ] = None,
-        processNumber: Process = None,
+        processNumber: ToolTypes.Process = None,
     ) -> dict[str, Any]:
         with tool_errors("Eproc"):
             wanted = process_digits(processNumber)
@@ -314,7 +330,7 @@ def create_server(keys=None):
         annotations=READ_ONLY,
     )
     def eproc_search_processes(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         partyName: Annotated[
             str | None, Field(description="Party name, at least name and surname (Nome da Parte).")
         ] = None,
@@ -354,9 +370,9 @@ def create_server(keys=None):
         annotations=READ_ONLY,
     )
     def eproc_list_mensagens(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         status: Annotated[
-            Literal[tuple(MESSAGE_FILTERS)],
+            ToolTypes.Message,
             Field(description="'unread': não lidas (the portal's default view); 'read': lidas."),
         ] = "unread",
         page: Annotated[
@@ -378,7 +394,7 @@ def create_server(keys=None):
         ),
         annotations=READ_ONLY,
     )
-    def eproc_list_paradas(portal: Portal) -> dict[str, Any]:
+    def eproc_list_paradas(portal: ToolTypes.Portal) -> dict[str, Any]:
         return call(portal, list_paradas)
 
     @server.tool(
@@ -396,9 +412,9 @@ def create_server(keys=None):
         annotations=READ_ONLY,
     )
     def eproc_list_peticoes_preparadas(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         kind: Annotated[
-            Literal[tuple(PREPARED)],
+            ToolTypes.Prepared,
             Field(
                 description="'iniciais': petições iniciais pendentes de distribuição; 'movimentacoes': movimentações pendentes."
             ),
@@ -420,9 +436,9 @@ def create_server(keys=None):
         annotations=READ_ONLY,
     )
     def eproc_list_custas(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         kind: Annotated[
-            Literal[tuple(CUSTAS)],
+            ToolTypes.Custas,
             Field(description="'custas': guias de custas; 'depositos': guias de depósito judicial."),
         ] = "custas",
     ) -> dict[str, Any]:
@@ -446,7 +462,7 @@ def create_server(keys=None):
         annotations=MAY_GIVE_CIENCIA,
     )
     def eproc_get_process(
-        portal: Portal,
+        portal: ToolTypes.Portal,
         processNumber: Annotated[
             str,
             Field(min_length=1, description="CNJ process number with punctuation, e.g. '5004320-76.2026.4.04.7104'."),

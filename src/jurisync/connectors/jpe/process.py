@@ -201,7 +201,7 @@ def process_pages(session):
     entries, total, pager = _grid_page(page)
     for _ in range(MAX_PAGES):
         yield entries, total, page, pager
-        if _last_page(pager):
+        if pager is None or _last_page(pager):
             return
         current, _last, field, button = pager
         page = client.click(session, page, button, kind="pager", fields={field: str(current + 1)})

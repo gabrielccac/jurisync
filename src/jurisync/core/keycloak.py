@@ -12,6 +12,7 @@ to (``check``); what differs per court stays in the connector, beside its commen
 import re
 import time
 from html import unescape as html_unescape
+from typing import Any, Literal
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
@@ -176,7 +177,7 @@ REFUSED_KINDS = {
 }
 
 
-def credential_refusal(html, other=LoginFailed, detail=""):
+def credential_refusal(html, other: type[Exception] = LoginFailed, detail=""):
     """The exception for a credential POST that did not reach the OTP step (PJe and JPe share this SSO).
 
     A refusal is ``LoginRejected`` with its reason; anything else is ``other`` (``captcha`` for a WAF page). A
@@ -187,7 +188,7 @@ def credential_refusal(html, other=LoginFailed, detail=""):
     message = f"{message} ({detail})" if detail else message
     if kind in REFUSED_KINDS:
         return LoginRejected(message, reason=REFUSED_KINDS[kind])
-    error = other(message)
+    error: Any = other(message)
     error.reason = "captcha" if kind == "waf" else "unexpected"
     error.flow_error = kind == "flow"
     return error
@@ -261,9 +262,9 @@ def answer_otp(
     then=None,
     refused=None,
     on_retry=None,
-    empty_action=False,
+    empty_action: bool | Literal["blank"] = False,
     unescape=False,
-    final="form",
+    final: Literal["form", "target", False] = "form",
     clock=time.time,
     sleep=time.sleep,
 ):
@@ -280,7 +281,7 @@ def answer_otp(
     (``core.totp.answer_code``, which also takes ``pause``, ``first``, ``then``, ``refused`` and ``on_retry``).
     After the last code, ``final`` says what is a refusal (``LoginRejected``, ``otp_refused``): ``"form"`` the code
     form still shown, with or without an action; ``"target"`` the form still shown with an action that passes
-    ``check`` (a destination ``check`` refuses raises its own error); None nothing: ``post`` already decided.
+    ``check`` (a destination ``check`` refuses raises its own error); ``False`` skips the final check when ``post`` already decided.
     """
 
     def form_of(current):
@@ -322,7 +323,8 @@ def answer_otp(
         refused=refused,
         on_retry=on_retry,
         target=target,
-        final={"form": any_otp_form, "target": checked, None: False}[final],
+        # Preserve the PJe caller's legacy None value.
+        final={"form": any_otp_form, "target": checked, False: False, None: False}[final],
         clock=clock,
         sleep=sleep,
     )

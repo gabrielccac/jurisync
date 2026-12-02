@@ -45,11 +45,8 @@ def _latest(events):
 
     def day(item):
         value = item.get("dateTime", item.get("date", "")) if isinstance(item, dict) else ""
-        return (
-            re.search(r"\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2}", str(value)).group(0)
-            if re.search(r"\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2}", str(value))
-            else str(value)
-        )
+        match = re.search(r"\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2}", str(value))
+        return match.group(0) if match else str(value)
 
     newest = day(events[0])
     return [event for event in events if day(event) == newest]

@@ -231,6 +231,22 @@ def hearings_page(rows, total):
     return f"<html>{HEARINGS_FORM}{HEARINGS_HEADER}{body}</tbody></table><div>{count}</div></form></html>"
 
 
+def test_hearings_read_cnj_from_the_process_column():
+    number = "0000001-00.2026.8.04.0000"
+    html = f"""
+      <table class="resultTable">
+        <thead><tr><th>Local da Audiência</th><th>Processo/Recurso</th></tr></thead>
+        <tbody>
+          <tr><td>Sala Exemplo</td><td>{number}</td></tr>
+          <tr><td>Sala {number}</td><td>-</td></tr>
+        </tbody>
+      </table>
+      <div>2 registro(s) encontrado(s), exibindo de 1 at&eacute; 2</div>
+    """
+    result = tjam.parse_hearings_page(html)
+    assert result["rows"] == [{"local": "Sala Exemplo", "processNumber": number, "instance": "1"}]
+
+
 class HearingsTest(unittest.TestCase):
     def setUp(self):
         wired(self)

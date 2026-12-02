@@ -2,6 +2,7 @@
 page, each movement's intimações and the files a movement lists (with their download tokens)."""
 
 import re
+from typing import cast
 
 from jurisync.connectors.projudi import base, legacy
 from jurisync.connectors.projudi.tjam_parsers import _headers, _key, clean
@@ -93,7 +94,9 @@ def parse_process_page(html, number):
         sequence = clean(cells[1])
         moment = clean(cells[2]).split()
         anchor = row.find("a", class_=FILES_LINK)
-        source = next((c for c in (anchor.get("class") if anchor else []) if c.startswith("linkArquivos")), None)
+        source = next(
+            (c for c in (anchor.get_attribute_list("class") if anchor else []) if c.startswith("linkArquivos")), None
+        )
         if sequence.isdigit() and source in scripts:
             files[sequence] = scripts[source]
         movements.append(
@@ -119,7 +122,9 @@ def intimation_sources(html):
     for row in legacy.soup(html).select('tr[id^="mov"]'):
         cells = row.find_all("td", recursive=False)
         anchor = row.find("a", class_=INTIMATIONS_LINK)
-        source = next((c for c in (anchor.get("class") if anchor else []) if INTIMATIONS_LINK.match(c)), None)
+        source = next(
+            (c for c in (anchor.get_attribute_list("class") if anchor else []) if INTIMATIONS_LINK.match(c)), None
+        )
         sequence = clean(cells[1]) if len(cells) > 1 else ""
         if sequence.isdigit() and source in scripts:
             sources[sequence] = scripts[source]
@@ -183,7 +188,9 @@ def parse_appeal_page(html):
     page = legacy.soup(html)
     general = page.find(id="tabprefix0")
     result = {"fields": _labels(general) if general is not None else {}, "parties": []}
-    tables = [(table, {_key(clean(h)) for h in _headers(table)}) for table in page.find_all("table", "resultTable")]
+    tables = [
+        (table, {_key(clean(h)) for h in _headers(table)}) for table in page.find_all("table", class_="resultTable")
+    ]
     for key, columns in APPEAL_TABLES.items():
         table = next((table for table, headers in tables if set(columns) <= headers), None)
         result[key] = [item for _row, item in table_rows(table, columns)] if table is not None else []
@@ -246,7 +253,7 @@ def parse_movement_files(html, sequence):
         if not cells or link is None:
             continue
         label = FILE_LABEL.match(clean(cells[0]))
-        token = FILE_LINK.search(legacy.strip_path_params(link["href"]))
+        token = FILE_LINK.search(legacy.strip_path_params(cast(str, link["href"])))
         if label is None or token is None or label.group(1) != sequence:
             raise base.ProjudiParseError("TJAM movement file row has an unexpected shape")
         signer = next((clean(c).removeprefix("Ass.:").strip() for c in cells if clean(c).startswith("Ass.:")), "")

@@ -51,7 +51,16 @@ def require_url(value, *, hosts, path=None, path_prefix=None, label="portal", al
 
 
 def follow_redirects(
-    session, response, *, check, cert=None, hops=10, rewrite=None, timeout=TIMEOUT, impersonate=None, stream=False
+    session,
+    response,
+    *,
+    check,
+    cert=None,
+    hops=10,
+    rewrite=None,
+    timeout: float | tuple[float, float] = TIMEOUT,
+    impersonate=None,
+    stream=False,
 ):
     """Follow redirect responses by hand, validating every hop with ``check(url)`` before requesting it.
 

@@ -25,7 +25,9 @@ it "desconhecida"; the read is never refused. Only lists are read: no pendência
 
 import re
 import urllib.parse
+from collections.abc import Callable
 from datetime import timedelta
+from typing import cast
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -63,15 +65,17 @@ def connect_failed(error):
     return isinstance(error, CurlConnectionError) and ("SSL_connect" in text or "connect" in text.casefold())
 
 
-def send(call, label, read_timeout):
+def send[T](call: Callable[[], T], label: str, read_timeout: int) -> T:
     """Run ``call()`` (one request), repeating it when the connection itself failed; a timeout becomes
     ``PortalTimeout`` with a clear ``portal_timeout`` message."""
-    for attempt in range(1, CONNECT_ATTEMPTS + 1):
+    attempt = 1
+    while True:
         try:
             return call()
         except RequestException as error:
             if connect_failed(error) and attempt < CONNECT_ATTEMPTS:
                 log.info("Projudi TJGO %s: connection failed (attempt %d), trying again", label, attempt)
+                attempt += 1
                 continue
             if isinstance(error, Timeout) or "timed out" in str(error):
                 phase = "connect to" if connect_failed(error) else f"answer within {read_timeout} s for"
@@ -125,7 +129,7 @@ def serventias(html):
         for link in fieldset.find_all("a", href=SERVENTIA_LINK):
             label = " ".join(link.get_text(" ").split())
             group = " ".join(legend.get_text(" ").split()) if legend else ""
-            found.append((link["href"].strip(), f"{group} / {label}" if group else label))
+            found.append((cast(str, link["href"]).strip(), f"{group} / {label}" if group else label))
     return found
 
 

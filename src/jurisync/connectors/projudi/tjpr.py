@@ -218,7 +218,9 @@ def desk_fields(key, page_number, lists=DESK_LISTS):
 
 class TjprAdapter(KeycloakAdapter, tjam.TjamAdapter):
     refresh_path = tjam.DESK
-    logged_in = staticmethod(tjam.is_logged_in_page)
+
+    def logged_in(self, html):
+        return tjam.is_logged_in_page(html)
 
     def _entry_url(self, session, config):
         for path in ("", "home.do"):  # the frameset, then the page it shows

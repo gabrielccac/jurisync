@@ -17,6 +17,7 @@ import re
 import time
 import urllib.parse
 from types import SimpleNamespace
+from typing import cast
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -120,7 +121,7 @@ def is_sso_host(config, host):
     return False
 
 
-def require_login_url(config, value):
+def require_login_url(config, value: str) -> str:
     """A login redirect must stay on the portal, an SSO host of its own court or the national broker.
 
     The A1 certificate is presented and the authenticator code posted only to hosts accepted here.
@@ -152,19 +153,19 @@ def _form(html, page_url, config, form_id):
     action = keycloak.resolve_form_action(form, page_url)
     require_login_url(config, action)
     fields = {
-        field["name"]: field.get("value", "")
+        cast(str, field["name"]): cast(str, field.get("value", ""))
         for field in form.find_all("input")
         if field.get("name") and (field.get("type") not in ("checkbox", "radio") or field.has_attr("checked"))
     }
     return action, fields
 
 
-def _broker_certificate_url(html, page_url, config):
+def _broker_certificate_url(html, page_url: str, config):
     """The identity-provider broker link behind a Keycloak certificate button (TJAL), if the page has one."""
     if keycloak.CERTIFICATE_BUTTON not in html:
         return None
     button = BeautifulSoup(html, "html.parser").find(id=keycloak.CERTIFICATE_BUTTON)
-    match = CERT_BROKER_LINK.search(button.get("onclick") or "") if button is not None else None
+    match = CERT_BROKER_LINK.search(cast(str, button.get("onclick") or "")) if button is not None else None
     if not match:
         return None
     return require_login_url(config, urllib.parse.urljoin(page_url, match.group(1)))
@@ -174,7 +175,7 @@ def _has_certificate_option(html, page_url, config):
     return bool(CERT_HOST.search(html)) or _broker_certificate_url(html, page_url, config) is not None
 
 
-def _certificate_url(html, page_url, config):
+def _certificate_url(html, page_url: str, config):
     """The login page URL moved to the host that asks for the client certificate, or the broker link that leads there."""
     match = CERT_HOST.search(html)
     if not match:
@@ -319,7 +320,7 @@ def _classic_certificate_url(page, config):
     field = BeautifulSoup(page.text, "html.parser").find("input", attrs={"name": CLASSIC_CERT_FIELD})
     if field is None or not field.get("value"):
         return None
-    return require_login_url(config, urllib.parse.urljoin(page.url, field["value"]))
+    return require_login_url(config, urllib.parse.urljoin(page.url, cast(str, field["value"])))
 
 
 def _post(session, url, data, referer, **options):
@@ -383,10 +384,10 @@ def profiles(html):
         return []
     found = []
     for button in form.find_all("button"):
-        match = PROFILE_BUTTON.search(button.get("onclick") or "")
+        match = PROFILE_BUTTON.search(cast(str, button.get("onclick") or ""))
         if match:
             label = button.get("data-descricao") or " / ".join(button.stripped_strings)
-            found.append((match.group(1), " ".join(label.split())))
+            found.append((match.group(1), " ".join(cast(str, label).split())))
     return found
 
 
@@ -472,12 +473,12 @@ def _local_certificate_login(session, config, key, cert, chain, account):
     form, target = soup.select_one("form#frmLogin"), soup.select_one("#destino_v2_cert")
     if form is None or target is None:
         raise RuntimeError("Local eproc certificate login form was not returned")
-    action = urllib.parse.urljoin(page.url, target.get("value", ""))
+    action = urllib.parse.urljoin(page.url, cast(str, target.get("value", "")))
     require_login_url(config, action)
     if action != config.url("externo_controlador.php?acao=login_cert"):
         raise RuntimeError("Local eproc certificate form returned an unexpected action")
     fields = {
-        i["name"]: i.get("value", "")
+        cast(str, i["name"]): cast(str, i.get("value", ""))
         for i in form.select("input[name]")
         if i.get("type", "text") in {"hidden", "text", "password"}
     }
@@ -495,18 +496,20 @@ def _local_certificate_login(session, config, key, cert, chain, account):
     if field is not None:
         form = field.find_parent("form")
         button = soup.select_one("#btnValidar")
-        action_match = re.search(r"Submit\(['\"]([^'\"]+)", button.get("onclick", "")) if button else None
+        action_match = re.search(r"Submit\(['\"]([^'\"]+)", cast(str, button.get("onclick", ""))) if button else None
         if form is None or action_match is None or action_match[1] != "2fa_validar":
             raise RuntimeError("Local eproc TOTP form was not recognized")
-        action = urllib.parse.urljoin(response.url, form.get("action") or "index.php")
+        action = urllib.parse.urljoin(response.url, cast(str, form.get("action") or "index.php"))
         require_login_url(config, action)
         parts = urllib.parse.urlsplit(action)
         if parts.path not in {"/index.php", config.root + "index.php"} or parts.query:
             raise RuntimeError("Local eproc TOTP form returned an unexpected action")
-        fields = {i["name"]: i.get("value", "") for i in form.select('input[type="hidden"][name]')}
+        fields = {
+            cast(str, i["name"]): cast(str, i.get("value", "")) for i in form.select('input[type="hidden"][name]')
+        }
         fields.pop("chkLiberarDispositivo", None)
         fields.update(hdnAcao=action_match[1])
-        fields[field["name"]] = totp(account() if callable(account) else account).now()
+        fields[cast(str, field["name"])] = totp(account() if callable(account) else account).now()
         response = _follow(
             session,
             config,
