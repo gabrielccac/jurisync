@@ -1,10 +1,14 @@
 """PJe 1.x (trf5-legacy): panel counters, inbox and search, from saved real pages (names and CPF anonymised)."""
 
+import asyncio
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from jurisync.connectors.pje import acervo, inbox, jsf, legacy, process, push, search
+from mcp.server.mcpserver.exceptions import ToolError
+
+from jurisync.connectors.pje import acervo, inbox, jsf, legacy, process, push, search, server
 
 FIXTURES = Path(__file__).parent / "fixtures" / "trf5_legacy"
 BASE = "https://pje.trf5.jus.br/pje/"
@@ -130,14 +134,14 @@ class Pje1xPanel(unittest.TestCase):
         self.assertEqual((result["inboxes"], result["complete"]), ([], True))
         self.assertFalse([p for p in session.posts if "expedientesPendentesAdvogadoToogle=" in p])
 
-    def test_inbox_bucket_is_chosen_by_index_or_label_and_filters_are_refused(self):
+    def test_inbox_bucket_is_chosen_by_index_or_label_and_unknown_filters_are_refused(self):
         buckets = [{"index": "0", "label": "A / X"}, {"index": "1", "label": "B / X"}]
         self.assertEqual(legacy.select_bucket(buckets, "1")["label"], "B / X")
         self.assertEqual(legacy.select_bucket(buckets, "A /")["index"], "0")
         with self.assertRaisesRegex(ValueError, "is not"):
             legacy.select_bucket(buckets, "X")
-        with self.assertRaisesRegex(ValueError, "filters"):
-            inbox.read_inbox("trf5-legacy", filters={"processNumber": "x"}, session=panel_session())
+        with self.assertRaisesRegex(ValueError, "cannot filter"):
+            inbox.read_inbox("trf5-legacy", filters={"oab": "x"}, session=panel_session())
 
     def test_expanded_bucket_grid_is_empty_with_its_total(self):
         grid = legacy.parse_grid(page("toggle_pendentes.html"))
@@ -355,3 +359,169 @@ class Pje1xSearch(unittest.TestCase):
         <span>Foram encontrados: 1 resultados</span>""" % ("ab" * 16)
         rows = legacy.parse_search_rows(html)
         self.assertEqual((rows[0]["processId"], rows[0]["ca"]), ("77", "ab" * 16))
+
+
+FIRST, SECOND, THIRD = "0000001-00.2026.4.05.8300", "0000002-00.2026.4.05.8300", "0000003-00.2026.4.05.8300"
+
+
+def intimacao_row(number, expedition=None, column=None):
+    """A Pendentes row in the real header's order; the expedition date sits inside the Expediente cell (or in its own
+    column when ``column`` is set). No live page had rows: numbers are fictitious, with check digits 00."""
+    expediente = "Intimação (1001)" + (f" Expedição eletrônica ({expedition} 14:00:00)" if expedition else "")
+    expediente += " Prazo: 5 dias (último evento 01/01/2020)"
+    extra = f"<td>{column}</td>" if column is not None else ""
+    return (
+        f"<tr><td></td><td><input/></td><td><a>{number}</a></td><td>PROCEDIMENTO COMUM</td><td>ASSUNTO DE TESTE</td>"
+        f"<td>Juntada (02/01/2020)</td><td>000.000.000-00</td><td>{expediente}</td><td>PARTE AUTORA DE TESTE</td>"
+        f"<td>INSTITUTO DE TESTE</td>{extra}</tr>"
+    )
+
+
+def toggle_page(rows, total, column=False):
+    heads = ["", "Marcar", "Processo", "Classe Judicial", "Assunto", "Último evento", "CPF/CNPJ", "Expediente",
+             "Polo ativo - CPF/CNPJ", "Polo passivo - CPF/CNPJ", *(["Data de expedição"] if column else [])]  # fmt: skip
+    head = "".join(f"<th>{name}</th>" for name in heads)
+    body = "".join(rows)
+    return (
+        f'<table class="rich-table"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+        f"<span>Foram encontrados: {total} resultados</span>"
+    )
+
+
+def rows_session(rows, total, column=False):
+    """The panel with "Intimações / Pendentes - total" whose toggle shows ``rows``."""
+    session = panel_session()
+    session.post_pages[3] = (
+        "tabProcAdvPainelIntimacao=",
+        page("aba_intimacoes.html").replace("Pendentes - 0", f"Pendentes - {total}", 1),
+    )
+    session.post_pages[4] = ("expedientesPendentesAdvogadoToogle=", toggle_page(rows, total, column))
+    return session
+
+
+def dated_session(total=None):
+    rows = [intimacao_row(FIRST, "10/11/2026"), intimacao_row(SECOND, "12/11/2026"), intimacao_row(THIRD, "15/11/2026")]
+    return rows_session(rows, 3 if total is None else total)
+
+
+def numbers(result):
+    return [row["processNumber"] for row in result["inboxes"][0]["rows"]]
+
+
+def expeditions(result):
+    return [row["expedidoEm"] for row in result["inboxes"][0]["rows"]]
+
+
+class Pje1xInboxFilters(unittest.TestCase):
+    def read(self, session=None, **filters):
+        return inbox.read_inbox("trf5-legacy", filters=filters or None, session=session or dated_session())
+
+    def test_rows_carry_their_expedition_date_without_a_filter(self):
+        result = self.read()
+        self.assertEqual(expeditions(result), ["2026-11-10", "2026-11-12", "2026-11-15"])
+        self.assertNotIn("total", result)
+        self.assertNotIn("note", result)
+        self.assertEqual((result["inboxes"][0]["total"], result["complete"]), (3, True))
+
+    def test_from_keeps_the_rows_expedited_on_or_after_the_day(self):
+        result = self.read(**{"from": "2026-11-12"})
+        self.assertEqual(numbers(result), [SECOND, THIRD])
+        self.assertEqual((result["total"], result["inboxes"][0]["returned"], result["complete"]), (2, 2, True))
+        self.assertEqual(result["inboxes"][0]["bucketTotal"], 3)
+        self.assertIn("Filtered by from", result["note"])
+
+    def test_to_keeps_the_rows_expedited_on_or_before_the_day(self):
+        self.assertEqual(numbers(self.read(to="2026-11-12")), [FIRST, SECOND])
+
+    def test_from_and_to_are_an_inclusive_range(self):
+        self.assertEqual(numbers(self.read(**{"from": "2026-11-12", "to": "2026-11-12"})), [SECOND])
+        self.assertEqual(numbers(self.read(**{"from": "2026-11-11", "to": "2026-11-15"})), [SECOND, THIRD])
+        result = self.read(**{"from": "2026-12-01", "to": "2026-12-31"})
+        self.assertEqual((numbers(result), result["total"], result["complete"]), ([], 0, True))
+
+    def test_from_after_to_and_bad_values_are_refused_before_the_portal_is_opened(self):
+        for filters, message in (
+            ({"from": "2026-11-15", "to": "2026-11-10"}, "after"),
+            ({"from": "15/11/2026"}, "YYYY-MM-DD"),
+            ({"to": "2026-02-31"}, "not a valid date"),
+            ({"processNumber": "123"}, "CNJ"),
+        ):
+            session = dated_session()
+            with self.assertRaisesRegex(ValueError, message):
+                self.read(session, **filters)
+            self.assertEqual(session.posts, [], filters)
+
+    def test_process_number_keeps_that_process_only(self):
+        self.assertEqual(numbers(self.read(processNumber=SECOND)), [SECOND])
+        self.assertEqual(numbers(self.read(processNumber="00000020020264058300")), [SECOND])
+        both = self.read(processNumber=THIRD, to="2026-11-12")
+        self.assertEqual((numbers(both), both["total"]), ([], 0))
+
+    def test_unsupported_filters_are_refused_by_name(self):
+        session = dated_session()
+        with self.assertRaisesRegex(ValueError, "expedienteId"):
+            self.read(session, expedienteId="1001")
+        with self.assertRaisesRegex(ValueError, "classe"):
+            self.read(session, classe="X", **{"from": "2026-11-01"})
+        self.assertEqual(session.posts, [])
+
+    def test_a_bucket_read_short_leaves_total_unknown_and_not_complete(self):
+        result = self.read(dated_session(total=50), **{"from": "2026-11-12"})
+        box = result["inboxes"][0]
+        self.assertEqual(numbers(result), [SECOND, THIRD])
+        self.assertEqual((result["complete"], box["complete"]), (False, False))
+        self.assertEqual((result["total"], box["total"], box["returned"], box["bucketTotal"]), (None, None, 2, 50))
+        self.assertIn("not read whole (3 rows", result["note"])
+
+    def test_rows_without_an_expedition_date_are_kept_and_named(self):
+        rows = [intimacao_row(FIRST, "10/11/2026"), intimacao_row(SECOND), intimacao_row(THIRD, "15/11/2026")]
+        result = self.read(rows_session(rows, 3), **{"from": "2026-11-12"})
+        self.assertEqual(numbers(result), [SECOND, THIRD])
+        self.assertEqual(expeditions(result), [None, "2026-11-15"])
+        self.assertIn("1 row(s) show no expedition date", result["note"])
+        self.assertEqual(result["total"], 2)
+        self.assertNotIn("no expedition date", self.read(rows_session(rows, 3), processNumber=SECOND)["note"])
+
+    def test_a_dedicated_expedition_column_wins_over_the_expediente_text(self):
+        rows = [intimacao_row(FIRST, "10/11/2026", column="20/11/2026"), intimacao_row(SECOND, column="")]
+        self.assertEqual(expeditions(self.read(rows_session(rows, 2, column=True))), ["2026-11-20", None])
+
+    def test_other_dates_of_the_row_are_never_taken_for_the_expedition(self):
+        columns = {"Último evento": "Juntada (02/01/2020)", "Expediente": "Intimação (1001) Prazo: 01/01/2020"}
+        self.assertIsNone(legacy.expedition_date(columns))
+
+    def test_an_empty_bucket_with_filters_reads_nothing(self):
+        session = panel_session()
+        result = inbox.read_inbox("trf5-legacy", filters={"from": "2026-11-01"}, session=session)
+        self.assertEqual((result["inboxes"], result["complete"]), ([], True))
+
+
+class Pje1xInboxEnvelope(unittest.TestCase):
+    def call(self, session, **arguments):
+        with mock.patch.object(server.sessions, "run", side_effect=lambda portal, read: read(session)):
+            return asyncio.run(
+                server.create_server().call_tool("pje_list_intimacoes", {"portal": "trf5-legacy", **arguments})
+            )
+
+    def test_the_tool_filters_by_date_and_process_with_the_common_envelope(self):
+        answer = self.call(dated_session(), expedidoDe="2026-11-11", expedidoAte="2026-11-15")
+        self.assertFalse(answer.is_error)
+        content = answer.structured_content
+        self.assertEqual((content["returned"], content["total"], content["next"]), (2, 2, None))
+        self.assertTrue(content["complete"])
+        self.assertEqual(expeditions(content), ["2026-11-12", "2026-11-15"])
+        self.assertTrue(all("situacao" in row for row in content["inboxes"][0]["rows"]))
+        self.assertEqual(self.call(dated_session(), processNumber=FIRST).structured_content["returned"], 1)
+
+    def test_the_tool_reports_an_unknown_total_for_a_bucket_read_short(self):
+        content = self.call(dated_session(total=50), expedidoDe="2026-11-12").structured_content
+        self.assertEqual((content["returned"], content["total"], content["complete"]), (2, None, False))
+        self.assertIn("total is unknown", content["note"])
+
+    def test_the_tool_refuses_expediente_id_and_a_reversed_range(self):
+        for arguments, message in (
+            ({"expedienteId": "1001"}, r"\[invalid_request\].*expedienteId"),
+            ({"expedidoDe": "2026-11-15", "expedidoAte": "2026-11-10"}, r"\[invalid_request\].*is after"),
+        ):
+            with self.assertRaisesRegex(ToolError, message):
+                self.call(dated_session(), **arguments)

@@ -9,6 +9,7 @@ button of a row, which is not touched).
 """
 
 import re
+from datetime import date
 from typing import cast
 
 from bs4 import BeautifulSoup
@@ -203,11 +204,92 @@ def _find_bucket(session, portal, wanted):
     return chosen, next(html for bucket, html in seen if bucket is chosen)
 
 
+FILTERS = ("from", "to", "processNumber")
+ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# A grid column dedicated to the expedition date ("Data de expedição", "Expedição"), never "Expediente".
+EXPEDITION_HEAD = re.compile(r"expedi[cç][aã]o|expedid[oa]", re.I)
+# The expedition date written inside the "Expediente" cell ("Expedição eletrônica (10/11/2026 14:00:00)").
+EXPEDITION_TEXT = re.compile(r"(?:expedi[cç][aã]o|expedid[oa])\D{0,40}?(\d{2}/\d{2}/\d{4})", re.I)
+
+
+def _iso_day(value, name):
+    if not isinstance(value, str) or not ISO_DAY.match(value):
+        raise ValueError(f"{name} {value!r} must be an ISO date YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise ValueError(f"{name} {value!r} is not a valid date") from None
+
+
+def inbox_filters(portal, filters):
+    """The filters PJe 1.x applies on the rows it read: ``from``/``to`` (ISO days) and ``processNumber`` (its 20
+    digits). The panel has no search form, so any other key is refused before the portal is opened."""
+    filters = {key: value for key, value in (filters or {}).items() if value}
+    unsupported = sorted(set(filters) - set(FILTERS))
+    if unsupported:
+        raise ValueError(
+            f"{portal} (PJe 1.x) cannot filter its Intimações by {', '.join(unsupported)}; "
+            f"only by {', '.join(FILTERS)} (applied on the rows read)"
+        )
+    wanted = {key: _iso_day(filters[key], key) for key in ("from", "to") if key in filters}
+    if "from" in wanted and "to" in wanted and wanted["from"] > wanted["to"]:
+        raise ValueError(f"from {wanted['from']} is after to {wanted['to']}")
+    if "processNumber" in filters:
+        number = cnj.mask(str(filters["processNumber"]))
+        if number is None:
+            raise ValueError(f"processNumber {filters['processNumber']!r} is not a CNJ number (20 digits)")
+        wanted["processNumber"] = number
+    return wanted
+
+
+def expedition_date(columns):
+    """The ISO expedition date of a PJe 1.x Intimações row, or None when the row does not show one.
+
+    Read from a column whose header names the expedition ("Data de expedição", "Expedição") or, as the 2026 grid
+    has no such column, from the date that follows "Expedição"/"expedido" inside the "Expediente" cell. Other dates
+    (último evento, prazo, ciência) are never taken for it.
+    """
+    for head, value in columns.items():
+        if EXPEDITION_HEAD.search(head) and (day := _date(value)):
+            return day
+    match = EXPEDITION_TEXT.search(columns.get("Expediente") or "")
+    return _date(match.group(1)) if match else None
+
+
+def _matches(row, wanted):
+    if "processNumber" in wanted and cnj.mask(row["processNumber"]) != wanted["processNumber"]:
+        return False
+    day = row["expedidoEm"]
+    if day is None:  # kept: a date filter must not hide a row whose date could not be read
+        return True
+    return wanted.get("from", day) <= day <= wanted.get("to", day)
+
+
+def _filter_rows(rows, wanted, complete):
+    """The rows that match ``wanted``, the filtered total (None when pages were left unread) and a note."""
+    kept = [row for row in rows if _matches(row, wanted)]
+    notes = [f"Filtered by {', '.join(sorted(wanted))} on the rows read (PJe 1.x has no inbox search)."]
+    if not complete:
+        notes.append(
+            f"The bucket was not read whole ({len(rows)} rows on its first page): the filter saw only those, so "
+            "total is unknown."
+        )
+    undated = sum(1 for row in kept if row["expedidoEm"] is None)
+    if undated and ("from" in wanted or "to" in wanted):
+        notes.append(f"{undated} row(s) show no expedition date and are kept (expedidoEm null): check them by hand.")
+    return kept, (len(kept) if complete else None), " ".join(notes)
+
+
 def read_inbox(session, portal, *, bucket=None, filters=None):
-    """The rows of one Intimações bucket. Opening it does not notify anyone; no row is confirmed."""
+    """The rows of one Intimações bucket. Opening it does not notify anyone; no row is confirmed.
+
+    ``filters`` (``from``/``to`` expedition days and ``processNumber``) are applied here on the rows read, as the
+    PJe 1.x panel has no inbox search: ``complete`` still says whether the bucket was read whole, ``returned`` counts
+    the rows kept and ``total`` is the filtered count, or None when pages were left unread. A row without a
+    readable expedition date is kept under a date filter and named in ``note``.
+    """
     config = portals.pje(portal)
-    if filters:
-        raise ValueError(f"{portal} (PJe 1.x) does not support inbox filters; read the bucket and filter the rows")
+    wanted = inbox_filters(portal, filters)
     chosen, html = _find_bucket(session, portal, bucket)
     brief = {k: chosen[k] for k in ("index", "label", "count")}
     if not chosen["count"]:
@@ -228,18 +310,24 @@ def read_inbox(session, portal, *, bucket=None, filters=None):
     )
     grid = parse_grid(html)
     pending = chosen["label"].endswith("/ Pendentes")
-    rows = [{**row, "pending": pending} for row in grid["rows"]]
+    rows = [{**row, "expedidoEm": expedition_date(row["columns"]), "pending": pending} for row in grid["rows"]]
     total = grid["total"] if grid["total"] is not None else chosen["count"]
+    complete = len(rows) >= total
     inbox = {
         "path": chosen["label"],
         "total": total,
         "pages": 1,
         "returned": len(rows),
-        "complete": len(rows) >= total,
+        "complete": complete,
         "changedWhileReading": len(rows) > total,
         "rows": rows,
     }
-    return {"success": True, "portal": portal, "bucket": brief, "inboxes": [inbox], "complete": inbox["complete"]}
+    result = {"success": True, "portal": portal, "bucket": brief, "inboxes": [inbox], "complete": complete}
+    if not wanted:
+        return result
+    kept, filtered_total, note = _filter_rows(rows, wanted, complete)
+    inbox.update(rows=kept, returned=len(kept), total=filtered_total, bucketTotal=total)
+    return {**result, "total": filtered_total, "note": note}
 
 
 def _date(value):
