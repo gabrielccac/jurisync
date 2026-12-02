@@ -32,7 +32,7 @@ from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.eproc.a3 import _cookies_for, _store_cookies, eproc_message
-from jurisync.connectors.eproc.auth import is_panel, panel_link, password_change, password_expired, says_expired
+from jurisync.connectors.eproc.auth import is_panel, panel_link, password_change, password_expired
 from jurisync.core import a3, image_captcha, mtls
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code
@@ -202,8 +202,6 @@ def login(username, password, account, *, portal, signer=None, certificate=False
         _refuse_password_change(config, response)
         if _has_field(response.text, "pwdSenha"):
             reason = eproc_message(response.url, response.text)
-            if says_expired(reason):
-                raise password_expired(config.key)
             if not certificate_route:
                 # On the password route (past any CAPTCHA) the form comes back only when the portal checked and refused
                 # the password: never send it again on its own (the session pool times the next attempt).

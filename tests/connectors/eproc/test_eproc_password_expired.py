@@ -106,6 +106,10 @@ class PasswordChangePageTests(unittest.TestCase):
                 BASE + "controlador.php?acao=pessoa_alterar",
                 "<title>Alterar Cadastro</title>",
             ),
+            "registration update page with expired msg": (
+                BASE + "controlador.php?acao=pessoa_alterar&msg=Sua+senha+expirou",
+                "<title>Alterar Cadastro</title>",
+            ),
         }
         for name, (url, html) in cases.items():
             with self.subTest(name):
@@ -193,6 +197,19 @@ class HttpLoginTests(unittest.TestCase):
             self.login(session)
         self.assertEqual(raised.exception.reason, "credentials_refused")
 
+    def test_help_link_in_alert_error_stays_credentials_refused(self):
+        refused = BASE + "externo_controlador.php?acao=principal"
+        html = (
+            LOGIN_FORM + '<div class="alert-error"><a href="recuperar_senha.php">Senha expirada? Clique aqui</a></div>'
+        )
+        session = session_with(
+            gets=[reply(BASE, text=LOGIN_FORM), reply(refused, text=html)],
+            posts=[reply(BASE + "index.php", 302, location=refused)],
+        )
+        with self.assertRaises(LoginRejected) as raised:
+            self.login(session)
+        self.assertEqual(raised.exception.reason, "credentials_refused")
+
     def test_panel_with_the_menu_link_logs_in(self):
         session = session_with(
             gets=[
@@ -262,11 +279,24 @@ class BrowserLoginTests(unittest.TestCase):
         self.assertEqual(raised.exception.reason, "password_expired")
 
     def test_login_step_whose_error_says_expired_is_password_expired(self):
-        driver = self.driver(BASE, LOGIN_FORM)
-        driver.wait_for_element.return_value = Mock()
-        for hint, reason in (("Sua senha expirou.", "password_expired"), ("Senha inválida.", "credentials_refused")):
+        cases = (
+            (
+                LOGIN_FORM + '<div class="alert-error">Sua senha expirou.</div>',
+                "Sua senha expirou.",
+                "password_expired",
+            ),
+            (
+                LOGIN_FORM + '<div class="alert-error"><button>Sua senha expirou</button></div>',
+                "Sua senha expirou",
+                "credentials_refused",
+            ),
+            (LOGIN_FORM + '<div class="alert-error">Senha inválida.</div>', "Senha inválida.", "credentials_refused"),
+        )
+        for source, hint, reason in cases:
+            driver = self.driver(BASE, source)
+            driver.wait_for_element.return_value = Mock()
             with (
-                self.subTest(hint=hint),
+                self.subTest(hint=hint, reason=reason),
                 patch("seleniumbase.Driver", return_value=driver),
                 patch.object(
                     auth, "has", side_effect=lambda _d, selector, *a, **k: selector in ("#username", "#kc-login")

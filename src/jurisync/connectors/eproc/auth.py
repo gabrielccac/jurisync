@@ -65,11 +65,9 @@ def password_change(url, html):
     if is_panel(url):
         return False
     query = urllib.parse.urlsplit(url).query
-    action = dict(urllib.parse.parse_qsl(query)).get("acao", "")
+    params = dict(urllib.parse.parse_qsl(query))
+    action = params.get("acao", "")
     if PASSWORD_CHANGE_ACTION.search(action) or UPDATE_PASSWORD.search(query):
-        return True
-    # The classic form comes back with the portal's own reason in ``msg`` (``msg=Sua senha expirou``).
-    if says_expired(_message_text(dict(urllib.parse.parse_qsl(query)).get("msg", ""))):
         return True
     if not html:
         return False
@@ -81,10 +79,12 @@ def password_change(url, html):
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
     if PASSWORD_CHANGE_TITLE.search(title):
         return True
-    # A message counts only beside a password field and only in a message box or heading: a notice on a logged-in
-    # page or a help line under the login form ("senha expirada? clique aqui") does not stop the login.
+    # A message (in ``msg=`` or in a message box/heading) counts only beside a password field and never on a
+    # logged-in ``/controlador.php`` page or from a help link/button under the login form.
     if not passwords:
         return False
+    if "/controlador.php" not in url and says_expired(_message_text(params.get("msg", ""))):
+        return True
     boxes = [*soup.find_all(id=MESSAGE_BOX), *soup.find_all(class_=MESSAGE_BOX), *soup.find_all(["h1", "h2", "h3"])]
     return any(says_expired(_box_text(box)) for box in boxes)
 
@@ -480,8 +480,12 @@ def _browser_login(username, password, portal, certificate):
             if step == "home":
                 step = open_panel(driver)
             if step == "login":
+                source = _page_source(driver)
+                url = driver.get_current_url() or ""
+                if password_change(url, source):
+                    raise password_expired(config.key)
                 hint = page_hint(driver)
-                if says_expired(_message_text(hint)):
+                if not source and says_expired(_message_text(hint)):
                     raise password_expired(config.key)
                 raise LoginRejected("eproc rejected the username/password" + (f" (page: {hint})" if hint else ""))
             if step == "otp":
