@@ -20,6 +20,7 @@ KEY_LENGTH = 320
 CLIENT_IP_HEADER = "JURISYNC_CLIENT_IP_HEADER"
 # Scope key with the peer of the connection itself, before uvicorn's proxy headers replace ``client``.
 PEER_KEY = "jurisync.peer"
+LOCAL_PROXY = "127.0.0.1"
 
 
 class Throttle:
@@ -91,7 +92,7 @@ def behind_local_proxy(app):
     """``app`` as ``serve`` runs it: uvicorn's proxy headers trusted from this host only, and the original peer kept."""
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-    return RememberPeer(ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"))
+    return RememberPeer(ProxyHeadersMiddleware(app, trusted_hosts=LOCAL_PROXY))
 
 
 def request_address(request):
@@ -112,18 +113,17 @@ def client_address(peer, forwarded_for="", named="", via=None):
     ``named`` is the value of the operator's ``CLIENT_IP_HEADER``; it counts only when the connection itself (``via``,
     the peer before uvicorn's proxy headers; ``peer`` when not given) is loopback, i.e. the proxy on this host sent the
     request: anyone reaching the port directly could write whatever they like in it. Otherwise ``X-Forwarded-For``
-    counts only when the direct peer is loopback, and only its last hop, the one that proxy added: the values before it
+    counts only when the direct peer is 127.0.0.1, and only its last hop, the one that proxy added: the values before it
     are whatever the client sent, so a guesser could change "address" on every attempt. An IPv6 client is its /64,
     since one subscriber holds the whole prefix.
     """
-    connection = _address(peer if via is None else via)
+    direct_peer = peer if via is None else via
+    connection = _address(direct_peer)
     address = _address(named) if connection is not None and connection.is_loopback else None
     if address is None:
         address = _address(peer or "")
-        if address is not None and address.is_loopback:
-            last = _address(forwarded_for.split(",")[-1])
-            if last is not None:
-                address = last
+        if direct_peer == LOCAL_PROXY:
+            address = _address(forwarded_for.rsplit(",", 1)[-1]) or connection
     if address is None:
         return (peer or "unknown")[:64]
     if address.version == 6:

@@ -315,9 +315,26 @@ enter a code and administrators still need MFA under the optional policy.
 After the password, enter a TOTP or recovery code on the same OAuth sign-in page. When choosing a new password,
 submit it together with the code. The vault encrypts the TOTP secret and SQLite stores only the hashes of
 recovery codes. Each TOTP time step and each recovery code can be accepted once, even across concurrent
-sign-ins. Each invalid code increases the user's wait from 2 seconds up to 5 minutes. MFA enrollment,
-reset, and changes of role or office policy revoke affected OAuth grants. Court portal authenticators have
-their own setup.
+sign-ins.
+
+- **TOTP per request.** The first four failures require waits of 2, 4, 8 and 16 seconds. The fifth invalidates
+  the OAuth request. Start a new connection from the client.
+- **TOTP per address.** After 10 failures from the same IP for one account, TOTP for that pair waits until its
+  15-minute window ends. The shared limit of 120 failures per IP in 15 minutes covers attempts across many accounts.
+  Each window starts with the first failure in that bucket. Behind Caddy, the server uses the last
+  `X-Forwarded-For` hop only on connections from `127.0.0.1`. The configured client IP header also works as
+  described above.
+- **TOTP per account.** The authenticator is suspended after 20 consecutive failures regardless of IP or elapsed
+  time. A successful sign-in with TOTP clears the counter. When suspended, sign in with a recovery code to zero the
+  counter and reactivate TOTP, or ask an administrator to reset MFA. The recovery instructions appear after the
+  correct password.
+- **Recovery.** Recovery codes work during TOTP suspension and waits. They have independent 15-minute windows.
+  After 5 failures per account or 10 per IP, recovery must wait for the applicable window to end.
+- **Audit.** The office history records the 10th failed MFA attempt for an account in a 15-minute window and the
+  suspension on the 20th consecutive TOTP failure. Both indicate possible password exposure.
+
+MFA enrollment, reset, and changes of role or office policy revoke affected OAuth grants. Court portal
+authenticators have their own setup.
 
 ## Temporary artifacts
 

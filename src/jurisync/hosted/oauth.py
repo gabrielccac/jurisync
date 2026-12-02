@@ -468,7 +468,7 @@ CHANGE_PAGE = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta n
 <p><button style="padding:.6rem 1.2rem;font-size:1rem">Salvar senha e autorizar</button></p>
 </form></body></html>"""
 
-MFA_INPUT = """<p><label>Código do autenticador ou código de recuperação<br>
+MFA_INPUT = """<p><label>{label}<br>
 <input name="mfa_code" type="text" required autocomplete="one-time-code" maxlength="32"
  style="width:100%;padding:.6rem;font-size:1rem"></label></p>"""
 MFA_PAGE = """<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -489,6 +489,9 @@ FORCED = (
     "A sua senha foi definida pelo administrador do Jurisync. Para continuar, escolha uma senha que só você conheça."
 )
 CHOSEN = "Escolha a senha nova. As conexões abertas com a senha antiga serão encerradas."
+TOTP_SUSPENDED = (
+    "Seu autenticador foi suspenso por excesso de tentativas. Use um código de recuperação ou contate o administrador."
+)
 
 WARNING = (
     "<p style='border:2px solid #b00020;color:#b00020;padding:.8rem'><strong>Atenção:</strong> {host} não é um "
@@ -531,7 +534,11 @@ def login_routes(provider, throttle, address_throttle):
     async def step_page(request_id, entry, email, status, error="", status_code=200):
         if status == "missing":
             return respond(MFA_PAGE, request_id, "Peça ao administrador para cadastrar seu autenticador.", 403, form="")
-        mfa = MFA_INPUT if status == "enrolled" else ""
+        mfa = ""
+        if status == "enrolled":
+            mfa = MFA_INPUT.format(label="Código do autenticador ou código de recuperação")
+        elif status == "suspended":
+            mfa = f"<p>{TOTP_SUSPENDED}</p>" + MFA_INPUT.format(label="Código de recuperação")
         if entry.change_password:
             reason = FORCED if await limits.in_control(provider.store.must_change, email) else CHOSEN
             return respond(
@@ -600,14 +607,24 @@ def login_routes(provider, throttle, address_throttle):
             if target.reason == "missing":
                 return await step_page(request_id, entry, email, "missing")
             if target.reason == "required":
-                return await step_page(request_id, entry, email, "enrolled")
+                return await step_page(request_id, entry, email, "suspended" if status == "suspended" else "enrolled")
+            if target.reason == "suspended":
+                if target.request_expired:
+                    return respond(
+                        MFA_PAGE,
+                        request_id,
+                        f"{TOTP_SUSPENDED} Volte ao aplicativo e conecte de novo.",
+                        403,
+                        form="",
+                    )
+                return await step_page(request_id, entry, email, "suspended", status_code=403)
             if target.reason == "unavailable":
                 return await step_page(request_id, entry, email, "enrolled", "Autenticador indisponível.", 503)
             invalid = target.reason == "invalid"
             error = "Código inválido ou já utilizado." if invalid else ""
             if target.wait:
                 error = f"{error} Aguarde {target.wait} s antes de tentar de novo.".strip()
-            return await step_page(request_id, entry, email, "enrolled", error, 400 if invalid else 429)
+            return await step_page(request_id, entry, email, status, error, 400 if invalid else 429)
         return finish(request_id, target)
 
     async def parked(request: Request, request_id):

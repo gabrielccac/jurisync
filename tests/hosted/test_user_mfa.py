@@ -1,6 +1,8 @@
 import json
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from urllib.parse import parse_qs, urlsplit
 
 import pyotp
@@ -10,7 +12,7 @@ from starlette.testclient import TestClient
 from jurisync.hosted import cli
 from jurisync.hosted import store as hosted_store
 from jurisync.hosted.store import Store, digest, totp_step
-from jurisync.hosted.throttle import IP_MAX_FAILURES, WINDOW
+from jurisync.hosted.throttle import WINDOW
 from jurisync.hosted.vault import generate_key
 from tests.hosted.test_signin_security import BASE, PASSWORD, SignInCase, pkce
 
@@ -30,7 +32,7 @@ class UserMfaTest(SignInCase):
         self.client = TestClient(self.app, base_url=BASE)
         self.client_id = self.register(self.client)
 
-    def enroll(self, *, invalid=False):
+    def enroll(self, *, invalid=False, email=USER):
         messages = []
 
         def confirm(_):
@@ -38,16 +40,16 @@ class UserMfaTest(SignInCase):
             self.otp = pyotp.TOTP(parse_qs(urlsplit(uri).query)["secret"][0])
             return "errado" if invalid else self.otp.at(self.now)
 
-        cli.main(["user", "mfa-enroll", USER], say=messages.append, ask_secret=confirm)
+        cli.main(["user", "mfa-enroll", email], say=messages.append, ask_secret=confirm)
         self.now += 30
         return messages[-8:]
 
-    def start(self, *, client=None, **options):
+    def start(self, *, client=None, email=USER, **options):
         client = client if client is not None else self.client
         request_id, _ = self.authorize(client, self.client_id, pkce()[1])
         return request_id, client.post(
             "/login",
-            data={"request": request_id, "email": USER, "password": PASSWORD, **options},
+            data={"request": request_id, "email": email, "password": PASSWORD, **options},
             follow_redirects=False,
         )
 
@@ -105,6 +107,7 @@ class UserMfaTest(SignInCase):
             assert self.factor(attack, "bad", client=attacker).status_code == 400
 
         assert self.factor(owner, self.otp.at(self.now)).status_code == 302
+        assert self.store._read("select totp_failures from user_mfa")[0]["totp_failures"] == 0
         alerts = [event for event in self.store.history("office-a") if event["action"] == "muitas falhas de MFA"]
         assert len(alerts) == 1
         assert "possível vazamento de senha" in alerts[0]["detail"]
@@ -124,25 +127,144 @@ class UserMfaTest(SignInCase):
         assert self.factor(exhausted, self.otp.at(self.now)).status_code == 400
         assert self.factor(owner, self.otp.at(self.now)).status_code == 302
 
-    def test_mfa_ip_limit_applies_to_verified_requests_and_expires(self):
+    def test_distributed_totp_failures_suspend_the_account_until_recovery(self):
         recovery, *_ = self.enroll()
-        parked, _ = self.start()
-        later, _ = self.start()
-        window_ends = self.now + WINDOW
-        for _ in range(IP_MAX_FAILURES // 5):
-            attack, response = self.start()
+        for number in range(1, 21):
+            if number == 12:
+                self.now += WINDOW
+            attacker = TestClient(self.app, base_url=BASE, client=(f"192.0.2.{number}", 40000))
+            attack, response = self.start(client=attacker)
             assert response.status_code == 200
+            response = self.factor(attack, "bad", client=attacker)
+            assert response.status_code == (403 if number == 20 else 400)
+        assert "código de recuperação" in response.text and "administrador" in response.text
+        self.now += WINDOW
+        with Store(self.store.path) as reopened:
+            self.client = TestClient(self.build(reopened), base_url=BASE, client=("192.0.2.21", 40000))
+            request_id, _ = self.authorize(self.client, self.client_id, pkce()[1])
+            wrong_password = self.submit(self.client, request_id, password="senha-incorreta")
+            assert "incorretos" in wrong_password.text
+            assert "suspenso" not in wrong_password.text
+            request_id, response = self.start()
+            assert "suspenso" in response.text
+            assert "suspenso" in self.client.get(f"/login?request={request_id}").text
+            assert self.factor(request_id, self.otp.at(self.now)).status_code == 403
+            assert self.factor(request_id, "bad").status_code == 403
+            assert reopened._read("select totp_failures from user_mfa")[0]["totp_failures"] == 20
+            assert not reopened._read("select 1 from codes")
+            assert self.factor(request_id, recovery).status_code == 302
+            assert reopened._read("select totp_failures from user_mfa")[0]["totp_failures"] == 0
+            request_id, _ = self.start()
+            assert self.factor(request_id, self.otp.at(self.now)).status_code == 302
+        alerts = [event for event in self.store.history("office-a") if event["action"] == "TOTP suspenso"]
+        assert len(alerts) == 1
+        assert "possível vazamento de senha" in alerts[0]["detail"]
+
+    def test_ip_account_limit_keeps_other_users_on_the_same_ip_working(self):
+        self.enroll()
+        colleague = "p2@office-a.test"
+        self.store.add_user(colleague, "office-a", PASSWORD)
+        self.enroll(email=colleague)
+        window_ends = self.now + WINDOW
+        for _ in range(2):
+            attack, _ = self.start()
             for wait in (2, 4, 8, 16, 0):
                 assert self.factor(attack, "bad").status_code == 400
                 self.now += wait
+        parked, _ = self.start()
         assert self.factor(parked, "bad").status_code == 429
-        assert self.factor(parked, recovery).status_code == 302
-        assert self.factor(later, "bad").status_code == 429
-        # Open another request before the IP window ends so the attempt happens after that window, but before expiry.
+        coworker, _ = self.start(email=colleague)
+        assert self.factor(coworker, self.otp.at(self.now)).status_code == 302
         self.now = window_ends - 1
         after, _ = self.start()
         self.now += 1
-        assert self.factor(after, self.otp.at(self.now)).status_code == 302
+        assert self.factor(after, "bad").status_code == 400
+
+    def test_totp_global_ip_limit_counts_multiple_accounts_and_allows_recovery(self):
+        self.enroll()
+        colleague = "p2@office-a.test"
+        self.store.add_user(colleague, "office-a", PASSWORD)
+        recovery, *_ = self.enroll(email=colleague)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(hosted_store, "TOTP_IP_MAX_FAILURES", 3, raising=False)
+            for email in (USER, colleague, USER):
+                request_id, _ = self.start(email=email)
+                assert self.factor(request_id, "bad").status_code == 400
+            request_id, _ = self.start(email=colleague)
+            assert self.factor(request_id, self.otp.at(self.now)).status_code == 429
+            assert self.factor(request_id, recovery).status_code == 302
+
+    def test_recovery_limits_are_per_account_and_per_ip_with_their_own_wait(self):
+        recovery, *_ = self.enroll()
+        otp = self.otp
+        colleague = "p2@office-a.test"
+        self.store.add_user(colleague, "office-a", PASSWORD)
+        colleague_recovery, *_ = self.enroll(email=colleague)
+        wrong_code = "f" * 32
+        window_ends = self.now + WINDOW
+        for email in (USER, colleague):
+            request_id, _ = self.start(email=email)
+            for _ in range(5):
+                assert self.factor(request_id, wrong_code).status_code == 400
+        other_ip = TestClient(self.app, base_url=BASE, client=("192.0.2.1", 40000))
+        request_id, _ = self.start(client=other_ip)
+        blocked = self.factor(request_id, recovery, client=other_ip)
+        assert blocked.status_code == 429
+        assert "900 s" in blocked.text
+        assert self.factor(request_id, otp.at(self.now), client=other_ip).status_code == 302
+
+        third = "p3@office-a.test"
+        self.store.add_user(third, "office-a", PASSWORD)
+        third_recovery, *_ = self.enroll(email=third)
+        request_id, _ = self.start(email=third)
+        assert self.factor(request_id, third_recovery).status_code == 429
+        self.now = window_ends
+        request_id, _ = self.start(email=colleague)
+        assert self.factor(request_id, colleague_recovery).status_code == 302
+
+    def test_account_suspension_on_the_fifth_failure_still_invalidates_the_request(self):
+        self.enroll()
+        self.store._run("update user_mfa set totp_failures = 15")
+        request_id, _ = self.start()
+        for wait in (2, 4, 8, 16):
+            assert self.factor(request_id, "bad").status_code == 400
+            self.now += wait
+        response = self.factor(request_id, "bad")
+        assert "suspenso" in response.text and "Volte ao aplicativo" in response.text
+        assert self.store.pending(request_id) is None
+        cli.main(["user", "mfa-reset", USER], say=lambda _: None)
+        assert self.store.history("office-a")[0]["action"] == "MFA redefinido"
+        self.enroll()
+        request_id, _ = self.start()
+        assert self.factor(request_id, self.otp.at(self.now)).status_code == 302
+
+    def test_concurrent_totp_failures_only_suspend_the_account_once(self):
+        self.enroll()
+        self.store._run("update user_mfa set totp_failures = 19")
+        first, _ = self.start()
+        with Store(self.store.path) as other:
+            client = TestClient(self.build(other), base_url=BASE, client=("192.0.2.1", 40000))
+            second, _ = self.start(client=client)
+            with ThreadPoolExecutor(2) as workers:
+                one = workers.submit(self.factor, first, "bad")
+                two = workers.submit(self.factor, second, "bad", client=client)
+                assert one.result().status_code == two.result().status_code == 403
+        assert self.store._read("select totp_failures from user_mfa")[0]["totp_failures"] == 20
+        assert [event["action"] for event in self.store.history("office-a")].count("TOTP suspenso") == 1
+
+    def test_existing_mfa_records_and_ip_windows_survive_the_migration(self):
+        recovery, *_ = self.enroll()
+        with closing(sqlite3.connect(self.store.path)) as old, old:
+            old.execute("alter table user_mfa drop column totp_failures")
+            old.execute("alter table mfa_failures rename to mfa_ip_failures")
+            old.execute(
+                "insert into mfa_ip_failures values (?, ?, ?)", (digest("recovery:testclient"), 10, self.now + WINDOW)
+            )
+        with Store(self.store.path) as updated:
+            self.client = TestClient(self.build(updated), base_url=BASE)
+            request_id, _ = self.start()
+            assert self.factor(request_id, recovery).status_code == 429
+            assert self.factor(request_id, self.otp.at(self.now)).status_code == 302
 
     def test_mfa_backoff_survives_restart_and_password_change_requires_factor(self):
         self.enroll()

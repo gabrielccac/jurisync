@@ -78,6 +78,7 @@ class ClientAddressTest(unittest.TestCase):
             )
         with mock.patch.dict(os.environ, {CLIENT_IP_HEADER: ""}):
             self.assertEqual(self.serve(PROXY, {"x-forwarded-for": f"{FORGED}, {CLIENT}"}), CLIENT)
+            self.assertEqual(self.serve(PROXY, {"x-forwarded-for": f"{FORGED}, {PROXY}"}), PROXY)
 
     def test_serve_already_hands_over_the_last_hop(self):
         """uvicorn's proxy headers trusted from 127.0.0.1 only: the peer the app sees is the last hop the local proxy

@@ -23,7 +23,7 @@ import pyotp
 from cryptography.exceptions import InvalidTag
 
 from jurisync.core.errors import InputError
-from jurisync.hosted.throttle import IP_MAX_FAILURES, WINDOW
+from jurisync.hosted.throttle import WINDOW
 from jurisync.hosted.vault import Vault, load_key, require_tenant_id
 
 SCHEMA = """
@@ -64,7 +64,7 @@ create table if not exists user_mfa (
     recovery text not null,
     last_step integer not null
 );
-create table if not exists mfa_ip_failures (
+create table if not exists mfa_failures (
     bucket text primary key,
     failures integer not null,
     until real not null
@@ -206,6 +206,11 @@ SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
 MIN_PASSWORD = 12
 MFA_REQUEST_FAILURES = 5
 MFA_ALERT_FAILURES = 10
+TOTP_ACCOUNT_MAX_FAILURES = 20  # consecutive failures, with no time window
+TOTP_IP_ACCOUNT_MAX_FAILURES = 10
+TOTP_IP_MAX_FAILURES = 120  # shared by all accounts at this address
+RECOVERY_ACCOUNT_MAX_FAILURES = 5
+RECOVERY_IP_MAX_FAILURES = 10
 FILING_REFERENCE = re.compile(r"[0-9a-f]{32}")
 FILING_PREVIOUS_STATE = {
     "ready": "draft",
@@ -222,7 +227,7 @@ FILING_CONFLICTS = (
 
 MFA_POLICY_SQL = """
     select u.tenant, u.password, u.must_change, u.mfa_epoch, m.secret, m.recovery, m.last_step,
-           m.alert_failures, m.alert_until,
+           m.alert_failures, m.alert_until, m.totp_failures,
            (u.admin or t.require_mfa) as required
     from users u join tenants t on t.id = u.tenant left join user_mfa m on m.email = u.email
     where u.email = ?
@@ -231,8 +236,9 @@ MFA_POLICY_SQL = """
 
 @dataclass(frozen=True)
 class MfaFailure:
-    reason: Literal["missing", "required", "invalid", "blocked", "exhausted", "unavailable"]
+    reason: Literal["missing", "required", "invalid", "blocked", "exhausted", "unavailable", "suspended"]
     wait: int = 0
+    request_expired: bool = False
 
 
 def totp_step(secret, code, now):
@@ -346,6 +352,7 @@ class Store:
             ("users", "mfa_epoch", "integer not null default 0"),
             ("user_mfa", "alert_failures", "integer not null default 0"),
             ("user_mfa", "alert_until", "real not null default 0"),
+            ("user_mfa", "totp_failures", "integer not null default 0"),
             ("oauth_pending", "change_password", "integer not null default 1"),  # all previously verified stages
             ("oauth_pending", "mfa_failures", "integer not null default 0"),
             ("oauth_pending", "mfa_retry_at", "real not null default 0"),
@@ -355,6 +362,9 @@ class Store:
         ):
             if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
                 self._db.execute(f"alter table {table} add column {column} {definition}")
+        if self._db.execute("select 1 from sqlite_master where type = 'table' and name = 'mfa_ip_failures'").fetchone():
+            self._db.execute("insert or ignore into mfa_failures select bucket, failures, until from mfa_ip_failures")
+            self._db.execute("drop table mfa_ip_failures")
         version = self._db.execute("pragma user_version").fetchone()[0]
         if version < 1:
             # Once: an earlier version marked every existing user, and every new one, for a forced change. No user is
@@ -768,7 +778,7 @@ class Store:
     def mfa_status(self, email):
         rows = self._read(MFA_POLICY_SQL, email)
         if rows and rows[0]["secret"] is not None:
-            return "enrolled"
+            return "suspended" if rows[0]["totp_failures"] >= TOTP_ACCOUNT_MAX_FAILURES else "enrolled"
         return "missing" if rows and rows[0]["required"] else "optional"
 
     def mfa_enrollment(self, email):
@@ -843,20 +853,39 @@ class Store:
     def _attempt_mfa(self, user, email, pending, address, code, now):
         code = code.strip().lower()
         is_recovery = bool(re.fullmatch(r"[0-9a-f]{32}", code))
-        if not is_recovery and pending["mfa_retry_at"] > now:
-            return MfaFailure("blocked", math.ceil(pending["mfa_retry_at"] - now))
-        # Recovery remains available during the authenticator's per-request or IP wait.
-        bucket = digest(f"{'recovery' if is_recovery else 'totp'}:{address}")
-        ip = self._run("select failures, until from mfa_ip_failures where bucket = ? and until > ?", bucket, now)
-        ip_failures, ip_until = (ip[0]["failures"], ip[0]["until"]) if ip else (0, now + WINDOW)
-        if ip_failures >= IP_MAX_FAILURES:
-            return MfaFailure("blocked", math.ceil(ip_until - now))
+        account = (email, user["mfa_epoch"])
+        totp_bucket = digest("totp-account:" + json.dumps((address, *account)))
+        if is_recovery:
+            buckets = (
+                (digest("recovery-account:" + json.dumps(account)), RECOVERY_ACCOUNT_MAX_FAILURES),
+                (digest(f"recovery:{address}"), RECOVERY_IP_MAX_FAILURES),
+            )
+        else:
+            if user["totp_failures"] >= TOTP_ACCOUNT_MAX_FAILURES:
+                return MfaFailure("suspended")
+            if pending["mfa_retry_at"] > now:
+                return MfaFailure("blocked", math.ceil(pending["mfa_retry_at"] - now))
+            buckets = ((totp_bucket, TOTP_IP_ACCOUNT_MAX_FAILURES), (digest(f"totp:{address}"), TOTP_IP_MAX_FAILURES))
 
-        recovery = json.loads(user["recovery"])
+        counters = []
+        for bucket, limit in buckets:
+            rows = self._run("select failures, until from mfa_failures where bucket = ? and until > ?", bucket, now)
+            failures, until = (rows[0]["failures"], rows[0]["until"]) if rows else (0, now + WINDOW)
+            counters.append((bucket, limit, failures, until))
+        blocked_until = max((until for _, limit, failures, until in counters if failures >= limit), default=now)
+        if blocked_until > now:
+            return MfaFailure("blocked", math.ceil(blocked_until - now))
+
+        recovery = user["recovery"]
         step = None
-        recovered = is_recovery and digest(code) in recovery
-        if recovered:
-            recovery.remove(digest(code))
+        recovered = False
+        if is_recovery:
+            codes = json.loads(recovery)
+            hashed = digest(code)
+            if hashed in codes:
+                codes.remove(hashed)
+                recovery = json.dumps(codes)
+                recovered = True
         elif re.fullmatch(r"[0-9]{6}", code):
             try:
                 secret = self._mfa_vault().decrypt_secret(self._mfa_context(user["tenant"], email), user["secret"])
@@ -865,33 +894,55 @@ class Store:
                 return MfaFailure("unavailable")
 
         if not recovered and (step is None or step <= user["last_step"]):
-            self._run(
-                "insert into mfa_ip_failures (bucket, failures, until) values (?, ?, ?) "
-                "on conflict(bucket) do update set failures = excluded.failures, until = excluded.until",
-                bucket,
-                ip_failures + 1,
-                ip_until,
-            )
+            for bucket, _, failures, until in counters:
+                self._run(
+                    "insert into mfa_failures (bucket, failures, until) values (?, ?, ?) "
+                    "on conflict(bucket) do update set failures = excluded.failures, until = excluded.until",
+                    bucket,
+                    failures + 1,
+                    until,
+                )
             self._audit_mfa_failure(user, email, now)
+            if is_recovery:
+                wait_until = max(
+                    (until for _, limit, failures, until in counters if failures + 1 >= limit), default=now
+                )
+                return MfaFailure("invalid", math.ceil(wait_until - now))
+
+            consecutive = user["totp_failures"] + 1
+            self._run("update user_mfa set totp_failures = ? where email = ?", consecutive, email)
             failures = pending["mfa_failures"] + 1
-            if failures >= MFA_REQUEST_FAILURES:
+            exhausted = failures >= MFA_REQUEST_FAILURES
+            wait = 2**failures
+            if exhausted:
                 self._run("delete from oauth_pending where digest = ?", pending["digest"])
+            else:
+                self._run(
+                    "update oauth_pending set mfa_failures = ?, mfa_retry_at = ? where digest = ?",
+                    failures,
+                    now + wait,
+                    pending["digest"],
+                )
+            if consecutive == TOTP_ACCOUNT_MAX_FAILURES:
+                self.log(
+                    user["tenant"],
+                    "sistema",
+                    "TOTP suspenso",
+                    f"{consecutive} falhas consecutivas após senha válida indicam possível vazamento de senha.",
+                )
+                return MfaFailure("suspended", request_expired=exhausted)
+            if exhausted:
                 return MfaFailure("exhausted")
-            wait = 0 if is_recovery else 2**failures
-            self._run(
-                "update oauth_pending set mfa_failures = ?, mfa_retry_at = ? where digest = ?",
-                failures,
-                now + wait if wait else pending["mfa_retry_at"],
-                pending["digest"],
-            )
             return MfaFailure("invalid", wait)
 
         self._run(
-            "update user_mfa set recovery = ?, last_step = ? where email = ?",
-            json.dumps(recovery),
+            "update user_mfa set recovery = ?, last_step = ?, totp_failures = 0 where email = ?",
+            recovery,
             step if step is not None else user["last_step"],
             email,
         )
+        # Keep the address-wide counters so signing in to one account cannot clear a scan of others.
+        self._run("delete from mfa_failures where bucket in (?, ?)", totp_bucket, buckets[0][0])
         return None
 
     # OAuth clients, pending sign-ins, codes and tokens
@@ -1338,7 +1389,7 @@ class Store:
     def purge(self):
         now = time.time()
         self._run("delete from oauth_pending where expires < ?", now)
-        self._run("delete from mfa_ip_failures where until <= ?", now)
+        self._run("delete from mfa_failures where until <= ?", now)
         self._run("delete from codes where expires < ?", now)
         self._run("delete from tokens where expires < ?", int(now))
         self._run("delete from calls where at < ?", int(now) - CALLS_KEPT)
