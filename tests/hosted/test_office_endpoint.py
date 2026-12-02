@@ -357,6 +357,12 @@ class AuditTest(OfficeCase):
         )
         self.assertTrue(all(isinstance(row["duration_ms"], int) and row["at"] for row in rows))
         self.assertEqual([row["error_code"] for row in rows], ["", "", "not_enabled", ""])
+        self.assertTrue(all(row["call_id"].startswith("c-") for row in rows))
+        self.assertEqual(len({row["call_id"] for row in rows}), 4)
+        self.assertEqual([bool(row["message"]) for row in rows], [False, True, True, False])
+        self.assertEqual(rows[1]["message"], "Error executing tool alpha_fail")  # a crash's text stays in its trace
+        self.assertIn("not enabled for this office", rows[2]["message"])
+        self.assertEqual(self.store.call(rows[2]["call_id"])["tool"], "beta_whoami")
         dump = json.dumps([dict(row) for row in self.store._run("select * from calls")])
         self.assertNotIn("SEGREDO", dump)
         self.assertNotIn("pin-office-a", dump)
@@ -385,7 +391,32 @@ class CallsCommandTest(unittest.TestCase):
                 said.clear()
                 cli.main(["calls", "office-a", "--limit", "1"], say=said.append)
         self.assertEqual(len(said), 1)
-        self.assertIn("u@a.test  pje_list_intimacoes  erro LoginRejected  40 ms", said[0])
+        self.assertIn("u@a.test  pje_list_intimacoes  -  erro LoginRejected  40 ms", said[0])
+
+    def test_call_gives_an_agent_the_row_and_every_log_line_of_one_call(self):
+        lines = [
+            json.dumps({"call": "c-0000aaaa", "message": "GET https://portal.example/x -> 302"}),
+            json.dumps({"call": "c-0000bbbb", "message": "outra chamada"}),
+            "linha que não é JSON",
+            json.dumps({"call": "c-0000aaaa", "event": "call", "ok": False, "error_code": "refused"}),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"JURISYNC_HOSTED_DIR": directory, "JURISYNC_VAULT_KEY": generate_key()}
+            said = []
+            with mock.patch.dict(os.environ, env), mock.patch.object(cli, "journal_lines", return_value=lines) as read:
+                cli.main(["tenant", "add", "office-a", "--name", "A"], say=said.append)
+                with cli.open_store() as store:
+                    store.log_call(
+                        "office-a", "u@a.test", "tjnet", "tjnet_get_process", "ToolError", 300, "tjse-portaladv",
+                        "", "refused", "c-0000aaaa", "[refused] GET [path] is not a page the connector reads",
+                    )  # fmt: skip
+                said.clear()
+                cli.main(["call", "c-0000aaaa"], say=said.append)
+        row = json.loads(said[0])["chamada"]
+        self.assertEqual((row["tool"], row["error_code"]), ("tjnet_get_process", "refused"))
+        self.assertIn("is not a page", row["message"])
+        self.assertEqual(said[1:], [lines[0], lines[3]])
+        self.assertEqual(read.call_args.args[0], "jurisync-hosted")
 
 
 class PooledCheckTest(unittest.TestCase):
