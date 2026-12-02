@@ -54,8 +54,9 @@ sudo systemctl restart jurisync-hosted
 journalctl -u jurisync-quicktunnel -n 5                                  # the temporary address (quick tunnel only)
 ```
 
-The vault key is generated on the server and never leaves it except through `--reveal`. Without that copy a backup
-cannot be opened elsewhere. Moving from the quick tunnel to the domain is `push.sh ... --proxy caddy --domain ...`:
+The initial vault key is generated on the server. Keep a secure copy to restore backups elsewhere. To replace
+the key, follow the rotation procedure below. Moving from the quick tunnel to the domain is
+`push.sh ... --proxy caddy --domain ...`:
 the base URL changes, so each office adds the connector again.
 
 ### OCR of scanned PDFs
@@ -119,6 +120,57 @@ Tribunais" at `https://<host>/tribunais/mcp` and, for an office with ADVBOX or J
 `plan.json`); the sign-in page asks for the user's e-mail and password, once per connector. After Claude and ChatGPT have both
 signed in once, set `JURISYNC_REQUIRE_TOKEN_RESOURCE=1` in `/etc/jurisync/jurisync.env` and restart.
 
+## Rotate the vault master key
+
+1. Stop the hosted service and pause other hosted administration commands. Run the backup and verify that you can
+   recover the current vault key from your password manager.
+
+   ```bash
+   sudo systemctl stop jurisync-hosted
+   sudo /opt/jurisync/app/deploy/backup.sh
+   sudo jurisync-admin vault prepare --out /var/lib/jurisync/hosted/vault-rotate.credential
+   sudo sh -c '/opt/jurisync/app/deploy/set-secret.sh JURISYNC_VAULT_KEY < /var/lib/jurisync/hosted/vault-rotate.credential'
+   sudo systemctl start jurisync-hosted
+   ```
+
+   Keep a secure copy of the two-key credential before removing the temporary file. The service and new
+   administration commands now write only with the new key and read with both. The rotation below can run while
+   requests are served.
+
+2. Run `sudo jurisync-admin vault rotate`. It reciphers vault entries, user MFA secrets, and encrypted filing
+   process numbers and authors, and recalculates their HMACs. It also updates the seals for portal login cooldowns that
+   still match the office's credentials. Every office commits independently. If interrupted, rerun the same command
+   with the same installed credential. A completed office remains readable, including if interrupted while removing
+   the transitional copy of its vault file.
+
+   Jobs created before encrypted process numbers were available only have a HMAC. If the command lists a missing
+   job ID, get the number from the authorized original record and place it in a private JSON file readable by
+   the `jurisync` user (mode 0600). The format is an object mapping opaque job IDs to the exact original strings.
+   Resume with `sudo jurisync-admin vault rotate --process-map /path/to/private-map.json`.
+   The command verifies each supplied number against the stored HMAC and leaves an unresolved office on its
+   previous versions. Remove the temporary map when done. Keep the old key installed while any job is unresolved.
+
+   For jobs with only an author HMAC, rotation first tries the office's registered users. If the original author
+   is absent, pass `--author-map /path/to/private-authors.json` with the same file protections. Map each reported
+   job ID to the exact original authenticated subject. Rotation verifies the subject against the stored HMAC.
+
+3. After `vault rotate` succeeds, stop the service and pause hosted administration commands for the final switch.
+   The retirement check refuses to export a single-key credential while the database or any vault entry still
+   needs rotation. It also refuses while a valid filing confirmation still depends on a previous key. Users can
+   submit with those confirmations during the transition. For confirmations left pending, wait up to five minutes
+   for them to expire and retry retirement. Users can confirm the same draft again after expiration.
+
+   ```bash
+   sudo systemctl stop jurisync-hosted
+   sudo jurisync-admin vault retire --out /var/lib/jurisync/hosted/vault-active.credential
+   sudo sh -c '/opt/jurisync/app/deploy/set-secret.sh JURISYNC_VAULT_KEY < /var/lib/jurisync/hosted/vault-active.credential'
+   sudo systemctl start jurisync-hosted
+   sudo /opt/jurisync/app/deploy/backup.sh
+   ```
+
+   Save the new active key in the password manager and remove the temporary credential files. Retain the previous
+   key offline while you keep backups that require it. A backup taken during rotation can require both keys.
+
 ## Restore
 
 ```bash
@@ -131,13 +183,16 @@ sudo chown -R jurisync:jurisync /var/lib/jurisync
 sudo jurisync-admin init >/dev/null && sudo systemctl start jurisync-hosted
 ```
 
-On a new VPS, after `install.sh` (which generates a fresh key when none exists), put the saved key back before
-restoring: `sudo deploy/set-secret.sh JURISYNC_VAULT_KEY` asks for it without echo (never pass it on a command line).
+On a new VPS, after `install.sh` generates its first key, install the credential that matches the backup before
+restoring. `sudo deploy/set-secret.sh JURISYNC_VAULT_KEY` accepts the credential without echo or from a private
+file on stdin. For a backup taken during rotation, install the saved two-key credential and rerun `vault rotate`.
 
 ### Roll back an application version
 
-Pair the previous commit with the SQLite backup taken before the upgrade migrated it. Changes made in SQLite
-after that snapshot will be lost. Prepare the previous code archive from your checkout and copy the installer
+Pair the previous commit with the SQLite database and entire `vault/` directory from the same pre-upgrade
+backup, along with the compatible vault credential saved separately for that backup. The upgrade writes v2
+vault envelopes that the previous release cannot read. Restoring the snapshot discards later database and vault
+changes. Prepare the previous code archive from your checkout and copy the installer
 from the current checkout separately, so it can enforce the stop, migrate and start order with the old code.
 
 ```bash
@@ -165,11 +220,16 @@ paths if you configured different directories.
     exit 1
   fi
   restore=$(mktemp -d)
-  trap 'rm -rf "$restore"' EXIT
-  sudo tar -xOf "/var/backups/jurisync/jurisync-$STAMP.tar.gz" "jurisync-$STAMP/store.sqlite" >"$restore/store.sqlite"
-  sudo sqlite3 "$restore/store.sqlite" 'pragma integrity_check' | grep -qx ok
+  trap 'sudo rm -rf "$restore"' EXIT
+  sudo tar -xzf "/var/backups/jurisync/jurisync-$STAMP.tar.gz" -C "$restore"
+  snapshot="$restore/jurisync-$STAMP"
+  sudo sqlite3 "$snapshot/store.sqlite" 'pragma integrity_check' | grep -qx ok
+  sudo /opt/jurisync/app/deploy/set-secret.sh JURISYNC_VAULT_KEY  # enter the credential saved for this backup
+  sudo mkdir -p "$snapshot/vault"  # backups of an empty vault may omit the directory
+  sudo install -d -m 0700 -o jurisync -g jurisync /var/lib/jurisync/hosted/vault
+  sudo rsync -a --delete --chown=jurisync:jurisync "$snapshot/vault/" /var/lib/jurisync/hosted/vault/
   sudo rm -f /var/lib/jurisync/hosted/store.sqlite-wal /var/lib/jurisync/hosted/store.sqlite-shm
-  sudo install -m 0600 -o jurisync -g jurisync "$restore/store.sqlite" /var/lib/jurisync/hosted/store.sqlite
+  sudo install -m 0600 -o jurisync -g jurisync "$snapshot/store.sqlite" /var/lib/jurisync/hosted/store.sqlite
 )
 ```
 

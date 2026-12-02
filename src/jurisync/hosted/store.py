@@ -23,8 +23,9 @@ import pyotp
 from cryptography.exceptions import InvalidTag
 
 from jurisync.core.errors import InputError
+from jurisync.core.filing import filing_author_message
 from jurisync.hosted.throttle import WINDOW
-from jurisync.hosted.vault import Vault, load_key, require_tenant_id
+from jurisync.hosted.vault import Vault, require_tenant_id
 
 SCHEMA = """
 create table if not exists tenants (
@@ -170,6 +171,10 @@ create table if not exists filing_audit (
     actor text not null,
     at real not null,
     detail text not null
+);
+create table if not exists vault_rotations (
+    id text primary key,
+    tenant text not null
 );
 create index if not exists filing_audit_by_job on filing_audit (job_id, id);
 create trigger if not exists filing_audit_no_update before update on filing_audit
@@ -413,6 +418,16 @@ class Store:
             if "confirmation_ref" not in columns:
                 db.execute("alter table filing_jobs add column confirmation_ref text")
                 db.execute("alter table filing_jobs add column confirmation_expires_at integer")
+            if "process_ciphertext" not in columns:
+                db.execute("alter table filing_jobs add column process_ciphertext text")
+            if "author_ciphertext" not in columns:
+                db.execute("alter table filing_jobs add column author_ciphertext text")
+            if "confirmation_key_id" not in columns:
+                db.execute("alter table filing_jobs add column confirmation_key_id text")
+            db.execute(
+                "create index if not exists filing_jobs_by_process "
+                "on filing_jobs (tenant, portal, process_hash, process_key_id)"
+            )
 
     @contextmanager
     def _filing_write(self):
@@ -426,7 +441,19 @@ class Store:
             finally:
                 self._db.execute("pragma synchronous = normal")
 
-    def create_filing_job(self, tenant, *, user, portal, process_hash, process_key_id, idempotency_key):
+    def create_filing_job(
+        self,
+        tenant,
+        *,
+        user,
+        portal,
+        process_hash,
+        process_key_id,
+        idempotency_key,
+        vault=None,
+        process_number=None,
+        author=None,
+    ):
         """Create a draft for the office or return the job already associated with this idempotency key."""
         if not FILING_REFERENCE.fullmatch(user) or not FILING_REFERENCE.fullmatch(process_hash):
             raise ValueError("Filing user and process references must be vault seals")
@@ -434,15 +461,39 @@ class Store:
             raise ValueError("Filing process key ID must be a vault seal")
         if not portal or not idempotency_key:
             raise ValueError("A portal and an idempotency key are required")
+        job_id, ciphertext, author_ciphertext = secrets.token_hex(16), None, None
+        if process_number is not None or (vault is not None and author is None):
+            if vault is None or not isinstance(process_number, str) or not process_number:
+                raise ValueError("Filing process encryption requires the vault and the process number")
+            if vault.filing_process_seal(tenant, portal, process_number) != (process_hash, process_key_id):
+                raise ValueError("Filing process does not match the active vault seal")
+            ciphertext = vault.encrypt_secret(self._filing_context(tenant, job_id), process_number)
+        if author is not None:
+            if not author or vault is None or vault.seal(filing_author_message(tenant, author)) != user:
+                raise ValueError("Filing author does not match the active vault seal")
+            author_ciphertext = vault.encrypt_secret(self._filing_author_context(tenant, job_id), author)
         key = digest(f"{tenant}:{idempotency_key}")
         with self._filing_write() as db:
             now = time.time()
             rows = db.execute(
                 "insert into filing_jobs "
-                "(id, tenant, user, portal, process_hash, process_key_id, state, idempotency_key, created, updated) "
-                "select ?, id, ?, ?, ?, ?, 'draft', ?, ?, ? from tenants where id = ? and mode = 'hosted' "
+                "(id, tenant, user, portal, process_hash, process_key_id, state, idempotency_key, created, updated, "
+                "process_ciphertext, author_ciphertext) "
+                "select ?, id, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ? from tenants where id = ? and mode = 'hosted' "
                 "on conflict (tenant, idempotency_key) do nothing returning *",
-                (secrets.token_hex(16), user, portal, process_hash, process_key_id, key, now, now, tenant),
+                (
+                    job_id,
+                    user,
+                    portal,
+                    process_hash,
+                    process_key_id,
+                    key,
+                    now,
+                    now,
+                    ciphertext,
+                    author_ciphertext,
+                    tenant,
+                ),
             ).fetchall()
             if rows:
                 job = rows[0]
@@ -450,7 +501,7 @@ class Store:
                     "insert into filing_audit (job_id, event, actor, at, detail) values (?, 'draft', ?, ?, '')",
                     (job["id"], user, now),
                 )
-                return dict(job)
+                return self._filing_summary(job)
             job = db.execute(
                 "select j.* from filing_jobs j join tenants t on t.id = j.tenant "
                 "where j.tenant = ? and j.idempotency_key = ? and t.mode = 'hosted'",
@@ -458,11 +509,41 @@ class Store:
             ).fetchone()
             if job is None:
                 raise ValueError("Filing requires a hosted tenant")
-            return dict(job)
+            return self._filing_summary(job)
 
     def filing_job(self, tenant, job_id):
         rows = self._read("select * from filing_jobs where tenant = ? and id = ?", tenant, job_id)
-        return dict(rows[0]) if rows else None
+        return self._filing_summary(rows[0]) if rows else None
+
+    @staticmethod
+    def _filing_summary(row):
+        summary = dict(row)
+        summary.pop("process_ciphertext")
+        summary.pop("author_ciphertext")
+        return summary
+
+    @staticmethod
+    def _filing_context(tenant, job_id):
+        return f"jurisync-filing-process:{tenant}:{job_id}"
+
+    @staticmethod
+    def _filing_author_context(tenant, job_id):
+        return f"jurisync-filing-author:{tenant}:{job_id}"
+
+    def filing_jobs_for_process(self, tenant, portal, process_number, *, vault):
+        seals = vault.filing_process_seals(tenant, portal, process_number)
+        pairs = ", ".join("(?, ?)" for _ in seals)
+        values = [item for pair in seals.items() for item in pair]
+        rows = self._read(
+            f"with seals(key_id, hash) as (values {pairs}) "
+            "select j.* from filing_jobs j where j.tenant = ? and j.portal = ? and exists ("
+            "select 1 from seals s where s.hash = j.process_hash "
+            "and (j.process_key_id is null or s.key_id = j.process_key_id)) order by j.created, j.id",
+            *values,
+            tenant,
+            portal,
+        )
+        return [self._filing_summary(row) for row in rows]
 
     @staticmethod
     def _check_filing_conflicts(rows, allow_duplicate):
@@ -487,6 +568,7 @@ class Store:
         receipt_ref=None,
         confirmation_ref=None,
         confirmation_expires_at=None,
+        confirmation_key_id=None,
         allow_duplicate=False,
         reconciliation=None,
         clock=time.time,
@@ -511,6 +593,10 @@ class Store:
             raise ValueError("Invalid filing confirmation reference")
         if (state == "confirmed" and confirmation_ref is not None) != (confirmation_expires_at is not None):
             raise ValueError("A confirmation reference requires an expiry when issued")
+        if confirmation_key_id is not None and (
+            state != "confirmed" or confirmation_ref is None or not FILING_REFERENCE.fullmatch(confirmation_key_id)
+        ):
+            raise ValueError("Invalid filing confirmation key ID")
         if reconciliation is not None:
             if state != "failed" or reconciliation not in ("portal_not_submitted", "human_not_submitted"):
                 raise ValueError("Invalid filing reconciliation")
@@ -560,7 +646,7 @@ class Store:
             saved = db.execute(
                 "update filing_jobs set state = ?, updated = ?, "
                 "draft_hash = coalesce(?, draft_hash), receipt_ref = coalesce(?, receipt_ref), "
-                "confirmation_ref = ?, confirmation_expires_at = ? where id = ? returning *",
+                "confirmation_ref = ?, confirmation_expires_at = ?, confirmation_key_id = ? where id = ? returning *",
                 (
                     state,
                     now,
@@ -568,6 +654,7 @@ class Store:
                     receipt_ref,
                     confirmation_ref if state == "confirmed" else None,
                     confirmation_expires_at,
+                    confirmation_key_id,
                     job_id,
                 ),
             ).fetchall()
@@ -580,7 +667,7 @@ class Store:
                     "insert into filing_audit (job_id, event, actor, at, detail) values (?, 'duplicate_confirmed', ?, ?, '')",
                     (job_id, actor, now),
                 )
-            return dict(saved[0])
+            return self._filing_summary(saved[0])
 
     def filing_audit(self, tenant, job_id):
         rows = self._read(
@@ -590,6 +677,107 @@ class Store:
             job_id,
         )
         return [dict(row) for row in rows]
+
+    # Master key rotation
+
+    def vault_tenants(self):
+        return {row[0] for row in self._read("select id from tenants union select tenant from filing_jobs")}
+
+    def rotate_vault_tenant(self, vault, tenant, process_map, *, author_map=None):
+        from jurisync.hosted.access import StoredRefusals
+
+        if vault.store_path.resolve() != self.path.resolve():
+            raise ValueError("Vault rotation must use the corresponding store")
+        rotation = secrets.token_hex(16)
+        prefix = vault.key_id + "."
+        with vault.locked(tenant):
+            with self._filing_write() as db:
+                self._rotate_filing_processes(db, vault, tenant, process_map, prefix)
+                self._rotate_filing_authors(db, vault, tenant, author_map or {}, prefix)
+                StoredRefusals(self, vault).reseal_tenant(tenant)
+                for mfa in db.execute(
+                    "select m.email, m.secret from user_mfa m join users u on u.email = m.email where u.tenant = ?",
+                    (tenant,),
+                ).fetchall():
+                    context = self._mfa_context(tenant, mfa["email"])
+                    secret = vault.decrypt_secret(context, mfa["secret"])
+                    if not mfa["secret"].startswith(prefix):
+                        db.execute(
+                            "update user_mfa set secret = ? where email = ?",
+                            (vault.encrypt_secret(context, secret), mfa["email"]),
+                        )
+                current = vault.stage_rotation(tenant, rotation)
+                if current is not None:
+                    db.execute("insert into vault_rotations (id, tenant) values (?, ?)", (rotation, tenant))
+            if current is not None:
+                vault.finish_rotation(tenant, current)
+
+    def _rotate_filing_processes(self, db, vault, tenant, process_map, prefix):
+        for job in db.execute("select * from filing_jobs where tenant = ?", (tenant,)).fetchall():
+            job_id, portal = job["id"], job["portal"]
+            ciphertext, key_id = job["process_ciphertext"], job["process_key_id"]
+            if key_id == vault.key_id and (not ciphertext or ciphertext.startswith(prefix)):
+                continue
+            context = self._filing_context(tenant, job_id)
+            number = vault.decrypt_secret(context, ciphertext) if ciphertext else process_map.get(job_id)
+            if not number:
+                raise ValueError(f"Falta o número original do job {job_id}")
+            seals = vault.filing_process_seals(tenant, portal, number)
+            candidates = seals.values() if key_id is None else (seals.get(key_id) or "",)
+            if not any(hmac.compare_digest(candidate, job["process_hash"]) for candidate in candidates):
+                raise ValueError(f"O número ou a chave de leitura do job {job_id} não confere com o HMAC")
+            db.execute(
+                "update filing_jobs set process_hash = ?, process_key_id = ?, process_ciphertext = ? where id = ?",
+                (seals[vault.key_id], vault.key_id, vault.encrypt_secret(context, number), job_id),
+            )
+
+    def _rotate_filing_authors(self, db, vault, tenant, author_map, prefix):
+        users = [row["email"] for row in db.execute("select email from users where tenant = ?", (tenant,))]
+        for job in db.execute("select id, user, author_ciphertext from filing_jobs where tenant = ?", (tenant,)):
+            job_id, ciphertext = job["id"], job["author_ciphertext"]
+            if ciphertext and ciphertext.startswith(prefix):
+                continue
+            context = self._filing_author_context(tenant, job_id)
+            if ciphertext:
+                candidates = (vault.decrypt_secret(context, ciphertext),)
+            elif job_id in author_map:
+                candidates = (author_map[job_id],)
+            else:
+                candidates = users
+            author = next(
+                (user for user in candidates if vault.matches_seal(filing_author_message(tenant, user), job["user"])),
+                None,
+            )
+            if author is None:
+                raise ValueError(f"Falta um autor original que confira com o HMAC do job {job_id}")
+            db.execute(
+                "update filing_jobs set user = ?, author_ciphertext = ? where id = ?",
+                (vault.seal(filing_author_message(tenant, author)), vault.encrypt_secret(context, author), job_id),
+            )
+
+    def vault_rotation_pending(self, vault):
+        prefix = vault.key_id + ".%"
+        return bool(
+            self._read(
+                "select 1 from user_mfa where secret not like ? "
+                "union all select 1 from filing_jobs where process_key_id is null or process_key_id != ? "
+                "or process_ciphertext not like ? or author_ciphertext is null or author_ciphertext not like ? limit 1",
+                prefix,
+                vault.key_id,
+                prefix,
+                prefix,
+            )
+        )
+
+    def vault_confirmations_pending(self, vault):
+        return bool(
+            self._read(
+                "select 1 from filing_jobs where state = 'confirmed' and confirmation_ref is not null "
+                "and confirmation_expires_at > ? and (confirmation_key_id is null or confirmation_key_id != ?) limit 1",
+                time.time(),
+                vault.key_id,
+            )
+        )
 
     # Tenants and users
 
@@ -791,7 +979,7 @@ class Store:
         return user["tenant"], user["password"], user["mfa_epoch"]
 
     def _mfa_vault(self):
-        return Vault(self.path.parent / "vault", load_key())
+        return Vault.from_config(self.path.parent / "vault")
 
     @staticmethod
     def _mfa_context(tenant, email):
@@ -1379,8 +1567,20 @@ class Store:
     def clear_refusal(self, tenant, portal):
         self._run("delete from login_refusals where tenant = ? and portal = ?", tenant, portal)
 
-    def refusals(self):
-        rows = self._report("select * from login_refusals order by tenant, portal")
+    def reseal_refusal(self, tenant, portal, previous, current):
+        self._run(
+            "update login_refusals set signature = ? where tenant = ? and portal = ? and signature = ?",
+            current,
+            tenant,
+            portal,
+            previous,
+        )
+
+    def refusals(self, tenant=None):
+        if tenant is None:
+            rows = self._report("select * from login_refusals order by tenant, portal")
+        else:
+            rows = self._read("select * from login_refusals where tenant = ? order by portal", tenant)
         return [{**dict(row), "counted": json.loads(row["counted"])} for row in rows]
 
     def forget_check(self, tenant, portal):

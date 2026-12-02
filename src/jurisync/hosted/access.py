@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from jurisync import customers, portals, registry
-from jurisync.core import credentials, session_pool
+from jurisync.core import credentials, login_refusals, session_pool
 from jurisync.core.login_refusals import Refusal
 
 PASSWORD = "password"
@@ -319,10 +319,28 @@ class StoredRefusals:
         row = self.store.refusal(tenant, portal)
         if row is None:
             return None
-        if not hmac.compare_digest(row["signature"], self.vault.seal(signature)):
+        if not self._reseal(row, signature):
             self.store.clear_refusal(tenant, portal)  # refused under other credentials: over
             return None
         return self._refusal(row)
+
+    def _reseal(self, row, signature):
+        expected = self.vault.seal(signature)
+        if hmac.compare_digest(row["signature"], expected):
+            return True
+        if not self.vault.matches_old_seal(signature, row["signature"]):
+            return False
+        self.store.reseal_refusal(row["tenant"], row["portal"], row["signature"], expected)
+        return True
+
+    def reseal_tenant(self, tenant):
+        """Keep the cooldown of each portal whose current credentials still match the stored seal."""
+        rows = self.store.refusals(tenant)
+        if not rows or (office := self.store.tenant(tenant)) is None:
+            return
+        with tenant_scope(office, *self.vault.get(tenant)):
+            for row in rows:
+                self._reseal(row, login_refusals.signature(row["portal"]))
 
     def put(self, tenant, portal, signature, refusal):
         self.store.save_refusal(

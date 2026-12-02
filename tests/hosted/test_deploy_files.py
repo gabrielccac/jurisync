@@ -86,8 +86,10 @@ def test_quick_tunnel_leaves_a_stopped_hosted_service_down():
     assert "systemctl try-restart jurisync-hosted.service" in script.splitlines()
 
 
-@pytest.mark.parametrize("failure", ["tunnel", "stop", "active", "status", "integrity", "none", "no-tunnel"])
-def test_rollback_restores_sqlite_only_after_quiescing_the_service(failure, tmp_path):
+@pytest.mark.parametrize(
+    "failure", ["tunnel", "stop", "active", "status", "integrity", "credential", "none", "no-tunnel"]
+)
+def test_rollback_restores_matching_snapshot_after_quiescing_the_service(failure, tmp_path):
     bash = bash_path()
     readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
     rollback = readme.split("### Roll back an application version", 1)[1]
@@ -106,12 +108,30 @@ systemctl() {
             return 3 ;;
     esac
 }
-sudo() { "$@"; }
+sudo() {
+    if [[ "$1" == /opt/jurisync/app/deploy/set-secret.sh ]]; then
+        [[ "$2" == JURISYNC_VAULT_KEY ]] || return 1
+        echo credential >&2
+        [[ "$FAILURE" != credential ]]
+    else
+        "$@"
+    fi
+}
 mktemp() { echo .; }
-tar() { :; }
-sqlite3() { echo ok; [[ "$FAILURE" != integrity ]]; }
+tar() { [[ "$2" == /var/backups/jurisync/jurisync-mock.tar.gz && "$4" == . ]]; }
+sqlite3() { echo ok; [[ "$1" == ./jurisync-mock/store.sqlite && "$FAILURE" != integrity ]]; }
+mkdir() { [[ "$2" == ./jurisync-mock/vault ]]; }
+rsync() {
+    [[ "$2" == --delete && "$4" == ./jurisync-mock/vault/ && "$5" == /var/lib/jurisync/hosted/vault/ ]] || return 1
+    echo replace-vault >&2
+}
 rm() { if [[ "$1" == -f ]]; then echo remove-wal >&2; fi; }
-install() { echo replace-store >&2; }
+install() {
+    if [[ "$1" != -d ]]; then
+        [[ "${@: -2:1}" == ./jurisync-mock/store.sqlite ]] || return 1
+        echo replace-store >&2
+    fi
+}
 """
     result = subprocess.run(
         [bash, "-s"],
@@ -125,10 +145,11 @@ install() { echo replace-store >&2; }
     events = result.stdout.decode().splitlines()
     if failure in {"none", "no-tunnel"}:
         assert result.returncode == 0, events
-        expected = ["stop", "status", "remove-wal", "replace-store"]
+        expected = ["stop", "status", "credential", "replace-vault", "remove-wal", "replace-store"]
         assert events == (["tunnel", *expected] if failure == "none" else expected)
     else:
         assert result.returncode != 0, events
+        assert "replace-vault" not in events
         assert "remove-wal" not in events
         assert "replace-store" not in events
 
