@@ -23,6 +23,7 @@ does not have the expected shape, so the caller can report "not recognized" inst
 
 import re
 import unicodedata
+from typing import cast
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -156,7 +157,7 @@ def soup_of(html):
 def login_form(html):
     """The JPe's own login form (``formLogin`` posting to ``j_security_check``), or ``None``."""
     for form in soup_of(html).find_all("form"):
-        if (form.get("action") or "").rstrip("/").endswith(OWN_LOGIN_ACTION):
+        if cast(str, form.get("action") or "").rstrip("/").endswith(OWN_LOGIN_ACTION):
             return form
     return None
 
@@ -164,7 +165,7 @@ def login_form(html):
 def sso_form(html):
     """The form of the PDPJ button (``formLoginSSO`` -> ``loginSsoKeycloakServlet``), or ``None``."""
     for form in soup_of(html).find_all("form"):
-        if (form.get("action") or "").rstrip("/").endswith("loginSsoKeycloakServlet"):
+        if cast(str, form.get("action") or "").rstrip("/").endswith("loginSsoKeycloakServlet"):
             return form
     return None
 
@@ -220,7 +221,7 @@ def asks_justification(html):
     """Whether the page asks why a process is being opened (Res. CNJ 121 "Acesso de Terceiros"): never answered."""
     soup = soup_of(html)
     for element in soup.find_all(["textarea", "input", "select"]):
-        if "justific" in norm(" ".join([element.get("name") or "", element.get("id") or ""])):
+        if "justific" in norm(" ".join([cast(str, element.get("name") or ""), cast(str, element.get("id") or "")])):
             return True
     return "justificativa" in norm(text_of(soup)) and soup.find("textarea") is not None
 
@@ -478,6 +479,7 @@ def tabs(html):
             continue
         content = None
         identifier = header.get("id") or ""
+        identifier = cast(str, identifier)
         if identifier.endswith("_lbl"):
             content = soup.find(id=identifier[: -len("_lbl")])
             shifted = soup.find(id=identifier[: -len("_lbl")] + "_shifted")
@@ -507,5 +509,5 @@ def popup_url(html, base_url):
     for tag, attribute in (("iframe", "src"), ("embed", "src"), ("object", "data")):
         element = soup.find(tag, attrs={attribute: True})
         if element is not None:
-            return urljoin(base_url, element[attribute])
+            return urljoin(base_url, cast(str, element[attribute]))
     return None

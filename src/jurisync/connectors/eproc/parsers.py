@@ -2,6 +2,7 @@
 
 import html as html_lib
 import re
+from typing import Any, cast
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -58,7 +59,7 @@ def parse_panel(html, base_url):
         return_field = form.select_one("[name=acao_retorno_pesquisa_rapida]")
         quick = {
             "action": _href(form.get("action"), base_url),
-            "method": (form.get("method") or "get").lower(),
+            "method": cast(str, form.get("method") or "get").lower(),
             "numberField": number_field.get("name") if number_field else None,
             "submitField": submit_field.get("name") if submit_field else None,
             "submitValue": submit_field.get("value") if submit_field else None,
@@ -83,7 +84,7 @@ def parse_panel(html, base_url):
         (
             text(anchor)
             for anchor in soup.select('a[href*="vence_hoje=S"]')
-            if "citacao_intimacao_prazo_aberto_listar" in anchor.get("href", "")
+            if "citacao_intimacao_prazo_aberto_listar" in cast(str, anchor.get("href", ""))
         ),
         "",
     )
@@ -268,7 +269,7 @@ def _list_pagination(soup, items):
     }
 
 
-def parse_lawyer_process_report(html, base_url):
+def parse_lawyer_process_report(html, base_url) -> dict[str, Any]:
     """Parse Relação de Processos, whose columns differ from the notice queues."""
     soup = BeautifulSoup(html, "html.parser")
     table = soup.select_one("table.infraTable")
@@ -297,7 +298,7 @@ def parse_lawyer_process_report(html, base_url):
         "Data/Hora Autuação",
         "Valor da Causa",
     ]
-    if headers != ["", *expected]:
+    if table is None or headers != ["", *expected]:
         return {"items": [], "pagination": {}, "diagnostics": ["unsupported_process_report_layout"]}
     items = []
     for row in table.select("tr.infraTrClara, tr.infraTrEscura"):
@@ -398,7 +399,7 @@ def report_filter_request(html, base_url, *, include_archived=None, prazo=None, 
         return None
     fields = [(name, value) for name, value in form_fields(form) if name not in ("hdnInfraPaginaAtual", "hdnExcel")]
     if prazo is not None:
-        options = {option.get("value") for option in form.select('select[name="prazoField"] option')}
+        options = {cast(str | None, option.get("value")) for option in form.select('select[name="prazoField"] option')}
         if PRAZO_FILTER[prazo] not in options:
             raise ValueError("this portal's Relação de Processos has no Prazo filter")
         fields = [(name, value) for name, value in fields if name != "prazoField"] + [

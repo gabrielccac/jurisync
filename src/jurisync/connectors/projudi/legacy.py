@@ -14,6 +14,7 @@ Rules every subclass inherits:
 
 import re
 import urllib.parse
+from typing import cast
 
 from bs4 import BeautifulSoup
 from curl_cffi.requests.exceptions import RequestException
@@ -88,7 +89,7 @@ def has_human_verification(html):
     return bool(HUMAN_VERIFICATION.search(COMMENT.sub("", html)))
 
 
-def strip_path_params(url):
+def strip_path_params(url: str) -> str:
     """Projudi writes ``;jsessionid=...`` into paths; the session cookie carries it, so it is dropped."""
     parts = urllib.parse.urlsplit(url)
     return urllib.parse.urlunsplit(parts._replace(path=parts.path.split(";", 1)[0]))
@@ -114,7 +115,7 @@ def page_links(html, page_url):
     """``(text, absolute url)`` of every followable anchor, with path parameters removed and forbidden ones dropped."""
     links = []
     for anchor in soup(html).find_all("a", href=True):
-        href = anchor["href"].strip()
+        href = cast(str, anchor["href"]).strip()
         text = " ".join(anchor.get_text(" ").split())
         if not href or href.startswith(("javascript:", "#", "mailto:")) or FORBIDDEN_LINK.search(f"{text} {href}"):
             continue
@@ -126,10 +127,10 @@ def search_form(html, page_url, number):
     """``(method, action, fields)`` of the form with a process-number text field, or ``None``."""
     for form in soup(html).find_all("form"):
         for field in form.find_all("input"):
-            name = field.get("name") or ""
-            if field.get("type", "text").lower() == "text" and PROCESS_FIELD.search(name):
-                action = strip_path_params(urllib.parse.urljoin(page_url, form.get("action") or page_url))
-                return (form.get("method") or "get").lower(), action, {**hidden_fields(form), name: number}
+            name = cast(str, field.get("name") or "")
+            if cast(str, field.get("type", "text")).lower() == "text" and PROCESS_FIELD.search(name):
+                action = strip_path_params(urllib.parse.urljoin(page_url, cast(str, form.get("action") or page_url)))
+                return cast(str, form.get("method") or "get").lower(), action, {**hidden_fields(form), name: number}
     return None
 
 
@@ -144,10 +145,11 @@ def parse_process(html, number):
     movements = []
     for row in page.find_all("tr"):
         cells = [" ".join(cell.get_text(" ").split()) for cell in row.find_all(["td", "th"])]
-        dated = [cell for cell in cells if DATE.match(cell)]
+        dated = [(cell, match) for cell in cells if (match := DATE.match(cell))]
         if dated and len(cells) >= 2:
-            description = " | ".join(cell for cell in cells if cell and cell != dated[0])
-            movements.append({"date": DATE.search(dated[0]).group(0), "description": description})
+            dated_cell, match = dated[0]
+            description = " | ".join(cell for cell in cells if cell and cell != dated_cell)
+            movements.append({"date": match.group(0), "description": description})
     return {"number": number, "movements": movements, "layout": "unvalidated"}
 
 
@@ -225,7 +227,7 @@ class LegacyAdapter(base.Adapter):
         for frame in soup(pages[0][1]).find_all(["frame", "iframe"], src=True):
             if len(pages) >= MAX_FRAME_PAGES:
                 break
-            url = strip_path_params(urllib.parse.urljoin(pages[0][0], frame["src"]))
+            url = strip_path_params(urllib.parse.urljoin(pages[0][0], cast(str, frame["src"])))
             if not url.startswith(config.base_url) or FORBIDDEN_LINK.search(url):
                 continue
             pages.append(self._load_page(session, portal, url))

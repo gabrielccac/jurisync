@@ -6,6 +6,7 @@ Rows never carry a link: the "Visualizar" link of an intimação registers its r
 
 import re
 import urllib.parse
+from typing import cast
 
 from jurisync.connectors.projudi import base, legacy, tjgo_desk
 from jurisync.core import cnj, intimacao
@@ -26,7 +27,7 @@ INTIMACOES, CITACOES = "Intimações", "Citações"
 # key: (menu section, menu label, the situation (core.intimacao) the list stands for). "novas" is the only list whose
 # rows still await reading (ciência). The lists' "Prazo" column is a duration ("15 dias úteis"), not an end date: only
 # "Último Dia Para Cumprimento" says when the deadline ends (today); the desk has the dates.
-_INTIMATION_SPECS = {
+_INTIMATION_SPECS: dict[str, tuple[str, str, intimacao.Situation]] = {
     "novas": (INTIMACOES, "Novas (Aguardando Leitura)", intimacao.AWAITING_CIENCIA),
     "ultimoDia": (INTIMACOES, "Último Dia Para Cumprimento", intimacao.RUNNING),
     "prazoDecorrendo": (INTIMACOES, "Lidas e Com Prazo Decorrendo", intimacao.RUNNING),
@@ -45,7 +46,9 @@ _INTIMATION_SPECS = {
     "citacoesPrazoPerdido180": (CITACOES, "Prazo Perdido (Últimos 180 dias)", intimacao.EXPIRED),
 }
 INTIMATION_LISTS = {key: (section, label) for key, (section, label, _situation) in _INTIMATION_SPECS.items()}
-LIST_SITUATIONS = {key: situation for key, (_section, _label, situation) in _INTIMATION_SPECS.items()}
+LIST_SITUATIONS: dict[str, intimacao.Situation] = {
+    key: situation for key, (_section, _label, situation) in _INTIMATION_SPECS.items()
+}
 LAST_DAY_LISTS = ("ultimoDia", "citacoesUltimoDia")
 DEFAULT_INTIMATION_LISTS = tuple(key for key, situation in LIST_SITUATIONS.items() if situation in intimacao.ATTENTION)
 PROCESS_SECTIONS = {"1": "Ações 1º Grau", "2": "Ações 2º Grau"}
@@ -172,13 +175,24 @@ def parse_hearings_page(html):
     if table is None:
         raise base.ProjudiParseError("Projudi hearings page has no result table")
     counted = SHOWING.search(clean(page))
-    if counted is None and "nenhum registro encontrado" not in clean(table).casefold():
+    empty = "nenhum registro encontrado" in clean(table).casefold()
+    if counted is None and not empty:
         raise base.ProjudiParseError("Projudi hearings page has no record count")
+    if empty and (counted is None or int(counted.group(1)) == 0):
+        return {"total": 0, "rows": []}
     headers = [_key(clean(cell)) for cell in _headers(table)]
+    process_index = next(
+        (index for index, header in enumerate(headers) if HEARING_COLUMNS.get(header) == "processNumber"), None
+    )
+    if process_index is None:
+        raise base.ProjudiParseError("Projudi hearings table has no process column")
     rows = []
     for row in (table.find("tbody") or table).find_all("tr", recursive=False):
         cells = row.find_all("td", recursive=False)
-        if len(cells) != len(headers) or not cnj.NUMBER.search(clean(cells[0])):
+        if len(cells) != len(headers):
+            continue
+        number = cnj.NUMBER.search(clean(cells[process_index]))
+        if number is None:
             continue
         item = {}
         for header, cell in zip(headers, cells, strict=True):
@@ -186,7 +200,7 @@ def parse_hearings_page(html):
                 item["partes"] = _parties(cell)
             elif HEARING_COLUMNS.get(header) == "processNumber":
                 link = cell.find("a", href=True)
-                item["processNumber"] = cnj.NUMBER.search(clean(cell)).group(0)
+                item["processNumber"] = number.group(0)
                 item["instance"] = "2" if link is not None and "/recursal/" in link["href"] else "1"
             elif header in HEARING_COLUMNS:
                 item[HEARING_COLUMNS[header]] = clean(cell)
@@ -246,7 +260,7 @@ def hearings_form(html, config):
     form = legacy.soup(html).find("form", attrs={"name": "audienciaForm"})
     if form is None:
         raise base.ProjudiParseError("Projudi hearings page has no search form")
-    action = config.url((form.get("action") or "").removeprefix(config.root))
+    action = config.url(cast(str, form.get("action") or "").removeprefix(config.root))
     split = urllib.parse.urlsplit(action)
     if split.path.removeprefix(config.root) != HEARINGS_PAGE or "actionType=listar" not in split.query:
         raise base.ProjudiParseError("Projudi hearings form posts somewhere other than its own list")
@@ -256,12 +270,16 @@ def hearings_form(html, config):
 def list_form(html, config):
     """``(action, fields)`` of the list page's own form: the fields a browser posts (no button or row checkbox)."""
     form = next(
-        (form for form in legacy.soup(html).find_all("form") if form.find(attrs={"name": re.compile(r"PageNumber$")})),
+        (
+            form
+            for form in legacy.soup(html).find_all("form")
+            if form.find(None, attrs={"name": re.compile(r"PageNumber$")})
+        ),
         None,
     )
     if form is None:
         raise base.ProjudiParseError("TJAM list page has no paging form")
-    action = config.url((form.get("action") or "").removeprefix(config.root))
+    action = config.url(cast(str, form.get("action") or "").removeprefix(config.root))
     split = urllib.parse.urlsplit(action)
     query = urllib.parse.parse_qs(split.query)
     if split.path.removeprefix(config.root) not in LIST_PAGES or not query.get("actionType", [""])[0].startswith(

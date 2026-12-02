@@ -14,6 +14,7 @@ Reading the tree requests only ``arvore_documento_listar`` and that call. A docu
 import html as html_lib
 import json
 import re
+from typing import cast
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -133,12 +134,12 @@ def _tree_nodes(nodes, event, base_url):
         link = _DOCUMENT_LINK.search(html_lib.unescape(fragment))
         if link and event:
             url = urljoin(base_url, link.group(0))
-            anchor = BeautifulSoup(fragment, "html.parser").find(attrs={"aria-label": True})
+            anchor = BeautifulSoup(fragment, "html.parser").find(None, {"aria-label": True})
             number, description, date = event
             yield {
                 "id": (_query(url).get("doc") or [None])[0],
                 "eventId": number,
-                "title": " ".join((anchor["aria-label"] if anchor else _plain(fragment)).split()),
+                "title": " ".join((cast(str, anchor["aria-label"]) if anchor else _plain(fragment)).split()),
                 "description": description,
                 "date": date,  # ISO at the server (responses.dated)
                 "type": (node.get("li_attr") or {}).get("mime"),

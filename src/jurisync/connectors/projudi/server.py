@@ -15,7 +15,7 @@ in again once and repeats. A repeated document read keeps the ciência check of 
 may no longer be pending.
 """
 
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -229,7 +229,13 @@ def configured_portals():
 def create_server(keys=None):
     keys = tuple(keys or portals.keys("projudi"))
     default = DEFAULT_PORTAL if DEFAULT_PORTAL in keys else keys[0]
-    Portal = Literal[keys]  # noqa: N806 - a type built from the configured portals
+
+    class ToolTypes:
+        if TYPE_CHECKING:
+            type Portal = str
+        else:
+            Portal = Literal[keys]
+
     server = JurisyncServer("projudi")
 
     portal_field = Field(description=PORTAL_HELP)
@@ -252,7 +258,7 @@ def create_server(keys=None):
     )
     def projudi_get_process(
         process_number: Annotated[str, number_field],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[ToolTypes.Portal, portal_field] = default,
         include_documents: Annotated[bool, Field(description="Include each movement's files.")] = True,
         include_intimacoes: Annotated[
             bool,
@@ -283,7 +289,7 @@ def create_server(keys=None):
     )
     def projudi_list_documents(
         process_number: Annotated[str, number_field],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[ToolTypes.Portal, portal_field] = default,
         movement_id: Annotated[
             str | None, Field(description="A movementId; omit for every movement with files.")
         ] = None,
@@ -312,7 +318,7 @@ def create_server(keys=None):
             list[Annotated[str, Field(min_length=1)]],
             Field(min_length=1, max_length=MAX_DOCUMENTS, description="Numeric document ids."),
         ],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[ToolTypes.Portal, portal_field] = default,
     ) -> dict[str, Any]:
         checked = []
 
@@ -349,7 +355,7 @@ def create_server(keys=None):
     def projudi_download_document(
         process_number: Annotated[str, number_field],
         document_id: Annotated[str, Field(min_length=1, description="Numeric document id.")],
-        portal: Annotated[Portal, portal_field] = default,
+        portal: Annotated[ToolTypes.Portal, portal_field] = default,
     ) -> dict[str, Any]:
         checked = []
 
@@ -369,7 +375,19 @@ def create_server(keys=None):
 
     listed = tuple(key for key in LISTS if key in keys)
     if listed:
-        Listed = Literal[listed]  # noqa: N806 - a type built from the configured portals
+
+        class ListTypes:
+            if TYPE_CHECKING:
+                type Portal = str
+                type Intimation = str
+                type Process = str
+                type Hearing = str
+            else:
+                Portal = Literal[listed]
+                Intimation = Literal[tuple(tjam.INTIMATION_LISTS)]
+                Process = Literal[tuple(tjam.PROCESS_LISTS)]
+                Hearing = Literal[tuple(tjam.HEARING_SITUATIONS)]
+
         desk_pages = Field(
             ge=1,
             le=MAX_PAGES,
@@ -417,9 +435,9 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_intimacoes(
-            portal: Annotated[Listed, portal_field] = listed[0],
+            portal: Annotated[ListTypes.Portal, portal_field] = listed[0],
             lists: Annotated[
-                list[Literal[tuple(tjam.INTIMATION_LISTS)]] | None,
+                list[ListTypes.Intimation] | None,
                 Field(
                     description=(
                         "Desk-list portals: menu lists to read (JSON list); default the Mesa do advogado (items) "
@@ -454,9 +472,9 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_processes(
-            portal: Annotated[Listed, portal_field] = listed[0],
+            portal: Annotated[ListTypes.Portal, portal_field] = listed[0],
             situation: Annotated[
-                Literal[tuple(tjam.PROCESS_LISTS)] | None,
+                ListTypes.Process | None,
                 Field(description="Desk-list portals: situation list; default 'ativos'."),
             ] = None,
             instances: Annotated[list[Literal["1", "2"]] | None, desk_instances] = None,
@@ -484,9 +502,9 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_audiencias(
-            portal: Annotated[Listed, portal_field] = listed[0],
+            portal: Annotated[ListTypes.Portal, portal_field] = listed[0],
             situation: Annotated[
-                Literal[tuple(tjam.HEARING_SITUATIONS)] | None,
+                ListTypes.Hearing | None,
                 Field(description="Desk-list portals: 'aguardando' (default) or 'movimentadas'."),
             ] = None,
             instances: Annotated[list[Literal["1", "2"]] | None, desk_instances] = None,
@@ -514,7 +532,7 @@ def create_server(keys=None):
             annotations=READ_ONLY,
         )
         def projudi_list_movimentacoes(
-            portal: Annotated[Listed, portal_field] = listed[0],
+            portal: Annotated[ListTypes.Portal, portal_field] = listed[0],
             maxPages: Annotated[
                 int | None, Field(ge=1, le=MAX_PAGES, description="Pages of 20 rows; default 10.")
             ] = None,  # noqa: N803 - same name as the other list tools

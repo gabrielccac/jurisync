@@ -34,6 +34,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
+from typing import cast
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from curl_cffi import requests
@@ -122,7 +123,7 @@ class Page:
 
 @dataclass
 class Session:
-    http: object
+    http: requests.Session
     portal: object
     route: str
     home: Page
@@ -432,7 +433,7 @@ def _unframe(http, portal, page):
     soup = parsers.soup_of(page.html)
     for frame in soup.find_all(["frame", "iframe"], src=True):
         try:
-            url = urljoin(page.url, frame["src"])
+            url = urljoin(page.url, cast(str, frame["src"]))
             require_jpe(portal, url)
         except (UnsafeUrlError, ValueError):
             continue  # The shell can embed unrelated frames, such as banners, with external or invalid URLs.
@@ -482,7 +483,8 @@ def login(portal_key=PORTAL, *, http_factory=requests.Session, clock=time.time, 
 
 def _own_login(http, portal, html, page_url, username, password):
     form = parsers.login_form(html)
-    action = require_jpe(portal, urljoin(page_url, form.get("action")))
+    assert form is not None  # login() verified the login page
+    action = require_jpe(portal, keycloak.resolve_form_action(form, page_url))
     response = _send(
         http, portal, "POST", action, data={"j_username": username, "j_password": password}, referer=page_url
     )
@@ -543,7 +545,7 @@ def _sso_login(http, portal, html, page_url, username, password, account, *, clo
     form = parsers.sso_form(html)
     if form is None:
         raise JpeError("JPe login page has no PDPJ button (formLoginSSO)")
-    action = require_jpe(portal, urljoin(page_url, form.get("action")))
+    action = require_jpe(portal, keycloak.resolve_form_action(form, page_url))
     # The page's script fills origemURL with the page address on load (``window.location.href``); the servlet builds
     # the SSO redirect_uri from it, and posted empty it sends a relative one (seen live 23/11/2026).
     fields = {element.get("name"): "" for element in form.find_all("input") if element.get("name")}
@@ -563,7 +565,7 @@ def _sso_login(http, portal, html, page_url, username, password, account, *, clo
     login_form = parsers.soup_of(sso_html).find("form", id=form_id)
     if login_form is None or not login_form.get("action"):
         raise JpeError("PDPJ SSO page has no login form")
-    login_url = check(urljoin(response.url, login_form["action"]))
+    login_url = check(keycloak.resolve_form_action(login_form, response.url))
     response = _send(
         http, portal, "POST", login_url, check=check, referer=response.url,
         data=credentials_form(username, password, form_id),
@@ -588,7 +590,7 @@ def _sso_login(http, portal, html, page_url, username, password, account, *, clo
         button="Validar",
         attempts=1,
         first=lambda account: fresh_code(account, clock=clock, sleep=sleep),
-        final=None,  # the HTTP status of the answer decides (post_code), not a form left in its body
+        final=False,  # the HTTP status of the answer decides (post_code), not a form left in its body
     )
     response = _follow(http, portal, response, check=check)
     landing = response_html(response)
@@ -623,7 +625,7 @@ def fetch_file(session, page, element):
     The control may answer the file itself, or a page/Ajax fragment that frames or pops up the file's URL; that URL
     is fetched (at most twice, on the JPe host only).
     """
-    response = click(session, page, element, kind="download", stream=True, ignore_text=True)
+    response = cast(requests.Response, click(session, page, element, kind="download", stream=True, ignore_text=True))
     try:
         for _ in range(3):
             if response.status_code in REDIRECTS:

@@ -24,6 +24,7 @@ there the password always goes to ``index.php``.
 """
 
 import re
+from typing import cast
 from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -50,7 +51,7 @@ class NotClassicLogin(Exception):
 
 
 def _has_field(text, name):
-    return BeautifulSoup(text, "html.parser").find(attrs={"name": name}) is not None
+    return BeautifulSoup(text, "html.parser").find(None, {"name": name}) is not None
 
 
 def _has_login_form(text):
@@ -61,7 +62,10 @@ def _has_login_form(text):
     """
     soup = BeautifulSoup(text, "html.parser")
     return all(
-        any(field.get("type", "text").lower() != "hidden" for field in soup.find_all("input", attrs={"name": name}))
+        any(
+            cast(str, field.get("type", "text")).lower() != "hidden"
+            for field in soup.find_all("input", attrs={"name": name})
+        )
         for name in ("txtUsuario", "pwdSenha")
     )
 
@@ -103,7 +107,7 @@ def _captcha_step(session, response, config, signer_factory, trail):
     answers = 0
     for _ in range(MAX_CAPTCHA_PICTURES):
         soup = BeautifulSoup(response.text, "html.parser")
-        field = soup.find(attrs={"name": CAPTCHA_FIELD})
+        field = soup.find(None, {"name": CAPTCHA_FIELD})
         if field is None:
             return response
         if answers >= MAX_CAPTCHA_ANSWERS:

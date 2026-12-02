@@ -43,6 +43,7 @@ import math
 import re
 import urllib.parse
 import weakref
+from typing import cast
 
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
@@ -158,7 +159,9 @@ def menu_entries(html):
 class TjamAdapter(legacy.LegacyAdapter):
     flavor = "legacy-local"
     refresh_path = DESK
-    logged_in = staticmethod(is_logged_in_page)
+
+    def logged_in(self, html):
+        return is_logged_in_page(html)
 
     def _state(self, session):
         try:
@@ -185,7 +188,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         if page.status_code != 200 or form is None or salt is None:
             raise base.ProjudiParseError("TJAM login page has no login form or salt")
         # The action keeps ``;jsessionid`` and ``_tj`` exactly as the page wrote them; only its target is validated.
-        action = urllib.parse.urljoin(page.url, form.get("action") or "")
+        action = urllib.parse.urljoin(page.url, cast(str, form.get("action") or ""))
         require_url(
             legacy.strip_path_params(action),
             hosts={config.host},
@@ -428,7 +431,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         form = legacy.soup(html).find("form", attrs={"name": SEARCH_FORM})
         if form is None:
             raise base.ProjudiParseError("Projudi search page has no process search form")
-        action = legacy.strip_path_params(urllib.parse.urljoin(url, form.get("action") or ""))
+        action = legacy.strip_path_params(urllib.parse.urljoin(url, cast(str, form.get("action") or "")))
         data = {**legacy.hidden_fields(form), "filtroAdvogado": "qualquerAdvogado", **fields}
         result_url, result = self._load_page(session, portal, action, "POST", "process search", data=data)
         return result, result_url
@@ -517,7 +520,7 @@ class TjamAdapter(legacy.LegacyAdapter):
         form = legacy.soup(page).find("form", id="processoForm")
         if form is None:
             return None
-        action = legacy.strip_path_params(urllib.parse.urljoin(page_url, form.get("action") or ""))
+        action = legacy.strip_path_params(urllib.parse.urljoin(page_url, cast(str, form.get("action") or "")))
         base.require_portal_url(config, action)
         fields = {**legacy.hidden_fields(form), "selectedIcon": tab}
         response = self.request(session, portal, "POST", action[len(config.base_url) :], data=fields)

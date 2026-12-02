@@ -4,6 +4,7 @@ import hashlib
 import html
 import logging
 import re
+from typing import cast
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -45,7 +46,7 @@ def _wrapper_implementation(wrapper, wrapper_url):
     soup = BeautifulSoup(wrapper, "html.parser")
     iframe = soup.select_one("#conteudoIframe[src]")
     if iframe:
-        return urljoin(wrapper_url, html.unescape(iframe["src"]))
+        return urljoin(wrapper_url, html.unescape(cast(str, iframe["src"])))
     match = re.search(
         r"(?:https?://[^\"'\s]+)?controlador\.php\?acao=acessar_documento_implementacao[^\"'\s<]+",
         html.unescape(wrapper.decode("iso-8859-1", "ignore")),

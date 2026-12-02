@@ -7,6 +7,7 @@ guia's generation write to the portal. Only the actions below enter the allowlis
 """
 
 import re
+from typing import cast
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
@@ -81,7 +82,8 @@ def parse_messages(html):
         return None
     checked = form.select_one('input[name="rdoFiltro"][checked]')
     current = form.select_one('input[name="hdnInfraPaginaAtual"]')
-    page = int(current["value"]) if current and str(current.get("value", "")).isdigit() else 0
+    value = str(current.get("value", "")) if current else ""
+    page = int(value) if value.isdigit() else 0
     found = {"filter": checked.get("value") if checked else None, "page": page, "pages": _pager_pages(soup)}
     table = soup.select_one("table.infraTable")
     if table is None:
@@ -130,13 +132,17 @@ def list_messages(status="unread", page=0, offset=0, *, session, panel_html, pan
         form = _message_form(body)
         fields = [(name, value) for name, value in form_fields(form) if name != "rdoFiltro"]
         fields.append(("rdoFiltro", MESSAGE_FILTERS["read"]))
-        body = _read(session, "POST", urljoin(url, form["action"]), MESSAGES_ACTION, portal=portal, data=fields)
+        body = _read(
+            session, "POST", urljoin(url, cast(str, form["action"])), MESSAGES_ACTION, portal=portal, data=fields
+        )
     if page:
         # The pager (infraAcaoPaginar) posts the list form again with the page wanted.
         form = _message_form(body)
         fields = [(name, value) for name, value in form_fields(form) if name != "hdnInfraPaginaAtual"]
         fields.append(("hdnInfraPaginaAtual", str(page)))
-        body = _read(session, "POST", urljoin(url, form["action"]), MESSAGES_ACTION, portal=portal, data=fields)
+        body = _read(
+            session, "POST", urljoin(url, cast(str, form["action"])), MESSAGES_ACTION, portal=portal, data=fields
+        )
     parsed = parse_messages(body)
     if parsed is None:
         raise PortalError("unsupported_messages_layout: the message list does not have the expected columns")
@@ -194,11 +200,12 @@ def parse_paradas(html):
     for table in form.select("table.infraTable"):
         outage = _column_index(table, _PARADA_COLUMNS)
         suspension = _column_index(table, _SUSPENSAO_COLUMNS)
-        if outage is None and suspension is None:
+        columns = outage or suspension
+        if columns is None:
             return None
         for row in _rows(table):
             cells = [text(cell) for cell in row.find_all("td", recursive=False)]
-            if len(cells) <= max(outage or suspension):
+            if len(cells) <= max(columns):
                 return None
             if outage is not None:
                 reason, extended, start, end = (cells[index] for index in outage)
@@ -215,10 +222,11 @@ def parse_paradas(html):
                     )
                 )
             else:
-                date, kind = (cells[index] for index in suspension)
+                date, kind = (cells[index] for index in columns)
                 suspensoes.append(iso_dates({"date": date, "type": kind}, "date"))
     counter = form.select_one('input[name="hdnInfraNroItens"]')
-    total = int(counter["value"]) if counter and str(counter.get("value", "")).isdigit() else None
+    value = str(counter.get("value", "")) if counter else ""
+    total = int(value) if value.isdigit() else None
     return {
         "paradas": paradas,
         "suspensoes": suspensoes,
@@ -363,7 +371,9 @@ def _consult_request(html, selector, page_url):
     action.
     """
     form = BeautifulSoup(html, "html.parser").select_one(selector)
-    button = form.select_one('[name="sbmConsultar"]') if form is not None else None
+    if form is None:
+        return None
+    button = form.select_one('[name="sbmConsultar"]')
     if button is None:
         return None
     fields = [
@@ -374,7 +384,7 @@ def _consult_request(html, selector, page_url):
         ("hdnIdGuia", ""),
         ("sbmConsultar", button.get("value") or text(button) or "Consultar"),
     ]
-    return urljoin(page_url, form.get("action") or page_url), fields
+    return urljoin(page_url, cast(str, form.get("action")) or page_url), fields
 
 
 def list_custas(kind="custas", *, session, panel_html, panel_url, portal):

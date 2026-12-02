@@ -12,6 +12,7 @@ import re
 import sys
 import warnings
 from contextlib import contextmanager, redirect_stdout
+from typing import cast
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
@@ -455,7 +456,7 @@ def main():
                 inventory=args.inventory,
             )
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    if not result.get("success"):
+    if not cast(dict[str, object], result).get("success"):
         raise SystemExit(1)
 
 

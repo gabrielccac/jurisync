@@ -175,10 +175,13 @@ def parse_movement_files(content):
         hash_value = str(item.get("hash") or "")
         if not DOCUMENT_ID.fullmatch(identifier) or not DOCUMENT_HASH.fullmatch(hash_value):
             raise ProjudiParseError("Projudi movement file has no usable id and hash")
-        try:
-            released = int(item.get("AcessoUsuario")) >= int(item.get("AcessoArquivo"))
-        except (TypeError, ValueError):
-            released = None
+        user_level, file_level = item.get("AcessoUsuario"), item.get("AcessoArquivo")
+        released = None
+        if user_level is not None and file_level is not None:
+            try:
+                released = int(user_level) >= int(file_level)
+            except (TypeError, ValueError):
+                pass
         files.append(
             {
                 "id": identifier,

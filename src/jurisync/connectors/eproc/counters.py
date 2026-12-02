@@ -1,6 +1,7 @@
 """The lawyer panel's counters (eproc_list_counters): the ajax fieldsets and each instance's citações/intimações."""
 
 import json
+from typing import cast
 from urllib.parse import urljoin
 
 from jurisync import portals
@@ -144,7 +145,7 @@ def _instance(session, entry, base, *, portal):
     found = {"instance": entry["instance"], "label": entry["label"] or entry["instance"], "current": entry["current"]}
     body = _ajax(session, urljoin(base, entry["url"]), portal=portal)
     try:
-        results = (json.loads(body).get("usuarios") or [{}])[0].get("resultados") or {}
+        results = (json.loads(cast(str, body)).get("usuarios") or [{}])[0].get("resultados") or {}
     except (TypeError, ValueError, AttributeError, IndexError):
         return {**found, "counters": {}, "error": "the portal did not answer this instance"}
     counters = {}

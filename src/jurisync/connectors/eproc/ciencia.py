@@ -24,8 +24,10 @@ block names the requested documents that belong to the pending event.
 """
 
 import re
+from typing import Any, NotRequired
 
 from jurisync.core.ciencia import GIVEN, NONE, PENDING, UNKNOWN, report
+from jurisync.core.contracts import Ciencia
 
 # The queues of ``client.QUEUE_KINDS`` that list citações/intimações still waiting for ciência.
 PENDING_QUEUES = ("pending", "pending_urgent", "pending_agreement", "art334")
@@ -188,6 +190,11 @@ def _deadline_days(notices, markers):
     return days.pop() if len(days) == 1 else None
 
 
+class _EprocCiencia(Ciencia):
+    eventos: NotRequired[list[dict[str, Any]]]
+    documentosDaIntimacao: NotRequired[list[str]]
+
+
 def notice(process_number, document_ids, *, notices, problem, events, events_complete):
     """The ``ciencia`` block of a read that opened ``document_ids`` (``None``: no document was opened).
 
@@ -233,12 +240,12 @@ def notice(process_number, document_ids, *, notices, problem, events, events_com
             f"Este processo ({process_number}) tem intimação aguardando ciência ({shown}); nenhum documento foi "
             f"aberto, mas abrir os documentos dele pode registrar a ciência e iniciar {deadline}."
         )
-    block = report(
-        GIVEN if opened else PENDING, aviso, [{key: row.get(key) for key in QUEUE_FIELDS} for row in notices]
-    )
+    detailed: _EprocCiencia = {
+        **report(GIVEN if opened else PENDING, aviso, [{key: row.get(key) for key in QUEUE_FIELDS} for row in notices])
+    }
     if markers:
-        block["eventos"] = markers
+        detailed["eventos"] = markers
     tied = tied_documents(events, markers) if opened and events_complete else None
     if tied is not None:
-        block["documentosDaIntimacao"] = sorted({str(identifier) for identifier in document_ids} & tied)
-    return block
+        detailed["documentosDaIntimacao"] = sorted({str(identifier) for identifier in document_ids} & tied)
+    return detailed

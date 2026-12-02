@@ -5,6 +5,7 @@ import logging
 import time
 import urllib.parse
 from http.cookiejar import Cookie
+from typing import cast
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -142,7 +143,7 @@ def panel_link(html, page_url):
     for name in ("painel_adv_listar", "painel_advogado_listar"):
         link = soup.select_one(f'a[href*="acao={name}"]')
         if link:
-            return urllib.parse.urljoin(page_url, html_lib.unescape(link["href"]))
+            return urllib.parse.urljoin(page_url, html_lib.unescape(cast(str, link["href"])))
     return None
 
 

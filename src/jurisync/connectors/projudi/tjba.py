@@ -30,6 +30,7 @@ Safety rules:
 """
 
 import re
+from typing import cast
 
 from curl_cffi import requests
 
@@ -92,7 +93,7 @@ def second_factor_form(html):
         if form.get("name") in ("formLogin", "formConsultaPublica"):
             continue
         for field in form.find_all("input"):
-            if field.get("type", "text").lower() in ("text", "number", "tel") and OTP_FIELD.search(
+            if cast(str, field.get("type", "text")).lower() in ("text", "number", "tel") and OTP_FIELD.search(
                 f"{field.get('name', '')} {field.get('id', '')}"
             ):
                 return True

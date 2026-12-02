@@ -23,6 +23,7 @@ A session the portal dropped answers 200 "Problema no pedido ... Usuário invál
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from typing import cast
 
 from bs4 import BeautifulSoup
 
@@ -105,6 +106,7 @@ def _dje_items(fieldset, now):
             raise ProjudiParseError("Projudi Diário intimation row has no pendência id or process number")
         movement, moved_at = _movement(clean(cells[2]))
         link = cells[1].find("a", href=DIARIO_PROCESS_LINK)
+        linked = DIARIO_PROCESS_LINK.match(cast(str, link["href"])) if link else None
         published = clean(cells[3])
         publication = parse_date(published)
         items.append(
@@ -117,7 +119,7 @@ def _dje_items(fieldset, now):
                 "deadline": clean(cells[4]),
                 "awaitingPublication": publication is None or publication > now,
                 "_key": key,
-                "_id": DIARIO_PROCESS_LINK.match(link["href"]).group(1) if link else None,
+                "_id": linked.group(1) if linked else None,
             }
         )
     footer = QUANTITY.search(clean(fieldset.find("tfoot") or ""))
@@ -135,10 +137,10 @@ def _portal_items(block):
     items = []
     for row in _data_rows(block):
         text = clean(row)
-        key = process_key(text)
-        if key is not None:
-            number = (CNJ_NUMBER.search(text) or SHORT_NUMBER.search(text)).group(0)
-            items.append({"process": number, "text": text[:300], "_key": key})
+        match = CNJ_NUMBER.search(text) or SHORT_NUMBER.search(text)
+        if match:
+            key = int(match.group(1)), int(match.group(2))
+            items.append({"process": match.group(0), "text": text[:300], "_key": key})
     return items
 
 
@@ -157,7 +159,7 @@ def parse_home(html, now=None):
         if not _legend(fieldset).startswith("Processos Ativos"):
             continue
         for link in fieldset.find_all("a", href=True):
-            href = link["href"].strip()
+            href = cast(str, link["href"]).strip()
             match = CATEGORY_LINK.match(href)
             row = link.find_parent("tr")
             count = clean(link)
@@ -261,7 +263,7 @@ def parse_process_list(html):
             if role is not None and name is not None:
                 parties.append({"role": clean(role), "name": clean(name)})
         dated = next((clean(c) for c in cells if c is not parties_cell and DATE.search(clean(c))), "")
-        opened = PROCESS_ID.search(row.get("onclick") or "")
+        opened = PROCESS_ID.search(cast(str, row.get("onclick") or ""))
         rows.append({"number": number, "parties": parties, "distributedAt": dated, "_id": opened and opened.group(1)})
     return rows, int(total.group(1)) if total else None
 
