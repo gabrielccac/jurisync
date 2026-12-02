@@ -399,3 +399,70 @@ def test_the_pjejt_pauta_of_trt5_trt1_and_trt20_reads_the_same_api_on_both_degre
     result = audiencias.read_pauta(session, portal, "2026-12-01", "2027-02-28")
     assert (result["portal"], result["returned"], result["complete"]) == (portal, 1, True)
     assert [path for path, _ in session.calls] == ["/pje-comum-api/api/pauta-usuarios-externos"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Una não telepresencial", "Instrução - nao virtual", "Inicial NÃO por videoconferência", "Una não é virtual"],
+)
+def test_a_pjejt_hearing_type_that_denies_being_remote_is_not_virtual(name):
+    from jurisync.connectors.pje import kz_search
+
+    row = {**KZ_PAUTA_ROW, "tipo": {"descricao": name, "isVirtual": False}, "urlAudienciaVirtual": None}
+    assert kz_search.parse_hearing(row)["virtual"] is False
+
+
+def test_a_blank_room_link_is_no_link_and_does_not_make_the_hearing_virtual():
+    from jurisync.connectors.pje import kz_search
+
+    row = {**KZ_PAUTA_ROW, "tipo": {"descricao": "Una", "isVirtual": False}, "urlAudienciaVirtual": "   "}
+    item = kz_search.parse_hearing(row)
+    assert (item["virtual"], item["linkSalaVirtual"]) == (False, None)
+
+
+class KzResponses(KzSession):
+    """A KZ session answering each pauta page with the given Response (the token as ``KzSession``)."""
+
+    def get(self, url, params=None, **kwargs):
+        if url.endswith("/token/refresh"):
+            return super().get(url, params, **kwargs)
+        self.calls.append((url.split("pje.trt7.jus.br", 1)[1], dict(params or {})))
+        return self.pages[params["numeroPagina"] - 1]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"codigoErro": "EXEMPLO"},
+        {"resultado": {"item": {}}},
+        {"resultado": ["linha"]},
+        {"totalRegistros": 3, "resultado": None},
+    ],
+)
+def test_a_pjejt_pauta_page_without_a_list_of_hearings_is_an_error_not_an_empty_pauta(body):
+    from tests.connectors.pje.test_pje_kz import Response
+
+    with pytest.raises(RuntimeError, match="PJe pauta de audiência"):
+        audiencias.read_pauta(KzResponses([Response(body=body)]), "trt7-1g", "2026-11-30", "2027-02-28")
+
+
+def test_a_pjejt_pauta_counting_no_row_may_leave_resultado_out():
+    from tests.connectors.pje.test_pje_kz import Response
+
+    session = KzResponses([Response(body={"totalRegistros": 0, "qtdPaginas": 0, "resultado": None})])
+    result = audiencias.read_pauta(session, "trt7-1g", "2026-11-30", "2027-02-28")
+    assert (result["total"], result["returned"], result["complete"]) == (0, 0, True)
+
+
+def test_a_pjejt_pauta_answering_204_is_empty_on_the_first_page_and_ends_on_a_later_one():
+    from tests.connectors.pje.test_pje_kz import Response
+
+    empty = Response(204, None, text="")
+    result = audiencias.read_pauta(KzResponses([empty]), "trt7-1g", "2026-11-30", "2027-02-28")
+    assert (result["success"], result["total"], result["items"], result["complete"]) == (True, 0, [], True)
+
+    first = Response(body={"pagina": 1, "qtdPaginas": 3, "totalRegistros": 3, "resultado": [KZ_PAUTA_ROW]})
+    session = KzResponses([first, empty, first])
+    result = audiencias.read_pauta(session, "trt7-1g", "2026-11-30", "2027-02-28")
+    assert (result["returned"], result["total"], result["complete"]) == (1, 3, False)
+    assert [params["numeroPagina"] for _, params in session.calls] == [1, 2]

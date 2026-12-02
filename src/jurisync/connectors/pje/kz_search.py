@@ -38,12 +38,14 @@ def _side(polo):
 
 # The pauta's ``tipo.isVirtual`` is false for every type, even "Inicial por videoconferência" with a Zoom link (TRT15
 # fixture; TRT1 1G live, 02/12/2026), while the process list says true for the same hearing: the type's name and the
-# room link decide too.
+# room link decide too. A name that denies it ("não telepresencial") says nothing.
 REMOTE = re.compile(r"videoconfer|telepresencial|virtual", re.I)
+NOT_REMOTE = re.compile(r"\bn[aã]o\s+(?:(?:é|e|por|em)\s+)?(?:videoconfer\w*|telepresencial|virtual)", re.I)
 
 
-def _virtual(item, kind):
-    if kind.get("isVirtual") or item.get("urlAudienciaVirtual") or REMOTE.search(str(kind.get("descricao") or "")):
+def _virtual(kind, link):
+    name = NOT_REMOTE.sub(" ", _text(kind.get("descricao")))
+    if kind.get("isVirtual") or link or REMOTE.search(name):
         return True
     return kind.get("isVirtual")
 
@@ -59,6 +61,7 @@ def parse_hearing(item):
     kind = item.get("tipo") or {}
     status = item.get("statusDescricao") or item.get("status")
     sides = [side for side in (_side(item.get("poloAtivo")), _side(item.get("poloPassivo"))) if side]
+    link = _text(item.get("urlAudienciaVirtual")) or None
     return {
         "data": _date(start),
         "hora": _time(start) or None,
@@ -70,11 +73,34 @@ def parse_hearing(item):
         "partes": " X ".join(sides) or None,
         "orgaoJulgador": _text((process.get("orgaoJulgador") or {}).get("descricao")) or None,
         "tipo": _text(kind.get("descricao")) or None,
-        "virtual": _virtual(item, kind),
+        "virtual": _virtual(kind, link),
         "sala": _text(room.get("nome")) or None,
         "situacao": _text(status).lower() or None,
-        "linkSalaVirtual": item.get("urlAudienciaVirtual") or None,
+        "linkSalaVirtual": link,
     }
+
+
+def _pauta_page(response):
+    """``(total, pages, rows)`` of one answer of ``/pauta-usuarios-externos``; None for HTTP 204 (no rows).
+
+    A page is a dict with ``resultado``, a list of dicts; ``resultado`` may be absent or null only when
+    ``totalRegistros`` is 0. Anything else (an error object answered with 200, a list, a dict of rows) is an error,
+    never an empty pauta."""
+    if response.status_code == 204:
+        return None
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError("PJe pauta de audiência did not return JSON") from None
+    if not isinstance(data, dict):
+        raise RuntimeError("PJe pauta de audiência did not return a paged list")
+    rows = data.get("resultado")
+    if rows is None and data.get("totalRegistros") != 0:
+        raise RuntimeError("PJe pauta de audiência answered without resultado")
+    rows = rows or []
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RuntimeError("PJe pauta de audiência resultado is not a list of hearings")
+    return data.get("totalRegistros"), data.get("qtdPaginas") or 0, rows
 
 
 def read_pauta(session, portal, date_from, date_to, max_pages):
@@ -84,11 +110,12 @@ def read_pauta(session, portal, date_from, date_to, max_pages):
     items, total, pages, page = [], None, 1, 0
     while page < max_pages:
         page += 1
-        data = api.json("/pauta-usuarios-externos", {**params, "numeroPagina": page}, label="PJe pauta de audiência")
-        if not isinstance(data, dict):
-            raise RuntimeError("PJe pauta de audiência did not return a paged list")
-        total, pages = data.get("totalRegistros"), data.get("qtdPaginas") or 0
-        batch = data.get("resultado") or []
+        response = api.get("/pauta-usuarios-externos", {**params, "numeroPagina": page}, label="PJe pauta de audiência")
+        found = _pauta_page(response)
+        if found is None:  # HTTP 204: an empty pauta on the first page, the end of it on a later one
+            total = 0 if page == 1 else total
+            break
+        total, pages, batch = found
         items.extend(parse_hearing(item) for item in batch)
         # Without a count, the page count says where the pauta ends (TRT15 answered qtdPaginas 0 with a count of 1).
         if not batch or (len(items) >= total if total is not None else page >= pages):
