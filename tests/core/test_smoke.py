@@ -283,7 +283,6 @@ def test_no_registration_a_portal_down_and_an_unexpected_failure_stop_nothing():
     ("reason", "kind", "expected"),
     [
         ("credentials_refused", "account", "credencial recusada"),
-        ("password_expired", "account", "senha expirada"),
         ("blocked", "account", "credencial recusada"),
         ("otp_refused", "otp", "TOTP recusado"),
         ("certificate_refused", "certificate", "credencial recusada"),
@@ -723,3 +722,15 @@ def test_load_env_reads_the_shared_file(monkeypatch):
     monkeypatch.delenv("JURISYNC_CUSTOMER", raising=False)
     smoke.load_env("")
     assert calls == ["loaded"]
+
+
+def test_an_expired_password_stops_nothing():
+    """The portal accepted the password and asks for a new one: no refused attempt, so the run goes on."""
+    found = [
+        shared("tjrj-eproc-1g", "account:same", "host:a"),
+        shared("tjrj-eproc-2g", "account:same", "host:b"),
+        shared("trt5-1g", "host:c"),
+    ]
+    tried, results = run_with(found, {"tjrj-eproc-1g": LoginRejected("expired", reason="password_expired")})
+    assert tried == ["tjrj-eproc-1g", "tjrj-eproc-2g", "trt5-1g"]
+    assert results["tjrj-eproc-1g"].category == "senha expirada"

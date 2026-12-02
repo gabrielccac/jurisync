@@ -57,15 +57,16 @@ TOTP_PERIOD = 30
 WAITS = 3  # waits for a new authenticator window before a target is skipped (a clock that keeps moving back)
 # What a refusal burns: the kind of credential (``credential_ids``) that is not sent to another portal in this run.
 # "not_registered" burns nothing: the tribunal lacks the lawyer's registration, the credential itself was accepted.
+# "password_expired" burns nothing either: the portal accepted the password and only asks for a new one, so trying it
+# elsewhere is no refused attempt and cannot lock the account; the run goes on (tjrj-eproc, 02/12/2026).
 BURNS = {
     "credentials_refused": "account",
-    "password_expired": "account",
     "blocked": "account",
     "otp_refused": "otp",
     "certificate_refused": "certificate",
     "captcha": "host",
 }
-if set(BURNS) - {"captcha"} != set(REFUSALS) - {"not_registered"}:
+if set(BURNS) - {"captcha"} != set(REFUSALS) - {"not_registered", "password_expired"}:
     raise RuntimeError("Smoke credential policies must cover all login refusals (check BURNS against REFUSALS)")
 # The summary's categories, in the order shown, and the reasons each one gathers.
 CATEGORIES = {
