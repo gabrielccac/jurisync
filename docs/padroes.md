@@ -3,9 +3,6 @@
 Guia único de convenções para quem escreve conector, workflow ou código do core. Cada regra aqui tem uma checagem
 automática (lint ou teste) sempre que possível; a coluna "como é checado" diz qual. O molde executável de conector está
 em [`templates/connector/`](../templates/connector/README.md) e passa pelos mesmos testes que os conectores reais.
-As seções 4 a 7 entram em vigor por partes: os helpers do core e os testes-guarda que as aplicam (presets de
-annotations, modelo de erro, formato de resposta, logs estruturados) chegam nos próximos passos da F4, e cada um
-atualiza a tabela da seção 9.
 
 ## 1. Idioma
 
@@ -69,20 +66,10 @@ publicação e prazo correndo. Um expediente do PJe, uma intimação do Eproc, d
 advogado; o portal muda, a leitura não. Tucujuris, JPe e tjnet ainda não migraram: as listas saem no formato do
 portal (Tucujuris por `situacao` `naolidas`/`lidas`, JPe por status, tjnet com as colunas da página).
 
-Renomear uma tool mantém o nome antigo como alias em `jurisync.core.names`: aceito em `tools/call` (local e
+Renomear uma tool mantém o nome antigo em `jurisync.core.names.ALIASES`: aceito em `tools/call` (local e
 hospedado, inclusive na checagem de concessão de escrita), fora do `tools/list`. Remover um alias depende de decisão do
 Gabriel. Skills, plugins e docs são atualizados no mesmo PR da renomeação; relatórios de validação antigos ficam como
 estão (são registro do que rodou).
-
-Nomes trocados na F4 (o antigo continua funcionando): `pje_list_inbox` -> `pje_list_intimacoes`,
-`pje_list_expediente_counters` -> `pje_get_counters`, `pje_draft_write` -> `pje_fill_draft`, `pje_draft_delete` ->
-`pje_delete_draft`, `pje_draft_status` -> `pje_get_draft_status`, `pje_draft_inspect` -> `pje_get_draft`,
-`eproc_list_notices`, `projudi_list_intimations`, `stj_list_inbox` e `jpe_list_communications` ->
-`<portal>_list_intimacoes`, `stj_list_publications` -> `stj_list_publicacoes`, `djen_search_communications` ->
-`djen_search_comunicacoes`, `djen_get_certidao_text` -> `djen_read_certidao`, e no ADVBOX e no Juridiq os verbos
-que faltavam (`advbox_get_activity`, `advbox_get_lawsuit_report`, `advbox_list_task_filters`,
-`advbox_list_workflow_tasks`, `advbox_get_session`, `juridiq_search_lawsuits`) e `publicacoes` no lugar de
-`publications`. A tabela completa é `names.ALIASES`.
 
 ### Variáveis de ambiente
 
@@ -94,9 +81,7 @@ do TJRJ fica com `TJRJ_PJE_*` porque `TJRJ_1G` era do Eproc. Variável que não 
 
 Um prefixo antigo vai para `legacy_env_prefixes` e continua sendo lido; o atual vence quando os dois existem. Um
 `portals.toml` que ainda cita o nome antigo aceita o novo (`Portal.variable_names`), então nenhum escritório precisa
-mexer no `.env`. Na F4 mudaram `PJE_1G/2G` -> `TRF1_1G/2G`, `PJE_TRF3_*` -> `TRF3_*`, `PJE_TRF5_*` -> `TRF5_*`
-(`PJE_TRF5_*`, que serve todos os portais do TRF5, continua valendo), `TJMS_1G` -> `TJMS_EPROC_1G`,
-`TJRJ_1G/2G` -> `TJRJ_EPROC_1G/2G` e `TJBA_PROJUDI` -> `TJBA_PROJUDI_1G`.
+mexer no `.env`. Os prefixos legados aceitos estão em `portals.py`.
 
 O `.env.example` de um escritório sai do `portals.toml`: `jurisync-setup env-example <nome> --write`.
 
@@ -192,14 +177,9 @@ Helpers em `jurisync.core.responses`:
   conta todos os itens que atendem aos filtros, quando o portal informa a contagem ou a tool carrega a lista completa.
   Quando a contagem é desconhecida, `total` é `null`. `next` são os argumentos a
   trocar na mesma chamada, mantendo todos os outros como estavam, para ler o resto (`{"maxPages": 10}`), ou `null`
-  quando esta tool não lê mais. A chamada nova lê de novo desde a primeira página. Conector novo usa o envelope; os antigos migram
-  quando forem tocados, mantendo as chaves que as skills já leem. Já migradas: `pje_list_intimacoes`,
-  `pje_list_processes`, `eproc_list_intimacoes`, `eproc_list_processes` e as listas do menu do Eproc
-  (`eproc_list_mensagens`, `eproc_list_paradas`, `eproc_list_peticoes_preparadas`, `eproc_list_custas`), todas as
-  listas do e-SAJ (`esaj_list_intimacoes`, `esaj_list_messages`, `esaj_list_tasks`, `esaj_list_processes`,
-  `esaj_list_documents`, `esaj_search_processes`) e as listas do Projudi (`projudi_list_intimacoes`, `projudi_list_processes`,
-  `projudi_list_audiencias`; as linhas ficam nos grupos de antes, `lists`, `groups`, `categories`, `diario`, e o
-  envelope conta todas) e as do STJ (`stj_list_intimacoes`, `stj_list_processes`, `stj_list_publicacoes`).
+  quando esta tool não lê mais. A chamada nova lê de novo desde a primeira página. Conector novo usa o envelope.
+  Migre as listas antigas ao tocá-las, preservando as chaves que as skills já leem. Em listas agrupadas, preserve os
+  grupos existentes (no Projudi, `lists`, `groups`, `categories` e `diario`) e conte todas as linhas no envelope.
   `responses.ENVELOPE` é a frase curta da descrição; a regra inteira (`responses.ENVELOPE_RULE`) vai nas
   `instructions`.
 - **Descrições (JURI-37 S2):** cada descrição tem três blocos curtos, nesta ordem: o que a tool faz e quando usar
@@ -233,6 +213,15 @@ Helpers em `jurisync.core.responses`:
   menor), sem mudar o `structuredContent`.
 - Retorno de tool é um `dict` com `success`; texto vindo de portal leva o `notice` de evidência não confiável;
   toda tool que abre ato ou documento devolve o bloco `ciencia` (`core.ciencia.report`).
+
+Os blocos compartilhados de leitura usam os `TypedDict` de `core/contracts.py`, validados via `TypeAdapter`
+nos testes. Ao mudar esses contratos, `tools/list` ou rotas HTTP do hosted, rode `uv run python -m contracts.export`
+e inclua o diff de [`contracts/`](../contracts/README.md) no PR. Mudanças de rota ou contrato HTTP também exigem
+atualizar o OpenAPI.
+
+Escrita e protocolo usam os modelos Pydantic estritos de `core/filing.py`. O `FilingAdapter` liga o portal ao
+fluxo de protocolo, que exige aprovação verificável fora do loop autônomo. Use o `ArtifactStore` de
+`core/artifacts.py` para armazenar e recuperar anexos por tenant.
 
 ## 7. Logs
 
@@ -276,12 +265,16 @@ Passos para um conector novo:
 | Regra | Como é checado |
 |---|---|
 | Lint e formato | `ruff check`, `ruff format --check` no CI |
-| Logging com `%`-args, sem `print` de depuração | regras `G`, `LOG`, `T10` do ruff |
+| Código novo sem diagnósticos de tipo adicionais | `uv run basedpyright --baselinemode=lock` com `.basedpyright/baseline.json` |
+| Logging com `%`-args, sem `print` em código de biblioteca | regras `G`, `LOG`, `T10`, `T201` do ruff |
+| Sem acesso direto a `os.environ` em conectores | regra `TID251` do ruff |
 | `except Exception` só com motivo (`noqa: BLE001 - ...`) ou registrado | regra `BLE` do ruff |
 | Comprehensions e literais simples | regras `C4`, `PIE`, `ISC` do ruff |
 | Molde de conector válido | `tests/core/test_connector_template.py` |
 | Toda tool com `title` e preset; regra única da ciência | `tests/core/test_annotations.py` |
 | Orçamento, offset, JSON compacto (pior caso do `pje_read_documents`), envelope de lista e datas ISO | `tests/core/test_responses.py` |
+| Contratos MCP, HTTP e de resposta sincronizados com os snapshots | `tests/hosted/test_contract_snapshots.py` |
+| Blocos compartilhados de leitura validados via `TypeAdapter` | `tests/core/test_response_contracts.py` |
 | Nomes no vocabulário; todo alias aponta para uma tool listada e funciona | `tests/core/test_names.py` |
 | Prefixo de variável = chave do portal (ou exceção listada); nome antigo aceito; `.env.example` gerado passa no `check-customer` | `tests/core/test_env_names.py` |
 | Logs JSON com a chamada, código de erro no fim de cada chamada, sem argumentos | `tests/core/test_logs.py` |
