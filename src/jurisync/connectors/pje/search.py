@@ -13,6 +13,7 @@ import copy
 import re
 from html import unescape
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -48,7 +49,7 @@ DOWNLOAD_PATTERN = re.compile(
 
 
 def _control_id(element):
-    return element.get("id") or element.get("name")
+    return cast(str | None, element.get("id") or element.get("name"))
 
 
 def discover_controls(html):
@@ -64,7 +65,7 @@ def discover_controls(html):
         ids = jsf.ajax_ids(element)
         if (not element_id or not element_id.startswith("fPP:")) and not ids:
             continue
-        label = " ".join((element.get("value") or element.get_text(" ")).split()).casefold()
+        label = " ".join(cast(str, element.get("value") or element.get_text(" ")).split()).casefold()
         controls.append({"element": element, "id": element_id, "label": label, "ajax_ids": ids})
 
     # Search controls are either visible labels or a hidden action named by the
@@ -101,7 +102,9 @@ def post_ajax(session, payload, search_url):
 def select_control(html, process_id):
     soup = BeautifulSoup(unescape(html), "html.parser")
     for anchor in soup.select('a[onclick*="idProcessoSelecionado"]'):
-        if re.search(rf"idProcessoSelecionado['\"]?\s*:\s*{re.escape(process_id)}", anchor.get("onclick", "")):
+        if re.search(
+            rf"idProcessoSelecionado['\"]?\s*:\s*{re.escape(process_id)}", cast(str, anchor.get("onclick", ""))
+        ):
             return anchor.get("name") or anchor.get("id")
     raise RuntimeError("Process row found but its selection control was not found")
 
@@ -264,7 +267,7 @@ def _find_process(session, config, process_number, parts):
         "fPP": "fPP",
         "javax.faces.ViewState": state or "",
         "idProcessoSelecionado": process_id,
-        select_id: select_id,
+        cast(str, select_id): select_id,
         "ajaxSingle": select_id,
         "AJAX:EVENTS_COUNT": "2",
         "autoScroll": "",
@@ -290,7 +293,7 @@ def _read_detail(
     parts,
     raw_html_path,
     *,
-    page=None,
+    page: dict[str, Any] | None = None,
     ato_expediente=None,
     ato_text_limit=20000,
     max_pages=MAX_TIMELINE_PAGES,
@@ -315,6 +318,7 @@ def _read_detail(
                     "search_results": lookup["search_results"],
                     "timeline": [],
                 }
+        assert page is not None  # either a cached page or a successful detail read
         diagnostics = []
         try:
             expedientes, expedientes_complete = fetch_expedientes(session, page["html"], detail_url)
@@ -325,6 +329,7 @@ def _read_detail(
             diagnostics.append({"code": "expedientes_unavailable", "message": str(error)[:200]})
         if expedientes_complete:
             break  # a kept page whose tab no longer answers in full may have lost its ViewState: read it again
+    assert page is not None  # the loop always reads or reuses a detail page
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the Expedientes tab was not read in full"})
     _memo.remember(session, canonical_number, lookup, copy.deepcopy(page))

@@ -19,6 +19,7 @@ import re
 from contextlib import contextmanager
 from datetime import date
 from html import unescape
+from typing import cast
 
 from bs4 import BeautifulSoup
 
@@ -151,12 +152,15 @@ def parse_buckets(html):
     soup = BeautifulSoup(html, "html.parser")
     buckets = []
     for node in soup.find_all(id=BUCKET_ROW):
+        match = BUCKET_ROW.fullmatch(cast(str, node["id"]))
+        if match is None:
+            continue
         label = node.select_one(".nomeTarefa")
         count = node.select_one(".pull-right")
-        opener = next((a for a in node.find_all("a") if "A4J.AJAX.Submit" in a.get("onclick", "")), None)
+        opener = next((a for a in node.find_all("a") if "A4J.AJAX.Submit" in cast(str, a.get("onclick", ""))), None)
         buckets.append(
             {
-                "index": int(BUCKET_ROW.fullmatch(node["id"]).group(1)),
+                "index": int(match.group(1)),
                 "label": unescape(jsf.node_text(label)) if label else jsf.node_text(node),
                 "count": _count(jsf.node_text(count)) if count else 0,
                 "control": a4j_submit(opener["onclick"])[2].get("ajaxSingle") if opener else None,
@@ -189,22 +193,24 @@ def parse_tree(html, bucket):
     soup = BeautifulSoup(html, "html.parser")
     nodes, seen = [], set()
     for table in soup.find_all("table", class_="rich-tree-node"):
-        match = NODE_ID.match(table.get("id", ""))
+        match = NODE_ID.match(cast(str, table.get("id", "")))
         if (
             not match
             or table["id"] in seen
-            or not table["id"].startswith(f"formAbaExpediente:listaAgrSitExp:{bucket}:")
+            or not cast(str, table["id"]).startswith(f"formAbaExpediente:listaAgrSitExp:{bucket}:")
         ):
             continue
         seen.add(table["id"])
         parent_div = table.find_parent("div", class_="rich-tree-node-children")
         parent = (
-            parent_div["id"][: -len(":childs")] if parent_div and parent_div.get("id", "").endswith(":childs") else None
+            parent_div["id"][: -len(":childs")]
+            if parent_div and cast(str, parent_div.get("id", "")).endswith(":childs")
+            else None
         )
         inbox = table.find("a", id=re.compile(r":cxExItem$"))
         anchor = inbox or table.find("a", id=re.compile(r"::jNp$"))
         icon = table.find("i", title=True)
-        expander = table.find(attrs={"rich:onexpand": True})
+        expander = table.find(True, attrs={"rich:onexpand": True})
         flag = table.find("input", id=re.compile(r"NodeExpanded$"))
         label, count = _text_and_count(anchor) if anchor else ("", 0)
         badge = anchor.select_one(".pull-right") if anchor else None
@@ -234,7 +240,7 @@ def tree_state(html, bucket):
     state = {}
     prefix = f"formAbaExpediente:listaAgrSitExp:{bucket}:"
     for field in BeautifulSoup(html, "html.parser").find_all("input", attrs={"name": True}):
-        name = field["name"]
+        name = cast(str, field["name"])
         if name.startswith(prefix) and name.endswith(("NodeExpanded", ":input")):
             state[name] = field.get("value", "")
     return state
@@ -251,8 +257,8 @@ def list_fields(html):
     """The inbox's filter and header fields, as the browser sends them back with the pager."""
     fields = []
     for field in BeautifulSoup(html, "html.parser").find_all(["input", "select", "textarea"]):
-        name = field.get("name") or ""
-        kind = (field.get("type") or "").lower()
+        name = cast(str, field.get("name") or "")
+        kind = cast(str, field.get("type") or "").lower()
         if not name.startswith("formExpedientes") or name == "formExpedientes" or ROW_ID.search(name):
             continue
         if kind in {"button", "submit", "image", "reset"} or (
@@ -316,7 +322,9 @@ def parse_inbox(html):
     table = soup.find(id=f"{TABLE}:tb")
     rows = [parse_row(row) for row in table.find_all("tr", recursive=False)] if table else []
     total = jsf.TOTAL.search(soup.get_text(" "))
-    scroller = next((m.group(1) for m in (SCROLLER.match(e["id"]) for e in soup.find_all(id=True)) if m), None)
+    scroller = next(
+        (m.group(1) for m in (SCROLLER.match(cast(str, e["id"])) for e in soup.find_all(id=True)) if m), None
+    )
     active = soup.find("td", class_="rich-datascr-act")
     return {
         "rows": [row for row in rows if row["expedienteId"]],
@@ -336,7 +344,7 @@ def parse_inbox(html):
 # Some deployments add an eighth bucket: TJBA "Pendente de ciência pelo judiciário" (the pending rows, seen by who gives
 # the ciência), TJMT "Apenas pendentes de resposta" (rows whose ciência is given, deadline running or not) and TJMA
 # "Ciência vencida - aguardando cálculo do prazo"; the last two mix situations, so their rows are told apart too.
-BUCKET_SITUATIONS = (
+BUCKET_SITUATIONS: tuple[tuple[re.Pattern[str], intimacao.Situation | None], ...] = (
     (re.compile(r"ou de resposta|meus expedientes|apenas pendentes de resposta|ci[eê]ncia vencida", re.I), None),
     (re.compile(r"pendentes? de ci[eê]ncia", re.I), intimacao.AWAITING_CIENCIA),
     (re.compile(r"ci[eê]ncia dada", re.I), intimacao.RUNNING),
@@ -348,7 +356,7 @@ BUCKET_SITUATIONS = (
 PUBLISHED_CHANNEL = re.compile(r"di[aá]rio|djen", re.I)
 
 
-def bucket_situation(label):
+def bucket_situation(label) -> intimacao.Situation | None:
     """The situação every row of a bucket has, or None when the rows of the bucket differ (or it is not known)."""
     for pattern, situation in BUCKET_SITUATIONS:
         if pattern.search(label or ""):
@@ -356,7 +364,7 @@ def bucket_situation(label):
     return None
 
 
-def _awaiting(row):
+def _awaiting(row) -> intimacao.Situation:
     return (
         intimacao.AWAITING_PUBLICATION
         if PUBLISHED_CHANNEL.search(row.get("meio") or "")
@@ -364,7 +372,7 @@ def _awaiting(row):
     )
 
 
-def row_situation(row, bucket_label=None, today=None):
+def row_situation(row, bucket_label=None, today=None) -> intimacao.Situation:
     """The situação of one inbox row (``core.intimacao``): from its bucket when the bucket settles it, else its own."""
     situation = bucket_situation(bucket_label)
     if situation == intimacao.AWAITING_CIENCIA and row.get("ciencia"):
@@ -402,7 +410,7 @@ def with_situation(row, bucket_label=None, today=None):
     if "cienciaPendente" in row:
         # The agent decides by this flag: a row with its ciência date is never pending, one awaiting it always is.
         awaiting = situation in (intimacao.AWAITING_CIENCIA, intimacao.AWAITING_PUBLICATION)
-        shared["cienciaPendente"] = awaiting and not row.get("ciencia")
+        return {**row, **shared, "cienciaPendente": awaiting and not row.get("ciencia")}
     return {**row, **shared}
 
 
@@ -478,7 +486,9 @@ def expedientes_tab(html):
     header = soup.find(id="tabExpedientes_shifted")
     if not cell or not header or "rich-tabhdr-cell-active" in (cell.get("class") or []):
         return None
-    found = re.search(r"A4J\.AJAX\.Submit\(null,event,\{.*?'parameters':\{([^}]*)\}", header.get("onclick", ""))
+    found = re.search(
+        r"A4J\.AJAX\.Submit\(null,event,\{.*?'parameters':\{([^}]*)\}", cast(str, header.get("onclick", ""))
+    )
     if not found:
         return None
     parameters = dict(re.findall(r"'([^']+)':'([^']*)'", found.group(1)))
@@ -513,11 +523,11 @@ class Panel:
         self.html = response_html(response)
         self.state = jsf.view_state(self.html, "PJe panel")
         buckets = parse_buckets(self.html)
-        if not buckets and expedientes_tab(self.html):
+        if not buckets and (tab := expedientes_tab(self.html)):
             # TJBA (PJe 2.10) opens the panel on another tab: select Expedientes as its tab header does.
             body = [
                 ("AJAXREQUEST", "_viewRoot"),
-                *expedientes_tab(self.html).items(),
+                *tab.items(),
                 ("javax.faces.ViewState", self.state),
                 ("AJAX:EVENTS_COUNT", "1"),
             ]

@@ -10,6 +10,7 @@ import threading
 import time
 import weakref
 from contextlib import redirect_stdout
+from typing import Any, cast
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -163,7 +164,7 @@ def parse_push_items(html):
             continue
         onclick = " ".join(a.get("onclick", "") for a in row.find_all("a"))
         process_id = re.search(r"construirLogicaAcesso\((\d+)\)", onclick)
-        item = {"process_number": match.group(0)}
+        item: dict[str, Any] = {"process_number": match.group(0)}
         incident = INCIDENT_RE.match(" ".join(values)[match.end() :])
         if incident:
             item["incident"] = incident.group(0)
@@ -204,12 +205,14 @@ def parse_push_page(html, rows_returned=None, base_url="https://pje1g.trf1.jus.b
     base_path = urlsplit(base_url).path
     path_prefix = base_path.split("Push/", 1)[0] if "Push/" in base_path else "/"
     for element in soup.find_all(["a", "button", "input"]):
-        label = " ".join((element.get_text(" "), element.get("title", ""), element.get("aria-label", ""))).casefold()
+        label = " ".join(
+            (element.get_text(" "), cast(str, element.get("title", "")), cast(str, element.get("aria-label", "")))
+        ).casefold()
         if not any(marker in label for marker in ("próxim", "proxim", "next", "seguinte")):
             continue
         href = element.get("href")
         if href and href not in {"#", "javascript:void(0)"}:
-            _safe_url(urljoin(base_url, href), host=base_host, path_prefix=path_prefix)
+            _safe_url(urljoin(base_url, cast(str, href)), host=base_host, path_prefix=path_prefix)
         disabled = element.has_attr("disabled") or "disabled" in (element.get("class") or [])
         next_control = not disabled
         break

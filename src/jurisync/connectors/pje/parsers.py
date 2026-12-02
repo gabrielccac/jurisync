@@ -3,10 +3,10 @@
 import datetime
 import re
 from html import unescape
-from typing import NotRequired
+from typing import NotRequired, cast
 from urllib.parse import urljoin
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from jurisync.core import cnj
 from jurisync.core.contracts import Party
@@ -14,7 +14,9 @@ from jurisync.core.jsf import jsf_data, response_html  # noqa: F401 - the PJe mo
 
 SIDES = re.compile(r"\s+[Xx]\s+")
 AND_OTHERS = re.compile(r"\s+e outros(?:\s*\((\d+)\))?$", re.IGNORECASE)
-PARTY = re.compile(r"^(?P<name>.*?)(?:\s+-\s+(?:CPF|CNPJ):\s*(?P<taxId>[^()]*?))?(?:\s+\((?P<role>[^()]*)\))?$")
+PARTY = re.compile(
+    r"^(?P<name>.*?)(?:\s+-\s+(?:CPF|CNPJ):\s*(?P<taxId>[^()]*?))?(?:\s+\((?P<role>[^()]*)\))?$", re.DOTALL
+)
 POLES = {"active": "active", "passive": "passive", "other_interested": "other"}
 
 
@@ -67,6 +69,7 @@ def party_entries(groups):
     for group, entries in (groups or {}).items():
         for entry in entries:
             found = PARTY.match(entry)
+            assert found is not None  # the name group matches any entry, including line breaks
             party = {"pole": POLES.get(group, "other"), "role": found["role"], "name": found["name"].strip()}
             parties.append({**party, "taxId": found["taxId"].strip()} if found["taxId"] else party)
     return parties
@@ -124,9 +127,11 @@ def parse_process_details(html):
         key = clean_text(label.get_text(" "))
         siblings = []
         for sibling in label.next_siblings:
-            if getattr(sibling, "name", None) == "dt" and clean_text(sibling.get_text(" ")):
+            if not isinstance(sibling, Tag):
+                continue
+            if sibling.name == "dt" and clean_text(sibling.get_text(" ")):
                 break
-            if getattr(sibling, "name", None) == "dd":
+            if sibling.name == "dd":
                 if key == "Assunto" and sibling.find("li"):
                     siblings.extend(clean_text(item.get_text(" ")) for item in sibling.find_all("li"))
                     continue
@@ -220,7 +225,7 @@ def parse_search_results(html):
         cells = cells[offset - 1 :] if offset else [None, *cells]
         process_link = cells[1].find("a")
         process_id_match = re.search(r"idProcessoSelecionado['\"]?\s*:\s*(\d+)", str(row))
-        characteristic = cells[2].find(attrs={"title": True})
+        characteristic = cells[2].find(True, title=True)
         items.append(
             {
                 "process_id": process_id_match.group(1) if process_id_match else None,
@@ -327,21 +332,25 @@ def viewer_action(anchor):
 
 def parse_timeline(html, download_pattern, base_url):
     soup = BeautifulSoup(html, "html.parser")
-    dates = [node for node in soup.select("div.media.data") if node.select_one(".data-interna")]
+    dates = [(node, label) for node in soup.select("div.media.data") if (label := node.select_one(".data-interna"))]
     timeline = []
-    for date in dates:
+    for date, date_label in dates:
         movements = []
         for node in date.find_all_next("div"):
-            if node is not date and {"media", "data"}.issubset(node.get("class", [])):
+            classes = cast(list[str], node.get("class") or [])
+            if node is not date and {"media", "data"}.issubset(classes):
                 break
-            classes = node.get("class", [])
             if "media" not in classes or not any(item.startswith("tipo-") for item in classes):
                 continue
-            type_code = next((item.split("-", 1)[1] for item in classes if item.startswith("tipo-")), None)
+            type_code = next(item.split("-", 1)[1] for item in classes if item.startswith("tipo-"))
             labels = [clean_text(label.decode_contents()) for label in node.select("span.text-upper.texto-movimento")]
             icon = node.select_one(".media-left .icon-auto")
             origin_code = next(
-                (item for item in (icon.get("class", []) if icon else []) if item not in {"icon-auto", "tip-right"}),
+                (
+                    item
+                    for item in (cast(list[str], icon.get("class") or []) if icon else [])
+                    if item not in {"icon-auto", "tip-right"}
+                ),
                 None,
             )
             clock = node.select_one(".col-sm-12 small")
@@ -357,7 +366,7 @@ def parse_timeline(html, download_pattern, base_url):
                     "origin_code": origin_code,
                 }
             )
-        timeline.append({"date": clean_text(date.select_one(".data-interna").get_text(" ")), "movements": movements})
+        timeline.append({"date": clean_text(date_label.get_text(" ")), "movements": movements})
     return timeline
 
 

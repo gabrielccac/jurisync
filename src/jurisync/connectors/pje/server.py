@@ -8,7 +8,7 @@ import contextvars
 import json
 import threading
 from datetime import date, timedelta
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints
 
@@ -60,7 +60,10 @@ from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
-Portal = Annotated[Literal[portals.keys("pje")], Field(description=PORTAL_HELP)]
+if TYPE_CHECKING:
+    type Portal = str
+else:
+    Portal = Annotated[Literal[portals.keys("pje")], Field(description=PORTAL_HELP)]
 RunId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 DraftReadStage = Literal["classification", "subject-options", "pending"]
 DraftWriteStage = Literal[

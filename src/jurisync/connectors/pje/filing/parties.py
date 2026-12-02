@@ -1,6 +1,7 @@
 """Other parties: the party panel, public bodies (passive pole and other participants), and the attorney."""
 
 import re
+from typing import TYPE_CHECKING, cast
 
 from bs4 import BeautifulSoup
 
@@ -9,12 +10,17 @@ from jurisync.connectors.pje.filing.constants import UPDATE_URL
 from jurisync.connectors.pje.filing.parsing import action_in_form, has_identifier, name_matches
 from jurisync.connectors.pje.filing.payload import masked_cpf
 
+if TYPE_CHECKING:
+    from jurisync.connectors.pje.filing.client import DraftClient
+
 
 class PartiesMixin:
     def party_panel(self, draft_url):
-        return self.open_tab(draft_url, "tabPartes")
+        client = cast("DraftClient", self)
+        return client.open_tab(draft_url, "tabPartes")
 
     def _public_body(self, draft_url, body, *, role=None, panel=None):
+        client = cast("DraftClient", self)
         html = panel if panel is not None else self.party_panel(draft_url)
         panel_id = "poloPassivoDatalistDiv" if role is None else "outrosParticipantesDatalistDiv"
         panel = BeautifulSoup(html, "html.parser").find(id=panel_id)
@@ -29,7 +35,7 @@ class PartiesMixin:
             return {"alreadyAdded": True, "cnpjMatched": True}
         toolbar_id = "formVincularPoloPassivo" if role is None else "formVincularOutrosParticipantes"
         toolbar_action = "supResetarVincPartePP" if role is None else "supResetarVincParteOP"
-        html = self.submit(
+        html = client.submit(
             UPDATE_URL, html, jsf.form_fields(html, toolbar_id), action_in_form(html, toolbar_id, toolbar_action)
         )
         if role is not None:
@@ -38,20 +44,22 @@ class PartiesMixin:
             selector, role_value, _ = jsf.select_option(soup, "comboParticipacao", role)
             fields = jsf.form_fields(html, role_form)
             fields[selector["name"]] = role_value
-            html = self.submit(UPDATE_URL, html, fields, selector)
+            html = client.submit(UPDATE_URL, html, fields, selector)
         lookup_form = "preCadastroPessoaFisicaForm" if role is None else "preCadastroParticipantePessoaFisicaForm"
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, lookup_form)
         form = soup.find("form", id=lookup_form)
+        assert form is not None  # form_fields already checked that the form was rendered
         person_type = [
             element
             for element in form.find_all("input")
-            if (element.get("name") or "").endswith(":tipoPessoa") and element.get("value") == "J"
+            if cast(str, element.get("name") or "").endswith(":tipoPessoa") and element.get("value") == "J"
         ]
         public_body = [
             element
             for element in form.find_all("input")
-            if (element.get("name") or "").endswith("isOrgaoPublico1SelectOneRadio") and element.get("value") == "true"
+            if cast(str, element.get("name") or "").endswith("isOrgaoPublico1SelectOneRadio")
+            and element.get("value") == "true"
         ]
         if len(person_type) != 1 or len(public_body) != 1:
             raise RuntimeError("PJe did not render the public-body person options")
@@ -60,7 +68,7 @@ class PartiesMixin:
         fields[public_body[0]["name"]] = "true"
         fields[name["name"]] = body["search"]
         search = jsf.field(soup, "btnPesquisarOrgaoPublico")
-        html = self.submit(UPDATE_URL, html, fields, search)
+        html = client.submit(UPDATE_URL, html, fields, search)
         soup = BeautifulSoup(html, "html.parser")
         pages = 1
         slider = next(
@@ -88,17 +96,17 @@ class PartiesMixin:
             if page == pages or slider_id is None:
                 break
             fields[slider_id.group(1)] = str(page + 1)
-            html = self.submit(UPDATE_URL, html, fields, {"onchange": slider})
+            html = client.submit(UPDATE_URL, html, fields, {"onchange": slider})
             soup = BeautifulSoup(html, "html.parser")
         if row is None:
             raise RuntimeError("PJe public-body lookup did not return the requested CNPJ")
         links = row.find_all("a", onclick=True)
         if len(links) != 1:
             raise RuntimeError("PJe public-body result has no unique selection action")
-        html = self.submit(UPDATE_URL, html, fields, links[0])
+        html = client.submit(UPDATE_URL, html, fields, links[0])
         soup = BeautifulSoup(html, "html.parser")
         insert = jsf.field(soup, "btnInserirOrgPub")
-        html = self.submit(UPDATE_URL, html, fields, insert)
+        html = client.submit(UPDATE_URL, html, fields, insert)
         panel = BeautifulSoup(self.party_panel(draft_url), "html.parser").find(id=panel_id)
         if not present(panel):
             raise RuntimeError("PJe did not associate the public body with the draft")
@@ -111,6 +119,7 @@ class PartiesMixin:
         return self._public_body(draft_url, body, role=body["role"], panel=panel)
 
     def add_attorney(self, draft_url, attorney, panel=None):
+        client = cast("DraftClient", self)
         if (
             not all(attorney.get(key) for key in ("cpf", "name", "oabNumber", "oabState"))
             or attorney["oabState"] == jsf.NO_SELECTION
@@ -133,31 +142,31 @@ class PartiesMixin:
         if panel is not None and has_identifier(panel.get_text(" ", strip=True), attorney["cpf"]):
             raise RuntimeError("Draft attorney CPF is present with a different name or OAB")
         toolbar = "formVincularPoloAtivo"
-        html = self.submit(
+        html = client.submit(
             UPDATE_URL, html, jsf.form_fields(html, toolbar), action_in_form(html, toolbar, "supResetarVincRepPA")
         )
         soup = BeautifulSoup(html, "html.parser")
         role, value, _ = jsf.select_option(soup, "comboRepresentacao", "ADVOGADO")
         fields = jsf.form_fields(html, "formTipoRepresentacao")
         fields[role["name"]] = value
-        html = self.submit(UPDATE_URL, html, fields, role)
+        html = client.submit(UPDATE_URL, html, fields, role)
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, "preCadastroAdvogadoForm")
         cpf = jsf.field(soup, "preCadastroAdvogado_nrCPF")
         fields[cpf["name"]] = masked_cpf(attorney["cpf"])
         search = jsf.field(soup, "btnPesquisarAdvogado")
-        html = self.submit(UPDATE_URL, html, fields, search)
+        html = client.submit(UPDATE_URL, html, fields, search)
         soup = BeautifulSoup(html, "html.parser")
         name = jsf.field(soup, "dsNomeAdvogadoCivil")
         if not name_matches(name.get("value", ""), attorney["name"]):
             raise RuntimeError("PJe attorney lookup did not match the expected name")
         fields[name["name"]] = name["value"]
         confirm = jsf.field(soup, "btnConfirmarCadastro")
-        html = self.submit(UPDATE_URL, html, fields, confirm)
+        html = client.submit(UPDATE_URL, html, fields, confirm)
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, "formInserirRepresentanteProcesso")
         insert = jsf.field(soup, "btnInserirRepresentante")
-        self.submit(UPDATE_URL, html, fields, insert)
+        client.submit(UPDATE_URL, html, fields, insert)
         panel = BeautifulSoup(self.party_panel(draft_url), "html.parser").find(id="poloAtivoDatalistDiv")
         if not matches(panel):
             raise RuntimeError("PJe did not associate the attorney with the author")

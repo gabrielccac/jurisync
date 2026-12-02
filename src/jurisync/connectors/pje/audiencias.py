@@ -17,6 +17,7 @@ they are links, never followed, and every A4J parameter posted is checked agains
 
 import re
 from datetime import date
+from typing import cast
 
 from bs4 import BeautifulSoup
 
@@ -181,7 +182,7 @@ def parse_pauta(html):
         day, hour = _when(jsf.node_text(cells["data"])) if "data" in cells else (None, None)
         number = PROCESS.search(jsf.node_text(cells["processNumber"])) if "processNumber" in cells else None
         link = row.find("a", href=re.compile(r"ConsultaProcesso/Detalhe/"))
-        process_id = PROCESS_ID.search(link["href"]) if link else None
+        process_id = PROCESS_ID.search(cast(str, link["href"])) if link else None
         parties = cells.get("partes")
         items.append(
             {
@@ -213,7 +214,7 @@ def search_request(html, date_from, date_to):
     """(container, body) of the pauta's Pesquisar with the start-date interval, as the browser sends it."""
     soup = BeautifulSoup(html, "html.parser")
     button = soup.find(id=PAUTA_BUTTON)
-    if button is None or "A4J.AJAX.Submit" not in button.get("onclick", ""):
+    if button is None or "A4J.AJAX.Submit" not in cast(str, button.get("onclick", "")):
         raise RuntimeError("PJe pauta de audiência has no search form")
     form, container, parameters = jsf.a4j_submit(button["onclick"], label="PJe pauta")
     if form != PAUTA_FORM or parameters.get(PAUTA_BUTTON) != PAUTA_BUTTON:

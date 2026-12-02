@@ -10,6 +10,7 @@ import re
 import time
 import urllib.parse
 import uuid
+from typing import cast
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -338,7 +339,7 @@ def _submit_certificate(session, page, config, signer, mensagem):
     form = soup.find("form", id=keycloak.TRF_LOGIN_FORM) or soup.find("form", id=keycloak.LOGIN_FORM)
     if not form or not form.get("action"):
         raise RuntimeError(f"{config.tribunal} login form was not returned")
-    action = urllib.parse.urljoin(page.url, form["action"])
+    action = urllib.parse.urljoin(page.url, cast(str, form["action"]))
     require_allowed_url(action)
     return _submit_code(session, action, token)
 
@@ -389,7 +390,8 @@ def _login(session, config, account, signer, *, sleep=time.sleep, clock=time.tim
     if _authenticated(response, config.host, config.root):
         log.info("%s certificate login complete (no OTP asked) -> %s", config.key, url_shape(response.url))
         return session
-    if _otp_form(response) is None or not _otp_form(response).get("action"):
+    form = _otp_form(response)
+    if form is None or not form.get("action"):
         raise LoginFailed(
             f"{config.key}: the SSO did not advance after the certificate callback ({_page_shape(response)})",
             reason="unexpected",

@@ -257,7 +257,7 @@ def answer_otp(
     button=None,
     hidden=False,
     attempts=2,
-    pause=0,
+    pause: float | None = 0,
     first=None,
     then=None,
     refused=None,

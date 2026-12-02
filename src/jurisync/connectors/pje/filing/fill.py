@@ -5,13 +5,19 @@ the payload it worked from. A re-run skips phases whose fingerprint still matche
 re-reads everything instead.
 """
 
+from typing import TYPE_CHECKING, Any, cast
+
 from jurisync.connectors.pje.filing.checkpoint import now, phase_fingerprints
 from jurisync.connectors.pje.filing.payload import payload_subjects
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 
+if TYPE_CHECKING:
+    from jurisync.connectors.pje.filing.client import DraftClient
+
 
 class FillMixin:
     def fill_draft(self, checkpoint, payload, timeline=None, *, verify_all=False, save=None):
+        client = cast("DraftClient", self)
         timeline = timeline or StepTimeline(None, self, None)
         draft_url, draft_id = checkpoint["draftUrl"], checkpoint["draftId"]
         author = payload["author"]
@@ -32,20 +38,20 @@ class FillMixin:
         def draft_listing():
             if "row" not in found:
                 with timeline.step("find draft in Não Protocolados"):
-                    found["row"] = self._pending_row(draft_id, author["name"])
+                    found["row"] = client._pending_row(draft_id, author["name"])
             if found["row"] is None:
                 raise RuntimeError("The filled draft was not found in Não Protocolados")
             return found["row"]
 
         def subjects():
             with timeline.step("subjects"):
-                return self.add_subjects(draft_url, payload_subjects(payload))
+                return client.add_subjects(draft_url, payload_subjects(payload))
 
         def parties():
             out = {}
             panel = None
             with timeline.step("party panel"):
-                panel = self.party_panel(draft_url)
+                panel = client.party_panel(draft_url)
 
             def add(step, call, **details):
                 # A snapshot only answers "is it there?" until something is added; after that each item re-reads.
@@ -59,17 +65,19 @@ class FillMixin:
 
             out["author"] = add(
                 "author",
-                lambda p: self.add_author(draft_url, payload["authorCpf"], author["name"], author.get("address"), p),
+                lambda p: client.add_author(draft_url, payload["authorCpf"], author["name"], author.get("address"), p),
             )
             if "attorney" in payload:
-                out["attorney"] = add("attorney", lambda p: self.add_attorney(draft_url, payload["attorney"], p))
+                out["attorney"] = add("attorney", lambda p: client.add_attorney(draft_url, payload["attorney"], p))
             if "passive" in payload:
-                out["passive"] = add("passive body", lambda p: self.add_passive_body(draft_url, payload["passive"], p))
+                out["passive"] = add(
+                    "passive body", lambda p: client.add_passive_body(draft_url, payload["passive"], p)
+                )
             if "otherParticipants" in payload:
                 out["otherParticipants"] = [
                     add(
                         "other participant",
-                        lambda p, body=body: self.add_other_participant(draft_url, body, p),
+                        lambda p, body=body: client.add_other_participant(draft_url, body, p),
                         party=body.get("name"),
                     )
                     for body in payload["otherParticipants"]
@@ -78,7 +86,7 @@ class FillMixin:
 
         def characteristics():
             with timeline.step("characteristics"):
-                return self.save_characteristics(draft_url, payload["characteristics"])
+                return client.save_characteristics(draft_url, payload["characteristics"])
 
         def documents():
             def progress(states):
@@ -87,12 +95,15 @@ class FillMixin:
                 if save:
                     save(checkpoint)
 
-            return self.add_documents(draft_listing()["draftUrl"], payload["documents"], timeline, progress)
+            return client.add_documents(draft_listing()["draftUrl"], payload["documents"], timeline, progress)
 
         prints = phase_fingerprints(payload)
         added = phase("subjects", prints["subjects"], subjects)
-        single = "subject" in payload and isinstance(added, list)
-        result = {("subject" if "subject" in payload else "subjects"): added[0] if single else added}
+        result: dict[str, Any] = {
+            ("subject" if "subject" in payload else "subjects"): added[0]
+            if "subject" in payload and isinstance(added, list)
+            else added
+        }
         filled = phase("parties", prints["parties"], parties)
         result.update({"parties": filled} if filled.get("skipped") else filled)
         if "characteristics" in payload:
@@ -106,7 +117,7 @@ class FillMixin:
             expected += payload["documents"].get("supporting", [])
             with timeline.step("documents check"):
                 try:
-                    self._require_listed(self.review_documents(draft_listing()["draftUrl"]), expected)
+                    client._require_listed(client.review_documents(draft_listing()["draftUrl"]), expected)
                 except RuntimeError:
                     completed.pop("documents", None)  # the next run uploads what is missing
                     if save:

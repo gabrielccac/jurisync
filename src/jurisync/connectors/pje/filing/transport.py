@@ -2,6 +2,7 @@
 
 import time
 import uuid
+from typing import cast
 from urllib.parse import urlencode, urlsplit
 
 from bs4 import BeautifulSoup
@@ -24,13 +25,13 @@ class Transport:
         self.sleep = time.sleep
         self.retries = 0
 
-    def _repeat(self, call):
+    def _repeat(self, call) -> str:
         """Reads change nothing in PJe, so a timeout or a PJe error page is repeated after a short wait."""
 
         def counted(attempt, error):
             self.retries += 1
 
-        return retrying(call, sleep=lambda seconds: self.sleep(seconds), on_retry=counted)
+        return cast(str, retrying(call, sleep=lambda seconds: self.sleep(seconds), on_retry=counted))
 
     def get(self, url):
         def once():
@@ -127,7 +128,7 @@ class Transport:
         return self.ajax(UPDATE_URL, jsf.view_state(html), {}, "_viewRoot", {tab: tab, "ajaxSingle": tab}, retry=retry)
 
     @staticmethod
-    def _html(response):
+    def _html(response) -> str:
         if response.status_code != 200 or urlsplit(response.url).hostname != PORTAL.host:
             raise RuntimeError(f"PJe returned HTTP {response.status_code} outside the expected draft page")
         html = response_html(response)

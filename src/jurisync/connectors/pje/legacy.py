@@ -9,6 +9,7 @@ button of a row, which is not touched).
 """
 
 import re
+from typing import cast
 
 from bs4 import BeautifulSoup
 
@@ -43,7 +44,7 @@ def parse_tabs(html):
     """The panel's top tabs as (tab id, label, form id), Acervo included."""
     tabs = []
     for cell in _soup(html).select("td.rich-tab-header"):
-        ident = cell.get("id", "")
+        ident = cast(str, cell.get("id", ""))
         form = cell.find_parent("form")
         if ident.startswith("tabProcAdv") and ident.endswith("_lbl") and form is not None:
             tabs.append((ident[: -len("_lbl")], " ".join(cell.get_text().split()), form.get("id")))
@@ -54,7 +55,7 @@ def parse_buckets(html):
     """The toggle-panel buckets of an Intimações tab: (toggle id, label, count)."""
     buckets = []
     for header in _soup(html).select("div.rich-stglpanel-header"):
-        ident = header.get("id", "")
+        ident = cast(str, header.get("id", ""))
         match = HEADER.match(" ".join(header.get_text(" ").split()))
         if ident.endswith("_header") and match:
             buckets.append((ident[: -len("_header")], match.group("label"), int(match.group("count"))))
@@ -111,12 +112,12 @@ def _acervo_pages(session, config):
     url, html = _panel(session, config)
     yield "Pendentes de Manifestação", url, html
     general = _soup(html).find("td", id="idCaixa_lbl")
-    if general is not None and general.find_parent("form") is not None:
+    if general is not None and (form := general.find_parent("form")) is not None:
         html = _post(
             session,
             url,
             html,
-            general.find_parent("form").get("id"),
+            form.get("id"),
             {"idCaixa_server_submit": "idCaixa_server_submit"},
             f"{config.key} Acervo Geral",
         )

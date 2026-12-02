@@ -65,6 +65,11 @@ def test_parse_buckets_reads_fixed_buckets_and_their_controls():
     ]
 
 
+def test_parse_buckets_ignores_ids_that_only_end_with_a_bucket_id():
+    html = '<div id="outro:formAbaExpediente:listaAgrSitExp:0:linhaN1">Falso</div>'
+    assert inbox.parse_buckets(html) == []
+
+
 def test_parse_tree_finds_branches_and_inboxes_with_their_parent():
     html = branch("18", "AL / Santana do Ipanema", 1, "true", leaf("18", 1)) + branch("6", "CE / Juazeiro", 4)
     nodes = {n["label"]: n for n in inbox.parse_tree(html, 0)}
