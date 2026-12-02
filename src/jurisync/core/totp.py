@@ -353,11 +353,53 @@ def fresh_code(
     return totp(account).at(cast(int, now))
 
 
+@overload
+def answer_code[P, F](
+    page: P,
+    account: Mapping[str, Any] | Callable[[], Mapping[str, Any] | None] | None,
+    form_of: Callable[[P], F | None],
+    submit: Callable[[P, F, str], P],
+    *,
+    label: str,
+    pause: float | None = 0,
+    attempts: int = 2,
+    first: Callable[[Mapping[str, Any]], str] | None = None,
+    then: Callable[[Mapping[str, Any]], str] | None = None,
+    refused: Callable[[P, P], BaseException] | None = None,
+    on_retry: Callable[[P], object] | None = None,
+    target: None = None,
+    final: Callable[[P], object] | Literal[False] | None = None,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> P: ...
+
+
+@overload
 def answer_code[P, F, T](
     page: P,
     account: Mapping[str, Any] | Callable[[], Mapping[str, Any] | None] | None,
     form_of: Callable[[P], F | None],
     submit: Callable[[P, T, str], P],
+    *,
+    label: str,
+    pause: float | None = 0,
+    attempts: int = 2,
+    first: Callable[[Mapping[str, Any]], str] | None = None,
+    then: Callable[[Mapping[str, Any]], str] | None = None,
+    refused: Callable[[P, P], BaseException] | None = None,
+    on_retry: Callable[[P], object] | None = None,
+    target: Callable[[P, F], T],
+    final: Callable[[P], object] | Literal[False] | None = None,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], None] = time.sleep,
+) -> P: ...
+
+
+def answer_code[P, F, T](
+    page: P,
+    account: Mapping[str, Any] | Callable[[], Mapping[str, Any] | None] | None,
+    form_of: Callable[[P], F | None],
+    submit: Callable[[P, Any, str], P],
     *,
     label: str,
     pause: float | None = 0,

@@ -10,7 +10,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence, Sized
 from datetime import datetime
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict, overload
 
 from jurisync.core.contracts import Truncated
 
@@ -117,7 +117,19 @@ def iso_dates(item: dict[str, Any], *keys: str) -> dict[str, Any]:
 SNAKE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+")
 
 
-def camel[T](value: T) -> T:
+@overload
+def camel(value: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@overload
+def camel(value: list[Any]) -> list[Any]: ...
+
+
+@overload
+def camel(value: object) -> Any: ...
+
+
+def camel(value: Any) -> Any:
     """Rename snake_case keys recursively. An existing camelCase key wins."""
     if isinstance(value, list):
         for item in value:

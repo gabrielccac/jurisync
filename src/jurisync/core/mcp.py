@@ -15,7 +15,7 @@ import warnings
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
@@ -69,8 +69,10 @@ def is_machine_name(name: str) -> bool:
 
 def env_file_pairs(path: str | Path | None) -> Iterator[tuple[str, str]]:
     """``(name, value)`` of each KEY=VALUE line of an env file, unquoted; nothing when the file does not exist."""
+    if path is None:
+        return
     try:
-        lines = Path(cast(str | Path, path)).read_text(encoding="utf-8").splitlines()
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return
     for line in lines:
