@@ -1,0 +1,11 @@
+{"pagina": 1, "tamanhoPagina": 100, "qtdPaginas": 2, "totalRegistros": 3, "resultado": [
+  {"indice": 1, "data": "2026-12-02T00:00:00", "idProcesso": 101, "classeProcesso": "ROT", "numeroProcesso": "0000001-00.2026.5.05.0001",
+   "sala": "PRINCIPAL", "tipo": "Ordinária Presencial", "status": "Pendente",
+   "poloAtivo": [{"nome": "FULANA DE TAL EXEMPLO", "utilizaLoginSenha": false}], "resumoPoloAtivo": "FULANA DE TAL EXEMPLO",
+   "poloPassivo": [{"nome": "EMPRESA FICTÍCIA LTDA", "utilizaLoginSenha": false}, {"nome": "OUTRA EMPRESA INVENTADA S.A.", "utilizaLoginSenha": false}],
+   "resumoPoloPassivo": "EMPRESA FICTÍCIA LTDA e outros", "juizoDigital": true},
+  {"indice": 2, "data": "2026-12-02T00:00:00", "idProcesso": 102, "classeProcesso": "AP", "numeroProcesso": "0000002-00.2026.5.05.0002",
+   "sala": "Adiados", "tipo": "Ordinária Presencial", "status": "Adiado",
+   "poloAtivo": [{"nome": "JOSÉ INVENTADO DA SILVA", "utilizaLoginSenha": false}], "resumoPoloAtivo": "JOSÉ INVENTADO DA SILVA",
+   "poloPassivo": [{"nome": "COMÉRCIO IMAGINÁRIO ME", "utilizaLoginSenha": false}], "resumoPoloPassivo": "COMÉRCIO IMAGINÁRIO ME", "juizoDigital": false}
+]}

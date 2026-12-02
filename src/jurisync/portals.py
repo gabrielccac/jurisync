@@ -557,6 +557,19 @@ def hosts(system):
     return {PORTALS[key].host for key in keys(system)}
 
 
+def labor_hosts():
+    """PJe-JT host of each registered TRT (``{"trt5": "pje.trt5.jus.br"}``).
+
+    The JTe connector (``connectors/jte``) reads the public consulta of these hosts without login, so it keeps no
+    portal of its own: a TRT registered here for the PJe is reachable there too.
+    """
+    return {
+        portal.tribunal.lower(): portal.host
+        for key in keys("pje")
+        if (portal := PORTALS[key]).tribunal.startswith("TRT")
+    }
+
+
 def for_host(host: str, path: str = ""):
     """The portal serving this host (or a subdomain of it), if any.
 

@@ -1,0 +1,6 @@
+{"pagina": 2, "tamanhoPagina": 100, "qtdPaginas": 2, "totalRegistros": 3, "resultado": [
+  {"indice": 3, "data": "2026-12-02T00:00:00", "idProcesso": 103, "classeProcesso": "AIRO", "numeroProcesso": "0000003-00.2026.5.05.0003",
+   "sala": "PRINCIPAL", "tipo": "Ordinária Presencial", "status": "Julgado",
+   "poloAtivo": [{"nome": "MARIA EXEMPLAR", "utilizaLoginSenha": true}], "resumoPoloAtivo": "MARIA EXEMPLAR",
+   "poloPassivo": [], "resumoPoloPassivo": "", "juizoDigital": false}
+]}

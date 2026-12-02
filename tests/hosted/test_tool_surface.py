@@ -36,6 +36,7 @@ CONNECTOR_CEILINGS = {
     "jpe": 4662,
     "tjnet": 3263,
     "djen": 7183,
+    "jte": 3959,
     "advbox": 25948,
     "juridiq": 49367,
 }
