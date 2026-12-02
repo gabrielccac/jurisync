@@ -362,3 +362,40 @@ def test_a_pauta_without_a_count_reads_to_its_last_page():
     page = {"pagina": 1, "qtdPaginas": 3, "resultado": [KZ_PAUTA_ROW]}
     result = audiencias.read_pauta(KzSession([page, page, page]), "trt7-1g", "2026-11-30", "2027-02-28")
     assert (result["returned"], result["total"], result["complete"]) == (3, None, False)
+
+
+def test_a_pjejt_pauta_row_by_videoconference_is_virtual_even_when_the_type_says_it_is_not():
+    """The pauta sends ``tipo.isVirtual`` false for every type (TRT15 fixture, TRT1 1G live on 02/12/2026), while the
+    process' list says true for the same hearing: the type's name and the room link decide too."""
+    from jurisync.connectors.pje import kz_search
+
+    remote = {**KZ_PAUTA_ROW, "tipo": {"descricao": "Una por videoconferência", "isVirtual": False}}
+    assert kz_search.parse_hearing({**remote, "urlAudienciaVirtual": None})["virtual"] is True
+    linked = {**KZ_PAUTA_ROW, "tipo": {"descricao": "Una", "isVirtual": False}}
+    assert kz_search.parse_hearing(linked)["virtual"] is True
+    in_person = {**linked, "urlAudienciaVirtual": None}
+    assert kz_search.parse_hearing(in_person)["virtual"] is False
+    assert kz_search.parse_hearing({**in_person, "tipo": {"descricao": "Instrução"}})["virtual"] is None
+
+
+def test_a_pjejt_pauta_that_is_not_a_paged_list_is_an_error():
+    with pytest.raises(RuntimeError, match="paged list"):
+        audiencias.read_pauta(KzSession([[KZ_PAUTA_ROW]]), "trt7-1g", "2026-11-30", "2027-02-28")
+
+
+@pytest.mark.parametrize("portal", ["trt5-1g", "trt5-2g", "trt1-1g", "trt1-2g", "trt20-1g", "trt20-2g"])
+def test_the_pjejt_pauta_of_trt5_trt1_and_trt20_reads_the_same_api_on_both_degrees(portal):
+    """TRT5, TRT1 and TRT20 answer the same routes as the TRTs read live (02/12/2026: ARQ-516 without a session on
+    ``/pauta-usuarios-externos``, ARQ-013 on an unknown route); both degrees share the host and the API path."""
+    host = f"pje.{portal.split('-')[0]}.jus.br"
+
+    class Session(KzSession):
+        def get(self, url, params=None, **kwargs):
+            assert url.startswith(f"https://{host}/")
+            return super().get(url.replace(host, "pje.trt7.jus.br"), params, **kwargs)
+
+    page = {"pagina": 1, "qtdPaginas": 1, "totalRegistros": 1, "resultado": [KZ_PAUTA_ROW]}
+    session = Session([page])
+    result = audiencias.read_pauta(session, portal, "2026-12-01", "2027-02-28")
+    assert (result["portal"], result["returned"], result["complete"]) == (portal, 1, True)
+    assert [path for path, _ in session.calls] == ["/pje-comum-api/api/pauta-usuarios-externos"]

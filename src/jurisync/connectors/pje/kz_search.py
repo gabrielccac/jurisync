@@ -36,6 +36,18 @@ def _side(polo):
     return _text(polo["nome"]) + (" e outros" if polo.get("representaVarios") else "")
 
 
+# The pauta's ``tipo.isVirtual`` is false for every type, even "Inicial por videoconferência" with a Zoom link (TRT15
+# fixture; TRT1 1G live, 02/12/2026), while the process list says true for the same hearing: the type's name and the
+# room link decide too.
+REMOTE = re.compile(r"videoconfer|telepresencial|virtual", re.I)
+
+
+def _virtual(item, kind):
+    if kind.get("isVirtual") or item.get("urlAudienciaVirtual") or REMOTE.search(str(kind.get("descricao") or "")):
+        return True
+    return kind.get("isVirtual")
+
+
 def parse_hearing(item):
     """One hearing of the lawyer's pauta (``/pauta-usuarios-externos``) or of a process (``/processos/id/{id}/audiencias``)
     in the JSF pauta's shape. The pauta names the status in ``statusDescricao`` (``status`` is a code, M or C) and its
@@ -58,7 +70,7 @@ def parse_hearing(item):
         "partes": " X ".join(sides) or None,
         "orgaoJulgador": _text((process.get("orgaoJulgador") or {}).get("descricao")) or None,
         "tipo": _text(kind.get("descricao")) or None,
-        "virtual": kind.get("isVirtual"),
+        "virtual": _virtual(item, kind),
         "sala": _text(room.get("nome")) or None,
         "situacao": _text(status).lower() or None,
         "linkSalaVirtual": item.get("urlAudienciaVirtual") or None,
@@ -73,6 +85,8 @@ def read_pauta(session, portal, date_from, date_to, max_pages):
     while page < max_pages:
         page += 1
         data = api.json("/pauta-usuarios-externos", {**params, "numeroPagina": page}, label="PJe pauta de audiência")
+        if not isinstance(data, dict):
+            raise RuntimeError("PJe pauta de audiência did not return a paged list")
         total, pages = data.get("totalRegistros"), data.get("qtdPaginas") or 0
         batch = data.get("resultado") or []
         items.extend(parse_hearing(item) for item in batch)
