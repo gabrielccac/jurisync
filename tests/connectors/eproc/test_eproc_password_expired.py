@@ -10,8 +10,9 @@ from unittest.mock import Mock, patch
 
 from mcp.client.client import Client
 
-from jurisync.connectors.eproc import auth, http_login, server
+from jurisync.connectors.eproc import a3, auth, http_login, server
 from jurisync.core import login_refusals, session_pool
+from jurisync.core.mtls import Response
 from jurisync.core.session_pool import LoginRejected
 
 BASE = "https://eproc1g.tjmg.jus.br/eproc/"
@@ -62,6 +63,10 @@ class PasswordChangePageTests(unittest.TestCase):
             "Keycloak update form": (BASE + "x", KEYCLOAK_CHANGE_PAGE),
             "eproc change form": (BASE + "controlador.php?acao=principal", CLASSIC_CHANGE_PAGE),
             "page title": (BASE + "controlador.php", "<title>Alteração de Senha</title>"),
+            "expired msg in the address of the login form": (
+                BASE + "externo_controlador.php?acao=principal&msg=Sua+senha+expirou",
+                LOGIN_FORM,
+            ),
             "expired message on the login form": (
                 BASE + "externo_controlador.php?acao=principal",
                 LOGIN_FORM + '<div class="alert-error">Senha expirada. Altere sua senha.</div>',
@@ -83,6 +88,18 @@ class PasswordChangePageTests(unittest.TestCase):
             "help link under the login form": (
                 BASE,
                 LOGIN_FORM + '<a href="recuperar_senha.php">Senha expirada? Clique aqui</a>',
+            ),
+            "help link inside an alert box": (
+                BASE,
+                LOGIN_FORM + '<div class="alert"><a href="recuperar_senha.php">Senha expirada? Clique aqui</a></div>',
+            ),
+            "help button inside an alert box": (
+                BASE,
+                LOGIN_FORM + '<div class="alert-error"><button>Sua senha expirou</button></div>',
+            ),
+            "question inside an alert box": (
+                BASE,
+                LOGIN_FORM + '<div class="alert">Sua senha expirou? Use o link de recuperação.</div>',
             ),
             "plain login form": (BASE, LOGIN_FORM),
             "registration update page": (
@@ -225,6 +242,44 @@ class BrowserLoginTests(unittest.TestCase):
         self.assertEqual(raised.exception.reason, "password_expired")
         driver.quit.assert_called_once()
 
+    def test_change_page_with_an_enviar_button_is_not_taken_for_a_captcha(self):
+        driver = self.driver(CHANGE, CLASSIC_CHANGE_PAGE + "<button>Enviar</button>")
+        with (
+            patch.object(auth, "has", side_effect=lambda _d, selector, *a, **k: "Enviar" in selector),
+            self.assertRaises(LoginRejected) as raised,
+        ):
+            auth.wait_for_step(driver, timeout=2)
+        self.assertEqual(raised.exception.reason, "password_expired")
+        driver.click.assert_not_called()
+
+    def test_classic_form_back_with_an_expired_msg_is_password_expired(self):
+        driver = self.driver(BASE + "externo_controlador.php?acao=principal&msg=Sua+senha+expirou", LOGIN_FORM)
+        with (
+            patch.object(auth, "has", side_effect=lambda _d, selector, *a, **k: selector == "#txtUsuario"),
+            self.assertRaises(LoginRejected) as raised,
+        ):
+            auth.wait_for_step(driver, timeout=2)
+        self.assertEqual(raised.exception.reason, "password_expired")
+
+    def test_login_step_whose_error_says_expired_is_password_expired(self):
+        driver = self.driver(BASE, LOGIN_FORM)
+        driver.wait_for_element.return_value = Mock()
+        for hint, reason in (("Sua senha expirou.", "password_expired"), ("Senha inválida.", "credentials_refused")):
+            with (
+                self.subTest(hint=hint),
+                patch("seleniumbase.Driver", return_value=driver),
+                patch.object(
+                    auth, "has", side_effect=lambda _d, selector, *a, **k: selector in ("#username", "#kc-login")
+                ),
+                patch.object(auth, "_fill_field", return_value=Mock()),
+                patch.object(auth, "wait_for_step", return_value="login"),
+                patch.object(auth, "page_hint", return_value=hint),
+                patch.object(auth.time, "sleep"),
+                self.assertRaises(LoginRejected) as raised,
+            ):
+                auth._browser_login("u", "p", "tjrj-eproc-1g", False)
+            self.assertEqual(raised.exception.reason, reason)
+
     def test_panel_with_the_menu_link_is_the_panel(self):
         driver = self.driver(PANEL, PANEL_PAGE)
         with patch.object(auth, "has", side_effect=lambda _d, selector, *a: selector == auth.PANEL_READY):
@@ -234,6 +289,27 @@ class BrowserLoginTests(unittest.TestCase):
         driver = self.driver(BASE + "controlador.php?acao=principal", f"<body>{MENU}</body>")
         with patch.object(auth, "has", return_value=False):
             self.assertEqual(auth.wait_for_step(driver, timeout=2), "home")
+
+
+class A3LoginTests(unittest.TestCase):
+    def test_update_password_answered_by_the_mtls_host_is_password_expired(self):
+        login_page = SimpleNamespace(url="https://keycloak-eks.example.jus.br/realms/eproc/auth?x=1", text="")
+        changed = Response(
+            "https://keycloak-mtls.example.jus.br/realms/eproc/login-actions/required-action?execution=UPDATE_PASSWORD",
+            200,
+            [],
+            KEYCLOAK_CHANGE_PAGE.encode(),
+            certificate_sent=True,
+        )
+        session = Mock()
+        session.cookies.jar = []
+        with (
+            patch.object(a3.mtls, "fetch", return_value=changed),
+            self.assertRaises(LoginRejected) as raised,
+        ):
+            a3._keycloak_x509(session, login_page, "keycloak-mtls.example.jus.br", Mock())
+        self.assertEqual(raised.exception.reason, "password_expired")
+        session.post.assert_not_called()
 
 
 class ServerErrorTests(unittest.TestCase):

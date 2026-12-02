@@ -81,6 +81,8 @@ def _keycloak_x509(session, page, mtls_host, signer):
     if response.status in {301, 302, 303} and response.location:
         return session.get(response.location, impersonate="chrome", timeout=60)
     if form is None or not form.get("action"):
+        if password_change(response.url, response.text):  # Keycloak asks for a new password right after the token
+            raise password_expired()
         reason = eproc_message(response.url, response.text)
         if not reason and keycloak.find_form(response.text, keycloak.LOGIN_FORM) is not None:
             reason = "the certificate was read, but no user of this portal is linked to it (register the CPF first)"

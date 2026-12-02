@@ -1,5 +1,6 @@
 """eproc browser login and PHP session extraction."""
 
+import copy
 import html as html_lib
 import logging
 import re
@@ -39,6 +40,7 @@ EXPIRED_TEXT = re.compile(
     r"|(?:necessario|precisa|deve)\s+(?:alterar|trocar|redefinir)\s+(?:a\s+|sua\s+)?senha"
     r"|password\s+(?:has\s+)?expired|update\s+your\s+password"
 )
+QUESTION = re.compile(r"[^.!?]*\?")
 MESSAGE_BOX = re.compile(r"error|alert|msg|mensag|feedback|aviso", re.I)
 PASSWORD_CHANGE_MESSAGE = (
     "eproc holds the login on its password change page (Alterar Senha): the password expired and the portal "
@@ -66,6 +68,9 @@ def password_change(url, html):
     action = dict(urllib.parse.parse_qsl(query)).get("acao", "")
     if PASSWORD_CHANGE_ACTION.search(action) or UPDATE_PASSWORD.search(query):
         return True
+    # The classic form comes back with the portal's own reason in ``msg`` (``msg=Sua senha expirou``).
+    if says_expired(_message_text(dict(urllib.parse.parse_qsl(query)).get("msg", ""))):
+        return True
     if not html:
         return False
     soup = BeautifulSoup(html, "html.parser")
@@ -81,7 +86,20 @@ def password_change(url, html):
     if not passwords:
         return False
     boxes = [*soup.find_all(id=MESSAGE_BOX), *soup.find_all(class_=MESSAGE_BOX), *soup.find_all(["h1", "h2", "h3"])]
-    return any(says_expired(" ".join(box.stripped_strings)) for box in boxes)
+    return any(says_expired(_box_text(box)) for box in boxes)
+
+
+def _message_text(text):
+    """A message without its questions ("Senha expirada? Clique aqui" is help, not the portal's answer)."""
+    return QUESTION.sub(" ", text or "")
+
+
+def _box_text(box):
+    """The text a message box states itself: links and buttons inside it are offers, not the message."""
+    box = copy.copy(box)
+    for offer in box.find_all(["a", "button"]):
+        offer.decompose()
+    return _message_text(" ".join(box.stripped_strings))
 
 
 def password_expired(portal=""):
@@ -184,6 +202,10 @@ def wait_for_step(driver, timeout=25):
                     "it cannot be filled automatically"
                 ) from None
             continue
+        # First: the change page may carry an "Enviar" button or the login fields, and is neither step.
+        source = _page_source(driver)
+        if password_change(url, source):
+            raise password_expired()
         if any(has(driver, selector) for selector in LOGIN_FIELDS["otp"]):
             return "otp"
         if has(driver, CAPTCHA_INPUT):
@@ -196,9 +218,6 @@ def wait_for_step(driver, timeout=25):
             return "captcha"
         if is_panel(url) and any(has(driver, selector) for selector in (PANEL_READY, *PANEL_READY_ALT)):
             return "panel"
-        source = _page_source(driver)
-        if password_change(url, source):
-            raise password_expired()
         if "/controlador.php" in url and not is_panel(url) and panel_link(source, url):
             return "home"  # logged in, but landed on another page (e.g. TNU's contact-data notice)
         if has(driver, "#username") and any(
@@ -462,6 +481,8 @@ def _browser_login(username, password, portal, certificate):
                 step = open_panel(driver)
             if step == "login":
                 hint = page_hint(driver)
+                if says_expired(_message_text(hint)):
+                    raise password_expired(config.key)
                 raise LoginRejected("eproc rejected the username/password" + (f" (page: {hint})" if hint else ""))
             if step == "otp":
                 step = _answer_otp(driver, step)
