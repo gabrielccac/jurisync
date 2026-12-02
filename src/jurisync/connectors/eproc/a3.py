@@ -16,7 +16,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from jurisync import portals
-from jurisync.connectors.eproc.auth import PANEL_MARKER, portal_totp_account
+from jurisync.connectors.eproc.auth import PANEL_MARKER, password_change, password_expired, portal_totp_account
 from jurisync.connectors.eproc.certificate import _choose_profile, _landing, require_login_url
 from jurisync.core import a3, keycloak, mtls
 from jurisync.core.http import REDIRECTS, follow_redirects, require_url
@@ -160,6 +160,8 @@ def login(portal, *, signer=None):
         response = _choose_profile(
             session, config, _submit_otp(session, response, portal, sso_host=urlsplit(page.url).hostname)
         )
+        if password_change(response.url, response.text):
+            raise password_expired(config.key)
         if not _logged_in(response, config):
             require_up(response, f"{config.tribunal} eproc")
             reason = eproc_message(response.url, response.text) or _landing(response)

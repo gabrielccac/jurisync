@@ -32,7 +32,7 @@ from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.eproc.a3 import _cookies_for, _store_cookies, eproc_message
-from jurisync.connectors.eproc.auth import is_panel, panel_link
+from jurisync.connectors.eproc.auth import is_panel, panel_link, password_change, password_expired, says_expired
 from jurisync.core import a3, image_captcha, mtls
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code
@@ -132,6 +132,12 @@ def _captcha_step(session, response, config, signer_factory, trail):
     raise LoginFailed(f"{config.key}: the image CAPTCHA was not accepted after {answers} answers", reason="captcha")
 
 
+def _refuse_password_change(config, response):
+    """Stop on the "Alterar Senha" page: the password expired; nothing there is filled or sent."""
+    if password_change(response.url, response.text):
+        raise password_expired(config.key)
+
+
 def _post(session, url, data, referer):
     return session.post(
         url,
@@ -193,8 +199,11 @@ def login(username, password, account, *, portal, signer=None, certificate=False
         )
         response = _follow(session, response, config.host, with_token, trail)
         response = _captcha_step(session, response, config, with_token, trail)
+        _refuse_password_change(config, response)
         if _has_field(response.text, "pwdSenha"):
             reason = eproc_message(response.url, response.text)
+            if says_expired(reason):
+                raise password_expired(config.key)
             if not certificate_route:
                 # On the password route (past any CAPTCHA) the form comes back only when the portal checked and refused
                 # the password: never send it again on its own (the session pool times the next attempt).
@@ -216,12 +225,14 @@ def login(username, password, account, *, portal, signer=None, certificate=False
             response, account, lambda page: _has_field(page.text, "txtAcessoCodigo") or None, submit_code, label="eproc"
         )
 
+        _refuse_password_change(config, response)
         link = None if is_panel(response.url) else panel_link(response.text, response.url)
         if link:
             # Logged in, but landed on another page (TJMG's "Alterar Cadastro"): plain navigation, nothing is saved.
             trail.append(_acao(link) or "painel")
             response = session.get(link, impersonate="chrome", timeout=60, allow_redirects=False)
             response = _follow(session, response, config.host, with_token, trail)
+        _refuse_password_change(config, response)  # also when the page carries a panel link in its menu
         if not is_panel(response.url) and not is_panel(response.text):
             if _acao(response.url) == "pessoa_alterar":
                 raise RuntimeError(
