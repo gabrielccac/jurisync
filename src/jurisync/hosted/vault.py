@@ -143,6 +143,20 @@ class Vault:
         (their signature) without holding anything a copy of the store could be searched for."""
         return hmac.new(self._key, b"jurisync-seal:" + text.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
+    def encrypt_secret(self, context, text):
+        """Encrypt a store value, bound to its purpose and owner."""
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        nonce = secrets.token_bytes(12)
+        box = AESGCM(self._key).encrypt(nonce, text.encode(), context.encode())
+        return base64.b64encode(nonce + box).decode("ascii")
+
+    def decrypt_secret(self, context, encrypted):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        box = base64.b64decode(encrypted, validate=True)
+        return AESGCM(self._key).decrypt(box[:12], box[12:], context.encode()).decode()
+
     def filing_process_seal(self, tenant, portal, process_number):
         """Return the process HMAC and its key ID. A rotation changes both."""
         return self.seal(f"filing-process:{tenant}:{portal}:{process_number}"), self.seal("filing-process-key")

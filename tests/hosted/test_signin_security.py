@@ -398,9 +398,10 @@ class AvailabilityTest(SignInCase):
         self.assertEqual(blocked.status_code, 429)
         self.assertIn("Muitas tentativas", blocked.text)
 
-    def test_client_address_trusts_forwarded_for_only_from_this_host(self):
+    def test_client_address_trusts_forwarded_for_only_from_caddy(self):
         self.assertEqual(client_address("127.0.0.1", "10.0.0.1, 203.0.113.9"), "203.0.113.9")
-        self.assertEqual(client_address("::1", "203.0.113.9"), "203.0.113.9")
+        self.assertEqual(client_address("::1", "203.0.113.9"), "::/64")
+        self.assertEqual(client_address("127.0.0.2", "203.0.113.9"), "127.0.0.2")
         self.assertEqual(client_address("198.51.100.7", "203.0.113.9"), "198.51.100.7")
         self.assertEqual(client_address("127.0.0.1", ""), "127.0.0.1")
         self.assertEqual(client_address("127.0.0.1", "not-an-address"), "127.0.0.1")
@@ -691,6 +692,8 @@ class OldStoreMigrationTest(unittest.TestCase):
             store.close()
             old = sqlite3.connect(path)
             old.execute("alter table users drop column must_change")
+            old.execute("alter table users drop column admin")
+            old.execute("alter table users drop column mfa_epoch")
             old.execute("insert into users values ('u@a.test', 'office-a', 'scrypt$00$00', 0)")
             old.execute("pragma user_version = 0")
             old.commit()

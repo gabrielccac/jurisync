@@ -52,7 +52,7 @@ stay for older setups.
    on Claude's and ChatGPT's hosts (https), on localhost, or on an https host listed in `JURISYNC_OAUTH_REDIRECT_HOSTS`
    (comma separated; the sign-in page still warns about those). Any other client is refused, also one registered before.
 2. `/authorize` parks the request in SQLite for ten minutes and redirects to `/login`. The browser keeps a cookie
-   tied to that request. The store keeps the state, PKCE challenge and any verified password-change step, with hashes
+   tied to that request. The store keeps the state, PKCE challenge and any password-verified login step, with hashes
    of the request ID and cookie. A sign-in can continue after a restart or on another worker that uses the same store.
    Completing it checks the current callback allowlist, then verifies the account, office and password hash in the
    same transaction that consumes the request and issues the code. Any user may tick "Quero trocar minha senha"
@@ -295,6 +295,46 @@ the last hop of `X-Forwarded-For` (the one the proxy on the server adds; what a 
 count), or the header named in `JURISYNC_CLIENT_IP_HEADER` (`CF-Connecting-IP` when every request comes through
 Cloudflare), read only when the connection comes from this host. `jurisync-hosted user password <e-mail>` changes a Jurisync user's password and ends that user's
 sessions, tokens and pending authorization codes.
+
+### MFA for Jurisync sign-ins
+
+Administrators must enroll an authenticator before OAuth can authorize a connector. Other users can enroll
+voluntarily by default. To require MFA for everyone in an office, first enroll the office's users, then run
+`jurisync-admin tenant mfa <office> required`. Use `optional` to return to the default. Enrolled users still
+enter a code and administrators still need MFA under the optional policy.
+
+- `jurisync-admin user add <email> --tenant <office> --admin` creates an administrator.
+  `jurisync-admin user role <email> admin` promotes an existing user, and `member` returns them to the member role.
+  Existing accounts start as members.
+- `jurisync-admin user mfa-enroll <email>` runs in a private interactive terminal. Add the displayed
+  `otpauth://` URI to the user's authenticator and confirm with its code. The CLI then shows eight single-use
+  recovery codes once. Give them to that user securely. Use the next authenticator code to sign in.
+- `jurisync-admin user mfa-reset <email>` revokes the user's OAuth grants and recovery codes and records the reset
+  in the office's history. Enroll a replacement authenticator before the next login when the policy requires MFA.
+
+After the password, enter a TOTP or recovery code on the same OAuth sign-in page. When choosing a new password,
+submit it together with the code. The vault encrypts the TOTP secret and SQLite stores only the hashes of
+recovery codes. Each TOTP time step and each recovery code can be accepted once, even across concurrent
+sign-ins.
+
+- **TOTP per request.** The first four failures require waits of 2, 4, 8 and 16 seconds. The fifth invalidates
+  the OAuth request. Start a new connection from the client.
+- **TOTP per address.** After 10 failures from the same IP for one account, TOTP for that pair waits until its
+  15-minute window ends. The shared limit of 120 failures per IP in 15 minutes covers attempts across many accounts.
+  Each window starts with the first failure in that bucket. Behind Caddy, the server uses the last
+  `X-Forwarded-For` hop only on connections from `127.0.0.1`. The configured client IP header also works as
+  described above.
+- **TOTP per account.** The authenticator is suspended after 20 consecutive failures regardless of IP or elapsed
+  time. A successful sign-in with TOTP clears the counter. When suspended, sign in with a recovery code to zero the
+  counter and reactivate TOTP, or ask an administrator to reset MFA. The recovery instructions appear after the
+  correct password.
+- **Recovery.** Recovery codes work during TOTP suspension and waits. They have independent 15-minute windows.
+  After 5 failures per account or 10 per IP, recovery must wait for the applicable window to end.
+- **Audit.** The office history records the 10th failed MFA attempt for an account in a 15-minute window and the
+  suspension on the 20th consecutive TOTP failure. Both indicate possible password exposure.
+
+MFA enrollment, reset, and changes of role or office policy revoke affected OAuth grants. Court portal
+authenticators have their own setup.
 
 ## Temporary artifacts
 

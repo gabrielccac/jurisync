@@ -8,16 +8,23 @@ are stored as SHA-256 hashes, so a copy of this file does not let anyone call th
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 import sqlite3
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+import pyotp
+from cryptography.exceptions import InvalidTag
 
 from jurisync.core.errors import InputError
-from jurisync.hosted.vault import require_tenant_id
+from jurisync.hosted.throttle import WINDOW
+from jurisync.hosted.vault import Vault, load_key, require_tenant_id
 
 SCHEMA = """
 create table if not exists tenants (
@@ -50,6 +57,17 @@ create table if not exists users (
     password text not null,
     created integer not null,
     must_change integer not null default 0
+);
+create table if not exists user_mfa (
+    email text primary key references users(email) on delete cascade,
+    secret text not null,
+    recovery text not null,
+    last_step integer not null
+);
+create table if not exists mfa_failures (
+    bucket text primary key,
+    failures integer not null,
+    until real not null
 );
 create table if not exists clients (
     client_id text primary key,
@@ -186,6 +204,13 @@ create table if not exists tokens (
 CALLS_KEPT = 90 * 24 * 3600
 SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
 MIN_PASSWORD = 12
+MFA_REQUEST_FAILURES = 5
+MFA_ALERT_FAILURES = 10
+TOTP_ACCOUNT_MAX_FAILURES = 20  # consecutive failures, with no time window
+TOTP_IP_ACCOUNT_MAX_FAILURES = 10
+TOTP_IP_MAX_FAILURES = 120  # shared by all accounts at this address
+RECOVERY_ACCOUNT_MAX_FAILURES = 5
+RECOVERY_IP_MAX_FAILURES = 10
 FILING_REFERENCE = re.compile(r"[0-9a-f]{32}")
 FILING_PREVIOUS_STATE = {
     "ready": "draft",
@@ -199,6 +224,32 @@ FILING_CONFLICTS = (
     "select distinct state from filing_jobs where tenant = ? and portal = ? and draft_hash = ? "
     "and idempotency_key <> ? and state in ('confirmed', 'sending', 'ambiguous', 'submitted')"
 )
+
+MFA_POLICY_SQL = """
+    select u.tenant, u.password, u.must_change, u.mfa_epoch, m.secret, m.recovery, m.last_step,
+           m.alert_failures, m.alert_until, m.totp_failures,
+           (u.admin or t.require_mfa) as required
+    from users u join tenants t on t.id = u.tenant left join user_mfa m on m.email = u.email
+    where u.email = ?
+"""
+
+
+@dataclass(frozen=True)
+class MfaFailure:
+    reason: Literal["missing", "required", "invalid", "blocked", "exhausted", "unavailable", "suspended"]
+    wait: int = 0
+    request_expired: bool = False
+
+
+def totp_step(secret, code, now):
+    if not re.fullmatch(r"[0-9]{6}", code):
+        return None
+    totp = pyotp.TOTP(secret)
+    step = int(now) // totp.interval
+    for candidate in (step + 1, step, step - 1):
+        if candidate >= 0 and hmac.compare_digest(totp.generate_otp(candidate), code):
+            return candidate
+    return None
 
 
 def digest(secret):
@@ -292,16 +343,28 @@ class Store:
         for table, column, definition in (
             ("tenants", "mode", "text not null default 'hosted'"),  # stores created before local-only offices existed
             ("tenants", "reason", "text not null default ''"),
+            ("tenants", "require_mfa", "integer not null default 0"),
             ("calls", "portal", "text not null default ''"),  # and before the monitoring API
             ("calls", "reason", "text not null default ''"),
             ("calls", "error_code", "text not null default ''"),  # and before errors had one format
             ("users", "must_change", "integer not null default 0"),  # and before users could choose their own
+            ("users", "admin", "integer not null default 0"),
+            ("users", "mfa_epoch", "integer not null default 0"),
+            ("user_mfa", "alert_failures", "integer not null default 0"),
+            ("user_mfa", "alert_until", "real not null default 0"),
+            ("user_mfa", "totp_failures", "integer not null default 0"),
+            ("oauth_pending", "change_password", "integer not null default 1"),  # all previously verified stages
+            ("oauth_pending", "mfa_failures", "integer not null default 0"),
+            ("oauth_pending", "mfa_retry_at", "real not null default 0"),
             ("codes", "subject", "text not null default ''"),  # and before a new password ended pending codes
             ("tokens", "family", "text not null default ''"),  # and before a reused refresh token ended its family
             ("tokens", "rotated", "integer not null default 0"),
         ):
             if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
                 self._db.execute(f"alter table {table} add column {column} {definition}")
+        if self._db.execute("select 1 from sqlite_master where type = 'table' and name = 'mfa_ip_failures'").fetchone():
+            self._db.execute("insert or ignore into mfa_failures select bucket, failures, until from mfa_ip_failures")
+            self._db.execute("drop table mfa_ip_failures")
         version = self._db.execute("pragma user_version").fetchone()[0]
         if version < 1:
             # Once: an earlier version marked every existing user, and every new one, for a forced change. No user is
@@ -596,7 +659,7 @@ class Store:
             self._run("delete from oauth_pending where verified_tenant = ?", tenant)
             self._run("delete from tenants where id = ?", tenant)
 
-    def add_user(self, email, tenant, password, *, must_change=False):
+    def add_user(self, email, tenant, password, *, must_change=False, admin=False):
         """``must_change``: the user has to pick a new password at the next sign-in. No caller sets it today.
 
         Adding an e-mail that already exists replaces its password (and moves it, when another office is given): as with
@@ -612,14 +675,21 @@ class Store:
             if office[0]["mode"] == "local":
                 raise ValueError(f"{tenant} uses its local install: it has no users on the server")
             self._run(
-                "insert into users (email, tenant, password, created, must_change) values (?, ?, ?, ?, ?) "
+                "delete from user_mfa where email in (select email from users where email = ? and tenant != ?)",
+                email,
+                tenant,
+            )
+            self._run(
+                "insert into users (email, tenant, password, created, must_change, admin) values (?, ?, ?, ?, ?, ?) "
                 "on conflict(email) do update set tenant = excluded.tenant, password = excluded.password, "
-                "must_change = excluded.must_change",
+                "must_change = excluded.must_change, "
+                "admin = excluded.admin or (users.tenant = excluded.tenant and users.admin)",
                 email,
                 tenant,
                 hashed,
                 int(time.time()),
                 int(must_change),
+                int(admin),
             )
             self._end_grants(email)
 
@@ -642,7 +712,7 @@ class Store:
         return found[0] if found else None
 
     def users(self, tenant=None):
-        sql, args = "select email, tenant, created from users", ()
+        sql, args = "select email, tenant, created, admin from users", ()
         if tenant:
             sql, args = sql + " where tenant = ?", (tenant,)
         return [dict(row) for row in self._read(sql + " order by email", *args)]
@@ -671,6 +741,209 @@ class Store:
         self._run("delete from tokens where subject = ?", email)
         self._run("delete from codes where subject = ?", email)
         self._run("delete from oauth_pending where verified_email = ?", email)
+
+    # Jurisync user MFA
+
+    def set_mfa_policy(self, tenant, required):
+        with self.transaction():
+            changed = self._run(
+                "update tenants set require_mfa = ? where id = ? and mode = 'hosted' and require_mfa != ? returning id",
+                required,
+                tenant,
+                required,
+            )
+            if not changed:
+                if not self._run("select 1 from tenants where id = ? and mode = 'hosted'", tenant):
+                    raise ValueError("Escritório hospedado desconhecido")
+                return
+            for user in self._run("select email from users where tenant = ?", tenant):
+                self._end_grants(user["email"])
+            self.log(tenant, "operador", "política de MFA alterada", "required" if required else "optional")
+
+    def set_user_role(self, email, admin):
+        with self.transaction():
+            changed = self._run(
+                "update users set admin = ?, mfa_epoch = mfa_epoch + 1 where email = ? and admin != ? returning tenant",
+                admin,
+                email,
+                admin,
+            )
+            if not changed:
+                if not self._run("select 1 from users where email = ?", email):
+                    raise ValueError("Usuário desconhecido")
+                return
+            self._end_grants(email)
+            self.log(changed[0]["tenant"], "operador", "papel do usuário alterado", email)
+
+    def mfa_status(self, email):
+        rows = self._read(MFA_POLICY_SQL, email)
+        if rows and rows[0]["secret"] is not None:
+            return "suspended" if rows[0]["totp_failures"] >= TOTP_ACCOUNT_MAX_FAILURES else "enrolled"
+        return "missing" if rows and rows[0]["required"] else "optional"
+
+    def mfa_enrollment(self, email):
+        rows = self._read(MFA_POLICY_SQL, email)
+        if not rows:
+            raise ValueError("Usuário desconhecido")
+        user = rows[0]
+        if user["secret"] is not None:
+            raise ValueError("MFA já cadastrado. Redefina-o antes de cadastrar novamente.")
+        return user["tenant"], user["password"], user["mfa_epoch"]
+
+    def _mfa_vault(self):
+        return Vault(self.path.parent / "vault", load_key())
+
+    @staticmethod
+    def _mfa_context(tenant, email):
+        return "jurisync-mfa:" + json.dumps([tenant, email])
+
+    def enroll_mfa(self, email, enrollment, secret, code):
+        step = totp_step(secret, code.strip(), time.time())
+        if step is None:
+            raise ValueError("Código de confirmação incorreto. Inicie o cadastro novamente.")
+        tenant = enrollment[0]
+        recovery = [secrets.token_hex(16) for _ in range(8)]
+        with self.transaction():
+            rows = self._run(MFA_POLICY_SQL, email)
+            if not rows or tuple(rows[0][name] for name in ("tenant", "password", "mfa_epoch")) != enrollment:
+                raise ValueError("Usuário alterado durante o cadastro. Inicie novamente.")
+            if rows[0]["secret"] is not None:
+                raise ValueError("MFA já cadastrado")
+            encrypted = self._mfa_vault().encrypt_secret(self._mfa_context(tenant, email), secret)
+            self._run(
+                "insert into user_mfa (email, secret, recovery, last_step) values (?, ?, ?, ?)",
+                email,
+                encrypted,
+                json.dumps([digest(value) for value in recovery]),
+                step,
+            )
+            self._end_grants(email)
+            self.log(tenant, "operador", "MFA cadastrado", email)
+        return recovery
+
+    def reset_mfa(self, email):
+        with self.transaction():
+            changed = self._run("update users set mfa_epoch = mfa_epoch + 1 where email = ? returning tenant", email)
+            if not changed:
+                raise ValueError("Usuário desconhecido")
+            self._run("delete from user_mfa where email = ?", email)
+            self._end_grants(email)
+            self.log(changed[0]["tenant"], "operador", "MFA redefinido", email)
+
+    def _audit_mfa_failure(self, user, email, now):
+        until = user["alert_until"]
+        failures = user["alert_failures"] if until > now else 0
+        if failures >= MFA_ALERT_FAILURES:
+            return
+        failures += 1
+        self._run(
+            "update user_mfa set alert_failures = ?, alert_until = ? where email = ?",
+            failures,
+            until if until > now else now + WINDOW,
+            email,
+        )
+        if failures == MFA_ALERT_FAILURES:
+            self.log(
+                user["tenant"],
+                "sistema",
+                "muitas falhas de MFA",
+                f"{failures} falhas após senha válida indicam possível vazamento de senha.",
+            )
+
+    def _attempt_mfa(self, user, email, pending, address, code, now):
+        code = code.strip().lower()
+        is_recovery = bool(re.fullmatch(r"[0-9a-f]{32}", code))
+        account = (email, user["mfa_epoch"])
+        totp_bucket = digest("totp-account:" + json.dumps((address, *account)))
+        if is_recovery:
+            buckets = (
+                (digest("recovery-account:" + json.dumps(account)), RECOVERY_ACCOUNT_MAX_FAILURES),
+                (digest(f"recovery:{address}"), RECOVERY_IP_MAX_FAILURES),
+            )
+        else:
+            if user["totp_failures"] >= TOTP_ACCOUNT_MAX_FAILURES:
+                return MfaFailure("suspended")
+            if pending["mfa_retry_at"] > now:
+                return MfaFailure("blocked", math.ceil(pending["mfa_retry_at"] - now))
+            buckets = ((totp_bucket, TOTP_IP_ACCOUNT_MAX_FAILURES), (digest(f"totp:{address}"), TOTP_IP_MAX_FAILURES))
+
+        counters = []
+        for bucket, limit in buckets:
+            rows = self._run("select failures, until from mfa_failures where bucket = ? and until > ?", bucket, now)
+            failures, until = (rows[0]["failures"], rows[0]["until"]) if rows else (0, now + WINDOW)
+            counters.append((bucket, limit, failures, until))
+        blocked_until = max((until for _, limit, failures, until in counters if failures >= limit), default=now)
+        if blocked_until > now:
+            return MfaFailure("blocked", math.ceil(blocked_until - now))
+
+        recovery = user["recovery"]
+        step = None
+        recovered = False
+        if is_recovery:
+            codes = json.loads(recovery)
+            hashed = digest(code)
+            if hashed in codes:
+                codes.remove(hashed)
+                recovery = json.dumps(codes)
+                recovered = True
+        elif re.fullmatch(r"[0-9]{6}", code):
+            try:
+                secret = self._mfa_vault().decrypt_secret(self._mfa_context(user["tenant"], email), user["secret"])
+                step = totp_step(secret, code, now)
+            except (InvalidTag, RuntimeError, ValueError):
+                return MfaFailure("unavailable")
+
+        if not recovered and (step is None or step <= user["last_step"]):
+            for bucket, _, failures, until in counters:
+                self._run(
+                    "insert into mfa_failures (bucket, failures, until) values (?, ?, ?) "
+                    "on conflict(bucket) do update set failures = excluded.failures, until = excluded.until",
+                    bucket,
+                    failures + 1,
+                    until,
+                )
+            self._audit_mfa_failure(user, email, now)
+            if is_recovery:
+                wait_until = max(
+                    (until for _, limit, failures, until in counters if failures + 1 >= limit), default=now
+                )
+                return MfaFailure("invalid", math.ceil(wait_until - now))
+
+            consecutive = user["totp_failures"] + 1
+            self._run("update user_mfa set totp_failures = ? where email = ?", consecutive, email)
+            failures = pending["mfa_failures"] + 1
+            exhausted = failures >= MFA_REQUEST_FAILURES
+            wait = 2**failures
+            if exhausted:
+                self._run("delete from oauth_pending where digest = ?", pending["digest"])
+            else:
+                self._run(
+                    "update oauth_pending set mfa_failures = ?, mfa_retry_at = ? where digest = ?",
+                    failures,
+                    now + wait,
+                    pending["digest"],
+                )
+            if consecutive == TOTP_ACCOUNT_MAX_FAILURES:
+                self.log(
+                    user["tenant"],
+                    "sistema",
+                    "TOTP suspenso",
+                    f"{consecutive} falhas consecutivas após senha válida indicam possível vazamento de senha.",
+                )
+                return MfaFailure("suspended", request_expired=exhausted)
+            if exhausted:
+                return MfaFailure("exhausted")
+            return MfaFailure("invalid", wait)
+
+        self._run(
+            "update user_mfa set recovery = ?, last_step = ?, totp_failures = 0 where email = ?",
+            recovery,
+            step if step is not None else user["last_step"],
+            email,
+        )
+        # Keep the address-wide counters so signing in to one account cannot clear a scan of others.
+        self._run("delete from mfa_failures where bucket in (?, ?)", totp_bucket, buckets[0][0])
+        return None
 
     # OAuth clients, pending sign-ins, codes and tokens
 
@@ -734,15 +1007,16 @@ class Store:
         )
         return rows[0] if rows else None
 
-    def verify_pending(self, request_id, email, tenant, current):
+    def verify_pending(self, request_id, email, tenant, current, change_password=True):
         return bool(
             self._run(
-                "update oauth_pending set verified_email = ?, verified_tenant = ?, credential_digest = ? "
-                "where digest = ? and expires >= ? and exists ("
+                "update oauth_pending set verified_email = ?, verified_tenant = ?, credential_digest = ?, "
+                "change_password = ? where digest = ? and expires >= ? and verified_email is null and exists ("
                 "select 1 from users where email = ? and tenant = ? and password = ?) returning digest",
                 email,
                 tenant,
                 digest(current),
+                change_password,
                 digest(request_id),
                 time.time(),
                 email,
@@ -751,28 +1025,44 @@ class Store:
             )
         )
 
-    def finish_pending(self, request_id, code, tenant, current, record, expires, *, new_password=None):
+    def finish_pending(
+        self, request_id, code, tenant, current, record, expires, *, new_password=None, mfa_code=None, address="unknown"
+    ):
         email = record["subject"]
         hashed = hash_password(new_password) if new_password is not None else None
         with self.transaction():
-            user = self._run(
-                "select must_change from users where email = ? and tenant = ? and password = ?", email, tenant, current
-            )
-            if not user or (hashed is None and user[0]["must_change"]):
+            users = self._run(MFA_POLICY_SQL, email)
+            if not users or (users[0]["tenant"], users[0]["password"]) != (tenant, current):
                 return False
-            pending = self._run(
-                "delete from oauth_pending where digest = ? and expires >= ? "
-                "and (? is null or (verified_email = ? and verified_tenant = ? and credential_digest = ?)) "
-                "returning digest",
+            user = users[0]
+            now = time.time()
+            rows = self._run(
+                "select digest, verified_email, change_password, mfa_failures, mfa_retry_at from oauth_pending "
+                "where digest = ? and expires >= ? "
+                "and (verified_email is null or "
+                "(verified_email = ? and verified_tenant = ? and credential_digest = ?))",
                 digest(request_id),
-                time.time(),
-                hashed,
+                now,
                 email,
                 tenant,
                 digest(current),
             )
-            if not pending:
+            if not rows:
                 return False
+            pending = rows[0]
+            verified = pending["verified_email"] is not None
+            change = bool(user["must_change"] or (verified and pending["change_password"]))
+            if (change and hashed is None) or (hashed is not None and not verified):
+                return False
+            if user["secret"] is not None:
+                if not verified or mfa_code is None:
+                    return MfaFailure("required")
+                failure = self._attempt_mfa(user, email, pending, address, mfa_code, now)
+                if failure:
+                    return failure
+            elif user["required"]:
+                return MfaFailure("missing")
+            self._run("delete from oauth_pending where digest = ?", pending["digest"])
             if hashed is not None:
                 self._run("update users set password = ?, must_change = 0 where email = ?", hashed, email)
                 self._end_grants(email)
@@ -1099,6 +1389,7 @@ class Store:
     def purge(self):
         now = time.time()
         self._run("delete from oauth_pending where expires < ?", now)
+        self._run("delete from mfa_failures where until <= ?", now)
         self._run("delete from codes where expires < ?", now)
         self._run("delete from tokens where expires < ?", int(now))
         self._run("delete from calls where at < ?", int(now) - CALLS_KEPT)
