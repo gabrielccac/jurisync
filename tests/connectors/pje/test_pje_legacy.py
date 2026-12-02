@@ -531,6 +531,10 @@ class Pje1xInboxFilters(unittest.TestCase):
     def test_a_dedicated_expedition_column_wins_over_the_expediente_text(self):
         rows = [intimacao_row(FIRST, "10/11/2026", column="20/11/2026"), intimacao_row(SECOND, column="")]
         self.assertEqual(expeditions(self.read(rows_session(rows, 2, column=True))), ["2026-11-20", None])
+        self.assertIsNone(legacy.expedition_date({"Data de expedição": "Expedição sem data. Prazo: 01/01/2020"}))
+        self.assertEqual(
+            legacy.expedition_date({"Data de expedição": "Expedição eletrônica (20/11/2026)"}), "2026-11-20"
+        )
 
     def test_other_dates_of_the_row_are_never_taken_for_the_expedition(self):
         columns = {"Último evento": "Juntada (02/01/2020)", "Expediente": "Intimação (1001) Prazo: 01/01/2020"}
@@ -600,4 +604,12 @@ class Pje1xInboxEnvelope(unittest.TestCase):
         self.assertLessEqual(len(compact(content)), BUDGET)
         self.assertLess(content["returned"], 40)
         self.assertEqual((content["total"], content["complete"], content["next"]), (40, False, None))
+        self.assertIn("Resposta cortada", content["note"])
+
+    def test_even_a_single_row_larger_than_the_budget_is_trimmed_within_the_limit(self):
+        huge = "X" * 61_000
+        rows = [intimacao_row(f"{n:07d}-00.2026.4.05.8300", expediente=f"Intimação ({n}) {huge}") for n in range(1, 41)]
+        content = self.call(rows_session(rows, 40)).structured_content
+        self.assertLessEqual(len(compact(content)), BUDGET)
+        self.assertEqual((content["returned"], content["complete"], content["next"]), (1, False, None))
         self.assertIn("Resposta cortada", content["note"])

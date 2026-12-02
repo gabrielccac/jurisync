@@ -209,6 +209,7 @@ FILTERS = ("from", "to", "processNumber")
 ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # A grid column dedicated to the expedition date ("Data de expedição", "Expedição"), never "Expediente".
 EXPEDITION_HEAD = re.compile(r"expedi[cç][aã]o|expedid[oa]", re.I)
+LEADING_DATE = re.compile(r"^\s*(\d{2}/\d{2}/\d{4})")
 # The expedition date written inside the "Expediente" cell: "Expedição eletrônica (10/11/2026 14:00:00)", "expedido
 # em 10/11/2026". Only connective words and ":", "(" or "-" may stand between the label and the date, so the match
 # never crosses a full stop, a ";" or another label ("Expedição sem data. Prazo: 01/01/2020" has none).
@@ -258,20 +259,29 @@ def inbox_filters(portal, filters):
     return wanted
 
 
-def expedition_date(columns):
-    """The ISO expedition date of a PJe 1.x Intimações row, or None when the row does not show one.
-
-    Read from a column whose header names the expedition ("Data de expedição", "Expedição") or, as the 2026 grid
-    has no such column, from the date right after "Expedição"/"expedido" inside the "Expediente" cell. Other dates
-    (último evento, prazo, ciência) are never taken for it, nor a day that does not exist (31/02).
-    """
-    for head, value in columns.items():
-        if EXPEDITION_HEAD.search(head) and (day := _date(value)):
-            return day
-    for match in EXPEDITION_TEXT.finditer(columns.get("Expediente") or ""):
+def _expedition_from_text(value):
+    for match in EXPEDITION_TEXT.finditer(value or ""):
         if day := _date(match.group(1)):
             return day
     return None
+
+
+def expedition_date(columns):
+    """The ISO expedition date of a PJe 1.x Intimações row, or None when the row does not show one.
+
+    Read from a column whose header names the expedition ("Data de expedição", "Expedição") — either a leading
+    DD/MM/AAAA value or a date right after "Expedição"/"expedido" — or, as the 2026 grid has no such column, from
+    that label inside the "Expediente" cell. Other dates (último evento, prazo, ciência) are never taken for it,
+    nor a day that does not exist (31/02).
+    """
+    for head, value in columns.items():
+        if not EXPEDITION_HEAD.search(head):
+            continue
+        if (leading := LEADING_DATE.match(value or "")) and (day := _date(leading.group(1))):
+            return day
+        if day := _expedition_from_text(value):
+            return day
+    return _expedition_from_text(columns.get("Expediente"))
 
 
 def _matches(row, wanted):
@@ -305,11 +315,36 @@ def _filter_rows(rows, wanted, complete):
     return kept, total, notes
 
 
+def _trim_row(row, limit):
+    """Shorten the longest column values of a single row until its serialized size fits ``limit``."""
+    trimmed = {**row, "columns": dict(row.get("columns") or {})}
+    while len(compact({**trimmed, **ROW_ADDITIONS})) > limit:
+        cols = trimmed["columns"]
+        if not cols:
+            return None
+        key = max(cols, key=lambda k: len(str(cols[k])))
+        text = str(cols[key])
+        if len(text) <= 20:
+            del cols[key]
+            continue
+        over = len(compact({**trimmed, **ROW_ADDITIONS})) - limit
+        keep = max(20, len(text) - over - 32)
+        cols[key] = text[:keep].rstrip() + "…"
+    return trimmed
+
+
 def _fit(rows, result):
-    """The first rows that fit the answer budget (``core.responses.BUDGET``) next to the rest of ``result``."""
+    """``(shown, cut_any)`` fitting ``core.responses.BUDGET`` next to the rest of ``result``."""
+    if not rows:
+        return [], False
     reserve = len(compact(result)) + ENVELOPE_ROOM
+    limit = max(0, BUDGET - reserve)
     shown = slice_budget([{**row, **ROW_ADDITIONS} for row in rows], reserve=reserve, budget=BUDGET)
-    return rows[: len(shown)]
+    kept = rows[: len(shown)]
+    if len(kept) == 1 and len(compact([{**kept[0], **ROW_ADDITIONS}])) > limit:
+        trimmed = _trim_row(kept[0], max(0, limit - 2))
+        return ([trimmed] if trimmed is not None else []), True
+    return kept, len(kept) < len(rows)
 
 
 def read_inbox(session, portal, *, bucket=None, filters=None):
@@ -364,8 +399,8 @@ def read_inbox(session, portal, *, bucket=None, filters=None):
         f"Resposta cortada no limite de {BUDGET} caracteres: {{shown}} de {len(kept)} linhas. Restrinja com "
         "expedidoDe/expedidoAte ou processNumber para ver as demais."
     )
-    shown = _fit(kept, {**result, "note": " ".join([*notes, cut])})
-    if len(shown) < len(kept):
+    shown, was_cut = _fit(kept, {**result, "note": " ".join([*notes, cut])})
+    if was_cut:
         notes.append(cut.format(shown=len(shown)))
         inbox["complete"] = result["complete"] = False
     inbox.update(rows=shown, returned=len(shown))
