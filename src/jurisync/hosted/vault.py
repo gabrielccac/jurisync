@@ -262,7 +262,7 @@ class Vault:
         return current
 
     def finish_rotation(self, tenant: str, record: Mapping[str, str | int]) -> None:
-        self._write(tenant, record, durable=True)
+        self._write(tenant, dict(record), durable=True)
 
     def entry_needs_rotation(self, tenant: str) -> bool:
         record, staged = self._read(tenant)

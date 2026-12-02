@@ -94,8 +94,9 @@ def read_certificate(data: bytes | None, pin: str | None) -> CertificateInfo:
 def certificate_names(files: Iterable[str]) -> list[str]:
     """The A1 files in a vault: the office's shared one first, then those a system has for itself
     (``<PREFIX>_A1_P12``, read by ``core.certificate.credential_names``)."""
-    own = sorted(name for name in files if name.endswith("_A1_P12") and name != A1_FILE)
-    return [*([A1_FILE] if A1_FILE in files else []), *own]
+    names = set(files)
+    own = sorted(name for name in names if name.endswith("_A1_P12") and name != A1_FILE)
+    return [*([A1_FILE] if A1_FILE in names else []), *own]
 
 
 def certificates(values: Mapping[str, str], files: Mapping[str, bytes]) -> list[tuple[str, CertificateInfo | None]]:
