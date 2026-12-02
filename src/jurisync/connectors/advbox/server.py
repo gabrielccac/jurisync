@@ -12,7 +12,7 @@ from mcp.server.elicitation import AcceptedElicitation
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ContentBlock, TextContent
 from pydantic import BaseModel, Field
 
 from jurisync.connectors.advbox.client import AdvboxClient
@@ -574,7 +574,7 @@ def create_server():
         metadata = call(lambda: documents.download_file(url, filename=filename))
         markdown = metadata.pop("markdown", None)
         structured = {**metadata, "textReturned": bool(markdown)}
-        content = [_text(json.dumps(structured, ensure_ascii=False, indent=2))]
+        content: list[ContentBlock] = [_text(json.dumps(structured, ensure_ascii=False, indent=2))]
         if markdown:
             content.append(_text(f"Extracted PDF Markdown:\n\n{markdown}"))
         return CallToolResult(content=content, structured_content=structured)
@@ -594,7 +594,7 @@ def create_server():
         result = call(lambda: documents.download_folder(customerId, folder, max_files=maxFiles, ocr=ocr))
         files = result.pop("files")
         structured = {**result, "filesParsed": sum(1 for file in files if file.get("markdown"))}
-        content = [_text(json.dumps(structured, ensure_ascii=False, indent=2))]
+        content: list[ContentBlock] = [_text(json.dumps(structured, ensure_ascii=False, indent=2))]
         content += [_text(f"--- {file['name']} ---\n\n{file['markdown']}") for file in files if file.get("markdown")]
         return CallToolResult(content=content, structured_content=structured)
 

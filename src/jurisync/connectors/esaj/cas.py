@@ -9,11 +9,12 @@ import base64
 import re
 import urllib.parse
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 from curl_cffi import requests
 
 from jurisync import customers, portals
 from jurisync.connectors.esaj import common
+from jurisync.connectors.esaj.parsers import text_attribute
 from jurisync.core import certificate, credentials
 from jurisync.core.http import IMPERSONATE, TIMEOUT, follow_redirects, log_request
 from jurisync.core.session_pool import LoginRejected, MissingLogin
@@ -69,9 +70,9 @@ def certificate_der_b64(cert):
 def login_form(html, page_url, config):
     """``(action_url, fields)`` of the certificate form, with only the hidden fields the browser sends."""
     form = BeautifulSoup(html, "html.parser").find("form", id="formCertificado")
-    if form is None or not form.get("action"):
+    if not isinstance(form, Tag) or not (target := text_attribute(form, "action")):
         raise common.EsajParseError("e-SAJ login page has no certificate form")
-    action = urllib.parse.urljoin(page_url, form["action"])
+    action = urllib.parse.urljoin(page_url, target)
     # The action carries a ";jsessionid=..." path parameter; the session cookie already says the same.
     action = urllib.parse.urlunsplit(
         urllib.parse.urlsplit(action)._replace(path=urllib.parse.urlsplit(action).path.split(";")[0])

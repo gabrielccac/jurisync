@@ -23,6 +23,7 @@ from jurisync.connectors.advbox.queries import (
     resolve_court,
     table_path,
 )
+from jurisync.connectors.advbox.session import AdvboxSession
 
 
 def _compact_task(record, detail_chars):
@@ -45,6 +46,8 @@ def _compact_task(record, detail_chars):
 
 class ReadsMixin:
     """Listings, reports and workflows; nothing here writes."""
+
+    session: AdvboxSession
 
     def list_customers(self, **options):
         return self.session.using(

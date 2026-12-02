@@ -1,9 +1,10 @@
 """Parse e-SAJ responses without exposing navigation URLs or session material."""
 
 import re
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from jurisync.core.mcp import _REDACTIONS, sanitize_diagnostics
 from jurisync.core.redaction import mask_cpf
@@ -39,6 +40,11 @@ def soup(html):
     return BeautifulSoup(html, "html.parser")
 
 
+def text_attribute(tag: Tag, name: str) -> str:
+    value = tag.get(name)
+    return value if isinstance(value, str) else ""
+
+
 def captcha(html):
     """A CAPTCHA that stands between the connector and the page.
 
@@ -60,7 +66,7 @@ def messages(html):
         check = row.find("input", attrs={"name": "nuSeqMensagem"})
         cells = row.find_all("td", recursive=False)
         if check and len(cells) >= 3:
-            message_id = check.get("value", "")
+            message_id = text_attribute(check, "value")
             if not re.fullmatch(r"\d+", message_id):
                 continue
             result.append(
@@ -84,7 +90,7 @@ def mailbox_pager(html):
     numbered links are no count: with a few messages they still go up to 20."""
     numbers, has_next = [], False
     for link in soup(html).select('a[href*="listaPaginada.do"]'):
-        values = parse_qs(urlsplit(link["href"]).query).get("pag", [])
+        values = parse_qs(urlsplit(text_attribute(link, "href")).query).get("pag", [])
         if len(values) != 1 or not values[0].isdigit():
             continue
         if link.get_text(" ", strip=True).isdigit():
@@ -97,10 +103,11 @@ def mailbox_pager(html):
 def process_links(html, prefix):
     result = []
     for link in soup(html).select("a[href]"):
-        parts = urlsplit(link["href"])
+        href = text_attribute(link, "href")
+        parts = urlsplit(href)
         query = parse_qs(parts.query)
         if parts.path.endswith(f"/{prefix}/show.do") and query.get("processo.codigo"):
-            result.append(link["href"])
+            result.append(href)
     return list(dict.fromkeys(result))
 
 
@@ -403,9 +410,12 @@ def movement_documents(row):
     for link in row.select("a[href], a[onclick]"):
         check = RECEIPT_CHECK.search(link.get("onclick", ""))
         document_id = link_document_id(link.get("href")) or link_document_id(check[2] if check else None)
-        if not document_id and not check:
+        if document_id:
+            key = document_id
+        elif check:
+            key = f"sequence:{check[1]}"
+        else:
             continue
-        key = document_id or f"sequence:{check[1]}"
         entry = found.setdefault(
             key,
             {
@@ -470,20 +480,21 @@ def movement_page(html):
 def records_need_password(html):
     """The detail page's "Visualizar autos" opens only the process-password dialog: the account is not linked."""
     links = soup(html).select("a.linkPasta[href]")
-    return bool(links) and all(link["href"].startswith("#liberarAutoPorSenha") for link in links)
+    return bool(links) and all(text_attribute(link, "href").startswith("#liberarAutoPorSenha") for link in links)
 
 
 def records_link(html, prefix):
     """The detail page's "Visualizar autos" target (``abrirPastaDigital.do?processo.codigo=``), not its accessible twin."""
     for link in soup(html).select("a.linkPasta[href]"):
-        parts = urlsplit(link["href"])
+        href = text_attribute(link, "href")
+        parts = urlsplit(href)
         query = parse_qs(parts.query)
         if (
             parts.path.endswith(f"/{prefix}/abrirPastaDigital.do")
             and query.get("processo.codigo")
             and query.get("acessibilidade", ["false"]) != ["true"]
         ):
-            return link["href"]
+            return href
     return None
 
 
@@ -491,19 +502,20 @@ def second_instance_link(html, prefix, number):
     """The first-instance page's "Consultar em 2ª instância" (``abrirConsultaProcessoSG.do``) for this process number."""
     digits = re.sub(r"\D", "", number)
     for link in soup(html).select("a[href]"):
-        parts = urlsplit(link["href"])
+        href = text_attribute(link, "href")
+        parts = urlsplit(href)
         query = parse_qs(parts.query)
         if parts.path.endswith(f"/{prefix}/abrirConsultaProcessoSG.do") and [
             re.sub(r"\D", "", value) for value in query.get("nuProcesso", [])
         ] == [digits]:
-            return link["href"]
+            return href
     return None
 
 
 def hidden_process_code(html):
     """The process code the second-instance page keeps for its own scripts (``input[name=cdProcesso]``)."""
     node = soup(html).select_one('input[type="hidden"][name="cdProcesso"]')
-    return node.get("value", "") if node is not None else ""
+    return text_attribute(node, "value") if node is not None else ""
 
 
 def simultaneous_queries(html):
@@ -601,7 +613,7 @@ def listing_row(row, prefix, class_text=sanitize_diagnostics):
     )
 
 
-def process_listing(html, prefix, *, full_class=False):
+def process_listing(html, prefix, *, full_class=False) -> tuple[list[dict[str, Any]], int | None]:
     """``(items, total)`` of a consultation result list (``#listagemDeProcessos``, one ``divProcesso...`` per case).
 
     Each item carries what the row shows: number, code and foro of its detail link, the party the search matched with
@@ -630,7 +642,7 @@ def incident_parents(html):
     loads on demand (``obterProcessosFilhos.do``)."""
     result = []
     for link in soup(html).select("a[id^=incidentesRecursos]"):
-        code, foro = link.get("cdprocesso", ""), link.get("cdforoprocesso", "")
+        code, foro = text_attribute(link, "cdprocesso"), text_attribute(link, "cdforoprocesso")
         if re.fullmatch(r"[A-Za-z0-9]{1,40}", code) and re.fullmatch(r"\d{1,6}", foro):
             result.append((code, foro))
     return list(dict.fromkeys(result))
@@ -645,5 +657,5 @@ def incident_children(html, prefix):
 def csrf_token(html):
     """The page's ``_csrf`` value, which its own scripts send as ``X-CSRF-Token``; "" when absent."""
     node = soup(html).select_one('input[name="_csrf"]')
-    value = node.get("value", "") if node is not None else ""
+    value = text_attribute(node, "value") if node is not None else ""
     return value if re.fullmatch(r"[A-Za-z0-9-]{1,80}", value) else ""

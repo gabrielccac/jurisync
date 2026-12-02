@@ -2,13 +2,14 @@
 
 import contextlib
 import re
+from typing import cast
 
 from curl_cffi.requests.exceptions import RequestException
 
 from jurisync.connectors.advbox.parsers import (
     parse_create_response,
 )
-from jurisync.connectors.advbox.session import require_writes
+from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.core import credentials
 
 
@@ -23,12 +24,16 @@ def _plain(error):
 class WritesMixin:
     """Shared write steps; the methods that use them require writes themselves."""
 
-    def _exclusive(self):
+    session: AdvboxSession
+
+    def _exclusive(self) -> contextlib.AbstractContextManager[object]:
         """The office lock for a composite write (check, stage, post), so that two calls for one task cannot both
         pass the check. Only ADVBOX requests run inside it."""
         hold = getattr(self.session, "exclusive", None)
         held = hold() if callable(hold) else None
-        return held if hasattr(held, "__enter__") else contextlib.nullcontext()
+        if hasattr(held, "__enter__"):
+            return cast(contextlib.AbstractContextManager[object], held)
+        return contextlib.nullcontext()
 
     def _delete_s3_file(self, code):
         self.session.post("/s3", {"id": code, "type": "file", "customer": "", "_method": "DELETE"})

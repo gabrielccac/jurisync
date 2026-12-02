@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from typing import NotRequired, TypedDict, Unpack
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from curl_cffi import CurlMime, requests
@@ -76,9 +77,22 @@ VERIFICATION_SECONDS = 15 * 60
 VERIFICATION_TRIES = 3
 
 
+class _Cookie(TypedDict):
+    value: str
+    expiresAt: NotRequired[float]
+
+
+type _CookieJar = dict[str, _Cookie]
+
+
+class _FollowingOptions(TypedDict, total=False):
+    data: str
+    headers: dict[str, str] | None
+
+
 @dataclass
 class _Verification:
-    jar: dict
+    jar: _CookieJar
     form: dict | None
     device: str
     sent_to: str
@@ -167,7 +181,7 @@ def apply_set_cookies(jar, headers, now_ms=None):
         if value in ("", "deleted") or re.match(r"expires", value, re.I):
             jar.pop(name, None)
             continue
-        entry = {"value": value}
+        entry: _Cookie = {"value": value}
         for attribute in attributes:
             key, _, rest = attribute.strip().partition("=")
             if key.lower() == "expires" and rest:
@@ -175,7 +189,8 @@ def apply_set_cookies(jar, headers, now_ms=None):
                     entry["expiresAt"] = parsedate_to_datetime(rest).timestamp() * 1000
                 except (TypeError, ValueError):
                     pass
-        if entry.get("expiresAt") is not None and entry["expiresAt"] <= now_ms:
+        expiry = entry.get("expiresAt")
+        if expiry is not None and expiry <= now_ms:
             jar.pop(name, None)
             continue
         jar[name] = entry
@@ -217,7 +232,7 @@ def _label(method, request_path):
 
 class AdvboxSession:
     def __init__(self):
-        self.jar = None
+        self.jar: _CookieJar | None = None
         self.origin = None  # the ADVBOX address the jar's cookies came from
         self.csrf = None
         self.cooldown_until = 0.0
@@ -247,8 +262,7 @@ class AdvboxSession:
 
     # -- login ---------------------------------------------------------------
 
-    def _send_following(self, url, **kwargs):
-        method = kwargs.pop("method", "GET")
+    def _send_following(self, url, *, method: str = "GET", **kwargs: Unpack[_FollowingOptions]):
         current = url
         for _ in range(6):
             response = self._send(method, current, **kwargs)
@@ -257,7 +271,8 @@ class AdvboxSession:
             if 300 <= response.status_code < 400 and location:
                 current = urljoin(current, location)
                 _same_origin(current, redirect=True)
-                method, kwargs = "GET", {"headers": kwargs.get("headers")}
+                method = "GET"
+                kwargs = _FollowingOptions(headers=kwargs.get("headers"))
                 continue
             break
         return response, current
@@ -301,9 +316,11 @@ class AdvboxSession:
         except RuntimeError as error:
             # Kept anyway: logging in again would only make ADVBOX send another code.
             problem = str(error)
+        jar = self.jar
+        assert jar is not None
         with _pending_lock:
             _drop_expired()
-            _pending[_account_key()] = _Verification(dict(self.jar), form, device, sent_to, time.time(), problem)
+            _pending[_account_key()] = _Verification(dict(jar), form, device, sent_to, time.time(), problem)
         self.jar = None
         if problem:
             raise RuntimeError(problem)
@@ -378,9 +395,11 @@ class AdvboxSession:
             return {"verified": True, "deviceSaved": True}
 
     def _save(self):
-        expiries = [entry["expiresAt"] for entry in self.jar.values() if entry.get("expiresAt") is not None]
+        jar = self.jar
+        assert jar is not None
+        expiries = [expiry for entry in jar.values() if (expiry := entry.get("expiresAt")) is not None]
         cache = {
-            "cookies": [[name, entry["value"]] for name, entry in self.jar.items()],
+            "cookies": [[name, entry["value"]] for name, entry in jar.items()],
             "origin": _origin(),
             "savedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             **({"expiresAt": min(expiries)} if expiries else {}),

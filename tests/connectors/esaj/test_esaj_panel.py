@@ -337,6 +337,15 @@ def test_list_audiencias_filters_one_process(portal):
     assert [(item["cdProcesso"], item["situacao"]) for item in mine["items"]] == [("AB0000000001", "Pendente")]
 
 
+def test_list_audiencias_rejects_a_malformed_record(portal):
+    fake = portal(hearings=[hearing("AB0000000001"), None])
+
+    with pytest.raises(common.EsajParseError, match="Unexpected hearing record"):
+        dashboard.list_audiencias(None, "tjsp-esaj")
+
+    assert len(fake.paths()) == 1
+
+
 # --- esaj_list_intimacoes: the open-deadline list with the shared situacao -------------------------------------------
 
 

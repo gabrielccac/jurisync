@@ -2,6 +2,7 @@
 
 import re
 import time
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from curl_cffi.requests.exceptions import RequestException
@@ -11,7 +12,7 @@ from jurisync.connectors.advbox.parsers import (
     parse_lawsuit_form,
     parse_sub_stages,
 )
-from jurisync.connectors.advbox.session import require_writes
+from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 
 # ADVBOX answers 413 to a burst of opens of one lawsuit page: wait and read again.
@@ -21,8 +22,16 @@ LAWSUIT_READ_TRIES = 4
 LAWSUIT_READ_WAIT = 20
 
 
+if TYPE_CHECKING:
+    from jurisync.connectors.advbox.writes import WritesMixin
+
+
 class StagesMixin:
     """Lawsuit stage reads and the guarded stage change."""
+
+    session: AdvboxSession
+    if TYPE_CHECKING:
+        _exclusive = WritesMixin._exclusive
 
     def lawsuit_form(self, lawsuit_id):
         """The lawsuit's edit form (``GET /lawsuits/<id>/edit``) as the screen would save it (read-only).

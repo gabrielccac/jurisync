@@ -360,12 +360,13 @@ def fit_row(row, room):
     summary = {"shown": 0, "total": len(parties)} | {
         key: value for key, value in (truncated.get("parties") or {}).items() if key == "textFields"
     }
-    kept = dict(row, parties=[], truncated=truncated | {"parties": summary})
+    kept_parties = []
+    kept = dict(row, parties=kept_parties, truncated=truncated | {"parties": summary})
     for party in parties:
-        kept["parties"].append(party)
+        kept_parties.append(party)
         summary["shown"] += 1
         if len(compact(kept)) + 1 > room:
-            kept["parties"].pop()
+            kept_parties.pop()
             summary["shown"] -= 1
             break
     return kept
