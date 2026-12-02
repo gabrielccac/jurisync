@@ -9,7 +9,6 @@ Not supported yet: portals whose certificate login goes only through the Certisi
 (``autenticador.certisign.com.br``).
 """
 
-import html
 import re
 from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 
@@ -69,7 +68,8 @@ def eproc_message(url, text):
 
 
 def _keycloak_x509(session, page, mtls_host, signer):
-    auth = urlsplit(page.url)
+    page_url: str = page.url
+    auth = urlsplit(page_url)
     if _parent_domain(mtls_host) != _parent_domain(auth.hostname) or not mtls_host.endswith(".jus.br"):
         raise RuntimeError(f"Unexpected certificate host {mtls_host!r} for {auth.hostname}")
     url = urlunsplit(auth._replace(netloc=mtls_host))
@@ -86,7 +86,7 @@ def _keycloak_x509(session, page, mtls_host, signer):
             reason = "the certificate was read, but no user of this portal is linked to it (register the CPF first)"
             raise LoginRejected(f"Keycloak did not accept the certificate: {reason}", reason="not_registered")
         raise RuntimeError("Keycloak did not accept the certificate" + (f": {reason}" if reason else ""))
-    action = urljoin(url, html.unescape(form["action"]))
+    action = keycloak.resolve_form_action(form, url, unescape=True)
     if urlsplit(action).hostname != auth.hostname:
         raise RuntimeError("Keycloak certificate confirmation points to another host")
     return session.post(action, data={"login": "Entrar"}, impersonate="chrome", timeout=60)

@@ -146,10 +146,10 @@ def _follow(session, config, response, *, cert=None, hops=14):
 
 
 def _form(html, page_url, config, form_id):
-    form = BeautifulSoup(html, "html.parser").find("form", id=form_id)
+    form = keycloak.find_form(html, form_id)
     if form is None or not form.get("action"):
         return None, {}
-    action = urllib.parse.urljoin(page_url, form["action"])
+    action = keycloak.resolve_form_action(form, page_url)
     require_login_url(config, action)
     fields = {
         field["name"]: field.get("value", "")

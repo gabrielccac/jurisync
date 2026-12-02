@@ -6,6 +6,7 @@ import pathlib
 import re
 
 import pytest
+from bs4 import BeautifulSoup
 
 from jurisync.core import keycloak
 from jurisync.core.session_pool import LoginFailed, LoginRejected
@@ -22,6 +23,35 @@ def test_form_ids_of_each_step():
     assert keycloak.find_form(page(keycloak.OTP_FORM), keycloak.OTP_FORM) is not None
     assert keycloak.find_form(page(keycloak.LOGIN_FORM), keycloak.OTP_FORM) is None
     assert keycloak.find_form(None, keycloak.OTP_FORM) is None
+
+
+@pytest.mark.parametrize(
+    ("attrs", "unescape", "expected"),
+    [
+        ("", False, "https://sso.example/realm/login"),
+        ('action=""', False, "https://sso.example/realm/login"),
+        ('action="step?a=1&amp;b=2"', False, "https://sso.example/realm/step?a=1&b=2"),
+        ('action="/step?a=1&amp;amp;b=2"', False, "https://sso.example/step?a=1&amp;b=2"),
+        ('action="/step?a=1&amp;amp;b=2"', True, "https://sso.example/step?a=1&b=2"),
+    ],
+)
+def test_resolve_form_action(attrs, unescape, expected):
+    form = keycloak.find_form(f'<form id="loginForm" {attrs}></form>', "loginForm")
+    assert keycloak.resolve_form_action(form, "https://sso.example/realm/login", unescape=unescape) == expected
+
+
+@pytest.mark.parametrize("form_id", keycloak.ACCOUNT_ACTION_FORMS)
+def test_account_action_form_requires_manual_completion(form_id):
+    html = page(form_id)
+    assert keycloak.has_account_action_form(BeautifulSoup(html, "html.parser"))
+    error = keycloak.credential_refusal(html)
+    assert not isinstance(error, LoginRejected)
+    assert not error.flow_error
+    assert "manual account action" in str(error)
+
+
+def test_login_form_is_not_an_account_action():
+    assert not keycloak.has_account_action_form(BeautifulSoup(page(keycloak.LOGIN_FORM), "html.parser"))
 
 
 @pytest.mark.parametrize(

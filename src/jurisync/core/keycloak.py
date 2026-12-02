@@ -14,7 +14,7 @@ import time
 from html import unescape as html_unescape
 from urllib.parse import urljoin
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from jurisync.core.session_pool import LoginFailed, LoginRejected
 from jurisync.core.totp import answer_code
@@ -36,6 +36,19 @@ ACCOUNT_ACTION_FORMS = ("kc-totp-settings-form", "kc-passwd-update-form", "kc-te
 def find_form(html, form_id):
     """The ``form`` with this id in a page, or None."""
     return BeautifulSoup(html or "", "html.parser").find("form", id=form_id)
+
+
+def resolve_form_action(form: Tag, page_url: str, *, unescape: bool = False) -> str:
+    """Resolve a form's action against its page. Callers decide which actions and destinations to accept."""
+    action = form.attrs.get("action")
+    if not isinstance(action, str) or not action:
+        return page_url
+    return urljoin(page_url, html_unescape(action) if unescape else action)
+
+
+def has_account_action_form(soup: BeautifulSoup) -> bool:
+    """Whether Keycloak asks the user to complete a recognized account action."""
+    return soup.find("form", id=ACCOUNT_ACTION_FORMS) is not None
 
 
 # Where the Keycloak themes of the PDPJ SSO put the message of a refused step: the field error (#input-error), the
@@ -138,6 +151,8 @@ def credential_failure(html):
         return "blocked", "The SSO refused the account itself (disabled or locked); ask the court's support" + quoted
     if any(marker in text for marker in WRONG_CREDENTIALS):
         return "credentials", "The portal rejected the username/password" + quoted
+    if has_account_action_form(soup):
+        return "unknown", "The SSO requires a manual account action before the login can finish" + quoted
     if any(marker in text for marker in ("captcha", "aws waf", "access denied")):
         return "waf", "The credential response looks like a WAF/challenge page" + quoted
     if alert and any(marker in text for marker in FLOW_ERRORS):
@@ -278,8 +293,7 @@ def answer_otp(
         return None
 
     def target(current, form):
-        action = form.get("action") or ""
-        return form, check(urljoin(current.url, html_unescape(action) if unescape else action))
+        return form, check(resolve_form_action(form, current.url, unescape=unescape))
 
     def checked(current):
         form = form_of(current)
