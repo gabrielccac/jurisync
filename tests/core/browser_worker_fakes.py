@@ -16,7 +16,7 @@ class LoopbackBridge(BrowserBridge):
 
 def fake_browser(marker, release=None, *, fail=False, hang=False, consume_memory=False):
     chrome = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(90)"], start_new_session=sys.platform == "linux"
+        [sys.executable, "-c", "import time; time.sleep(300)"], start_new_session=sys.platform == "linux"
     )
     marker = Path(marker)
     ready = marker.with_suffix(".tmp")
