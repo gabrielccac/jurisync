@@ -26,6 +26,10 @@ LEFT_OUT = (
 )
 WHY = {
     "login_missing": "o escritório não tem login neste e-SAJ",
+    "code_required": (
+        "o portal enviou um código de 6 dígitos ao e-mail da conta; leia o código nesse e-mail (ou peça ao usuário), "
+        "envie-o com esaj_verify_login_code e repita a leitura para ler com login"
+    ),
 }
 CIENCIA = (
     "Leitura pela consulta pública, sem login: não abre intimação nem documento e não registra ciência. Os prazos do "

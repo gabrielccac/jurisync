@@ -9,7 +9,18 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa, utils
 from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync import portals
-from jurisync.connectors.esaj import base, cas, common, dashboard, documents, intimacoes, parsers, search, server
+from jurisync.connectors.esaj import (
+    base,
+    cas,
+    common,
+    dashboard,
+    documents,
+    intimacoes,
+    parsers,
+    public,
+    search,
+    server,
+)
 from jurisync.core.http import UnsafeUrlError
 
 NUMBER = "0000001-00.2026.8.26.0001"
@@ -206,6 +217,7 @@ async def test_tools_and_registration():
     tools = await server.create_server().list_tools()
     assert {t.name for t in tools} == {
         "esaj_get_session",
+        "esaj_verify_login_code",
         "esaj_list_messages",
         "esaj_list_tasks",
         "esaj_list_intimacoes",
@@ -771,7 +783,7 @@ def test_password_form_posts_what_the_login_tab_sends():
     ("after", "cookie", "raised"),
     [
         ("<p>ok</p>", "CASTGC", None),
-        (PASSWORD_PAGE.replace("false || false", "true || false"), None, base.EsajTwoFactorRequired),
+        (PASSWORD_PAGE.replace("false || false", "true || false"), None, base.EsajCodeRequired),
         (
             PASSWORD_PAGE.replace("<form", '<div id="mensagemRetorno">Usuário e/ou senha inválidos</div><form'),
             None,
@@ -794,9 +806,161 @@ def test_password_login_success_two_factor_and_refusal(monkeypatch, after, cooki
     else:
         with pytest.raises(cas.LoginRejected, match="inválidos") as error:
             base.login("tjam-esaj", session=session)
-        assert not isinstance(error.value, base.EsajTwoFactorRequired)
+        assert not isinstance(error.value, base.EsajCodeRequired)
     assert session.post.call_count == 1
     assert session.post.call_args.kwargs["data"]["password"] == "secret"
+    cas._pending.clear()
+
+
+# The page the CAS answers a password it took on an account with "duplo fator" on: the same form, drawn again with
+# the dialog for the code (TJSP's sajcas, read 2026-12-03). Fictitious account and address.
+CODE_PAGE = (
+    '<form id="formCertificado" action="/sajcas/login;jsessionid=s?service=x">'
+    '<input type="text" name="username" value="000.000.000-00"><input type="password" name="password" value="">'
+    '<input type="hidden" name="lt" value=""><input type="hidden" name="execution" value="e2s1">'
+    '<input type="hidden" name="_eventId" value="submit"><input type="hidden" id="token" name="token">'
+    '<input type="submit" name="pbEntrar" value="Entrar"><input type="hidden" name="certificadoSelecionado">'
+    '<input type="checkbox" name="magistrado" value="true"><input type="button" name="pbEntrar" value="Entrar">'
+    '<input type="hidden" name="signature"></form>'
+    '<input type="text" id="tokenInformado" name="tokenInformado">'
+    "<script>$.saj.cas.hashDesafio = '"
+    + base64.b64encode(hashlib.sha256(b"desafio").digest()).decode()
+    + "';$.saj.cas.DuploFatorHabilitado = true || false;"
+    + '$.saj.cas.DeEmail = "fulana@exemplo.com.br";$.saj.cas.DeEmailAlternativo = "";</script>'
+)
+
+
+@pytest.fixture
+def code_login(monkeypatch):
+    monkeypatch.setenv("TJAM_ESAJ_USERNAME", "000.000.000-00")
+    monkeypatch.setenv("TJAM_ESAJ_PASSWORD", "secret")
+    monkeypatch.setattr(cas.credentials, "has", lambda name: False)
+    monkeypatch.setattr(cas, "login_page", lambda s, c: response(PASSWORD_PAGE, url=TJAM_LOGIN))
+    cas._pending.clear()
+    yield
+    cas._pending.clear()
+
+
+def answering(session, *pages):
+    """``session.post`` answers ``pages`` in order; a page ``None`` is the CAS letting the login in (CASTGC)."""
+
+    def post(url, **kwargs):
+        page = pages[session.post.call_count - 1]
+        if page is None:
+            session.cookies.jar.append(SimpleNamespace(name="CASTGC"))
+            return response("<p>ok</p>", url=TJAM_LOGIN)
+        return response(page, url=TJAM_LOGIN)
+
+    session.post.side_effect = post
+
+
+def test_a_mailed_code_is_awaited_without_posting_the_password_again(code_login):
+    session = password_session("")
+    answering(session, CODE_PAGE, None)
+    with pytest.raises(base.EsajCodeRequired, match=r"f\*\*\*@exemplo\.com\.br.*esaj_verify_login_code") as error:
+        base.login("tjam-esaj", session=session)
+    assert error.value.reason == "code_required"
+    assert "fulana" not in str(error.value)
+    with pytest.raises(base.EsajCodeRequired, match="still waiting"):
+        base.login("tjam-esaj")
+    assert session.post.call_count == 1
+    session.close.assert_not_called()
+
+    cas.submit_code(" 123456 ", "tjam-esaj")
+    assert base.login("tjam-esaj") is session
+    assert session.post.call_count == 2
+    sent = session.post.call_args.kwargs["data"]
+    # What the browser posts from the code dialog: the form as drawn (no button, no unchecked box), the code in token.
+    assert sent == {
+        "username": "000.000.000-00",
+        "password": "",
+        "lt": "",
+        "execution": "e2s1",
+        "_eventId": "submit",
+        "token": "123456",
+        "certificadoSelecionado": "",
+        "signature": "",
+    }
+    assert session.post.call_args.args[0] == "https://consultasaj.tjam.jus.br/sajcas/login?service=x"
+    assert not cas._pending
+
+
+def test_a_refused_code_keeps_the_login_waiting_until_the_last_try(code_login):
+    session = password_session("")
+    answering(session, CODE_PAGE, *[CODE_PAGE] * cas.CODE_TRIES)
+    with pytest.raises(base.EsajCodeRequired):
+        base.login("tjam-esaj", session=session)
+    for _ in range(cas.CODE_TRIES - 1):
+        cas.submit_code("000000", "tjam-esaj")
+        with pytest.raises(base.EsajCodeRequired, match="refused that code"):
+            base.login("tjam-esaj")
+    cas.submit_code("000000", "tjam-esaj")
+    with pytest.raises(cas.LoginRejected) as error:
+        base.login("tjam-esaj")
+    assert error.value.reason == "otp_refused"
+    assert not cas._pending
+    session.close.assert_called_once()
+    assert all(call.kwargs["data"].get("password") != "secret" for call in session.post.call_args_list[1:])
+
+
+def test_a_code_is_waited_for_a_while_only(code_login):
+    now = [1000.0]
+    session = password_session("")
+    answering(session, CODE_PAGE)
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj", session=session, clock=lambda: now[0])
+    now[0] += cas.CODE_TTL + 1
+    with pytest.raises(cas.EsajCodeExpired):
+        cas.login("tjam-esaj", clock=lambda: now[0])
+    session.close.assert_called_once()
+    assert not cas._pending
+
+
+@pytest.mark.parametrize("code", ["12345", "abcdef", "1234567", ""])
+def test_only_six_digits_are_taken_and_only_by_a_waiting_login(code_login, code):
+    with pytest.raises(ValueError, match="6 digits"):
+        cas.submit_code(code, "tjam-esaj")
+    with pytest.raises(ValueError, match="no tjam-esaj login is waiting"):
+        cas.submit_code("123456", "tjam-esaj")
+
+
+def test_a_certificate_login_signs_the_new_challenge_with_the_code(monkeypatch, code_login):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cert = SimpleNamespace(public_bytes=lambda encoding: b"der")
+    monkeypatch.setattr(cas.credentials, "has", lambda name: name == "PJE_A1_P12")
+    monkeypatch.setattr(cas, "load_certificate", lambda **k: (key, cert, ()))
+    monkeypatch.setattr(cas, "challenge_from", lambda html: base64.b64encode(hashlib.sha256(html.encode()).digest()))
+    session = password_session("")
+    answering(session, CODE_PAGE, None)
+    with pytest.raises(base.EsajCodeRequired):
+        base.login("tjam-esaj", session=session)
+    cas.submit_code("654321", "tjam-esaj")
+    assert base.login("tjam-esaj") is session
+    sent = session.post.call_args.kwargs["data"]
+    assert sent["token"] == "654321"
+    assert sent["certificadoSelecionado"] == base64.b64encode(b"der").decode()
+    digest = hashlib.sha256(CODE_PAGE.encode()).digest()
+    key.public_key().verify(
+        base64.b64decode(sent["signature"]), digest, padding.PKCS1v15(), utils.Prehashed(hashes.SHA256())
+    )
+
+
+@pytest.mark.anyio
+async def test_the_code_tool_finishes_the_waiting_login(monkeypatch, code_login):
+    session = password_session("")
+    answering(session, CODE_PAGE, None)
+    monkeypatch.setattr(server.sessions, "_login", lambda portal: cas.login(portal, session=session))
+    with pytest.raises(base.EsajCodeRequired):
+        server.sessions.run("tjam-esaj", lambda s: None)
+    result = await server.create_server().call_tool("esaj_verify_login_code", {"code": "123456", "portal": "tjam-esaj"})
+    assert not result.is_error
+    assert result.structured_content == {"success": True, "portal": "tjam-esaj", "loggedIn": True}
+    assert session.post.call_args.kwargs["data"]["token"] == "123456"
+    server.sessions.close()
+
+
+def test_the_public_read_says_how_to_send_the_code():
+    assert "esaj_verify_login_code" in public.access("code_required", "x")["aviso"]
 
 
 def test_the_certificate_wins_when_the_account_has_one(monkeypatch):

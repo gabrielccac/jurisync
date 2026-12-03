@@ -1539,6 +1539,37 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
+      "description": "Hand over the 6-digit code the e-SAJ e-mailed for the login an e-SAJ read started (that read answered code_required, or its acesso block did). Take it from that e-mail or ask the user; never guess. Then repeat the read.",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "description": "The 6 digits from the e-mail.",
+            "pattern": "^\\s*\\d{6}\\s*$",
+            "title": "Code",
+            "type": "string"
+          },
+          "portal": {
+            "default": "tjsp-esaj",
+            "description": "Portal key of your office (the server instructions list them).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "esaj_verify_login_codeArguments",
+        "type": "object"
+      },
+      "name": "esaj_verify_login_code",
+      "title": "Send the e-SAJ login code"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
       "description": "Read the PJe panel's Expedientes buckets with their counts: the quick look before pje_list_intimacoes. Read-only: opens no expediente, gives no ciência.\nCost: one request; regions=true or bucket also lists the regions and inboxes under the buckets (slow).\nAnswer: per bucket index, label, count and situacao, the situação its rows are expected to have (null when they are told apart row by row: the default Pendentes de ciência ou de resposta and the Acervo buckets). Buckets and their order differ by portal: most panels have 7, some 8 (the indexes shift), and PJe-JT has 3 with its own ids (Acervo Geral, Meus Expedientes, Arquivados).",
       "inputSchema": {
         "properties": {

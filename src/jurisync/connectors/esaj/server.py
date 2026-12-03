@@ -3,6 +3,10 @@
 No tool holds a read for the ciência: each one that opens a process or its documents checks the panel first and says
 what it found in its ``ciencia`` block (``intimacoes.check_ciencia``); the client's agent decides. An intimação not
 yet received is stopped by the portal's own receipt check (``receipt_required``), a step this connector never takes.
+
+An account with "duplo fator" on gets a code by e-mail at each login: the read answers ``code_required`` (or reads the
+public consultation, its ``acesso`` block saying so), the agent takes the code from that e-mail or from the user,
+``esaj_verify_login_code`` hands it over and the read is repeated (``cas.submit_code``).
 """
 
 import dataclasses
@@ -212,6 +216,28 @@ def create_server(keys=None):
     )
     def esaj_get_session(portal: Annotated[PortalTypes.Key, portal_field] = default) -> dict[str, Any]:
         return call(portal, lambda s: dashboard.get_session(s, portal))
+
+    @server.tool(
+        title="Send the e-SAJ login code",
+        annotations=READ_ONLY,
+        description=(
+            "Hand over the 6-digit code the e-SAJ e-mailed for the login an e-SAJ read started (that read answered "
+            "code_required, or its acesso block did). Take it from that e-mail or ask the user; never guess. Then "
+            "repeat the read."
+        ),
+    )
+    def esaj_verify_login_code(
+        code: Annotated[str, Field(pattern=r"^\s*\d{6}\s*$", description="The 6 digits from the e-mail.")],
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
+    ) -> dict[str, Any]:
+        with tool_errors("e-SAJ"):
+            key = portals.esaj(portal).key
+            cas.submit_code(code, key)
+            try:
+                logged_in(key, lambda session: None)
+            except LoginFailed as error:
+                raise needs_login(error) from None
+        return {"success": True, "portal": key, "loggedIn": True}
 
     @server.tool(
         title="List e-SAJ messages",

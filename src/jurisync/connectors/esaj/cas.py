@@ -3,11 +3,18 @@
 The login page carries a SHA-256 challenge, the A1 certificate signs it (RSA PKCS#1 v1.5 over the digest) and the form
 is posted with the signature and the certificate. There is no mutual TLS and no authenticator. Accounts without an A1
 use the login/password tab. The session is the CAS ticket cookie plus the application's own cookie.
+
+An account with "duplo fator" on gets, after the password (or the certificate), the same login form again with a
+6-digit code mailed to it: the login waits for that code (``EsajCodeRequired``, ``submit_code``) without posting the
+password again, and the next login posts the form as the page draws it with the code in its ``token`` field.
 """
 
 import base64
 import re
+import threading
+import time
 import urllib.parse
+from dataclasses import dataclass
 
 from bs4 import BeautifulSoup, Tag
 from curl_cffi import requests
@@ -17,7 +24,8 @@ from jurisync.connectors.esaj import common
 from jurisync.connectors.esaj.parsers import text_attribute
 from jurisync.core import certificate, credentials
 from jurisync.core.http import IMPERSONATE, TIMEOUT, follow_redirects, log_request
-from jurisync.core.session_pool import LoginRejected, MissingLogin
+from jurisync.core.redaction import mask_email
+from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin
 
 SERVICE_PATH = "tarefas-adv/j_spring_cas_security_check"
 
@@ -113,17 +121,40 @@ def login_page(session, config):
     return page
 
 
-class EsajTwoFactorRequired(LoginRejected):
-    """The CAS accepted the password and e-mailed a validation code: only a person with that mailbox can go on.
+class EsajCodeRequired(LoginFailed):
+    """The CAS took the password (or the certificate) and mailed a validation code: the login waits for it
+    (``submit_code``) and never posts the password again meanwhile, so no call mails another code."""
 
-    A ``LoginRejected`` so the pool waits before the next attempt (``core.login_refusals``, reason
-    ``unexpected``) instead of having the portal send another e-mail on every call.
-    """
+    reason = "code_required"
 
-    reason = "unexpected"
+
+class EsajCodeExpired(EsajCodeRequired):
+    """The code was not handed over within ``CODE_TTL``: that login is dropped, and only the next call starts another."""
 
 
 TWO_FACTOR_ON = re.compile(r"\$\.saj\.cas\.DuploFatorHabilitado\s*=\s*true\b")
+MAILED_TO = re.compile(r"\$\.saj\.cas\.DeEmail(?:Alternativo)?\s*=\s*\"([^\"]*)\"")
+CODE = re.compile(r"^\d{6}$")
+CODE_TTL = 600  # seconds a mailed code is waited for
+CODE_TRIES = 3  # codes the CAS is shown for one login before it is dropped
+# Controls a browser never posts when a script submits the form: buttons, and files it has none of.
+NOT_POSTED = frozenset({"submit", "button", "image", "reset", "file"})
+
+
+@dataclass
+class Pending:
+    session: requests.Session
+    page: str  # the CAS page asking for the code: its form is posted again with the code
+    url: str
+    signer: tuple | None  # (key, certificate) when the login signs the challenge, else None
+    emails: tuple
+    started: float
+    code: str | None = None
+    tries: int = 0
+
+
+_pending: dict = {}
+_lock = threading.Lock()
 
 
 PASSWORD_BUTTON = "pbEntrar"
@@ -170,18 +201,138 @@ def login_refusal(html):
     return "e-SAJ did not accept the login and password"
 
 
-def login(portal, *, pin=None, p12_path=None, session=None):
-    """An authenticated ``requests.Session``: the A1 certificate when the account has one, else login and password."""
+def code_form(html, page_url, config, code):
+    """``(action_url, fields)``: what the browser posts when "Enviar" is clicked on the code dialog, i.e. the form as
+    the page draws it (its own values, no button) with the code in ``token``."""
+    form = BeautifulSoup(html, "html.parser").find("form", id="formCertificado")
+    action, _fields = login_form(html, page_url, config)
+    assert isinstance(form, Tag)
+    fields = {}
+    for field in form.find_all("input"):
+        name, kind = text_attribute(field, "name"), (text_attribute(field, "type") or "text").lower()
+        if not name or kind in NOT_POSTED or (kind in ("checkbox", "radio") and not field.has_attr("checked")):
+            continue
+        fields[name] = text_attribute(field, "value") or ""
+    fields["token"] = code
+    return action, fields
+
+
+def mailed_to(html):
+    """The masked addresses the CAS says it mailed the code to."""
+    return tuple(mask_email(email) for email in MAILED_TO.findall(html or "") if email)
+
+
+def submit_code(code, portal, *, clock=time.time):
+    """Hand the e-mailed code to the login waiting for it; the next login (or read) finishes it."""
+    code = (code or "").strip()
+    if not CODE.match(code):
+        raise ValueError("the code is the 6 digits of the e-SAJ e-mail, nothing else")
+    config = portals.esaj(portal)
+    if _waiting((credentials.tenant(), config.key), clock) is None:
+        raise ValueError(
+            f"no {config.key} login is waiting for a code: call an e-SAJ read first, then send the new code"
+        )
+    with _lock:
+        _pending[(credentials.tenant(), config.key)].code = code
+
+
+def _waiting(key, clock):
+    """The login waiting for its code; ``EsajCodeExpired`` (and the login dropped) when it waited past ``CODE_TTL``."""
+    with _lock:
+        pending = _pending.get(key)
+        if pending is not None and clock() - pending.started > CODE_TTL:
+            _pending.pop(key).session.close()
+            raise EsajCodeExpired(
+                f"the e-SAJ code was not sent within {CODE_TTL // 60} minutes; repeat the read to start a new login "
+                "(the portal mails a new code)"
+            )
+        return pending
+
+
+def _drop(key):
+    with _lock:
+        return _pending.pop(key, None)
+
+
+def _code_message(config, emails, again=False, refused=False):
+    where = f" to {', '.join(emails)}" if emails else " to the account's e-mail"
+    if refused:
+        head = f"{config.key} refused that code; it is still waiting for the one mailed{where}"
+    elif again:
+        head = f"{config.key} is still waiting for the code mailed{where}"
+    else:
+        head = f"{config.key} accepted the login and mailed a 6-digit validation code{where}"
+    return (
+        f"{head}. Read it from that e-mail (or ask the user), call esaj_verify_login_code with it, then repeat this "
+        f"call (the code is waited for {CODE_TTL // 60} minutes; the password is not sent again meanwhile)"
+    )
+
+
+def _post_login(session, config, action, fields):
+    response = session.post(action, data=fields, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT)
+    log_request("POST", action, response.status_code)
+    return follow_redirects(
+        session,
+        response,
+        check=lambda url: common.require_portal_url(config, url, "e-SAJ login redirect"),
+        rewrite=common.upgrade_scheme(config),
+    )
+
+
+def _logged_in(session):
+    return any(cookie.name == "CASTGC" for cookie in session.cookies.jar)
+
+
+def _send_code(pending, config, key, clock):
+    """Post the code on the page that asked for it. A code the CAS does not take keeps the login waiting (on the page
+    it answered) for another, up to ``CODE_TRIES``."""
+    action, fields = code_form(pending.page, pending.url, config, pending.code)
+    if pending.signer is not None:
+        signing_key, cert = pending.signer
+        fields["certificadoSelecionado"] = certificate_der_b64(cert)
+        fields["signature"] = sign_challenge(signing_key, challenge_from(pending.page))
+    pending.tries += 1
+    response = _post_login(pending.session, config, action, fields)
+    if _logged_in(pending.session):
+        return pending.session
+    if TWO_FACTOR_ON.search(response.text or "") and pending.tries < CODE_TRIES:
+        pending.page, pending.url, pending.code = response.text, response.url, None
+        pending.started = clock()
+        with _lock:
+            _pending[key] = pending
+        raise EsajCodeRequired(_code_message(config, pending.emails, refused=True))
+    raise LoginRejected(f"{config.key} refused the e-mailed code", reason="otp_refused")
+
+
+def login(portal, *, pin=None, p12_path=None, session=None, clock=time.time):
+    """An authenticated ``requests.Session``: the A1 certificate when the account has one, else login and password.
+
+    A login waiting for its e-mailed code (``EsajCodeRequired``) is finished with the code ``submit_code`` handed
+    over; without one it is asked for again, and nothing is posted.
+    """
     config = portals.esaj(portal)
     if customers.declared_method(config) == customers.PUBLIC:
         raise MissingLogin("This office uses this e-SAJ without a login (public consultation only)")
+    key = (credentials.tenant(), config.key)
+    pending = _waiting(key, clock)
+    if pending is not None:
+        if not pending.code:
+            raise EsajCodeRequired(_code_message(config, pending.emails, again=True))
+        _drop(key)
+        try:
+            return _send_code(pending, config, key, clock)
+        except EsajCodeRequired:
+            raise
+        except BaseException:
+            pending.session.close()
+            raise
     password_login = uses_password(config)
     if password_login:
         account = password_credentials(config)
         if account is None:
             raise MissingLogin(f"Set {config.env_name('USERNAME')} and {config.env_name('PASSWORD')} in .env")
     else:
-        key, cert, _chain = load_certificate(pin=pin, p12_path=p12_path)
+        signing_key, cert, _chain = load_certificate(pin=pin, p12_path=p12_path)
     session = session or requests.Session()
     page = login_page(session, config)
     if password_login:
@@ -189,24 +340,18 @@ def login(portal, *, pin=None, p12_path=None, session=None):
     else:
         action, fields = login_form(page.text, page.url, config)
         fields["certificadoSelecionado"] = certificate_der_b64(cert)
-        fields["signature"] = sign_challenge(key, challenge_from(page.text))
-    response = session.post(action, data=fields, impersonate=IMPERSONATE, allow_redirects=False, timeout=TIMEOUT)
-    log_request("POST", action, response.status_code)
-    response = follow_redirects(
-        session,
-        response,
-        check=lambda url: common.require_portal_url(config, url, "e-SAJ login redirect"),
-        rewrite=common.upgrade_scheme(config),
-    )
-    if any(cookie.name == "CASTGC" for cookie in session.cookies.jar):
+        fields["signature"] = sign_challenge(signing_key, challenge_from(page.text))
+    response = _post_login(session, config, action, fields)
+    if _logged_in(session):
         return session
+    if TWO_FACTOR_ON.search(response.text or ""):
+        signer = None if password_login else (signing_key, cert)
+        pending = Pending(session, response.text, response.url, signer, mailed_to(response.text), clock())
+        with _lock:
+            _pending[key] = pending
+        raise EsajCodeRequired(_code_message(config, pending.emails))
     if not password_login:
         raise LoginRejected("e-SAJ did not accept the A1 certificate", reason="certificate_refused")
-    if TWO_FACTOR_ON.search(response.text or ""):
-        raise EsajTwoFactorRequired(
-            "e-SAJ accepted the password and sent a validation code to the account's e-mail: the connector cannot "
-            "read it. Use the A1 certificate (no code) or have a person log in"
-        )
     raise LoginRejected(login_refusal(response.text))
 
 

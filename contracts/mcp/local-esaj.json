@@ -668,6 +668,49 @@
         "type": "object"
       },
       "title": "Search e-SAJ processes"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Hand over the 6-digit code the e-SAJ e-mailed for the login an e-SAJ read started (that read answered code_required, or its acesso block did). Take it from that e-mail or ask the user; never guess. Then repeat the read.",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "description": "The 6 digits from the e-mail.",
+            "pattern": "^\\s*\\d{6}\\s*$",
+            "title": "Code",
+            "type": "string"
+          },
+          "portal": {
+            "default": "tjsp-esaj",
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "tjsp-esaj",
+              "tjms-esaj",
+              "tjal-esaj",
+              "tjam-esaj"
+            ],
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "esaj_verify_login_codeArguments",
+        "type": "object"
+      },
+      "name": "esaj_verify_login_code",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "esaj_verify_login_codeDictOutput",
+        "type": "object"
+      },
+      "title": "Send the e-SAJ login code"
     }
   ]
 }
