@@ -167,6 +167,7 @@ LOGIN = {
     "blocked": (USER, False),
     "captcha": (AGENT, True),
     "code_required": (USER, True),
+    "code_expired": (AGENT, True),
     "portal_unavailable": (AGENT, True),
     "login_missing": (SETUP, False),
     "unexpected": (OPERATOR, False),
@@ -197,10 +198,18 @@ TEST_ENDS_IT = (
 )
 
 
-def login_step(reason: str, retryable: bool, retry_at: float | None, now: float | None = None) -> str:
+def login_step(
+    reason: str, retryable: bool, retry_at: float | None, now: float | None = None, *, otp_via_email: bool = False
+) -> str:
     """The next step of a failed login. With ``retry_at`` (a refusal the pool timed) it says how long until the next
     attempt, why, and what ends the wait sooner, instead of a flat "do not repeat"."""
     explained = EXPLANATIONS[reason]
+    if reason == "code_expired":
+        return explained + "."
+    if reason == "otp_refused" and otp_via_email:
+        if retry_at is None:
+            return "confira o código no e-mail mais recente do e-SAJ e envie-o com esaj_verify_login_code."
+        explained = "depois, repita a leitura para iniciar outro login e receber um novo código por e-mail"
     if retry_at is None:
         return ("tente de novo em alguns minutos; " if retryable else "não repita agora; ") + explained + "."
     now = time.time() if now is None else now
@@ -209,6 +218,8 @@ def login_step(reason: str, retryable: bool, retry_at: float | None, now: float 
         f"aguarde {login_refusals.duration(retry_at - now)} (até {until}, horário de Brasília) antes de nova "
         f"tentativa neste portal; {explained}."
     )
+    if reason == "otp_refused" and otp_via_email:
+        return step
     ends = ENDS_THE_WAIT.get(reason)
     return f"{step} {ends}. {TEST_ENDS_IT}." if ends else f"{step} {TEST_ENDS_IT}."
 
@@ -228,7 +239,7 @@ def _network_errors():
     return tuple(found)
 
 
-def describe(error: BaseException) -> Problem | None:
+def describe(error: BaseException, *, otp_via_email: bool = False) -> Problem | None:
     """The ``Problem`` of an anticipated failure, or None for a bug (which must not reach the agent as text)."""
     text = str(error)
     if isinstance(error, JurisyncError):
@@ -236,7 +247,9 @@ def describe(error: BaseException) -> Problem | None:
     if isinstance(error, LoginFailed):
         reason = error.reason if error.reason in LOGIN else "unexpected"
         actor, retryable = LOGIN[reason]
-        step = login_step(reason, retryable, error.retry_at)
+        if reason == "otp_refused" and otp_via_email:
+            actor, retryable = USER, error.retry_at is None
+        step = login_step(reason, retryable, error.retry_at, otp_via_email=otp_via_email)
         if actor == SETUP and hosted():
             step = step.replace("confira", "peça ao suporte para conferir", 1)
         if reason == "login_missing" and (note := credentials.ignored_note()):

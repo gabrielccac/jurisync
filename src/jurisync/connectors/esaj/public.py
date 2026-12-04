@@ -26,10 +26,7 @@ LEFT_OUT = (
 )
 WHY = {
     "login_missing": "o escritório não tem login neste e-SAJ",
-    "code_required": (
-        "o portal enviou um código de 6 dígitos ao e-mail da conta; leia o código nesse e-mail (ou peça ao usuário), "
-        "envie-o com esaj_verify_login_code e repita a leitura para ler com login"
-    ),
+    "code_expired": "o código por e-mail expirou. Repita a leitura para iniciar outro login e receber um novo código",
 }
 CIENCIA = (
     "Leitura pela consulta pública, sem login: não abre intimação nem documento e não registra ciência. Os prazos do "
@@ -62,14 +59,26 @@ def run(read):
         session.close()
 
 
-def access(reason, detail=""):
+def access(reason, detail="", *, emails=(), owned=True):
     """The ``acesso`` block of a public read: why it was public (``motivo``, a login reason code) and what it leaves out."""
     why = WHY.get(reason) or f"o login falhou ({reason})" + (f": {detail}" if detail else "")
+    if reason == "code_required":
+        if owned:
+            where = ", ".join(emails) if emails else "o e-mail da conta"
+            why = (
+                f"o portal aguarda o código de 6 dígitos enviado para {where}. "
+                "Envie-o com esaj_verify_login_code e repita a leitura"
+            )
+        else:
+            why = "o portal aguarda o código. Peça ao usuário que iniciou o login para confirmá-lo"
+    elif reason == "otp_refused":
+        why = f"o código recebido por e-mail foi recusado. {detail}".rstrip(".")
     return {
         "modo": "consulta_publica",
         "motivo": reason,
         "aviso": f"Leitura pela consulta pública do portal, sem login: {why}.",
         "foraDoAlcance": list(LEFT_OUT),
+        **({"destinatarios": list(emails)} if emails else {}),
     }
 
 

@@ -1535,16 +1535,15 @@
     {
       "annotations": {
         "destructiveHint": false,
-        "idempotentHint": true,
+        "idempotentHint": false,
         "openWorldHint": true,
-        "readOnlyHint": true
+        "readOnlyHint": false
       },
-      "description": "Hand over the 6-digit code the e-SAJ e-mailed for the login an e-SAJ read started (that read answered code_required, or its acesso block did). Take it from that e-mail or ask the user; never guess. Then repeat the read.",
+      "description": "Confirm the login started by your e-SAJ read when it returned code_required (including in acesso). Use the 6 digits from the e-mail; never guess.\nCost: one confirmation.\nAnswer: loggedIn; repeat the read after confirmation.",
       "inputSchema": {
         "properties": {
           "code": {
             "description": "The 6 digits from the e-mail.",
-            "pattern": "^\\s*\\d{6}\\s*$",
             "title": "Code",
             "type": "string"
           },

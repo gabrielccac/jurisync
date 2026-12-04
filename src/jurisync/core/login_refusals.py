@@ -51,6 +51,8 @@ TREATMENTS = {
     # The portal stopped the login for something else (a profile to choose, a code mailed to the lawyer).
     "unexpected": Treatment((15 * MINUTE, HOUR, 6 * HOUR)),
 }
+# A manually entered e-mail code posts once. The budget still limits consecutive wrong answers.
+EMAIL_CODE = Treatment((0,), spends=1)
 
 
 @dataclass(frozen=True)
@@ -95,10 +97,12 @@ def signature(portal: str) -> str:
     return credentials.signature() if names is None else credentials.signature_of(names)
 
 
-def after(previous: Refusal | None, reason: str, portal: str, now: float) -> Refusal | None:
+def after(
+    previous: Refusal | None, reason: str, portal: str, now: float, *, treatment: Treatment | None = None
+) -> Refusal | None:
     """The state after a refusal for ``reason`` at ``now``, given the ``previous`` one of the same credentials (or None);
     None when this reason leaves no state."""
-    treatment = TREATMENTS.get(reason)
+    treatment = treatment or TREATMENTS.get(reason)
     if treatment is None:
         return None
     count = previous.count + 1 if previous is not None and previous.reason == reason else 1

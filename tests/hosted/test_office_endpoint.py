@@ -15,7 +15,7 @@ from mcp.server.mcpserver import MCPServer
 from starlette.testclient import TestClient
 
 from jurisync import portals
-from jurisync.core import credentials
+from jurisync.core import calls, credentials
 from jurisync.core.session_pool import LoginRejected
 from jurisync.hosted import access, cli
 from jurisync.hosted.app import PORTAL_HELP, REQUIRE_RESOURCE_FLAG, build_app
@@ -30,7 +30,7 @@ def servers():
 
     @alpha.tool(name="alpha_whoami")
     def whoami() -> dict:
-        return {"tenant": credentials.tenant(), "pin": credentials.env("PJE_A1_PIN")}
+        return {"tenant": credentials.tenant(), "pin": credentials.env("PJE_A1_PIN"), "subject": calls.user.get()}
 
     @alpha.tool(name="alpha_fail")
     def fail(number: str) -> str:
@@ -117,9 +117,19 @@ class CombinedEndpointTest(OfficeCase):
             self.assertTrue(refused["isError"])
             self.assertIn("not enabled for this office", refused["content"][0]["text"])
             self.assertEqual(
-                self.data(self.call(office_a, "alpha_whoami")), {"tenant": "office-a", "pin": "pin-office-a"}
+                self.data(self.call(office_a, "alpha_whoami")),
+                {"tenant": "office-a", "pin": "pin-office-a", "subject": "user@office-a.test"},
             )
             self.assertEqual(self.data(self.call(office_b, "beta_whoami")), {"tenant": "office-b"})
+
+    def test_each_oauth_user_reaches_the_tool_in_the_shared_tenant_scope(self):
+        users = ("user@office-a.test", "second@office-a.test")
+        self.store.add_user(users[1], "office-a", PASSWORD)
+        with TestClient(self.app, base_url=BASE) as client:
+            for user in users:
+                send = self.mcp(client, self.token(client, user, resource=f"{BASE}/mcp"))
+                identity = self.data(self.call(send, "alpha_whoami"))
+                self.assertEqual((identity["tenant"], identity["subject"]), ("office-a", user))
 
     def test_write_tools_are_off_on_every_endpoint(self):
         with TestClient(self.app, base_url=BASE) as client:

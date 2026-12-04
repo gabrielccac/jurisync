@@ -12,6 +12,8 @@ from contextvars import ContextVar
 
 _call = ContextVar("jurisync_call", default="")
 _fields: ContextVar[dict[str, str | None] | None] = ContextVar("jurisync_call_fields", default=None)
+# The hosted OAuth subject is available to tools that bind a multi-step operation to its initiator.
+user: ContextVar[str] = ContextVar("jurisync_call_user", default="")
 
 FIELDS = ("tool", "tenant", "portal")
 

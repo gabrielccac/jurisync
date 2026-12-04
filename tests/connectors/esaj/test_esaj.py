@@ -1,11 +1,14 @@
 import base64
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa, utils
+from curl_cffi.requests.exceptions import Timeout
 from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync import portals
@@ -21,7 +24,9 @@ from jurisync.connectors.esaj import (
     search,
     server,
 )
+from jurisync.core import calls, credentials, errors, login_refusals, session_pool
 from jurisync.core.http import UnsafeUrlError
+from jurisync.core.mcp import WRITE
 
 NUMBER = "0000001-00.2026.8.26.0001"
 CLEAR = {"estado": "nenhuma"}
@@ -231,11 +236,12 @@ async def test_tools_and_registration():
     }
     # The document tools may register a ciência: destructive, as in every portal; nothing else is. acknowledgeCiencia
     # left the schema (a caller that still sends it is not refused: tests/hosted/test_tool_surface.py).
-    opening = [t for t in tools if not t.annotations.read_only_hint]
-    assert {t.name for t in opening} == {"esaj_list_documents", "esaj_read_document", "esaj_download_document"}
+    opening = [t for t in tools if t.annotations.destructive_hint]
+    names = {t.name for t in opening}
+    assert names == {"esaj_list_documents", "esaj_read_document", "esaj_download_document"}
     for tool in opening:
         assert "acknowledgeCiencia" not in tool.input_schema["properties"]
-    assert {t.name for t in tools if t.annotations.destructive_hint} == {t.name for t in opening}
+    assert {t.name for t in tools if not t.annotations.read_only_hint} == names | {"esaj_verify_login_code"}
     assert all(t.title for t in tools)
     assert not hasattr(base, "list_intimacoes")
     assert "esaj" in registry.CONNECTORS
@@ -803,13 +809,13 @@ def test_password_login_success_two_factor_and_refusal(monkeypatch, after, cooki
     elif raised:
         with pytest.raises(raised, match="e-mail"):
             base.login("tjam-esaj", session=session)
+        cas._drop(("", "tjam-esaj"))
     else:
         with pytest.raises(cas.LoginRejected, match="inválidos") as error:
             base.login("tjam-esaj", session=session)
         assert not isinstance(error.value, base.EsajCodeRequired)
     assert session.post.call_count == 1
     assert session.post.call_args.kwargs["data"]["password"] == "secret"
-    cas._pending.clear()
 
 
 # The page the CAS answers a password it took on an account with "duplo fator" on: the same form, drawn again with
@@ -836,9 +842,13 @@ def code_login(monkeypatch):
     monkeypatch.setenv("TJAM_ESAJ_PASSWORD", "secret")
     monkeypatch.setattr(cas.credentials, "has", lambda name: False)
     monkeypatch.setattr(cas, "login_page", lambda s, c: response(PASSWORD_PAGE, url=TJAM_LOGIN))
-    cas._pending.clear()
+    monkeypatch.setattr(session_pool, "refusals", login_refusals.Memory())
+    monkeypatch.setattr(cas, "_expired", {})
+    monkeypatch.setattr(cas, "_pending", {})
     yield
-    cas._pending.clear()
+    for key in list(cas._pending):
+        with cas._account_lock(key):
+            cas._drop(key)
 
 
 def answering(session, *pages):
@@ -856,7 +866,7 @@ def answering(session, *pages):
 
 def test_a_mailed_code_is_awaited_without_posting_the_password_again(code_login):
     session = password_session("")
-    answering(session, CODE_PAGE, None)
+    answering(session, CODE_PAGE.replace('name="password" value=""', 'name="password" value="fictional-echo"'), None)
     with pytest.raises(base.EsajCodeRequired, match=r"f\*\*\*@exemplo\.com\.br.*esaj_verify_login_code") as error:
         base.login("tjam-esaj", session=session)
     assert error.value.reason == "code_required"
@@ -866,8 +876,7 @@ def test_a_mailed_code_is_awaited_without_posting_the_password_again(code_login)
     assert session.post.call_count == 1
     session.close.assert_not_called()
 
-    cas.submit_code(" 123456 ", "tjam-esaj")
-    assert base.login("tjam-esaj") is session
+    assert cas.submit_code(" 123456 ", "tjam-esaj") is session
     assert session.post.call_count == 2
     sent = session.post.call_args.kwargs["data"]
     # What the browser posts from the code dialog: the form as drawn (no button, no unchecked box), the code in token.
@@ -885,42 +894,214 @@ def test_a_mailed_code_is_awaited_without_posting_the_password_again(code_login)
     assert not cas._pending
 
 
-def test_a_refused_code_keeps_the_login_waiting_until_the_last_try(code_login):
+def test_each_refused_code_spends_one_answer_and_a_spent_budget_blocks_the_next_post(code_login):
     session = password_session("")
-    answering(session, CODE_PAGE, *[CODE_PAGE] * cas.CODE_TRIES)
+    answering(session, CODE_PAGE, CODE_PAGE, CODE_PAGE, CODE_PAGE)
     with pytest.raises(base.EsajCodeRequired):
         base.login("tjam-esaj", session=session)
-    for _ in range(cas.CODE_TRIES - 1):
-        cas.submit_code("000000", "tjam-esaj")
-        with pytest.raises(base.EsajCodeRequired, match="refused that code"):
-            base.login("tjam-esaj")
-    cas.submit_code("000000", "tjam-esaj")
-    with pytest.raises(cas.LoginRejected) as error:
-        base.login("tjam-esaj")
-    assert error.value.reason == "otp_refused"
+    for count in range(1, 4):
+        with pytest.raises(cas.LoginRejected) as error:
+            cas.submit_code("000000", "tjam-esaj")
+        assert error.value.reason == "otp_refused"
+        assert error.value.refusals == count
+        assert len(session_pool.refusals.all()[0][2].counted) == count
+    with pytest.raises(session_pool.LoginDeferred):
+        server.sessions.run("tjam-esaj", lambda s: None)
+    assert session.post.call_count == 4
     assert not cas._pending
     session.close.assert_called_once()
     assert all(call.kwargs["data"].get("password") != "secret" for call in session.post.call_args_list[1:])
 
 
-def test_a_code_is_waited_for_a_while_only(code_login):
+def test_expiration_uses_the_original_deadline_and_preserves_refusals(code_login):
     now = [1000.0]
     session = password_session("")
-    answering(session, CODE_PAGE)
+    answering(session, CODE_PAGE, CODE_PAGE)
     with pytest.raises(base.EsajCodeRequired):
         cas.login("tjam-esaj", session=session, clock=lambda: now[0])
-    now[0] += cas.CODE_TTL + 1
+    now[0] += cas.CODE_TTL - 1
+    with pytest.raises(cas.LoginRejected):
+        cas.submit_code("000000", "tjam-esaj", clock=lambda: now[0])
+    now[0] += 1
     with pytest.raises(cas.EsajCodeExpired):
         cas.login("tjam-esaj", clock=lambda: now[0])
     session.close.assert_called_once()
     assert not cas._pending
+    assert len(session_pool.refusals.all()[0][2].counted) == 1
+
+    new = password_session(CODE_PAGE)
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj", session=new)
+    for _ in range(2):
+        session_pool.record_login_refusal(
+            "tjam-esaj", cas.LoginRejected(reason="otp_refused"), cas.time.time(), treatment=login_refusals.EMAIL_CODE
+        )
+    with pytest.raises(session_pool.LoginDeferred):
+        cas.submit_code("000000", "tjam-esaj")
+    assert new.post.call_count == 1
 
 
-@pytest.mark.parametrize("code", ["12345", "abcdef", "1234567", ""])
-def test_only_six_digits_are_taken_and_only_by_a_waiting_login(code_login, code):
-    with pytest.raises(ValueError, match="6 digits"):
+def test_challenge_expires_and_releases_its_session_without_a_call(monkeypatch, code_login):
+    monkeypatch.setattr(cas, "CODE_TTL", 0.02)
+    closed = Event()
+    sessions = []
+    session_class = cas.requests.Session
+
+    def create(**kwargs):
+        session = session_class(**kwargs)
+        close = session.close
+
+        def release():
+            close()
+            closed.set()
+
+        monkeypatch.setattr(session, "post", Mock(return_value=response(CODE_PAGE, url=TJAM_LOGIN)))
+        monkeypatch.setattr(session, "close", Mock(side_effect=release))
+        sessions.append((session, session.curl))
+        return session
+
+    monkeypatch.setattr(cas.requests, "Session", create)
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj")
+    assert closed.wait(5)
+    assert not cas._pending
+    ((session, handle),) = sessions
+    session.close.assert_called_once()
+    assert handle._curl is None
+    with pytest.raises(cas.EsajCodeExpired):
+        cas.submit_code("123456", "tjam-esaj")
+
+
+@pytest.mark.parametrize("failure", [500, 503, Timeout("fictional request details")])
+def test_unavailable_confirmation_does_not_spend_the_budget(code_login, failure):
+    session = password_session(CODE_PAGE)
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj", session=session)
+    if isinstance(failure, int):
+        session.post.return_value = response(CODE_PAGE, status=failure, url=TJAM_LOGIN)
+    else:
+        session.post.side_effect = failure
+    with pytest.raises(cas.LoginFailed) as error:
+        cas.submit_code("123456", "tjam-esaj")
+    assert error.value.reason == "portal_unavailable"
+    assert "fictional request details" not in str(error.value)
+    assert not session_pool.refusals.all()
+    assert cas._pending
+
+
+def test_only_the_originating_tenant_and_oauth_user_can_confirm_and_rotation_drops_the_challenge(code_login):
+    original = password_session(CODE_PAGE)
+    values = {"TJAM_ESAJ_USERNAME": "000.000.000-00", "TJAM_ESAJ_PASSWORD": "fictional-original"}
+    with credentials.scope("fictional-office", values):
+        initiator = calls.user.set("fictional-user-a")
+        try:
+            with pytest.raises(base.EsajCodeRequired):
+                cas.login("tjam-esaj", session=original)
+            with credentials.scope("fictional-other-office", values), pytest.raises(errors.InputError):
+                cas.submit_code("123456", "tjam-esaj")
+            other_user = calls.user.set("fictional-user-b")
+            try:
+                with pytest.raises(errors.InputError, match="Nenhum login aguardando código"):
+                    cas.submit_code("123456", "tjam-esaj")
+                with pytest.raises(base.EsajCodeRequired) as waiting:
+                    cas.login("tjam-esaj", session=original)
+                assert not waiting.value.owned
+                assert not waiting.value.emails
+            finally:
+                calls.user.reset(other_user)
+            original.close.assert_not_called()
+            with credentials.scope("fictional-office", {**values, "TJAM_ESAJ_PASSWORD": "fictional-rotated"}):
+                with pytest.raises(errors.InputError, match="Nenhum login aguardando código"):
+                    cas.submit_code("123456", "tjam-esaj")
+                original.close.assert_called_once()
+                new = password_session(CODE_PAGE)
+                with pytest.raises(base.EsajCodeRequired):
+                    cas.login("tjam-esaj", session=new)
+                assert new.post.call_args.kwargs["data"]["password"] == "fictional-rotated"
+        finally:
+            calls.user.reset(initiator)
+    assert original.post.call_count == 1
+
+
+def test_concurrent_login_attempts_send_only_one_email(code_login):
+    first_entered, release, second_entered = Event(), Event(), Event()
+    session = password_session(CODE_PAGE)
+
+    def post(_url, **_kwargs):
+        first_entered.set()
+        assert release.wait(5)
+        return response(CODE_PAGE, url=TJAM_LOGIN)
+
+    def start(entered):
+        entered.set()
+        with pytest.raises(base.EsajCodeRequired):
+            cas.login("tjam-esaj", session=session)
+
+    session.post.side_effect = post
+    with ThreadPoolExecutor(2) as threads:
+        try:
+            first = threads.submit(start, Event())
+            assert first_entered.wait(5)
+            second = threads.submit(start, second_entered)
+            assert second_entered.wait(5)
+        finally:
+            release.set()
+        first.result(timeout=5)
+        second.result(timeout=5)
+    assert session.post.call_count == 1
+
+
+@pytest.mark.parametrize("first_accepted", [False, True])
+def test_concurrent_confirmations_keep_each_codes_result(first_accepted, code_login):
+    first_entered, release, second_entered = Event(), Event(), Event()
+    session = password_session(CODE_PAGE)
+    pool = session_pool.SessionPool(login=cas.login, refresh=cas.refresh, close=lambda s: s.close())
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj", session=session)
+
+    def post(_url, *, data, **_kwargs):
+        if data["token"] == "000000":
+            first_entered.set()
+            assert release.wait(5)
+            if not first_accepted:
+                return response(CODE_PAGE, url=TJAM_LOGIN)
+        session.cookies.jar.append(SimpleNamespace(name="CASTGC"))
+        return response(url=TJAM_LOGIN)
+
+    def verify(code, entered):
+        entered.set()
+        return pool.complete_login("tjam-esaj", lambda: cas.submit_code(code, "tjam-esaj"))
+
+    session.post.side_effect = post
+    with ThreadPoolExecutor(2) as threads:
+        try:
+            first = threads.submit(verify, "000000", Event())
+            assert first_entered.wait(5)
+            second = threads.submit(verify, "123456", second_entered)
+            assert second_entered.wait(5)
+        finally:
+            release.set()
+        if first_accepted:
+            first.result(timeout=5)
+            with pytest.raises(errors.InputError, match="Nenhum login aguardando código"):
+                second.result(timeout=5)
+        else:
+            with pytest.raises(cas.LoginRejected, match="recusou o código"):
+                first.result(timeout=5)
+            second.result(timeout=5)
+    assert [call.kwargs["data"]["token"] for call in session.post.call_args_list[1:]] == (
+        ["000000"] if first_accepted else ["000000", "123456"]
+    )
+    assert pool.run("tjam-esaj", lambda s: s) is session
+    assert not session_pool.refusals.all()
+    pool.close()
+
+
+@pytest.mark.parametrize("code", ["12345", "abcdef", "1234567", "", "１２３４５６"])
+def test_only_six_ascii_digits_are_taken_and_only_by_a_waiting_login(code_login, code):
+    with pytest.raises(errors.InputError, match="6 dígitos"):
         cas.submit_code(code, "tjam-esaj")
-    with pytest.raises(ValueError, match="no tjam-esaj login is waiting"):
+    with pytest.raises(errors.InputError, match="Nenhum login aguardando código"):
         cas.submit_code("123456", "tjam-esaj")
 
 
@@ -934,8 +1115,7 @@ def test_a_certificate_login_signs_the_new_challenge_with_the_code(monkeypatch, 
     answering(session, CODE_PAGE, None)
     with pytest.raises(base.EsajCodeRequired):
         base.login("tjam-esaj", session=session)
-    cas.submit_code("654321", "tjam-esaj")
-    assert base.login("tjam-esaj") is session
+    assert cas.submit_code("654321", "tjam-esaj") is session
     sent = session.post.call_args.kwargs["data"]
     assert sent["token"] == "654321"
     assert sent["certificadoSelecionado"] == base64.b64encode(b"der").decode()
@@ -952,15 +1132,67 @@ async def test_the_code_tool_finishes_the_waiting_login(monkeypatch, code_login)
     monkeypatch.setattr(server.sessions, "_login", lambda portal: cas.login(portal, session=session))
     with pytest.raises(base.EsajCodeRequired):
         server.sessions.run("tjam-esaj", lambda s: None)
-    result = await server.create_server().call_tool("esaj_verify_login_code", {"code": "123456", "portal": "tjam-esaj"})
+    mcp = server.create_server()
+    assert next(tool for tool in await mcp.list_tools() if tool.name == "esaj_verify_login_code").annotations == WRITE
+    result = await mcp.call_tool("esaj_verify_login_code", {"code": "123456", "portal": "tjam-esaj"})
     assert not result.is_error
     assert result.structured_content == {"success": True, "portal": "tjam-esaj", "loggedIn": True}
     assert session.post.call_args.kwargs["data"]["token"] == "123456"
     server.sessions.close()
 
 
-def test_the_public_read_says_how_to_send_the_code():
-    assert "esaj_verify_login_code" in public.access("code_required", "x")["aviso"]
+@pytest.mark.anyio
+@pytest.mark.parametrize("bad_code", ["Meu código fictício é 918273", {"segredo": "918273"}, 918273])
+async def test_the_code_tool_returns_a_safe_error_for_invalid_input(code_login, bad_code):
+    with pytest.raises(ToolError, match=r"\[invalid_input\].*6 dígitos") as error:
+        await server.create_server().call_tool("esaj_verify_login_code", {"code": bad_code, "portal": "tjam-esaj"})
+    assert "918273" not in str(error.value)
+    assert "ref=c-" in str(error.value)
+
+
+def test_public_read_distinguishes_waiting_and_expired_and_masks_unicode(monkeypatch, code_login):
+    html = CODE_PAGE.replace("fulana@exemplo.com.br", "A\u0301urea@exêmplo.test").replace(
+        'DeEmailAlternativo = ""', 'DeEmailAlternativo = "ambíguo@inválido"'
+    )
+    session = password_session(html)
+    monkeypatch.setattr(server.sessions, "_login", lambda portal: cas.login(portal, session=session))
+    monkeypatch.setattr(public, "run", lambda read: read(None))
+
+    def access():
+        return server.public_call("tjam-esaj", lambda s: {}, lambda s: {})["acesso"]
+
+    waiting = access()
+    assert waiting["motivo"] == "code_required"
+    assert waiting["destinatarios"] == ["Á***@exêmplo.test"]
+    assert "esaj_verify_login_code" in waiting["aviso"]
+    assert "urea" not in str(waiting) and "ambíguo" not in str(waiting)
+    other = calls.user.set("fictional-other-user")
+    try:
+        foreign = access()
+        assert "destinatarios" not in foreign
+        assert "usuário que iniciou o login" in foreign["aviso"]
+    finally:
+        calls.user.reset(other)
+    pending = cas._pending[("", "tjam-esaj")]
+    cas._expire(("", "tjam-esaj"), pending.marker)
+    expired = access()
+    assert expired["motivo"] == "code_expired"
+    assert "iniciar outro login" in expired["aviso"]
+    assert "destinatarios" not in expired
+
+
+@pytest.mark.parametrize("retry_at", [None, 2_000_000_000.0])
+def test_esaj_otp_refusal_guides_the_user_to_email(monkeypatch, retry_at):
+    refused = cas.LoginRejected(reason="otp_refused")
+    refused.retry_at = retry_at
+    monkeypatch.setattr(server.sessions, "run", Mock(side_effect=refused))
+    monkeypatch.setattr(public, "run", lambda read: read(None))
+    access = server.public_call("tjam-esaj", lambda s: {}, lambda s: {})["acesso"]
+    tool_error = str(server.needs_login(refused))
+    assert "[otp_refused]" in tool_error and access["motivo"] == "otp_refused"
+    for message in (tool_error, access["aviso"]):
+        assert "e-mail" in message
+        assert "QR" not in message and "relógio" not in message
 
 
 def test_the_certificate_wins_when_the_account_has_one(monkeypatch):
