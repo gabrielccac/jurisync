@@ -15,6 +15,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from weakref import WeakValueDictionary
 
@@ -134,7 +135,7 @@ class EsajCodeRequired(LoginFailed):
 
 
 class EsajCodeExpired(LoginFailed):
-    """The code was not handed over within ``CODE_TTL``: that login is dropped, and only the next call starts another."""
+    """The CAS login needs a new code."""
 
     reason = "code_expired"
 
@@ -143,7 +144,21 @@ TWO_FACTOR_ON = re.compile(r"\$\.saj\.cas\.DuploFatorHabilitado\s*=\s*true\b")
 MAILED_TO = re.compile(r"\$\.saj\.cas\.DeEmail(?:Alternativo)?\s*=\s*\"([^\"]*)\"")
 EMAIL = re.compile(r"([\w.%+-]+)@([^\W_]+(?:-[^\W_]+)*(?:\.[^\W_]+(?:-[^\W_]+)*)+)")
 CODE = re.compile(r"[0-9]{6}")
-CODE_TTL = 600  # seconds a mailed code is waited for
+CODE_TTL = 600  # maximum seconds to wait for a mailed code
+EXPIRED_TTL = 300  # seconds to report local expiry to the initiating user
+CODE_TIME = re.compile(
+    r"""\$\.saj\.cas\.TempoConfiguracaoDuploFator\s*=\s*(?:"([0-9]{0,10})"|'([0-9]{0,10})'|([0-9]{1,10}))"""
+    r"\s*(?:\|\|\s*([0-9]{1,10})\b|;)"
+)
+CODE_EXPIRED = re.compile(
+    r"\b(?:c[oó]digo|token|tempo)\b[^.!?]{0,100}\b(?:expirad[oa]|vencid[oa]|expirou|venceu)\b", re.I
+)
+CODE_INCORRECT = re.compile(
+    r"\b(?:c[oó]digo|token)\b[^.!?]{0,100}\b"
+    r"(?:inv[aá]lid[oa]|incorret[oa]|n[aã]o (?:confere|corresponde|[ée] v[aá]lid[oa]))\b",
+    re.I,
+)
+LOGIN_FEEDBACK = "#mensagemRetorno, .mensagemRetorno, .alert, .erro, .msgErro, span.error"
 # Controls a browser never posts when a script submits the form: buttons, and files it has none of.
 NOT_POSTED = frozenset({"submit", "button", "image", "reset", "file"})
 
@@ -163,8 +178,16 @@ class Pending:
 
 type AccountKey = tuple[str, str]  # tenant, portal
 
+
+@dataclass
+class Expired:
+    owner: tuple[str, str]
+    deadline: float
+    marker: object
+
+
 _pending: dict[AccountKey, Pending] = {}
-_expired: dict[AccountKey, tuple[str, str]] = {}  # only the owner, until the account next accesses the challenge
+_expired: dict[AccountKey, Expired] = {}
 _locks: WeakValueDictionary[AccountKey, threading.Lock] = WeakValueDictionary()
 _guard = threading.Lock()
 
@@ -214,11 +237,24 @@ def login_refusal(html):
     from jurisync.connectors.esaj.parsers import redact_text
 
     page = BeautifulSoup(html or "", "html.parser")
-    for node in page.select("#mensagemRetorno, .mensagemRetorno, .alert, .erro, .msgErro, span.error"):
+    for node in page.select(LOGIN_FEEDBACK):
         text = " ".join(node.get_text(" ").split())
         if text:
             return redact_text(text)[:200]
     return "e-SAJ did not accept the login and password"
+
+
+def code_ttl(html: str) -> int:
+    """Use the CAS countdown's units: up to 3 means minutes, above 3 means seconds."""
+    if match := CODE_TIME.search(html):
+        double, single, number, fallback = match.groups()
+        value = double or single or number
+        if fallback is not None and (value is None or number == "0"):
+            value = fallback
+        if value is not None:
+            duration = int(value)
+            return min(CODE_TTL, duration * 60 if duration <= 3 else duration)
+    return CODE_TTL
 
 
 def code_form(html, page_url, config, code):
@@ -263,31 +299,56 @@ def _drop(key: AccountKey, *, close: bool = True) -> None:
             pending.session.close()
 
 
-def _expire(key: AccountKey, marker: object) -> None:
+def _expiry_timer(delay: float, key: AccountKey, marker: object, clock: Callable[[], float]) -> threading.Timer:
+    timer = threading.Timer(delay, _expire, args=(key, marker, clock))
+    timer.daemon = True
+    return timer
+
+
+def _expire_pending(key: AccountKey, pending: Pending, clock: Callable[[], float]) -> None:
+    marker = object()
+    _expired[key] = Expired(pending.owner, clock() + EXPIRED_TTL, marker)
+    _expiry_timer(EXPIRED_TTL, key, marker, clock).start()
+    _drop(key)
+
+
+def _expire(key: AccountKey, marker: object, clock: Callable[[], float]) -> None:
     with _account_lock(key):
         pending = _pending.get(key)
         if pending is not None and pending.marker is marker:
-            _expired[key] = pending.owner
-            _drop(key)
+            _expire_pending(key, pending, clock)
+        elif (expired := _expired.get(key)) and expired.marker is marker:
+            del _expired[key]
+
+
+def _require_current_signature() -> str:
+    signature = credentials.signature()
+    if signature != credentials.current_signature():
+        raise errors.JurisyncError(
+            "As credenciais do escritório mudaram durante a chamada.",
+            code="credentials_changed",
+            next_step="repita a leitura com as credenciais atuais antes de confirmar o código.",
+            retryable=True,
+        )
+    return signature
 
 
 def _waiting(key: AccountKey, clock) -> Pending | None:
-    owner = (credentials.signature(), calls.user.get())
+    owner = (_require_current_signature(), calls.user.get())
     pending = _pending.get(key)
     if pending is not None:
         if pending.owner[0] != owner[0]:
             _drop(key)
         elif clock() >= pending.deadline:
-            _expired[key] = pending.owner
-            _drop(key)
+            _expire_pending(key, pending, clock)
         else:
             return pending
-    expired = _expired.get(key)
-    if expired == owner:
-        del _expired[key]
-        raise EsajCodeExpired("O código do e-SAJ expirou.")
-    if expired is not None and expired[0] != owner[0]:
-        del _expired[key]
+    if expired := _expired.get(key):
+        if clock() >= expired.deadline or expired.owner[0] != owner[0]:
+            del _expired[key]
+        elif expired.owner == owner:
+            del _expired[key]
+            raise EsajCodeExpired("O código do e-SAJ expirou.")
     return None
 
 
@@ -297,10 +358,7 @@ def _code_message(config, emails, again=False):
         head = f"{config.key} is still waiting for the code mailed{where}"
     else:
         head = f"{config.key} accepted the login and mailed a 6-digit validation code{where}"
-    return (
-        f"{head}. Read it from that e-mail (or ask the user), call esaj_verify_login_code with it, then repeat this "
-        f"call (the code is waited for {CODE_TTL // 60} minutes; the password is not sent again meanwhile)"
-    )
+    return f"{head}. Read it from that e-mail (or ask the user), call esaj_verify_login_code, then repeat this call."
 
 
 def _post_login(session, config, action, fields):
@@ -312,6 +370,13 @@ def _post_login(session, config, action, fields):
         check=lambda url: common.require_portal_url(config, url, "e-SAJ login redirect"),
         rewrite=common.upgrade_scheme(config),
     )
+    if response.status_code == 429:
+        raise errors.PortalError(
+            "O e-SAJ limitou temporariamente as tentativas (HTTP 429).",
+            code="rate_limited",
+            next_step="aguarde antes de tentar novamente. Se o código expirar, repita a leitura para solicitar outro.",
+            retryable=True,
+        )
     if response.status_code >= 500:
         raise LoginFailed(f"e-SAJ indisponível (HTTP {response.status_code}).", reason="portal_unavailable")
     return response
@@ -336,15 +401,19 @@ def submit_code(code: object, portal: str, *, clock=time.monotonic, wall_clock=t
                 next_step="faça uma leitura no e-SAJ para iniciar o login, então envie o código recebido por e-mail.",
             )
         require_login_due(config.key, wall_clock())
-        return _send_code(code, pending, config, key, wall_clock)
+        return _send_code(code, pending, config, key, clock, wall_clock)
 
 
-def _send_code(code, pending, config, key, wall_clock):
+def _send_code(code, pending, config, key, clock, wall_clock):
     action, fields = code_form(pending.page, pending.url, config, code)
     if pending.signer is not None:
         signing_key, cert = pending.signer
         fields["certificadoSelecionado"] = certificate_der_b64(cert)
         fields["signature"] = sign_challenge(signing_key, challenge_from(pending.page))
+    _require_current_signature()
+    if clock() >= pending.deadline:
+        _drop(key)
+        raise EsajCodeExpired("O código do e-SAJ expirou.")
     try:
         response = _post_login(pending.session, config, action, fields)
     except (requests.exceptions.RequestException, ConnectionError, TimeoutError):
@@ -358,17 +427,27 @@ def _send_code(code, pending, config, key, wall_clock):
     if _logged_in(pending.session):
         _drop(key, close=False)
         return pending.session
-    if common.is_cas_login_page(response) and TWO_FACTOR_ON.search(response.text or ""):
-        login_form(response.text, response.url, config)
+    page = BeautifulSoup(response.text, "html.parser")
+    feedback = [node.get_text(" ", strip=True) for node in page.select(f"#avisoTokenInvalido, {LOGIN_FEEDBACK}")]
+    if not any(feedback) and page.find("form") is None:
+        feedback = [page.get_text(" ", strip=True)]
+    if any(CODE_EXPIRED.search(message) for message in feedback):
+        _drop(key)
+        raise EsajCodeExpired("O e-SAJ informou que o código expirou.")
+    cas_page = common.is_cas_login_page(response)
+    waiting = cas_page and TWO_FACTOR_ON.search(response.text)
+    if cas_page and any(CODE_INCORRECT.search(message) for message in feedback):
+        if waiting:
+            login_form(response.text, response.url, config)
         error = LoginRejected("O e-SAJ recusou o código recebido por e-mail.", reason="otp_refused")
         record_login_refusal(config.key, error, wall_clock(), treatment=login_refusals.EMAIL_CODE)
-        if error.retry_at is None:
+        if waiting and error.retry_at is None:
             pending.page, pending.url = response.text, response.url
         else:
             _drop(key)
         raise error
     _drop(key)
-    if common.is_cas_login_page(response):
+    if cas_page and not waiting:
         raise EsajCodeExpired("O e-SAJ encerrou o login que aguardava código.")
     raise errors.PortalError("O e-SAJ retornou uma resposta inesperada ao confirmar o código.")
 
@@ -406,6 +485,7 @@ def _start_login(config, key, pin, p12_path, session, clock):
             action, fields = login_form(page.text, page.url, config)
             fields["certificadoSelecionado"] = certificate_der_b64(cert)
             fields["signature"] = sign_challenge(signing_key, challenge_from(page.text))
+        _require_current_signature()
         response = _post_login(session, config, action, fields)
         if _logged_in(session):
             return session
@@ -413,15 +493,15 @@ def _start_login(config, key, pin, p12_path, session, clock):
             owner = (credentials.signature(), calls.user.get())
             signer = None if password_login else (signing_key, cert)
             marker = object()
-            deadline = clock() + CODE_TTL
-            timer = threading.Timer(CODE_TTL, _expire, args=(key, marker))
-            timer.daemon = True
+            ttl = code_ttl(response.text)
+            deadline = clock() + ttl
+            timer = _expiry_timer(ttl, key, marker, clock)
             pending = Pending(
                 session, response.text, response.url, signer, mailed_to(response.text), owner, deadline, marker, timer
             )
-            timer.start()
             _expired.pop(key, None)
             _pending[key] = pending
+            timer.start()
             raise EsajCodeRequired(_code_message(config, pending.emails), emails=pending.emails)
         if not password_login:
             raise LoginRejected("e-SAJ did not accept the A1 certificate", reason="certificate_refused")

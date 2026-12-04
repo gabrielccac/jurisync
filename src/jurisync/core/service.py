@@ -86,12 +86,14 @@ type _ReadKey = tuple[str, str, object, str, str, bytes]
 
 
 def read_key(registration: object, name: str, arguments: Mapping[str, object]) -> _ReadKey | None:
-    """Hash validated arguments, including defaults. Keep list order and leave string values untouched."""
+    """Hash the OAuth subject and validated arguments, including defaults. Keep list order and string values."""
     portal = arguments.get("portal")
     if not isinstance(portal, str) or not portal:
         return None
     try:
-        payload = json.dumps(arguments, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        payload = json.dumps(
+            (calls.user.get(), arguments), sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
     except (TypeError, ValueError, RecursionError):
         return None
     return credentials.tenant(), portal, registration, credentials.signature(), name, sha256(payload).digest()

@@ -83,7 +83,7 @@ TOOL_CODES = frozenset(
     {
         "request_failed", "invalid_input", "not_found", "portal_error", "not_supported", "portal_unavailable",
         "not_configured", "not_enabled", "writes_disabled", "not_available", "device_verified", "busy", "refused",
-        "local_error", "invalid_request", "process_not_found",
+        "local_error", "invalid_request", "process_not_found", "credentials_changed",
         # The refusals the planned tools raise with a fixed reason: e-SAJ's (``esaj.common.EsajBlocked``: its
         # default, captcha, password, receipt, access limit, timeout, rate) and the PJe ciência check.
         "flow_required", "captcha_required", "password_required", "receipt_required", "access_limit",

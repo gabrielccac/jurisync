@@ -32,6 +32,7 @@ class Scope:
     files: dict[str, bytes] = field(default_factory=dict)
     saver: Callable[[str, str], None] | None = None
     signature: str = ""
+    read_signature: Callable[[], str] | None = None
 
 
 _current: contextvars.ContextVar[Scope | None] = contextvars.ContextVar("jurisync_credentials", default=None)
@@ -56,18 +57,21 @@ def scope(
     files: Mapping[str, bytes] | None = None,
     saver: Callable[[str, str], None] | None = None,
     signature: str | None = None,
+    *,
+    read_signature: Callable[[], str] | None = None,
 ) -> Iterator[None]:
     """Read every credential from ``values`` (name -> text) and ``files`` (name -> bytes) inside the block.
 
     ``saver(name, value)``, when given, stores one value in the tenant's vault entry for later requests (see ``save``).
     ``signature`` defaults to the ``digest`` of the values and files.
+    ``read_signature`` checks the credential source again for a pending operation.
     """
     if not tenant:
         raise ValueError("A credentials scope needs a tenant id")
     values, files = dict(values or {}), dict(files or {})
     if signature is None:
         signature = digest(values, files)
-    token = _current.set(Scope(tenant, values, files, saver, signature))
+    token = _current.set(Scope(tenant, values, files, saver, signature, read_signature))
     try:
         yield
     finally:
@@ -84,6 +88,12 @@ def signature() -> str:
     """The current scope's credentials signature; "" locally (a changed .env takes a restart)."""
     current = _current.get()
     return current.signature if current else ""
+
+
+def current_signature() -> str:
+    """The signature from the credential source now, or the scope's signature when there is no live source."""
+    current = _current.get()
+    return current.read_signature() if current and current.read_signature else signature()
 
 
 def signature_of(keep: Callable[[str], bool]) -> str:

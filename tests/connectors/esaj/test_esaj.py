@@ -27,6 +27,8 @@ from jurisync.connectors.esaj import (
 from jurisync.core import calls, credentials, errors, login_refusals, session_pool
 from jurisync.core.http import UnsafeUrlError
 from jurisync.core.mcp import WRITE
+from jurisync.hosted.access import OfficeCache
+from jurisync.hosted.vault import Vault, generate_key, load_key
 
 NUMBER = "0000001-00.2026.8.26.0001"
 CLEAR = {"estado": "nenhuma"}
@@ -834,6 +836,7 @@ CODE_PAGE = (
     + "';$.saj.cas.DuploFatorHabilitado = true || false;"
     + '$.saj.cas.DeEmail = "fulana@exemplo.com.br";$.saj.cas.DeEmailAlternativo = "";</script>'
 )
+CODE_REFUSAL_PAGE = CODE_PAGE + '<div id="avisoTokenInvalido">O código de validação informado é inválido.</div>'
 
 
 @pytest.fixture
@@ -896,7 +899,7 @@ def test_a_mailed_code_is_awaited_without_posting_the_password_again(code_login)
 
 def test_each_refused_code_spends_one_answer_and_a_spent_budget_blocks_the_next_post(code_login):
     session = password_session("")
-    answering(session, CODE_PAGE, CODE_PAGE, CODE_PAGE, CODE_PAGE)
+    answering(session, CODE_PAGE, CODE_REFUSAL_PAGE, CODE_REFUSAL_PAGE, CODE_REFUSAL_PAGE)
     with pytest.raises(base.EsajCodeRequired):
         base.login("tjam-esaj", session=session)
     for count in range(1, 4):
@@ -913,18 +916,25 @@ def test_each_refused_code_spends_one_answer_and_a_spent_budget_blocks_the_next_
     assert all(call.kwargs["data"].get("password") != "secret" for call in session.post.call_args_list[1:])
 
 
-def test_expiration_uses_the_original_deadline_and_preserves_refusals(code_login):
+@pytest.mark.parametrize(("value", "seconds"), [('"60"', 60), ("2", 120), ('""', 60), ('"900"', 600)])
+def test_code_ttl_uses_the_units_of_the_cas_countdown_and_caps_the_wait(value, seconds):
+    assert cas.code_ttl(f"<script>$.saj.cas.TempoConfiguracaoDuploFator = {value} || 1;</script>") == seconds
+
+
+def test_expiration_uses_the_announced_deadline_without_posting_and_preserves_refusals(code_login):
     now = [1000.0]
+    page = CODE_PAGE + '<script>$.saj.cas.TempoConfiguracaoDuploFator = "60" || 1;</script>'
     session = password_session("")
-    answering(session, CODE_PAGE, CODE_PAGE)
+    answering(session, page, CODE_REFUSAL_PAGE)
     with pytest.raises(base.EsajCodeRequired):
         cas.login("tjam-esaj", session=session, clock=lambda: now[0])
-    now[0] += cas.CODE_TTL - 1
+    now[0] += 59
     with pytest.raises(cas.LoginRejected):
         cas.submit_code("000000", "tjam-esaj", clock=lambda: now[0])
     now[0] += 1
     with pytest.raises(cas.EsajCodeExpired):
-        cas.login("tjam-esaj", clock=lambda: now[0])
+        cas.submit_code("123456", "tjam-esaj", clock=lambda: now[0])
+    assert session.post.call_count == 2
     session.close.assert_called_once()
     assert not cas._pending
     assert len(session_pool.refusals.all()[0][2].counted) == 1
@@ -970,6 +980,76 @@ def test_challenge_expires_and_releases_its_session_without_a_call(monkeypatch, 
     assert handle._curl is None
     with pytest.raises(cas.EsajCodeExpired):
         cas.submit_code("123456", "tjam-esaj")
+
+
+def test_expired_owner_is_removed_by_a_timer_without_another_call(monkeypatch, code_login):
+    timers = []
+
+    def make_timer(delay, callback, args):
+        timers.append((delay, lambda: callback(*args)))
+        return Mock()
+
+    monkeypatch.setattr(cas.threading, "Timer", make_timer)
+    subject = calls.user.set("fictional-user")
+    session = password_session(CODE_PAGE)
+    try:
+        with pytest.raises(base.EsajCodeRequired):
+            cas.login("tjam-esaj", session=session)
+    finally:
+        calls.user.reset(subject)
+
+    _, expire = timers[0]
+    expire()
+    assert next(iter(cas._expired.values())).owner[1] == "fictional-user"
+    delay, forget_owner = timers[1]
+    assert delay == cas.EXPIRED_TTL
+    forget_owner()
+    assert not cas._expired
+    assert not cas._pending
+    session.close.assert_called_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("message", ["O código de validação expirou.", "Token vencido."])
+async def test_portal_expiry_is_reported_without_spending_the_budget(code_login, message):
+    session = password_session("")
+    page = f'{CODE_PAGE}<div id="avisoTokenInvalido">{message}</div>'
+    answering(session, CODE_PAGE, page)
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj", session=session)
+    mcp = server.create_server()
+    with pytest.raises(ToolError, match=r"(?s)\[code_expired\].*iniciar outro login"):
+        await mcp.call_tool("esaj_verify_login_code", {"code": "123456", "portal": "tjam-esaj"})
+    assert session.post.call_count == 2
+    assert not session_pool.refusals.all()
+    assert not cas._pending
+    session.close.assert_called_once()
+
+
+def test_a_repeated_challenge_alone_does_not_confirm_an_incorrect_code(code_login):
+    session = password_session(CODE_PAGE)
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj", session=session)
+    with pytest.raises(errors.PortalError):
+        cas.submit_code("123456", "tjam-esaj")
+    assert not session_pool.refusals.all()
+
+
+@pytest.mark.anyio
+async def test_rate_limited_confirmation_keeps_the_challenge_for_retry(code_login):
+    session = password_session(CODE_PAGE)
+    with pytest.raises(base.EsajCodeRequired):
+        cas.login("tjam-esaj", session=session)
+    session.post.return_value = response(CODE_REFUSAL_PAGE, status=429, url=TJAM_LOGIN)
+    mcp = server.create_server()
+    with pytest.raises(ToolError, match=r"(?s)\[rate_limited\].*aguarde"):
+        await mcp.call_tool("esaj_verify_login_code", {"code": "123456", "portal": "tjam-esaj"})
+    assert not session_pool.refusals.all()
+    session.close.assert_not_called()
+    session.cookies.jar.append(SimpleNamespace(name="CASTGC"))
+    session.post.return_value = response(url=TJAM_LOGIN)
+    assert cas.submit_code("123456", "tjam-esaj") is session
+    assert not cas._pending
 
 
 @pytest.mark.parametrize("failure", [500, 503, Timeout("fictional request details")])
@@ -1023,6 +1103,36 @@ def test_only_the_originating_tenant_and_oauth_user_can_confirm_and_rotation_dro
     assert original.post.call_count == 1
 
 
+@pytest.mark.anyio
+async def test_a_stale_hosted_scope_cannot_post_or_discard_a_challenge(code_login, tmp_path):
+    vault = Vault(tmp_path / "vault", load_key(generate_key()))
+    office = {"id": "fictional-office", "customer": "", "connectors": ["esaj"], "mode": "hosted"}
+    cache = OfficeCache(vault)
+    vault.put(office["id"], {"TJAM_ESAJ_USERNAME": "000.000.000-00", "TJAM_ESAJ_PASSWORD": "fictional-original"})
+    mcp = server.create_server()
+    arguments = {"code": "123456", "portal": "tjam-esaj"}
+    old, new = password_session(CODE_PAGE), password_session("")
+    answering(new, CODE_PAGE, None)
+    with cache.scope(office):
+        with pytest.raises(base.EsajCodeRequired):
+            cas.login("tjam-esaj", session=old)
+        vault.update(office["id"], "TJAM_ESAJ_PASSWORD", "fictional-rotated")
+        with pytest.raises(ToolError, match=r"\[credentials_changed\]"):
+            await mcp.call_tool("esaj_verify_login_code", arguments)
+        old.close.assert_not_called()
+        with cache.scope(office), pytest.raises(base.EsajCodeRequired):
+            cas.login("tjam-esaj", session=new)
+        old.close.assert_called_once()
+        with pytest.raises(ToolError, match=r"\[credentials_changed\]"):
+            await mcp.call_tool("esaj_verify_login_code", arguments)
+        with pytest.raises(errors.JurisyncError, match="mudaram durante a chamada"):
+            cas.login("tjam-esaj", session=old)
+        new.close.assert_not_called()
+        assert new.post.call_count == old.post.call_count == 1
+    with cache.scope(office):
+        assert cas.submit_code("123456", "tjam-esaj") is new
+
+
 def test_concurrent_login_attempts_send_only_one_email(code_login):
     first_entered, release, second_entered = Event(), Event(), Event()
     session = password_session(CODE_PAGE)
@@ -1064,7 +1174,7 @@ def test_concurrent_confirmations_keep_each_codes_result(first_accepted, code_lo
             first_entered.set()
             assert release.wait(5)
             if not first_accepted:
-                return response(CODE_PAGE, url=TJAM_LOGIN)
+                return response(CODE_REFUSAL_PAGE, url=TJAM_LOGIN)
         session.cookies.jar.append(SimpleNamespace(name="CASTGC"))
         return response(url=TJAM_LOGIN)
 
@@ -1174,7 +1284,7 @@ def test_public_read_distinguishes_waiting_and_expired_and_masks_unicode(monkeyp
     finally:
         calls.user.reset(other)
     pending = cas._pending[("", "tjam-esaj")]
-    cas._expire(("", "tjam-esaj"), pending.marker)
+    cas._expire(("", "tjam-esaj"), pending.marker, cas.time.monotonic)
     expired = access()
     assert expired["motivo"] == "code_expired"
     assert "iniciar outro login" in expired["aviso"]
