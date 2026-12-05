@@ -116,7 +116,9 @@ create table if not exists calls (
     duration_ms integer not null,
     portal text not null default '',
     reason text not null default '',
-    error_code text not null default ''
+    error_code text not null default '',
+    call_id text not null default '',
+    message text not null default ''
 );
 create index if not exists calls_by_tenant on calls (tenant, id);
 create index if not exists calls_by_time on calls (at);
@@ -379,6 +381,8 @@ class Store:
             ("calls", "portal", "text not null default ''"),  # and before the monitoring API
             ("calls", "reason", "text not null default ''"),
             ("calls", "error_code", "text not null default ''"),  # and before errors had one format
+            ("calls", "call_id", "text not null default ''"),  # and before a call row named its log lines
+            ("calls", "message", "text not null default ''"),
             ("users", "must_change", "integer not null default 0"),  # and before users could choose their own
             ("users", "admin", "integer not null default 0"),
             ("users", "mfa_epoch", "integer not null default 0"),
@@ -394,6 +398,7 @@ class Store:
         ):
             if column not in {row["name"] for row in self._db.execute(f"pragma table_info({table})")}:
                 self._db.execute(f"alter table {table} add column {column} {definition}")
+        self._db.execute("create index if not exists calls_by_call on calls (call_id) where call_id != ''")
         if self._db.execute("select 1 from sqlite_master where type = 'table' and name = 'mfa_ip_failures'").fetchone():
             self._db.execute("insert or ignore into mfa_failures select bucket, failures, until from mfa_ip_failures")
             self._db.execute("drop table mfa_ip_failures")
@@ -1530,15 +1535,18 @@ class Store:
         portal: str = "",
         reason: str = "",
         error_code: str = "",
+        call_id: str = "",
+        message: str = "",
     ) -> None:
         """One line per tool call: who, which tool and portal, how it ended (``reason``: why a login failed;
-        ``error_code``: the code of the error the agent got, as in docs/padroes.md, section 5).
+        ``error_code``: the code of the error the agent got, as in docs/padroes.md, section 5; ``message``: that
+        error's text, already masked; ``call_id``: the ``call`` of its log lines and the ``ref`` of its errors).
 
         Arguments and results are never stored; ``portal`` is only ever a portal key.
         """
         self._run(
-            "insert into calls (at, tenant, user, connector, tool, ok, error, duration_ms, portal, reason, error_code) "
-            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "insert into calls (at, tenant, user, connector, tool, ok, error, duration_ms, portal, reason, error_code, "
+            "call_id, message) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             int(time.time()),
             tenant,
             user,
@@ -1550,7 +1558,14 @@ class Store:
             portal,
             reason,
             error_code,
+            call_id,
+            message,
         )
+
+    def call(self, call_id: str) -> dict[str, Any] | None:
+        """The row of one call by the ``call`` of its log lines (``c-1a2b3c4d``), of any office."""
+        rows = self._report("select * from calls where call_id = ? order by id desc limit 1", call_id)
+        return dict(rows[0]) if rows else None
 
     def calls(self, tenant: str, limit: int = 30) -> list[dict[str, Any]]:
         rows = self._report("select * from calls where tenant = ? order by id desc limit ?", tenant, limit)
