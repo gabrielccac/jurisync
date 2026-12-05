@@ -612,6 +612,22 @@ class TjtoCertificateHostTest(unittest.TestCase):
         self.assertEqual([call[3] for call in session.calls[1:4]], ["/tmp/a1.pem"] * 3)
         self.assertIsNone(session.calls[5][3])
 
+    def test_mtls_404_stops_the_login_as_portal_unavailable(self):
+        for portal in ("tjto-1g", "tjto-2g"):
+            config = portals.eproc(portal)
+            entry = config.url("externo_controlador.php?acao=login_cert")
+            mtls = f"https://mtls.tjto.jus.br{config.root}externo_controlador.php?acao=login_cert&host={config.host}"
+            steps = [
+                ("GET", config.login_url, page(config.login_url, TJTO_LOGIN.replace(TJTO_ROOT, config.login_url))),
+                ("POST", entry, redirect(entry, mtls)),
+                ("GET", mtls, page(mtls, TJMG_CODE, status=404)),
+            ]
+            with self.subTest(portal=portal):
+                with self.assertRaisesRegex(LoginFailed, "returned HTTP 404") as raised:
+                    LoginFlowTest.run_login(LoginFlowTest(), portal, steps, {})
+                self.assertEqual(raised.exception.reason, "portal_unavailable")
+                self.assertNotIsInstance(raised.exception, certificate.LoginRejected)
+
     def test_unpublished_mtls_host_is_reported_plainly(self):
         from curl_cffi.requests.exceptions import DNSError
 
