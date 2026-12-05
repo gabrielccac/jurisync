@@ -430,18 +430,28 @@ class OfficeCache:
             kept = self._scopes.get(tenant["id"])
         if kept is not None and kept[0] == stamps:
             return kept[1]
-        values, files = self.vault.get(tenant["id"])
-        values = tenant_values(tenant, values)
-        read = (values, files, credentials.digest(values, files, skip=SERVER_RENEWED))
+        read = self._read_credentials(tenant)
         with self._lock:
             self._scopes[tenant["id"]] = (stamps, read)
         return read
+
+    def _read_credentials(self, tenant: Tenant) -> tuple[dict[str, str], dict[str, bytes], str]:
+        values, files = self.vault.get(tenant["id"])
+        values = tenant_values(tenant, values)
+        return values, files, credentials.digest(values, files, skip=SERVER_RENEWED)
 
     def scope(self, tenant: Tenant, saver: Callable[[str, str], None] | None = None) -> AbstractContextManager[None]:
         """``tenant_scope`` of the office's stored credentials. The scope copies the values: what a call saves or
         changes in its own scope never reaches the kept ones."""
         values, files, signature = self.credentials(tenant)
-        return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
+        return credentials.scope(
+            tenant["id"],
+            values,
+            files,
+            saver=saver,
+            signature=signature,
+            read_signature=lambda: self._read_credentials(tenant)[2],
+        )
 
     def offered(self, connector: str, compute: Callable[[str], tuple[str, ...] | None]) -> tuple[str, ...] | None:
         """``compute(connector)`` for the office of the current scope, worked out once per signature and profile."""

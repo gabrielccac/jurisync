@@ -1535,6 +1535,36 @@
     {
       "annotations": {
         "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Confirm the login started by your e-SAJ read when it returned code_required (including in acesso). Use the 6 digits from the e-mail; never guess.\nCost: one confirmation.\nAnswer: loggedIn; repeat the read after confirmation.",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "description": "The 6 digits from the e-mail.",
+            "title": "Code",
+            "type": "string"
+          },
+          "portal": {
+            "default": "tjsp-esaj",
+            "description": "Portal key of your office (the server instructions list them).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "esaj_verify_login_codeArguments",
+        "type": "object"
+      },
+      "name": "esaj_verify_login_code",
+      "title": "Send the e-SAJ login code"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": true,
         "readOnlyHint": true

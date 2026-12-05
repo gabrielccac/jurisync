@@ -54,7 +54,7 @@ REFUSALS = (
     "not_registered",
     "blocked",
 )
-REASONS = (*REFUSALS, "captcha", "code_required", "portal_unavailable", "login_missing", "unexpected")
+REASONS = (*REFUSALS, "captcha", "code_required", "code_expired", "portal_unavailable", "login_missing", "unexpected")
 
 
 class SessionBusy(RuntimeError):
@@ -112,6 +112,7 @@ EXPLANATIONS = {
     "blocked": "a conta está bloqueada ou desativada no portal: o advogado precisa falar com o tribunal",
     "captcha": "o portal pediu um CAPTCHA que não foi resolvido",
     "code_required": "o portal enviou um código por e-mail: peça o código ao usuário e envie-o antes de repetir",
+    "code_expired": "repita a leitura para iniciar outro login e receber um novo código por e-mail",
     "portal_unavailable": "o portal está fora do ar ou não respondeu: tente mais tarde",
     "login_missing": "falta configurar o login (usuário, senha, certificado ou autenticador)",
     "unexpected": "falha inesperada no login: veja a mensagem",
@@ -174,6 +175,39 @@ def _ledger(action, *args, failed=None):
     except Exception:
         log.warning("the login refusal state could not be read or written (%s)", action, exc_info=True)
         return failed
+
+
+def require_login_due(portal: str, now: float) -> login_refusals.Refusal | None:
+    """Return the current credentials' refusal, or defer the attempt until its wait ends."""
+    kept = _ledger("get", credentials.tenant(), portal, login_refusals.signature(portal))
+    if kept is None:
+        return None
+    remaining = kept.next_at - now
+    if remaining <= 0:
+        return kept
+    at = time.strftime("%H:%M", time.localtime(kept.refused_at))
+    again = "" if kept.count == 1 else f", {kept.count} times in a row"
+    error = LoginDeferred(
+        f"{portal}: no new login was attempted: the portal refused this login at {at}{again} "
+        f"({kept.reason}) and the next attempt with the same credentials is due in "
+        f"{login_refusals.duration(remaining)}",
+        reason=kept.reason,
+    )
+    error.retry_at, error.refusals = kept.next_at, kept.count
+    raise error
+
+
+def record_login_refusal(
+    portal: str, error: LoginRejected, now: float, *, treatment: login_refusals.Treatment | None = None
+) -> None:
+    """Keep what follows this refusal and tell the error when the next attempt is allowed."""
+    key = (credentials.tenant(), portal, login_refusals.signature(portal))
+    with _refusals_guard:
+        refusal = login_refusals.after(_ledger("get", *key), error.reason, portal, now, treatment=treatment)
+        if refusal is None or _ledger("put", *key, refusal, failed=False) is False:
+            return
+    error.retry_at = refusal.next_at if refusal.next_at > now else None
+    error.refusals = refusal.count
 
 
 def waits(now: float | None = None) -> list[dict[str, str | int]]:
@@ -310,40 +344,11 @@ class SessionPool[S]:
             finally:
                 lock.release()
 
-    def _due(self, key):
-        """The refusal kept for these credentials when its wait is over (None when there is none);
-        ``LoginDeferred`` while it is not. A refusal of other credentials is forgotten by the read."""
-        kept = _ledger("get", *key, login_refusals.signature(key[1]))
-        if kept is None:
-            return None
-        remaining = kept.next_at - self._wall_clock()
-        if remaining <= 0:
-            return kept
-        at = time.strftime("%H:%M", time.localtime(kept.refused_at))
-        again = "" if kept.count == 1 else f", {kept.count} times in a row"
-        error = LoginDeferred(
-            f"{key[1]}: no new login was attempted: the portal refused this login at {at}{again} "
-            f"({kept.reason}) and the next attempt with the same credentials is due in "
-            f"{login_refusals.duration(remaining)}",
-            reason=kept.reason,
-        )
-        error.retry_at, error.refusals = kept.next_at, kept.count
-        raise error
-
-    def _refused(self, key, portal, error):
-        """Keep what follows this refusal and tell the error when the next attempt is allowed."""
-        signature, now = login_refusals.signature(portal), self._wall_clock()
-        with _refusals_guard:
-            refusal = login_refusals.after(_ledger("get", *key, signature), error.reason, portal, now)
-            if refusal is None or _ledger("put", *key, signature, refusal, failed=False) is False:
-                return  # nothing was kept, so no wait is promised
-        error.retry_at, error.refusals = refusal.next_at, refusal.count
-
     def only(self, portals: Iterable[str]) -> None:
         """Refuse a login outside ``portals``: the account has no login configured there."""
         self._only = tuple(portals)
 
-    def _new_login(self, key: tuple[str, str], portal: str, login: Callable[[str], S] | None = None) -> S:
+    def _require_login_allowed(self, key: tuple[str, str], portal: str) -> None:
         with self._guard:
             held = key in self._kept
         if held:
@@ -352,7 +357,22 @@ class SessionPool[S]:
             raise ValueError(
                 f"No login is configured for {portal} on this account; configured: {', '.join(self._only)}"
             )
-        kept = self._due(key)
+
+    def _new_login(self, key: tuple[str, str], portal: str, login: Callable[[str], S] | None = None) -> S:
+        self._require_login_allowed(key, portal)
+        kept = require_login_due(portal, self._wall_clock())
+        with self._login_attempt(portal):
+            try:
+                value = (login or self._login)(portal)
+            except LoginRejected as error:
+                record_login_refusal(portal, error, self._wall_clock())
+                raise
+            if kept is not None:
+                _ledger("clear", *key)
+            return value
+
+    @contextmanager
+    def _login_attempt(self, portal: str) -> Iterator[None]:
         slots = login_slots()
         if not slots.acquire(timeout=self._wait(self._login_wait, "JURISYNC_LOGIN_WAIT_SECONDS", DEFAULT_LOGIN_WAIT)):
             raise SessionBusy(f"{portal}: every login slot of the server stayed busy; try again in a few minutes")
@@ -360,20 +380,27 @@ class SessionPool[S]:
             began = time.monotonic()
             try:
                 service.count_login()
-                value = (login or self._login)(portal)
-            except LoginRejected as error:
-                self._refused(key, portal, error)
-                _report_login(portal, error, began)
-                raise
+                yield
             except Exception as error:
                 _report_login(portal, error, began)
                 raise
-            if kept is not None:
-                _ledger("clear", *key)  # it got in: the refusals before it no longer count
-            _report_login(portal, None, began)
-            return value
+            else:
+                _report_login(portal, None, began)
         finally:
             slots.release()
+
+    def complete_login(self, portal: str, finish: Callable[[], S]) -> None:
+        """Keep a session authenticated by a second step. ``finish`` owns the challenge and its refusal accounting."""
+        key = (credentials.tenant(), portal)
+        signature = credentials.signature()
+        with self._held(key):
+            self._require_login_allowed(key, portal)
+            with self._login_attempt(portal):
+                value = finish()
+            self._discard(key)
+            self._entries[key] = (value, self._clock(), signature)
+            self._touch(key)
+            _ledger("clear", *key)
 
     def fresh_login(self, portal: str, login: Callable[[str], S] | None = None) -> S:
         """A new login under the pool's rules (the wait after a refusal, login slots) that the pool does not keep; the

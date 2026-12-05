@@ -42,6 +42,37 @@ def call(server, *, name=READ, tenant="office-p1", signature="s1", **arguments):
         return asyncio.run(server.call_tool(name, arguments))
 
 
+def test_concurrent_oauth_users_in_one_office_get_their_own_login_guidance(cache):
+    both_live = Barrier(2)
+    masked = "f***@example.test"
+    owner, colleague = "fictional-user-a", "fictional-user-b"
+
+    def fetch(*_):
+        both_live.wait(timeout=5)
+        if calls.user.get() == owner:
+            raise ToolError(f"[code_required] {masked}. Confirme com esaj_verify_login_code.")
+        raise ToolError("[code_required] Peça ao usuário que iniciou o login para confirmar o código.")
+
+    server = server_for(fetch, name="esaj_list_messages")
+
+    def read_as(user):
+        token = calls.user.set(user)
+        try:
+            with pytest.raises(ToolError, match=r"\[code_required\]") as error:
+                call(server, name="esaj_list_messages")
+            return str(error.value)
+        finally:
+            calls.user.reset(token)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        owner_error, colleague_error = workers.map(read_as, (owner, colleague))
+    assert masked in owner_error
+    assert "esaj_verify_login_code" in owner_error
+    assert "usuário que iniciou o login" in colleague_error
+    assert masked not in colleague_error
+    assert "esaj_verify_login_code" not in colleague_error
+
+
 @pytest.mark.parametrize("failed", [False, True])
 def test_simultaneous_threads_share_one_portal_request(cache, caplog, monkeypatch, failed):
     monkeypatch.setenv("JURISYNC_READ_CACHE_TTL_PJE_GET_COUNTERS", "0")

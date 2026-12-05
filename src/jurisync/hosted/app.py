@@ -503,10 +503,12 @@ class TenantGate:
         office_scope = await limits.in_control(lambda: self.offices.scope(tenant, saver=self._saver(tenant["id"])))
         user = (token.subject or "") if token else ""
         marker = caller.set((tenant, user))
+        user_marker = calls.user.set(user)
         try:
             with office_scope:
                 await self.app(scope, receive, send)
         finally:
+            calls.user.reset(user_marker)
             caller.reset(marker)
 
 

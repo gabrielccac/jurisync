@@ -3,13 +3,17 @@
 No tool holds a read for the ciência: each one that opens a process or its documents checks the panel first and says
 what it found in its ``ciencia`` block (``intimacoes.check_ciencia``); the client's agent decides. An intimação not
 yet received is stopped by the portal's own receipt check (``receipt_required``), a step this connector never takes.
+
+An account with "duplo fator" on gets a code by e-mail at each login: the read answers ``code_required`` (or reads the
+public consultation, its ``acesso`` block saying so), the agent takes the code from that e-mail or from the user,
+``esaj_verify_login_code`` hands it over and the read is repeated (``cas.submit_code``).
 """
 
 import dataclasses
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 
 from jurisync import customers, portals
 from jurisync.connectors.esaj import account, cas, common, dashboard, documents, intimacoes, parsers, process, public
@@ -18,6 +22,7 @@ from jurisync.core.contracts import CienciaState
 from jurisync.core.mcp import (
     MAY_GIVE_CIENCIA,
     READ_ONLY,
+    WRITE,
     JurisyncServer,
     sanitize_diagnostics,
     serve,
@@ -83,8 +88,10 @@ def refusal(error):
 
 def needs_login(error: LoginFailed):
     """The login error of a tool that needs the login, its next step naming the reads that work without one."""
-    problem = errors.describe(error)
+    problem = errors.describe(error, otp_via_email=True)
     assert problem is not None
+    if isinstance(error, cas.EsajCodeRequired) and not error.owned:
+        problem = dataclasses.replace(problem, next_step="peça ao usuário que iniciou o login para confirmar o código.")
     problem = dataclasses.replace(problem, next_step=f"{problem.next_step} {public.WITHOUT_LOGIN}")
     return ToolError(errors.render("e-SAJ", problem, sanitize_diagnostics))
 
@@ -115,7 +122,7 @@ def public_call(portal, read, anonymous, *, render=None):
     (public consultation, why, and what it leaves out). ``render`` may read more on the same session."""
     with tool_errors("e-SAJ"):
         config = portals.esaj(portal)
-        reason, detail = "login_missing", ""
+        access = public.access("login_missing")
 
         def respond(value, **extra):
             answer = {"success": True, "portal": config.key, **value, **extra, "notice": UNTRUSTED}
@@ -127,8 +134,17 @@ def public_call(portal, read, anonymous, *, render=None):
                     return sessions.run(config.key, lambda session: respond(read(session)))
                 except LoginFailed as error:
                     reason = login_reason(error)
-                    detail = sanitize_diagnostics(parsers.redact_text(error))[:200]
-            return public.run(lambda session: respond(anonymous(session), acesso=public.access(reason, detail)))
+                    if isinstance(error, cas.EsajCodeRequired):
+                        access = public.access(reason, emails=error.emails, owned=error.owned)
+                    else:
+                        if reason == "otp_refused":
+                            detail = errors.login_step(
+                                reason, error.retry_at is None, error.retry_at, otp_via_email=True
+                            )
+                        else:
+                            detail = sanitize_diagnostics(parsers.redact_text(error))[:200]
+                        access = public.access(reason, detail)
+            return public.run(lambda session: respond(anonymous(session), acesso=access))
         except common.EsajBlocked as error:
             raise refusal(error) from None
 
@@ -212,6 +228,28 @@ def create_server(keys=None):
     )
     def esaj_get_session(portal: Annotated[PortalTypes.Key, portal_field] = default) -> dict[str, Any]:
         return call(portal, lambda s: dashboard.get_session(s, portal))
+
+    @server.tool(
+        title="Send the e-SAJ login code",
+        annotations=WRITE,
+        description=(
+            "Confirm the login started by your e-SAJ read when it returned code_required (including in acesso). "
+            "Use the 6 digits from the e-mail; never guess.\nCost: one confirmation.\n"
+            "Answer: loggedIn; repeat the read after confirmation."
+        ),
+    )
+    def esaj_verify_login_code(
+        # Validate inside the tool so the SDK never renders a rejected code as a Pydantic input value.
+        code: Annotated[object, WithJsonSchema({"type": "string"}), Field(description="The 6 digits from the e-mail.")],
+        portal: Annotated[PortalTypes.Key, portal_field] = default,
+    ) -> dict[str, Any]:
+        with tool_errors("e-SAJ"):
+            key = portals.esaj(portal).key
+            try:
+                sessions.complete_login(key, lambda: cas.submit_code(code, key))
+            except LoginFailed as error:
+                raise needs_login(error) from None
+        return {"success": True, "portal": key, "loggedIn": True}
 
     @server.tool(
         title="List e-SAJ messages",

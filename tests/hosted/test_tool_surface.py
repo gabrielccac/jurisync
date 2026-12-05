@@ -29,7 +29,7 @@ from .test_signin_security import BASE, PASSWORD
 CONNECTOR_CEILINGS = {
     "pje": 14582,
     "eproc": 16991,
-    "esaj": 13577,
+    "esaj": 14730,
     "projudi": 13311,
     "stj": 6525,
     "tucujuris": 6106,
@@ -41,7 +41,7 @@ CONNECTOR_CEILINGS = {
     "juridiq": 49367,
 }
 # /tribunais/mcp: (tools, characters of tools/list plus the initialize instructions).
-TRIBUNAIS_CEILINGS = {"pequeno": (13, 23632), "medio": (23, 41018), "grande": (42, 68460)}
+TRIBUNAIS_CEILINGS = {"pequeno": (13, 23632), "medio": (23, 41018), "grande": (43, 69494)}
 
 
 # Each ceiling is the size measured; the test allows this much over it, so a reworded sentence or a change in the
