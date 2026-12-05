@@ -42,8 +42,14 @@ INFRA_CAPTCHA = "infra-captcha"
 CAPTCHA_FIELD = "txtInfraCaptcha"
 MAX_CAPTCHA_ANSWERS = 3  # wrong codes sent in one login; a wrong code only redraws the picture
 MAX_CAPTCHA_PICTURES = 6  # pictures looked at in one login, counting the unreadable ones
-# Usernames a portal's login page states it accepts; anything else is refused there, so it is not sent.
-USERNAME_FORMATS = {"TJTO": (re.compile(r"[A-Z]{2}[0-9]{6}"), "UF + OAB number with 6 digits, e.g. TO001234")}
+# Usernames a portal accepts; anything else is refused there (after the CAPTCHA, as a failed login), so it is not sent.
+# TJTO's page states UF + OAB, and it also accepts the CPF (seen live 05/12/2026: CPF and password reached the code).
+USERNAME_FORMATS = {
+    "TJTO": (
+        re.compile(r"[A-Z]{2}[0-9]{6}|[0-9]{11}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}"),
+        "UF + OAB number with 6 digits (e.g. TO001234) or the CPF",
+    )
+}
 
 
 class NotClassicLogin(Exception):
