@@ -25,6 +25,13 @@ connector `src/jurisync/connectors/eproc/` (read-only).
   `retornar_citacao_intimacao_estado`.
 - Login: SSO Keycloak via browser headless (SeleniumBase) + TOTP.
 
+### Certificado A1 no TJTO
+
+Em 05/12/2026, `tjto-1g` e `tjto-2g` redirecionaram o formulário de certificado para o
+`externo_controlador.php` da respectiva instância em `mtls.tjto.jus.br`. Com o A1, o host mTLS respondeu
+HTTP 404 antes de qualquer redirecionamento de volta ao Eproc. O conector informa `portal_unavailable` nesse ponto.
+A etapa de TOTP após o certificado ainda depende de confirmação em um acesso que avance além do mTLS.
+
 ## Ciência ao ler documentos (só informa, desde 2026-11-30)
 
 `eproc_get_process` lê capa, partes, eventos e inventário sem abrir documento. Com `documentIds`, antes de abrir

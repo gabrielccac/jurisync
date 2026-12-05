@@ -346,6 +346,7 @@ def _post(session, url, data, referer, **options):
 def _classic_login(session, config, page, pem):
     """Post the local login form to its certificate address (what ``SubmitCert()`` does), without a password."""
     _, fields = _form(page.text, page.url, config, "frmLogin")
+    host = MTLS_HOSTS.get(config.key)
     try:
         response = _follow(
             session,
@@ -354,7 +355,6 @@ def _classic_login(session, config, page, pem):
             cert=pem,
         )
     except requests.exceptions.DNSError as error:
-        host = MTLS_HOSTS.get(config.key)
         if not host or host not in str(error):
             raise
         # Seen 13-16/11/2026: the court sends the certificate login to a host it has not published in DNS.
@@ -363,8 +363,14 @@ def _classic_login(session, config, page, pem):
             "certificate login is unavailable until it is",
             reason="portal_unavailable",
         ) from None
-    if "erro" in urllib.parse.parse_qs(urllib.parse.urlsplit(response.url).query):
+    landing = urllib.parse.urlsplit(response.url)
+    if "erro" in urllib.parse.parse_qs(landing.query):
         raise LoginRejected("eproc did not accept the A1 certificate", reason="certificate_refused")
+    if host and landing.hostname == host and response.status_code == 404:
+        raise LoginFailed(
+            f"{config.tribunal} certificate login endpoint on {host} returned HTTP 404",
+            reason="portal_unavailable",
+        )
     return response
 
 
