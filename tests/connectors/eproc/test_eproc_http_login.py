@@ -373,7 +373,14 @@ class InfraCaptchaFlow(unittest.TestCase):
         session = tjto_session(gets=[reply(TJTO, text=LOGIN_FORM)], posts=[])
         with (
             patch.object(http_login.requests, "Session", return_value=session),
-            self.assertRaisesRegex(RuntimeError, "UF \\+ OAB.*TJTO_1G_USERNAME.*nothing was sent"),
+            self.assertRaisesRegex(RuntimeError, "UF \\+ OAB.*or the CPF.*TJTO_1G_USERNAME.*nothing was sent"),
         ):
-            http_login.login("12345678901", "p", ACCOUNT, portal="tjto-1g")
+            http_login.login("TO1234", "p", ACCOUNT, portal="tjto-1g")
         session.post.assert_not_called()
+
+    def test_a_cpf_is_a_valid_username(self):
+        pattern = http_login.USERNAME_FORMATS["TJTO"][0]
+        for username in ("00000000000", "000.000.000-00", "TO001234"):
+            self.assertTrue(pattern.fullmatch(username), username)
+        for username in ("TO1234", "0000000000", "000.000.000.00", "fulana"):
+            self.assertFalse(pattern.fullmatch(username), username)
