@@ -143,7 +143,7 @@ def appeal_search_params(number):
 def load_appeal(session, portal, number, application, code=None):
     """The second-instance (or Colégio Recursal) detail: by ``code``, or by number. A single match is answered with the
     detail page itself; several (an appeal and an interlocutory appeal share the number) list as ``alternatives`` and
-    the first is read. Its movements come from ``carregarMovimentacoesAjax.do?cdProcesso=`` (not ``processo.codigo``).
+    the first is read. On-demand movements use ``carregarMovimentacoesAjax.do?cdProcesso=``.
     """
     from jurisync.connectors.esaj import parsers
 
@@ -174,10 +174,11 @@ def load_appeal(session, portal, number, application, code=None):
         )
     result = detail(response.content, number)
     code = parsers.hidden_process_code(response.content)
-    if code and dashboard.PROCESS_CODE.fullmatch(code):
-        result["_loadMovements"] = partial(paged_movements, session, portal, application, {"cdProcesso": code})
-    else:
+    if not dashboard.PROCESS_CODE.fullmatch(code):
         code = None
+    # The legacy TJAM detail does not use the movements AJAX endpoint (HTTP 400).
+    if code and (portal != "tjam-esaj" or parsers.movements_on_demand(response.content)):
+        result["_loadMovements"] = partial(paged_movements, session, portal, application, {"cdProcesso": code})
     if alternatives:
         result["alternatives"] = alternatives
     result["processCode"] = code or None
