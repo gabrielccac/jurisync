@@ -4,8 +4,8 @@ Neither the panel (tarefas-adv: tasks only) nor the account menu has a "my proce
 consultation searches by OAB (``cbPesquisa=NUMOAB``) and lists every case where that OAB is registered, 25 a page
 (``trocarPagina.do?paginaConsulta=N``); a row with "Incidentes e recursos" loads its children on demand
 (``obterProcessosFilhos.do``). Where the court has them (``adapter.APPEALS``), the second-instance and Colégio Recursal
-consultations take the same search with ``dePesquisa``. The account's OABs come from ``esaj/api/auth/session``. These
-are the public consultations: nothing in them opens an intimação or a document.
+consultations take the same search with ``dePesquisa``. The account's OABs come from ``esaj/api/auth/session`` or,
+on the older TJAM portal, from the CAS account menu. The consultations open no intimação or document.
 """
 
 import hashlib
@@ -13,6 +13,7 @@ import re
 import time
 import urllib.parse
 
+from jurisync import portals
 from jurisync.connectors.esaj import common, search
 from jurisync.core.errors import InputError
 from jurisync.core.responses import BUDGET, MARGIN, compact, listing
@@ -33,6 +34,8 @@ def account_oabs(session, portal):
     """The OABs of the logged-in lawyer, as the consultation takes them (``"123456MG"``)."""
     response = common.request(session, portal, "GET", "esaj/api/auth/session")
     if response.status_code == 404:
+        if portal == "tjam-esaj":
+            return tjam_account_oabs(session, portal)
         raise common.EsajBlocked(
             "This e-SAJ (the older portal) has no account API with the lawyer's OABs, so it cannot list the "
             "account's processes",
@@ -47,6 +50,33 @@ def account_oabs(session, portal):
         if oab and oab not in [known["oab"] for known in oabs]:
             oabs.append({"oab": oab, "regular": item.get("regular")})
     return oabs
+
+
+def tjam_account_oabs(session, portal):
+    """Read the account menu's OABs from the legacy CAS identification JSON."""
+    response = common.request(
+        session,
+        portal,
+        "GET",
+        "sajcas/conteudoIdentificacaoJson",
+        params={"retorno": portals.esaj(portal).url("cposgcr/open.do")},
+    )
+    value = common.json_response(response)
+    if not isinstance(value, dict) or value.get("usuarioLogado") is not True:
+        raise common.EsajSessionExpired("e-SAJ session expired")
+    entries = value.get("oabsUsuario")
+    if not isinstance(entries, list):
+        raise common.EsajParseError("e-SAJ CAS identification did not return the account's OABs")
+    oabs = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        number = str(entry.get("numero", "")).strip().upper()
+        state = str(entry.get("uf", "")).strip().upper()
+        if re.fullmatch(r"[0-9]+[A-Z]*", number) and re.fullmatch(r"[A-Z]{2}", state):
+            oab = number + state
+            oabs.setdefault(oab, {"oab": oab, "regular": entry.get("situacao") == 1})
+    return list(oabs.values())
 
 
 def oab_params(oab, kind="NUMOAB"):

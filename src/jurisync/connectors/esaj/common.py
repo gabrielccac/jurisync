@@ -145,7 +145,7 @@ ADAPTERS = {
     "tjsp-esaj": Adapter(APPEALS={"2g": "cposg", "colegio_recursal": "cposgcr"}),
     "tjms-esaj": Adapter(CONSULTATION="cpopg5", APPEALS={"2g": "cposg5"}, CAPTCHA=True),
     "tjal-esaj": Adapter(APPEALS={"2g": "cposg5"}),
-    "tjam-esaj": Adapter(),
+    "tjam-esaj": Adapter(APPEALS={"2g": "cposgcr"}),  # TJAM links both 2º Grau and Turma Recursal here.
 }
 
 

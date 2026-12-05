@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup, Tag
 
+from jurisync.connectors.esaj.common import JSESSIONID
 from jurisync.core.mcp import _REDACTIONS, sanitize_diagnostics
 from jurisync.core.redaction import mask_cpf
 from jurisync.core.responses import dated, iso
@@ -582,7 +583,8 @@ def listing_row(row, prefix, class_text=sanitize_diagnostics):
     """One result row of a consultation list (first or second instance), or None when it links another application."""
     link = row.select_one("a.linkProcesso[href]")
     parts = urlsplit(link["href"]) if link else None
-    if parts is None or not parts.path.endswith(f"/{prefix}/show.do"):
+    # TJAM rewrites result links until the consultation has its own session cookie.
+    if parts is None or not JSESSIONID.sub("", parts.path).endswith(f"/{prefix}/show.do"):
         return None
     query = parse_qs(parts.query)
     number = CNJ.search(link.get_text(" ", strip=True))

@@ -27,3 +27,10 @@ mesmo IP; a porta 80 não responde). O CAS (`/sajcas/login`) oferece "CPF/CNPJ" 
 de senha (`cas.uses_password`): um login, aceito, sem código por e-mail. Leituras ok: intimações (0), caixa postal
 (1 mensagem, só a lista), audiências (0), tarefas (0). `esaj_list_processes` responde `not_supported` (este e-SAJ
 não tem a API de conta com as OABs), como antes.
+
+## 2026-12-05 — Consulta de 2º grau no acervo antigo
+
+No e-SAJ, o TJAM indica `/cposgcr/open.do` tanto para 2º grau quanto para Turma Recursal.
+Use `instancia=2g` em `esaj_search_processes` e `esaj_get_process`, inclusive sem login.
+`esaj_list_processes` usa as OABs que o menu da conta obtém de
+`/sajcas/conteudoIdentificacaoJson` e percorre as consultas de 1º e 2º graus.

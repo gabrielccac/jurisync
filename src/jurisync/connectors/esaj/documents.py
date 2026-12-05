@@ -47,7 +47,8 @@ def second_instance_records(session, portal, number, detail):
     parts = urllib.parse.urlsplit(urllib.parse.urljoin(detail.url, link))
     page = search.consult(session, portal, f"{parts.path}?{parts.query}")
     application = urllib.parse.urlsplit(page.url).path
-    if page.status_code != 200 or application not in SECOND_INSTANCE_DETAIL:
+    allowed = {"/cposgcr/show.do"} if portal == "tjam-esaj" else SECOND_INSTANCE_DETAIL
+    if page.status_code != 200 or application not in allowed:
         raise common.EsajBlocked("The second-instance page of this process is unavailable to this account")
     code = parsers.hidden_process_code(page.content)
     if not code or not dashboard.PROCESS_CODE.fullmatch(code):
