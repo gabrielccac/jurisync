@@ -7,8 +7,8 @@ Local installs read per-office settings through their environment.
 Connectors served to offices: every connector of `src/jurisync/registry.py` (PJe, Eproc, e-SAJ, Projudi, STJ,
 Tucujuris, JPe, tjnet (TJSE Portal do Advogado), DJEN, ADVBOX and Juridiq); `hosted/app.py`, `provision.py`, `cli.py` and `access.py` read that list.
 The PJe draft tools (`local_only_tools`) stay on the office's computer. ADVBOX write tools are listed and callable by
-default. An office can hide them and block calls with `ADVBOX_ALLOW_WRITES=false`. Juridiq requires
-`JURIDIQ_ALLOW_WRITES=true` to list and call its write tools. The hosted server reads each setting from the office's
+default. An office can hide them and block calls with `ADVBOX_ALLOW_WRITES=false`. Juridiq writes are
+also on by default and `JURIDIQ_ALLOW_WRITES=false` turns them off. The hosted server reads each setting from the office's
 vault entry or its profile's `[env].set`. An absent or empty setting uses the connector's default.
 A court connector can declare `write_grant` and `write_tools` in the registry to gate its writes on `/tribunais/mcp`.
 The separate hosted filing workflow has its own office opt-in and per-user grants below.
@@ -455,8 +455,8 @@ Run for every office before it uses the server for real. Each step names what pr
 
 ## Known limits of the pilot
 
-- PJe draft writes stay local. The office can opt out of ADVBOX writes with `ADVBOX_ALLOW_WRITES=false` or opt in to
-  Juridiq writes with `JURIDIQ_ALLOW_WRITES=true`.
+- PJe draft writes stay local. The office can opt out of ADVBOX writes with `ADVBOX_ALLOW_WRITES=false` and of
+  Juridiq writes with `JURIDIQ_ALLOW_WRITES=false`.
 - The master key encrypts every tenant. A KMS or Vault transit key (per-tenant data keys) replaces it in production.
 - Portal access comes from the server's IP. GOV.BR and some PJe deployments may challenge datacenter IPs.
 - Holding an office's A1 certificate is holding its signature: the contract and LGPD terms must cover it.

@@ -225,7 +225,7 @@ O protocolo judicial usa os modelos Pydantic estritos de `core/filing.py`. O `Fi
 fluxo de protocolo, que exige aprovação verificável fora do loop autônomo. Use o `ArtifactStore` de
 `core/artifacts.py` para armazenar e recuperar anexos por tenant. O registro de conectores define `write_grant`
 e `write_default` para as escritas em sistemas de gestão. No ADVBOX, `ADVBOX_ALLOW_WRITES=false` desliga
-as escritas do escritório. No Juridiq, `JURIDIQ_ALLOW_WRITES=true` as habilita.
+as escritas do escritório. No Juridiq, `JURIDIQ_ALLOW_WRITES=false` faz o mesmo.
 
 ## 7. Logs
 

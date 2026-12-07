@@ -1,4 +1,4 @@
-"""Juridiq MCP server. Write tools are registered only when JURIDIQ_ALLOW_WRITES=true."""
+"""Juridiq MCP server. Write tools are registered by default; JURIDIQ_ALLOW_WRITES=false leaves them out."""
 
 import inspect
 from datetime import date
@@ -8,9 +8,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from jurisync.connectors.juridiq.api import JuridiqApi
-from jurisync.core import credentials
 from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE, JurisyncServer, serve, tool_errors
 from jurisync.customers import load_env_file
+from jurisync.registry import CONNECTORS
 
 Text = Annotated[str, Field(min_length=1)]
 OneOrMany = Text | Annotated[list[Text], Field(min_length=1)]
@@ -276,7 +276,7 @@ def _payload(model):
 
 
 def create_server(allow_writes=None, api=None):
-    allow_writes = credentials.env("JURIDIQ_ALLOW_WRITES") == "true" if allow_writes is None else allow_writes
+    allow_writes = CONNECTORS["juridiq"].writes_allowed() if allow_writes is None else allow_writes
     api = api or JuridiqApi()
     server = JurisyncServer("juridiq")
 
@@ -340,7 +340,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_create_lawsuit",
         "Create Juridiq lawsuit",
-        "Create a lawsuit. Required: serviceStep, responsibleIds (UUIDs), persons (name, personOrigin Cliente|Requerida). If Juridiq doesn't confirm (timeout, connection error, 5xx) the lawsuit MAY have been created: check juridiq_search_lawsuits before retrying. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Create a lawsuit. Required: serviceStep, responsibleIds (UUIDs), persons (name, personOrigin Cliente|Requerida). If Juridiq doesn't confirm (timeout, connection error, 5xx) the lawsuit MAY have been created: check juridiq_search_lawsuits before retrying. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         WRITE,
     )
     def create_lawsuit(payload: LawSuitCreate) -> dict[str, Any]:
@@ -349,7 +349,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_update_lawsuit",
         "Update Juridiq lawsuit",
-        "Update a lawsuit; only supplied fields are sent. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Update a lawsuit; only supplied fields are sent. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def update_lawsuit(lawSuitId: Id, patch: LawSuitUpdate) -> dict[str, Any]:
@@ -358,7 +358,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_delete_lawsuit",
         "Delete Juridiq lawsuit",
-        "Delete only the given lawsuit. Preview with dryRun first. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Delete only the given lawsuit. Preview with dryRun first. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def delete_lawsuit(
@@ -550,7 +550,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_create_task",
         "Create Juridiq task",
-        "Create a task. Required: title, priority, columnId (UUID from juridiq_list_task_columns), initialDate. Use responsiblesId, not responsibleIds. Pass lawSuitId (juridiq_search_lawsuits) so the task shows in its process; else it is standalone. If Juridiq doesn't confirm (timeout, connection error, 5xx) the task MAY have been created: check juridiq_list_tasks before retrying. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Create a task. Required: title, priority, columnId (UUID from juridiq_list_task_columns), initialDate. Use responsiblesId, not responsibleIds. Pass lawSuitId (juridiq_search_lawsuits) so the task shows in its process; else it is standalone. If Juridiq doesn't confirm (timeout, connection error, 5xx) the task MAY have been created: check juridiq_list_tasks before retrying. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         WRITE,
     )
     def create_task(payload: TaskCreate) -> dict[str, Any]:
@@ -559,7 +559,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_update_task",
         "Update Juridiq task",
-        "Update a task; only supplied fields are sent. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Update a task; only supplied fields are sent. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def update_task(taskId: Id, patch: TaskUpdate) -> dict[str, Any]:
@@ -568,7 +568,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_delete_task",
         "Delete Juridiq task",
-        "Delete only the given task. Preview with dryRun first. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Delete only the given task. Preview with dryRun first. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def delete_task(
@@ -589,7 +589,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_create_tag",
         "Create Juridiq tag",
-        "Create a tag (etiqueta); modules sets where it shows. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Create a tag (etiqueta); modules sets where it shows. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         WRITE,
     )
     def create_tag(payload: TagCreate) -> dict[str, Any]:
@@ -598,7 +598,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_update_tag",
         "Update Juridiq tag",
-        "Rename, recolor or change the modules of a tag. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Rename, recolor or change the modules of a tag. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def update_tag(tagId: Id, patch: TagUpdate) -> dict[str, Any]:
@@ -607,7 +607,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_delete_tag",
         "Delete Juridiq tag",
-        "Delete only the given tag. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Delete only the given tag. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def delete_tag(tagId: Id) -> dict[str, Any]:
@@ -616,7 +616,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_create_task_template",
         "Create Juridiq task template",
-        "Create a task template (modelo de tarefa). UUIDs: tags from juridiq_list_tags, responsiblesId from juridiq_list_users, columnId from juridiq_list_task_columns. Omitted: points 0, priority Baixa, daysForDue 1, daysForStart 0. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Create a task template (modelo de tarefa). UUIDs: tags from juridiq_list_tags, responsiblesId from juridiq_list_users, columnId from juridiq_list_task_columns. Omitted: points 0, priority Baixa, daysForDue 1, daysForStart 0. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         WRITE,
     )
     def create_task_template(payload: TaskTemplateCreate) -> dict[str, Any]:
@@ -625,7 +625,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_update_task_template",
         "Update Juridiq task template",
-        "Update a task template; send only changed fields. subtasks replaces the whole list. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Update a task template; send only changed fields. subtasks replaces the whole list. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def update_task_template(templateId: Id, patch: TaskTemplateUpdate) -> dict[str, Any]:
@@ -634,7 +634,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_delete_task_template",
         "Delete Juridiq task template",
-        "Delete only the given task template. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Delete only the given task template. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def delete_task_template(templateId: Id) -> dict[str, Any]:
@@ -643,7 +643,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_create_event",
         "Create Juridiq event",
-        "Create a calendar event. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Create a calendar event. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         WRITE,
     )
     def create_event(payload: EventCreate) -> dict[str, Any]:
@@ -652,7 +652,7 @@ def create_server(allow_writes=None, api=None):
     @write(
         "juridiq_mark_publicacoes_read",
         "Mark Juridiq publications read",
-        "Mark the given publication IDs as read. Needs JURIDIQ_ALLOW_WRITES=true.",
+        "Mark the given publication IDs as read. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
         DESTRUCTIVE,
     )
     def mark_publications_read(
