@@ -192,14 +192,14 @@ class UpdateLawsuitStageTest(StageCase):
         self.assertIn("workflow 1410", result["warnings"][0])
 
     def test_dry_run_sends_nothing_and_needs_no_write_gate(self):
-        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": ""}):
+        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "false"}):
             result = self.client.update_lawsuit_stage("555", "3", "7092", dry_run=True)
         self.assertTrue(result["dryRun"])
         self.assertEqual(result["new"]["subStageId"], "7092")
         self.assertEqual(self.saved, [])
 
     def test_the_write_gate_applies(self):
-        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": ""}), self.assertRaises(PermissionError):
+        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "false"}), self.assertRaises(PermissionError):
             self.client.update_lawsuit_stage("555", "3")
         self.session.get_html.assert_not_called()
 

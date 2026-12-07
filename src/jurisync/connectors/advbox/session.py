@@ -36,6 +36,7 @@ from jurisync.core import credentials
 from jurisync.core.errors import WritesDisabled
 from jurisync.core.session_pool import LoginRejected, MissingLogin
 from jurisync.paths import STATE_DIR
+from jurisync.registry import CONNECTORS
 
 
 class SessionExpiredError(RuntimeError):
@@ -155,7 +156,7 @@ def _drop_verification():
 
 
 def require_writes():
-    if credentials.env("ADVBOX_ALLOW_WRITES") != "true":
+    if not CONNECTORS["advbox"].writes_allowed():
         raise WritesDisabled("ADVBOX writes are disabled for this office.", setting="ADVBOX_ALLOW_WRITES=true")
 
 

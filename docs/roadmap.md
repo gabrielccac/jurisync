@@ -19,8 +19,9 @@ Referência que continua valendo: `architecture.md`,
   em que o escritório tem login. `provision export/apply` monta escritórios a partir de `customers/`. Detalhes em
   `hosted.md`; implantação em `deploy/README.md`.
 - **Registro único** (`src/jurisync/registry.py`): a lista de conectores que `install/serve`, `install/setup` e
-  `hosted/` leem. Ferramentas de rascunho do PJe (`pje_draft_*`) só na máquina do escritório; escrita de ADVBOX e
-  Juridiq só com `ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` do próprio escritório.
+  `hosted/` leem. Ferramentas de rascunho do PJe (`pje_draft_*`) ficam na máquina do escritório.
+  Cada escritório pode desligar as escritas do ADVBOX com `ADVBOX_ALLOW_WRITES=false` ou habilitar
+  as do Juridiq com `JURIDIQ_ALLOW_WRITES=true`.
 
 **Conectores** (`registry.py`): PJe (inclusive PJe-JT/KZ), Eproc, e-SAJ, Projudi, STJ, Tucujuris, JPe, tjnet (Portal do Advogado do TJSE), DJEN, ADVBOX,
 Juridiq. Fora do registro: `jurisync-filing` (preparação de protocolo, local). O fluxo de petições e o cliente MindChat

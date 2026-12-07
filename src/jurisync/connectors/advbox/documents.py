@@ -149,7 +149,7 @@ class AdvboxDocuments:
 
         return self.session.using(read)
 
-    # -- folder writes (require ADVBOX_ALLOW_WRITES=true) --------------------
+    # -- folder writes (under the office's write policy) --------------------
 
     def find_folder(self, customer_id, path):
         """The listed entry of the customer folder ``path`` (read from its parent's listing), or None. A nested

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from functools import reduce
 
 from jurisync import portals
+from jurisync.core import credentials
 
 
 @dataclass(frozen=True)
@@ -21,8 +22,9 @@ class Connector:
     settings: tuple = ()  # other variables of that service an office may set
     device: str = ""  # the one of them the service only gives once the client passes a code (ADVBOX device id)
     local_only_tools: frozenset = frozenset()  # tools that only work on the office's computer
-    write_grant: str = ""  # variable that lets an office see and call the connector's writes
+    write_grant: str = ""  # variable that controls whether the office sees and calls the writes
     write_tools: frozenset = frozenset()  # the tools that grant opens
+    write_default: bool = False
     group: str = ""  # hosted connector it is served in ("tribunais"); empty: its own, at /<name>/mcp
 
     @property
@@ -32,6 +34,11 @@ class Connector:
     @property
     def command(self):
         return f"jurisync-{self.name}"
+
+    def writes_allowed(self) -> bool:
+        """Resolve the grant using the current office's settings."""
+        value = credentials.env(self.write_grant).strip().lower()
+        return value != "false" if self.write_default else value == "true"
 
     def portals(self):
         """Its portal keys; empty for a service."""
@@ -52,7 +59,7 @@ class Connector:
 
 
 # Court systems and DJEN: one hosted connector, so an office adds one URL for every court it has. A future court write
-# declares write_grant/write_tools like ADVBOX and stays hidden and refused there for an office without the grant.
+# can declare write_grant/write_tools and use the default opt-in policy.
 COURTS = "tribunais"
 CONNECTORS = {
     connector.name: connector
@@ -91,6 +98,7 @@ CONNECTORS = {
             settings=("ADVBOX_BASE_URL", "ADVBOX_DEVICE_ID", "ADVBOX_UPLOAD_FOLDER"),
             device="ADVBOX_DEVICE_ID",
             write_grant="ADVBOX_ALLOW_WRITES",
+            write_default=True,
             write_tools=frozenset(
                 {
                     "advbox_create_folder",

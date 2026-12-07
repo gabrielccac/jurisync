@@ -181,7 +181,7 @@ def extra_variables(name):
 
 def fixed_variables(name):
     """Variables the profile pins to a value: ``<PREFIX>_CERT=true`` of each portal declared with a certificate method,
-    then the ``[env].set`` table (e.g. ADVBOX_ALLOW_WRITES = "true")."""
+    then the ``[env].set`` table (e.g. ADVBOX_ALLOW_WRITES = "false" to disable ADVBOX writes)."""
     data = _read_toml(credentials.customer_dir(name) / "portals.toml")
     if data is None:
         return {}

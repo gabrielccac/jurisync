@@ -1,4 +1,4 @@
-"""Task writes of ``AdvboxClient`` (require ADVBOX_ALLOW_WRITES=true): create, edit, complete, delete."""
+"""Guarded task writes of ``AdvboxClient``: create, edit, complete, delete."""
 
 import re
 from typing import TYPE_CHECKING

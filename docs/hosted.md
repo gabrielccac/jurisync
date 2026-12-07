@@ -2,16 +2,16 @@
 
 One remote MCP server for several offices. A caller (Claude, ChatGPT) signs in with OAuth as a user of one office
 (tenant); every tool call then runs with that office's portal credentials, read from an encrypted vault on the server.
-Local installs are unchanged: without a tenant, connectors read `os.environ` as before.
+Local installs read per-office settings through their environment.
 
 Connectors served to offices: every connector of `src/jurisync/registry.py` (PJe, Eproc, e-SAJ, Projudi, STJ,
 Tucujuris, JPe, tjnet (TJSE Portal do Advogado), DJEN, ADVBOX and Juridiq); `hosted/app.py`, `provision.py`, `cli.py` and `access.py` read that list.
-The PJe draft tools (`local_only_tools`) stay on the office's computer; ADVBOX and Juridiq write tools are listed and
-answer only for an office whose own grant (`ADVBOX_ALLOW_WRITES`/`JURIDIQ_ALLOW_WRITES` in its vault entry or
-`[env].set` of its profile) is `true` (`GRANTED_WRITES`); the server's environment never grants them. A court write
-(juntada, protocolo) works the same way: its connector declares `write_grant`/`write_tools` in the registry, and the
-tools stay hidden and refused on `/tribunais/mcp` for an office without that grant. The separate hosted filing
-workflow has its own office opt-in and per-user grants below.
+The PJe draft tools (`local_only_tools`) stay on the office's computer. ADVBOX write tools are listed and callable by
+default. An office can hide them and block calls with `ADVBOX_ALLOW_WRITES=false`. Juridiq requires
+`JURIDIQ_ALLOW_WRITES=true` to list and call its write tools. The hosted server reads each setting from the office's
+vault entry or its profile's `[env].set`. An absent or empty setting uses the connector's default.
+A court connector can declare `write_grant` and `write_tools` in the registry to gate its writes on `/tribunais/mcp`.
+The separate hosted filing workflow has its own office opt-in and per-user grants below.
 
 Deployment (VPS install, systemd, HTTPS, backups, smoke test): `deploy/README.md`.
 
@@ -455,7 +455,8 @@ Run for every office before it uses the server for real. Each step names what pr
 
 ## Known limits of the pilot
 
-- PJe draft writes stay off; ADVBOX and Juridiq writes follow the office's `*_ALLOW_WRITES`.
+- PJe draft writes stay local. The office can opt out of ADVBOX writes with `ADVBOX_ALLOW_WRITES=false` or opt in to
+  Juridiq writes with `JURIDIQ_ALLOW_WRITES=true`.
 - The master key encrypts every tenant. A KMS or Vault transit key (per-tenant data keys) replaces it in production.
 - Portal access comes from the server's IP. GOV.BR and some PJe deployments may challenge datacenter IPs.
 - Holding an office's A1 certificate is holding its signature: the contract and LGPD terms must cover it.

@@ -12,7 +12,7 @@ from mcp.server.elicitation import AcceptedElicitation
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
-from mcp.types import CallToolResult, ContentBlock, TextContent
+from mcp.types import CallToolResult, ContentBlock, TextContent, Tool
 from pydantic import BaseModel, Field
 
 from jurisync.connectors.advbox.client import AdvboxClient
@@ -129,6 +129,13 @@ class AdvboxServer(JurisyncServer):
     """When a call stops on ADVBOX's device verification, asks the user for the code (MCP elicitation) and repeats the
     call with the new session. Writes are never repeated: the agent calls them again."""
 
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        connector = CONNECTORS["advbox"]
+        if connector.writes_allowed():
+            return tools
+        return [tool for tool in tools if tool.name not in connector.write_tools]
+
     async def call_tool(self, name, arguments, context=None):
         name = names.canonical(name)
         with calls.bound():
@@ -165,7 +172,7 @@ def call(handler):
 
 
 def write(handler, dry_run=False):
-    """Run a tool's write; a dry run reads only, so it needs no ADVBOX_ALLOW_WRITES."""
+    """Check the write grant before a mutation. A dry run only reads."""
     with tool_errors("ADVBOX"):
         if not dry_run:
             require_writes()
@@ -621,7 +628,7 @@ def create_server():
     @server.tool(
         name="advbox_create_folder",
         title="Create ADVBOX customer folder",
-        description="Create a flat (one level) folder in a customer's files. Idempotent: an existing same-name folder is returned with existing=true. If creation is unconfirmed the error says it MAY exist. Needs ADVBOX_ALLOW_WRITES.",
+        description="Create a flat (one level) folder in a customer's files. Idempotent: an existing same-name folder is returned with existing=true. If creation is unconfirmed the error says it MAY exist. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=WRITE_IDEMPOTENT,
     )
     def create_folder(
@@ -634,7 +641,7 @@ def create_server():
     @server.tool(
         name="advbox_upload_files",
         title="Upload files into an ADVBOX customer folder",
-        description="Upload files from the shared documents folder (savedAs names from court tools or advbox_download_file) into an existing customer folder. Stored as <name>_<number>.<ext> (storedName). On a clear refusal, files already uploaded are deleted again. If ADVBOX does not answer, the error says which files MAY be uploaded: list the folder and send only what is missing. Not idempotent: repeating uploads copies. Types: pdf, png, jpg, jpeg, mp3, txt, doc, docx, odt, xls, xlsx; max 25 MB each. Needs ADVBOX_ALLOW_WRITES.",
+        description="Upload files from the shared documents folder (savedAs names from court tools or advbox_download_file) into an existing customer folder. Stored as <name>_<number>.<ext> (storedName). On a clear refusal, files already uploaded are deleted again. If ADVBOX does not answer, the error says which files MAY be uploaded: list the folder and send only what is missing. Not idempotent: repeating uploads copies. Types: pdf, png, jpg, jpeg, mp3, txt, doc, docx, odt, xls, xlsx; max 25 MB each. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=WRITE,
     )
     def upload_files(
@@ -662,7 +669,7 @@ def create_server():
     @server.tool(
         name="advbox_create_task",
         title="Create ADVBOX task",
-        description="Create a task on a lawsuit. Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Needs ADVBOX_ALLOW_WRITES; attachments also ADVBOX_UPLOAD_FOLDER.",
+        description="Create a task on a lawsuit. Attachments: base64 or savedAs names (attachmentFiles), max 5 total. dedupeKey: a pending task marked [ref:<dedupeKey>] is returned (duplicate=true) instead of a new one. If creation is unconfirmed the error says it MAY exist: search the lawsuit's tasks before retrying. stageId then moves the lawsuit; if that fails, stage.error is set: use advbox_update_lawsuit_stage, never recreate the task. Attachments require ADVBOX_UPLOAD_FOLDER. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=WRITE,
     )
     def create_task(
@@ -750,7 +757,7 @@ def create_server():
     @server.tool(
         name="advbox_update_task",
         title="Update ADVBOX task",
-        description="Edit a PENDING task; omitted fields stay. IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Needs ADVBOX_ALLOW_WRITES.",
+        description="Edit a PENDING task; omitted fields stay. IMPORTANT: ADVBOX replaces the task, so the result has a NEW postId (replacedPostId no longer exists). Existing attachments stay. Use expectComments to avoid editing the wrong task. Unremoved files go to removeErrors. If unconfirmed the error says the task MAY have been replaced: search the lawsuit's tasks before retrying. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=DESTRUCTIVE,
     )
     def update_task(
@@ -808,7 +815,7 @@ def create_server():
     @server.tool(
         name="advbox_complete_task",
         title="Complete ADVBOX task",
-        description="Mark a PENDING task completed. Fails unless ADVBOX confirms. Needs ADVBOX_ALLOW_WRITES.",
+        description="Mark a PENDING task completed. Fails unless ADVBOX confirms. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=DESTRUCTIVE,
     )
     def complete_task(postId: Id, expectComments: ExpectComments = "", dryRun: DryRun = False) -> dict[str, Any]:
@@ -817,7 +824,7 @@ def create_server():
     @server.tool(
         name="advbox_delete_task",
         title="Delete ADVBOX task",
-        description="Soft-delete a task (scope for recurring tasks); it leaves listings, attachments survive. Destructive: confirm with the user first. Fails unless ADVBOX confirms. Needs ADVBOX_ALLOW_WRITES.",
+        description="Soft-delete a task (scope for recurring tasks); it leaves listings, attachments survive. Destructive: confirm with the user first. Fails unless ADVBOX confirms. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=DESTRUCTIVE,
     )
     def delete_task(
@@ -840,7 +847,7 @@ def create_server():
     @server.tool(
         name="advbox_update_lawsuit_stage",
         title="Change ADVBOX lawsuit stage",
-        description="Move a lawsuit to another stage (Fase; ids from advbox_list_task_filters stages) and sub-stage (Etapa); nothing else changes. Unknown ids are refused before sending. Returns previous and new stage: call with previous to undo. Confirmed by re-reading the lawsuit, otherwise fails saying NOT confirmed. dryRun also returns the stage's subStageOptions. Needs ADVBOX_ALLOW_WRITES.",
+        description="Move a lawsuit to another stage (Fase; ids from advbox_list_task_filters stages) and sub-stage (Etapa); nothing else changes. Unknown ids are refused before sending. Returns previous and new stage: call with previous to undo. Confirmed by re-reading the lawsuit, otherwise fails saying NOT confirmed. dryRun also returns the stage's subStageOptions. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=REPLACE,
     )
     def update_lawsuit_stage(

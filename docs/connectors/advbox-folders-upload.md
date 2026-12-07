@@ -57,6 +57,8 @@ every other ADVBOX write of the connector does the same). Before creating, the p
 with the same name (ignoring case) is returned with `existing: true`; after `success` the parent is listed again to
 return the folder.
 
+Folder creation and uploads are enabled by default. The office can disable both with `ADVBOX_ALLOW_WRITES=false`.
+
 ## 3. Upload files into a folder (confirmed): one request per file
 
 `POST /s3`, `multipart/form-data`, headers `X-CSRF-TOKEN` and `X-Requested-With`. The screen sends one request per

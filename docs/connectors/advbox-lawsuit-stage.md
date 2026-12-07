@@ -43,8 +43,8 @@ is JSON (`url`, `autotab`, `update_stage`, …). Other places that move a lawsui
   without the leading newline). Unchecked `send_sms` / `send_email` (notify the client) are therefore never sent.
   `parse_lawsuit_form` adds the current stage/sub-stage and the options; `build_lawsuit_stage_body` replaces only
   `steps_id` and `stages_id` (the session adds its own `_token`).
-- `advbox_update_lawsuit_stage(lawsuitId, stageId, subStageId="", dryRun=false)` (write, `ADVBOX_ALLOW_WRITES`,
-  listed in `registry.py` `write_tools`):
+- `advbox_update_lawsuit_stage(lawsuitId, stageId, subStageId="", dryRun=false)` (a write tool enabled by default
+  and disabled per office by `ADVBOX_ALLOW_WRITES=false`):
   1. under the office lock, read the form; refuse a `stageId` the form does not offer and a `subStageId` that
      `POST /stages/<stageId>` does not list (inactive entries left out) — before anything is sent;
   2. without `subStageId`: a new stage gets its first sub-stage (what the screen selects, `subStageDefaulted: true`,
