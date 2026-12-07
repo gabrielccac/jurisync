@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock
 
@@ -309,25 +310,27 @@ class LoginFlowTest(unittest.TestCase):
         self.assertIsNone(code_cert)
 
     def test_a_refused_classic_certificate_is_a_rejection(self):
-        with self.assertRaisesRegex(certificate.LoginRejected, "did not accept the A1"):
-            self.run_login(
-                "tjmg-1g",
-                [
-                    (
-                        "GET",
-                        "https://eproc1g.tjmg.jus.br/eproc/",
-                        page("https://eproc1g.tjmg.jus.br/eproc/", TJMG_LOGIN),
-                    ),
-                    (
-                        "POST",
-                        "https://eproc1g.tjmg.jus.br/eproc/externo_controlador.php",
-                        page(
-                            "https://eproc1g.tjmg.jus.br/eproc/externo_controlador.php?acao=principal&erro=erro_certificado"
-                        ),
-                    ),
-                ],
-                {},
-            )
+        config = portals.eproc("tjmg-1g")
+        target = config.url("externo_controlador.php?acao=login_cert")
+        for error, detail in (
+            ("erro_certificado", "erro=erro_certificado"),
+            ("valor-ficticio", "erro parameter in redirect"),
+        ):
+            with self.subTest(error=error):
+                with self.assertRaises(certificate.LoginRejected) as raised:
+                    self.run_login(
+                        config.key,
+                        [
+                            ("GET", config.login_url, page(config.login_url, TJMG_LOGIN)),
+                            ("POST", target, page(config.url(f"index.php?erro={error}&token=token-ficticio"))),
+                        ],
+                        {},
+                    )
+                self.assertEqual(raised.exception.reason, "certificate_refused")
+                self.assertEqual(
+                    str(raised.exception),
+                    f"{config.key}: eproc did not accept the A1 certificate at the classic login ({detail})",
+                )
 
     def test_a_cpf_the_portal_does_not_know_is_not_a_certificate_refusal(self):
         # TJBA, 26/11/2026: the certificate is accepted and the portal offers the lawyer's registration; the notice
@@ -398,6 +401,22 @@ class LoginFlowTest(unittest.TestCase):
         for portal in ("tjsc-1g", "tjsc-2g"):
             config = portals.eproc(portal)
             self.assertIsNone(certificate._classic_certificate_url(page(config.login_url, TJMG_LOGIN), config))
+
+    def test_trf4_starts_at_sso_and_ignores_the_classic_certificate_form(self):
+        login = "https://eproc-sso.exemplo.jus.br/realms/eproc/protocol/openid-connect/auth?state=ficticio"
+        button = BUTTON.replace("trf4.jus.br", "exemplo.jus.br")
+        classic = TJMG_LOGIN.replace(
+            "https://eproc1g.tjmg.jus.br/eproc/externo_controlador.php", "externo_controlador.php"
+        )
+        for portal in ("trf4-1g-sc", "trf4-1g-rs", "trf4-1g-pr", "trf4-2g"):
+            with self.subTest(portal=portal):
+                config = replace(portals.eproc(portal), host="eproc.exemplo.jus.br")
+                entry = config.url(certificate.SSO_ENTRY)
+                stale_page = page(entry, classic)
+                sso_page = page(login, button)
+                session = FakeSession([("GET", entry, stale_page), ("GET", config.login_url, sso_page)])
+                self.assertIs(certificate._login_page(session, config), sso_page)
+                self.assertIsNone(certificate._classic_certificate_url(stale_page, config))
 
     def test_tjmg_second_instance_dispatches_to_the_local_certificate_form(self):
         session = object()
