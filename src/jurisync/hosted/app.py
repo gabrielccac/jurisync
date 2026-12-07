@@ -55,7 +55,7 @@ from starlette.routing import BaseRoute, Mount, Route, request_response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from jurisync import customers, registry
-from jurisync.core import artifacts, calls, credentials, errors, file_lock, guide, names
+from jurisync.core import artifacts, calls, errors, file_lock, guide, names
 from jurisync.core.filing import FilingAdapter
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
@@ -80,14 +80,6 @@ log = logging.getLogger(__name__)
 
 # Tools that only work on the office's computer (PJe drafts: the run folders and the writes stay local).
 LOCAL_ONLY_TOOLS = {name: set(connector.local_only_tools) for name, connector in registry.CONNECTORS.items()}
-# Writes an office gets only with its own grant (vault entry or customer profile, never the server's environment):
-# connector -> (grant variable, tools). Without the grant the office does not see them and a call is refused before
-# the connector runs; the connector checks the same grant again.
-GRANTED_WRITES = {
-    name: (connector.write_grant, set(connector.write_tools))
-    for name, connector in registry.CONNECTORS.items()
-    if connector.write_grant
-}
 DEV_FLAG = "JURISYNC_HOSTED_DEV"
 # Off by default: a token issued without a resource (RFC 8707) is accepted on every connector the office has. Set to 1
 # once the log shows that the clients in use send the resource; a token without one then gets a 401.
@@ -127,9 +119,9 @@ class Busy(ToolError):
 
 
 def granted(connector: str, tool: str) -> bool:
-    """Whether the current office may call this tool: always, unless it is a write that needs the office's grant."""
-    grant, tools = GRANTED_WRITES.get(connector, ("", ()))
-    return tool not in tools or credentials.env(grant).strip().lower() == "true"
+    """Whether the current office's write policy allows listing and calling this tool."""
+    entry = registry.CONNECTORS.get(connector)
+    return entry is None or tool not in entry.write_tools or entry.writes_allowed()
 
 
 def hosted_load(name: str) -> tuple[MCPServer, Callable[[], None] | None]:

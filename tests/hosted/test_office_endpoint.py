@@ -14,7 +14,7 @@ from unittest import mock
 from mcp.server.mcpserver import MCPServer
 from starlette.testclient import TestClient
 
-from jurisync import portals
+from jurisync import portals, registry
 from jurisync.core import calls, credentials
 from jurisync.core.session_pool import LoginRejected
 from jurisync.hosted import access, cli
@@ -301,7 +301,10 @@ class GroupTest(OfficeCase):
         self.vault.put("office-b", {"ALPHA_ALLOW_WRITES": "true"})
 
     def test_the_group_serves_its_systems_and_hides_writes_without_the_grant(self):
-        patch = mock.patch.dict("jurisync.hosted.app.GRANTED_WRITES", {"alpha": ("ALPHA_ALLOW_WRITES", {"alpha_fail"})})
+        alpha = registry.Connector(
+            "alpha", "Alpha", write_grant="ALPHA_ALLOW_WRITES", write_tools=frozenset({"alpha_fail"})
+        )
+        patch = mock.patch.dict(registry.CONNECTORS, {"alpha": alpha})
         with patch, TestClient(self.app, base_url=BASE) as client:
             resource = f"{BASE}/tribunais/mcp"
             office_a = self.mcp(client, self.token(client, resource=resource), "/tribunais/mcp")

@@ -26,8 +26,9 @@ method = "certificate_totp"
 secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRF4_2G_2FA_DATA|TRF4_2G_2FA_QR"]
 
 # Variáveis que não pertencem a um portal (ADVBOX, Juridiq, chaves de API) e valores fixos do escritório.
-# Escrita no ADVBOX/Juridiq só com a concessão do próprio escritório, aqui ou no .env dele.
+# ADVBOX permite escrita por padrão. Defina ADVBOX_ALLOW_WRITES = "false" para desligar.
+# Juridiq requer JURIDIQ_ALLOW_WRITES = "true". Defina a opção neste perfil ou no .env do escritório.
 [env]
 secrets = ["ADVBOX_EMAIL", "ADVBOX_PASSWORD", "ADVBOX_DEVICE_ID"]
 # optional = ["ADVBOX_UPLOAD_FOLDER"]
-# set = { ADVBOX_ALLOW_WRITES = "true" }
+# set = { ADVBOX_ALLOW_WRITES = "false" }

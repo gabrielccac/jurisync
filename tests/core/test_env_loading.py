@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 
-from jurisync import customers
+from jurisync import customers, registry
 from jurisync.core.mcp import is_machine_name, sanitize_diagnostics
 from jurisync.customers import load_env_file
 
@@ -65,6 +65,7 @@ def test_an_office_grants_its_own_writes(files):
     os.environ["JURISYNC_CUSTOMER"] = "acme"
     load_env_file(shared)
     assert os.environ["JURIDIQ_ALLOW_WRITES"] == "true"
+    assert registry.CONNECTORS["juridiq"].writes_allowed()
     assert "PJE_ALLOW_DRAFT_WRITES" not in os.environ
 
 
@@ -79,6 +80,7 @@ def test_with_a_customer_the_shared_file_gives_machine_settings_only(files, capl
     assert os.environ["PJE_1G_USERNAME"] == "acme-user"  # the customer's value wins
     assert os.environ["JURISYNC_DOCUMENTS_DIR"] == "/acme/documents"
     assert os.environ["ADVBOX_ALLOW_WRITES"] == "false"  # the office pin beats the shared flag
+    assert not registry.CONNECTORS["advbox"].writes_allowed()
     assert os.environ["JURISYNC_CHROME_PATH"] == "/machine/chrome"
     assert os.environ["LIBREOFFICE_BIN"] == "/machine/soffice"
     assert os.environ["ADVBOX_TIMEOUT_SECONDS"] == "90"

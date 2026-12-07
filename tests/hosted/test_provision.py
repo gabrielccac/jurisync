@@ -62,7 +62,7 @@ def test_setup_and_provision_validate_the_same_profile(tmp_path, monkeypatch, pr
 
 SECRET = "JBSWY3DPEHPK3PXP"
 
-# An A1 office with ADVBOX writes, a password office with legacy names, and an A3 office with one password portal.
+# An A1 office that opts out of ADVBOX writes, a password office with legacy names, and an A3 office.
 PROFILES = {
     "alfa": (
         """
@@ -85,7 +85,7 @@ set = { PJE_1G_CERT = "true" }
             "PJE_1G_2FA_DATA": SECRET,
             "ADVBOX_EMAIL": "alfa@advbox.test",
             "ADVBOX_PASSWORD": "advbox-secret",
-            "ADVBOX_ALLOW_WRITES": "true",
+            "ADVBOX_ALLOW_WRITES": "false",
             "ADVBOX_BASE_URL": "https://advbox.example.invalid",
             "PJE_ALLOW_DRAFT_WRITES": "true",
             "OUTRO_SERVICO_API_KEY": "outro-secret",
@@ -427,7 +427,7 @@ class ApplyTest(ProvisionCase):
         self.assertEqual(store.tenant("gama")["customer"], "gama")
         values, files = vault.get("alfa")
         self.assertEqual(files["PJE_A1_P12"], self.p12)
-        self.assertEqual(values["ADVBOX_ALLOW_WRITES"], "true")
+        self.assertEqual(values["ADVBOX_ALLOW_WRITES"], "false")
         self.assertEqual(values["ADVBOX_BASE_URL"], "https://advbox.example.invalid")  # the office's own address
         self.assertNotIn("PJE_1G_CERT", values)  # pinned in the profile: the server reads it there, never a copy
         for never in ("PJE_ALLOW_DRAFT_WRITES", "OUTRO_SERVICO_API_KEY"):
@@ -569,7 +569,7 @@ def advbox_servers():
 
 
 class WriteGrantTest(OfficeCase):
-    """office-a has no ADVBOX grant; office-b has ADVBOX_ALLOW_WRITES=true in its vault."""
+    """office-a uses the ADVBOX default. office-b opts out in its vault."""
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -578,7 +578,7 @@ class WriteGrantTest(OfficeCase):
         self.store = Store(root / "store.sqlite")
         self.addCleanup(self.store.close)
         self.vault = Vault(root / "vault", load_key(generate_key()))
-        for tenant, grant in (("office-a", ""), ("office-b", "true")):
+        for tenant, grant in (("office-a", ""), ("office-b", "false")):
             self.store.add_tenant(tenant, tenant, connectors=["advbox"])
             self.store.add_user(f"user@{tenant}.test", tenant, PASSWORD)
             self.vault.put(tenant, {"ADVBOX_ALLOW_WRITES": grant} if grant else {})
@@ -586,17 +586,18 @@ class WriteGrantTest(OfficeCase):
         with mock.patch.dict(os.environ, {REQUIRE_RESOURCE_FLAG: "", "ADVBOX_ALLOW_WRITES": "true"}):
             self.app, _ = build_app(BASE, self.store, self.vault, ["advbox"], load=lambda name: (made[name], None))
 
-    def test_only_the_granted_office_sees_and_calls_write_tools(self):
+    def test_writes_are_listed_and_callable_unless_the_office_opts_out(self):
         with TestClient(self.app, base_url=BASE) as client:
             office_a = self.mcp(client, self.token(client, resource=f"{BASE}/mcp"))
             office_b = self.mcp(client, self.token(client, "user@office-b.test", resource=f"{BASE}/mcp"))
-            self.assertEqual(self.names(office_a), {"advbox_list_tasks"})
-            self.assertEqual(self.names(office_b), {"advbox_list_tasks", "advbox_create_task"})
-            refused = self.call(office_a, "advbox_create_task")
+            self.assertEqual(self.names(office_a), {"advbox_list_tasks", "advbox_create_task"})
+            self.assertEqual(self.names(office_b), {"advbox_list_tasks"})
+            refused = self.call(office_b, "advbox_create_task")
             self.assertTrue(refused["isError"])
             self.assertIn("writes are not enabled", refused["content"][0]["text"])
-            self.assertEqual(self.data(self.call(office_b, "advbox_create_task")), {"created": "office-b"})
-            per_connector = self.mcp(client, self.token(client, resource=f"{BASE}/advbox/mcp"), "/advbox/mcp")
+            self.assertEqual(self.data(self.call(office_a, "advbox_create_task")), {"created": "office-a"})
+            token = self.token(client, "user@office-b.test", resource=f"{BASE}/advbox/mcp")
+            per_connector = self.mcp(client, token, "/advbox/mcp")
             self.assertEqual(self.names(per_connector), {"advbox_list_tasks"})
 
 
@@ -692,14 +693,12 @@ class JuridiqWritesTest(unittest.TestCase):
         from jurisync.hosted import app
 
         server, _ = app.hosted_load("juridiq")
-        grant, tools = app.GRANTED_WRITES["juridiq"]
-        self.assertEqual(grant, "JURIDIQ_ALLOW_WRITES")
         connector = registry.get("juridiq")
         built = {
             allowed: {tool.name for tool in connector.load(allow_writes=allowed)[0]._tool_manager.list_tools()}
             for allowed in (True, False)
         }
-        self.assertEqual(tools, built[True] - built[False])  # a new write tool must be listed in the registry
+        self.assertEqual(connector.write_tools, built[True] - built[False])
         self.assertEqual({tool.name for tool in server._tool_manager.list_tools()}, built[True])
         with credentials.scope("office-a"):
             self.assertFalse(app.granted("juridiq", "juridiq_create_task"))

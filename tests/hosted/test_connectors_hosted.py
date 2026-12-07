@@ -57,16 +57,16 @@ class AdvboxTest(unittest.TestCase):
         self.assertIsInstance(server.client, TenantLocal)
         with credentials.scope("office-a", {"ADVBOX_EMAIL": "a@x.br"}):
             client_a, path_a = server.client.get(), session_file()
+            require_writes()
+        with credentials.scope("office-b", {"ADVBOX_EMAIL": "b@x.br", "ADVBOX_ALLOW_WRITES": "false"}):
+            client_b, path_b = server.client.get(), session_file()
             with self.assertRaises(PermissionError):
                 require_writes()
-        with credentials.scope("office-b", {"ADVBOX_EMAIL": "b@x.br", "ADVBOX_ALLOW_WRITES": "true"}):
-            client_b, path_b = server.client.get(), session_file()
-            require_writes()
         self.assertIsNot(client_a, client_b)
         self.assertIn("tenants/office-a", Path(path_a).as_posix())
         self.assertIn("tenants/office-b", Path(path_b).as_posix())
-        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true", "ADVBOX_PASSWORD": "server"}):
-            with credentials.scope("office-c"), self.assertRaises(PermissionError):
+        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "false"}):
+            with credentials.scope("office-c"):
                 require_writes()
 
     def test_login_reads_the_office_password(self):

@@ -14,9 +14,9 @@ offices' accounts) and decides, per portal, whether the server can log in there:
 * Portals whose declared secrets are missing are skipped, so the server never tries a login that cannot work.
 * Legacy names (``*_USUARIO``/``*_SENHA``/``*_EXPORT_DATA``, older prefixes) become the canonical ones in the bundle;
   the customer's ``.env`` is not changed.
-* QR images become ``*_2FA_DATA`` text, the A1 file becomes bytes, the office's own
-  ``ADVBOX_ALLOW_WRITES``/``JURIDIQ_ALLOW_WRITES`` travel with it. A3 switches and PJe draft writes never do, nor do the
-  profile's pinned values (``[env].set``): the server reads them from the installed profile on every call.
+* QR images become ``*_2FA_DATA`` text, the A1 file becomes bytes, and the office's write settings travel with it
+  (ADVBOX opt-out and Juridiq opt-in). A3 switches and PJe draft writes stay local. The server reads pinned values
+  (``[env].set``) from the installed profile on every call.
 
 It writes ``plan.json`` (names, portals, connectors, reasons; no values), one ``<office>.jurisync`` bundle per office
 sealed with the rollout passphrase, and ``profiles/<customer>/`` (``portals.toml``, ``settings.toml``) for the server's

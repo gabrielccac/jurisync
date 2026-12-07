@@ -44,7 +44,11 @@ def local_tools(server):
 
 def mcp_snapshots():
     snapshots = {}
-    grants = {connector.write_grant: "true" for connector in registry.CONNECTORS.values() if connector.write_grant}
+    grants = {
+        connector.write_grant: "true"
+        for connector in registry.CONNECTORS.values()
+        if connector.write_grant and not connector.write_default
+    }
     with credentials.scope("contract", grants):
         for name, connector in registry.CONNECTORS.items():
             server, _ = connector.load()

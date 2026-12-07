@@ -1,7 +1,6 @@
-"""Every ADVBOX write tool is refused by the MCP server itself without ADVBOX_ALLOW_WRITES=true, before any request."""
+"""The ADVBOX MCP server exposes writes by default and refuses mutations after an office opts out."""
 
 import asyncio
-import contextlib
 import os
 import tempfile
 import unittest
@@ -53,46 +52,48 @@ class WriteGateTest(unittest.TestCase):
             )
         )
 
-    def call_all(self, scope=None):
+    def call_all(self):
         async def run():
             async with Client(server.create_server()) as client:
                 return {name: await client.call_tool(name, arguments) for name, arguments in WRITE_CALLS.items()}
 
-        with scope or credentials.scope("office-a", {}):
-            return asyncio.run(run())
+        return asyncio.run(run())
 
     def test_the_gated_tools_are_every_advbox_write(self):
-        writes = {tool.name for tool in listed_tools().values() if not tool.annotations.read_only_hint} - NOT_GATED
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ADVBOX_ALLOW_WRITES", None)
+            writes = {tool.name for tool in listed_tools().values() if not tool.annotations.read_only_hint} - NOT_GATED
         self.assertEqual(writes, set(WRITE_CALLS))
         self.assertEqual(writes, registry.CONNECTORS["advbox"].write_tools)
 
-    def test_every_write_is_refused_before_any_request_without_the_flag(self):
-        for flag in ("", "false", "TRUE "):
-            with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": flag}):
-                local = self.call_all(scope=contextlib.nullcontext())  # local install: the environment decides
-            # Hosted: an office without the grant does not inherit the server's own "true".
-            with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true"}):
-                hosted = self.call_all()
-            for name in WRITE_CALLS:
-                for where, results in (("local", local), ("hosted", hosted)):
-                    with self.subTest(flag=flag, where=where, tool=name):
-                        self.assertTrue(results[name].is_error)
-                        self.assertIn("ADVBOX_ALLOW_WRITES=true", results[name].content[0].text)
+    def test_opt_out_hides_and_refuses_every_write_before_any_request(self):
+        for scope in (
+            mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "false"}),
+            credentials.scope("office-a", {"ADVBOX_ALLOW_WRITES": " FALSE "}),
+        ):
+            with scope:
+                self.assertFalse(set(WRITE_CALLS) & listed_tools().keys())
+                for name, result in self.call_all().items():
+                    with self.subTest(tool=name):
+                        self.assertTrue(result.is_error)
+                        self.assertIn("ADVBOX_ALLOW_WRITES=true", result.content[0].text)
         self.assertEqual(self.sent, [])
 
-    def test_with_the_flag_the_same_calls_get_past_the_gate(self):
-        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "true"}):
-            office = {
-                "ADVBOX_EMAIL": "b@example.invalid",
-                "ADVBOX_PASSWORD": "offline-only",
-                "ADVBOX_DEVICE_ID": "offline-device",
-                "ADVBOX_ALLOW_WRITES": "true",
-            }
-            results = self.call_all(credentials.scope("office-b", office))
-        for name, result in results.items():
-            with self.subTest(tool=name):
-                self.assertNotIn("ADVBOX_ALLOW_WRITES", result.content[0].text if result.is_error else "")
-        self.assertTrue(self.sent)  # the calls went on to log in, which this test blocks
+    def test_the_default_allows_the_same_calls(self):
+        office = {
+            "ADVBOX_EMAIL": "b@example.invalid",
+            "ADVBOX_PASSWORD": "offline-only",
+            "ADVBOX_DEVICE_ID": "offline-device",
+        }
+        with mock.patch.dict(os.environ, {"ADVBOX_ALLOW_WRITES": "false"}):
+            for flag in ({}, {"ADVBOX_ALLOW_WRITES": ""}, {"ADVBOX_ALLOW_WRITES": "true"}):
+                with credentials.scope("office-b", {**office, **flag}):
+                    self.assertLessEqual(WRITE_CALLS.keys(), listed_tools().keys())
+                    for name, result in self.call_all().items():
+                        with self.subTest(flag=flag, tool=name):
+                            self.assertNotIn("ADVBOX_ALLOW_WRITES", result.content[0].text if result.is_error else "")
+                    self.assertTrue(self.sent)  # the calls went on to log in, which this test blocks
+                    self.sent.clear()
 
 
 if __name__ == "__main__":
