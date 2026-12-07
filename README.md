@@ -5,8 +5,8 @@ e-SAJ, Projudi, STJ, Tucujuris, JPe, the TJSE Portal do Advogado and DJEN) and w
 customer workflows and agent skills built on them. Everything is Python.
 
 Connectors supply evidence and mechanics; legal judgment stays with the calling
-agent and its customer skill. ADVBOX writes are enabled by default. Juridiq
-writes and PJe draft writes require explicit opt-in.
+agent and its customer skill. ADVBOX and Juridiq writes are enabled by
+default. PJe draft writes require explicit opt-in.
 
 ## Layout
 
@@ -209,7 +209,7 @@ for an installed package and beside the code in a checkout.
 | `jpe` | `jpe_get_counters`, `jpe_list_intimacoes`, `jpe_list_processes`, `jpe_get_process`, `jpe_read_documents`, `jpe_download_document`* | A1 certificate signing the page's challenge (`certificate_challenge`, validated), the JPe's own login + password, or PDPJ (refused by the SSO since 19/11/2026) | none toward the portal |
 | `tjnet` | `tjnet_get_panel`, `tjnet_get_process`, `tjnet_read_documents`, `tjnet_download_document`, `tjnet_verify_login_code` (portal `tjse-portaladv`; intimações come from the DJEN) | CPF + password + image CAPTCHA, then a code mailed to the lawyer (`password_email`) | reads report `desconhecida`: TJSE intimações are published in the DJEN |
 | `djen` | `djen_search_comunicacoes`, `djen_read_certidao`, `djen_calculate_deadline` | public | none |
-| `juridiq` | 18 read tools (publications, lawsuits, movements, events, tasks, templates, users, tags) + 8 write tools* | email + password, bearer token cached | write tools registered only with `JURIDIQ_ALLOW_WRITES=true` |
+| `juridiq` | 18 read tools (publications, lawsuits, movements, events, tasks, templates, users, tags) + 8 write tools* | email + password, bearer token cached | enabled by default, opt out with `JURIDIQ_ALLOW_WRITES=false` |
 | `advbox` | 12 read tools (customers, lawsuits, activities, intimações via `advbox_list_publicacoes`, members, workflows, reports, files) + downloads* + `advbox_save_folder`* (a folder into the shared documents folder, for filing) + `advbox_create_task`*, `advbox_complete_task`*, `advbox_delete_task`* | email + password + approved device | enabled by default, opt out with `ADVBOX_ALLOW_WRITES=false` |
 
 Long-running servers keep each portal's authenticated session in memory, so

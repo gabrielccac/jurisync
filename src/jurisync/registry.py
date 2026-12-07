@@ -117,6 +117,7 @@ CONNECTORS = {
             close=None,
             login=("JURIDIQ_EMAIL", "JURIDIQ_PASSWORD"),
             write_grant="JURIDIQ_ALLOW_WRITES",
+            write_default=True,
             # Registered only with allow_writes=True; a test compares both builds with this list.
             write_tools=frozenset(
                 {

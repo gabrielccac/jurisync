@@ -1,7 +1,7 @@
 """Juridiq REST client: cached bearer session and named operations.
 
 The bearer token is cached per account in a private file, kept in memory by the client that read it (until the
-credentials signature changes: a token another password got is not reused), and refreshed once on a 401. Each client reuses one HTTP session. Writes require JURIDIQ_ALLOW_WRITES=true; the
+credentials signature changes: a token another password got is not reused), and refreshed once on a 401. Each client reuses one HTTP session. Writes are enabled by default (JURIDIQ_ALLOW_WRITES=false disables them); the
 POST /generic-tables query is a read.
 """
 
@@ -20,6 +20,7 @@ from curl_cffi.requests.exceptions import RequestException
 from jurisync.core import credentials
 from jurisync.core.errors import WritesDisabled
 from jurisync.paths import user_cache
+from jurisync.registry import CONNECTORS
 
 MAX_PAGINATION_PAGES = 10_000
 # The unread listing filters on the client, so a long backlog of read items would walk the whole account.
@@ -280,7 +281,7 @@ class JuridiqApi:
             raise JuridiqError("Juridiq requests must use the configured API origin.")
         method = method.upper()
         read_query = method == "POST" and parts.path == "/generic-tables"
-        if method not in ("GET", "HEAD") and not read_query and credentials.env("JURIDIQ_ALLOW_WRITES") != "true":
+        if method not in ("GET", "HEAD") and not read_query and not CONNECTORS["juridiq"].writes_allowed():
             raise WritesDisabled("Juridiq writes are disabled for this office.", setting="JURIDIQ_ALLOW_WRITES=true")
         token = self.token()
         for attempt in range(2):

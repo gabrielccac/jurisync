@@ -150,7 +150,7 @@ shape expects their ID arrays (`responsiblesId` and `tags`). The template
 description is an HTML starting point, while the publication-specific description
 must add grounded act/process/deadline details. `officeId` must also be retained.
 The create/update/delete wrappers live in `src/jurisync/connectors/juridiq/api.py` and
-are registered only with the connector-level `JURIDIQ_ALLOW_WRITES=true` opt-in.
+are registered by default; `JURIDIQ_ALLOW_WRITES=false` leaves them out.
 
 ## PJe TRF1: 1G and 2G
 

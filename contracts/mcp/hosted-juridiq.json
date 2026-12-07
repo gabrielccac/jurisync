@@ -8,7 +8,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a calendar event. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Create a calendar event. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "EventCreate": {
@@ -113,7 +113,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a lawsuit. Required: serviceStep, responsibleIds (UUIDs), persons (name, personOrigin Cliente|Requerida). If Juridiq doesn't confirm (timeout, connection error, 5xx) the lawsuit MAY have been created: check juridiq_search_lawsuits before retrying. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Create a lawsuit. Required: serviceStep, responsibleIds (UUIDs), persons (name, personOrigin Cliente|Requerida). If Juridiq doesn't confirm (timeout, connection error, 5xx) the lawsuit MAY have been created: check juridiq_search_lawsuits before retrying. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "CustomField": {
@@ -800,7 +800,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a tag (etiqueta); modules sets where it shows. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Create a tag (etiqueta); modules sets where it shows. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "TagCreate": {
@@ -865,7 +865,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a task. Required: title, priority, columnId (UUID from juridiq_list_task_columns), initialDate. Use responsiblesId, not responsibleIds. Pass lawSuitId (juridiq_search_lawsuits) so the task shows in its process; else it is standalone. If Juridiq doesn't confirm (timeout, connection error, 5xx) the task MAY have been created: check juridiq_list_tasks before retrying. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Create a task. Required: title, priority, columnId (UUID from juridiq_list_task_columns), initialDate. Use responsiblesId, not responsibleIds. Pass lawSuitId (juridiq_search_lawsuits) so the task shows in its process; else it is standalone. If Juridiq doesn't confirm (timeout, connection error, 5xx) the task MAY have been created: check juridiq_list_tasks before retrying. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "CustomField": {
@@ -1203,7 +1203,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create a task template (modelo de tarefa). UUIDs: tags from juridiq_list_tags, responsiblesId from juridiq_list_users, columnId from juridiq_list_task_columns. Omitted: points 0, priority Baixa, daysForDue 1, daysForStart 0. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Create a task template (modelo de tarefa). UUIDs: tags from juridiq_list_tags, responsiblesId from juridiq_list_users, columnId from juridiq_list_task_columns. Omitted: points 0, priority Baixa, daysForDue 1, daysForStart 0. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "TaskSubtask": {
@@ -1556,7 +1556,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Delete only the given lawsuit. Preview with dryRun first. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Delete only the given lawsuit. Preview with dryRun first. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "properties": {
           "dryRun": {
@@ -1594,7 +1594,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Delete only the given tag. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Delete only the given tag. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "properties": {
           "tagId": {
@@ -1619,7 +1619,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Delete only the given task. Preview with dryRun first. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Delete only the given task. Preview with dryRun first. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "properties": {
           "dryRun": {
@@ -1657,7 +1657,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Delete only the given task template. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Delete only the given task template. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "properties": {
           "templateId": {
@@ -3177,7 +3177,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Mark the given publication IDs as read. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Mark the given publication IDs as read. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "properties": {
           "publicationIds": {
@@ -3232,7 +3232,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Update a lawsuit; only supplied fields are sent. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Update a lawsuit; only supplied fields are sent. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "CustomField": {
@@ -3933,7 +3933,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Rename, recolor or change the modules of a tag. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Rename, recolor or change the modules of a tag. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "TagUpdate": {
@@ -4021,7 +4021,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Update a task; only supplied fields are sent. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Update a task; only supplied fields are sent. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "CustomField": {
@@ -4419,7 +4419,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Update a task template; send only changed fields. subtasks replaces the whole list. Needs JURIDIQ_ALLOW_WRITES=true.",
+      "description": "Update a task template; send only changed fields. subtasks replaces the whole list. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
         "$defs": {
           "TaskSubtask": {

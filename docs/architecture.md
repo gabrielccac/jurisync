@@ -80,9 +80,9 @@ JPe and tjnet use it.
 
 ## Safety boundaries
 
-- ADVBOX writes are enabled by default and can be disabled per office with `ADVBOX_ALLOW_WRITES=false`.
-  Juridiq writes and PJe draft writes require `JURIDIQ_ALLOW_WRITES=true` and `PJE_ALLOW_DRAFT_WRITES=true`,
-  respectively. The connectors also check the write policy before sending a mutation. PJe filing stops
+- ADVBOX and Juridiq writes are enabled by default and can be disabled per office with
+  `ADVBOX_ALLOW_WRITES=false` and `JURIDIQ_ALLOW_WRITES=false`. PJe draft writes require
+  `PJE_ALLOW_DRAFT_WRITES=true`. The connectors also check the write policy before sending a mutation. PJe filing stops
   at a draft in Não Protocolados.
 - Every server is bound to one office's accounts, from its `.env` locally or its vault entry when hosted; the
   agent never chooses credentials.

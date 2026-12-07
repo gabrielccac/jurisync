@@ -617,7 +617,8 @@ class LocalOfficeEndpointTest(OfficeCase):
 
 
 class JuridiqGrantTest(OfficeCase):
-    """The real Juridiq server as hosted builds it (writes registered); only office-b has JURIDIQ_ALLOW_WRITES."""
+    """The real Juridiq server as hosted builds it (writes registered): writes are on by default (office-b sets
+    nothing) and office-a turns them off with JURIDIQ_ALLOW_WRITES=false."""
 
     TASK = {"title": "Réplica", "priority": "Alta", "columnId": "00000000-0000-4000-8000-000000000001",
             "initialDate": "2026-10-07"}  # fmt: skip
@@ -647,7 +648,7 @@ class JuridiqGrantTest(OfficeCase):
         self.store = Store(root / "store.sqlite")
         self.addCleanup(self.store.close)
         self.vault = Vault(root / "vault", load_key(generate_key()))
-        for tenant, grant in (("office-a", ""), ("office-b", "true")):
+        for tenant, grant in (("office-a", "false"), ("office-b", "")):
             self.store.add_tenant(tenant, tenant, connectors=["juridiq"])
             self.store.add_user(f"user@{tenant}.test", tenant, PASSWORD)
             entry = {
@@ -658,13 +659,13 @@ class JuridiqGrantTest(OfficeCase):
             }
             self.vault.put(tenant, {**entry, "JURIDIQ_ALLOW_WRITES": grant} if grant else entry)
         juridiq = create_server(allow_writes=True, api=JuridiqApi(send=send))
-        environment = {REQUIRE_RESOURCE_FLAG: "", "JURIDIQ_ALLOW_WRITES": "true", "LOCALAPPDATA": str(root / "cache")}
+        environment = {REQUIRE_RESOURCE_FLAG: "", "LOCALAPPDATA": str(root / "cache")}
         patcher = mock.patch.dict(os.environ, environment)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.app, _ = build_app(BASE, self.store, self.vault, ["juridiq"], load=lambda name: (juridiq, None))
 
-    def test_an_office_without_the_grant_neither_sees_nor_calls_juridiq_writes(self):
+    def test_an_office_that_turns_writes_off_neither_sees_nor_calls_juridiq_writes(self):
         from jurisync import registry
 
         writes = registry.CONNECTORS["juridiq"].write_tools
@@ -700,8 +701,8 @@ class JuridiqWritesTest(unittest.TestCase):
         }
         self.assertEqual(connector.write_tools, built[True] - built[False])
         self.assertEqual({tool.name for tool in server._tool_manager.list_tools()}, built[True])
-        with credentials.scope("office-a"):
+        with credentials.scope("office-a", {"JURIDIQ_ALLOW_WRITES": "false"}):
             self.assertFalse(app.granted("juridiq", "juridiq_create_task"))
             self.assertTrue(app.granted("juridiq", "juridiq_list_tasks"))
-        with credentials.scope("office-b", {"JURIDIQ_ALLOW_WRITES": "true"}):
+        with credentials.scope("office-b"):
             self.assertTrue(app.granted("juridiq", "juridiq_create_task"))
