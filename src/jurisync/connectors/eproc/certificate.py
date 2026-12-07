@@ -83,9 +83,9 @@ MTLS_HOSTS = {"tjto-1g": "mtls.tjto.jus.br", "tjto-2g": "mtls.tjto.jus.br"}
 MTLS_PAGES = ("externo_controlador.php", "priv/login_cert.php")
 
 
-# Courts whose classic ``index.php`` / ``login_cert`` path answers ``erro_certificado`` to a valid A1 (TJSC, 19/11/2026);
-# their login starts at the SSO entry and never takes the classic form.
-SSO_ONLY = {"tjsc-1g", "tjsc-2g"}
+# The classic form rejected valid A1 certificates at TJSC (19/11/2026) and TRF4 (07/12/2026).
+# For these portals, start at the SSO entry and ignore the classic form.
+SSO_ONLY = {"tjsc-1g", "tjsc-2g", "trf4-1g-sc", "trf4-1g-rs", "trf4-1g-pr", "trf4-2g"}
 
 # Courts whose eproc entry answers an HTTP client with a JavaScript bot challenge (TRF6: F5 "bobcmn"/TSPD page, even
 # with a browser's cookies). A headless browser only opens the entry, which redirects to the Keycloak login page, and
@@ -364,8 +364,13 @@ def _classic_login(session, config, page, pem):
             reason="portal_unavailable",
         ) from None
     landing = urllib.parse.urlsplit(response.url)
-    if "erro" in urllib.parse.parse_qs(landing.query):
-        raise LoginRejected("eproc did not accept the A1 certificate", reason="certificate_refused")
+    errors = urllib.parse.parse_qs(landing.query).get("erro")
+    if errors:
+        detail = "erro=erro_certificado" if errors == ["erro_certificado"] else "erro parameter in redirect"
+        raise LoginRejected(
+            f"{config.key}: eproc did not accept the A1 certificate at the classic login ({detail})",
+            reason="certificate_refused",
+        )
     if host and landing.hostname == host and response.status_code == 404:
         raise LoginFailed(
             f"{config.tribunal} certificate login endpoint on {host} returned HTTP 404",
