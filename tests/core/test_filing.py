@@ -654,3 +654,83 @@ def test_a_submit_that_never_recorded_its_outcome_leaves_sending_after_the_grace
     later.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
     assert store.filing_job(draft.tenant, draft_id)["state"] == "failed"
     assert adapter.calls.count("submit") == 1
+
+
+def test_a_draft_only_portal_refuses_confirmation_and_submission(filing, draft):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    adapter.capabilities = adapter.capabilities.model_copy(update={"modes": ("draft_only",)})
+    with pytest.raises(NotSupported):
+        worker.confirm(draft_id, draft, subject=draft.user, replace_confirmation=True)
+    with pytest.raises(NotSupported):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "confirmed"
+    assert "submit" not in adapter.calls
+
+
+def hold_submit(adapter, monkeypatch):
+    """The portal accepts the filing but its answer only arrives once ``release`` is set; ``entered`` marks the wait."""
+    entered, release = Event(), Event()
+    submit = adapter.submit
+
+    def slow_submit(draft_id, draft):
+        receipt = submit(draft_id, draft)
+        entered.set()
+        assert release.wait(timeout=5)
+        return receipt
+
+    monkeypatch.setattr(adapter, "submit", slow_submit)
+    return entered, release
+
+
+def test_a_submit_in_flight_in_this_process_is_never_declared_stale(filing, draft, monkeypatch):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    entered, release = hold_submit(adapter, monkeypatch)
+    with ThreadPoolExecutor(1) as threads:
+        pending = threads.submit(worker.submit, draft_id, draft, subject=draft.user, confirmation_token=token)
+        try:
+            assert entered.wait(timeout=5)
+            later = service(filing, clock=lambda: time.time() + STALE_SENDING_SECONDS + 1)
+            assert later.recover_stale_sending(draft_id, draft, subject=draft.user) == "sending"
+            adapter.receipt_missing = True  # the portal does not show it yet
+            assert later.check_receipt(draft_id, draft, subject=draft.user) is None
+            adapter.receipt_missing = False
+            assert store.filing_job(draft.tenant, draft_id)["state"] == "sending"
+        finally:
+            release.set()
+        receipt = pending.result(timeout=5)
+    job = store.filing_job(draft.tenant, draft_id)
+    assert (job["state"], job["receipt_ref"]) == ("submitted", receipt.receipt_ref)
+    assert store.filing_audit(draft.tenant, draft_id)[-1]["detail"] == "sending"
+
+
+def test_a_late_receipt_after_another_process_declared_the_submit_stale_is_kept(filing, draft, monkeypatch):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    entered, release = hold_submit(adapter, monkeypatch)
+    with ThreadPoolExecutor(1) as threads:
+        pending = threads.submit(worker.submit, draft_id, draft, subject=draft.user, confirmation_token=token)
+        try:
+            assert entered.wait(timeout=5)
+            # Another process, which cannot see this one's submit, sweeps it as stale.
+            assert store.recover_stale_sending(time.time() + 1) == [(draft.tenant, draft_id)]
+            assert store.filing_job(draft.tenant, draft_id)["state"] == "ambiguous"
+            # Meanwhile nothing may file the same content again.
+            with pytest.raises(InputError, match="mesmo conteúdo"):
+                worker.prepare(draft, subject=draft.user, idempotency_key="P2", allow_duplicate=True)
+        finally:
+            release.set()
+        receipt = pending.result(timeout=5)
+    job = store.filing_job(draft.tenant, draft_id)
+    assert (job["state"], job["receipt_ref"]) == ("submitted", receipt.receipt_ref)
+    events = store.filing_audit(draft.tenant, draft_id)
+    assert [(row["event"], row["detail"]) for row in events[-3:]] == [
+        ("sending", "confirmed"),
+        ("ambiguous", "stale_sending"),
+        ("submitted", "portal_receipt"),
+    ]
+    assert adapter.calls.count("submit") == 1

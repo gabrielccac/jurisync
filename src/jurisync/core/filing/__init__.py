@@ -7,7 +7,9 @@ hosted job store; ``store`` and ``runner`` the durable, resumable preparation of
 
 from jurisync.core.filing.models import (
     CONFIRMATION_TTL_SECONDS,
+    EVENT_CODES,
     FILING_STATES,
+    ISSUE_NEXT_STEPS,
     ArtifactRef,
     AsyncPreparationAdapter,
     FilingAdapter,
@@ -31,6 +33,7 @@ from jurisync.core.filing.models import (
     FilingReceipt,
     FilingRejected,
     FilingRepresentative,
+    FilingSnapshotMismatch,
     FilingSpec,
     FilingState,
     FilingStatusSnapshot,
@@ -52,12 +55,24 @@ from jurisync.core.filing.service import (
     _FilingStore,  # pyright: ignore[reportPrivateUsage] - re-exported for hosted.protocolo
     _FilingVault,  # pyright: ignore[reportPrivateUsage]
 )
-from jurisync.core.filing.store import FilingBusy, FilingJob, LeaseLost, LocalFilingStore, actor_ref, issue_from
+from jurisync.core.filing.store import (
+    SYSTEM_ACTOR,
+    FilingBusy,
+    FilingJob,
+    LeaseLost,
+    LocalFilingStore,
+    actor_ref,
+    issue,
+    issue_from,
+)
 
 __all__ = [
     "CONFIRMATION_TTL_SECONDS",
+    "EVENT_CODES",
     "FILING_STATES",
+    "ISSUE_NEXT_STEPS",
     "STALE_SENDING_SECONDS",
+    "SYSTEM_ACTOR",
     "ArtifactRef",
     "AsyncPreparationAdapter",
     "FilingAdapter",
@@ -85,6 +100,7 @@ __all__ = [
     "FilingRepresentative",
     "FilingRunner",
     "FilingService",
+    "FilingSnapshotMismatch",
     "FilingSpec",
     "FilingState",
     "FilingStatusSnapshot",
@@ -103,6 +119,7 @@ __all__ = [
     "_FilingVault",
     "actor_ref",
     "filing_author_message",
+    "issue",
     "issue_from",
     "next_action",
 ]

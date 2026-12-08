@@ -90,7 +90,7 @@ TOOL_CODES = frozenset(
         "portal_timeout", "rate_limited", "results_changed", "ciencia_unchecked",
         # The background filing core (``core.filing``): its issue codes.
         "filing_needs_human", "filing_interrupted", "filing_lease_lost", "filing_creation_ambiguous",
-        "filing_ambiguous", "filing_incomplete",
+        "filing_ambiguous", "filing_incomplete", "filing_delete_uncertain", "filing_snapshot_mismatch",
     }
 )  # fmt: skip
 OWN_CODES = frozenset(

@@ -1,27 +1,44 @@
 """Strict models of the portal-neutral filing core: drafts, capabilities, receipts, progress and adapter protocols.
 
-Nothing in the progress models may carry personal data: phases, codes and item references are short slugs checked by
-pattern (``doc-01``, ``party-active-01``), so a party name, a CPF or a file name cannot reach an event or a snapshot.
+Nothing in the progress models may carry personal data. Event codes and issue codes come from fixed vocabularies
+(``EVENT_CODES``, ``ISSUE_NEXT_STEPS``), item references from a fixed set of prefixes (``doc-01``, ``party-active-01``)
+and an issue's next step from the table of its code: a party name, a CPF, a URL or a file name cannot reach an event,
+an issue or a status snapshot.
 """
 
 import hashlib
 import json
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, Literal, Protocol, get_args, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PlainSerializer,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 
 from jurisync.core.errors import PortalError
+from jurisync.core.session_pool import REASONS
 
 NonEmptyText = Annotated[str, StringConstraints(pattern=r"\S")]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 OpaqueId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 PositiveCount = Annotated[int, Field(gt=0)]
 NonNegative = Annotated[int, Field(ge=0)]
-# Phase names, event codes and error codes: stable snake_case, never free text.
+# Phase names, declared in code by the adapter (``phases``): stable snake_case, never free text.
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
-# Opaque item references: lowercase words and a sequence number (doc-01, party-active-01). Never a name or a number
+# Opaque item references: a fixed prefix, an optional fixed qualifier and a sequence number. Never a name or a number
 # taken from the content.
-ItemRef = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]*(?:-[a-z][a-z_]*)*-[0-9]{1,4}$")]
+ITEM_REF_PATTERN = r"^(?:doc|party|rep|subject|draft|phase)(?:-(?:active|passive|other|main|supporting))?-[0-9]{2,4}$"
+ItemRef = Annotated[str, StringConstraints(pattern=ITEM_REF_PATTERN)]
 # The portal's own identifier of a draft (digits, a UUID): no spaces, no path, no query string.
 RemoteDraftId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 # What a phase recorded as done, so a resume can tell whether it still applies (a hash, a count, a version).
@@ -44,11 +61,95 @@ FilingState = Literal[
     "needs_human",
     "ambiguous",
     "failed",
+    "deleting",
     "deleted",
 ]
 FILING_STATES: tuple[str, ...] = get_args(FilingState)
 Owner = Literal["agent", "user", "support"]
 EventStatus = Literal["ok", "skipped", "failed", "warning"]
+
+# Every code an event may carry: the core's lifecycle and the steps adapters report. A new step is added here, in code.
+EVENT_CODES = frozenset(
+    {
+        # lifecycle, written by the store
+        "queued", "started", "resumed", "creating_remote", "remote_bound", "phase_done", "ready", "preparing_failed",
+        "creation_ambiguous", "needs_human", "human_fixed", "creation_discarded", "creation_bound", "lease_expired",
+        "deleting", "deleted", "delete_refused", "delete_uncertain",
+        # adapter steps
+        "creating", "item_started", "item_done", "item_skipped", "item_failed", "field_set", "party_added",
+        "document_attached", "already_attached", "document_signed", "verified", "mismatch", "retrying",
+    }
+)  # fmt: skip
+
+_LOGIN_STEP = "refaça o login do portal conforme a orientação do erro de login e retome a preparação."
+# The next step of each issue code. An issue never copies an exception's message or next step: either may quote the
+# portal or carry a custom text.
+ISSUE_NEXT_STEPS: Mapping[str, str] = MappingProxyType(
+    {
+        **dict.fromkeys(REASONS, _LOGIN_STEP),
+        "request_failed": "não repita a mesma chamada sem mudar algo; consulte o status do protocolo.",
+        "invalid_input": "corrija os dados do protocolo e crie um novo rascunho.",
+        "not_found": "confira os anexos e os dados do protocolo; algum item não foi encontrado.",
+        "portal_error": "não repita a mesma chamada; relate o erro ao usuário e consulte o status do protocolo.",
+        "not_supported": "não repita; este portal ou operação ainda não é atendido. Avise o usuário.",
+        "portal_unavailable": "retome a preparação em alguns minutos; as fases concluídas não são refeitas.",
+        "not_configured": "não repita; a configuração do escritório precisa ser completada pelo responsável.",
+        "not_enabled": "não repita; peça ao usuário para acionar o suporte do Jurisync.",
+        "writes_disabled": "não repita; a escrita não está liberada para este escritório.",
+        "busy": "aguarde a operação em curso neste rascunho terminar e consulte o status antes de repetir.",
+        "unexpected": "não repita; acione o suporte do Jurisync com a referência.",
+        "filing_needs_human": "peça ao advogado para corrigir o rascunho no portal e depois retome a preparação.",
+        "filing_interrupted": "retome a preparação; as fases concluídas não são refeitas.",
+        "filing_lease_lost": "consulte o status do protocolo; outra execução assumiu ou a preparação foi interrompida.",
+        "filing_creation_ambiguous": "não retome; confira no portal se o rascunho foi criado e vincule-o ou descarte "
+        "a tentativa.",
+        "filing_ambiguous": "consulte o recibo ou confira o protocolo no portal antes de qualquer nova tentativa.",
+        "filing_incomplete": "não repita; a preparação terminou com fases pendentes. Acione o suporte.",
+        "filing_delete_uncertain": "confira no portal se o rascunho foi excluído antes de qualquer nova ação.",
+        "filing_snapshot_mismatch": "não repita; o conteúdo salvo do protocolo não confere. Acione o suporte.",
+    }
+)
+ISSUE_CODES = frozenset(ISSUE_NEXT_STEPS)
+
+
+def _known(vocabulary: frozenset[str], what: str):
+    def check(value: str) -> str:
+        if value not in vocabulary:
+            raise ValueError(f"unknown {what}")
+        return value
+
+    return check
+
+
+EventCode = Annotated[str, AfterValidator(_known(EVENT_CODES, "event code"))]
+IssueCode = Annotated[str, AfterValidator(_known(ISSUE_CODES, "issue code"))]
+
+
+def freeze_json(value: Any) -> Any:
+    """A read-only copy: mappings become ``MappingProxyType`` and lists tuples, all the way down."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: freeze_json(item) for key, item in value.items()})
+    if isinstance(value, list | tuple):
+        return tuple(freeze_json(item) for item in value)
+    return value
+
+
+def thaw_json(value: Any) -> Any:
+    """Plain JSON again: dicts and lists."""
+    if isinstance(value, Mapping):
+        return {key: thaw_json(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [thaw_json(item) for item in value]
+    return value
+
+
+# A JSON object frozen on validation and serialized back as plain JSON.
+FrozenJsonObject = Annotated[
+    dict[str, JsonValue],
+    BeforeValidator(thaw_json),
+    AfterValidator(freeze_json),
+    PlainSerializer(thaw_json, return_type=dict[str, JsonValue]),
+]
 
 
 def filing_author_message(tenant: str, subject: str) -> str:
@@ -153,7 +254,7 @@ class InitialFilingDraft(_FilingModel):
     parties: Annotated[tuple[FilingParty, ...], Field(min_length=1)]
     attributes: FilingAttributes = FilingAttributes()
     documents: Annotated[tuple[FilingDocument, ...], Field(min_length=1)]
-    routing: dict[str, JsonValue]
+    routing: FrozenJsonObject
 
     @model_validator(mode="after")
     def _check_documents_and_routing(self) -> "InitialFilingDraft":
@@ -163,7 +264,7 @@ class InitialFilingDraft(_FilingModel):
         if len(set(artifacts)) != len(artifacts):
             raise ValueError("each document needs its own artifact")
         try:
-            canonical_json(self.routing)
+            canonical_json(thaw_json(self.routing))
         except ValueError:
             raise ValueError("routing must be canonical JSON") from None
         return self
@@ -175,7 +276,7 @@ class InitialFilingDraft(_FilingModel):
             "inicial-v1",
             self.court,
             self.portal,
-            self.routing,
+            thaw_json(self.routing),
             [party.model_dump(mode="json") for party in self.parties],
             self.attributes.model_dump(mode="json"),
             [
@@ -238,13 +339,21 @@ class FilingAmbiguous(PortalError):
     next_step = "consulte o recibo ou confira o protocolo no portal antes de qualquer nova tentativa."
 
 
+class FilingSnapshotMismatch(PortalError):
+    """The stored snapshot no longer hashes to the job's draft hash."""
+
+    code = "filing_snapshot_mismatch"
+    actor = "operator"
+    next_step = ISSUE_NEXT_STEPS["filing_snapshot_mismatch"]
+
+
 class FilingNeedsHuman(PortalError):
     """The remote draft conflicts with the snapshot in a way only a person can settle (a different type already chosen,
     a document already attached twice). Nothing is retried automatically."""
 
     code = "filing_needs_human"
     actor = "user"
-    next_step = "não repita; peça ao advogado para corrigir o rascunho no portal e depois retome a preparação."
+    next_step = ISSUE_NEXT_STEPS["filing_needs_human"]
 
 
 class FilingAdapter(Protocol):
@@ -285,11 +394,11 @@ class FilingEvent(_FilingModel):
     seq: PositiveCount
     at: NonEmptyText  # ISO 8601, UTC
     phase: Slug
-    code: Slug
+    code: EventCode
     item_ref: ItemRef | None = None
     status: EventStatus = "ok"
     duration_ms: NonNegative | None = None
-    error_code: Slug | None = None
+    error_code: IssueCode | None = None
 
 
 class FilingItemCount(_FilingModel):
@@ -309,11 +418,26 @@ class FilingProgress(_FilingModel):
 
 
 class FilingIssue(_FilingModel):
-    code: Slug
+    """A stable code, whether retrying helps, who resolves it and the fixed next step of that code."""
+
+    code: IssueCode
     retryable: bool
     owner: Owner
-    next_step: NonEmptyText
-    ref: NonEmptyText | None = None
+    next_step: str = ""  # filled from ISSUE_NEXT_STEPS
+    ref: Annotated[str, StringConstraints(pattern=r"^(?:c-[0-9a-f]{8}|[0-9a-f]{32})$")] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_next_step(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "next_step" not in data and data.get("code") in ISSUE_NEXT_STEPS:
+            return {**data, "next_step": ISSUE_NEXT_STEPS[data["code"]]}
+        return data
+
+    @model_validator(mode="after")
+    def _fixed_next_step(self) -> "FilingIssue":
+        if self.next_step != ISSUE_NEXT_STEPS[self.code]:
+            raise ValueError("the next step is fixed by the issue code")
+        return self
 
 
 class NextAction(_FilingModel):
@@ -352,7 +476,7 @@ class PreparationCancelled(PortalError):
 
     code = "filing_interrupted"
     retryable = True
-    next_step = "retome a preparação; as fases concluídas não são refeitas."
+    next_step = ISSUE_NEXT_STEPS["filing_interrupted"]
 
 
 class PreparationContext(Protocol):
@@ -399,7 +523,9 @@ class PreparationContext(Protocol):
 class AsyncPreparationAdapter(Protocol):
     """Prepares a remote draft in the background, resumable phase by phase.
 
-    ``prepare`` must skip every phase ``context.completed`` reports and reuse ``context.remote_draft_id`` when set. It
+    ``prepare`` must skip every phase ``context.completed`` reports and reuse ``context.remote_draft_id`` when set (a
+    draft bound by a person's reconciliation arrives that way, with its creation phase still to record). The job is
+    ``ready`` only when every phase of ``phases`` is recorded done. It
     raises ``FilingNeedsHuman`` for a conflict in the portal and any ``JurisyncError`` for a failure worth a retry. It
     never submits: the filing itself stays behind the reviewed approval.
     """

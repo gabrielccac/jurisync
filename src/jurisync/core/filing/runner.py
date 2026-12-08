@@ -1,17 +1,22 @@
 """Background preparation of filing drafts on top of ``LocalFilingStore``.
 
 The runner keeps nothing that matters in memory: each job's state, lease, completed phases and events are in SQLite.
-A run takes the job's lease, renews it from a heartbeat thread while the adapter works, and records the outcome. If the
-process dies, the lease expires and ``recover`` settles the job (see ``LocalFilingStore.recover_expired_leases``); a
+A run takes the job's lease (with its own fencing token), renews it from a heartbeat thread while the adapter works,
+and records the outcome, which releases the lease in the same transaction. If the outcome cannot be recorded, the lease
+is left to expire: ``recover`` then settles the job (see ``LocalFilingStore.recover_expired_leases``) and a
 ``preparing_failed`` job resumes from its completed phases without creating a second remote draft.
+
+Worker and heartbeat threads run in a copy of the caller's context, so the office's credential scope
+(``core.credentials``) reaches the adapter.
 """
 
+import contextvars
 import logging
 import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from jurisync.core.errors import JurisyncError, NotSupported
@@ -23,7 +28,9 @@ from jurisync.core.filing.models import (
     FilingMode,
     FilingNeedsHuman,
     FilingProgress,
+    FilingRejected,
     FilingSpec,
+    FilingState,
     FilingStatusSnapshot,
     NextAction,
     PreparationCancelled,
@@ -36,97 +43,94 @@ from jurisync.core.filing.store import (
     LeaseLost,
     LocalFilingStore,
     iso,
+    issue,
     issue_from,
 )
 
 log = logging.getLogger(__name__)
 
 POLL_AFTER_SECONDS = 5
-_RUNNING_STATES = ("creating_remote", "preparing", "sending")
-
-
-def _action(*, action: str, owner: str, why: str, poll_after_seconds: int | None = None) -> NextAction:
-    # A dict, not keywords: ``reason`` here is text for the agent, never an error code.
-    return NextAction.model_validate(
-        {"action": action, "owner": owner, "reason": why, "poll_after_seconds": poll_after_seconds}
-    )
+_RUNNING_STATES = ("creating_remote", "preparing", "sending", "deleting")
 
 
 def next_action(
     state: str,
     modes: Sequence[FilingMode],
-    issue: FilingIssue | None,
+    found: FilingIssue | None,
     *,
     running: bool,
     poll_after_seconds: int = POLL_AFTER_SECONDS,
 ) -> NextAction:
     """What the agent (or the lawyer) does next, from the job's state, the portal's modes and the recorded issue."""
     if state in _RUNNING_STATES or (state == "queued" and running):
-        return _action(
+        return NextAction(
             action="wait",
             poll_after_seconds=poll_after_seconds,
             owner="agent",
-            why="A operação está em andamento; consulte o status de novo.",
+            reason="A operação está em andamento; consulte o status de novo.",
         )
     if state == "queued":
-        return _action(action="resume", owner="agent", why="O protocolo aguarda o início da preparação.")
+        return NextAction(action="resume", owner="agent", reason="O protocolo aguarda o início da preparação.")
     if state == "ready":
         if "submit" in modes:
-            return _action(
+            return NextAction(
                 action="review_and_approve",
                 owner="user",
-                why="Rascunho pronto no portal; o advogado revisa e aprova antes do envio.",
+                reason="Rascunho pronto no portal; o advogado revisa e aprova antes do envio.",
             )
-        return _action(
+        return NextAction(
             action="manual_protocol_in_portal",
             owner="user",
-            why="Rascunho pronto no portal; o advogado confere e protocola por lá.",
+            reason="Rascunho pronto no portal; o advogado confere e protocola por lá.",
         )
     if state == "confirmed":
-        return _action(
+        return NextAction(
             action="review_and_approve",
             owner="agent",
-            why="Rascunho aprovado; envie com o token de confirmação antes que expire.",
+            reason="Rascunho aprovado; envie com o token de confirmação antes que expire.",
         )
     if state in ("creation_ambiguous", "ambiguous"):
-        return _action(
+        return NextAction(
             action="reconcile_portal",
             owner="user",
-            why="Não se sabe o que o portal registrou; confira no portal antes de qualquer nova tentativa.",
+            reason="Não se sabe o que o portal registrou; confira no portal antes de qualquer nova tentativa.",
         )
     if state == "needs_human":
-        return _action(
+        return NextAction(
             action="manual_portal_fix",
             owner="user",
-            why="O rascunho no portal precisa de correção manual antes de retomar.",
+            reason="O rascunho no portal precisa de conferência manual antes de retomar.",
         )
     if state == "preparing_failed":
-        if issue is not None and issue.code == "invalid_input":
-            return _action(action="fix_input", owner="agent", why="Corrija os dados do protocolo e crie outro.")
-        owner = issue.owner if issue is not None and not issue.retryable else "agent"
-        return _action(action="resume", owner=owner, why="A preparação parou; retomar reaproveita as fases concluídas.")
+        if found is not None and found.code == "invalid_input":
+            return NextAction(action="fix_input", owner="agent", reason="Corrija os dados do protocolo e crie outro.")
+        owner = found.owner if found is not None and not found.retryable else "agent"
+        return NextAction(
+            action="resume", owner=owner, reason="A preparação parou; retomar reaproveita as fases concluídas."
+        )
     if state == "failed":
-        return _action(action="fix_input", owner="agent", why="O portal recusou; corrija e crie outro rascunho.")
-    return _action(action="done", owner="agent", why="Nada mais a fazer neste protocolo.")
+        return NextAction(action="fix_input", owner="agent", reason="O portal recusou; corrija e crie outro rascunho.")
+    return NextAction(action="done", owner="agent", reason="Nada mais a fazer neste protocolo.")
 
 
 class _JobContext:
-    """``PreparationContext`` of one run, bound to the job's lease."""
+    """``PreparationContext`` of one run, fenced by its lease token."""
 
     def __init__(
         self,
         store: LocalFilingStore,
         job: FilingJob,
-        owner: str,
         stopping: threading.Event,
         lost: threading.Event,
         lease_seconds: float,
         clock: Clock | None,
     ) -> None:
+        if job.lease_token is None:
+            raise LeaseLost("A execução não recebeu o protocolo.")
         self._store = store
         self._tenant = job.tenant
         self._job_id = job.id
-        self._owner = owner
+        self._token = job.lease_token
         self._stopping = stopping
         self._lost = lost
         self._lease_seconds = lease_seconds
@@ -138,6 +142,10 @@ class _JobContext:
     @property
     def job_id(self) -> str:
         return self._job_id
+
+    @property
+    def token(self) -> str:
+        return self._token
 
     @property
     def remote_draft_id(self) -> str | None:
@@ -155,16 +163,16 @@ class _JobContext:
 
     def reserve_remote_creation(self) -> None:
         self._check()
-        self._store.reserve_remote_creation(self._tenant, self._job_id, self._owner, clock=self._clock)
+        self._store.reserve_remote_creation(self._tenant, self._job_id, self._token, clock=self._clock)
         self._creating = True
 
     def bind_remote_draft(self, remote_draft_id: str) -> None:
-        self._store.bind_remote_draft(self._tenant, self._job_id, self._owner, remote_draft_id, clock=self._clock)
-        self._remote = remote_draft_id
         self._creating = False
+        self._store.bind_remote_draft(self._tenant, self._job_id, self._token, remote_draft_id, clock=self._clock)
+        self._remote = remote_draft_id
 
     def record_phase_done(self, phase: str, fingerprint: str) -> None:
-        self._store.record_phase(self._tenant, self._job_id, self._owner, phase, fingerprint, clock=self._clock)
+        self._store.record_phase(self._tenant, self._job_id, self._token, phase, fingerprint, clock=self._clock)
         self._completed[phase] = fingerprint
 
     def emit_event(
@@ -181,7 +189,7 @@ class _JobContext:
         self._store.append_event(
             self._tenant,
             self._job_id,
-            owner=self._owner,
+            self._token,
             phase=phase,
             code=code,
             item_ref=item_ref,
@@ -194,11 +202,11 @@ class _JobContext:
     def update_items(self, kind: str, *, done: int, total: int, failed: int = 0, needs_review: int = 0) -> None:
         self._check()
         count = FilingItemCount(done=done, total=total, failed=failed, needs_review=needs_review)
-        self._store.update_progress(self._tenant, self._job_id, self._owner, items={kind: count}, clock=self._clock)
+        self._store.update_progress(self._tenant, self._job_id, self._token, items={kind: count}, clock=self._clock)
 
     def heartbeat(self) -> None:
         self._check()
-        self._store.renew_lease(self._tenant, self._job_id, self._owner, self._lease_seconds, clock=self._clock)
+        self._store.renew_lease(self._tenant, self._job_id, self._token, self._lease_seconds, clock=self._clock)
 
 
 @dataclass
@@ -207,8 +215,14 @@ class _Run:
     done: threading.Event
 
 
+def _in_context(target: Callable[..., None], *args: object) -> Callable[[], None]:
+    """``target(*args)`` in a copy of the current context (the caller's credential scope and call)."""
+    context = contextvars.copy_context()
+    return lambda: context.run(target, *args)
+
+
 class FilingRunner:
-    """Runs adapters' preparations in background threads, one per job, under durable leases."""
+    """Runs adapters' preparations in background threads, one per job, under fenced leases."""
 
     def __init__(
         self,
@@ -242,8 +256,13 @@ class FilingRunner:
             raise NotSupported("Preparação de protocolo indisponível neste portal.")
         return adapter
 
+    def running(self) -> int:
+        """Runs of this runner still in progress."""
+        with self._lock:
+            return len(self._runs)
+
     def recover(self) -> list[tuple[str, str, str]]:
-        """Settle the jobs whose worker died. Call once at startup; ``status`` also does it for the job it reads."""
+        """Settle the jobs whose run died. Call once at startup; ``status`` also does it for the job it reads."""
         recovered = self._store.recover_expired_leases(clock=self._clock)
         for _, job_id, state in recovered:
             log.warning("filing job %s recovered as %s", job_id, state)
@@ -255,31 +274,25 @@ class FilingRunner:
         if spec.kind not in adapter.capabilities.kinds:
             raise NotSupported("Este tipo de protocolo ainda não é atendido neste portal.")
         job = self._store.create_or_get_job(spec, idempotency_key=idempotency_key, clock=self._clock)
-        if start and job.state == "queued" and job.lease_owner is None:
+        if start and job.state == "queued" and job.lease_token is None:
             return self.start_or_resume(job.tenant, job.id)
         return self.status(job.tenant, job.id)
 
     def start_or_resume(self, tenant: str, job_id: str) -> FilingStatusSnapshot:
         """Start a ``queued`` job or resume a ``preparing_failed`` one. ``creation_ambiguous`` and ``needs_human`` are
         refused until a person reconciles the portal."""
-        if self._stopping.is_set():
-            raise FilingBusy("O executor de protocolos está encerrando.")
         job = self._store.require_job(tenant, job_id)
         adapter = self._adapter(job.portal)
         spec = self._store.spec(tenant, job_id)
         with self._lock:
-            current = self._runs.get(job_id)
-            if current is not None and current.thread.is_alive():
-                return self.status(tenant, job_id)
+            if self._stopping.is_set():
+                raise FilingBusy("O executor de protocolos está encerrando.")
             job = self._store.start_preparation(
                 tenant, job_id, self.owner, self._lease_seconds, phases=adapter.phases(spec), clock=self._clock
             )
             done = threading.Event()
             thread = threading.Thread(
-                target=self._work,
-                args=(job, adapter, spec, done),
-                name=f"filing-{job_id[:8]}",
-                daemon=True,
+                target=_in_context(self._work, job, adapter, spec, done), name=f"filing-{job_id[:8]}", daemon=True
             )
             self._runs[job_id] = _Run(thread, done)
             thread.start()
@@ -294,53 +307,58 @@ class FilingRunner:
     def _work(self, job: FilingJob, adapter: AsyncPreparationAdapter, spec: FilingSpec, done: threading.Event) -> None:
         tenant, job_id = job.tenant, job.id
         lost, beat_stop = threading.Event(), threading.Event()
-        beat = threading.Thread(target=self._beat, args=(tenant, job_id, beat_stop, lost), daemon=True)
+        context = _JobContext(self._store, job, self._stopping, lost, self._lease_seconds, self._clock)
+        beat = threading.Thread(
+            target=_in_context(self._beat, tenant, job_id, context.token, beat_stop, lost), daemon=True
+        )
         beat.start()
-        context = _JobContext(self._store, job, self.owner, self._stopping, lost, self._lease_seconds, self._clock)
         try:
             adapter.prepare(spec, context)
-            current = self._store.require_job(tenant, job_id)
-            if current.state == "preparing":
-                self._store.mark_ready(tenant, job_id, self.owner, clock=self._clock)
-            else:
-                incomplete = FilingIssue(
-                    code="filing_incomplete",
-                    retryable=False,
-                    owner="support",
-                    next_step="não repita; a preparação terminou sem rascunho no portal. Acione o suporte.",
-                )
-                self._settle(self._store.mark_preparing_failed, tenant, job_id, incomplete)
+            self._complete(tenant, job_id, context.token)
         except LeaseLost:
             log.warning("filing job %s lost its lease", job_id)
         except FilingNeedsHuman as error:
-            self._settle(self._store.mark_needs_human, tenant, job_id, issue_from(error))
+            self._settle(self._store.mark_needs_human, tenant, job_id, context.token, issue_from(error))
         except JurisyncError as error:
-            self._settle(self._store.mark_preparing_failed, tenant, job_id, issue_from(error))
+            self._settle(self._store.mark_preparing_failed, tenant, job_id, context.token, issue_from(error))
         except Exception as error:  # noqa: BLE001 - background job boundary: the job records it; the text may quote the portal
             log.warning("filing job %s failed unexpectedly (%s)", job_id, type(error).__name__)
-            self._settle(self._store.mark_preparing_failed, tenant, job_id, issue_from(error))
+            self._settle(self._store.mark_preparing_failed, tenant, job_id, context.token, issue_from(error))
         finally:
+            # No lease release here: a recorded outcome already released it, and an unrecorded one must leave the
+            # lease to expire so the recovery settles the job.
             beat_stop.set()
             beat.join()
-            try:
-                self._store.release_lease(tenant, job_id, self.owner)
-            except sqlite3.Error as error:
-                log.warning("filing job %s could not release its lease (%s)", job_id, type(error).__name__)
+            with self._lock:
+                if (current := self._runs.get(job_id)) is not None and current.done is done:
+                    del self._runs[job_id]
             done.set()
 
-    def _settle(self, mark, tenant: str, job_id: str, issue: FilingIssue) -> None:
+    def _complete(self, tenant: str, job_id: str, token: str) -> None:
+        """``ready`` when the draft is bound and every declared phase is done; otherwise an incomplete run."""
+        current = self._store.require_job(tenant, job_id)
+        if current.lease_token != token:
+            raise LeaseLost("Esta execução não detém mais o protocolo.")
+        if current.state == "preparing" and not current.pending_phases:
+            self._store.mark_ready(tenant, job_id, token, clock=self._clock)
+            return
+        log.warning("filing job %s ended with %d pending phases", job_id, len(current.pending_phases))
+        incomplete = issue("filing_incomplete", owner="support")
+        self._settle(self._store.mark_preparing_failed, tenant, job_id, token, incomplete)
+
+    def _settle(self, mark: Callable[..., FilingJob], tenant: str, job_id: str, token: str, found: FilingIssue) -> None:
         try:
-            mark(tenant, job_id, self.owner, issue, clock=self._clock)
+            mark(tenant, job_id, token, found, clock=self._clock)
         except LeaseLost:
             log.warning("filing job %s lost its lease before recording the outcome", job_id)
         except sqlite3.Error as error:
-            # The lease expires and the recovery records the interruption instead.
+            # The lease stays: it expires and the recovery records the interruption.
             log.warning("filing job %s could not record its outcome (%s)", job_id, type(error).__name__)
 
-    def _beat(self, tenant: str, job_id: str, stop: threading.Event, lost: threading.Event) -> None:
+    def _beat(self, tenant: str, job_id: str, token: str, stop: threading.Event, lost: threading.Event) -> None:
         while not stop.wait(self._heartbeat_seconds):
             try:
-                self._store.renew_lease(tenant, job_id, self.owner, self._lease_seconds, clock=self._clock)
+                self._store.renew_lease(tenant, job_id, token, self._lease_seconds, clock=self._clock)
             except LeaseLost:
                 lost.set()
                 return
@@ -348,18 +366,27 @@ class FilingRunner:
                 log.warning("filing job %s heartbeat failed (%s)", job_id, type(error).__name__)
 
     def delete(self, tenant: str, job_id: str) -> FilingStatusSnapshot:
-        """Delete the remote draft. Refused while a preparation holds it, and vice versa."""
+        """Delete the remote draft under an exclusive ``deleting`` state. Refused while a preparation, a submit or
+        another deletion holds the job. A failure other than a definitive refusal leaves the job ``needs_human``."""
         job = self._store.require_job(tenant, job_id)
         adapter = self._adapter(job.portal)
         if not adapter.capabilities.supports_draft_delete or not isinstance(adapter, RemoteDraftDeleter):
             raise NotSupported("Este portal não permite excluir o rascunho por aqui.")
+        spec = self._store.spec(tenant, job_id)
         job = self._store.begin_delete(tenant, job_id, self.owner, self._lease_seconds, clock=self._clock)
+        token = str(job.lease_token)
         try:
-            adapter.delete_remote_draft(self._store.spec(tenant, job_id), str(job.remote_draft_id))
-        except BaseException:
-            self._store.abort_delete(tenant, job_id, self.owner)
+            adapter.delete_remote_draft(spec, str(job.remote_draft_id))
+        except FilingRejected:
+            self._store.finish_delete(tenant, job_id, token, "refused", clock=self._clock)
             raise
-        self._store.mark_deleted(tenant, job_id, self.owner, clock=self._clock)
+        except BaseException:
+            try:
+                self._store.finish_delete(tenant, job_id, token, "uncertain", clock=self._clock)
+            except (LeaseLost, sqlite3.Error) as error:
+                log.warning("filing job %s could not record the deletion outcome (%s)", job_id, type(error).__name__)
+            raise
+        self._store.finish_delete(tenant, job_id, token, "deleted", clock=self._clock)
         return self.status(tenant, job_id)
 
     def status(self, tenant: str, job_id: str, *, since_seq: int = 0, event_limit: int = 20) -> FilingStatusSnapshot:
@@ -376,11 +403,12 @@ class FilingRunner:
         started, finished = progress.get("started_at"), progress.get("finished_at")
         elapsed = max(0.0, (finished or now) - started) if started else 0.0
         running = job.lease_until is not None and job.lease_until > now
+        state: FilingState = job.state  # pyright: ignore[reportAssignmentType] - checked by the table's constraint
         return FilingStatusSnapshot(
             job_id=job.id,
             portal=job.portal,
             kind="inicial" if job.kind == "inicial" else "intermediaria",
-            state=job.state,  # pyright: ignore[reportArgumentType] - checked by the table's constraint
+            state=state,
             draft_hash=job.draft_hash,
             remote_draft_id=job.remote_draft_id,
             receipt_ref=job.receipt_ref,
@@ -405,10 +433,10 @@ class FilingRunner:
 
         Interrupted jobs end ``preparing_failed`` (resumable). True if every run ended within ``timeout``.
         """
-        self._stopping.set()
-        deadline = time.monotonic() + timeout
         with self._lock:
+            self._stopping.set()
             runs = list(self._runs.values())
+        deadline = time.monotonic() + timeout
         for run in runs:
             run.thread.join(max(0.0, deadline - time.monotonic()))
         return not any(run.thread.is_alive() for run in runs)

@@ -2,13 +2,18 @@
 
 Each job is a snapshot of the reviewed spec plus a small state machine. Every transition that matters to the portal is
 committed (WAL, ``synchronous = full``) before the caller acts on it: the job enters ``creating_remote`` before the
-portal is asked to create a draft and records the draft's ID the moment it returns. A worker holds the job through a
-lease it renews; a crashed worker's lease expires and ``recover_expired_leases`` moves the job to a state that says what
-is known: ``creation_ambiguous`` (a draft may exist), ``preparing_failed`` (resumable) or ``ambiguous`` (a submit may
-have gone through).
+portal is asked to create a draft and records the draft's ID the moment it returns.
 
-Rows hold no personal data: the user is an opaque reference, the idempotency key a digest, and events only slugs,
-counts and item references such as ``doc-01``. Only ``filing_snapshots`` keeps the spec, which the resume needs.
+A run holds the job through a lease with a fencing token: every acquisition gets a new random ``lease_token`` and every
+write of the run checks, in the same transaction, that the token is still the job's, that the lease has not expired and
+that the job is in a state the write expects. A late callback of a run that lost its lease, or of another run with the
+same owner name, changes nothing. An expired lease is never renewed: ``recover_expired_leases`` moves the job to a
+state that says what is known: ``creation_ambiguous`` (a draft may exist), ``preparing_failed`` (resumable),
+``ambiguous`` (a submit may have gone through) or ``needs_human`` (a deletion may have happened).
+
+Rows hold no personal data: the user is an opaque reference, the idempotency key a digest, audit actors are hex
+references, and events only carry codes from fixed vocabularies, declared phases, counts and item references such as
+``doc-01``. Only ``filing_snapshots`` keeps the spec, which a resume needs; it is immutable.
 """
 
 import hashlib
@@ -30,13 +35,14 @@ from pydantic import TypeAdapter, ValidationError
 from jurisync.core.errors import InputError, NotFound, PortalError
 from jurisync.core.filing.models import (
     FILING_STATES,
+    ISSUE_NEXT_STEPS,
     EventStatus,
-    FilingAmbiguous,
     FilingDraft,
     FilingEvent,
     FilingIssue,
     FilingItemCount,
     FilingNeedsHuman,
+    FilingSnapshotMismatch,
     FilingSpec,
     Fingerprint,
     InitialFilingDraft,
@@ -50,18 +56,24 @@ Clock = Callable[[], float]
 # Events kept per job; older ones are dropped. The audit keeps every transition.
 MAX_EVENTS_PER_JOB = 500
 MAX_EVENT_PAGE = 100
-_ACTOR = re.compile(r"^[a-z0-9][a-z0-9_.:-]{0,79}$")
+# The audit actor of what the store does on its own (the recovery of an expired lease, evidence of a late result).
+SYSTEM_ACTOR = "0" * 32
+_OWNER = re.compile(r"^[a-z][a-z0-9_.:-]{0,63}$")
+_HEX_ACTOR = re.compile(r"^[0-9a-f]{32,64}$")
 _STATE_LIST = ", ".join(f"'{state}'" for state in FILING_STATES)
-_IN_FLIGHT = ("creating_remote", "preparing", "sending")
-# What an expired lease means for each in-flight state.
-# A ``queued`` job only holds a lease while a run has taken it, before it reserves the remote creation.
+_IN_FLIGHT = ("creating_remote", "preparing", "sending", "deleting")
+# States in which a run works on the job: a lease there means work in progress.
+_WORKING = ("queued", *_IN_FLIGHT)
+_DELETABLE = ("ready", "confirmed", "preparing_failed", "needs_human", "failed")
+# What an expired lease means for each state a run works in. A ``queued`` job only holds a lease while a run has
+# taken it, before it reserves the remote creation.
 _EXPIRED = {
     "queued": "preparing_failed",
     "creating_remote": "creation_ambiguous",
     "preparing": "preparing_failed",
     "sending": "ambiguous",
+    "deleting": "needs_human",
 }
-_DELETABLE = ("ready", "confirmed", "preparing_failed", "needs_human", "failed")
 
 SCHEMA = f"""
 create table if not exists filing_jobs (
@@ -76,6 +88,7 @@ create table if not exists filing_jobs (
     remote_draft_id text,
     receipt_ref text,
     lease_owner text,
+    lease_token text,
     lease_until real,
     heartbeat_at real,
     progress_json text not null default '{{}}',
@@ -98,6 +111,11 @@ begin
     select raise(abort, 'filing snapshots are immutable');
 end;
 create trigger if not exists filing_snapshots_no_delete before delete on filing_snapshots
+begin
+    select raise(abort, 'filing snapshots are immutable');
+end;
+create trigger if not exists filing_snapshots_no_replace before insert on filing_snapshots
+when exists (select 1 from filing_snapshots where job_id = new.job_id)
 begin
     select raise(abort, 'filing snapshots are immutable');
 end;
@@ -148,22 +166,22 @@ create table if not exists remote_draft_locks (
 
 
 class FilingBusy(PortalError):
-    """Another worker holds the job or the remote draft (a preparation, a deletion)."""
+    """Another run holds the job or the remote draft (a preparation, a deletion)."""
 
     code = "busy"
     retryable = True
-    next_step = "aguarde a operação em curso neste rascunho terminar e consulte o status antes de repetir."
+    next_step = ISSUE_NEXT_STEPS["busy"]
 
 
 class LeaseLost(PreparationCancelled):
-    """This worker no longer holds the job: another took it over or the recovery released it."""
+    """This run no longer holds the job: its lease expired, the recovery settled it or another run took it."""
 
     code = "filing_lease_lost"
-    next_step = "consulte o status do protocolo; outra execução assumiu ou a preparação foi interrompida."
+    next_step = ISSUE_NEXT_STEPS["filing_lease_lost"]
 
 
 def actor_ref(tenant: str, user: str) -> str:
-    """An opaque, stable reference to the user who asked for the filing."""
+    """An opaque, stable reference to the user who asked for the filing (or who reconciled it)."""
     return hashlib.sha256(f"filing-actor:{tenant}:{user}".encode()).hexdigest()[:32]
 
 
@@ -171,26 +189,30 @@ def iso(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, UTC).isoformat(timespec="seconds")
 
 
+def issue(code: str, *, retryable: bool = False, owner: Owner = "agent", ref: str | None = None) -> FilingIssue:
+    return FilingIssue(code=code, retryable=retryable, owner=owner, ref=ref)
+
+
 def issue_from(error: BaseException, *, ref: str | None = None) -> FilingIssue:
-    """The stable code, owner and next step of a failure. The message is never kept: it may quote the portal."""
+    """The issue of a failure: its stable code (when known), whether retrying helps and who resolves it.
+
+    Neither the message nor the error's own next step is kept: either may quote the portal or carry custom text. The
+    next step comes from ``ISSUE_NEXT_STEPS`` for the code; an unknown code becomes ``unexpected``.
+    """
     code = getattr(error, "code", None)
-    if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code):
-        return FilingIssue(
-            code="unexpected",
-            retryable=False,
-            owner="support",
-            next_step="não repita; acione o suporte do Jurisync com a referência.",
-            ref=ref,
-        )
+    if not isinstance(code, str) or code not in ISSUE_NEXT_STEPS or code == "unexpected":
+        return issue("unexpected", owner="support", ref=ref)
     actor = getattr(error, "actor", "agent")
     owner: Owner = "agent" if actor == "agent" else "user" if actor == "user" else "support"
-    return FilingIssue(
-        code=code,
-        retryable=bool(getattr(error, "retryable", False)),
-        owner=owner,
-        next_step=str(getattr(error, "next_step", "") or "consulte o status do protocolo."),
-        ref=ref,
-    )
+    return issue(code, retryable=getattr(error, "retryable", False) is True, owner=owner, ref=ref)
+
+
+_RECOVERY_ISSUES = {
+    "creation_ambiguous": issue("filing_creation_ambiguous", owner="user"),
+    "preparing_failed": issue("filing_interrupted", retryable=True),
+    "ambiguous": issue("filing_ambiguous", owner="user"),
+    "needs_human": issue("filing_delete_uncertain", owner="user"),
+}
 
 
 @dataclass(frozen=True)
@@ -205,6 +227,7 @@ class FilingJob:
     remote_draft_id: str | None
     receipt_ref: str | None
     lease_owner: str | None
+    lease_token: str | None
     lease_until: float | None
     heartbeat_at: float | None
     progress: dict[str, Any]
@@ -215,7 +238,7 @@ class FilingJob:
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "FilingJob":
-        issue = row["issue_json"]
+        found = row["issue_json"]
         return cls(
             id=row["id"],
             tenant=row["tenant"],
@@ -227,14 +250,24 @@ class FilingJob:
             remote_draft_id=row["remote_draft_id"],
             receipt_ref=row["receipt_ref"],
             lease_owner=row["lease_owner"],
+            lease_token=row["lease_token"],
             lease_until=row["lease_until"],
             heartbeat_at=row["heartbeat_at"],
             progress=json.loads(row["progress_json"]),
-            issue=FilingIssue.model_validate_json(issue) if issue else None,
+            issue=FilingIssue.model_validate_json(found) if found else None,
             completed_phases=json.loads(row["completed_phases_json"]),
             created=row["created"],
             updated=row["updated"],
         )
+
+    @property
+    def phases(self) -> tuple[str, ...]:
+        """The phases the adapter declared for the current run."""
+        return tuple(self.progress.get("phases", ()))
+
+    @property
+    def pending_phases(self) -> tuple[str, ...]:
+        return tuple(phase for phase in self.phases if phase not in self.completed_phases)
 
 
 _SLUG = TypeAdapter(Slug)
@@ -249,10 +282,24 @@ def _check(adapter: TypeAdapter[str], value: object, what: str) -> str:
         raise InputError(f"{what} inválido.") from None
 
 
-def _check_actor(actor: str) -> str:
-    if not isinstance(actor, str) or not _ACTOR.fullmatch(actor):
+def _check_owner(owner: str) -> str:
+    if not isinstance(owner, str) or not _OWNER.fullmatch(owner):
         raise InputError("Identificador de execução inválido.")
+    return owner
+
+
+def _check_actor(actor: str) -> str:
+    if not isinstance(actor, str) or not _HEX_ACTOR.fullmatch(actor):
+        raise InputError("O responsável precisa ser uma referência opaca.")
     return actor
+
+
+def _dump(value: object) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _load(model: type[FilingDraft] | type[InitialFilingDraft], payload: str) -> FilingSpec:
+    return model.model_validate_json(payload)
 
 
 class LocalFilingStore:
@@ -311,14 +358,28 @@ class LocalFilingStore:
         return row
 
     @staticmethod
-    def _owned(db: sqlite3.Connection, tenant: str, job_id: str, owner: str) -> sqlite3.Row:
-        row = LocalFilingStore._row(db, tenant, job_id)
-        if row["lease_owner"] != owner:
+    def _holds(row: sqlite3.Row, token: str, now: float, states: Sequence[str]) -> bool:
+        """The fencing check: this acquisition's token, a live lease and an expected state."""
+        return (
+            isinstance(token, str)
+            and row["lease_token"] == token
+            and row["lease_until"] is not None
+            and row["lease_until"] > now
+            and row["state"] in states
+        )
+
+    @classmethod
+    def _fenced(
+        cls, db: sqlite3.Connection, tenant: str, job_id: str, token: str, now: float, states: Sequence[str]
+    ) -> sqlite3.Row:
+        row = cls._row(db, tenant, job_id)
+        if not cls._holds(row, token, now, states):
             raise LeaseLost("Esta execução não detém mais o protocolo.")
         return row
 
     @staticmethod
     def _audit(db: sqlite3.Connection, job_id: str, event: str, actor: str, at: float, detail: str = "") -> None:
+        _check_actor(actor)
         db.execute(
             "insert into filing_audit (job_id, event, actor, at, detail) values (?, ?, ?, ?, ?)",
             (job_id, event, actor, at, detail),
@@ -372,7 +433,17 @@ class LocalFilingStore:
     def _progress(row: sqlite3.Row, **changes: object) -> str:
         progress = json.loads(row["progress_json"])
         progress.update(changes)
-        return json.dumps(progress, separators=(",", ":"))
+        return _dump(progress)
+
+    @staticmethod
+    def _cleared(row: sqlite3.Row, now: float, **changes: object) -> dict[str, object]:
+        """The columns that end a run: no lease, no current phase."""
+        return {
+            "lease_owner": None,
+            "lease_token": None,
+            "lease_until": None,
+            "progress_json": LocalFilingStore._progress(row, current_phase=None, finished_at=now, **changes),
+        }
 
     # Remote draft locks
 
@@ -464,7 +535,7 @@ class LocalFilingStore:
                     spec.kind,
                     key,
                     spec.draft_hash,
-                    json.dumps({"started_at": None, "finished_at": None}),
+                    _dump({"started_at": None, "finished_at": None}),
                     now,
                     now,
                 ),
@@ -486,17 +557,24 @@ class LocalFilingStore:
             raise NotFound("Protocolo não encontrado.")
         return job
 
-    def spec(self, tenant: str, job_id: str) -> FilingSpec:
-        rows = self._read(
-            "select s.payload_json, j.kind from filing_snapshots s join filing_jobs j on j.id = s.job_id "
+    @staticmethod
+    def _spec(db: sqlite3.Connection, tenant: str, job_id: str) -> FilingSpec:
+        """The snapshot, refused unless it still hashes to the job's draft hash."""
+        row = db.execute(
+            "select s.payload_json, j.kind, j.draft_hash from filing_snapshots s join filing_jobs j on j.id = s.job_id "
             "where s.tenant = ? and s.job_id = ?",
-            tenant,
-            job_id,
-        )
-        if not rows:
+            (tenant, job_id),
+        ).fetchone()
+        if row is None:
             raise NotFound("Protocolo não encontrado.")
-        model = InitialFilingDraft if rows[0]["kind"] == "inicial" else FilingDraft
-        return model.model_validate_json(rows[0]["payload_json"])
+        spec = _load(InitialFilingDraft if row["kind"] == "inicial" else FilingDraft, row["payload_json"])
+        if spec.draft_hash != row["draft_hash"]:
+            raise FilingSnapshotMismatch("O conteúdo salvo do protocolo não confere com o revisado.")
+        return spec
+
+    def spec(self, tenant: str, job_id: str) -> FilingSpec:
+        with self._lock:
+            return self._spec(self._db, tenant, job_id)
 
     def events(self, tenant: str, job_id: str, *, since_seq: int = 0, limit: int = 20) -> list[FilingEvent]:
         limit = max(1, min(limit, MAX_EVENT_PAGE))
@@ -533,28 +611,47 @@ class LocalFilingStore:
 
     # Leases
 
+    @staticmethod
+    def _busy(row: sqlite3.Row, now: float) -> bool:
+        """A run holds the job: a live lease, or an expired one the recovery has not settled yet."""
+        if row["lease_token"] is None:
+            return row["state"] in _IN_FLIGHT
+        return row["lease_until"] > now or row["state"] in _WORKING
+
     def acquire_lease(
         self, tenant: str, job_id: str, owner: str, ttl_seconds: float, *, clock: Clock | None = None
     ) -> FilingJob:
-        """Hold the job. A live lease of another owner, or an expired one still in flight, is refused."""
-        _check_actor(owner)
+        """Hold a job no run is working on. Returns the job with this acquisition's ``lease_token``."""
+        _check_owner(owner)
         now = self._now(clock)
         with self._write() as db:
             row = self._row(db, tenant, job_id)
-            if row["lease_owner"] not in (None, owner) and (row["lease_until"] > now or row["state"] in _IN_FLIGHT):
+            if self._busy(row, now):
                 raise FilingBusy("Outra execução detém este protocolo.")
-            return self._update(db, job_id, now, lease_owner=owner, lease_until=now + ttl_seconds, heartbeat_at=now)
+            return self._update(
+                db,
+                job_id,
+                now,
+                lease_owner=owner,
+                lease_token=secrets.token_hex(16),
+                lease_until=now + ttl_seconds,
+                heartbeat_at=now,
+            )
 
     def renew_lease(
-        self, tenant: str, job_id: str, owner: str, ttl_seconds: float, *, clock: Clock | None = None
+        self, tenant: str, job_id: str, token: str, ttl_seconds: float, *, clock: Clock | None = None
     ) -> FilingJob:
-        """Extend the lease, and the remote draft's lock with it. ``LeaseLost`` if another owner or the recovery took it."""
+        """Extend a live lease, and the remote draft's lock with it. An expired lease is never renewed."""
         now = self._now(clock)
         with self._write() as db:
-            row = self._owned(db, tenant, job_id, owner)
+            row = self._row(db, tenant, job_id)
+            if row["lease_token"] != token or row["lease_until"] is None or row["lease_until"] <= now:
+                raise LeaseLost("Esta execução não detém mais o protocolo.")
             until = now + ttl_seconds
-            if row["remote_draft_id"] is not None and row["state"] in _IN_FLIGHT:
-                self._lock_remote(db, tenant, row["portal"], row["remote_draft_id"], f"job:{job_id}", until, now)
+            db.execute(
+                "update remote_draft_locks set lease_until = ? where tenant = ? and portal = ? and holder = ?",
+                (until, tenant, row["portal"], token),
+            )
             return self._update(
                 db,
                 job_id,
@@ -564,14 +661,18 @@ class LocalFilingStore:
                 progress_json=self._progress(row, heartbeat_at=now),
             )
 
-    def release_lease(self, tenant: str, job_id: str, owner: str) -> bool:
+    def release_lease(self, tenant: str, job_id: str, token: str) -> bool:
+        """Give back a lease taken with ``acquire_lease``. A job a run works on keeps its lease until the run records
+        an outcome or the recovery settles it, so this refuses those states."""
         with self._write() as db:
             row = self._row(db, tenant, job_id)
-            if row["lease_owner"] != owner:
+            if row["lease_token"] != token or row["state"] in _WORKING:
                 return False
-            if row["remote_draft_id"] is not None:
-                self._unlock_remote(db, tenant, row["portal"], row["remote_draft_id"], f"job:{job_id}")
-            db.execute("update filing_jobs set lease_owner = null, lease_until = null where id = ?", (job_id,))
+            db.execute("delete from remote_draft_locks where tenant = ? and holder = ?", (tenant, token))
+            db.execute(
+                "update filing_jobs set lease_owner = null, lease_token = null, lease_until = null where id = ?",
+                (job_id,),
+            )
             return True
 
     # Preparation
@@ -586,8 +687,9 @@ class LocalFilingStore:
         phases: Sequence[str] = (),
         clock: Clock | None = None,
     ) -> FilingJob:
-        """Take a ``queued`` or ``preparing_failed`` job for a (new) run. A bound draft resumes in ``preparing``."""
-        _check_actor(owner)
+        """Take a ``queued`` or ``preparing_failed`` job for a new run, with a new fencing token. A bound draft resumes
+        in ``preparing``. ``phases`` are the phases the run must complete before the job can be ``ready``."""
+        _check_owner(owner)
         planned = [_check(_SLUG, phase, "Fase") for phase in phases]
         now = self._now(clock)
         with self._write() as db:
@@ -597,30 +699,30 @@ class LocalFilingStore:
                 raise InputError(
                     "Não se sabe se o rascunho foi criado no portal.",
                     code="filing_creation_ambiguous",
-                    next_step="não retome; confira no portal e vincule o rascunho existente ou descarte a tentativa.",
+                    next_step=ISSUE_NEXT_STEPS["filing_creation_ambiguous"],
                     actor="user",
                 )
             if state == "needs_human":
-                raise FilingNeedsHuman("O rascunho no portal precisa de correção manual antes de retomar.")
-            live = row["lease_until"] is not None and row["lease_until"] > now
-            if state in _IN_FLIGHT or (live and row["lease_owner"] != owner):
-                raise FilingBusy("A preparação deste protocolo já está em andamento.")
+                raise FilingNeedsHuman("O rascunho no portal precisa de conferência manual antes de retomar.")
+            if self._busy(row, now):
+                raise FilingBusy("A preparação ou a exclusão deste protocolo já está em andamento.")
             if state not in ("queued", "preparing_failed"):
                 raise InputError("Este protocolo não está aguardando preparação.")
-            until = now + ttl_seconds
+            token, until = secrets.token_hex(16), now + ttl_seconds
             remote = row["remote_draft_id"]
             if remote is not None:
-                self._lock_remote(db, tenant, row["portal"], remote, f"job:{job_id}", until, now)
+                self._lock_remote(db, tenant, row["portal"], remote, token, until, now)
             completed = json.loads(row["completed_phases_json"])
             progress = json.loads(row["progress_json"])
             progress.update(
+                phases=planned,
                 current_phase=None,
                 remaining_phases=[phase for phase in planned if phase not in completed],
                 started_at=progress.get("started_at") or now,
                 finished_at=None,
                 heartbeat_at=now,
             )
-            self._audit(db, job_id, "preparation_started", owner, now, state)
+            self._audit(db, job_id, "preparation_started", token, now, state)
             self._event(db, job_id, now, "lifecycle", "resumed" if state == "preparing_failed" else "started")
             return self._update(
                 db,
@@ -628,84 +730,96 @@ class LocalFilingStore:
                 now,
                 state="preparing" if remote is not None else "queued",
                 lease_owner=owner,
+                lease_token=token,
                 lease_until=until,
                 heartbeat_at=now,
                 issue_json=None,
-                progress_json=json.dumps(progress, separators=(",", ":")),
+                progress_json=_dump(progress),
             )
 
-    def reserve_remote_creation(self, tenant: str, job_id: str, owner: str, *, clock: Clock | None = None) -> FilingJob:
+    def reserve_remote_creation(self, tenant: str, job_id: str, token: str, *, clock: Clock | None = None) -> FilingJob:
         """Commit ``creating_remote`` before the portal is asked to create the draft."""
         now = self._now(clock)
         with self._write() as db:
-            row = self._owned(db, tenant, job_id, owner)
-            if row["state"] != "queued" or row["remote_draft_id"] is not None:
-                raise InputError("O rascunho no portal já foi criado ou reservado para este protocolo.")
-            self._audit(db, job_id, "creating_remote", owner, now, "queued")
+            row = self._fenced(db, tenant, job_id, token, now, ("queued",))
+            if row["remote_draft_id"] is not None:
+                raise InputError("O rascunho no portal já foi criado para este protocolo.")
+            self._audit(db, job_id, "creating_remote", token, now, "queued")
             self._event(db, job_id, now, "lifecycle", "creating_remote")
             return self._update(db, job_id, now, state="creating_remote")
 
     def bind_remote_draft(
-        self, tenant: str, job_id: str, owner: str, remote_draft_id: str, *, clock: Clock | None = None
+        self, tenant: str, job_id: str, token: str, remote_draft_id: str, *, clock: Clock | None = None
     ) -> FilingJob:
-        """Record the draft the portal created, lock it for this job and move to ``preparing``."""
+        """Record the draft the portal created, lock it for this run and move to ``preparing``.
+
+        A run that lost the job meanwhile gets ``LeaseLost``; the ID it brings is kept in the audit as evidence for the
+        person reconciling the portal, and the job is left as the recovery settled it.
+        """
         _check(_REMOTE_ID, remote_draft_id, "ID do rascunho no portal")
         now = self._now(clock)
-        try:
-            with self._write() as db:
-                row = self._owned(db, tenant, job_id, owner)
-                if row["state"] != "creating_remote":
-                    raise LeaseLost("A criação do rascunho não estava reservada para esta execução.")
-                self._lock_remote(db, tenant, row["portal"], remote_draft_id, f"job:{job_id}", row["lease_until"], now)
-                self._audit(db, job_id, "remote_bound", owner, now, "creating_remote")
+        late = conflict = False
+        with self._write() as db:
+            row = self._row(db, tenant, job_id)
+            if not self._holds(row, token, now, ("creating_remote",)):
+                self._audit(db, job_id, "late_remote_draft", SYSTEM_ACTOR, now, remote_draft_id)
+                late = True
+            elif db.execute(
+                "select 1 from filing_jobs where tenant = ? and portal = ? and remote_draft_id = ? and id <> ? "
+                "and state not in ('deleted', 'failed')",
+                (tenant, row["portal"], remote_draft_id, job_id),
+            ).fetchone():
+                self._audit(db, job_id, "remote_conflict", SYSTEM_ACTOR, now, remote_draft_id)
+                conflict = True
+            else:
+                self._lock_remote(db, tenant, row["portal"], remote_draft_id, token, row["lease_until"], now)
+                self._audit(db, job_id, "remote_bound", token, now, "creating_remote")
                 self._event(db, job_id, now, "lifecycle", "remote_bound")
                 return self._update(db, job_id, now, state="preparing", remote_draft_id=remote_draft_id)
-        except sqlite3.IntegrityError:
-            raise FilingNeedsHuman("O portal devolveu um rascunho que já pertence a outro protocolo.") from None
+        if late or not conflict:
+            raise LeaseLost("Esta execução perdeu o protocolo antes de registrar o rascunho criado.")
+        raise FilingNeedsHuman("O portal devolveu um rascunho que já pertence a outro protocolo.")
 
     def record_phase(
-        self, tenant: str, job_id: str, owner: str, phase: str, fingerprint: str, *, clock: Clock | None = None
+        self, tenant: str, job_id: str, token: str, phase: str, fingerprint: str, *, clock: Clock | None = None
     ) -> FilingJob:
         _check(_SLUG, phase, "Fase")
         _check(_FINGERPRINT, fingerprint, "Marca da fase")
         now = self._now(clock)
         with self._write() as db:
-            row = self._owned(db, tenant, job_id, owner)
-            if row["state"] not in ("queued", "preparing"):
-                raise LeaseLost("O protocolo não está em preparação.")
+            row = self._fenced(db, tenant, job_id, token, now, ("queued", "preparing"))
+            progress = json.loads(row["progress_json"])
+            if phase not in progress.get("phases", ()):
+                raise InputError("Fase não declarada pelo adaptador.")
             completed = json.loads(row["completed_phases_json"])
             completed[phase] = fingerprint
-            progress = json.loads(row["progress_json"])
             progress["remaining_phases"] = [item for item in progress.get("remaining_phases", []) if item != phase]
             if progress.get("current_phase") == phase:
                 progress["current_phase"] = None
             self._event(db, job_id, now, phase, "phase_done")
-            return self._update(
-                db,
-                job_id,
-                now,
-                completed_phases_json=json.dumps(completed, separators=(",", ":")),
-                progress_json=json.dumps(progress, separators=(",", ":")),
-            )
+            return self._update(db, job_id, now, completed_phases_json=_dump(completed), progress_json=_dump(progress))
 
     def append_event(
         self,
         tenant: str,
         job_id: str,
+        token: str,
         *,
         phase: str,
         code: str,
-        owner: str | None = None,
         item_ref: str | None = None,
         status: EventStatus = "ok",
         duration_ms: int | None = None,
         error_code: str | None = None,
         clock: Clock | None = None,
     ) -> int:
-        """Add an event. With ``owner`` the lease is checked and ``phase`` becomes the current phase."""
+        """Add an event of the run holding ``token``; ``phase`` must be one the adapter declared and becomes current."""
         now = self._now(clock)
         with self._write() as db:
-            row = self._row(db, tenant, job_id) if owner is None else self._owned(db, tenant, job_id, owner)
+            row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
+            progress = json.loads(row["progress_json"])
+            if phase not in progress.get("phases", ()):
+                raise InputError("Evento de protocolo inválido: use códigos e referências opacas.")
             seq = self._event(
                 db,
                 job_id,
@@ -717,7 +831,7 @@ class LocalFilingStore:
                 duration_ms=duration_ms,
                 error_code=error_code,
             )
-            if owner is not None and phase not in json.loads(row["completed_phases_json"]):
+            if phase not in json.loads(row["completed_phases_json"]):
                 db.execute(
                     "update filing_jobs set progress_json = ? where id = ?",
                     (self._progress(row, current_phase=phase), job_id),
@@ -728,91 +842,102 @@ class LocalFilingStore:
         self,
         tenant: str,
         job_id: str,
-        owner: str,
+        token: str,
         *,
         items: Mapping[str, FilingItemCount] | None = None,
-        remaining_phases: Sequence[str] | None = None,
         clock: Clock | None = None,
     ) -> FilingJob:
-        changes: dict[str, object] = {}
-        if remaining_phases is not None:
-            changes["remaining_phases"] = [_check(_SLUG, phase, "Fase") for phase in remaining_phases]
         now = self._now(clock)
         with self._write() as db:
-            row = self._owned(db, tenant, job_id, owner)
-            if items:
-                counts = json.loads(row["progress_json"]).get("items", {})
-                for kind, count in items.items():
-                    counts[_check(_SLUG, kind, "Tipo de item")] = FilingItemCount.model_validate(count).model_dump()
-                changes["items"] = counts
-            return self._update(db, job_id, now, progress_json=self._progress(row, **changes))
+            row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
+            counts = json.loads(row["progress_json"]).get("items", {})
+            for kind, count in (items or {}).items():
+                counts[_check(_SLUG, kind, "Tipo de item")] = FilingItemCount.model_validate(count).model_dump()
+            return self._update(db, job_id, now, progress_json=self._progress(row, items=counts))
 
     def _finish(
         self,
-        tenant: str,
-        job_id: str,
-        owner: str,
-        states: Mapping[str, str],
+        db: sqlite3.Connection,
+        row: sqlite3.Row,
+        token: str,
+        target: str,
+        now: float,
         *,
         event: str,
-        issue: FilingIssue | None,
-        clock: Clock | None,
+        found: FilingIssue | None,
         **progress: object,
     ) -> FilingJob:
-        """Leave preparation: ``states`` maps each allowed current state to the next one. Releases lease and lock."""
+        """Leave the run: record ``target``, release the lease and the remote lock, in the caller's transaction."""
+        job_id = row["id"]
+        db.execute("delete from remote_draft_locks where tenant = ? and holder = ?", (row["tenant"], token))
+        self._audit(db, job_id, target, token, now, row["state"])
+        self._event(
+            db,
+            job_id,
+            now,
+            "lifecycle",
+            event,
+            status="ok" if found is None else "failed",
+            error_code=found.code if found else None,
+        )
+        return self._update(
+            db,
+            job_id,
+            now,
+            state=target,
+            issue_json=found.model_dump_json() if found else None,
+            **self._cleared(row, now, **progress),
+        )
+
+    def mark_ready(self, tenant: str, job_id: str, token: str, *, clock: Clock | None = None) -> FilingJob:
+        """``ready`` only when every declared phase is complete and the snapshot still matches the draft hash."""
         now = self._now(clock)
         with self._write() as db:
-            row = self._owned(db, tenant, job_id, owner)
-            target = states.get(row["state"])
-            if target is None:
-                raise LeaseLost("O protocolo não está mais em preparação.")
-            if row["remote_draft_id"] is not None:
-                self._unlock_remote(db, tenant, row["portal"], row["remote_draft_id"], f"job:{job_id}")
-            self._audit(db, job_id, target, owner, now, row["state"])
-            self._event(
-                db,
-                job_id,
-                now,
-                "lifecycle",
-                event,
-                status="ok" if issue is None else "failed",
-                error_code=issue.code if issue else None,
-            )
-            return self._update(
-                db,
-                job_id,
-                now,
-                state=target,
-                lease_owner=None,
-                lease_until=None,
-                issue_json=issue.model_dump_json() if issue else None,
-                progress_json=self._progress(row, current_phase=None, finished_at=now, **progress),
-            )
-
-    def mark_ready(self, tenant: str, job_id: str, owner: str, *, clock: Clock | None = None) -> FilingJob:
-        states = {"preparing": "ready"}
-        return self._finish(tenant, job_id, owner, states, event="ready", issue=None, clock=clock, remaining_phases=[])
+            row = self._fenced(db, tenant, job_id, token, now, ("preparing",))
+            phases = json.loads(row["progress_json"]).get("phases", [])
+            completed = json.loads(row["completed_phases_json"])
+            if any(phase not in completed for phase in phases):
+                raise InputError(
+                    "A preparação terminou com fases pendentes.",
+                    code="filing_incomplete",
+                    next_step=ISSUE_NEXT_STEPS["filing_incomplete"],
+                    actor="operator",
+                )
+            self._spec(db, tenant, job_id)
+            return self._finish(db, row, token, "ready", now, event="ready", found=None, remaining_phases=[])
 
     def mark_preparing_failed(
-        self, tenant: str, job_id: str, owner: str, issue: FilingIssue, *, clock: Clock | None = None
+        self, tenant: str, job_id: str, token: str, found: FilingIssue, *, clock: Clock | None = None
     ) -> FilingJob:
         """A failure while preparing is resumable; one while the portal was creating the draft is not: a draft may
         exist, so the job becomes ``creation_ambiguous``."""
-        states = {
-            "queued": "preparing_failed",
-            "preparing": "preparing_failed",
-            "creating_remote": "creation_ambiguous",
-        }
-        return self._finish(tenant, job_id, owner, states, event="preparing_failed", issue=issue, clock=clock)
+        now = self._now(clock)
+        with self._write() as db:
+            row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
+            if row["state"] == "creating_remote":
+                ambiguous = _RECOVERY_ISSUES["creation_ambiguous"]
+                return self._finish(
+                    db, row, token, "creation_ambiguous", now, event="creation_ambiguous", found=ambiguous
+                )
+            return self._finish(db, row, token, "preparing_failed", now, event="preparing_failed", found=found)
 
     def mark_needs_human(
-        self, tenant: str, job_id: str, owner: str, issue: FilingIssue, *, clock: Clock | None = None
+        self, tenant: str, job_id: str, token: str, found: FilingIssue, *, clock: Clock | None = None
     ) -> FilingJob:
-        states = {"queued": "needs_human", "creating_remote": "needs_human", "preparing": "needs_human"}
-        return self._finish(tenant, job_id, owner, states, event="needs_human", issue=issue, clock=clock)
+        """A conflict in the portal. During ``creating_remote`` it is ``creation_ambiguous`` instead: resuming
+        without the draft's ID would create a second one."""
+        now = self._now(clock)
+        with self._write() as db:
+            row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
+            if row["state"] == "creating_remote":
+                ambiguous = _RECOVERY_ISSUES["creation_ambiguous"]
+                return self._finish(
+                    db, row, token, "creation_ambiguous", now, event="creation_ambiguous", found=ambiguous
+                )
+            return self._finish(db, row, token, "needs_human", now, event="needs_human", found=found)
 
     def resolve_needs_human(self, tenant: str, job_id: str, actor: str, *, clock: Clock | None = None) -> FilingJob:
-        """The lawyer fixed the remote draft: the job may resume."""
+        """The lawyer fixed (or checked) the remote draft: the job may resume."""
         _check_actor(actor)
         now = self._now(clock)
         with self._write() as db:
@@ -850,125 +975,82 @@ class LocalFilingStore:
                 self._event(db, job_id, now, "lifecycle", f"creation_{resolution}")
                 if resolution == "discarded":
                     return self._update(db, job_id, now, state="queued", issue_json=None)
-                issue = FilingIssue(
-                    code="filing_interrupted",
-                    retryable=True,
-                    owner="agent",
-                    next_step=PreparationCancelled.next_step,
-                )
                 return self._update(
                     db,
                     job_id,
                     now,
                     state="preparing_failed",
                     remote_draft_id=remote_draft_id,
-                    issue_json=issue.model_dump_json(),
+                    issue_json=_RECOVERY_ISSUES["preparing_failed"].model_dump_json(),
                 )
         except sqlite3.IntegrityError:
             raise InputError("Este rascunho do portal já está vinculado a outro protocolo.") from None
 
-    # Deletion of the remote draft
+    # Deletion of the remote draft: a durable, exclusive ``deleting`` state under its own lease.
 
     def begin_delete(
         self, tenant: str, job_id: str, owner: str, ttl_seconds: float, *, clock: Clock | None = None
     ) -> FilingJob:
-        """Lock the remote draft for deletion. Refused while a preparation (or a submit) holds the job."""
-        _check_actor(owner)
+        """Enter ``deleting`` with a new fencing token. Refused while a run (preparation, submit, another deletion)
+        holds the job or the remote draft."""
+        _check_owner(owner)
         now = self._now(clock)
         with self._write() as db:
             row = self._row(db, tenant, job_id)
-            if row["state"] in _IN_FLIGHT:
-                raise FilingBusy("A preparação ou o envio deste protocolo está em andamento.")
+            if self._busy(row, now):
+                raise FilingBusy("A preparação, o envio ou a exclusão deste protocolo está em andamento.")
             if row["state"] not in _DELETABLE or row["remote_draft_id"] is None:
                 raise InputError("Este rascunho não pode ser excluído neste estado.")
-            self._lock_remote(
-                db, tenant, row["portal"], row["remote_draft_id"], f"delete:{owner}", now + ttl_seconds, now
-            )
-            return FilingJob.from_row(row)
-
-    def abort_delete(self, tenant: str, job_id: str, owner: str) -> None:
-        job = self.require_job(tenant, job_id)
-        if job.remote_draft_id is not None:
-            self.release_remote_lock(tenant, job.portal, job.remote_draft_id, f"delete:{owner}")
-
-    def mark_deleted(self, tenant: str, job_id: str, owner: str, *, clock: Clock | None = None) -> FilingJob:
-        now = self._now(clock)
-        with self._write() as db:
-            row = self._row(db, tenant, job_id)
-            remote = row["remote_draft_id"]
-            holder = db.execute(
-                "select holder from remote_draft_locks where tenant = ? and portal = ? and remote_draft_id = ?",
-                (tenant, row["portal"], remote),
-            ).fetchone()
-            if holder is None or holder["holder"] != f"delete:{owner}":
-                raise LeaseLost("A exclusão do rascunho não está reservada para esta execução.")
-            self._unlock_remote(db, tenant, row["portal"], remote, f"delete:{owner}")
-            self._audit(db, job_id, "deleted", owner, now, row["state"])
-            self._event(db, job_id, now, "lifecycle", "deleted")
-            return self._update(db, job_id, now, state="deleted", lease_owner=None, lease_until=None)
-
-    # Approval and submission. The caller verifies the reviewed approval before ``mark_confirmed``.
-
-    def mark_confirmed(self, tenant: str, job_id: str, actor: str, *, clock: Clock | None = None) -> FilingJob:
-        _check_actor(actor)
-        now = self._now(clock)
-        with self._write() as db:
-            row = self._row(db, tenant, job_id)
-            if row["state"] != "ready":
-                raise InputError("O rascunho precisa estar pronto para ser aprovado.")
-            self._audit(db, job_id, "confirmed", actor, now, "ready")
-            self._event(db, job_id, now, "lifecycle", "confirmed")
-            return self._update(db, job_id, now, state="confirmed")
-
-    def begin_sending(
-        self, tenant: str, job_id: str, owner: str, ttl_seconds: float, *, clock: Clock | None = None
-    ) -> FilingJob:
-        """Commit ``sending`` under a lease before the submit: a crash leaves it to the recovery as ``ambiguous``."""
-        _check_actor(owner)
-        now = self._now(clock)
-        with self._write() as db:
-            row = self._row(db, tenant, job_id)
-            if row["state"] != "confirmed":
-                raise InputError("O rascunho não está disponível para envio.")
-            self._audit(db, job_id, "sending", owner, now, "confirmed")
-            self._event(db, job_id, now, "lifecycle", "sending")
+            token, until = secrets.token_hex(16), now + ttl_seconds
+            self._lock_remote(db, tenant, row["portal"], row["remote_draft_id"], token, until, now)
+            self._audit(db, job_id, "deleting", token, now, row["state"])
+            self._event(db, job_id, now, "lifecycle", "deleting")
             return self._update(
-                db, job_id, now, state="sending", lease_owner=owner, lease_until=now + ttl_seconds, heartbeat_at=now
+                db,
+                job_id,
+                now,
+                state="deleting",
+                lease_owner=owner,
+                lease_token=token,
+                lease_until=until,
+                heartbeat_at=now,
+                progress_json=self._progress(row, delete_from=row["state"]),
             )
 
-    def finish_sending(
+    def finish_delete(
         self,
         tenant: str,
         job_id: str,
-        owner: str,
-        outcome: Literal["submitted", "failed", "ambiguous"],
+        token: str,
+        outcome: Literal["deleted", "refused", "uncertain"],
         *,
-        receipt_ref: str | None = None,
         clock: Clock | None = None,
     ) -> FilingJob:
-        if (outcome == "submitted") != (receipt_ref is not None) or (
-            receipt_ref is not None and not re.fullmatch(r"[0-9a-f]{32}", receipt_ref)
-        ):
-            raise InputError("Um protocolo enviado exige a referência opaca do recibo.")
+        """``deleted``; ``refused`` only when the portal refused before any effect (the previous state returns);
+        ``uncertain`` otherwise: the job needs a person to check the portal."""
         now = self._now(clock)
         with self._write() as db:
-            row = self._owned(db, tenant, job_id, owner)
-            if row["state"] != "sending":
-                raise LeaseLost("O envio deste protocolo não está mais em curso.")
-            self._audit(db, job_id, outcome, owner, now, "sending")
-            self._event(db, job_id, now, "lifecycle", outcome, status="ok" if outcome == "submitted" else "failed")
-            return self._update(
-                db, job_id, now, state=outcome, receipt_ref=receipt_ref, lease_owner=None, lease_until=None
+            row = self._fenced(db, tenant, job_id, token, now, ("deleting",))
+            if outcome == "deleted":
+                return self._finish(db, row, token, "deleted", now, event="deleted", found=None)
+            if outcome == "refused":
+                previous = json.loads(row["progress_json"]).get("delete_from")
+                if previous not in _DELETABLE:
+                    raise InputError("Estado anterior à exclusão desconhecido.")
+                return self._finish(db, row, token, previous, now, event="delete_refused", found=row_issue(row))
+            return self._finish(
+                db, row, token, "needs_human", now, event="delete_uncertain", found=_RECOVERY_ISSUES["needs_human"]
             )
 
     # Recovery
 
     def recover_expired_leases(self, *, clock: Clock | None = None) -> list[tuple[str, str, str]]:
-        """Settle every job whose worker stopped renewing. Returns ``(tenant, job_id, new_state)`` of each one.
+        """Settle every job whose run stopped renewing. Returns ``(tenant, job_id, new_state)`` of each one.
 
         ``creating_remote`` becomes ``creation_ambiguous`` (a draft may exist: a person reconciles before any retry),
-        ``preparing`` becomes ``preparing_failed`` (resumable from its completed phases) and ``sending`` becomes
-        ``ambiguous`` (the receipt is checked before anything else).
+        ``queued`` and ``preparing`` become ``preparing_failed`` (resumable from the completed phases), ``sending``
+        becomes ``ambiguous`` (the receipt is checked before anything else) and ``deleting`` becomes ``needs_human``
+        (the draft may be gone).
         """
         now = self._now(clock)
         recovered = []
@@ -978,36 +1060,37 @@ class LocalFilingStore:
             ).fetchall()
             for row in rows:
                 job_id, state = row["id"], row["state"]
-                target = _EXPIRED.get(state, state)
-                if row["remote_draft_id"] is not None:
-                    self._unlock_remote(db, row["tenant"], row["portal"], row["remote_draft_id"], f"job:{job_id}")
-                changes: dict[str, object] = {"lease_owner": None, "lease_until": None}
-                if target != state:
-                    issue = _RECOVERY_ISSUES[str(target)]
-                    changes.update(
-                        state=target,
-                        issue_json=issue.model_dump_json(),
-                        progress_json=self._progress(row, current_phase=None),
+                db.execute(
+                    "delete from remote_draft_locks where tenant = ? and holder = ?",
+                    (row["tenant"], row["lease_token"]),
+                )
+                target = _EXPIRED.get(state)
+                if target is None:
+                    db.execute(
+                        "update filing_jobs set lease_owner = null, lease_token = null, lease_until = null "
+                        "where id = ?",
+                        (job_id,),
                     )
-                    self._audit(db, job_id, "lease_expired", "recovery", now, f"{state}->{target}")
-                    self._event(db, job_id, now, "lifecycle", "lease_expired", status="warning", error_code=issue.code)
-                    recovered.append((row["tenant"], job_id, target))
-                self._update(db, job_id, now, **changes)
+                    continue
+                found = _RECOVERY_ISSUES[target]
+                self._audit(db, job_id, "lease_expired", SYSTEM_ACTOR, now, f"{state}->{target}")
+                self._event(db, job_id, now, "lifecycle", "lease_expired", status="warning", error_code=found.code)
+                self._update(
+                    db,
+                    job_id,
+                    now,
+                    state=target,
+                    issue_json=found.model_dump_json(),
+                    lease_owner=None,
+                    lease_token=None,
+                    lease_until=None,
+                    progress_json=self._progress(row, current_phase=None),
+                )
+                recovered.append((row["tenant"], job_id, target))
             db.execute("delete from remote_draft_locks where lease_until <= ?", (now,))
         return recovered
 
 
-_RECOVERY_ISSUES = {
-    "creation_ambiguous": FilingIssue(
-        code="filing_creation_ambiguous",
-        retryable=False,
-        owner="user",
-        next_step="não retome; confira no portal se o rascunho foi criado e vincule-o ou descarte a tentativa.",
-    ),
-    "preparing_failed": FilingIssue(
-        code="filing_interrupted", retryable=True, owner="agent", next_step=PreparationCancelled.next_step
-    ),
-    "ambiguous": FilingIssue(
-        code="filing_ambiguous", retryable=False, owner="user", next_step=FilingAmbiguous.next_step
-    ),
-}
+def row_issue(row: sqlite3.Row) -> FilingIssue | None:
+    found = row["issue_json"]
+    return FilingIssue.model_validate_json(found) if found else None
