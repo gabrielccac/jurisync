@@ -219,3 +219,31 @@ def test_an_audit_insert_failure_rolls_back_the_job_change(store):
     assert store.filing_job("office-a", job["id"]) == job
     assert len(store.filing_audit("office-a", job["id"])) == 1
     assert store._run("pragma synchronous")[0][0] == 1
+
+
+def test_a_stale_sending_job_moves_to_ambiguous_and_a_live_one_stays(store):
+    stale, live = create(store), create(store, key="P2-key")
+    for job in (stale, live):
+        transition(store, job, "ready", draft_hash=digest(job["id"]))
+        transition(store, job, "confirmed")
+        transition(store, job, "sending")
+    sent_at = store.filing_job("office-a", live["id"])["updated"]
+    with pytest.raises(ValueError, match="vault seal"):
+        store.mark_sending_ambiguous("office-a", stale["id"], actor="P1", stale_before=sent_at + 1)
+    assert (
+        store.mark_sending_ambiguous("office-a", stale["id"], actor=actor("office-a"), stale_before=sent_at - 60)
+        is None
+    )
+    assert store.filing_job("office-a", stale["id"])["state"] == "sending"
+    store._run("update filing_jobs set updated = updated - 3600 where id = ?", stale["id"])
+    assert store.mark_sending_ambiguous("office-b", stale["id"], actor=actor("office-b"), stale_before=sent_at) is None
+
+    assert store.recover_stale_sending(sent_at - 60) == [("office-a", stale["id"])]
+    assert store.filing_job("office-a", stale["id"])["state"] == "ambiguous"
+    assert store.filing_job("office-a", live["id"])["state"] == "sending"
+    last = store.filing_audit("office-a", stale["id"])[-1]
+    assert (last["event"], last["detail"], last["actor"]) == ("ambiguous", "stale_sending", "0" * 32)
+    assert store.recover_stale_sending(sent_at - 60) == []
+    # From ambiguous, the existing reconciliation paths apply.
+    transition(store, stale, "submitted", receipt_ref=RECEIPT_REF, reconciliation="portal_receipt")
+    assert store.filing_job("office-a", stale["id"])["state"] == "submitted"

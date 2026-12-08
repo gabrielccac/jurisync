@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from jurisync.core.errors import InputError, NotFound, NotSupported
 from jurisync.core.filing import (
     CONFIRMATION_TTL_SECONDS,
+    STALE_SENDING_SECONDS,
     FilingAdapter,
     FilingAmbiguous,
     FilingAttachment,
@@ -614,3 +615,42 @@ def test_managed_confirmation_cannot_enter_sending_without_its_token(filing, dra
         store.transition_filing_job(draft.tenant, draft_id, "sending", actor=actor)
     worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
     assert store.filing_job(draft.tenant, draft_id)["confirmation_ref"] is None
+
+
+class WorkerDied(BaseException):
+    """The process stops in the middle of a submit: no outcome is recorded."""
+
+
+def test_a_submit_that_never_recorded_its_outcome_leaves_sending_after_the_grace_period(filing, draft):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    adapter.submit_error = WorkerDied()
+    with pytest.raises(WorkerDied):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "sending"
+    adapter.receipts.clear()
+    adapter.receipt_missing = True
+    # A recent sending may still be in flight: it stays and the lookup stays inconclusive.
+    assert worker.recover_stale_sending(draft_id, draft, subject=draft.user) == "sending"
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) is None
+    with pytest.raises(InputError):
+        worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
+
+    later = service(filing, clock=lambda: time.time() + STALE_SENDING_SECONDS + 1)
+    with pytest.raises(PermissionError):
+        later.recover_stale_sending(draft_id, draft, subject="p2")
+    assert later.check_receipt(draft_id, draft, subject=draft.user) == "not_submitted"
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "ambiguous"
+    assert later.recover_stale_sending(draft_id, draft, subject=draft.user) == "ambiguous"
+    events = store.filing_audit(draft.tenant, draft_id)
+    assert [(row["event"], row["detail"]) for row in events[-2:]] == [
+        ("sending", "confirmed"),
+        ("ambiguous", "stale_sending"),
+    ]
+    assert events[-1]["actor"] == store.filing_job(draft.tenant, draft_id)["user"]
+    with pytest.raises(FilingAmbiguous):
+        later.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    later.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "failed"
+    assert adapter.calls.count("submit") == 1

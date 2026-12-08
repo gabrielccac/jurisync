@@ -88,6 +88,9 @@ TOOL_CODES = frozenset(
         # default, captcha, password, receipt, access limit, timeout, rate) and the PJe ciência check.
         "flow_required", "captcha_required", "password_required", "receipt_required", "access_limit",
         "portal_timeout", "rate_limited", "results_changed", "ciencia_unchecked",
+        # The background filing core (``core.filing``): its issue codes.
+        "filing_needs_human", "filing_interrupted", "filing_lease_lost", "filing_creation_ambiguous",
+        "filing_ambiguous", "filing_incomplete",
     }
 )  # fmt: skip
 OWN_CODES = frozenset(

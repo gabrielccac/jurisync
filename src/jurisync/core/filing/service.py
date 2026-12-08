@@ -1,7 +1,5 @@
 """Portal-neutral filing in an existing process, backed by the hosted filing job store."""
 
-import hashlib
-import json
 import logging
 import math
 import re
@@ -9,119 +7,28 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Callable, Mapping
-from typing import Annotated, Literal, Protocol
+from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from pydantic import SecretStr
 
-from jurisync.core.errors import InputError, NotFound, NotSupported, PortalError
+from jurisync.core.errors import InputError, NotFound, NotSupported
+from jurisync.core.filing.models import (
+    CONFIRMATION_TTL_SECONDS,
+    FilingAdapter,
+    FilingAmbiguous,
+    FilingConfirmation,
+    FilingDraft,
+    FilingPermission,
+    FilingReceipt,
+    FilingRejected,
+    filing_author_message,
+)
 
-NonEmptyText = Annotated[str, StringConstraints(pattern=r"\S")]
-Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-OpaqueId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
-PositiveCount = Annotated[int, Field(gt=0)]
-
-CONFIRMATION_TTL_SECONDS = 300
+# A submit that has not recorded an outcome after this long is treated as interrupted: the job leaves ``sending`` for
+# ``ambiguous``, where a receipt lookup or the lawyer's attestation settles it. Portals answer a submit in seconds.
+STALE_SENDING_SECONDS = 900
 _TOKEN = re.compile(r"([0-9]{1,12})\.[0-9a-f]{32}")
 log = logging.getLogger(__name__)
-
-
-def filing_author_message(tenant: str, subject: str) -> str:
-    return f"filing-user:{tenant}:{subject}"
-
-
-class _FilingModel(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
-
-
-class FilingAttachment(_FilingModel):
-    artifact_id: NonEmptyText
-    sha256: Sha256
-    pages: PositiveCount
-
-
-class FilingDraft(_FilingModel):
-    """A snapshot to review. The workflow supplies the canonical process number for the portal."""
-
-    tenant: NonEmptyText
-    user: NonEmptyText
-    portal: NonEmptyText
-    court: NonEmptyText
-    process_number: NonEmptyText
-    filing_type: NonEmptyText
-    attachments: Annotated[tuple[FilingAttachment, ...], Field(min_length=1)]
-
-    @property
-    def draft_hash(self) -> str:
-        """Hash the ordered content with unambiguous field boundaries."""
-        content = [self.process_number, self.court, self.filing_type, [item.sha256 for item in self.attachments]]
-        return hashlib.sha256(
-            json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
-
-
-class FilingCapabilities(_FilingModel):
-    """Limits per attachment and signing methods accepted when a signature is mandatory."""
-
-    filing_types: Annotated[tuple[NonEmptyText, ...], Field(min_length=1)]
-    max_attachment_bytes: PositiveCount | None = None
-    max_attachment_pages: PositiveCount | None = None
-    required_signatures: tuple[Literal["A1", "A3"], ...] = ()
-
-
-class FilingConfirmation(_FilingModel):
-    draft_id: OpaqueId
-    draft_hash: Sha256
-    confirmation_token: SecretStr
-    expires_at: PositiveCount  # Unix time in seconds.
-
-
-class FilingReceipt(_FilingModel):
-    model_config = ConfigDict(revalidate_instances="always")
-
-    draft_id: OpaqueId
-    receipt_ref: OpaqueId
-    protocol_number: NonEmptyText
-
-
-class FilingRejected(PortalError):
-    """The portal definitively did not accept the filing."""
-
-
-class FilingAmbiguous(PortalError):
-    """The portal may have accepted the filing."""
-
-    next_step = "consulte o recibo ou confira o protocolo no portal antes de qualquer nova tentativa."
-
-
-class FilingAdapter(Protocol):
-    """Bind each draft_id to this exact snapshot. Preparation and attachment must tolerate retries and races.
-
-    Resolve artifacts in the draft's tenant and verify their bytes, size, page counts, order and signing requirements.
-    Only submit may finalize a filing. It must ensure the snapshot still matches and send it once, without retrying.
-    """
-
-    @property
-    def capabilities(self) -> FilingCapabilities: ...
-
-    def prepare_draft(self, draft_id: str, draft: FilingDraft) -> None: ...
-
-    def attach_documents(self, draft_id: str, draft: FilingDraft) -> None: ...
-
-    def verify_draft(self, draft_id: str, draft: FilingDraft) -> bool:
-        """Read-only check that the exact bound snapshot is ready to submit."""
-        ...
-
-    def submit(self, draft_id: str, draft: FilingDraft) -> FilingReceipt:
-        """Raise FilingRejected only if there is definitive evidence the filing was not accepted."""
-        ...
-
-    def check_receipt(self, draft_id: str, draft: FilingDraft) -> FilingReceipt | Literal["not_submitted"] | None:
-        """Look up this exact draft. Use not_submitted only with definitive portal evidence; None means inconclusive."""
-        ...
-
-
-class FilingPermission(Protocol):
-    def __call__(self, *, tenant: str, user: str, portal: str) -> bool: ...
 
 
 class _FilingStore(Protocol):
@@ -164,6 +71,10 @@ class _FilingStore(Protocol):
         clock: Callable[[], float] = time.time,
     ) -> Mapping[str, object]: ...
 
+    def mark_sending_ambiguous(
+        self, tenant: str, job_id: str, *, actor: str, stale_before: float
+    ) -> Mapping[str, object] | None: ...
+
 
 class _FilingVault(Protocol):
     @property
@@ -189,12 +100,14 @@ class FilingService:
         *,
         can_file: FilingPermission | None = None,
         clock: Callable[[], float] = time.time,
+        stale_sending_seconds: float = STALE_SENDING_SECONDS,
     ) -> None:
         self._store = store
         self._vault = vault
         self._adapters = dict(adapters)
         self._can_file = can_file
         self._clock = clock
+        self._stale_sending_seconds = stale_sending_seconds
 
     def _authorize(self, draft: FilingDraft, subject: str) -> str:
         if (
@@ -405,7 +318,7 @@ class FilingService:
     ) -> FilingReceipt | Literal["not_submitted"] | None:
         """Look up a receipt and persist positive evidence for a sending or ambiguous job."""
         actor = self._authorize(draft, subject)
-        job = self._job(draft_id, draft)
+        job = self._unstick_sending(self._job(draft_id, draft), draft, actor)
         if job["state"] not in ("sending", "ambiguous", "submitted"):
             raise InputError("O envio deste rascunho não foi iniciado ou foi recusado.")
         receipt = self._adapter(draft).check_receipt(draft_id, draft)
@@ -444,3 +357,25 @@ class FilingService:
             reconciliation="human_not_submitted",
             permission_subject=subject,
         )
+
+    def _unstick_sending(self, job: Mapping[str, object], draft: FilingDraft, actor: str) -> Mapping[str, object]:
+        """Move a submit that never recorded its outcome (the worker died) from ``sending`` to ``ambiguous``."""
+        updated = job["updated"]
+        if job["state"] != "sending" or not isinstance(updated, int | float):
+            return job
+        stale_before = self._clock() - self._stale_sending_seconds
+        if updated > stale_before:
+            return job
+        moved = self._store.mark_sending_ambiguous(draft.tenant, str(job["id"]), actor=actor, stale_before=stale_before)
+        if moved is not None:
+            log.warning("filing submit without outcome moved to ambiguous")
+            return moved
+        return self._job(str(job["id"]), draft)
+
+    def recover_stale_sending(self, draft_id: str, draft: FilingDraft, *, subject: str) -> str:
+        """Release a job stuck in ``sending`` into ``ambiguous`` once the submit is surely no longer running.
+
+        Returns the job's state. A recent ``sending`` stays as it is: the submit may still be in flight.
+        """
+        actor = self._authorize(draft, subject)
+        return str(self._unstick_sending(self._job(draft_id, draft), draft, actor)["state"])

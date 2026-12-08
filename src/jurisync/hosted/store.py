@@ -241,6 +241,8 @@ FILING_PREVIOUS_STATE = {
     "ambiguous": "sending",
     "failed": "sending",
 }
+# The audit actor of a transition the server makes on its own (a submit that never recorded its outcome).
+FILING_SYSTEM_ACTOR = "0" * 32
 FILING_CONFLICTS = (
     "select distinct state from filing_jobs where tenant = ? and portal = ? and draft_hash = ? "
     "and idempotency_key <> ? and state in ('confirmed', 'sending', 'ambiguous', 'submitted')"
@@ -738,6 +740,43 @@ class Store:
                     (job_id, actor, now),
                 )
             return self._filing_summary(saved[0])
+
+    def mark_sending_ambiguous(
+        self, tenant: str, job_id: str, *, actor: str, stale_before: float
+    ) -> dict[str, Any] | None:
+        """Move a job left in ``sending`` since before ``stale_before`` to ``ambiguous``, audited as ``stale_sending``.
+
+        Returns the updated job, or None when it is not (or no longer) a stale ``sending``: a live submit keeps its state.
+        """
+        if not FILING_REFERENCE.fullmatch(actor):
+            raise ValueError("Filing actor reference must be a vault seal")
+        with self._filing_write() as db:
+            saved = db.execute(
+                "update filing_jobs set state = 'ambiguous', updated = ? "
+                "where tenant = ? and id = ? and state = 'sending' and updated <= ? returning *",
+                (time.time(), tenant, job_id, stale_before),
+            ).fetchall()
+            if not saved:
+                return None
+            db.execute(
+                "insert into filing_audit (job_id, event, actor, at, detail) "
+                "values (?, 'ambiguous', ?, ?, 'stale_sending')",
+                (job_id, actor, saved[0]["updated"]),
+            )
+            return self._filing_summary(saved[0])
+
+    def recover_stale_sending(self, stale_before: float) -> list[tuple[str, str]]:
+        """Sweep every office for submits that never recorded an outcome. Returns ``(tenant, job_id)`` of each one moved."""
+        rows = self._read(
+            "select tenant, id from filing_jobs where state = 'sending' and updated <= ? order by updated", stale_before
+        )
+        return [
+            (row["tenant"], row["id"])
+            for row in rows
+            if self.mark_sending_ambiguous(
+                row["tenant"], row["id"], actor=FILING_SYSTEM_ACTOR, stale_before=stale_before
+            )
+        ]
 
     def filing_audit(self, tenant: str, job_id: str) -> list[dict[str, Any]]:
         rows = self._read(
