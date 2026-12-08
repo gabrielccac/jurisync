@@ -9,6 +9,7 @@ from pypdf import PdfWriter
 from starlette.requests import Request
 from starlette.testclient import TestClient
 
+from jurisync.core import artifacts
 from jurisync.hosted import app as hosted
 from jurisync.hosted.app import DEV_FLAG, REQUIRE_RESOURCE_FLAG, build_app
 
@@ -167,7 +168,9 @@ class ArtifactRoutesTest(OfficeCase):
                         self.assertEqual(client.post(PATH, content=self.data, headers=other).status_code, other_status)
                     finally:
                         resume.set()
-                    self.assertEqual(upload.result(timeout=5).status_code, 201)
+                    # The resumed upload still runs the real PDF validation child, bounded by its own deadline.
+                    result = upload.result(timeout=artifacts.PDF_VALIDATION_TIMEOUT + 5)
+                    self.assertEqual(result.status_code, 201)
                 reached.clear()
                 resume.clear()
 
