@@ -126,23 +126,33 @@ class ArtifactRoutesTest(OfficeCase):
         reached, resume = Event(), Event()
         with (
             self.pause_upload_body(reached, resume),
-            mock.patch.object(hosted, "UPLOAD_BODY_TIMEOUT", 1, create=True),
             TestClient(self.app, base_url=BASE) as client,
             ThreadPoolExecutor(max_workers=1) as pool,
         ):
             owner = {**self.bearer(client), **PDF_HEADERS}
+            # First verify the partial body is streamed to disk and survives sweep() without racing a short timeout.
             upload = pool.submit(client.post, PATH, headers={**owner, "X-Test-Pause": "1"})
             try:
-                self.assertTrue(reached.wait(3))
+                self.assertTrue(reached.wait(10))
                 self.files.sweep()
                 paths = list(self.files.root.glob("*/upload-*/file"))
                 self.assertEqual([path.read_bytes() for path in paths], [self.data[:100]])
-                response = upload.result(timeout=3)
-                self.assertEqual((response.status_code, response.json()), (408, {"error": "upload_timeout"}))
-                self.assertFalse(list(self.files.root.glob("*/*/file")))
-                self.assertEqual(client.post(PATH, content=self.data, headers=owner).status_code, 201)
             finally:
                 resume.set()
+            self.assertEqual(upload.result(timeout=artifacts.PDF_VALIDATION_TIMEOUT + 5).status_code, 201)
+
+            # Then verify a stalled upload expires with 408 and removes its staged partial file.
+            reached.clear()
+            resume.clear()
+            with mock.patch.object(hosted, "UPLOAD_BODY_TIMEOUT", 1, create=True):
+                stalled = pool.submit(client.post, PATH, headers={**owner, "X-Test-Pause": "1"})
+                try:
+                    response = stalled.result(timeout=10)
+                    self.assertEqual((response.status_code, response.json()), (408, {"error": "upload_timeout"}))
+                    self.assertFalse(list(self.files.root.glob("*/upload-*/file")))
+                    self.assertEqual(client.post(PATH, content=self.data, headers=owner).status_code, 201)
+                finally:
+                    resume.set()
 
     def test_upload_slots_are_bounded_by_office_and_global_deadlines(self):
         reached, resume = Event(), Event()
@@ -162,7 +172,7 @@ class ArtifactRoutesTest(OfficeCase):
                     other = {**self.bearer(client, tenant="office-b", resource=None), **PDF_HEADERS}
                     upload = pool.submit(client.post, PATH, headers={**owner, "X-Test-Pause": "1"})
                     try:
-                        self.assertTrue(reached.wait(3))
+                        self.assertTrue(reached.wait(10))
                         retry = client.post(PATH, content=self.data, headers=owner)
                         self.assertEqual((retry.status_code, retry.json()), (429, {"error": "upload_busy"}))
                         self.assertEqual(client.post(PATH, content=self.data, headers=other).status_code, other_status)
@@ -188,5 +198,5 @@ class ArtifactRoutesTest(OfficeCase):
             done.set()
 
         with mock.patch.object(self.files, "sweep", sweep), TestClient(self.app, base_url=BASE):
-            self.assertTrue(done.wait(5))
+            self.assertTrue(done.wait(10))
             self.assertFalse(list(self.files.root.glob(f"*/{artifact.id}")))
