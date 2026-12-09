@@ -69,15 +69,31 @@ def row_of(area: Tag, grid: str, index: int) -> Tag | None:
     return rows[0] if len(rows) == 1 else None
 
 
-def selected_cnpjs(html: str, lookup: str, grid: str, index: int) -> list[str]:
-    """The CNPJs the selection's answer shows in the lookup's region, the list's other rows aside."""
-    area = BeautifulSoup(str(region(html, lookup)), "html.parser")
-    table = area.find("table", id=grid)
-    if isinstance(table, Tag):
-        for row in data_rows(table):
-            if row_index(row, grid) != index:
-                row.decompose()
-    return cnpjs_in(area.get_text(" ", strip=True))
+CHECKED = re.compile(r"/radio-button_16x16\.png$")
+UNCHECKED = re.compile(r"/radio-button-uncheck_16x16\.png$")
+
+
+def selection_shows(html: str, lookup: str, grid: str, index: int, cnpj: str) -> bool:
+    """Whether the selection's answer marks exactly the chosen row, and that row shows the body's CNPJ alone.
+
+    TRF5 (live run, 12/2026) answers the selection with the result rows again, each with a radio icon: the chosen
+    one ``radio-button_16x16.png``, the others ``radio-button-uncheck_16x16.png``; the CNPJ appears only in its row.
+    A row without one of the two icons, a second marked row or another CNPJ in the marked row proves nothing."""
+    rows: dict[int, Tag] = {}
+    for tr in region(html, lookup).find_all("tr"):
+        at = row_index(tr, grid)
+        if at is not None and at not in rows:  # the outer row first: its cells hold the inner tables
+            rows[at] = tr
+    marked = []
+    for at, tr in rows.items():
+        icons = [str(img.get("src") or "") for img in tr.find_all("img")]
+        checked = [src for src in icons if CHECKED.search(src)]
+        unchecked = [src for src in icons if UNCHECKED.search(src)]
+        if len(checked) + len(unchecked) != 1:
+            return False
+        if checked:
+            marked.append(at)
+    return marked == [index] and cnpjs_in(rows[index].get_text(" ", strip=True)) == [cnpj]
 
 
 def lookup_slider(grid: Tag, lookup: str) -> LookupSlider | None:
@@ -178,9 +194,8 @@ class PartiesStep:
         # did (posting the region's fields as well got HTTP 404 on TRF5, 12/2026), and the slider on the row's page.
         posted = {**fields, **self._lookup_page}
         html = t.submit(t.update_url, posted, links[0], read=True)
-        # The selection must show this body's CNPJ, and no other (rows of the list other than the chosen one aside),
-        # before anything is written.
-        if selected_cnpjs(html, lookup, grid, index) != [body.cnpj]:
+        # The selection must mark the chosen row, and that row must show this body's CNPJ, before anything is written.
+        if not selection_shows(html, lookup, grid, index, body.cnpj):
             raise RuntimeError("PJe did not show the selected public body's CNPJ before Inserir")
         insert = jsf.field(region(html, lookup), "btnInserirOrgPub")
         t.submit(t.update_url, posted, insert, read=False)

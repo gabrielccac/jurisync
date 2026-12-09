@@ -415,7 +415,8 @@ def test_live_a_listed_body_without_a_cnpj_is_skipped_not_unreadable(server, art
     # TRF5 (live run, 12/2026): the "inss" lookup lists, on its second page, a body registered without a CNPJ.
     paged_bodies(server)
     server.body_result_extra = (
-        '<tr class="rich-table-row"><td class="rich-table-cell" id="{grid}:9:j_id3054"></td>'
+        '<tr class="rich-table-row"><td class="rich-table-cell" id="{grid}:9:j_id3054">'
+        '<img src="/pje/img/jbpm/radio-button-uncheck_16x16.png"/></td>'
         '<td class="rich-table-cell" id="{grid}:9:c1">ÓRGÃO FICTÍCIO SEM CNPJ</td></tr>'
     )
     runner = runner_for(store, adapter_for(server, artifacts))
@@ -423,6 +424,31 @@ def test_live_a_listed_body_without_a_cnpj_is_skipped_not_unreadable(server, art
     assert status.state == "ready", status.issue
     assert [body["cnpj"] for body in server.drafts[status.remote_draft_id].passive] == [INSS[1]]
     runner.shutdown()
+
+
+def test_live_the_selection_is_proven_by_the_marked_row_only(server, artifacts, store):
+    # TRF5 (live run, 12/2026): the selection answer repeats the rows; only the chosen one has the checked radio icon.
+    from jurisync.connectors.pje.filing.parties import selection_shows
+
+    grid = "f:orgaoPublicoList"
+
+    def row(at, icon, cnpj):
+        return (
+            f'<tr class="rich-table-row"><td id="{grid}:{at}:a"><img src="/pje/img/jbpm/{icon}_16x16.png"/></td>'
+            f'<td id="{grid}:{at}:b">{cnpj}</td></tr>'
+        )
+
+    def answer(*rows):
+        return f'<div id="f:x"><table id="{grid}"><tbody>{"".join(rows)}</tbody></table></div>'
+
+    other, inss = "00.000.000/0000-01", "29.979.036/0001-40"
+    good = answer(row(0, "radio-button-uncheck", other), row(1, "radio-button", inss))
+    assert selection_shows(good, "f", grid, 1, "29979036000140")
+    assert not selection_shows(good, "f", grid, 0, "29979036000140")  # another row is the marked one
+    two = answer(row(0, "radio-button", other), row(1, "radio-button", inss))
+    assert not selection_shows(two, "f", grid, 1, "29979036000140")
+    unmarked = answer(row(0, "radio-button-uncheck", other), row(1, "radio-button-uncheck", inss))
+    assert not selection_shows(unmarked, "f", grid, 1, "29979036000140")
 
 
 def test_diagnostics_keep_the_inconclusive_answer_sanitized(server, artifacts, store, monkeypatch, tmp_path):

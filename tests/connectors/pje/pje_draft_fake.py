@@ -662,7 +662,8 @@ class FakeSession:
             rows += (
                 f'<tr class="rich-table-row"><td class="rich-table-cell" id="{grid}:{index}:j_id3054">'
                 f'<div id="{grid}:{index}:radionButtonOrgao"><a href="#" id="{grid}:{index}:j_id3058" '
-                f'onclick="{pick}"><img src="/pje/img/radio.png"/></a></div></td>'
+                f'onclick="{pick}"><img src="/pje/img/jbpm/{"radio-button" if selected == index else "radio-button-uncheck"}'
+                '_16x16.png"/></a></div></td>'
                 f'<td class="rich-table-cell" id="{grid}:{index}:c1">{name}</td>'
                 f'<td class="rich-table-cell" id="{grid}:{index}:c2">Órgão público</td>'
                 f'<td class="rich-table-cell" id="{grid}:{index}:c3">{cnpj_text(cnpj)}</td></tr>'
