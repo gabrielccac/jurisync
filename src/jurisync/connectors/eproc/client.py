@@ -262,7 +262,7 @@ def authenticate(portal):
     if certificate:
         from jurisync.core import a3 as token
 
-        token.require_local()
+        token.require_ready()
     if certificate and not (config.env("USERNAME") and config.env("PASSWORD")):
         from jurisync.connectors.eproc import a3
 

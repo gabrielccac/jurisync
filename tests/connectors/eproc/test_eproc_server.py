@@ -137,6 +137,7 @@ class EprocServerTest(unittest.TestCase):
         self.assertEqual(
             {name: tool.annotations.read_only_hint for name, tool in listed.items()},
             {
+                "eproc_verify_a3_code": True,
                 "eproc_list_intimacoes": True,
                 "eproc_get_counters": True,
                 "eproc_list_audiencias": True,

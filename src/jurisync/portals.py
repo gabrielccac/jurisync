@@ -192,11 +192,17 @@ PORTALS = {
             "trf5-legacy", "pje", "TRF5", "2g", "pje.trf5.jus.br", "/pje/", "certificate_totp", "TRF5_LEGACY",
             legacy_env_prefixes=("PJE_TRF5_LEGACY", "PJE_TRF5"), region="05", guess_by_number=False, flavor="pje1x",
         ),
-        # TJAP is a state court (CNJ J=8, TR=03) served by the PDPJ PJe under /1g/; login goes through the
-        # same Keycloak SSO as the federal courts (realm "pje", client "pje-tjap-1g").
+        # TJAP is a state court (CNJ J=8, TR=03) served by the PDPJ PJe on one host, the instances told apart by the
+        # path (/1g/, /2g/); login goes through the same Keycloak SSO as the federal courts (realm "pje", clients
+        # "pje-tjap-1g" and "pje-tjap-2g"). An appeal keeps its number, so only the customer's setup or a link path
+        # picks the 2G.
         Portal(
             "tjap-1g", "pje", "TJAP", "1g", "pje.tjap.jus.br", "/1g/", "password_totp", "TJAP_1G",
             region="03", justice="8",
+        ),
+        Portal(
+            "tjap-2g", "pje", "TJAP", "2g", "pje.tjap.jus.br", "/2g/", "password_totp", "TJAP_2G",
+            region="03", justice="8", guess_by_number=False,
         ),
         # TJPE (CNJ J=8, TR=17) serves both instances on one cloud host, told apart by the path (/1g/, /2g/), with
         # the same Keycloak SSO (clients "pje-tjpe-1g-cloud" and "pje-tjpe-2g-cloud"). An appeal keeps its number.
@@ -420,7 +426,7 @@ PORTALS = {
                region="04", justice="8", guess_by_number=False, flavor="esaj-cas"),
         # Tucujuris: TJAP's own system (CNJ J=8, TR=03), a Knockout SPA over a JSON API at /api/ behind Cloudflare.
         # Login is user + password, then the authenticator code; advogados log in with OAB number + seccional
-        # ("1234AP"), other profiles with CPF digits or e-mail. TJAP also runs a PJe (tjap-1g) whose numbers have the
+        # ("1234AP"), other profiles with CPF digits or e-mail. TJAP also runs a PJe (tjap-1g, tjap-2g) whose numbers have the
         # same shape, so a number alone never points here; only a tucujuris.tjap.jus.br link does.
         Portal("tjap-tucujuris", "tucujuris", "TJAP", "1g", "tucujuris.tjap.jus.br", "/", "password_totp",
                "TJAP_TUCUJURIS", region="03", justice="8", guess_by_number=False),

@@ -91,6 +91,8 @@ TOOL_CODES = frozenset(
         # The background filing core (``core.filing``): its issue codes.
         "filing_needs_human", "filing_interrupted", "filing_lease_lost", "filing_creation_ambiguous",
         "filing_ambiguous", "filing_incomplete", "filing_delete_uncertain", "filing_snapshot_mismatch",
+        # The Certisign cloud A3 the server signs (``core.remoteid``): no session open, or a refused authorisation.
+        "a3_code_required", "a3_refused",
     }
 )  # fmt: skip
 OWN_CODES = frozenset(

@@ -22,6 +22,8 @@ class Connector:
     settings: tuple = ()  # other variables of that service an office may set
     device: str = ""  # the one of them the service only gives once the client passes a code (ADVBOX device id)
     local_only_tools: frozenset = frozenset()  # tools that only work on the office's computer
+    # Tools offered only to an office whose Certisign cloud A3 the server signs (``core.remoteid.enabled``).
+    cloud_a3_tools: frozenset = frozenset()
     write_grant: str = ""  # variable that controls whether the office sees and calls the writes
     write_tools: frozenset = frozenset()  # the tools that grant opens
     write_default: bool = False
@@ -79,8 +81,9 @@ CONNECTORS = {
                     "pje_search_pending_drafts",
                 }
             ),
+            cloud_a3_tools=frozenset({"pje_verify_a3_code"}),
         ),
-        Connector("eproc", "Eproc", group=COURTS),
+        Connector("eproc", "Eproc", group=COURTS, cloud_a3_tools=frozenset({"eproc_verify_a3_code"})),
         Connector("esaj", "e-SAJ", group=COURTS),
         Connector("projudi", "Projudi", group=COURTS),
         Connector("stj", "STJ", group=COURTS),

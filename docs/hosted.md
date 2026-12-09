@@ -110,7 +110,8 @@ stay for older setups.
   cannot set them. The vault key is also read from `$CREDENTIALS_DIRECTORY/JURISYNC_VAULT_KEY`.
 - A3 tokens (`*_A3_PIN`, `PJE_AUTH`/`EPROC_AUTH`/`<PREFIX>_AUTH` set to `a3`) and `PJE_ALLOW_DRAFT_WRITES` are
   dropped on every import: they never reach a vault entry. Any other `<PREFIX>_AUTH` is a login route the server can
-  take (`TJMG_JPE_2G_AUTH=certificado`) and is stored with the portal's settings.
+  take (`TJMG_JPE_2G_AUTH=certificado`) and is stored with the portal's settings. The one exception is an office
+  that opts in to its Certisign cloud A3 on the server (below): its `PJE_A3_PIN` goes to its vault.
 - `serve` refuses to start while an office's customer profile (`portals.toml`) is missing from
   `JURISYNC_CUSTOMERS_DIR`: the profile pins per-portal methods and settings, and without it the server would try
   another login.
@@ -274,6 +275,33 @@ entry and users are deleted if an earlier hosted setup left any, and no credenti
 `portal list` show "só local: <reason>"; `tools/list` is empty for it and any call answers that the office uses its
 local install. `user add`, `secrets import-bundle` and `tenant connectors` refuse it. `tenant add <id> --local
 "<reason>"` creates one by hand. Removing the `[hosted]` table and running export/apply again makes it hosted.
+
+### Certisign cloud A3 on the server (opt-in)
+
+A physical A3 token never logs in from the server. Certisign's cloud A3 (RemoteID) can: the server signs with
+RemoteID-linux (`core.remoteid`, an unofficial GPLv3 client), installed for the service's user and signed in once to
+the office's Certisign account (`remoteid entrar`). An office opts in, in its committed `settings.toml`:
+
+```toml
+[hosted]
+a3 = "remoteid"
+```
+
+with `PJE_A3_MODULE = "certisign"` in `portals.toml` `[env].set`, and `PJE_A3_PIN` (the certificate's PIN) and
+`PJE_A3_CERT` (its serial, as `remoteid estado` lists it) in its `.env`. The server, never the vault, turns it on for
+that office (`PJE_A3_HOSTED`); `JURISYNC_REMOTEID_BIN` names the executable when `remoteid` is not on the PATH.
+
+- Only Eproc A3 portals are hosted: RemoteID-linux signs SHA-256 only, and the PJe SSO challenge is MD5. `provision
+  export` lists the PJe ones as skipped with that reason.
+- A login needs a RemoteID session (about 15 minutes), opened with the PIN and the 6-digit e-Token code of the
+  Certisign app. Without one a read answers `a3_code_required` before contacting the portal; the user reads the code
+  to the agent, which calls `eproc_verify_a3_code` (offered to opted-in offices only), then repeats the read. The
+  operator can do the same on the server: `jurisync-hosted a3 autorizar <office>` (the code is typed, never echoed),
+  and `jurisync-hosted a3 estado <office>`.
+- A refused PIN or code is never retried, and Certisign's answer does not say which one was wrong: the office answers
+  `a3_refused` until the operator checks the PIN in the vault and runs `jurisync-hosted a3 liberar <office>`.
+- RemoteID asks the certificate's PIN where it asks the account password; the server runs it without a session bus,
+  so it never sends the account password kept in a keyring as the PIN.
 
 ## Pilot runbook
 

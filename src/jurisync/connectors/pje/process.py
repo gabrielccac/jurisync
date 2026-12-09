@@ -86,7 +86,7 @@ def authenticate(portal):
         from jurisync.connectors.pje.auth.certificate import a3_cert_login
         from jurisync.core import a3
 
-        a3.require_local()
+        a3.require_ready()
         session, response = a3_cert_login(portal), None
     elif method == "certificate_totp":
         from jurisync.connectors.pje.auth.certificate import cert_login
@@ -386,7 +386,7 @@ def main():
     )
     parser.add_argument(
         "--portal",
-        choices=("trf1-1g", "trf1-2g", "trf3-1g", "trf5-1g", "trf5-2g", "tjap-1g", "tjpe-1g", "tjpe-2g"),
+        choices=("trf1-1g", "trf1-2g", "trf3-1g", "trf5-1g", "trf5-2g", "tjap-1g", "tjap-2g", "tjpe-1g", "tjpe-2g"),
         required=True,
     )
     parser.add_argument("--process-number", required=True)
