@@ -32,7 +32,20 @@ write raises) and is the only way to `ready`. Capabilities are `draft_only`: no 
 
 Rules the steps keep:
 
-- **Creation.** `reserve_remote_creation` is committed right before **Incluir**; the `idProcesso` of PJe's answer is
+- **New logins.** Creating a draft, reopening one by its locator and confirming a deletion each need a session in
+  which no draft was selected: a new login with the same method and account as the run's session (`fresh_like`),
+  made directly, not through the session pool (the run already holds its portal's pooled session). The login
+  functions record on the session the method used and, for an A1, its holder's CPF (`auth.record`); a session
+  restored from the cookie cache records none and is assumed to be of the configured method (the cache is keyed by
+  account). Without such an opener nothing is created or deleted.
+- **Creation.** **Incluir** is pressed only in a new login where no draft page nor Não Protocolados was requested.
+  That conversation can show only the draft its Incluir created, so its page is taken as that draft
+  (`PjeTransport.born_of`), even without `ca`, until the author's CPF search finds its row; any other conversation
+  needs the `ca` token or a page that names the ID. Incluir's answer is taken only from that POST, only as a 200 whose
+  `Location` header and `Location` meta name the same `update.seam` of the portal, with one numeric `idProcesso` and
+  an `id` equal to it; a login page or an error page (`error.seam`, `errorUnexpected.seam`) anywhere in it, the body
+  of a 200 included, refuses it. Anywhere else a `Location` header is a redirect and refused.
+  `reserve_remote_creation` is committed right before **Incluir**; the `idProcesso` of PJe's answer is
   bound right after it, before any other request, and only if the URL is this portal's `update.seam` with one numeric
   ID. A lost answer leaves the job `creation_ambiguous` (the local checkpoint keeps `creating: true`): nothing creates
   a second draft until a person checks Não Protocolados.
@@ -59,10 +72,11 @@ Rules the steps keep:
   subject removed by hand, say), stops before any write on a conflict, and always ends with `verify`.
 - **Identity.** Each party row is read field by field (`NAME - [OAB UF000 -] CPF|CNPJ: number (ROLE)`): the author
   is the row with its CPF, its whole normalized name and an author's role (an attorney or a homonym never counts); the
-  attorney by CPF, whole name, OAB and the ADVOGADO role; a public body by CNPJ and role. PJe adds by itself, to the
+  attorney by CPF, whole name, OAB and the ADVOGADO role; a public body by CNPJ and role. The author's row must show
+  the reviewed role itself (`AUTOR` by default), not any author role; a passive body's row its reviewed role (`RÉU`). PJe adds by itself, to the
   active pole, the lawyer whose certificate logged in (an ADVOGADO row with OAB and that CPF; live run, 12/2026): one
-  such row is expected only when the run knows the CPF of the A1 holder it logs in with (`core.certificate`, local
-  runs whose login is the A1); otherwise, or with a second such row, the pole is `needs_review`. An address is reused only
+  such row is expected only when the session records an A1 login and that holder's CPF (`auth.record`); a password
+  or A3 login, or a session from the cache, proves no holder, and the row (or a second one) is `needs_review`. An address is reused only
   with the same CEP *and* number; a priority counts only in the priority grid. `verify` compares whole sets: an extra
   subject, party or priority is `needs_review`.
 - **Fail closed until proven live.** Whatever depends on PJe behaviour not yet observed live refuses instead of
@@ -72,7 +86,9 @@ Rules the steps keep:
   reopened by its locator only in a brand-new session; each PDF is followed by a new read of the list.
 - **Partial lists.** A grid is read from its own rows only (PJe nests modal tables inside the action cells): a data
   row that cannot be read, a visible datascroller (a hidden one, `display: none`, means one page) or a count that does
-  not match the rows read makes the list inconclusive (subjects, parties, priorities, documents, Não Protocolados): the
+  not match the rows read makes the list inconclusive. A grid that is not rendered at all is not an empty one: a pole
+  or the priority area counts as empty only with its grid rendered without rows, or a message saying so ("Nenhum
+  registro encontrado") (subjects, parties, priorities, documents, Não Protocolados): the
   run stops resumably (`portal_unavailable`) and nothing is called verified. Party rows are read from their data cell;
   the text after the role (the party's representation) is not part of its identity.
 - **Documents.** They come from `ArtifactRef`s resolved in the filing's tenant (`core.artifacts`); the bytes checked
@@ -84,7 +100,9 @@ Rules the steps keep:
   that name, its type and description, one row per item and one item per row, in the manifest's order; a PDF on the
   draft that the manifest lacks, a wrong type, a duplicate, a row two items claim or another order is `needs_human`.
   A round stops at the first row that fails, including a save PJe answers with HTTP 200 and a validation message, and
-  reads the list again before sending anything else. The Informativo grid shows each document's Id and, in its
+  reads the list again before sending anything else. A saved supporting PDF keeps its row in the upload area (live run,
+  12/2026): before a supporting PDF is sent, the upload area's rows must be, one for one, the supporting rows of the
+  complete document list (the main petition once, aside); any other state stops before anything is sent. The Informativo grid shows each document's Id and, in its
   download link, a 40-hex `numeroDocumento`; its meaning is not confirmed. Bytes count as proven only when that value
   is the SHA-1 of the document's bytes; otherwise the name is limited evidence and `verify` records
   `hash_unverifiable`. Answers are ISO-8859-1; the client decodes by the declared charset.
@@ -100,13 +118,23 @@ Rules the steps keep:
 - **Deletion.** It needs the author's CPF (the search filter) and full name. The search must be complete and list the
   draft exactly once, its link naming exactly the ID and its active pole being the author's whole name. The run then
   goes back to that row's page (the Remover is indexed by the row's position on the page shown and carries that page's
-  `firstResult`/`page`) and takes the row, its Remover and the ViewState from that one answer. Only a complete new
-  search without the draft confirms it. A guard that fails raises `FilingRejected` (nothing was sent); an unconfirmed
-  deletion leaves it uncertain.
+  `firstResult`/`page`) and takes the row, its Remover and the ViewState from that one answer. Two independent proofs
+  confirm it: a complete new search without the draft, and the draft's own row link (with its `ca`, kept before the
+  Remover) landing, in a new login, on the portal's error page (a redirect to, or a meta naming, `error.seam` or
+  `errorUnexpected.seam`). A search alone cannot: a page that omits the row looks like a page without the draft.
+  Without a new login for the proof nothing is sent. A guard that fails raises `FilingRejected` (nothing was sent);
+  an unconfirmed deletion leaves it uncertain.
+- **Public bodies.** The lookup is read inside its own form: its result grid and the page slider after it (never the
+  first slider of the page). Every page the slider announces is read, each answer must be the page asked for, and a
+  row's CNPJ comes from its cells, not its action; a row without one CNPJ, or a partial lookup, is inconclusive
+  (`portal_unavailable`, retryable). The CNPJ must appear once in the whole result; the selection, made on that row's
+  own page, must show that CNPJ and no other before **Inserir**.
 - **No personal data in logs or events.** Events carry codes, counts and references (`doc-01`, `party-active-01`);
-  logs carry exception class names. `filing-steps.json` holds the same. For a live check on the lawyer's machine,
-  `--diagnostics` (or `PJE_FILING_DIAGNOSTICS=1`) also logs a stopped step's message and its code locations (file,
-  line, function), both through `sanitize_diagnostics`; it is off by default and never applies inside a hosted call.
+  logs carry exception class names, never an exception's text (some quote a label or a name the user gave) nor a raw
+  traceback, the background fill's included. `filing-steps.json` holds the same, and a run's recorded error is a typed
+  error's fixed text or a class name. For a live check on the lawyer's machine, `--diagnostics` (or
+  `PJE_FILING_DIAGNOSTICS=1`) also logs the call's reference and the code locations the error went through (the
+  code's file, line and function only); it is off by default and never applies inside a hosted call.
 
 Local runs hold a lock on the checkpoint for the whole operation (one process per run). They hash each payload PDF
 and store it once in `<run>/artifacts`; the checkpoint pins the portal, the tenant and the documents (sha256, size,
@@ -136,8 +164,23 @@ pje_search_pending_drafts {cpf}            before: result = [{draftId, draftUrl,
                                                    summaryTruncated?}], returned, total, next, complete}
                                                    next = {offset: n} reads on; complete=false means some page
                                                    or row could not be read: an absence then proves nothing
+                                                   a link longer than 2048 characters is left out:
+                                                   draftUrl = null and draftUrlTooLong = true (never cut)
 pje_delete_draft {draftId, authorName}     now also requires authorCpf (the search filter); authorName is the
-                                           author's full name as PJe shows it in the active pole
+                                           author's full name as PJe shows it in the active pole; deleted only
+                                           with both proofs, otherwise uncertain (see Deletion)
+```
+
+Outputs of the single local stages in this version:
+
+```text
+create          {draftId, draftUrl, stage: "created", completed}: draftUrl is Incluir's link again (the run's
+                locator; on TRF5 it has no ca token)
+create-fill     {draftId, completed, items?, documentStates?}; fill and the single stages the same
+subject-options needs the run's payload (the draft is found by its author) unless the checkpoint's draftUrl has
+                the portal's ca token; otherwise refused before any login (TRF5's Incluir link has none)
+status          pje.areas.documents = "inconclusive" whenever pje.documents = {checked: false}
+error (status)  a typed error's fixed text, or only the exception's class
 ```
 
 The inspection and write tools take a `runId` and read `payload.json` and `checkpoint.json` from
@@ -259,9 +302,10 @@ more distinct entries in `subjects`; each is looked up and verified on the
 draft. The older singular `subject` form remains accepted. Resolve the full
 subject set from the petition and case review before filling a real draft.
 
-The logged-in certificate user is not an `attorney` payload entry. The script
-explicitly associates Graziele by CPF; it does not add or verify Victor as a
-separate representative. Review the actual Partes tab before protocol.
+The logged-in certificate user is not an `attorney` payload entry: PJe adds that
+lawyer to the active pole by itself, and the check expects that row only when
+the session proves an A1 login and its holder (see Identity). The script
+explicitly associates Graziele by CPF. Review the actual Partes tab before protocol.
 
 ## Run and review
 

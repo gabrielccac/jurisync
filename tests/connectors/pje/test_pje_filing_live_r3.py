@@ -9,7 +9,6 @@ import datetime
 import json
 import logging
 import sys
-from contextlib import nullcontext
 from unittest import mock
 
 import pytest
@@ -19,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 import jurisync.connectors.pje.filing.run as run
-from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, diagnostics, run_stage
+from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.parsing import party_row
 from jurisync.connectors.pje.filing.payload import validate_fill_payload
 from jurisync.connectors.pje.filing.pending import PendingStep
@@ -149,42 +148,40 @@ def test_live_3_a_local_payload_with_another_description_is_refused_before_the_l
 # -- 4. PJe adds the certificate holder to the active pole -------------------------------------------------------
 
 
-def holder_adapter(server, artifacts, holder_cpf):
-    return PjeFilingAdapter(
-        TRF5,
-        lambda _: nullcontext(server.session()),
-        StoredArtifacts(artifacts),
-        sleep=lambda seconds: None,
-        fresh_sessions=lambda _: nullcontext(server.session()),
-        certificate_holder_cpf=holder_cpf,
-    )
+def holder_run(server, artifacts, store, method, holder):
+    """A run whose sessions record ``method`` and ``holder`` as their login (None: a session from the cache)."""
+    server.certificate_holder = (HOLDER, HOLDER_CPF, "OAB PE54321")
+    server.login_method, server.login_holder = method, holder
+    runner = runner_for(store, adapter_for(server, artifacts))
+    return runner, run_to_end(runner, make_spec(artifacts))
 
 
 @pytest.mark.parametrize(
-    ("known", "state"),
-    [(HOLDER_CPF, "ready"), (None, "needs_human"), ("99988877766", "needs_human")],
-    ids=["holder-known", "holder-unknown", "another-holder"],
+    ("method", "holder", "state"),
+    [
+        ("certificate_totp", HOLDER_CPF, "ready"),
+        ("certificate_totp", None, "needs_human"),
+        ("certificate_totp", "99988877766", "needs_human"),
+        ("password_totp", HOLDER_CPF, "needs_human"),
+        (None, None, "needs_human"),
+    ],
+    ids=["a1-holder", "a1-holder-unknown", "another-holder", "password-login", "cached-session"],
 )
-def test_live_4_the_certificate_holders_row_is_expected_only_when_the_holder_is_known(
-    server, artifacts, store, known, state
+def test_live_4_the_certificate_holders_row_is_expected_only_when_the_session_proves_it(
+    server, artifacts, store, method, holder, state
 ):
-    server.certificate_holder = (HOLDER, HOLDER_CPF, "OAB PE54321")
-    runner = runner_for(store, holder_adapter(server, artifacts, known))
-    status = run_to_end(runner, make_spec(artifacts))
+    runner, status = holder_run(server, artifacts, store, method, holder)
     assert status.state == state, status.issue
     runner.shutdown()
 
 
 def test_live_4_two_rows_of_the_holder_need_a_person(server, artifacts, store):
-    server.certificate_holder = (HOLDER, HOLDER_CPF, "OAB PE54321")
-    adapter = holder_adapter(server, artifacts, HOLDER_CPF)
-    spec = make_spec(artifacts)
-    runner = runner_for(store, adapter)
-    status = run_to_end(runner, spec)
+    runner, status = holder_run(server, artifacts, store, "certificate_totp", HOLDER_CPF)
     assert status.state == "ready", status.issue
     draft = server.drafts[status.remote_draft_id]
     draft.active.append({"kind": "attorney", "name": HOLDER, "cpf": HOLDER_CPF, "oab": "OAB PE54321"})
-    plan = adapter.plan(spec)
+    adapter = adapter_for(server, artifacts)
+    plan = adapter.plan(make_spec(artifacts))
     with adapter.transport() as t:
         found = adapter.inspect(plan, t, PendingStep(t).draft(draft.id, cpf=AUTHOR_CPF, name=AUTHOR), None)
     assert found.parties == "needs_review"
@@ -212,20 +209,17 @@ def test_live_4_the_holder_cpf_comes_from_the_e_cpf_in_the_core():
     assert certificate.holder_cpf(self_signed("EMPRESA FICTICIA LTDA")) is None
 
 
-def test_live_4_a_local_run_expects_the_holder_of_the_a1_it_logs_in_with(run_dir):
-    from tests.connectors.pje.filing_support import make_server
+def test_live_4_the_a1_login_records_its_holder_on_the_session():
+    from jurisync.connectors.pje.auth import certificate as cert_login
+    from jurisync.connectors.pje.auth.record import certificate_holder
 
-    server = make_server()
-    server.certificate_holder = (HOLDER, HOLDER_CPF, "OAB PE54321")
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    session = mock.Mock()
+    cert = self_signed(f"{HOLDER.upper()}:{HOLDER_CPF}")
     with (
-        mock.patch.object(run, "auth_method", return_value="certificate_totp"),
-        mock.patch.object(certificate, "configured_holder_cpf", return_value=HOLDER_CPF),
+        mock.patch.object(cert_login, "load_configured", return_value=("key", cert, [])),
+        mock.patch.object(cert_login, "_login", return_value=session),
     ):
-        result = run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
-    assert "verify" in result["completed"]
-    with mock.patch.object(run, "auth_method", return_value="password_totp"):
-        assert run.certificate_holder("trf5-1g", lent=True) is None  # a password login adds no holder
+        assert certificate_holder(cert_login.cert_login("trf5-1g", "JBSWY3DPEHPK3PXP")) == HOLDER_CPF
 
 
 # -- 5. the author's name stays strict ----------------------------------------------------------------------------
@@ -261,14 +255,13 @@ def test_diagnostics_are_off_by_default_and_never_in_a_hosted_call(caplog):
         diagnostics.enable(False)
 
 
-def test_diagnostics_log_the_sanitized_message_and_code_locations(caplog, monkeypatch):
+def test_diagnostics_log_code_locations_and_never_the_text(caplog, monkeypatch):
     caplog.set_level(logging.INFO)
     monkeypatch.setenv(diagnostics.ENV, "1")
     diagnostics.stopped(logging.getLogger("test.diagnostics"), "step stopped", failure())
     [message] = caplog.messages
-    assert "did not render the draft's subject list" in message
-    assert "test_pje_filing_live_r3.py" in message and "failure" in message
-    assert "ca=abc" not in message and "123.456.789-09" not in message and "https://" not in message
+    assert "test_pje_filing_live_r3.py" in message and "failure" in message and "RuntimeError" in message
+    assert "subject list" not in message and "ca=abc" not in message and "123.456.789-09" not in message
 
 
 def test_the_cli_flag_turns_the_diagnostics_on(monkeypatch):

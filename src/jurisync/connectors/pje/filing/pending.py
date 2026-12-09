@@ -9,13 +9,16 @@ read, each answer is the page asked for with the same number of pages, every pag
 as the first (20 on TRF5) and no row was unreadable. A partial search never proves a draft absent, nor is it ground for a deletion.
 
 A deletion needs a complete search by the author's CPF with exactly one row of the draft, whose link names exactly its
-ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of that row and takes the row, its
-Remover and the ViewState from that one answer, right before posting. Only a complete search without the draft
-confirms the deletion.
+ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of
+that row and takes the row, its Remover and the ViewState from that one answer, right before posting. Two independent
+proofs confirm the deletion: a complete search without the draft, and the draft's own link (its row's, with the
+portal's ``ca`` token, kept before the Remover) landing on the portal's error page in a new session. A search alone
+cannot: a page that omits the row looks the same as a page without the draft.
 """
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -202,11 +205,13 @@ class PendingStep:
         found = self.find(draft_id, cpf=cpf, name=name)
         return None if found is None else DraftRef(draft_id, found.url, issued=True)
 
-    def delete(self, draft_id: str, *, name: str, cpf: str) -> None:
+    def delete(self, draft_id: str, *, name: str, cpf: str, gone: Callable[[str], bool] | None = None) -> None:
         """Remove one draft with its row's own Remover. Irreversible.
 
         Every guard runs before the Remover is posted; a guard that fails raises ``FilingRejected`` (nothing was sent).
-        After the post, only a complete search without the draft confirms it; otherwise ``DeleteUnconfirmed``.
+        ``gone(link)`` opens the draft's own link in a new session and says whether it lands on the portal's error
+        page; without it nothing is sent. After the post, the deletion is confirmed only by a complete search without
+        the draft *and* ``gone``; otherwise ``DeleteUnconfirmed``.
         """
         if not re.fullmatch(r"\d{1,12}", draft_id or ""):
             raise ValueError("draft_id must be the numeric draft number")
@@ -232,10 +237,15 @@ class PendingStep:
             raise FilingRejected("O rascunho não é deste portal; nada foi excluído.") from None
         if self.t.answer_state is None:
             raise FilingRejected("A página do rascunho veio sem estado próprio; nada foi excluído.")
+        if gone is None:
+            raise FilingRejected("Confirmar a exclusão exige uma sessão nova do portal; nada foi excluído.")
+        link = self.t.draft_ref(fresh[0].href, draft_id, issued=True).url  # with its ca token, kept for the proof
         form, container, action = remover_action(fresh[0].row)
         self.posted = True
         self.t.ajax(self.t.pending_url, jsf.form_fields(str(form), str(form["id"])), container, action, read=False)
         after = self.search(cpf=cpf)
         if after.with_id(draft_id) or not after.complete:
             raise DeleteUnconfirmed("PJe did not confirm the draft is gone from Não Protocolados")
+        if not gone(link):
+            raise DeleteUnconfirmed("The draft's own link did not land on the portal's error page")
         log.info("PJe draft removed from Não Protocolados")

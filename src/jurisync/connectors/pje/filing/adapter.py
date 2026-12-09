@@ -23,6 +23,7 @@ from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from jurisync import portals
+from jurisync.connectors.pje.auth.record import certificate_holder
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
@@ -156,14 +157,14 @@ class PjeFilingAdapter:
         *,
         sleep: Callable[[float], None] = time.sleep,
         fresh_sessions: SessionOpener | None = None,
-        certificate_holder_cpf: str | None = None,
     ) -> None:
-        """``fresh_sessions`` opens a session with no draft selected yet (a new login): the only kind in which a draft
-        is reopened by its locator. Without it such a reopening is left to a person.
+        """``fresh_sessions`` opens a session with no draft selected yet (a new login like the others): the only kind
+        in which a draft is created, reopened by its locator, or its deletion confirmed. Without it, creating and
+        deleting are refused before anything is sent, and a reopening is left to a person.
 
-        ``certificate_holder_cpf`` is the CPF of the A1 holder the sessions log in with, when they log in with one.
-        PJe adds that lawyer to the active pole by itself (TRF5, live run 12/2026), so one ADVOGADO row with that CPF
-        and an OAB is expected there. Unknown (None: a password or A3 login, hosted), such a row needs a person."""
+        PJe adds to the active pole, by itself, the lawyer whose A1 logged in (TRF5, live run 12/2026): one ADVOGADO
+        row with that CPF and an OAB is expected there only when the session records that login and that holder
+        (``auth.record``). Otherwise (a password or A3 login, a session restored from the cache) it needs a person."""
         self.portal = portals.pje(portal) if isinstance(portal, str) else portal
         if not has_draft_flow(self.portal):
             raise ValueError("This portal has no JSF PJe draft flow")
@@ -171,7 +172,6 @@ class PjeFilingAdapter:
         self._fresh_sessions = fresh_sessions
         self._artifacts = artifacts
         self._sleep = sleep
-        self._holder_cpf = certificate_holder_cpf
         self.capabilities = FilingCapabilities(
             filing_types=("peticao_inicial",),
             max_attachment_bytes=MAX_DOCUMENT_BYTES,
@@ -213,6 +213,19 @@ class PjeFilingAdapter:
                     "O login no portal não foi concluído.", code=error.reason, retryable=retryable, actor=actor
                 ) from None
             yield PjeTransport(self.portal, session, sleep=self._sleep)
+
+    def _fresh_transport(self, stack: ExitStack, refused: str) -> PjeTransport:
+        """A transport on a new login with no draft selected; ``refused`` when this adapter cannot open one."""
+        if self._fresh_sessions is None:
+            raise FilingNeedsHuman(refused)
+        try:
+            session = stack.enter_context(self._fresh_sessions(self.portal))
+        except LoginFailed as error:
+            actor, retryable = LOGIN.get(error.reason, ("operator", False))
+            raise PortalError(
+                "O login no portal não foi concluído.", code=error.reason, retryable=retryable, actor=actor
+            ) from None
+        return PjeTransport(self.portal, session, sleep=self._sleep, fresh=True)
 
     def manifest(self, plan: DraftPlan) -> DocumentManifest:
         artifacts = self._artifacts
@@ -306,8 +319,11 @@ class PjeFilingAdapter:
     ) -> tuple[DraftRef, bool, PjeTransport]:
         """(the bound draft, whether this run created it, the transport the run goes on with).
 
-        A new draft is reserved right before Incluir and bound right after it, with Incluir's own link as the job's
-        locator when that link has the shape of one (``locator_shape``), in one write. TRF5's Incluir link carries no
+        A new draft is created only in a new login where no draft was selected (``fresh_sessions``; without one nothing
+        is sent): the conversation Incluir starts there shows only the draft it created, so its page is taken as that
+        draft until the author's CPF search finds its row (``PjeTransport.born_of``). The draft is reserved right before
+        Incluir and bound right after it, with Incluir's own link as the job's locator when that link has the shape of
+        one (``locator_shape``), in one write. TRF5's Incluir link carries no
         ``ca`` token (live run 12/2026); it is kept all the same. A bound draft is reopened by its Não Protocolados
         row, found by a complete search by the author's CPF (the account's other drafts are never read). A draft with
         no author yet is not listed that way: it is reopened by the locator (``_reopen_by_locator``). Anything short
@@ -315,6 +331,7 @@ class PjeFilingAdapter:
         """
         remote = context.remote_draft_id
         if remote is None:
+            t = self._fresh_transport(stack, "Criar o rascunho exige uma sessão nova do portal; nada foi criado.")
             context.emit_event("create_draft", "creating")
             draft = ClassificationStep(t).create(
                 plan.classification,
@@ -348,16 +365,9 @@ class PjeFilingAdapter:
         refused = "O link guardado não reabriu o rascunho vinculado; confira-o no portal."
         if not locator:
             raise FilingNeedsHuman("O rascunho vinculado não tem autor nem link guardado; confira-o no portal.")
-        if self._fresh_sessions is None:
-            raise FilingNeedsHuman("Reabrir o rascunho pelo link guardado exige uma sessão nova; confira-o no portal.")
-        try:
-            session = stack.enter_context(self._fresh_sessions(self.portal))
-        except LoginFailed as error:
-            actor, retryable = LOGIN.get(error.reason, ("operator", False))
-            raise PortalError(
-                "O login no portal não foi concluído.", code=error.reason, retryable=retryable, actor=actor
-            ) from None
-        t = PjeTransport(self.portal, session, sleep=self._sleep)
+        t = self._fresh_transport(
+            stack, "Reabrir o rascunho pelo link guardado exige uma sessão nova; confira-o no portal."
+        )
         if not locator_shape(t, locator, remote):
             raise FilingNeedsHuman(refused)
         t.bind(remote)
@@ -554,10 +564,11 @@ class PjeFilingAdapter:
         active, passive, others = (step.grid(panel, panel_id) for panel_id in (ACTIVE, PASSIVE, OTHERS))
         if not (active.complete and passive.complete and others.complete):
             return "inconclusive"
-        expected_active = [lambda row: row.is_author(plan.author.cpf, plan.author.name)] + [
+        author_roles = frozenset({plan.author.role})
+        expected_active = [lambda row: row.is_author(plan.author.cpf, plan.author.name, author_roles)] + [
             lambda row, a=a: row.is_attorney(a.cpf, a.name, a.oab_state, a.oab_number) for a in plan.attorneys
         ]
-        expected_passive = [lambda row, b=b: row.is_body(b.cnpj, None) for b in plan.bodies if b.role is None]
+        expected_passive = [lambda row, b=b: row.is_body(b.cnpj, b.shown_role) for b in plan.bodies if b.role is None]
         expected_others = [lambda row, b=b: row.is_body(b.cnpj, b.role) for b in plan.bodies if b.role is not None]
         found: list[Status] = []
         for grid, expected in ((active, expected_active), (passive, expected_passive), (others, expected_others)):
@@ -565,7 +576,7 @@ class PjeFilingAdapter:
             extra = [row for row in grid.rows if not any(test(row) for test in expected)]
             if grid is active:
                 # The certificate holder PJe added by itself: one row at most, and only when the holder is known.
-                holder = [row for row in extra if self._is_certificate_holder(row)]
+                holder = [row for row in extra if is_certificate_holder(row, certificate_holder(t.session))]
                 extra = [row for row in extra if row not in holder] + holder[1:]
             found.append(
                 "needs_review"
@@ -581,16 +592,6 @@ class PjeFilingAdapter:
         if plan.author.address is not None and not AuthorStep(t, step).address_selected(draft, plan.author):
             return "missing"
         return "verified"
-
-    def _is_certificate_holder(self, row: PartyRow) -> bool:
-        """The active-pole row PJe adds for the lawyer whose A1 logged in: an attorney's role, that lawyer's CPF and
-        an OAB. Without a known holder no row is."""
-        return (
-            self._holder_cpf is not None
-            and row.role in ATTORNEY_ROLES
-            and row.tax_id == self._holder_cpf
-            and bool(row.oab)
-        )
 
     def _verify(
         self,
@@ -623,10 +624,16 @@ class PjeFilingAdapter:
         ``FilingRejected`` means nothing was posted; any other error means the outcome is uncertain.
         """
         step: PendingStep | None = None
+
+        def gone(link: str) -> bool:
+            with ExitStack() as stack:
+                fresh = self._fresh_transport(stack, "Confirmar a exclusão exige uma sessão nova do portal.")
+                return fresh.shows_error_page(link)
+
         try:
             with self.transport() as t:
                 step = PendingStep(t)
-                step.delete(draft_id, name=name, cpf=cpf)
+                step.delete(draft_id, name=name, cpf=cpf, gone=gone if self._fresh_sessions is not None else None)
         except FilingRejected:
             raise
         except Exception as error:  # noqa: BLE001 - classified by whether the Remover was posted
@@ -634,6 +641,12 @@ class PjeFilingAdapter:
             if step is None or not step.posted:
                 raise FilingRejected("A exclusão não foi enviada ao PJe; nada foi excluído.") from None
             raise PortalError("O PJe não confirmou a exclusão do rascunho; confira em Não Protocolados.") from None
+
+
+def is_certificate_holder(row: PartyRow, holder: str | None) -> bool:
+    """The active-pole row PJe adds for the lawyer whose A1 logged in: an attorney's role, that lawyer's CPF and an
+    OAB. Without a known holder no row is."""
+    return holder is not None and row.role in ATTORNEY_ROLES and row.tax_id == holder and bool(row.oab)
 
 
 def _classification_labels(plan: DraftPlan) -> dict[str, str]:

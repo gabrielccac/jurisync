@@ -17,8 +17,9 @@ from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.pje.auth import signer as native_signer
+from jurisync.connectors.pje.auth.record import record
 from jurisync.connectors.pje.auth.sso import https_pje, require_allowed_url
-from jurisync.core import a3, awswaf, credentials, keycloak
+from jurisync.core import a3, awswaf, certificate, credentials, keycloak
 from jurisync.core.certificate import credential_names, load_configured
 from jurisync.core.http import IMPERSONATE, follow_redirects, log, log_request
 from jurisync.core.keycloak import alert_text
@@ -232,7 +233,8 @@ def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None
     config = portals.pje(portal)
     account = _twofa(portal, twofa_data)
     try:
-        signer = native_signer.A1Signer(*load_configured(pin=pin, p12_path=p12_path))
+        loaded = load_configured(pin=pin, p12_path=p12_path)
+        signer = native_signer.A1Signer(*loaded)
     except MissingLogin:
         file_name, pin_name = credential_names()
         if p12_path is not None or credentials.has(file_name):
@@ -244,7 +246,16 @@ def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None
             f"the password login, or {file_name} and {pin_name} for the A1 certificate"
         ) from None
     # ``sleep``/``clock`` stay for callers of the earlier whole-login retry; the code wait lives in ``_answer_otp``.
-    return _login(session or requests.Session(), config, account, signer)
+    logged = _login(session or requests.Session(), config, account, signer)
+    return record(logged, "certificate_totp", _holder(loaded))
+
+
+def _holder(loaded):
+    """The e-CPF holder's CPF of the loaded ``(key, cert, chain)``; None when it cannot be read (not proven)."""
+    try:
+        return certificate.holder_cpf(loaded[1])
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return None
 
 
 def a3_cert_login(portal, session=None, *, signer=None):
@@ -263,7 +274,7 @@ def a3_cert_login(portal, session=None, *, signer=None):
         return found
 
     with a3.held_token(signer) as token:
-        return _login(session, config, account, token)
+        return record(_login(session, config, account, token), "a3_totp")
 
 
 def _page_shape(response):

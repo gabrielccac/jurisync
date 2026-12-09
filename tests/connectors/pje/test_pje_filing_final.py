@@ -1,0 +1,370 @@
+"""One test per item of the final review round (Astra 6.2) of e7213e15, each failing there.
+
+What the portal did not prove stays closed. Every person, CPF, CNPJ, file and draft here is invented.
+"""
+
+import json
+import logging
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+
+from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, run_stage
+from jurisync.connectors.pje.filing import run as run_module
+from jurisync.connectors.pje.filing.classification import ClassificationStep
+from jurisync.connectors.pje.filing.parsing import party_grid, priority_labels
+from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep
+from jurisync.connectors.pje.filing.pending import PendingStep
+from jurisync.connectors.pje.filing.run import _new_login as real_new_login
+from jurisync.connectors.pje.filing.status import pje_check
+from jurisync.connectors.pje.filing.transport import PjeTransport
+from jurisync.core.errors import JurisyncError, PortalError
+from jurisync.core.filing import FilingRejected
+from jurisync.core.session_pool import SessionPool
+from tests.connectors.pje.filing_support import (
+    AUTHOR,
+    AUTHOR_CPF,
+    INSS,
+    TRF5,
+    adapter_for,
+    make_spec,
+    resume,
+    run_to_end,
+    runner_for,
+)
+
+
+def listed_drafts(server, count):
+    drafts = []
+    for _ in range(count):
+        draft = server.new_draft()
+        draft.active.append({"kind": "author", "name": AUTHOR, "cpf": AUTHOR_CPF, "address": None})
+        drafts.append(draft)
+    return drafts
+
+
+# -- 1. a deletion is confirmed by two independent proofs ----------------------------------------------------------
+
+
+def test_c1_a_deletion_the_only_page_hides_is_not_confirmed(server, artifacts):
+    [draft] = listed_drafts(server, 1)
+    server.remove_noop = True  # the Remover answers and removes nothing
+
+    def hide_it():
+        server.pending_row_override = lambda listed, row: "" if listed.id == draft.id else row
+
+    server.after_remove = hide_it  # ...and the only page then omits the row: the search alone looks confirmed
+    with pytest.raises(PortalError) as raised:
+        adapter_for(server, artifacts).delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert not isinstance(raised.value, FilingRejected)  # posted: the outcome is uncertain, never "deleted"
+    assert draft.id in server.drafts
+
+
+def test_c1_without_a_new_session_for_the_proof_nothing_is_deleted(server, artifacts):
+    [draft] = listed_drafts(server, 1)
+    with pytest.raises(FilingRejected):
+        adapter_for(server, artifacts, fresh=False).delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert server.remove_posts == [] and draft.id in server.drafts
+
+
+def test_c1_a_deletion_is_confirmed_by_the_search_and_the_drafts_own_link(server, artifacts):
+    [draft] = listed_drafts(server, 1)
+    adapter_for(server, artifacts).delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert server.removed == [draft.id]
+    assert any("error" not in url and f"idProcesso={draft.id}" in url and "ca=" in url for url in server.urls[-3:])
+
+
+# -- 2. a draft is created only in a new session, and its page taken only in that conversation ---------------------
+
+
+def test_c2_without_a_new_session_no_draft_is_created(server, artifacts, store):
+    runner = runner_for(store, adapter_for(server, artifacts, fresh=False))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state == "needs_human" and server.created == 0
+    runner.shutdown()
+
+
+@pytest.mark.parametrize("touched", [False, True], ids=["not-fresh", "fresh-but-a-draft-was-opened"])
+def test_c2_incluir_is_refused_before_the_reservation_in_a_used_conversation(server, artifacts, touched):
+    [other] = listed_drafts(server, 1)
+    t = PjeTransport(TRF5, server.session(), sleep=lambda seconds: None, fresh=touched)
+    if touched:
+        PendingStep(t).search(cpf=AUTHOR_CPF)  # Não Protocolados opened in this conversation
+    reserve, bind = mock.Mock(), mock.Mock()
+    plan = adapter_for(server, artifacts).plan(make_spec(artifacts))
+    with pytest.raises(RuntimeError):
+        ClassificationStep(t).create(plan.classification, reserve=reserve, bind=bind)
+    reserve.assert_not_called() and bind.assert_not_called()
+    assert server.created == 1 and other.id in server.drafts
+
+
+# -- 3. the producer's descriptions are the ones the consumer accepts: see tests/workflows ---------------------------
+
+
+# -- 4. new logins like the run's session, out of the pool -----------------------------------------------------------
+
+
+def test_h4_a_cli_resume_by_the_locator_does_not_wait_for_its_own_pooled_session(
+    server, artifacts, run_dir, monkeypatch
+):
+    pool = SessionPool(
+        login=lambda portal: server.session(),
+        refresh=lambda portal, session: session,
+        close=lambda session: None,
+        revalidate_after=-1,
+        session_wait=0.2,
+    )
+    monkeypatch.setattr(run_module, "logins", pool)
+    server.fault("act:r_subject_search", "drop_before")  # stops before the author: resumed by the locator
+    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    with pytest.raises(JurisyncError):
+        run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint)
+    result = run_stage("fill", payload_path=payload, checkpoint_path=checkpoint)
+    assert "verify" in result["completed"] and server.created == 1
+
+
+@pytest.mark.parametrize("method", ["password_totp", "a3_totp", "certificate_totp"])
+def test_h4_a_new_login_keeps_the_method_of_the_session_it_is_like(server, method, monkeypatch):
+    server.login_method = method
+    calls = []
+    monkeypatch.setattr(run_module, "_new_login", lambda key, used, like: calls.append(used) or server.session())
+    with run_module.fresh_like("trf5-1g", server.session())(TRF5):
+        pass
+    assert calls == [method]
+    logins = {"certificate_totp": "cert_login", "a3_totp": "a3_cert_login", "password_totp": "password_login"}
+    mocks = {name: mock.Mock(return_value="session") for name in logins.values()}
+    for name, replacement in mocks.items():
+        monkeypatch.setattr(run_module, name, replacement)
+    monkeypatch.setattr(run_module.a3, "require_local", lambda: None)
+    real_new_login("trf5-1g", method, None)
+    assert [name for name, called in mocks.items() if called.called] == [logins[method]]
+
+
+# -- 5. the A4J redirect is taken from Incluir alone, and only whole ------------------------------------------------
+
+
+def answer(html, headers=None, url="https://pje1g.trf5.jus.br/pje/Processo/update.seam"):
+    return SimpleNamespace(
+        status_code=200,
+        url=url,
+        content=f"<html><body>{html}</body></html>".encode("iso-8859-1"),
+        text=html,
+        headers={"Content-Type": "text/html; charset=ISO-8859-1", **(headers or {})},
+    )
+
+
+def transport_answering(response):
+    session = SimpleNamespace(post=lambda *args, **kwargs: response, get=lambda *args, **kwargs: response)
+    t = PjeTransport(TRF5, session, sleep=lambda seconds: None)
+    t.state = "s1"
+    return t
+
+
+def test_h5_a_redirect_header_on_another_action_is_refused():
+    target = "https://pje1g.trf5.jus.br/pje/Processo/update.seam?idProcesso=9001&id=9001"
+    t = transport_answering(answer("<p>ok</p>", {"Ajax-Response": "redirect", "Location": target}))
+    with pytest.raises(RuntimeError):
+        t.post(t.update_url, {"tabPartes": "tabPartes"}, read=True)
+
+
+def test_h5_an_error_page_named_in_a_200_body_is_refused():
+    t = transport_answering(answer('<script>location="/pje/errorUnexpected.seam"</script>'))
+    with pytest.raises(RuntimeError):
+        t.post(t.update_url, {"tabPartes": "tabPartes"}, read=True)
+
+
+@pytest.mark.parametrize(
+    ("header", "extra"),
+    [
+        (lambda location: location.replace("9001", "9002"), ""),  # the header names another draft than the meta
+        (lambda location: "https://pje1g.trf5.jus.br/pje/error.seam", ""),
+        (None, '<form id="loginform"></form>'),  # a login page behind the redirect
+    ],
+    ids=["header-and-meta-disagree", "error-page", "login-page"],
+)
+def test_h5_incluir_is_taken_only_when_header_and_meta_name_the_same_draft_page(
+    server, artifacts, store, header, extra
+):
+    server.incluir_header = header
+    server.incluir_body_extra = extra
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state in ("creation_ambiguous", "preparing_failed") and status.remote_draft_id is None
+    runner.shutdown()
+
+
+# -- 6. no text, no raw traceback --------------------------------------------------------------------------------
+
+
+def test_h6_a_background_failure_never_logs_its_text_or_traceback(tmp_path, monkeypatch, caplog):
+    from jurisync.connectors.pje import server as pje_server
+
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(pje_server, "draft_paths", lambda run_id: (tmp_path / "p.json", tmp_path / "c.json"))
+    monkeypatch.setattr(pje_server.filing, "preflight", lambda *args: "trf5-1g")
+    monkeypatch.setattr(pje_server, "sessions", mock.MagicMock())
+    failing = mock.Mock(side_effect=PermissionError("cannot read laudo-fulana.pdf"))
+    monkeypatch.setattr(pje_server.filing, "run_stage", failing)
+    pje_server._fill_job("run1", "fill")
+    failing.assert_called_once()
+    error = pje_server.fill_errors.pop(("", "run1"))
+    assert error.startswith("[unexpected]") and "laudo" not in error
+    assert "laudo" not in caplog.text and "Traceback" not in caplog.text
+
+
+# -- 7. roles and grids ---------------------------------------------------------------------------------------------
+
+
+def test_h7_a_passive_body_in_another_role_is_not_the_reviewed_one(server, artifacts, store):
+    server.passive_role = "ASSISTENTE"
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state in ("needs_human", "preparing_failed") and status.state != "ready"
+    runner.shutdown()
+
+
+def test_h7_the_author_row_must_show_the_reviewed_role(server, artifacts, store):
+    runner = runner_for(store, adapter_for(server, artifacts))
+    spec = make_spec(artifacts)
+    status = run_to_end(runner, spec)
+    assert status.state == "ready", status.issue
+    draft = server.drafts[status.remote_draft_id]
+    draft.active[0]["role"] = "REQUERENTE"  # another author role than the reviewed AUTOR
+    adapter = adapter_for(server, artifacts)
+    with adapter.transport() as t:
+        found = adapter.inspect(adapter.plan(spec), t, PendingStep(t).draft(draft.id, cpf=AUTHOR_CPF, name=None), None)
+    assert found.parties != "verified"
+    runner.shutdown()
+
+
+def test_h7_a_missing_grid_is_empty_only_with_evidence():
+    assert PartiesStep.grid("<div>nada</div>", ACTIVE).complete is False  # no panel at all
+    assert party_grid('<div id="x"><p>carregando</p></div>', "x").complete is False
+    assert party_grid('<div id="x"><span>Nenhum registro encontrado</span></div>', "x").complete is True
+    assert priority_labels('<form id="formAddPrioridadeProcesso"></form>') == ([], False)
+
+
+def test_h7_the_upload_area_must_match_the_saved_supporting_documents(server, artifacts, store):
+    server.hide_saved_upload_rows = True  # a saved PDF without its row: a state this client does not know
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state == "preparing_failed"
+    registered = [action for action in server.writes() if action.startswith("act:w_register_rows")]
+    assert len(registered) == 1  # the first supporting PDF only; nothing after the mismatch
+    runner.shutdown()
+
+
+# -- 8. the local stages' outputs -----------------------------------------------------------------------------------
+
+
+def test_h8_create_answers_the_draft_link_again(server, run_dir):
+    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    result = run_stage("create", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
+    assert result["draftUrl"] == saved["draftUrl"] and result["stage"] == "created" and result["draftId"]
+
+
+def test_h8_a_draft_link_too_long_is_left_out_and_said_so():
+    item = run_module._pending_item("9001", "https://pje1g.trf5.jus.br/pje/Processo/update.seam?x=" + "a" * 3000, "s")
+    assert item["draftUrl"] is None and item["draftUrlTooLong"] is True
+
+
+def test_h8_subject_options_without_payload_and_a_link_without_token_is_refused_plainly(server, run_dir):
+    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    server.location_without_token = True
+    run_stage("create", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    with pytest.raises(ValueError, match="needs the run's payload"):
+        run_stage("subject-options", checkpoint_path=checkpoint, search="Benefício", session=server.session())
+
+
+# -- public bodies: a lookup read whole -------------------------------------------------------------------------------
+
+
+def paged_bodies(server):
+    server.body_page_size = 1
+    server.bodies = [("INSTITUTO FICTÍCIO DE ARQUIVO", "00000000000434"), INSS, *server.bodies[1:]]
+
+
+def test_b_a_body_on_the_second_result_page_is_found_by_the_lookups_own_slider(server, artifacts, store):
+    paged_bodies(server)
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state == "ready", status.issue
+    runner.shutdown()
+
+
+def test_b_a_cnpj_listed_twice_across_pages_is_refused(server, artifacts, store):
+    paged_bodies(server)
+    server.bodies.insert(2, ("INSTITUTO FICTÍCIO DE SEGURO (DUPLICADO)", INSS[1]))
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state != "ready" and not any(a.startswith("act:w_body_insert") for a in server.writes())
+    runner.shutdown()
+
+
+def test_b_an_unreadable_result_row_leaves_the_lookup_inconclusive(server, artifacts, store):
+    server.body_result_extra = '<tr class="rich-table-row"><td>linha ilegível</td></tr>'
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert (status.state, status.issue.code, status.issue.retryable) == (
+        "preparing_failed",
+        "portal_unavailable",
+        True,
+    )
+    runner.shutdown()
+
+
+def test_b_a_selection_showing_another_cnpj_is_not_inserted(server, artifacts, store):
+    server.body_selection_shows = lambda cnpj: "00000000000272"
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state != "ready" and not any(a.startswith("act:w_body_insert") for a in server.writes())
+    runner.shutdown()
+
+
+# -- addendum: a status without a manifest -----------------------------------------------------------------------------
+
+
+def test_status_without_a_manifest_reports_the_documents_area_as_inconclusive():
+    found = SimpleNamespace(
+        listed="verified",
+        status="verified",
+        match=None,
+        areas={
+            "listed": "verified",
+            "classification": "verified",
+            "subjects": "verified",
+            "parties": "verified",
+            "characteristics": "verified",
+            "documents": "verified",
+        },
+    )
+    check = pje_check(found, None, documents_expected=True)  # type: ignore[arg-type]
+    assert check["documents"] == {"checked": False} and check["areas"]["documents"] == "inconclusive"
+    assert check["verified"] is False
+
+
+def test_resume_by_the_cpf_still_reaches_ready(server, artifacts, store):
+    server.fault("act:w_char_save", "drop_before")
+    spec = make_spec(artifacts)
+    runner = runner_for(store, adapter_for(server, artifacts))
+    failed = run_to_end(runner, spec)
+    assert resume(runner, spec, failed.job_id).state == "ready" and server.created == 1
+    runner.shutdown()
+
+
+def test_an_adapter_without_fresh_sessions_still_resumes_by_the_cpf(server, artifacts, store):
+    server.fault("act:w_char_save", "drop_before")
+    spec = make_spec(artifacts)
+    runner = runner_for(store, adapter_for(server, artifacts))
+    failed = run_to_end(runner, spec)
+    runner.shutdown()
+    plain = PjeFilingAdapter(
+        TRF5, lambda _: nullcontext(server.session()), StoredArtifacts(artifacts), sleep=lambda seconds: None
+    )
+    second = runner_for(store, plain)
+    assert resume(second, spec, failed.job_id).state == "ready"
+    second.shutdown()
+    assert INSS[1] in {body["cnpj"] for body in server.drafts[failed.remote_draft_id].passive}

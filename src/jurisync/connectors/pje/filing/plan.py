@@ -87,6 +87,7 @@ class Author:
     name: str
     cpf: str  # 11 digits
     address: Address | None = None
+    role: str = "AUTOR"  # the reviewed role; the active-pole row must show this one, no other author role
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,12 @@ class PublicBody:
     cnpj: str  # 14 digits
     search: str
     role: str | None = None  # None: the passive pole; otherwise the participation of another participant
+    passive_role: str = "RÉU"  # in the passive pole, the reviewed role its row must show
+
+    @property
+    def shown_role(self) -> str:
+        """The role the body's row must show: its participation, or its reviewed passive role."""
+        return self.role if self.role is not None else self.passive_role
 
 
 @dataclass(frozen=True)
@@ -225,6 +232,7 @@ def from_spec(spec: FilingSpec) -> DraftPlan:
         address=Address(cep_text(address.cep), address.numero.strip(), (address.complemento or "").strip())
         if address is not None
         else None,
+        role=first.role.strip().upper(),
     )
     attorneys = tuple(
         Attorney(rep.name, _cpf(rep.cpf), digits(rep.oab_number), rep.oab_state.strip().upper())
@@ -244,7 +252,10 @@ def from_spec(spec: FilingSpec) -> DraftPlan:
         search = routing.public_body_search.get(cnpj)
         if search is None:
             raise InputError("Informe em routing.publicBodySearch o texto de busca de cada órgão público.")
-        bodies.append(PublicBody(party.name, cnpj, search, None if party.pole == "passive" else party.role))
+        if party.pole == "passive":
+            bodies.append(PublicBody(party.name, cnpj, search, None, party.role.strip().upper()))
+        else:
+            bodies.append(PublicBody(party.name, cnpj, search, party.role))
     attributes = spec.attributes
     if attributes.secrecy_level:
         raise NotSupported("O rascunho do PJe ainda não marca sigilo.")

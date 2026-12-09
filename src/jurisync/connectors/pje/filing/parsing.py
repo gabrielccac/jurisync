@@ -253,8 +253,10 @@ class PartyRow:
     role: str  # upper case, as PJe shows it
     oab: str | None  # "PE12345"
 
-    def is_author(self, cpf: str, name: str) -> bool:
-        return self.role in AUTHOR_ROLES and self.tax_id == digits(cpf) and same_name(self.name, name)
+    def is_author(self, cpf: str, name: str, roles: frozenset[str] = AUTHOR_ROLES) -> bool:
+        """The author's row: its CPF, its whole name and one of ``roles`` (the plan's own role, when it gives it)."""
+        wanted = {normalized(role) for role in roles}
+        return normalized(self.role) in wanted and self.tax_id == digits(cpf) and same_name(self.name, name)
 
     def is_attorney(self, cpf: str, name: str, oab_state: str, oab_number: str) -> bool:
         return (
@@ -295,6 +297,9 @@ def party_grid(html: str, panel_id: str) -> PartyGrid | None:
     if panel is None:
         return None
     grids = panel.find_all("table", id=re.compile(r"^gridPartes\w*List$"))
+    if not grids:
+        # No grid: an empty pole only when the panel says so; otherwise nothing proves the pole is empty.
+        return PartyGrid((), bool(EMPTY.search(panel.get_text(" ", strip=True))))
     grid = grids[0] if len(grids) == 1 else panel
     rows, unreadable = [], 0
     for row in data_rows(grid) if grid is not panel else panel.find_all("tr", class_="rich-table-row"):
@@ -317,7 +322,12 @@ def priority_labels(html: str) -> tuple[list[str], bool] | None:
     soup = BeautifulSoup(html, "html.parser")
     grid = soup.find(id="processoPrioridadeProcessoAbaList")
     if grid is None:
-        return None if soup.find("form", id="formAddPrioridadeProcesso") is None else ([], True)
+        if soup.find("form", id="formAddPrioridadeProcesso") is None:
+            return None
+        # The form without the grid: no priority only when the area says so (a message such as "Nenhum registro
+        # encontrado"); otherwise the grid simply was not rendered and nothing is known.
+        area = soup.find(id="divPrioridadeProcesso") or soup
+        return [], bool(EMPTY.search(area.get_text(" ", strip=True)))
     labels, unreadable = [], 0
     for row in data_rows(grid):
         label = last_text(row)  # the first cell holds the remove action
@@ -446,12 +456,3 @@ def remover_action(row: Any) -> tuple[Any, str, dict[str, str]]:
 
 
 # -- creation --------------------------------------------------------------------------------------------------
-
-
-def created_location(html: str) -> str:
-    """The draft URL PJe redirects to after Incluir (the A4J ``Location`` meta)."""
-    redirect = BeautifulSoup(html, "html.parser").find("meta", attrs={"name": "Location"})
-    location = str(redirect.get("content", "")) if redirect is not None else ""
-    if not location:
-        raise RuntimeError("PJe did not return a new draft URL after Incluir")
-    return location

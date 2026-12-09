@@ -44,7 +44,7 @@ def test_the_runner_prepares_a_complete_draft_end_to_end(server, artifacts, stor
     draft = server.drafts[status.remote_draft_id]
     assert draft.subjects == ["11946"]
     assert [party["kind"] for party in draft.active] == ["author", "attorney"]
-    assert draft.passive == [{"name": INSS[0], "cnpj": INSS[1]}]
+    assert draft.passive == [{"name": INSS[0], "cnpj": INSS[1], "role": "RÉU"}]
     assert draft.others[0]["role"] == "FISCAL DA LEI"
     assert (draft.legal_aid, draft.claim, draft.priorities) == ("true", "5.000,00", ["Juízo 100% Digital"])
     assert [doc["type"] for doc in draft.documents] == ["Petição inicial", "Documento Comprobatório", "Procuração"]

@@ -11,12 +11,14 @@ import argparse
 import json
 import logging
 import os
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
 from jurisync import portals
-from jurisync.connectors.pje.auth.certificate import cert_login
+from jurisync.connectors.pje.auth.certificate import a3_cert_login, cert_login
+from jurisync.connectors.pje.auth.record import login_record
 from jurisync.connectors.pje.auth.sessions import auth_method
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.adapter import (
@@ -50,8 +52,9 @@ from jurisync.connectors.pje.filing.status import pje_check, run_status
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.filing.transport import PjeTransport
-from jurisync.core import certificate, credentials, file_lock
-from jurisync.core.errors import InputError, NotFound
+from jurisync.connectors.pje.process import password_login
+from jurisync.core import a3, credentials, file_lock
+from jurisync.core.errors import InputError, JurisyncError, NotFound
 from jurisync.core.http import enable_request_logging
 from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.responses import listing, slice_budget
@@ -137,19 +140,50 @@ def search_pending(transport: PjeTransport, name: str | None, cpf: str | None, o
 
 
 MAX_SUMMARY = 600  # characters of a row's summary in the answer; the rest is cut and said so
+MAX_URL = 2048  # a longer row link is left out of the answer and said so
 
 
 def _pending_item(draft_id: str, url: str, summary: str) -> dict[str, Any]:
     """One search result, bounded before the answer's budget is applied (one huge row cannot exceed it)."""
-    item: dict[str, Any] = {"draftId": draft_id, "draftUrl": url[:2048], "summary": summary[:MAX_SUMMARY]}
+    item: dict[str, Any] = {"draftId": draft_id, "draftUrl": url, "summary": summary[:MAX_SUMMARY]}
+    if len(url) > MAX_URL:
+        item.update(draftUrl=None, draftUrlTooLong=True)  # never a cut link: it would open nothing, or another page
     if len(summary) > MAX_SUMMARY:
         item["summaryTruncated"] = True
     return item
 
 
-def fresh_logins(portal: Any):
-    """A brand-new login of the portal, closed after use: a session with no draft selected yet."""
-    return _owned_session(portal.key, None)
+def fresh_like(portal_key: str, session: Any) -> Callable[[Any], AbstractContextManager[Any]]:
+    """An opener of brand-new logins (no draft selected yet) with the method and the account of ``session``.
+
+    The method is the one ``session`` records (``auth.record``); a session restored from the cookie cache records
+    none and was made by the portal's configured method, which is used. Each login is made directly, not through a
+    pool: the run already holds its portal's pooled session, and the pool would wait for it (``SessionBusy``).
+    """
+    found = login_record(session)
+    method = found.method if found is not None else auth_method(portal_key)
+
+    @contextmanager
+    def opened(portal: Any) -> Iterator[Any]:
+        fresh = _new_login(portal.key, method, session)
+        try:
+            yield fresh
+        finally:
+            fresh.close()
+
+    return opened
+
+
+def _new_login(portal_key: str, method: str, like: Any) -> Any:
+    """A new login of ``portal_key`` by ``method`` (the account comes from the same configuration as ``like``'s)."""
+    if method == "certificate_totp":
+        return cert_login(portal_key)
+    if method == "a3_totp":
+        a3.require_local()
+        return a3_cert_login(portal_key)
+    if method == "password_totp":
+        return password_login(portal_key)
+    raise InputError("O método de login desta sessão não abre uma sessão nova do portal.")
 
 
 def preflight(stage: str, payload_path: str | None, checkpoint_path: str | None) -> str | None:
@@ -194,24 +228,12 @@ def _store(checkpoint_path: str) -> LocalArtifacts:
     return LocalArtifacts(Path(checkpoint_path).parent / "artifacts", _tenant())
 
 
-def _adapter(
-    portal: str, session: Any, checkpoint_path: str | None, fresh: Any = None, holder: str | None = None
-) -> PjeFilingAdapter:
+def _adapter(portal: str, session: Any, checkpoint_path: str | None, fresh: Any = None) -> PjeFilingAdapter:
+    """The adapter on ``session``; ``fresh`` opens new logins like it (``fresh_like``) unless the caller gave one."""
     artifacts = StoredArtifacts(_store(checkpoint_path).store) if checkpoint_path else None
     return PjeFilingAdapter(
-        portal, lambda _: nullcontext(session), artifacts, fresh_sessions=fresh, certificate_holder_cpf=holder
+        portal, lambda _: nullcontext(session), artifacts, fresh_sessions=fresh or fresh_like(portal, session)
     )
-
-
-def certificate_holder(portal: str, lent: bool) -> str | None:
-    """The CPF of the A1 holder the run's sessions log in with, or None when they do not log in with an A1.
-
-    A run's own logins (``logins``, ``fresh_logins``) always use the A1; a session the caller lends (the MCP server's
-    pool) does when the portal's method is the certificate. PJe adds that lawyer to the active pole by itself.
-    """
-    if lent and auth_method(portal) != "certificate_totp":
-        return None
-    return certificate.configured_holder_cpf()
 
 
 @contextmanager
@@ -261,7 +283,9 @@ def _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, *, full=True,
     except BaseException as error:
         failed = isinstance(error, Exception)
         # Read back by pje_get_draft_status: the adapter's messages are fixed texts; no URL, path or token.
-        message = sanitize_diagnostics(f"{type(error).__name__}: {error}")[:300]
+        # A typed error carries a fixed text; any other only its class (its text may quote a label or a name).
+        text = f": {error}" if isinstance(error, JurisyncError) else ""
+        message = sanitize_diagnostics(f"{type(error).__name__}{text}")[:300]
         checkpoint.update(status="failed" if failed else "interrupted", error=message)
         context.save()
         raise
@@ -342,7 +366,7 @@ def run_stage(
         if not (draft_id and name and cpf):
             raise ValueError("delete-draft requires the draft number, the author's name and the author's CPF")
         with _owned_session(DEFAULT_PORTAL, session) as live:
-            _adapter(DEFAULT_PORTAL, live, None).delete(str(draft_id), name=str(name), cpf=str(cpf))
+            _adapter(DEFAULT_PORTAL, live, None, fresh_sessions).delete(str(draft_id), name=str(name), cpf=str(cpf))
             return {"draftId": draft_id, "deleted": True}
     if stage == "classification":
         if payload is None:
@@ -356,10 +380,9 @@ def run_stage(
         return _read_stage(stage, payload, checkpoint_path, search, page, session)
     if payload is None:
         raise ValueError("A payload is required for this stage")
-    # A draft reopened by its locator needs a session with no draft selected: a new login, unless the caller gives
-    # its own opener of fresh sessions. A caller that lends its own session and no opener gets no reopening.
-    fresh = fresh_sessions if fresh_sessions is not None else (fresh_logins if session is None else None)
-    return _write_stage(stage, payload, checkpoint_path, session, verify_all, fresh)
+    # Creating a draft, reopening it by its locator and confirming a deletion need a session with no draft selected:
+    # a new login like the run's session (``fresh_like``), unless the caller gives its own opener.
+    return _write_stage(stage, payload, checkpoint_path, session, verify_all, fresh_sessions)
 
 
 def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, page, session) -> Any:
@@ -371,8 +394,18 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
     plan = _read_plan(payload, checkpoint)
     if stage == "subject-options" and (not search or page < 1):
         raise ValueError("subject-options requires search text and a positive page")
+    known = checkpoint.get("draftUrl")
+    shape = PjeTransport(portals.pje(portal), None)  # URL checks only: no request
+    tokened = bool(known) and locator_shape(shape, str(known), draft_id) and carries_token(shape, str(known))
+    if stage == "subject-options" and not tokened and plan is None:
+        # A link without the portal's ca token (TRF5's Incluir link) does not say which draft it opens; refused
+        # before any login, in plain words.
+        raise ValueError(
+            "subject-options needs the run's payload (the draft is found by its author) unless the run keeps a draft "
+            "link with the portal's ca token"
+        )
     with _owned_session(portal, session) as live:
-        adapter = _adapter(portal, live, checkpoint_path, holder=certificate_holder(portal, session is not None))
+        adapter = _adapter(portal, live, checkpoint_path)
         with adapter.transport() as t, translated():
             pending = PendingStep(t)
             if stage == "pending":
@@ -380,15 +413,13 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
                     raise ValueError("pending requires the run's payload: Não Protocolados is searched by its author")
                 found = pending.find(draft_id, cpf=plan.author.cpf, name=plan.author.name)
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
-            known = checkpoint.get("draftUrl")
             if stage == "subject-options":
                 # Only lists the portal's subject choices (nothing of the draft is read or written).
-                if known and locator_shape(t, str(known), draft_id) and carries_token(t, str(known)):
+                if tokened:
                     draft = t.draft_ref(str(known), draft_id, issued=True)
-                elif plan is not None:
-                    draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
                 else:
-                    raise ValueError("This run keeps no draft link; give its payload to search by the author")
+                    assert plan is not None  # refused above otherwise
+                    draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
                 if draft is None:
                     raise NotFound("The draft was not found in Não Protocolados")
                 return SubjectsStep(t).search(draft, str(search), page)
@@ -426,12 +457,13 @@ def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, 
         checkpoint = checkpoint if checkpoint is not None else _new_checkpoint(checkpoint_path)
         pin(checkpoint, plan, _tenant())
         with _owned_session(plan.portal, session) as live:
-            holder = certificate_holder(plan.portal, session is not None)
-            adapter = _adapter(plan.portal, live, checkpoint_path, fresh, holder)
+            adapter = _adapter(plan.portal, live, checkpoint_path, fresh)
             if stage == "create":
-                return _run_phases(
+                created = _run_phases(
                     adapter, plan, checkpoint, checkpoint_path, stage, full=False, only=frozenset({"create_draft"})
                 )
+                # As before the adapter: the new draft's number and Incluir's link to it (the run's locator).
+                return {**created, "draftUrl": checkpoint.get("draftUrl"), "stage": "created"}
             if stage in ("create-fill", "fill"):
                 return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, force=verify_all)
             phase, parts = STAGE_SCOPE[stage]
@@ -506,7 +538,7 @@ __all__ = [
     "STAGES",
     "WRITE_PORTALS",
     "WRITE_STAGES",
-    "fresh_logins",
+    "fresh_like",
     "main",
     "preflight",
     "run_stage",

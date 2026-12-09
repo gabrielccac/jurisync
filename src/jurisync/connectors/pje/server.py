@@ -18,6 +18,7 @@ from jurisync.connectors.pje import filing, legacy
 from jurisync.connectors.pje.acervo import read_acervo
 from jurisync.connectors.pje.audiencias import read_pauta
 from jurisync.connectors.pje.auth.sessions import auth_method, is_authenticated
+from jurisync.connectors.pje.filing import diagnostics as filing_diagnostics
 from jurisync.connectors.pje.inbox import bucket_situation, read_counters, read_inbox
 from jurisync.connectors.pje.parsers import iso_pt, parties_of_sides, party_entries
 from jurisync.connectors.pje.process import (
@@ -252,11 +253,12 @@ def _job_key(run_id):
 
 def _background_error(error: BaseException) -> str:
     """What a background fill keeps for pje_get_draft_status: the code and fixed text of an anticipated error, or a
-    fixed line with a reference for anything else (its text, which may name a file, goes only to the log)."""
+    fixed line with a reference for anything else. Its text and traceback are never logged (they may name a file or a
+    party); the log gets its class, and in the local diagnostic mode its code locations (``filing.diagnostics``)."""
     if isinstance(error, JurisyncError):
         return f"[{error.code}] {sanitize_diagnostics(str(error))[:240]}"
     ref = calls.current() or calls.new_id()
-    log.error("background draft fill failed (ref=%s)", ref, exc_info=error)
+    filing_diagnostics.stopped(log, f"background draft fill failed (ref={ref})", error, logging.ERROR)
     return f"[unexpected] A preparação parou por um erro inesperado (ref={ref})."
 
 
@@ -273,7 +275,6 @@ def _fill_job(run_id, stage):
                 payload_path=str(payload),
                 checkpoint_path=str(checkpoint),
                 session=session,
-                fresh_sessions=filing.fresh_logins,
             )
         fill_errors.pop(key, None)
     except BaseException as error:  # noqa: BLE001 - background job boundary: the error is kept for pje_get_draft_status
@@ -327,7 +328,7 @@ def _draft_stage(label, stage, run_id=None, **options):
         with tool_errors(label):
             portal = filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
             with sessions.session(portal or filing.DEFAULT_PORTAL) as session:
-                result = filing.run_stage(stage, session=session, fresh_sessions=filing.fresh_logins, **options)
+                result = filing.run_stage(stage, session=session, **options)
     else:
         with tool_errors(label):
             portal = filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))

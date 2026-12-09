@@ -29,6 +29,20 @@ def page_capacity(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fake_new_logins(monkeypatch):
+    # A new login "like" a fake session is another session of the same fake portal; never a real login in a test.
+    from jurisync.connectors.pje.filing import run
+    from tests.connectors.pje.pje_draft_fake import FakeSession
+
+    def new_login(portal_key, method, like):
+        if not isinstance(like, FakeSession):
+            raise AssertionError("a test asked for a real PJe login")
+        return like.server.session()
+
+    monkeypatch.setattr(run, "_new_login", new_login, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def quick_pdf_pages(monkeypatch):
     # The store validates PDFs in a subprocess, slow to start on some machines; the page count is the same.
     monkeypatch.setattr(artifacts_module, "_pdf_pages", pages_in_process)

@@ -89,7 +89,7 @@ class AuthorStep:
         """Add the author unless present, then make its address the selected one. Says what changed."""
         t = self.t
         html = html if html is not None else self.parties.panel(draft)
-        present, conclusive = PartiesStep.author_present(html, author.cpf, author.name)
+        present, conclusive = PartiesStep.author_present(html, author.cpf, author.name, author.role)
         if present:
             changed = author.address is not None and self.ensure_address(draft, author, html)
             return {"added": False, "addressChanged": changed}
@@ -145,7 +145,7 @@ class AuthorStep:
         fields = chosen if chosen is not None else author_form_fields(html, detail_fields)
         t.submit(t.update_url, fields, insert, read=False)
         panel = self.parties.panel(draft)
-        if not PartiesStep.author_present(panel, author.cpf, author.name)[0]:
+        if not PartiesStep.author_present(panel, author.cpf, author.name, author.role)[0]:
             raise RuntimeError("PJe did not render the author in the active-party list")
         changed = author.address is not None and self.ensure_address(draft, author, panel)
         return {"added": True, "addressChanged": changed}
@@ -193,7 +193,7 @@ class AuthorStep:
         for link in active.find_all("a", id=re.compile(r"gridPartesPoloAtivoEdit$")):
             row = link.find_parent("tr", class_="rich-table-row")
             parsed = party_of(row) if row is not None else None
-            if parsed is not None and parsed.is_author(author.cpf, author.name):
+            if parsed is not None and parsed.is_author(author.cpf, author.name, frozenset({author.role})):
                 matches.append(link)
         if len(matches) != 1:
             raise RuntimeError("Expected one editable author matching name and CPF")

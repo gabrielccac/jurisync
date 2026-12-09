@@ -127,6 +127,16 @@ class FakePortal:
         # (name, cpf, "OAB UF123"): the lawyer whose A1 logged in, whom PJe adds to the active pole with the author
         self.certificate_holder: tuple[str, str, str] | None = None
         self.opens_by_id = False  # update.seam opens a draft from its idProcesso alone, in any session
+        # How each new session says it logged in (``auth.record``): its method and, for an A1, the holder's CPF.
+        self.login_method = "certificate_totp"
+        self.login_holder: str | None = None
+        self.body_page_size = 0  # public-body lookup results per page (0: one page)
+        self.passive_role = "RÉU"  # the role PJe gives a body added to the passive pole
+        self.incluir_header = None  # callable(location) -> the Location header Incluir answers with (to break it)
+        self.incluir_body_extra = ""  # raw HTML added to Incluir's answer
+        self.hide_saved_upload_rows = False  # the upload area omits the rows of the supporting PDFs already saved
+        self.body_result_extra = ""  # raw <tr> rows added to every public-body result page
+        self.body_selection_shows = None  # callable(cnpj) -> the CNPJ the selection shows (another, to break it)
         self.names_draft_id = False  # the draft page names its idProcesso (TRF5 1G does not)
 
     @property
@@ -142,7 +152,11 @@ class FakePortal:
         pending.PAGE_CAPACITY[self.portal.key] = size
 
     def session(self):
+        from jurisync.connectors.pje.auth.record import record
+
         session = FakeSession(self)
+        if self.login_method is not None:  # None: a session restored from the cache records no login
+            record(session, self.login_method, self.login_holder)
         self.sessions.append(session)
         return session
 
@@ -230,6 +244,11 @@ class FakeSession:
         if path == "Processo/update.seam":
             query = parse_qs(urlsplit(url).query)
             ids, tokens = query.get("idProcesso", []), query.get("ca", [])
+            if ids and ids[0] in self.server.removed:
+                # A removed draft's own link lands on the portal's error page.
+                answer = self._reply(url, "", status=302, state=False)
+                answer.headers["Location"] = f"{self.server.root}error.seam"
+                return answer
             draft = self.server.drafts.get(ids[0]) if ids else None
             # The tab the page shows first: "assunto" unless the link names another (Não Protocolados: tab=form).
             self.tab = query.get("tab", ["assunto"])[0]
@@ -381,9 +400,10 @@ class FakeSession:
         if self.server.location_without_token:
             location = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&id={draft.id}"
         body = f'<meta name="Ajax-Response" content="redirect"/><meta name="Location" content="{location}"/>'
-        answer = self._reply(url, body, state=False)
+        answer = self._reply(url, body + self.server.incluir_body_extra, state=False)
         # As TRF5 answers (live run, 12/2026): A4J's redirect is a 200 that also names the page in its headers.
-        answer.headers.update({"Ajax-Response": "redirect", "Location": location})
+        header = self.server.incluir_header(location) if self.server.incluir_header else location
+        answer.headers.update({"Ajax-Response": "redirect", "Location": header})
         return answer
 
     # -- the draft page ------------------------------------------------------------------------------------------
@@ -511,12 +531,14 @@ class FakeSession:
                     f'<a id="gridPartesPoloAtivoList:{index}:x:gridPartesPoloAtivoEdit" '
                     f'onclick="{a4j("act:r_party_edit:" + party["cpf"], f"fAtivo{index}")}">e</a></form>'
                 )
-                active.append((f"{party['name']} - CPF: {cpf_text(party['cpf'])} (AUTOR)", edit))
+                role = party.get("role", "AUTOR")
+                active.append((f"{party['name']} - CPF: {cpf_text(party['cpf'])} ({role})", edit))
             else:
                 label = f"{party['name']} - {party['oab']} - CPF: {cpf_text(party['cpf'])} (ADVOGADO)"
                 active.append((label, ""))
+        office = "Procuradoria Fictícia (PF/PE)"
         passive = [
-            (f"{body['name']} - CNPJ: {cnpj_text(body['cnpj'])} (RÉU) Procuradoria Fictícia (PF/PE)", "")
+            (f"{body['name']} - CNPJ: {cnpj_text(body['cnpj'])} ({body.get('role', 'RÉU')}) {office}", "")
             for body in self.draft.passive
         ]
         others = [
@@ -608,17 +630,37 @@ class FakeSession:
             )
             if modal == "body_results":
                 term = ctx["term"].casefold()
+                found = [(name, cnpj) for name, cnpj in self.server.bodies if term in name.casefold()]
+                size = self.server.body_page_size or max(len(found), 1)
+                pages = max(1, -(-len(found) // size))
+                page = min(ctx.get("page", 1), pages)
+                shown = found[(page - 1) * size : page * size]
                 html += (
-                    "<table>"
+                    f'<table class="rich-table" id="{form}:resultadoList"><thead><tr class="rich-table-subheader">'
+                    "<th>Nome</th><th>CNPJ</th><th></th></tr></thead><tbody>"
                     + "".join(
-                        f'<tr><td>{name}</td><td>{cnpj_text(cnpj)}</td><td><a onclick="{a4j("act:r_body_pick:" + cnpj)}">s</a></td></tr>'
-                        for name, cnpj in self.server.bodies
-                        if term in name.casefold()
+                        f'<tr class="rich-table-row"><td>{name}</td><td>{cnpj_text(cnpj)}</td>'
+                        f'<td><a onclick="{a4j("act:r_body_pick:" + cnpj, form)}">s</a></td></tr>'
+                        for name, cnpj in shown
                     )
-                    + "</table>"
+                    + self.server.body_result_extra
+                    + "</tbody></table>"
                 )
+                if pages > 1:
+                    change = f"'similarityGroupingId':'{form}:act:r_body_page'"
+                    numbers = f"'minValue':'1','maxValue':'{pages}','sliderValue':'{page}'"
+                    script = f'new Richfaces.Slider("{form}:pg",{{{numbers},{change}}})'
+                    html += (
+                        f'<table class="rich-inslider rich-slider"><tr><td><input class="rich-inslider-field" '
+                        f'name="{form}:pg" value="{page}"/></td><td><script>{script}</script></td></tr></table>'
+                    )
             if modal == "body_insert":
-                html += f'<input type="button" name="{form}:btnInserirOrgPub" onclick="{a4j("act:w_body_insert")}"/>'
+                shows = self.server.body_selection_shows
+                cnpj = shows(ctx["cnpj"]) if shows else ctx["cnpj"]
+                html += (
+                    f"<span>Selecionado: {cnpj_text(cnpj)}</span>"
+                    f'<input type="button" name="{form}:btnInserirOrgPub" onclick="{a4j("act:w_body_insert")}"/>'
+                )
             return html + "</form>"
         return ""
 
@@ -791,6 +833,13 @@ class FakeSession:
         self.ctx["term"] = fields[f"{form}:_nomePJ"]
         return self._page(url)
 
+    def r_body_page(self, url, fields, files, action):
+        form = (
+            "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+        )
+        self.ctx["page"] = int(fields[f"{form}:pg"])
+        return self._page(url)
+
     def r_body_pick(self, url, fields, files, action):
         self.modal = "body_insert"
         self.ctx["cnpj"] = action.rsplit(":", 1)[1]
@@ -799,7 +848,7 @@ class FakeSession:
     def w_body_insert(self, url, fields, files, action):
         name = next(n for n, c in self.server.bodies if c == self.ctx["cnpj"])
         if self.ctx.get("role") is None:
-            self.draft.passive.append({"name": name, "cnpj": self.ctx["cnpj"]})
+            self.draft.passive.append({"name": name, "cnpj": self.ctx["cnpj"], "role": self.server.passive_role})
         else:
             self.draft.others.append({"name": name, "cnpj": self.ctx["cnpj"], "role": self.ctx["role"]})
         self.modal, self.ctx = None, {}
@@ -857,7 +906,8 @@ class FakeSession:
         rows = ""
         # As TRF5 shows it (live run, 12/2026): a supporting PDF already saved keeps its row in the upload area, with
         # its type chosen, in every later page session, until the draft is signed or filed.
-        for number, saved in enumerate(d for d in self.draft.documents if d["name"] != self.draft.main_name):
+        saved_rows = [] if self.server.hide_saved_upload_rows else self.draft.documents
+        for number, saved in enumerate(d for d in saved_rows if d["name"] != self.draft.main_name):
             prefix = f"formularioUpload:saved:{number}"
             rows += (
                 f'<div data-dz-name="{saved["name"]}"><select name="{prefix}:tipoDoc">'

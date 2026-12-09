@@ -6,7 +6,6 @@ from typing import Any
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.parsing import created_location
 from jurisync.connectors.pje.filing.plan import Classification
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
@@ -45,15 +44,17 @@ class ClassificationStep:
     def create(
         self, classification: Classification, *, reserve: Callable[[], None], bind: Callable[[str, str], None]
     ) -> DraftRef:
-        """Press Incluir once. ``reserve`` runs right before the request; ``bind`` gets the new ID and PJe's own link
-        to it right after it, before any other request. A lost answer leaves the reservation unresolved: the draft is
-        never created twice."""
+        """Press Incluir once, in a new session where no draft was selected (``PjeTransport.incluir``, checked before
+        the reservation). ``reserve`` runs right before the request; ``bind`` gets the new ID and PJe's own link to it
+        right after it, before any other request. A lost answer leaves the reservation unresolved: the draft is never
+        created twice."""
         t = self.t
+        if not t.fresh or t.touched_draft or t.born_of is not None:
+            raise RuntimeError("Incluir needs a new session in which no draft was selected")
         fields, include, _ = self._form(classification)
         fields[include] = include
         reserve()
-        html = t.ajax(t.register_url, fields, "_viewRoot", {}, read=False)
-        draft = t.draft_ref(created_location(html), issued=True)
+        draft = t.incluir(fields)
         bind(draft.id, draft.url)
         t.bind(draft.id)
         return draft

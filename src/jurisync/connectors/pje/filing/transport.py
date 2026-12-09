@@ -37,6 +37,7 @@ READ_TIMEOUT = 45
 UPLOAD_TIMEOUT = 60
 BROWSER = "firefox147"
 STATE = "javax.faces.ViewState"
+ERROR_PAGES = ("error.seam", "errorUnexpected.seam")
 
 
 class ReadOnlyViolation(RuntimeError):
@@ -66,7 +67,11 @@ def has_draft_flow(portal: Portal) -> bool:
 
 
 class PjeTransport:
-    def __init__(self, portal: Portal, session: Any, *, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self, portal: Portal, session: Any, *, sleep: Callable[[float], None] = time.sleep, fresh: bool = False
+    ) -> None:
+        """``fresh``: the session is a new login in which no draft was selected yet (only such a conversation may
+        press Incluir, see ``incluir``)."""
         if not has_draft_flow(portal):
             raise ValueError("This portal has no JSF PJe draft flow")
         self.portal = portal
@@ -87,6 +92,10 @@ class PjeTransport:
         self.read_only = False
         self.bound: str | None = None  # the draft the job owns; writes on update.seam need it opened
         self.opened: str | None = None  # the draft whose page was opened last
+        self.fresh = fresh
+        self.touched_draft = False  # a draft page or Não Protocolados was requested in this conversation
+        self.born_of: str | None = None  # the draft Incluir created in this conversation, if it did
+        self.redirect_target: str | None = None  # Incluir's checked redirect target
 
     # -- URLs ----------------------------------------------------------------------------------------------------
 
@@ -125,33 +134,52 @@ class PjeTransport:
 
         return cast(str, retrying(call, sleep=lambda seconds: self.sleep(seconds), on_retry=counted))
 
-    def _page(self, response: Any, url: str) -> str:
+    def _error_target(self, target: str) -> bool:
+        return urlsplit(target).path.rsplit("/", 1)[-1] in ERROR_PAGES
+
+    def _page(self, response: Any, url: str, *, redirect: bool = False) -> str:
         """The answer's HTML, if it landed on the expected page with a live session; tracks its ViewState.
 
-        A4J answers a redirect (Incluir's, say) with a 200 that names the next page both in its ``Location`` header
-        and in the body's ``Location`` meta (TRF5, live run 12/2026). That is the action's answer, not an HTTP
-        redirect: its target is checked below like any meta redirect."""
+        ``redirect`` is for Incluir's answer alone: A4J answers it with a 200 that names the new draft's page both in
+        its ``Location`` header and in the body's ``Location`` meta (TRF5, live run 12/2026). That answer is taken
+        only when both name the same ``update.seam`` of this portal, with one numeric ``idProcesso`` and an ``id``
+        (if any) equal to it; its target is kept in ``redirect_target``. Anywhere else a ``Location`` header is a
+        redirect and refused. The login markers and the portal's error pages are checked on every answer, the body of
+        a 200 included."""
         headers = getattr(response, "headers", {}) or {}
-        ajax_redirect = response.status_code == 200 and str(headers.get("Ajax-Response", "")).lower() == "redirect"
-        if ajax_redirect:
-            target = str(headers.get("Location", ""))
-            if jsf.LOGIN_LOCATION.search(target):
-                raise SessionExpired("PJe sent the draft action to the login page")
-            if "errorUnexpected.seam" in target:
-                raise RuntimeError("PJe redirected the draft action to errorUnexpected.seam")
-            if not jsf.same_endpoint(getattr(response, "url", url) or url, url):
-                raise RuntimeError("PJe draft page returned an unexpected URL")
-        else:
-            jsf.check_page(response, url, "PJe draft page")
         html = response_html(response)
         soup = BeautifulSoup(html, "html.parser")
+        meta = soup.find("meta", attrs={"name": "Location"})
+        meta_target = urljoin(url, str(meta.get("content", ""))) if meta is not None else ""
+        ajax_redirect = response.status_code == 200 and str(headers.get("Ajax-Response", "")).lower() == "redirect"
+        if redirect and ajax_redirect:
+            header_target = urljoin(url, str(headers.get("Location", "")))
+            if not jsf.same_endpoint(getattr(response, "url", url) or url, url):
+                raise RuntimeError("PJe draft page returned an unexpected URL")
+            for target in (header_target, meta_target):
+                if jsf.LOGIN_LOCATION.search(target):
+                    raise SessionExpired("PJe sent the draft action to the login page")
+                if self._error_target(target):
+                    raise RuntimeError("PJe redirected the draft action to an error page")
+            if header_target != meta_target:
+                raise RuntimeError("PJe named two different pages for the new draft")
+            ref = self.draft_ref(header_target)
+            if parse_qs(urlsplit(header_target).query).get("id", [ref.id]) != [ref.id]:
+                raise DraftMismatch("PJe linked a draft page whose ids disagree")
+            self.redirect_target = header_target
+        else:
+            jsf.check_page(response, url, "PJe draft page")
+        if any(marker in html.lower() for marker in jsf.LOGIN_MARKERS):
+            raise SessionExpired("PJe answered the draft action with the login page")
+        if any(page in html for page in ERROR_PAGES):
+            raise RuntimeError("PJe answered the draft action with an error page")
         if soup.find("meta", attrs={"name": "Ajax-Response", "content": "redirect"}) is not None:
-            location = soup.find("meta", attrs={"name": "Location"})
-            target = str(location.get("content", "")) if location is not None else ""
-            if jsf.LOGIN_LOCATION.search(target):
+            if jsf.LOGIN_LOCATION.search(meta_target):
                 raise SessionExpired("PJe sent the draft action to the login page")
-            if "errorUnexpected.seam" in target or "errorUnexpected.seam" in html:
-                raise RuntimeError("PJe redirected the draft action to errorUnexpected.seam")
+            if self._error_target(meta_target):
+                raise RuntimeError("PJe redirected the draft action to an error page")
+            if redirect and not ajax_redirect:
+                raise RuntimeError("PJe did not name the new draft's page in its answer's headers")
         self.answer_state = jsf.latest_state(html, None)  # this answer's own ViewState, None when it carried none
         self.state = self.answer_state or self.state
         return html
@@ -160,6 +188,7 @@ class PjeTransport:
         """Open a page (a read, repeated after a transient failure). The page's ViewState starts a new conversation."""
         self.check_url(url)
         self.opened = None  # a new page: the draft it shows is set by open_draft
+        self._touch(url)
 
         def once() -> str:
             self.requests += 1
@@ -172,6 +201,26 @@ class PjeTransport:
             return html
 
         return self._repeat(once)
+
+    def shows_error_page(self, url: str) -> bool:
+        """Whether opening ``url`` (a draft's own link) lands on the portal's error page: a redirect to, or a 200 that
+        names, ``error.seam`` or ``errorUnexpected.seam``. A read, never repeated; anything else is not evidence."""
+        self.check_url(url)
+        self._touch(url)
+        self.requests += 1
+        response = self.session.get(url, impersonate=BROWSER, allow_redirects=False, timeout=READ_TIMEOUT)
+        location = str((getattr(response, "headers", {}) or {}).get("Location", ""))
+        if 300 <= response.status_code < 400:
+            if jsf.LOGIN_LOCATION.search(location):
+                raise SessionExpired("PJe sent the draft link to the login page")
+            return self._error_target(urljoin(url, location))
+        if response.status_code != 200:
+            return False
+        html = response_html(response)
+        if any(marker in html.lower() for marker in jsf.LOGIN_MARKERS):
+            raise SessionExpired("PJe answered the draft link with the login page")
+        meta = BeautifulSoup(html, "html.parser").find("meta", attrs={"name": "Location"})
+        return meta is not None and self._error_target(urljoin(url, str(meta.get("content", ""))))
 
     def open_draft(self, draft: DraftRef) -> str:
         """GET the draft page and take it as open only with evidence that it is that draft.
@@ -187,7 +236,9 @@ class PjeTransport:
         shown = draft_identity(html, urlsplit(self.update_url).path)
         if shown and shown != {draft.id}:
             raise DraftMismatch("The page PJe opened shows another draft")
-        if not shown and not draft.issued:
+        if not shown and not draft.issued and draft.id != self.born_of:
+            # Without the page naming the draft, only the portal's ca token, or a conversation Incluir started with
+            # nothing else selected, says which draft is on screen.
             raise Inconclusive("PJe opened a draft page that does not prove which draft it is")
         self.opened = draft.id
         return html
@@ -201,9 +252,36 @@ class PjeTransport:
         if urlsplit(url).path in self._draft_paths and (self.bound is None or self.opened != self.bound):
             raise DraftMismatch("The open draft is not the draft bound to this filing")
 
-    def post(self, url: str, data: Iterable[tuple[str, str]] | Mapping[str, str], *, read: bool) -> str:
+    def _touch(self, url: str) -> None:
+        if urlsplit(url).path != urlsplit(self.register_url).path:
+            self.touched_draft = True
+
+    def incluir(self, fields: Mapping[str, str]) -> DraftRef:
+        """Press Incluir: only in a fresh conversation where no draft was selected, so the draft its answer names is
+        the only one this conversation can show. That draft is then the conversation's own (``born_of``): its page is
+        taken as that draft until the author's CPF search finds its row (see ``open_draft``)."""
+        if not self.fresh or self.touched_draft or self.born_of is not None:
+            raise RuntimeError("Incluir needs a new session in which no draft was selected")
+        self.redirect_target = None
+        self.ajax(self.register_url, fields, "_viewRoot", {}, read=False, redirect=True)
+        if not self.redirect_target:
+            raise RuntimeError("PJe did not return a new draft URL after Incluir")
+        tokens = parse_qs(urlsplit(self.redirect_target).query).get("ca", [])
+        draft = self.draft_ref(self.redirect_target, issued=len(tokens) == 1 and bool(tokens[0].strip()))
+        self.born_of = draft.id
+        return draft
+
+    def post(
+        self,
+        url: str,
+        data: Iterable[tuple[str, str]] | Mapping[str, str],
+        *,
+        read: bool,
+        redirect: bool = False,
+    ) -> str:
         """A form postback. ``read`` says it changes nothing in PJe (a search, a tab, a select refresh)."""
         self._guard(url, read)
+        self._touch(url)
         if self.state is None:
             raise RuntimeError("No current JSF ViewState to post back")
         self.requests += 1
@@ -222,15 +300,22 @@ class PjeTransport:
             allow_redirects=False,
             timeout=READ_TIMEOUT,
         )
-        return self._page(response, url)
+        return self._page(response, url, redirect=redirect)
 
     def ajax(
-        self, url: str, fields: Mapping[str, str], container: str, action: Mapping[str, str], *, read: bool
+        self,
+        url: str,
+        fields: Mapping[str, str],
+        container: str,
+        action: Mapping[str, str],
+        *,
+        read: bool,
+        redirect: bool = False,
     ) -> str:
         """An A4J submit with the fields, the ViewState of the last answer and the action's parameters."""
         self._guard(url, read)
         body = {"AJAXREQUEST": container, **fields, STATE: self.state or "", **action, "AJAX:EVENTS_COUNT": "1"}
-        return self.post(url, body, read=read)
+        return self.post(url, body, read=read, redirect=redirect)
 
     def submit(self, url: str, fields: Mapping[str, str], element: Any, *, read: bool) -> str:
         """Post ``fields`` with the A4J action of ``element`` (its onchange/onclick)."""

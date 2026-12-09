@@ -116,8 +116,11 @@ def test_r2_2_a_locator_is_not_followed_in_a_session_that_may_show_another_draft
         session.draft_id = other.id  # another draft already selected in this conversation
         return nullcontext(session)
 
+    # Created where a draft can be created (a new login); resumed by an adapter that has only the dirty sessions.
+    spec, first, failed = failed_before_the_author(server, artifacts, store, adapter_for(server, artifacts))
+    first.shutdown()
     adapter = PjeFilingAdapter(TRF5, dirty_session, StoredArtifacts(artifacts), sleep=lambda seconds: None)
-    spec, runner, failed = failed_before_the_author(server, artifacts, store, adapter)
+    runner = runner_for(store, adapter)
     writes = len(server.writes())
     runner.start_or_resume(spec.tenant, failed.job_id)
     assert runner.wait(failed.job_id, 30)
@@ -259,10 +262,11 @@ def test_r2_m_a_background_failure_keeps_a_fixed_line_not_the_exceptions_text(tm
     run.mkdir()
     (run / "payload.json").write_text(json.dumps({"portal": "trf5-1g"}), encoding="utf-8")
     monkeypatch.setattr(pje_server, "sessions", mock.MagicMock())
-    monkeypatch.setattr(
-        pje_server.filing, "run_stage", mock.Mock(side_effect=PermissionError("cannot read laudo-fulana.pdf"))
-    )
+    monkeypatch.setattr(pje_server.filing, "preflight", lambda *args: "trf5-1g")  # the stub payload is not a real one
+    failing = mock.Mock(side_effect=PermissionError("cannot read laudo-fulana.pdf"))
+    monkeypatch.setattr(pje_server.filing, "run_stage", failing)
     pje_server._fill_job("run1", "fill")
+    failing.assert_called_once()  # the failure is the mock's, not the guards'
     error = pje_server.fill_errors[("", "run1")]
     pje_server.fill_errors.clear()
     assert error.startswith("[unexpected]") and "laudo" not in error

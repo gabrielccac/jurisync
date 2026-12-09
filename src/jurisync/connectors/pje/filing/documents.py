@@ -38,6 +38,19 @@ class DocumentsNeedReview(RuntimeError):
         super().__init__("Documents on the draft need review in PJe")
 
 
+def one_to_one(uploads: list[str], listed: list[str]) -> bool:
+    """Whether each upload-area row is one listed document and each listed document one row (names as PJe stores)."""
+    if len(uploads) != len(listed):
+        return False
+    left = list(listed)
+    for name in uploads:
+        found = [index for index, other in enumerate(left) if same_stored_name(other, name)]
+        if len(found) != 1:
+            return False
+        left.pop(found[0])
+    return not left
+
+
 class DocumentsStep:
     def __init__(self, transport: PjeTransport) -> None:
         self.t = transport
@@ -236,8 +249,12 @@ class DocumentsStep:
         """
         t = self.t
         # A saved supporting PDF keeps its row in the upload area until the draft is signed or filed (TRF5, live run
-        # 12/2026): only a row whose file the document list lacks is an unfinished upload.
-        saved = [row.name for row in self.listing(draft).rows]
+        # 12/2026). So the upload area's rows must be, one for one, the supporting rows of the complete document list
+        # (the main petition aside): a row the list lacks is an unfinished upload, a listed one with no row (or two) is
+        # a state this client does not know. Either stops the batch before anything is sent.
+        listing = self.listing(draft)
+        if not listing.complete:
+            raise Inconclusive("PJe showed only part of the draft's documents")
         html = self.panel(draft)
         soup = BeautifulSoup(html, "html.parser")
         form = soup.find("form", id="formularioUpload")
@@ -246,16 +263,18 @@ class DocumentsStep:
         container = re.search(r"containerId':'([^']+)'", script.get_text()) if script is not None else None
         if form is None or cid is None or not cid.get("value") or not container:
             raise RuntimeError("PJe did not render the supporting-document upload controls")
-        unfinished = [
-            node
-            for node in soup.select("[data-dz-name]")
-            if not any(same_stored_name(name, str(node["data-dz-name"])) for name in saved)
-        ]
-        if unfinished:
-            raise RuntimeError("PJe shows an unfinished upload row")
         main_name = soup.select_one("#divNomeArquivo .outNomeArquivo")
-        if main_name is None or not main_name.get_text(" ", strip=True):
+        main = main_name.get_text(" ", strip=True) if main_name is not None else ""
+        if not main:
             raise RuntimeError("Add the main petition PDF before supporting documents")
+        names = [row.name for row in listing.rows]
+        mains = [index for index, name in enumerate(names) if same_stored_name(name, main)]
+        if len(mains) != 1:
+            raise RuntimeError("PJe's document list does not show the main petition once")
+        supporting = names[: mains[0]] + names[mains[0] + 1 :]
+        uploads = [str(node["data-dz-name"]) for node in soup.select("[data-dz-name]")]
+        if not one_to_one(uploads, supporting):
+            raise RuntimeError("PJe's upload area does not match the draft's supporting documents")
         before = {
             str(node.get("name")) for node in form.find_all("select") if str(node.get("name")).endswith(":tipoDoc")
         }

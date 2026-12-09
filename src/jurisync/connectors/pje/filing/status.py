@@ -58,7 +58,9 @@ def pje_check(found: Inspection, manifest: DocumentManifest | None, documents_ex
             "ordered": match.ordered,
         }
     elif documents_expected:
+        # Not checked is not verified: the area says so too, whatever the inspection found without a manifest.
         check["documents"] = {"checked": False}
+        check["areas"] = {**found.areas, "documents": "inconclusive"}
         check["verified"] = False
     return check
 

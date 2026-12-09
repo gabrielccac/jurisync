@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from jurisync import portals
 from jurisync.connectors.pje import search
+from jurisync.connectors.pje.auth.record import record
 from jurisync.connectors.pje.auth.sessions import auth_method, load_session, save_session
 from jurisync.connectors.pje.auth.sso import login_session
 from jurisync.connectors.pje.documents import read_selected_documents, validate_document_ids
@@ -92,8 +93,18 @@ def authenticate(portal):
 
         session, response = cert_login(portal), None
     else:
-        session, response = login_session(*credentials(portal), config.login_url, config.host, portal=portal)
+        session, response = _password_login(portal, config)
     return session, response
+
+
+def password_login(portal):
+    """A new password + TOTP login of the portal (its configured account), recorded as such on the session."""
+    return _password_login(portal, portals.pje(portal))[0]
+
+
+def _password_login(portal, config):
+    session, response = login_session(*credentials(portal), config.login_url, config.host, portal=portal)
+    return record(session, "password_totp"), response
 
 
 def fetch_process(
