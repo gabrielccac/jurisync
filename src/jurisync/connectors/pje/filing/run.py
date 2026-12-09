@@ -216,6 +216,19 @@ def flow_portal(key: str) -> str:
     return key
 
 
+def run_portal(checkpoint: dict | None, payload: dict | None) -> str | None:
+    """The portal a read of a run logs in to, shared by ``preflight`` and ``_read_stage``: the checkpoint's pinned
+    portal, checked (``flow_portal``); a checkpoint without the key (an older run) falls back to the payload's, and
+    None when neither says (the caller's default). A key present with anything but a portal's name (``""``,
+    ``false``, ``0``, a list) is refused, never taken as the default."""
+    if checkpoint is not None and "portal" in checkpoint:
+        pinned = checkpoint["portal"]
+        if not isinstance(pinned, str) or not pinned:
+            raise InputError("A execução fixou um portal inválido; prepare uma nova execução.")
+        return flow_portal(pinned)
+    return payload_portal(payload) if payload else None
+
+
 def _portal_option(stage: str, portal: str | None) -> None:
     if portal is not None and stage not in RUNLESS_STAGES:
         raise ValueError("portal is only for pending-search and delete-draft; a run uses its payload's portal")
@@ -240,8 +253,7 @@ def preflight(
     if stage not in WRITE_STAGES:
         # The portal the read will log in to, checked as a write's is (draft flow, filing profile): a run pinned to a
         # portal without a profile is refused here, before the pool is asked for a session of it.
-        pinned = checkpoint.get("portal") if checkpoint else None
-        return flow_portal(str(pinned)) if pinned else (payload_portal(payload) if payload else None)
+        return run_portal(checkpoint, payload)
     if payload is None:
         raise ValueError("A payload is required for this stage")
     portal = payload_portal(payload)
@@ -477,8 +489,9 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
     if checkpoint is None or not checkpoint.get("draftId"):
         raise NotFound("This run has no draft yet; use stage create-fill")
     draft_id = str(checkpoint["draftId"])
-    portal = str(checkpoint.get("portal") or (payload_portal(payload) if payload else DEFAULT_PORTAL))
-    flow_portal(portal)  # a run of a portal without the draft flow or a profile is refused before any login
+    # The same resolution as ``preflight``: a run of a portal without the draft flow or a profile, or pinned to an
+    # invalid value, is refused before any login.
+    portal = flow_portal(run_portal(checkpoint, payload) or DEFAULT_PORTAL)
     plan = _read_plan(payload, checkpoint)
     if stage == "subject-options" and (not search or page < 1):
         raise ValueError("subject-options requires search text and a positive page")

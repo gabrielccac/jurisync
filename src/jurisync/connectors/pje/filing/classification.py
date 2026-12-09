@@ -40,9 +40,13 @@ class ClassificationStep:
         soup = BeautifulSoup(html, "html.parser")
         include = str(jsf.field(soup, "incluiProcessoButton")["name"])
         options: dict[str, Any] = {}
+        used: set[str] = set()
         for attribute, combo, key, count_key in self.combos:
             label = getattr(classification, attribute)
             selector, value, count = jsf.select_option(soup, combo, label)
+            if str(selector["name"]) in used:  # two attributes on one control: one of them would go unfilled
+                raise RuntimeError("Two classification attributes resolved to the same PJe control")
+            used.add(str(selector["name"]))
             fields[str(selector["name"])] = value
             html = t.submit(t.register_url, fields, selector, read=True)
             soup = BeautifulSoup(html, "html.parser")

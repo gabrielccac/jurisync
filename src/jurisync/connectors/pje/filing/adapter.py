@@ -14,6 +14,7 @@ errors with fixed messages: a lost or expired session and a partial list are ret
 conflict on the draft needs a person (``FilingNeedsHuman``), bad input is ``invalid_input``.
 """
 
+import copy
 import logging
 import time
 from collections.abc import Callable, Iterator
@@ -101,8 +102,13 @@ class StoredArtifacts:
         self.max_bytes = max_bytes
 
     def bounded(self, max_bytes: int) -> "StoredArtifacts":
-        """The same store under ``max_bytes``, unless this one was given a limit of its own."""
-        return self if self.max_bytes is not None else StoredArtifacts(self.store, max_bytes=max_bytes)
+        """This source under ``max_bytes``, unless it was given a limit of its own: a copy of it (its own class,
+        state and ``resolve``, a subclass's included) with the limit set; the caller's object is left as it was."""
+        if self.max_bytes is not None:
+            return self
+        bounded = copy.copy(self)
+        bounded.max_bytes = max_bytes
+        return bounded
 
     def resolve(self, tenant: str, ref: ArtifactRef) -> tuple[str, bytes]:
         try:

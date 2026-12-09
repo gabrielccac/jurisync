@@ -732,7 +732,7 @@ def test_a_partial_offer_requires_the_portal_in_the_schema_and_in_the_call():
 def person_name(cpf):
     """The ICP-Brasil natural person's SAN field (2.16.76.1.3.1): birth date, CPF, NIS, RG and its issuer (DOC-ICP-04),
     every value invented."""
-    text = f"01011990{cpf}{'0' * 11}{'0' * 15}{'SSP' + 'XX':<10}".encode("ascii")
+    text = f"01011990{cpf}{'0' * 11}{'0' * 15}{'SSPXX':<10}".encode("ascii")
     return x509.OtherName(ObjectIdentifier(certificate.ICP_BRASIL_PERSON), b"\x04" + bytes([len(text)]) + text)
 
 
@@ -787,8 +787,17 @@ E_CNPJ = f"EMPRESA FICTICIA LTDA:{HOLDER_CPF}"  # even with a CPF-like name, an 
         (E_CNPJ, {"company": True}, None),
         (E_CNPJ, {"company": True, "person": HOLDER_CPF}, None),
         (E_CPF, {"person": "00000000000"}, None),
+        (E_CPF, {"person": HOLDER_CPF, "ca": True}, None),  # a CA is never the holder, even with a person's field
     ],
-    ids=["e-cpf", "self-signed-name-only", "field-not-name", "e-cnpj", "e-cnpj-with-person-field", "zero-cpf"],
+    ids=[
+        "e-cpf",
+        "self-signed-name-only",
+        "field-not-name",
+        "e-cnpj",
+        "e-cnpj-with-person-field",
+        "zero-cpf",
+        "ca-with-person-field",
+    ],
 )
 def test_an_a1_login_records_its_e_cpf_holder_only(common_name, options, expected):
     session = SimpleNamespace()
@@ -802,32 +811,95 @@ def test_an_a1_login_records_its_e_cpf_holder_only(common_name, options, expecte
     assert login_record(logged).method == "certificate_totp"  # pyright: ignore[reportOptionalMemberAccess]
 
 
-def test_the_person_field_is_read_only_when_well_formed():
-    def with_value(value):
-        built, _ = cert("X")
-        other = x509.OtherName(ObjectIdentifier(certificate.ICP_BRASIL_PERSON), value)
-        key = ec.generate_private_key(ec.SECP256R1())
-        now = datetime.datetime.now(datetime.UTC)
-        return (
-            x509.CertificateBuilder()
-            .subject_name(built.subject)
-            .issuer_name(built.subject)
-            .public_key(key.public_key())
-            .serial_number(1)
-            .not_valid_before(now)
-            .not_valid_after(now + datetime.timedelta(days=1))
-            .add_extension(x509.SubjectAlternativeName([other]), critical=False)
-            .sign(key, hashes.SHA256())
-        )
+def person_cert(*values):
+    """A self-signed certificate whose SAN carries ``values`` (DER) as natural person's fields (2.16.76.1.3.1)."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "X")])
+    now = datetime.datetime.now(datetime.UTC)
+    others = [x509.OtherName(ObjectIdentifier(certificate.ICP_BRASIL_PERSON), value) for value in values]
+    return (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName(others), critical=False)
+        .sign(key, hashes.SHA256())
+    )
 
-    text = f"01011990{HOLDER_CPF}".encode()
-    assert certificate.person_cpf(with_value(b"\x04" + bytes([len(text)]) + text)) == HOLDER_CPF
-    assert certificate.person_cpf(with_value(b"\x0c" + bytes([len(text)]) + text)) == HOLDER_CPF  # UTF8String
-    letters = b"01011990ABCDEFGHIJK"
-    assert certificate.person_cpf(with_value(b"\x04" + bytes([len(letters)]) + letters)) is None  # no CPF digits
-    assert certificate.person_cpf(with_value(b"\x04\x02" + bytes([0xC3, 0xA9]))) is None  # not ASCII
-    assert certificate.person_cpf(with_value(b"\x02\x01\x00")) is None  # not a string
-    assert certificate.person_cpf(with_value(b"\x04\x0801011990")) is None  # no CPF after the birth date
+
+def octets(text, tag=b"\x04"):
+    raw = text.encode("ascii") if isinstance(text, str) else text
+    return tag + bytes([len(raw)]) + raw
+
+
+WHOLE = f"01011990{HOLDER_CPF}{'0' * 11}{'0' * 15}SSPXX     "  # birth, CPF, NIS, RG, issuer and state (10)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ((octets(WHOLE),), HOLDER_CPF),
+        ((octets(WHOLE, b"\x0c"),), HOLDER_CPF),  # UTF8String
+        ((octets(WHOLE[:-4]),), HOLDER_CPF),  # the issuer and state in 6 positions (the current layout)
+        ((octets(f"01011990{HOLDER_CPF}"),), None),  # birth and CPF only: not the whole field
+        ((octets(WHOLE.replace("01011990", "31021990")),), None),  # 31/02: no such date
+        ((octets(WHOLE.replace("01011990", "01131990")),), None),  # month 13
+        ((octets(WHOLE.replace(HOLDER_CPF, "0" * 11)),), None),  # no CPF
+        ((octets(WHOLE.replace(HOLDER_CPF, "2223334440X")),), None),  # a letter in the CPF
+        ((octets(WHOLE + "Z"),), None),  # one position too many
+        ((octets(bytes([0xC3, 0xA9])),), None),  # not ASCII
+        ((b"\x02\x01\x00",), None),  # not a string
+        ((octets(WHOLE), octets(WHOLE)), None),  # two person's fields, even equal: unknown
+        ((octets(WHOLE), octets(WHOLE.replace(HOLDER_CPF, "33344455506"))), None),  # two conflicting
+        ((octets(WHOLE), b"\x02\x01\x00"), None),  # one unreadable: never dropped in silence
+    ],
+    ids=[
+        "whole",
+        "utf8",
+        "issuer-6",
+        "short",
+        "bad-day",
+        "bad-month",
+        "zero-cpf",
+        "letter-in-cpf",
+        "too-long",
+        "not-ascii",
+        "not-a-string",
+        "two-equal",
+        "two-conflicting",
+        "one-unreadable",
+    ],
+)
+def test_the_person_field_is_read_only_when_whole_and_alone(values, expected):
+    assert certificate.person_cpf(person_cert(*values)) == expected
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        x509.DuplicateExtension("duplicate", x509.oid.ExtensionOID.SUBJECT_ALTERNATIVE_NAME),
+        x509.UnsupportedGeneralNameType("unsupported"),
+        ValueError("bad DER"),
+    ],
+    ids=["duplicate-extension", "unsupported-name", "value-error"],
+)
+def test_an_unreadable_certificate_proves_no_holder_and_never_stops_a_finished_login(error):
+    broken = mock.MagicMock(spec=x509.Certificate)
+    type(broken).extensions = mock.PropertyMock(side_effect=error)
+    assert certificate.person_cpf(broken) is None
+    assert cert_login.holder_of(broken) is None
+    session = SimpleNamespace()
+    with (
+        mock.patch.object(cert_login, "load_configured", return_value=("key", broken, [])),
+        mock.patch.object(cert_login, "_login", return_value=session),
+    ):
+        logged = cert_login.cert_login("trf5-1g", "JBSWY3DPEHPK3PXP")
+    assert logged is session and logged_in_holder(logged) is None
+    token = SimpleNamespace(chain=[broken], certs=[(b"1", broken)], ident=b"1")
+    assert cert_login.signing_leaf(token) is None
 
 
 def test_an_a3_signer_with_two_certificates_proves_the_one_it_signs_with():
@@ -839,29 +911,51 @@ def test_an_a3_signer_with_two_certificates_proves_the_one_it_signs_with():
     assert cert_login.signing_leaf(signer) is None
     signer.ident = None
     assert cert_login.signing_leaf(signer) is None
+    signer.ident, signer.certs = b"1", [(b"1", leaf), (b"1", other)]  # one key, two certificates: not proven
+    assert cert_login.signing_leaf(signer) is None
+
+
+def test_a_cloud_signer_proves_its_leaf_only_after_a_checked_signature():
+    from jurisync.core.remoteid import RemoteIDSigner
+
+    leaf, ca = leaf_and_ca()
+    signer = RemoteIDSigner.__new__(RemoteIDSigner)
+    signer.chain, signer.signatures = [leaf, ca], 0
+    assert cert_login.signing_leaf(signer) is None  # nothing signed yet: no signature checked against chain[0]
+    signer.signatures = 1  # ``sign_digest_info`` checked it against chain[0]
+    assert cert_login.signing_leaf(signer) is leaf
 
 
 E_CPF_CERT, _ = cert(E_CPF, person=HOLDER_CPF)
 LEAF, CA = leaf_and_ca()
 
 
+def keyed(*chain):
+    """An A3 token that holds ``chain[0]`` under the key it signs with (``A3Signer.certs`` and ``ident``)."""
+    return SimpleNamespace(chain=list(chain), certs=[(b"k", chain[0])], ident=b"k")
+
+
 @pytest.mark.parametrize(
     ("token", "expected"),
     [
-        (SimpleNamespace(chain=[E_CPF_CERT]), HOLDER_CPF),
-        (SimpleNamespace(chain=[LEAF, CA]), HOLDER_CPF),
-        (SimpleNamespace(chain=[CA, LEAF]), None),  # inverted: chain[0] is the CA, the leaf is not proven
-        (SimpleNamespace(chain=[LEAF, LEAF]), None),  # a "parent" that is no CA
-        (SimpleNamespace(chain=[cert(E_CPF)[0]]), None),  # self-signed, no person's field: the name proves nobody
-        (SimpleNamespace(chain=[cert(E_CNPJ, company=True)[0]]), None),
-        (SimpleNamespace(chain=[cert("FULANO SEM CPF")[0]]), None),
-        (SimpleNamespace(chain=["not a certificate"]), None),
+        (keyed(E_CPF_CERT), HOLDER_CPF),
+        (keyed(LEAF, CA), HOLDER_CPF),
+        (SimpleNamespace(chain=[E_CPF_CERT]), None),  # only a chain: nothing ties chain[0] to the key that signed
+        (SimpleNamespace(chain=[LEAF, CA]), None),
+        (keyed(CA, LEAF), None),  # inverted: chain[0] is the CA, even held under the key
+        (keyed(LEAF, LEAF), None),  # a "parent" that is no CA
+        (keyed(cert(E_CPF)[0]), None),  # self-signed, no person's field: the name proves nobody
+        (keyed(cert(E_CNPJ, company=True)[0]), None),
+        (keyed(cert("FULANO SEM CPF")[0]), None),
+        (SimpleNamespace(chain=["not a certificate"], certs=[], ident=b"k"), None),
         (SimpleNamespace(chain=[]), None),
         (mock.MagicMock(spec=[]), None),  # a token that shows no chain
     ],
     ids=[
         "e-cpf",
         "leaf-then-ca",
+        "chain-only",
+        "chain-only-leaf-then-ca",
         "inverted-chain",
         "parent-not-ca",
         "name-only",
@@ -976,3 +1070,188 @@ def test_an_unproven_holder_leaves_the_extra_row_to_a_person(server, artifacts, 
     runner, status = holder_run(server, artifacts, store, method, None)  # e-CNPJ, other username, cookie cache
     assert status.state == "needs_human", status.issue
     runner.shutdown()
+
+
+# -- 8. review round 2 ----------------------------------------------------------------------------------------------
+
+
+AREA_ONLY_HTML = """
+<form><select name="f:areaDireitoCombo"><option value="1" selected>AREA X</option></select>
+<select name="f:jurisdicaoCombo"><option value="2" selected>VARA Y</option></select></form>
+"""
+
+
+@pytest.mark.parametrize(
+    "combos",
+    [
+        (
+            ("area", "areaDireitoCombo", "area", "areaOptions"),
+            ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
+            ("judicial_class", "areaDireitoCombo", "judicialClass", "classOptions"),  # the area's own control
+        ),
+        (
+            ("area", "areaDireitoCombo", "area", "areaOptions"),
+            ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
+            ("judicial_class", "DireitoCombo", "judicialClass", "classOptions"),  # ends the area's suffix
+        ),
+        (
+            ("area", "areaDireitoCombo", "area", "areaOptions"),
+            ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
+            ("judicial_class", "classeJudicialCombo", "area", "classOptions"),  # the area's answer key
+        ),
+    ],
+    ids=["same-suffix", "suffix-of-another", "same-answer-key"],
+)
+def test_a_profile_never_points_two_attributes_at_one_control(combos):
+    with pytest.raises(ValueError):
+        replace(TRF5_1G, classification_combos=combos)
+    with pytest.raises(ValueError):
+        ClassificationStep(no_profile_transport(), profile=replace(TRF5_1G, portal=UNPROFILED), combos=combos)
+
+
+def test_the_reread_of_one_control_for_two_attributes_is_inconclusive():
+    two_on_one = (("area", "areaDireitoCombo"), ("jurisdiction", "jurisdicaoCombo"), ("judicial_class", "DireitoCombo"))
+    assert remote_classification(AREA_ONLY_HTML, two_on_one) is None  # never the area's value as the class
+    same = (("area", "areaDireitoCombo"), ("jurisdiction", "jurisdicaoCombo"), ("judicial_class", "areaDireitoCombo"))
+    assert remote_classification(AREA_ONLY_HTML, same) is None
+
+
+def test_the_fill_refuses_one_control_for_two_attributes():
+    register = (
+        '<form id="processoTrfForm"><select name="processoTrfForm:areaDireitoCombo">'
+        '<option value="v0">AREA X</option></select><select name="processoTrfForm:jurisdicaoCombo">'
+        '<option value="v0">VARA Y</option></select>'
+        '<input type="submit" name="processoTrfForm:incluiProcessoButton" value="Incluir"/></form>'
+    )
+    transport = mock.Mock()
+    transport.portal = portals.pje("trf5-1g")
+    transport.get.return_value = register
+    transport.submit.return_value = register
+    step = ClassificationStep(transport)
+    # Past the profile's own check (a step built by hand): the fill itself still refuses a second use of a control.
+    step.combos = (
+        ("area", "areaDireitoCombo", "area", "areaOptions"),
+        ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
+        ("judicial_class", "DireitoCombo", "judicialClass", "classOptions"),
+    )
+    labels = SimpleNamespace(area="AREA X", jurisdiction="VARA Y", judicial_class="AREA X")
+    with pytest.raises(RuntimeError, match="same PJe control"):
+        step.options(labels)  # pyright: ignore[reportArgumentType]
+
+
+def mcp_tool(srv, name, *, default):
+    from typing import Literal
+
+    if default:
+
+        @srv.tool(name=name)
+        def with_default(portal: Literal["trf5-1g", "tjap-1g"] = "trf5-1g") -> dict:
+            return {"portal": portal}
+
+    else:
+
+        @srv.tool(name=name)
+        def required(portal: Literal["trf5-1g", "tjap-1g"]) -> dict:
+            return {"portal": portal}
+
+
+def mcp_calls(srv, name, *arguments):
+    import asyncio
+
+    from mcp.client.client import Client
+
+    async def calls():
+        async with Client(srv) as client:
+            return [await client.call_tool(name, given) for given in arguments]
+
+    return asyncio.run(calls())
+
+
+@pytest.mark.parametrize("default", [True, False], ids=["default-kept", "required"])
+def test_a_narrowed_schema_is_what_the_call_accepts(default):
+    from jurisync.core.mcp import JurisyncServer
+
+    srv = JurisyncServer("test")
+    mcp_tool(srv, "drafts", default=default)
+    offer_portals(srv, ["trf5-1g", "trf1-1g"])
+    tool = srv._tool_manager.get_tool("drafts")
+    assert tool is not None
+    field = tool.parameters["properties"]["portal"]
+    assert field["enum"] == ["trf5-1g"] and ("default" in field) == default
+    other, named, omitted = mcp_calls(srv, "drafts", {"portal": "tjap-1g"}, {"portal": "trf5-1g"}, {})
+    assert other.is_error  # the schema lists only trf5-1g: tjap-1g is refused by the call too
+    assert not named.is_error and '"trf5-1g"' in named.content[0].text  # pyright: ignore[reportAttributeAccessIssue]
+    assert omitted.is_error != default  # the default the schema kept still fills an omitted portal
+
+
+@pytest.mark.parametrize("pinned", ["", False, 0, [], {}, None], ids=["empty", "false", "zero", "list", "dict", "null"])
+@pytest.mark.parametrize("stage", ["pending", "subject-options", "status-check"])
+def test_a_checkpoint_with_an_invalid_portal_is_refused_before_the_pool(mcp_pool, tmp_path, pinned, stage):
+    pje_server, logins, stage_call = mcp_pool
+    run_dir = tmp_path / "run-invalid"
+    run_dir.mkdir()
+    checkpoint = run_dir / "checkpoint.json"
+    checkpoint.write_text(
+        json.dumps({"schema": 2, "draftId": "9001", "portal": pinned, "tenant": "local"}), encoding="utf-8"
+    )
+    with pytest.raises(InputError, match="portal inválido"):
+        run.preflight(stage, None, str(checkpoint))
+    opened = []
+    with pytest.raises(InputError, match="portal inválido"):
+        run.run_stage(stage, checkpoint_path=str(checkpoint), search="x", sessions=opener(make_server(), opened))
+    assert opened == []
+    with pytest.raises(Exception, match="invalid_input"):
+        pje_server._draft_stage("PJe draft", stage, "run-invalid", search="x", page=1)
+    stage_call.assert_not_called()
+    assert logins == []  # never the default portal's login
+
+
+def test_a_legacy_checkpoint_without_the_portal_key_keeps_the_fallback(tmp_path):
+    checkpoint = tmp_path / "checkpoint.json"
+    checkpoint.write_text(json.dumps({"schema": 2, "draftId": "9001", "tenant": "local"}), encoding="utf-8")
+    assert run.preflight("pending", None, str(checkpoint)) is None  # the caller's default (trf5-1g)
+    assert run.run_portal({"draftId": "9001"}, None) is None
+    assert run.run_portal({"draftId": "9001"}, {"portal": "trf5-1g"}) == "trf5-1g"
+
+
+def test_the_profiles_limit_keeps_a_subclass_its_resolve_and_its_state():
+    store = FakeStore(10_000_050)
+
+    class Audited(StoredArtifacts):
+        def __init__(self, store, label):
+            super().__init__(store)
+            self.label, self.calls = label, []
+
+        def resolve(self, tenant, ref):
+            self.calls.append(ref.artifact_id)
+            return super().resolve(tenant, ref)
+
+    given = Audited(store, "auditoria")
+    adapter = PjeFilingAdapter(TRF5, mock.MagicMock(), given, profile=replace(TRF5_1G, max_document_bytes=20_000_000))
+    used = adapter._artifacts
+    assert type(used) is Audited and used.label == "auditoria" and used.max_bytes == 20_000_000  # pyright: ignore[reportAttributeAccessIssue]
+    assert given.max_bytes is None  # the caller's object is left as it was
+    plan = SimpleNamespace(
+        tenant=TENANT, documents=(DocumentSpec("main", "Petição inicial", "Petição inicial", "", store.ref()),)
+    )
+    assert adapter.manifest(plan).main.size == 10_000_050  # pyright: ignore[reportArgumentType]
+    assert used.calls == ["a1"]  # pyright: ignore[reportAttributeAccessIssue] - its own resolve ran
+
+
+@pytest.mark.parametrize("mode", ["free_text", "filename_stem"])
+@pytest.mark.parametrize("given", [None, False, 0, "", [], {}], ids=["null", "false", "zero", "empty", "list", "dict"])
+def test_an_explicit_falsy_description_is_never_the_file_name(tmp_path, mode, given):
+    profiles.PROFILES["trf5-1g"] = replace(TRF5_1G, supporting_description_mode=mode)  # undone after the test
+    supporting = {"path": str(tmp_path / "laudo.pdf"), "type": "Laudo"}
+    payload = {
+        "portal": "trf5-1g",
+        "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
+        "subject": {"search": "s", "code": "1", "name": "S"},
+        "authorCpf": AUTHOR_CPF,
+        "author": {"name": AUTHOR},
+        "documents": {"main": {"path": str(tmp_path / "peticao.pdf")}, "supporting": [supporting]},
+    }
+    validate_fill_payload(payload, files=False)  # no description at all: the file name, as before
+    supporting["description"] = given
+    with pytest.raises(InputError, match="descrição"):
+        validate_fill_payload(payload, files=False)

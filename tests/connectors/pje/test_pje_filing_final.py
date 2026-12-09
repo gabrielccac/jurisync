@@ -299,7 +299,7 @@ def test_b_an_unreadable_result_row_leaves_the_lookup_inconclusive(server, artif
 
 
 def test_b_a_selection_showing_another_cnpj_is_not_inserted(server, artifacts, store):
-    server.body_selection_shows = lambda cnpj: "00000000000272"
+    server.body_selection_shows = lambda cnpj: "22333444000100"
     runner = runner_for(store, adapter_for(server, artifacts))
     status = run_to_end(runner, make_spec(artifacts))
     assert status.state != "ready" and not any(a.startswith("act:w_body_insert") for a in server.writes())

@@ -628,7 +628,8 @@ def offer_portals(server, keys):
     An agent shown every wired portal tries the ones the account has no login for. A tool's own choices (a ``const``,
     or an enum such as the PJe draft tools' portals with a filing profile) are never widened: it offers the ones the
     account has, and a tool none of whose own choices the account has is left out of the server. A default the account
-    cannot use is dropped from the schema and from the call itself (``_require``), so the caller names the portal.
+    cannot use is dropped, so the caller names the portal. Whenever the choices shrink, the call itself is validated as
+    the schema says (``_narrow``): the SDK validates with the function's own argument model, not with the schema.
     """
     keys, noted = list(keys), False
     for tool in server._tool_manager.list_tools():
@@ -645,7 +646,7 @@ def offer_portals(server, keys):
             required = tool.parameters.setdefault("required", [])
             if "portal" not in required:
                 required.append("portal")
-            _require(tool, "portal", choices)
+        _narrow(tool, "portal", choices, field)
         if "const" in field:
             continue  # its one portal is the account's: kept as it is
         field["enum"] = choices
@@ -654,16 +655,21 @@ def offer_portals(server, keys):
             tool.description, noted = with_portal_note(tool.description, keys), True
 
 
-def _require(tool, name, choices):
-    """The tool's call validated as its schema now says: ``name`` required, one of ``choices`` (the SDK validates a
-    call with the function's own argument model, whose default would otherwise still fill an omitted argument)."""
-    from typing import Any, Literal
+def _narrow(tool, name, choices, field):
+    """The tool's argument model takes ``name`` as its schema ``field`` now says: one of ``choices``, with the
+    schema's default if it kept one, else required."""
+    from typing import Any, Literal, get_args
 
     from pydantic import Field, create_model
+    from pydantic_core import PydanticUndefined
 
     model = tool.fn_metadata.arg_model
     info = model.model_fields[name]
-    fields: dict[str, Any] = {name: (Literal[tuple(choices)], Field(description=info.description, alias=info.alias))}
+    if set(get_args(info.annotation)) == set(choices) and ("default" in field) == (not info.is_required()):
+        return  # already what the schema says
+    default = field.get("default", PydanticUndefined)
+    typed = Field(default, description=info.description, alias=info.alias)
+    fields: dict[str, Any] = {name: (Literal[tuple(choices)], typed)}
     tool.fn_metadata.arg_model = create_model(model.__name__, __base__=model, **fields)
 
 

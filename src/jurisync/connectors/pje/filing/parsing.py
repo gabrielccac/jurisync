@@ -202,13 +202,16 @@ CLASSIFICATION_COMBOS: tuple[tuple[str, str], ...] = (
 def remote_classification(
     html: str, combos: tuple[tuple[str, str], ...] = CLASSIFICATION_COMBOS
 ) -> dict[str, str] | None:
-    """The option each of ``combos`` shows selected on the draft, keyed by its plan attribute; None if not shown."""
+    """The option each of ``combos`` shows selected on the draft, keyed by its plan attribute; None if not shown, or
+    if two attributes resolve to the same control (one control cannot prove two attributes)."""
     soup = BeautifulSoup(html, "html.parser")
     found = {}
+    seen: list[Any] = []
     for key, suffix in combos:
         selects = [s for s in soup.find_all("select") if str(s.get("name") or "").endswith(suffix)]
-        if len(selects) != 1:
+        if len(selects) != 1 or any(selects[0] is other for other in seen):
             return None
+        seen.append(selects[0])
         option = selects[0].find("option", selected=True)
         if option is None or option.get("value") in (None, "", jsf.NO_SELECTION):
             return None

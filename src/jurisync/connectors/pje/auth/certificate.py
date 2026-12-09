@@ -261,14 +261,14 @@ def _holder(loaded):
 
 def holder_of(cert):
     """The CPF of the e-CPF that signed a login, from positive evidence only: the ICP-Brasil natural person's field
-    (``certificate.person_cpf``: the SAN otherName ``2.16.76.1.3.1``). None for an e-CNPJ (``a3.is_company``), a
-    certificate without that field (a self-signed one, whatever its common name says) or one that cannot be read:
-    the extra row is then left to a person. Never guessed from the common name."""
+    (``certificate.person_cpf``). None for a CA, an e-CNPJ (``a3.is_company``), a certificate without that field (a
+    self-signed one, whatever its common name says) or one that cannot be read: the extra row is then left to a
+    person. Never guessed from the common name, and never an error: the login it follows has already gone through."""
     try:
-        if not isinstance(cert, x509.Certificate) or a3.is_company(cert):
+        if not isinstance(cert, x509.Certificate) or _is_ca(cert) or a3.is_company(cert):
             return None
         return certificate.person_cpf(cert)
-    except (AttributeError, IndexError, TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - an unreadable certificate proves no holder; it never undoes a finished login
         return None
 
 
@@ -279,37 +279,44 @@ def _is_ca(cert):
         return False
 
 
+def _keyed_leaf(token, leaf):
+    """Whether the token proves that ``leaf`` is the certificate of the key it signs with.
+
+    ``A3Signer``: its certificates by key (``certs``) hold ``leaf``, alone, under the chosen key (``ident``).
+    ``RemoteIDSigner``: it checked each signature it made against ``chain[0]`` and made at least one. A token that only
+    shows a ``chain`` proves nothing."""
+    from jurisync.core.remoteid import RemoteIDSigner
+
+    if isinstance(token, RemoteIDSigner):
+        return token.chain[0] is leaf and token.signatures > 0
+    certs, ident = getattr(token, "certs", None), getattr(token, "ident", None)
+    if certs is None or ident is None:
+        return False
+    keyed = [cert for found, cert in certs if found == ident]
+    return len(keyed) == 1 and keyed[0] == leaf
+
+
 def signing_leaf(token):
     """The certificate whose key signed with ``token``, proven, or None.
 
     The token's ``chain`` must start at that certificate and climb its issuers: ``chain[0]`` is not a CA and each
     next certificate is a CA that issued the one before (a chain given root first, or in any other order, proves no
-    leaf). A token that also lists its certificates by key (``A3Signer``: ``certs`` and the chosen ``ident``) must
-    hold ``chain[0]`` under the key it signs with. ``RemoteIDSigner`` checks each signature against ``chain[0]``."""
-    chain = getattr(token, "chain", None)
-    if not isinstance(chain, (list, tuple)) or not chain:
-        return None
-    if not all(isinstance(cert, x509.Certificate) for cert in chain):
-        return None
-    leaf = chain[0]
+    leaf); and the token must tie ``chain[0]`` to the key it signed with (``_keyed_leaf``)."""
     try:
+        chain = getattr(token, "chain", None)
+        if not isinstance(chain, (list, tuple)) or not chain:
+            return None
+        if not all(isinstance(cert, x509.Certificate) for cert in chain):
+            return None
+        leaf = chain[0]
         if _is_ca(leaf):
             return None
         for child, parent in zip(chain, chain[1:], strict=False):
             if child.issuer != parent.subject or not _is_ca(parent):
                 return None
-    except (ValueError, x509.DuplicateExtension):
+        return leaf if _keyed_leaf(token, leaf) else None
+    except Exception:  # noqa: BLE001 - an unreadable token proves no leaf; it never undoes a finished login
         return None
-    certs = getattr(token, "certs", None)
-    if certs is not None:
-        ident = getattr(token, "ident", None)
-        try:
-            keyed = [cert for found, cert in certs if found == ident]
-        except (TypeError, ValueError):
-            return None
-        if ident is None or keyed != [leaf]:
-            return None
-    return leaf
 
 
 def _token_holder(token):

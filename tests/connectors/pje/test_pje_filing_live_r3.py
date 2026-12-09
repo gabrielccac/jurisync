@@ -216,7 +216,7 @@ def self_signed(common_name, person=None):
         .not_valid_after(now + datetime.timedelta(days=1))
     )
     if person is not None:
-        text = f"01011990{person}".encode("ascii")
+        text = f"01011990{person}{'0' * 11}{'0' * 15}SSPXX     ".encode("ascii")
         field = x509.OtherName(
             x509.ObjectIdentifier(certificate.ICP_BRASIL_PERSON), b"\x04" + bytes([len(text)]) + text
         )

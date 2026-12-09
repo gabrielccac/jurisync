@@ -131,7 +131,8 @@ def local_documents(payload: dict) -> list[dict]:
                 "role": "supporting",
                 "path": item.get("path", ""),
                 "type": item["type"],
-                "description": item.get("description") or path.stem,
+                # The file name only when no description is given; a given one is checked as it is (never replaced).
+                "description": item.get("description", path.stem),
                 "number": item.get("number", ""),
             }
         )

@@ -50,6 +50,13 @@ def check_combos(combos: tuple[Combo, ...]) -> tuple[Combo, ...]:
             "The classification needs exactly one combo (plan attribute, suffix, answer keys) for each of area, "
             "jurisdiction and judicial_class"
         )
+    # A control is found by the end of its name: two suffixes where one ends the other could name the same control.
+    suffixes = [combo[1] for combo in combos]
+    if any(a != b and a.endswith(b) for a in suffixes for b in suffixes) or len(set(suffixes)) != len(suffixes):
+        raise ValueError("Each classification attribute needs its own combo: the suffixes must be distinct")
+    keys = [key for combo in combos for key in combo[2:]]
+    if len(set(keys)) != len(keys):
+        raise ValueError("Each classification combo needs its own answer keys")
     return combos
 
 
