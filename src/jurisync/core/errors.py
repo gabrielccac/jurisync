@@ -4,23 +4,21 @@ Connectors raise these classes (or the login errors of ``session_pool``, which m
 ``core.mcp.tool_errors`` renders any anticipated failure in one format, which reaches the agent as ``isError``::
 
     [otp_refused] PJe: the portal refused the authenticator code
-    Próximo passo: aguarde 5 min (até 14:10, horário de Brasília) antes de nova tentativa neste portal; o código ...
+    Próximo passo: não repita agora; o código do autenticador foi recusado: confira a conta escolhida no QR ...
     retryable=false · quem resolve: usuário · ref=c-7f3a9e
 
 Anything ``describe`` does not recognize is a bug: its text stays in the server log and the agent gets the generic
 ``[unexpected]`` error with the same ref.
 """
 
-import datetime
 import logging
 import re
-import time
 import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypedDict, Unpack
 
-from jurisync.core import calls, credentials, login_refusals
+from jurisync.core import calls, credentials
 from jurisync.core.session_pool import EXPLANATIONS, LoginFailed, SessionBusy, SessionExpired
 
 AGENT, USER, OPERATOR = "agent", "user", "operator"
@@ -173,55 +171,88 @@ LOGIN = {
     "unexpected": (OPERATOR, False),
 }
 
-# After a refusal the pool gave a time for the next attempt (``LoginRejected.retry_at``): what ends the wait before
-# that, said after the reason. No refusal waits for someone to tell the server.
-ENDS_THE_WAIT = {
-    "credentials_refused": "Um usuário ou senha corrigido no cadastro do escritório libera na hora",
-    "otp_refused": (
-        "O login já respondeu com o código da janela atual e com o da seguinte: confira também o relógio do servidor. "
-        "Um autenticador corrigido no cadastro do escritório libera na hora"
-    ),
-    "password_expired": "Depois da troca no portal, a senha nova no cadastro do escritório libera na hora",
-    "certificate_refused": "Um certificado ou PIN corrigido no cadastro do escritório libera na hora",
-    "not_registered": "Feito o cadastro no tribunal, a tentativa seguinte entra sozinha, sem avisar o suporte",
-    "blocked": "Feito o desbloqueio no tribunal, a tentativa seguinte entra sozinha, sem avisar o suporte",
-}
-BRASILIA = datetime.timezone(datetime.timedelta(hours=-3))  # no daylight saving time since 2019
-
 NETWORK = (TimeoutError, ConnectionError, urllib.error.URLError)
 
-
-# A fix made outside the stored credentials (the server's clock, a password reset in the portal, the court's
-# registration) does not end the wait by itself before its time: a new login test does.
+# What resolves each refusal of the credentials, said after the reason. No refusal waits for a time: the next call
+# tries again, and a fix made in the stored credentials counts on that call.
+RESOLVES = {
+    "credentials_refused": "Um usuário ou senha corrigido no cadastro do escritório vale já na próxima chamada",
+    "otp_refused": (
+        "O login já respondeu com o código da janela atual e com o da seguinte: confira também o relógio do servidor. "
+        "Um autenticador corrigido no cadastro do escritório vale já na próxima chamada"
+    ),
+    "password_expired": "Depois da troca no portal, a senha nova no cadastro do escritório vale já na próxima chamada",
+    "certificate_refused": "Um certificado ou PIN corrigido no cadastro do escritório vale já na próxima chamada",
+    "not_registered": "Feito o cadastro no tribunal, a próxima chamada entra sozinha, sem avisar o suporte",
+    "blocked": "Feito o desbloqueio no tribunal, a próxima chamada entra sozinha, sem avisar o suporte",
+}
+# The credentials spent the budget of wrong answers (``LoginFailed.suspended``): what was refused ("{where}": this
+# portal, or the SSO account it shares with others), and what lets the server try again.
+PORTAL_ACCOUNT = "este portal"
+SHARED_ACCOUNT = "esta conta do SSO nacional do PDPJ, a mesma nos outros PJe que entram por ele,"
+SUSPENDED = {
+    "credentials_refused": (
+        "a senha guardada para {where} foi recusada",
+        "ela",
+        "Atualizar o usuário ou a senha no cadastro do escritório libera na hora",
+    ),
+    "otp_refused": (
+        "o código do autenticador guardado para {where} foi recusado",
+        "ele",
+        (
+            "O login já respondeu com o código da janela atual e com o da seguinte: confira também o relógio do "
+            "servidor. Atualizar o autenticador no cadastro do escritório libera na hora"
+        ),
+    ),
+}
+# A fix made outside the stored credentials (the server's clock, the court) does not lift a suspension by itself: a new
+# login test does.
 TEST_ENDS_IT = (
     "Corrigido fora do cadastro (relógio, portal, tribunal), o suporte libera na hora com um novo teste do login"
 )
 
 
+def times(count: int) -> str:
+    return "1 vez" if count == 1 else f"{count} vezes"
+
+
 def login_step(
-    reason: str, retryable: bool, retry_at: float | None, now: float | None = None, *, otp_via_email: bool = False
+    reason: str,
+    retryable: bool,
+    suspended: bool = False,
+    refusals: int = 0,
+    *,
+    otp_via_email: bool = False,
+    shared_account: bool = False,
 ) -> str:
-    """The next step of a failed login. With ``retry_at`` (a refusal the pool timed) it says how long until the next
-    attempt, why, and what ends the wait sooner, instead of a flat "do not repeat"."""
+    """The next step of a failed login: why, and what resolves it. ``suspended`` (the credentials spent the portal's
+    budget of wrong answers) says that the server stopped sending them, how many times they were refused and what lets
+    it try again; nothing ever says to wait for a time."""
     explained = EXPLANATIONS[reason]
     if reason == "code_expired":
         return explained + "."
     if reason == "otp_refused" and otp_via_email:
-        if retry_at is None:
+        if not suspended:
             return "confira o código no e-mail mais recente do e-SAJ e envie-o com esaj_verify_login_code."
-        explained = "depois, repita a leitura para iniciar outro login e receber um novo código por e-mail"
-    if retry_at is None:
-        return ("tente de novo em alguns minutos; " if retryable else "não repita agora; ") + explained + "."
-    now = time.time() if now is None else now
-    until = datetime.datetime.fromtimestamp(retry_at, BRASILIA).strftime("%H:%M")
-    step = (
-        f"aguarde {login_refusals.duration(retry_at - now)} (até {until}, horário de Brasília) antes de nova "
-        f"tentativa neste portal; {explained}."
-    )
-    if reason == "otp_refused" and otp_via_email:
-        return step
-    ends = ENDS_THE_WAIT.get(reason)
-    return f"{step} {ends}. {TEST_ENDS_IT}." if ends else f"{step} {TEST_ENDS_IT}."
+        return (
+            f"o código enviado por e-mail foi recusado {times(max(refusals, 1))} e novas tentativas de login neste "
+            "portal foram suspensas para o tribunal não travar a conta. "
+            "O suporte libera na hora com um novo teste do login."
+        )
+    if suspended and reason in SUSPENDED:
+        refused, it, frees = SUSPENDED[reason]
+        refused = refused.format(where=SHARED_ACCOUNT if shared_account else PORTAL_ACCOUNT)
+        if shared_account:  # the count is the account's, made of every portal's wrong answers
+            refused += f", e a conta já soma {max(refusals, 1)} respostas erradas;"
+        else:
+            refused += f" {times(max(refusals, 1))} e"
+        return (
+            f"{refused} novas tentativas com {it} foram suspensas para o tribunal não travar a conta; {explained}. "
+            f"{frees}. {TEST_ENDS_IT}."
+        )
+    step = ("tente de novo em alguns minutos; " if retryable else "não repita agora; ") + explained + "."
+    resolves = RESOLVES.get(reason)
+    return f"{step} {resolves}." if resolves else step
 
 
 def _network_errors():
@@ -248,8 +279,15 @@ def describe(error: BaseException, *, otp_via_email: bool = False) -> Problem | 
         reason = error.reason if error.reason in LOGIN else "unexpected"
         actor, retryable = LOGIN[reason]
         if reason == "otp_refused" and otp_via_email:
-            actor, retryable = USER, error.retry_at is None
-        step = login_step(reason, retryable, error.retry_at, otp_via_email=otp_via_email)
+            actor, retryable = USER, not error.suspended
+        step = login_step(
+            reason,
+            retryable,
+            error.suspended,
+            error.refusals,
+            otp_via_email=otp_via_email,
+            shared_account=error.shared_account,
+        )
         if actor == SETUP and hosted():
             step = step.replace("confira", "peça ao suporte para conferir", 1)
         if reason == "login_missing" and (note := credentials.ignored_note()):

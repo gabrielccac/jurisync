@@ -144,9 +144,22 @@ create table if not exists login_refusals (
     reason text not null,
     refusals integer not null,
     refused_at real not null,
-    next_at real not null,
+    next_at real not null, -- legacy: 0 on rows written since refusals stopped waiting (``access.StoredRefusals``)
     counted text not null default '[]',
     primary key (tenant, portal)
+);
+-- The state of an account at an SSO several portals share (core.login_refusals): ``account`` and each of ``secrets``
+-- only sealed with the vault key, ``sso`` its host and realm.
+create table if not exists login_refusal_accounts (
+    tenant text not null,
+    account text not null,
+    sso text not null,
+    reason text not null,
+    refusals integer not null,
+    refused_at real not null,
+    counted text not null default '[]',
+    secrets text not null default '[]',
+    primary key (tenant, account)
 );
 create table if not exists filing_jobs (
     id text primary key,
@@ -941,6 +954,7 @@ class Store:
         with self.transaction():
             self._run("delete from portal_checks where tenant = ?", tenant)
             self._run("delete from login_refusals where tenant = ?", tenant)
+            self._run("delete from login_refusal_accounts where tenant = ?", tenant)
             self._run("delete from calls where tenant = ?", tenant)
             self._run("delete from logins where tenant = ?", tenant)
             self._run("delete from tokens where tenant = ?", tenant)
@@ -1699,7 +1713,6 @@ class Store:
         reason: str,
         refusals: int,
         refused_at: float,
-        next_at: float,
         counted: Sequence[float],
     ) -> None:
         self._run(
@@ -1713,7 +1726,7 @@ class Store:
             reason,
             refusals,
             refused_at,
-            next_at,
+            0,
             json.dumps(list(counted)),
         )
 
@@ -1735,6 +1748,50 @@ class Store:
         else:
             rows = self._read("select * from login_refusals where tenant = ? order by portal", tenant)
         return [{**dict(row), "counted": json.loads(row["counted"])} for row in rows]
+
+    def refusal_accounts(self, tenant: str | None = None) -> list[dict[str, Any]]:
+        """The SSO accounts' states, of one office or of all. ``account`` and ``secrets`` are sealed marks."""
+        if tenant is None:
+            rows = self._report("select * from login_refusal_accounts order by tenant, sso")
+        else:
+            rows = self._read("select * from login_refusal_accounts where tenant = ? order by sso", tenant)
+        return [
+            {**dict(row), "counted": json.loads(row["counted"]), "secrets": json.loads(row["secrets"])} for row in rows
+        ]
+
+    def save_refusal_account(
+        self,
+        tenant: str,
+        account: str,
+        sso: str,
+        reason: str,
+        refusals: int,
+        refused_at: float,
+        counted: Sequence[float],
+        secrets: Sequence[str],
+    ) -> None:
+        self._run(
+            "insert into login_refusal_accounts (tenant, account, sso, reason, refusals, refused_at, counted, secrets) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?) on conflict(tenant, account) do update set sso = excluded.sso, "
+            "reason = excluded.reason, refusals = excluded.refusals, refused_at = excluded.refused_at, "
+            "counted = excluded.counted, secrets = excluded.secrets",
+            tenant,
+            account,
+            sso,
+            reason,
+            refusals,
+            refused_at,
+            json.dumps(list(counted)),
+            json.dumps(list(secrets)),
+        )
+
+    def clear_refusal_account(self, tenant: str, account: str) -> None:
+        self._run("delete from login_refusal_accounts where tenant = ? and account = ?", tenant, account)
+
+    def reseal_refusal_account(self, tenant: str, previous: str, current: str) -> None:
+        self._run(
+            "update login_refusal_accounts set account = ? where tenant = ? and account = ?", current, tenant, previous
+        )
 
     def forget_check(self, tenant: str, portal: str) -> None:
         self._run("delete from portal_checks where tenant = ? and portal = ?", tenant, portal)

@@ -116,14 +116,22 @@ stay for older setups.
   `JURISYNC_CUSTOMERS_DIR`: the profile pins per-portal methods and settings, and without it the server would try
   another login.
 - Every login, including the operator's `portal check`, goes through the session pool: at most
-  `JURISYNC_MAX_LOGINS` at once. After a portal refuses a login, the next attempt with the same credentials waits a
-  short, growing time set by the reason and the portal (`core/login_refusals.py`: wrong password 2 min, 15 min, 1 h;
-  refused authenticator codes 5 min, 30 min, 1 h; expired password, refused certificate, no registration, blocked
-  account a few times a day; at most three wrong answers per 12 h, below the known lock limits). Nothing is blocked for
-  good: once the wait is over the next call tries again, new credentials end it at once, a login that gets in resets
-  the count, and the state is kept in `store.sqlite` (table `login_refusals`, with the credentials' signature only
-  sealed by the vault key) so a restart does not send again what a portal just refused. The agent's error says the
-  reason, when the next attempt is allowed and what resolves it; `portal check --no-wait` tries now. A call waits at most
+  `JURISYNC_MAX_LOGINS` at once. No refused login makes a call wait: every call
+  tries the login again (expired password, refused certificate, no registration, blocked account, anything
+  unexpected). The one guard is the account at the court (`core/login_refusals.py`): a wrong password spends one answer
+  and a refused authenticator code two of the portal's budget (3, below the known lock limits). Once it is spent those
+  credentials are not sent again, with no time limit, until they change (at once) or a login gets in; the count has no
+  time window, because a window would send the same wrong password again by itself and no portal says when it forgets
+  a wrong answer. The PJe behind the PDPJ's national SSO (`sso.cloud.pje.jus.br`, realm `pje`, and the JPe on its PDPJ
+  route) share one budget per account (office, SSO, CPF as digits): there a CPF is one account however many courts
+  redirect to it, so three courts holding the same wrong password spend one budget, not three. Once it is spent no
+  portal of the account sends a refused secret (password, authenticator, certificate) again; a portal holding another
+  one (updated in the vault) is sent at once, and a login that gets in ends the account's state (table
+  `login_refusal_accounts`, account and secrets only sealed). The state is kept in `store.sqlite` (table `login_refusals`, with the credentials' signature only
+  sealed by the vault key) so a restart does not forget it; rows written before this rule (with `next_at`) count only
+  their wrong answers of the last 12 h. The agent's error says the reason and what resolves it, and on a suspension how
+  many times the credentials were refused and that updating them lifts it; `portal check --no-wait` drops the count and
+  tries now. The monitor lists the refusals with `respostas_erradas`, `cota` and `suspenso`. A call waits at most
   `JURISYNC_LOGIN_WAIT_SECONDS` (5 min) for a login slot and `JURISYNC_SESSION_WAIT_SECONDS` (10 min) for the office's
   previous call on the same portal, then fails with "try again in a few minutes" instead of hanging; an Eproc login
   whose CAPTCHA page does not clear after 3 clicks fails with `[captcha]` and closes its Chrome.

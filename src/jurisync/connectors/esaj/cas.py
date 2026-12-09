@@ -400,7 +400,7 @@ def submit_code(code: object, portal: str, *, clock=time.monotonic, wall_clock=t
                 "Nenhum login aguardando código para este usuário.",
                 next_step="faça uma leitura no e-SAJ para iniciar o login, então envie o código recebido por e-mail.",
             )
-        require_login_due(config.key, wall_clock())
+        require_login_due(config.key)
         return _send_code(code, pending, config, key, clock, wall_clock)
 
 
@@ -440,8 +440,8 @@ def _send_code(code, pending, config, key, clock, wall_clock):
         if waiting:
             login_form(response.text, response.url, config)
         error = LoginRejected("O e-SAJ recusou o código recebido por e-mail.", reason="otp_refused")
-        record_login_refusal(config.key, error, wall_clock(), treatment=login_refusals.EMAIL_CODE)
-        if waiting and error.retry_at is None:
+        record_login_refusal(config.key, error, wall_clock(), spends=login_refusals.EMAIL_CODE)
+        if waiting and not error.suspended:
             pending.page, pending.url = response.text, response.url
         else:
             _drop(key)
