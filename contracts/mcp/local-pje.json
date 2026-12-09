@@ -1365,7 +1365,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from the first results page. Read only; does not require a filing run.",
+      "description": "Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from every results page (a last item {partial: true} when not all pages could be read). Read only; does not require a filing run.",
       "inputSchema": {
         "properties": {
           "cpf": {

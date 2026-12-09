@@ -12,25 +12,51 @@ Advbox preparation command, Jev review, and private case-facts format.
 
 ```text
 src/jurisync/connectors/pje/filing/
-  transport.py        HTTP, multipart and JSF postbacks (counts every request)
-  classification.py   Dados iniciais: the classification form and Incluir
-  subjects.py         assuntos          author.py       author party and address
-  parties.py          attorney, public bodies    characteristics.py   legal aid, claim value, priority
-  documents.py        main petition and supporting PDFs     pending.py   Não Protocolados lookups
-  fill.py             the phases below      checkpoint.py   ledger and atomic checkpoint writes
-  timeline.py         per-step timing       payload.py / names.py / parsing.py   validation and helpers
-  run.py              stages and the command line (client.py composes the sections into DraftClient)
+  transport.py        PjeTransport: one Portal's draft pages (no fixed host or /pje/ route), ViewState of the last
+                      answer on every postback, expired session -> SessionExpired, read-only mode, bound-draft guard
+  plan.py             DraftPlan: what the draft must hold, from the core's InitialFilingDraft (from_spec) or a local
+                      payload (payload.plan_from_payload); per-phase fingerprints (the classification included)
+  manifest.py         the immutable document manifest (sha256, size, pages, order, type, volume) and its matching
+  parsing.py          pure readers of the pages (grids, poles, priorities, Não Protocolados columns)
+  classification.py subjects.py parties.py author.py characteristics.py documents.py pending.py
+                      the steps: each receives the transport (composition, no mixins)
+  adapter.py          PjeFilingAdapter: AsyncPreparationAdapter + RemoteDraftDeleter for the filing core's runner
+  local.py run.py status.py timeline.py checkpoint.py
+                      the local tools and the command line: the same adapter with checkpoint.json as its context
 ```
 
-`fill` and `create-fill` work in four phases: subjects, parties, characteristics, documents. Each phase reads the
-draft once, acts only on what is missing, and writes the phase and a fingerprint of the payload slice it used into
-`checkpoint.json` (`completed`). A re-run skips phases whose fingerprint still matches and only confirms the draft is
-listed in **Não Protocolados**. Changing the payload for one phase reruns only that phase. `--verify-all` ignores the
-record and re-checks everything; use it when something may have changed in PJe by hand.
+The adapter runs six phases: `create_draft`, `subjects`, `parties`, `characteristics`, `documents` and `verify`.
+Each phase acts only on what the draft lacks and is recorded with a fingerprint of the plan slice it used; a resume
+skips a phase whose fingerprint still matches. `verify` re-reads everything with the transport in read-only mode (a
+write raises) and is the only way to `ready`. Capabilities are `draft_only`: no send, signature or receipt.
 
-Documents are listed once before uploading and once after the last upload; the upload responses themselves confirm
-that PJe registered each row and accepted its bytes. Every step is recorded in `filing-steps.json` next to the
-checkpoint: run ID, step, document or party, status, seconds, and PJe requests (each request is counted once).
+Rules the steps keep:
+
+- **Creation.** `reserve_remote_creation` is committed right before **Incluir**; the `idProcesso` of PJe's answer is
+  bound right after it, before any other request, and only if the URL is this portal's `update.seam` with one numeric
+  ID. A lost answer leaves the job `creation_ambiguous` (the local checkpoint keeps `creating: true`): nothing creates
+  a second draft until a person checks Não Protocolados. A resumed job opens the bound draft by its listing link (or
+  its `update.seam?idProcesso=` page) and every write on `update.seam` needs that draft open.
+- **Identity.** The author is present only on an active-pole row with its CPF *and* name (a homonym is another
+  person); an address is reused only with the same CEP *and* number; a priority counts only in the priority grid; a
+  public body by its CNPJ (and role) on one row; the attorney by CPF, name and OAB on one row.
+- **Partial lists.** A paged or partial grid (document list, Não Protocolados, a party panel) is inconclusive: the
+  run stops resumably (`portal_unavailable`) and nothing is called verified.
+- **Documents.** They come from `ArtifactRef`s resolved in the filing's tenant (`core.artifacts`); the bytes checked
+  are the bytes uploaded. Each is uploaded as `<its name>-<first 12 hex of its sha256>.pdf`; a listed row is the
+  item's only with that name, its type and description, one row per item, in the manifest's order. Two names equal
+  once normalized are refused before login; a PDF on the draft that the manifest lacks, a wrong type, a duplicate or
+  another order is `needs_human`. A round stops at the first row that fails, so the order holds on the next round or
+  resume. PJe does not expose the bytes or pages it holds: `verify` records `hash_unverifiable` for that.
+- **Deletion.** The Remover is posted only when the row's number column shows exactly the draft's ID and its active
+  pole names the author, after reading every page of the search; only a complete search without the draft confirms
+  it. A guard that fails raises `FilingRejected` (nothing was sent); an unconfirmed deletion leaves it uncertain.
+- **No personal data in logs or events.** Events carry codes, counts and references (`doc-01`, `party-active-01`);
+  logs carry exception class names. `filing-steps.json` holds the same.
+
+Local runs store each payload PDF once in `<run>/artifacts` (a `core.artifacts` store, reused while the file is
+unchanged). A draft filled before this version has its PDFs under their plain names: the new manifest does not
+recognise them, so finish such a draft with the old version or delete it and prepare a new run.
 
 ## Codex desktop chat and MCP
 
@@ -38,8 +64,10 @@ The PJe MCP exposes `pje_get_draft` for current classification choices,
 subject choices, and **Não Protocolados** checks. `pje_fill_draft` exposes the
 CLI's create/fill stages and requires `PJE_ALLOW_DRAFT_WRITES=true` in the MCP
 process. Neither tool exposes **Protocolar**.
-`pje_search_pending_drafts` searches the first **Não Protocolados** results
-page by party name, CPF, or both, without requiring a filing run.
+`pje_search_pending_drafts` searches **Não Protocolados** by party name, CPF, or
+both, reading every results page (a last `{partial: true}` item says some could not
+be read), without requiring a filing run. The run-less tools use TRF5 1G; a run's
+stages use the portal its `payload.json` names (any JSF PJe portal).
 
 The inspection and write tools take a `runId` and read `payload.json` and `checkpoint.json` from
 `$JURISYNC_FILING_DIR/<runId>` (default:
@@ -177,7 +205,8 @@ the JSON payload. With those values loaded:
 ```
 
 Use a new checkpoint filename for each new draft. **Incluir** creates the
-draft; the script saves its ID and URL to the checkpoint immediately. A later
+draft; the script reserves the creation in the checkpoint before it and saves
+the ID right after it. A later
 failure does not erase that draft. Resume the same draft with `--stage fill`,
 the same payload, and that checkpoint. `--stage documents` only handles the
 PDFs on an existing draft. These stages authenticate once per run and keep the
@@ -204,17 +233,15 @@ can be continued from PJe's own state instead of started over.
 - **Reads are retried.** A GET, and the postback that reads the document list, are repeated after 2 s and 5 s when they
   time out, the connection drops or PJe answers 5xx or an error page (`filing/retry.py`). A write postback is never
   repeated blindly.
-- **Documents are reconciled in rounds** (`add_supporting_documents`). Each round compares the draft's list with the
-  payload (`documents_diff`), uploads what is missing in one batch, and reads the list again, up to 3 rounds. A row that
-  fails costs only that row: the next round sends it again. The type select and its options are read from the
-  registration answer, which holds every row; the answers to the row actions are partial pages and are used only for
-  the ViewState and the row's own links. A document on the draft with another type, or twice, is not something a rerun
-  can fix: the run stops with `DocumentsNeedReview`, naming each one and what PJe has.
-- **Each document has a state** in the checkpoint (`documentStates`: `verified`, `missing`, `wrongType`, `duplicate`,
-  with the attempts made and the last row error).
-- **`pje_get_draft_status` with `checkPje=true` shows the draft, not just a verdict**: `onDraft` (name and type as PJe lists
-  them), `ok`, `missing`, `wrongType` (expected and found), `duplicates` and `unexpected`. `verified` needs `missing`,
-  `wrongType` and `duplicates` to be empty (`unexpected` is only reported). `next` says what to do: `resume`, `needsHuman: ...` or nothing.
+- **Documents are reconciled in rounds** (`DocumentsStep.ensure`). Each round matches the draft's list with the
+  manifest, uploads what is missing in manifest order, and reads the list again, up to 3 rounds. The type select and
+  its options are read from the registration answer, which holds every row; the answers to the row actions are
+  partial pages. A conflict (another type, a copy too many, an extra PDF, another order) stops the run for a person.
+- **Each document has a state** in the checkpoint (`documentStates`, keyed `doc-01`, `doc-02`...).
+- **`pje_get_draft_status` with `checkPje=true` runs the read-only inspection**: `areas` (listed, subjects, parties,
+  characteristics, documents: `verified`, `missing`, `needs_review` or `inconclusive`) and `documents` by reference
+  (`ok`, `missing`, `wrongType`, `duplicates`, `unexpected` count, `ordered`, `complete`). `next` says what to do:
+  `resume`, `needsHuman: ...` or nothing.
 - **Continue with `resume`**, not `create-fill` (which would create a second draft). It runs `fill` in the background on
   the same draft: finished phases are skipped by their fingerprint, and the documents phase uploads only what PJe's list
   still lacks. The single-stage calls (`documents`, `characteristics`, ...) run inside the tool call, which can expire

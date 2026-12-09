@@ -68,7 +68,8 @@ A filing has two ends that vary and a middle that does not:
 - **Preparation** (Word to PDF, classification by the profile's rules, splitting, review, payload) is
   `workflows/filing` and takes a folder, nothing else.
 - **The portal side** (drafts, upload, status) belongs to the portal's connector, in the same server and session pool
-  as its read tools (`connectors/pje/filing` for TRF5). A portal-neutral petition format is not defined yet: the
+  as its read tools. `connectors/pje/filing` is the PJe one: `PjeFilingAdapter` prepares a draft for the filing core's
+  runner (`core/filing`) on any JSF PJe portal, and the local PJe tools run the same adapter. A portal-neutral petition format is not defined yet: the
   payload is still shaped for the one portal wired today, and a second portal is the moment to extract it.
 - A run (`core/runs.py`) is the handoff between the two.
 
