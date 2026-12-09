@@ -206,7 +206,9 @@ class KzFilingAdapter:
             context.update_items("subjects", done=index, total=len(plan.subjects))
 
     def _person(self, person: Person, natural: bool) -> dict:
-        found = self.api.natural_person(person.tax_id) if natural else self.api.legal_person(person.tax_id)
+        found = (
+            self.api.natural_person(person.tax_id, register=True) if natural else self.api.legal_person(person.tax_id)
+        )
         if not found or not str(found.get("id", "")).isdigit():
             raise FilingNeedsHuman(
                 "A parte não está cadastrada no PJe por este "
@@ -272,13 +274,15 @@ class KzFilingAdapter:
 
     def _characteristics(self, plan: KzPlan, draft: str, context: PreparationContext) -> None:
         process = self.api.process(draft)
-        value = plan.claim_value_cents / 100
+        cents = plan.claim_value_cents
+        value = cents // 100 if cents % 100 == 0 else cents / 100  # a number, as the pjekz app sends it
         if process.get("valorDaCausa") == value and bool(process.get("justicaGratuita")) == plan.legal_aid:
             context.emit_event("characteristics", "item_skipped", status="skipped")
             return
         process.update(valorDaCausa=value, justicaGratuita=plan.legal_aid)
-        if isinstance(process.get("processoJT"), dict):
-            process["processoJT"]["idProcesso"] = process["id"]
+        # The app always sends processoJT with the process ID, though the read leaves it out; TRT5 refuses the PUT
+        # without it as a permission error (ARQ-516, live run 12/2026).
+        process["processoJT"] = {**(process.get("processoJT") or {}), "idProcesso": process["id"]}
         self.api.save_process(process)
         context.emit_event("characteristics", "field_set")
 
@@ -299,17 +303,24 @@ class KzFilingAdapter:
             context.emit_event("documents", "already_attached", item_ref=plan.main.ref)
         else:
             name, content = self._content(plan, plan.main)
+            # The pjekz app's own body (captured on TRT5, 12/2026): the type as idTipo plus its name in tipo, and the
+            # document structure of the autuação's parameters; idTipoDocumento alone is "Tipo de documento não
+            # suportado" (PJE-011).
+            type_id = self.api.initial_petition_type()
             body = {
                 **(main or {}),
-                "idProcesso": int(draft),
-                "idTipoDocumento": self.api.initial_petition_type(),
-                "titulo": plan.main.title,
+                "responder": True,
+                "estruturaDocumento": self.api.document_structure(draft),
                 "tipoArquivo": "PDF",
-                "nomeArquivo": name,
-                "mimeType": "application/pdf",
-                "tamanho": len(content),
+                "tipo": "Petição Inicial",
+                "idTipo": type_id,
+                "anexos": (main or {}).get("anexos") or [],
+                "titulo": plan.main.title,
                 "conteudoBase64": base64.b64encode(content).decode("ascii"),
+                "nomeArquivo": name,
                 "persistirPDF": True,
+                "tamanho": len(content),
+                "mimeType": "application/pdf",
             }
             saved = self.api.save_main_document(draft, body)
             main = saved if saved.get("id") else self.api.main_draft_document(draft)

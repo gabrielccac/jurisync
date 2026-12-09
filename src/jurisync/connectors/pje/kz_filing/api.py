@@ -93,7 +93,12 @@ class KzFilingApi:
     # -- transport -----------------------------------------------------------------------------------------------
 
     def _headers(self, body: bool) -> dict[str, str]:
-        headers = {"Accept": "application/json, text/plain, */*"}
+        # The pjekz app's own headers: TRT5 refused a PUT without Origin as a CORS/permission error (ARQ-516, 12/2026).
+        headers = {
+            "Accept": "application/json, text/plain, */*",
+            "Origin": self.origin,
+            "Referer": f"{self.origin}/pjekz/",
+        }
         if body:
             headers["Content-Type"] = "application/json"
         token = _cookie(self.session, XSRF_COOKIE)
@@ -210,17 +215,27 @@ class KzFilingApi:
             raise PortalError("O PJe não informou o tipo de documento da petição inicial.")
         return int(value)
 
-    def natural_person(self, cpf: str) -> dict | None:
-        """The registered person of ``cpf`` (``/pessoas/fisicas/cpf/{cpf}``, else the search by ``cpf``)."""
-        found = self.json(f"/pessoas/fisicas/cpf/{cpf}", label="PJe pessoa física", allow=(404, 204))
-        if not found:
-            found = self.json("/pessoas/fisicas", params={"cpf": cpf}, label="PJe pessoa física", allow=(404,))
-        return _first(found)
+    def natural_person(self, cpf: str, *, register: bool = False) -> dict | None:
+        """The registered person of ``cpf`` (``/pessoas/fisicas/cpf/{cpf}``).
+
+        TRT5 (live run, 12/2026) answers a CPF it has not registered with HTTP 500 "Pessoa física não encontrada".
+        With ``register``, such a person is registered from the Receita Federal's data, as the autuação screen does
+        (``POST /pessoas/fisicas`` with ``{cpf, consulente}``), and read again."""
+        label = "PJe pessoa física"
+        response = self.call("GET", f"/pessoas/fisicas/cpf/{cpf}", label=label, allow=(204, 404, 500))
+        text = (response.text or "").strip()
+        if response.status_code == 200 and text:
+            return _first(response.json())
+        missing = response.status_code in (204, 404) or "nao encontrada" in _folded(text)
+        if not missing:
+            raise PortalUnavailable(f"{label}: HTTP {response.status_code} {portal_message(response)}".strip())
+        if not register:
+            return None
+        self.call("POST", "/pessoas/fisicas", label="PJe cadastro pela Receita", body={"cpf": cpf, "consulente": {}})
+        return self.natural_person(cpf)
 
     def legal_person(self, cnpj: str) -> dict | None:
-        found = self.json(
-            "/pessoas/juridicas", params={"cnpj": cnpj, "situacao": "TODOS"}, label="PJe pessoa jurídica", allow=(404,)
-        )
+        found = self.json("/pessoas/juridicas", params={"cnpj": cnpj}, label="PJe pessoa jurídica", allow=(404,))
         return _first(found)
 
     def addresses(self, person: int) -> list[dict]:
@@ -245,6 +260,15 @@ class KzFilingApi:
         if isinstance(found, dict):
             found = found.get("resultado")
         return found if isinstance(found, list) else []
+
+    def document_structure(self, draft: str) -> dict:
+        """The autuação's document structure (``estruturasDocumento`` of the minuta's parameters), sent with the
+        petition as the app does."""
+        found = self.json(f"/processos/id/{draft}/documentos/minuta/U/parametros", label="PJe parâmetros da minuta")
+        structures = (found or {}).get("estruturasDocumento") or []
+        if len(structures) != 1 or not isinstance(structures[0], dict) or not structures[0].get("id"):
+            raise PortalError("O PJe não informou uma única estrutura para a petição inicial.")
+        return structures[0]
 
     def main_draft_document(self, draft: str) -> dict | None:
         """The petition being drafted (``minuta/U/metadados``); None when there is none yet."""
@@ -326,3 +350,9 @@ def _object(response: Any) -> dict:
     except ValueError:
         return {}
     return body if isinstance(body, dict) else {}
+
+
+def _folded(value: str) -> str:
+    import unicodedata
+
+    return "".join(c for c in unicodedata.normalize("NFKD", value.lower()) if not unicodedata.combining(c))

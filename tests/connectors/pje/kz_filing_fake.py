@@ -93,7 +93,7 @@ class FakeKz:
                     "classeJudicial": body["classeJudicial"],
                     "valorDaCausa": None,
                     "justicaGratuita": False,
-                    "processoJT": {"id": 1, "idProcesso": None},
+                    # TRT5's read leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
                 },
                 "subjects": [],
                 "parties": {"ATIVO": [], "PASSIVO": []},
@@ -109,8 +109,14 @@ class FakeKz:
         if method == "PUT" and match and params.get("alteracaoParcial") == "true":
             draft = self.drafts[int(match.group(1))]
             assert body["id"] == int(match.group(1))
+            if (body.get("processoJT") or {}).get("idProcesso") != body["id"]:
+                return Response(500, {"codigoErro": "ARQ-516", "mensagem": "Erro de permissão ao acessar o recurso."})
             draft["process"] = body
             return Response(200, body)
+        if method == "POST" and path == "/pessoas/fisicas":
+            assert body == {"cpf": AUTHOR["cpf"], "consulente": {}}
+            self.author_registered = True  # registered from the Receita Federal's data
+            return Response(200, AUTHOR)
         if method == "PATCH" and path == "/processos/naoprotocolados/remover":
             assert isinstance(body, list)
             for draft in body:
@@ -131,8 +137,10 @@ class FakeKz:
             return Response(200, {"valorVariavel": "12", "ativo": True})
         if path == f"/pessoas/fisicas/cpf/{AUTHOR['cpf']}" and self.author_registered:
             return Response(200, AUTHOR)
-        if path.startswith("/pessoas/fisicas"):
-            return Response(404, {"codigoErro": "404", "mensagem": "não encontrada"})
+        if path.startswith("/pessoas/fisicas/cpf/"):
+            return Response(500, text="Pessoa física não encontrada")  # TRT5's answer to an unregistered CPF
+        if path == "/pessoas/juridicas" and "situacao" in params:
+            return Response(404, {"codigoErro": "ARQ-013", "mensagem": "API solicitada não existe"})
         if path == "/pessoas/juridicas":
             return Response(200, [DEFENDANT] if params.get("cnpj") == DEFENDANT["cnpj"] else [])
         if re.fullmatch(r"/pessoas/\d+/enderecos", path):
@@ -155,6 +163,8 @@ class FakeKz:
                 return Response(200, {"resultado": draft["documents"]})
             if rest == "/documentos/minuta/U/metadados":
                 return Response(200, draft["main"]) if draft["main"] else Response(204, text="")
+            if rest == "/documentos/minuta/U/parametros":
+                return Response(200, {"estruturasDocumento": [{"id": 82, "titulo": "Anexar Documentos"}]})
         if match:
             return Response(404, {"codigoErro": "404", "mensagem": "processo não encontrado"})
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
@@ -189,10 +199,12 @@ class FakeKz:
             return Response(200, {})
         if rest == "documentos/minuta/U/metadados":
             assert body["persistirPDF"] is True and body["tipoArquivo"] == "PDF"
+            if "idTipo" not in body or not isinstance(body.get("tipo"), str) or not body.get("estruturaDocumento"):
+                return Response(400, {"codigoErro": "PJE-011", "mensagem": "Tipo de documento não suportado."})
             content = base64.b64decode(body["conteudoBase64"])
             draft["main"] = {
                 "id": 7001,
-                "idTipoDocumento": body["idTipoDocumento"],
+                "idTipoDocumento": body["idTipo"],
                 "titulo": body["titulo"],
                 "tamanho": len(content),
             }

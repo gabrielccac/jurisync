@@ -131,10 +131,11 @@ def test_a_name_that_differs_from_the_cpf_register_stops_before_the_party(files)
     assert portal.drafts[DRAFT_ID]["parties"]["ATIVO"] == []
 
 
-def test_an_unregistered_cpf_needs_a_person(files):
+def test_an_unregistered_cpf_is_registered_from_the_receita_as_the_app_does(files):
     portal = FakeKz(author_registered=False)
-    with pytest.raises(FilingNeedsHuman):
-        kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    result = kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    assert result["problems"] == []
+    assert ("POST", "/pje-comum-api/api/pessoas/fisicas") in portal.writes()
 
 
 def test_an_unanswered_creation_is_ambiguous_and_never_repeated(files):
