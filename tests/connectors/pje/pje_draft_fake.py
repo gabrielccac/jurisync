@@ -835,6 +835,14 @@ class FakeSession:
 
     def _upload_html(self):
         rows = ""
+        # As TRF5 shows it (live run, 12/2026): a supporting PDF already saved keeps its row in the upload area, with
+        # its type chosen, in every later page session, until the draft is signed or filed.
+        for number, saved in enumerate(d for d in self.draft.documents if d["name"] != self.draft.main_name):
+            prefix = f"formularioUpload:saved:{number}"
+            rows += (
+                f'<div data-dz-name="{saved["name"]}"><select name="{prefix}:tipoDoc">'
+                f"{option_list(TYPES, saved['type'])}</select></div>"
+            )
         for key, row in self.rows.items():
             prefix = f"formularioUpload:docs:{key}"
             rows += (

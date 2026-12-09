@@ -234,6 +234,9 @@ class DocumentsStep:
         batch: the rest are lost with the page session and go in the next round, after the failed one, in order.
         """
         t = self.t
+        # A saved supporting PDF keeps its row in the upload area until the draft is signed or filed (TRF5, live run
+        # 12/2026): only a row whose file the document list lacks is an unfinished upload.
+        saved = [row.name for row in self.listing(draft).rows]
         html = self.panel(draft)
         soup = BeautifulSoup(html, "html.parser")
         form = soup.find("form", id="formularioUpload")
@@ -242,7 +245,12 @@ class DocumentsStep:
         container = re.search(r"containerId':'([^']+)'", script.get_text()) if script is not None else None
         if form is None or cid is None or not cid.get("value") or not container:
             raise RuntimeError("PJe did not render the supporting-document upload controls")
-        if soup.select("[data-dz-name]"):
+        unfinished = [
+            node
+            for node in soup.select("[data-dz-name]")
+            if not any(same_stored_name(name, str(node["data-dz-name"])) for name in saved)
+        ]
+        if unfinished:
             raise RuntimeError("PJe shows an unfinished upload row")
         main_name = soup.select_one("#divNomeArquivo .outNomeArquivo")
         if main_name is None or not main_name.get_text(" ", strip=True):
