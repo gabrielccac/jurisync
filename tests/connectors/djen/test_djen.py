@@ -292,6 +292,18 @@ class DjenChecks(unittest.TestCase):
         no_link = documents.resolve_portal({"link": "", "numero_processo": "00012717420268170001"})
         self.assertEqual(no_link["portal"], "tjpe-1g/tjpe-2g")
 
+    def test_resolve_portal_tells_the_two_tjap_instances_apart_by_the_link_path(self):
+        base = "https://pje.tjap.jus.br"
+        for path, expected in (
+            ("/1g/Processo/ConsultaDocumento/listView.seam?x=1", "tjap-1g"),
+            ("/2g/Processo/ConsultaDocumento/listView.seam?x=1", "tjap-2g"),
+        ):
+            resolved = documents.resolve_portal({"link": base + path, "numero_processo": "00012340020268030001"})
+            self.assertEqual((resolved["system"], resolved["portal"], resolved["wired"]), ("pje", expected, True))
+        # An appeal keeps its number: without a link the number points to the 1G only.
+        no_link = documents.resolve_portal({"link": "", "numero_processo": "00012340020268030001"})
+        self.assertEqual(no_link["portal"], "tjap-1g")
+
     def test_resolve_portal_cnj_fallback(self):
         trf5 = documents.resolve_portal({"link": "", "numero_processo": "00035279020264058303"})
         self.assertEqual((trf5["system"], trf5["portal"], trf5["wired"]), ("pje", "trf5-1g/trf5-2g", True))
