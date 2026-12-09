@@ -719,7 +719,7 @@ def _opened(stack: ExitStack, opener: SessionOpener, portal: Portal) -> Any:
         # the portal, and not a missing login either. Its text may name a file: only the class is logged.
         diagnostics.stopped(log, "PJe login for the draft could not read its configuration", error)
         raise PortalError(
-            "O login configurado não pôde ser lido; nada foi enviado ao portal.",
+            "O login no portal não foi concluído; nenhum rascunho foi criado.",
             code="unexpected",
             next_step=LOGIN_UNREADABLE_STEP,
             actor="operator",

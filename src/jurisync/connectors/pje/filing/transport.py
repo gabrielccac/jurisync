@@ -60,11 +60,14 @@ def is_new_login(session: Any) -> bool:
     return login_record(session) is not None and not getattr(session, USED, False)
 
 
-def mark_used(session: Any) -> None:
+def mark_used(session: Any) -> bool:
+    if session is None:
+        return True
     try:
         setattr(session, USED, True)
     except (AttributeError, TypeError):
-        pass  # an object that takes no attribute keeps no login record either: never taken as a new login
+        return False
+    return bool(getattr(session, USED, False))
 
 
 class DraftMismatch(RuntimeError):
@@ -96,7 +99,8 @@ class PjeTransport:
             raise ValueError("This portal has no JSF PJe draft flow")
         if fresh and not is_new_login(session):
             raise RuntimeError("Only a new login no transport ran on can start a new draft conversation")
-        mark_used(session)  # None (a transport for URL checks only) takes no mark
+        if not mark_used(session) and fresh:  # None (a transport for URL checks only) takes no mark
+            raise RuntimeError("Only a session that can be marked used can start a new draft conversation")
         self.portal = portal
         self.session = session
         self.sleep = sleep

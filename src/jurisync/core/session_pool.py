@@ -26,6 +26,7 @@ import logging
 import os
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
@@ -232,11 +233,18 @@ def waits(now: float | None = None) -> list[dict[str, str | int]]:
     ]
 
 
+class _Turn:
+    __slots__ = ("lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+
+
 _login_slots = None
 _login_slots_guard = threading.Lock()
 # One login at a time per (tenant, portal), across every pool: an attempt queued behind one the portal refuses sees
 # that refusal before it sends anything. Apart from the pools' session locks, which a running call may hold.
-_turns: dict[tuple[str, str], threading.Lock] = {}
+_turns: weakref.WeakValueDictionary[tuple[str, str], _Turn] = weakref.WeakValueDictionary()
 
 
 def login_slots() -> threading.BoundedSemaphore:
@@ -388,9 +396,13 @@ class SessionPool[S]:
         process; ``SessionBusy`` when either is not had within the login wait."""
         wait = self._wait(self._login_wait, "JURISYNC_LOGIN_WAIT_SECONDS", DEFAULT_LOGIN_WAIT)
         deadline = time.monotonic() + wait
+        key = (credentials.tenant(), portal)
         with _login_slots_guard:
-            turn = _turns.setdefault((credentials.tenant(), portal), threading.Lock())
-        if not turn.acquire(timeout=wait):
+            turn = _turns.get(key)
+            if turn is None:
+                turn = _Turn()
+                _turns[key] = turn
+        if not turn.lock.acquire(timeout=wait):
             raise SessionBusy(f"{portal}: another login of this office on the portal is still running; try again soon")
         try:
             slots = login_slots()
@@ -401,7 +413,7 @@ class SessionPool[S]:
             finally:
                 slots.release()
         finally:
-            turn.release()
+            turn.lock.release()
 
     @contextmanager
     def _counted(self, portal: str) -> Iterator[None]:
@@ -428,10 +440,10 @@ class SessionPool[S]:
             self._require_login_allowed(key, portal)
             with self._login_attempt(portal):
                 value = finish()
+                _ledger("clear", *key)
             self._discard(key)
             self._entries[key] = (value, self._clock(), signature)
             self._touch(key)
-            _ledger("clear", *key)
 
     def fresh_login(self, portal: str, login: Callable[[str], S] | None = None) -> S:
         """A new login under the pool's rules (the wait after a refusal, login slots) that the pool does not keep; the

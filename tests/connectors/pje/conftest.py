@@ -48,6 +48,7 @@ def fake_new_logins(monkeypatch):
 
     monkeypatch.setattr(pje_draft_fake.FakePortal, "__init__", remembered)
     monkeypatch.setattr(run, "new_login", new_login)
+    monkeypatch.setattr(run, "read_login", new_login)
 
 
 @pytest.fixture(autouse=True)

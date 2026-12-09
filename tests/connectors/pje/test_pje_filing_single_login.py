@@ -23,6 +23,7 @@ from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtif
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.local import CreationAmbiguous
 from jurisync.connectors.pje.filing.run import new_login as real_new_login
+from jurisync.connectors.pje.filing.run import read_login as real_read_login
 from jurisync.connectors.pje.filing.run import run_stage
 from jurisync.connectors.pje.filing.transport import USED
 from jurisync.core import a3, certificate, login_refusals, session_pool
@@ -471,3 +472,91 @@ def test_an_a1_that_does_not_open_with_its_pin_is_its_own_error(tmp_path):
     with pytest.raises(certificate.CertificateUnreadable) as raised:
         certificate.load_a1(broken, "0000")
     assert isinstance(raised.value, ValueError) and "certificado-ficticio" not in str(raised.value)
+
+
+def test_fresh_transport_refuses_a_session_that_cannot_be_marked_used():
+    class ReadOnlyAfterLogin:
+        __slots__ = ("_jurisync_login",)
+
+        def __init__(self):
+            self._jurisync_login = record(object(), "certificate_totp")
+
+    session = ReadOnlyAfterLogin()
+    from jurisync.connectors.pje.auth.record import LoginRecord
+    from jurisync.connectors.pje.filing.transport import PjeTransport
+
+    session._jurisync_login = LoginRecord("certificate_totp", "11122233344")
+    with pytest.raises(RuntimeError, match="marked used"):
+        PjeTransport(TRF5, session, fresh=True)
+
+
+def test_errors_render_sanitizes_urls_in_next_step():
+    from jurisync.core import errors
+    from jurisync.core.mcp import sanitize_diagnostics
+
+    problem = errors.Problem(
+        "portal_error",
+        "falha no portal",
+        "confira https://pje1g.trf5.jus.br/pje/Processo/update.seam?ca=segredo antes de repetir",
+        False,
+        errors.USER,
+    )
+    rendered = errors.render("PJe", problem, sanitize_diagnostics)
+    assert "pje1g.trf5.jus.br" not in rendered and "segredo" not in rendered
+
+
+def test_cli_read_pool_keeps_flow_retry_while_fresh_opener_disables_it(monkeypatch):
+    seen = []
+
+    def fake_auth(portal, *, retry_flow=True):
+        seen.append((portal, retry_flow))
+        session = mock.MagicMock()
+        record(session, "password_totp")
+        return session, None
+
+    monkeypatch.setattr(run_module, "authenticate", fake_auth)
+    monkeypatch.setattr(run_module, "read_login", real_read_login)
+    monkeypatch.setattr(run_module, "new_login", real_new_login)
+    with run_module.logins.session("trf5-1g"):
+        pass
+    with run_module.fresh_opener(run_module.logins)(TRF5):
+        pass
+    assert seen == [("trf5-1g", True), ("trf5-1g", False)]
+
+
+def test_complete_login_clears_ledger_inside_login_turn_and_turns_do_not_leak(monkeypatch):
+    import gc
+
+    from jurisync.core import session_pool
+
+    order = []
+    original_ledger = session_pool._ledger
+
+    def tracked_ledger(action, *args):
+        if action == "clear":
+            key = args[:2]
+            turn = session_pool._turns.get(key)
+            order.append(("clear", turn is not None and turn.lock.locked()))
+        return original_ledger(action, *args)
+
+    monkeypatch.setattr(session_pool, "_ledger", tracked_ledger)
+    pool = SessionPool(login=mock.Mock(), refresh=lambda portal, session: session, close=lambda session: None)
+    pool.complete_login("portal-weak-test", lambda: object())
+    assert order == [("clear", True)]
+    pool.close()
+    gc.collect()
+    assert ("", "portal-weak-test") not in session_pool._turns
+
+
+def test_unexpected_login_value_error_does_not_claim_nothing_was_sent(server, artifacts):
+    adapter = PjeFilingAdapter(
+        TRF5,
+        opener_raising(ValueError("bad totp secret")),
+        StoredArtifacts(artifacts),
+        fresh_sessions=opener_raising(ValueError("bad totp secret")),
+    )
+    with pytest.raises(JurisyncError) as raised:
+        adapter.run(adapter.plan(make_spec(artifacts)), MemoryContext())
+    assert raised.value.code == "unexpected"
+    assert "nenhum rascunho foi criado" in str(raised.value)
+    assert "nada foi enviado" not in str(raised.value)

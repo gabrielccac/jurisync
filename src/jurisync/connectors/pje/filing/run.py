@@ -102,18 +102,24 @@ WRITE_STAGES = frozenset(
 )
 
 
+def read_login(portal_key: str) -> Any:
+    """A new login for a CLI read stage by the portal's configured method, keeping the default Keycloak flow retry."""
+    return authenticate(portal_key)[0]
+
+
 def new_login(portal_key: str) -> Any:
-    """A new login of the portal by its configured method (A1, A3 or password, each with its authenticator code), never
-    the saved cookie session: ``process.authenticate``, which also asks the A3 to be ready (``a3.require_ready``). The
-    credentials are sent once: a password login's Keycloak flow error is not answered with a second login here (the
-    pool's rules decide on another attempt)."""
+    """A new dedicated login of the portal by its configured method (A1, A3 or password, each with its authenticator
+    code), never the saved cookie session: ``process.authenticate``, which also asks the A3 to be ready
+    (``a3.require_ready``). The credentials are sent once: a password login's Keycloak flow error is not answered with a
+    second login here (the pool's rules decide on another attempt)."""
     return authenticate(portal_key, retry_flow=False)[0]
 
 
 # A run without a caller's session logs in through a pool, so the login semaphore and the wait after a refused
-# login apply. Each run still gets a new login and closes it itself: the pooled entry is never reused.
+# login apply. Read stages keep the default Keycloak flow retry (``read_login``); dedicated draft logins
+# (``fresh_opener``) use ``new_login`` so credentials are sent once. Each run closes its session itself.
 logins = SessionPool(
-    login=lambda portal: new_login(portal),
+    login=lambda portal: read_login(portal),
     refresh=lambda portal, session: None,
     close=lambda session: None,
     revalidate_after=-1,

@@ -277,10 +277,11 @@ def describe(error: BaseException, *, otp_via_email: bool = False) -> Problem | 
 def render(label: str, problem: Problem, clean: Callable[[str], str]) -> str:
     """The agent's text: code and message, the next step, then retry, actor and the call's ref."""
     message = clean(problem.message) or "sem detalhes"
+    step = clean(problem.next_step) or "tente novamente."
     meta = f"retryable={'true' if problem.retryable else 'false'} · quem resolve: {ACTORS.get(problem.actor, problem.actor)}"
     if calls.current():
         meta += f" · ref={calls.current()}"
-    return f"[{problem.code}] {label}: {message}\nPróximo passo: {problem.next_step}\n{meta}"
+    return f"[{problem.code}] {label}: {message}\nPróximo passo: {step}\n{meta}"
 
 
 def code_of(text: str | None) -> str:
