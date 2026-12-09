@@ -85,13 +85,13 @@ DraftWriteStage = Literal[
 def configured_portals():
     """PJe portals this account can log in to: an authenticator plus the A1 (or the A3 token) where the portal takes
     it, else a username and password. Empty when none is; read through the credential scope (the office, hosted).
-    An A3 portal is ready only on the office's own computer: hosted, the token is not there (``a3.require_local``), and
-    the Certisign cloud A3 the server signs through RemoteID-linux does not sign the SSO's MD5 challenge."""
+    An A3 portal is ready only on the office's own computer: hosted, the token is not there (``a3.require_local``),
+    except the Certisign cloud A3 of an office that opted in, which the server signs through RemoteID-linux."""
 
     def ready(key):
         config, method = portals.pje(key), auth_method(key)
         if method == "a3_totp":
-            return a3.available(md5=True)
+            return a3.available()
         if config.pje1x:
             # PJe 1.x (no SSO): the A1 signs the login page's challenge and no authenticator code is asked.
             return method == "certificate_totp" and certificate.is_configured()

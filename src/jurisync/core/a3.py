@@ -187,15 +187,15 @@ def _shared_token():
 atexit.register(drop_shared_token)
 
 
-def available(*, md5: bool = False) -> bool:
+def available() -> bool:
     """Whether an A3 login can run here: always locally; hosted, only for an office whose Certisign cloud A3 the server
-    signs through RemoteID-linux (``core.remoteid``, opted in by the office's settings.toml). ``md5``: the login signs
-    an MD5 digest (the PJe SSO challenge), which RemoteID-linux does not sign."""
+    signs through RemoteID-linux (``core.remoteid``, opted in by the office's settings.toml), the Eproc and the PJe
+    logins alike."""
     from jurisync.core import remoteid
 
     if not credentials.tenant():
         return True
-    return remoteid.enabled() and (not md5 or remoteid.SIGNS_MD5)
+    return remoteid.enabled()
 
 
 def require_local() -> None:

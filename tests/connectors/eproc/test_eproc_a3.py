@@ -295,5 +295,71 @@ class CodeStepChecks(unittest.TestCase):
         session.post.assert_not_called()
 
 
+class EntryChecks(unittest.TestCase):
+    """What the A3 login does with a login page that is not Keycloak's: nothing is sent before the choice."""
+
+    def test_a_classic_page_takes_the_certificate_button_without_a_password(self):
+        from tests.connectors.eproc.test_eproc_http_login import CLASSIC_PAGE
+
+        session = Mock()
+        session.get.return_value = page("https://eproc1g.tjmg.jus.br/eproc/", CLASSIC_PAGE)
+        account = {"type": "totp", "secret": "JBSWY3DPEHPK3PXP"}
+        signer = Mock()
+        with (
+            patch.object(a3.requests, "Session", return_value=session),
+            patch.object(a3, "portal_totp_account", return_value=account),
+            patch("jurisync.connectors.eproc.http_login.login", return_value=("s", "painel", PANEL)) as classic,
+        ):
+            self.assertEqual(a3.login("tjmg-1g", signer=signer), ("s", "painel", PANEL))
+        classic.assert_called_once_with(None, None, account, portal="tjmg-1g", signer=signer, certificate=True)
+        session.post.assert_not_called()
+
+    def test_with_a_password_or_another_host_the_classic_button_is_not_taken(self):
+        from tests.connectors.eproc.test_eproc_http_login import CLASSIC_PAGE
+
+        elsewhere = CLASSIC_PAGE.replace(
+            "https://eproc1g.tjmg.jus.br/eproc/externo", "https://evil.example.com/externo"
+        )
+        for text, options in ((CLASSIC_PAGE, {"classic": False}), (elsewhere, {})):
+            session = Mock()
+            session.get.return_value = page("https://eproc1g.tjmg.jus.br/eproc/", text)
+            with (
+                patch.object(a3.requests, "Session", return_value=session),
+                patch("jurisync.connectors.eproc.http_login.login") as classic,
+            ):
+                with self.assertRaises(a3.NoKeycloakCertificate):
+                    a3.login("tjmg-1g", signer=Mock(), **options)
+            classic.assert_not_called()
+            session.post.assert_not_called()
+
+    def test_a_bot_challenge_is_passed_in_the_browser_only_for_its_portals(self):
+        challenge = page("https://eproc1g.trf6.jus.br/eproc/", "<script>bobcmn TSPD</script>")
+        keycloak_page = page(
+            "https://sso-eproc.trf6.jus.br/realms/eproc/protocol/openid-connect/auth?x=1",
+            "<button onclick=\"document.location.host = 'certificado-sso-eproc.trf6.jus.br'\">",
+        )
+        session = Mock()
+        session.get.return_value = challenge
+        with (
+            patch.object(a3.requests, "Session", return_value=session),
+            patch.object(a3, "_browser_login_page", return_value=keycloak_page) as browser,
+            patch.object(a3, "_keycloak_x509", side_effect=RuntimeError("stop here")) as x509,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "stop here"):
+                a3.login("trf6-1g", signer=Mock())
+        browser.assert_called_once()
+        self.assertEqual(x509.call_args.args[1:3], (keycloak_page, "certificado-sso-eproc.trf6.jus.br"))
+
+        session.get.return_value = page("https://eproc1g.tjrs.jus.br/eproc/", "<script>bobcmn TSPD</script>")
+        with (
+            patch.object(a3.requests, "Session", return_value=session),
+            patch.object(a3, "_browser_login_page") as browser,
+        ):
+            with self.assertRaises(a3.NoKeycloakCertificate):
+                a3.login("tjrs-1g", signer=Mock())
+        browser.assert_not_called()
+        session.post.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
