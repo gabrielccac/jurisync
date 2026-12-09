@@ -435,6 +435,20 @@ class PooledCheckTest(unittest.TestCase):
             access.fresh_pje_login("trt19-1g")
         self.assertEqual(login.call_args.kwargs["portal"], "trt19-1g")
 
+    def test_an_a3_portal_logs_in_with_the_a3_never_asking_a_password(self):
+        from jurisync.connectors.pje import process
+        from jurisync.connectors.pje.auth import sso
+
+        session = mock.Mock()
+        with (
+            credentials.scope("a3-office", {"PJE_AUTH": "a3", "PJE_1G_2FA_DATA": self.VALUES["PJE_1G_2FA_DATA"]}),
+            mock.patch.object(process, "authenticate", return_value=(session, None)) as authenticate,
+            mock.patch.object(sso, "login_session") as password,
+        ):
+            self.assertIs(access.fresh_pje_login("trf1-1g"), session)
+        authenticate.assert_called_once_with("trf1-1g")
+        password.assert_not_called()
+
     def forget(self, tenant):
         from jurisync.connectors.pje.server import sessions
 
