@@ -38,9 +38,12 @@
             "type": "string"
           },
           "portal": {
-            "const": "trf5-1g",
             "default": "trf5-1g",
-            "description": "PJe portal of the drafts (default trf5-1g): only a portal with a filing profile, today trf5-1g.",
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "trf1-1g",
+              "trf5-1g"
+            ],
             "title": "Portal",
             "type": "string"
           }
@@ -90,9 +93,12 @@
             "type": "string"
           },
           "portal": {
-            "const": "trf5-1g",
             "default": "trf5-1g",
-            "description": "PJe portal of the drafts (default trf5-1g): only a portal with a filing profile, today trf5-1g.",
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "trf1-1g",
+              "trf5-1g"
+            ],
             "title": "Portal",
             "type": "string"
           }
@@ -1487,9 +1493,12 @@
             "type": "integer"
           },
           "portal": {
-            "const": "trf5-1g",
             "default": "trf5-1g",
-            "description": "PJe portal of the drafts (default trf5-1g): only a portal with a filing profile, today trf5-1g.",
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "trf1-1g",
+              "trf5-1g"
+            ],
             "title": "Portal",
             "type": "string"
           }

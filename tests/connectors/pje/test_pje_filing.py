@@ -168,7 +168,7 @@ class PayloadTests(unittest.TestCase):
                 validate_fill_payload({**PAYLOAD, "portal": key})
         # A JSF portal with no filing profile is refused too (never run with TRF5's values).
         with self.assertRaisesRegex(ValueError, "perfil de protocolo"):
-            validate_fill_payload({**PAYLOAD, "portal": "trf1-1g"})
+            validate_fill_payload({**PAYLOAD, "portal": "trf3-1g"})
         validate_fill_payload(PAYLOAD)
 
 

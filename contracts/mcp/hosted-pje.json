@@ -38,10 +38,8 @@
             "type": "string"
           },
           "portal": {
-            "const": "trf5-1g",
             "default": "trf5-1g",
-            "description": "PJe portal of the drafts (default trf5-1g): only a portal with a filing profile, today trf5-1g.",
-            "title": "Portal",
+            "description": "Portal key of your office (the server instructions list them).",
             "type": "string"
           }
         },

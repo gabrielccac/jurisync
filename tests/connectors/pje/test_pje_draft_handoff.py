@@ -210,7 +210,7 @@ def test_a_code_of_one_office_never_serves_another(fake, exchange):
 @pytest.mark.parametrize(
     ("change", "code"),
     [
-        ({"portal": "trf1-1g"}, "invalid_input"),  # a PJe portal without a filing profile
+        ({"portal": "trf3-1g"}, "invalid_input"),  # a PJe portal without a filing profile
         ({"portal": "nao-existe"}, "invalid_input"),
         ({"writes": ""}, "writes_disabled"),
         ({"endpoint": None}, "not_supported"),

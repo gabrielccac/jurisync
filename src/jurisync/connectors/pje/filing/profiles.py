@@ -94,8 +94,19 @@ TRF5_1G = PjeFilingProfile(
     classification_combos=TRF5_COMBOS,
 )
 
+# TRF1 1G (read-only capture, 12/2026): the same classification combos as TRF5 (area, jurisdiction and class, each
+# refreshing the next list) and a Não Protocolados page of 20 rows. The document limit and how a supporting
+# document's description is stored are TRF5's until the first live draft confirms them.
+TRF1_1G = PjeFilingProfile(
+    portal="trf1-1g",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=TRF5_COMBOS,
+)
+
 # Only portals captured live; never a guessed one.
-PROFILES: dict[str, PjeFilingProfile] = {TRF5_1G.portal: TRF5_1G}
+PROFILES: dict[str, PjeFilingProfile] = {profile.portal: profile for profile in (TRF5_1G, TRF1_1G)}
 
 NO_PROFILE = "O preparo de rascunhos ainda não atende este portal do PJe; nada foi enviado."
 

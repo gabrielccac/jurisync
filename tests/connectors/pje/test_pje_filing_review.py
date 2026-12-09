@@ -134,7 +134,7 @@ def test_3_a_url_built_from_the_id_alone_is_not_trusted_to_be_the_draft(server):
 def test_3_a_local_run_bound_in_one_portal_is_refused_in_another(run_dir):
     server = make_server()
     payload, checkpoint = created(run_dir, server)
-    edit_payload(run_dir, lambda data: data.update(portal="trf1-1g"))
+    edit_payload(run_dir, lambda data: data.update(portal="trf3-1g"))
     requests = len(server.urls)
     with pytest.raises(InputError):
         run_stage(
@@ -149,7 +149,7 @@ def test_3_a_local_run_bound_in_one_portal_is_refused_in_another(run_dir):
 
 def test_3_local_writes_are_only_for_trf5_first_instance(run_dir):
     server = make_server()
-    edit_payload(run_dir, lambda data: data.update(portal="trf1-1g"))
+    edit_payload(run_dir, lambda data: data.update(portal="trf3-1g"))
     payload, checkpoint = paths(run_dir)
     with pytest.raises(InputError):
         run_stage(

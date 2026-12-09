@@ -67,7 +67,7 @@ from tests.connectors.pje.filing_support import (
 )
 from tests.connectors.pje.pje_draft_fake import CLASSES
 
-UNPROFILED = "trf1-1g"  # a JSF PJe portal with the draft flow and no filing profile (no live capture yet)
+UNPROFILED = "trf3-1g"  # a JSF PJe portal with the draft flow and no filing profile (no live capture yet)
 HOLDER = "Sicrano Inventado Titular"
 HOLDER_CPF = "22233344405"
 
@@ -79,8 +79,9 @@ def no_profile_transport(session=None):
 # -- 1. the profile registry -----------------------------------------------------------------------------------------
 
 
-def test_only_trf5_first_instance_has_a_profile_with_its_captured_values():
-    assert supported_portals() == frozenset({"trf5-1g"}) == run.WRITE_PORTALS
+def test_only_trf1_and_trf5_first_instance_have_a_profile_with_their_captured_values():
+    assert supported_portals() == frozenset({"trf1-1g", "trf5-1g"}) == run.WRITE_PORTALS
+    assert profile_for("trf1-1g").classification_combos == TRF5_COMBOS
     assert has_profile("trf5-1g") and not has_profile(UNPROFILED)
     profile = profile_for("trf5-1g")
     assert profile is TRF5_1G
@@ -646,7 +647,7 @@ def test_the_tools_refuse_a_portal_without_a_profile_before_any_login(mcp_pool, 
 DRAFT_TOOLS = ("pje_search_pending_drafts", "pje_delete_draft")
 
 
-@pytest.mark.parametrize("keys", [["trf1-1g"], ["trf1-1g", "tjap-1g"]])
+@pytest.mark.parametrize("keys", [["trf3-1g"], ["trf3-1g", "tjap-1g"]])
 def test_an_office_without_a_draft_portal_is_not_offered_the_draft_tools(keys):
     from jurisync.connectors.pje import server as pje_server
 
@@ -662,12 +663,12 @@ def test_an_office_with_the_draft_portal_keeps_its_const_and_default():
     from jurisync.connectors.pje import server as pje_server
 
     srv = pje_server.create_server()
-    offer_portals(srv, ["trf1-1g", "trf5-1g"])
+    offer_portals(srv, ["trf3-1g", "trf5-1g"])  # trf3-1g has no profile: only trf5-1g is left
     for name in DRAFT_TOOLS:
         tool = srv._tool_manager.get_tool(name)
         assert tool is not None
         field = tool.parameters["properties"]["portal"]
-        assert field["const"] == field["default"] == "trf5-1g" and "enum" not in field
+        assert field["enum"] == ["trf5-1g"] and field["default"] == "trf5-1g"
 
 
 class FakeTools:
@@ -690,7 +691,7 @@ def test_two_draft_portals_none_of_them_the_offices_leave_the_tool_out():
 
     none_of_them = tool("drafts", ["trf5-1g", "tjap-1g"], "trf5-1g")
     srv = SimpleNamespace(_tool_manager=FakeTools(none_of_them))
-    offer_portals(srv, ["trf1-1g"])
+    offer_portals(srv, ["trf3-1g"])
     assert srv._tool_manager.tools == {}  # never its whole enum, nor the office's portals
 
 
@@ -708,7 +709,7 @@ def test_a_partial_offer_requires_the_portal_in_the_schema_and_in_the_call():
     def drafts(portal: Literal["trf5-1g", "tjap-1g"] = "trf5-1g") -> dict:
         return {"portal": portal}
 
-    offer_portals(srv, ["tjap-1g", "trf1-1g"])
+    offer_portals(srv, ["tjap-1g", "trf3-1g"])
     tool = srv._tool_manager.get_tool("drafts")
     assert tool is not None
     field = tool.parameters["properties"]["portal"]
@@ -1208,7 +1209,7 @@ def test_a_narrowed_schema_is_what_the_call_accepts(default):
 
     srv = JurisyncServer("test")
     mcp_tool(srv, "drafts", default=default)
-    offer_portals(srv, ["trf5-1g", "trf1-1g"])
+    offer_portals(srv, ["trf5-1g", "trf3-1g"])
     tool = srv._tool_manager.get_tool("drafts")
     assert tool is not None
     field = tool.parameters["properties"]["portal"]
@@ -1387,7 +1388,7 @@ def counters_call(server_module, keys, tool, portal):
 @pytest.mark.parametrize(
     ("system", "keys", "tool", "asked"),
     [
-        ("pje", ["trf5-1g", "tjap-1g"], "pje_get_counters", "trf1-1g"),
+        ("pje", ["trf5-1g", "tjap-1g"], "pje_get_counters", "trf3-1g"),
         ("eproc", ["tjmg-1g", "trf4-1g-sc"], "eproc_get_counters", "tjsp-1g"),
     ],
 )
@@ -1413,6 +1414,6 @@ def test_the_portal_check_leaves_every_offered_or_absent_portal_to_the_tool():
     check_portal("t", parameters, {})
     check_portal("t", {"properties": {}}, {"portal": "x"})
     check_portal("t", {"properties": {"portal": {"const": "trf5-1g"}}}, {"portal": "trf5-1g"})
-    for given in ("trf1-1g", ["trf5-1g"], None, 0):
+    for given in ("trf3-1g", ["trf5-1g"], None, 0):
         with pytest.raises(ToolError, match=r"\[invalid_input\]"):
             check_portal("t", parameters, {"portal": given})
