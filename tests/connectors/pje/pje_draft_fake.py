@@ -70,6 +70,12 @@ class Draft:
     priorities: list = field(default_factory=list)
     documents: list = field(default_factory=list)  # {"name", "type", "description", "content"}
     main_name: str = ""
+    classification: dict = field(default_factory=dict)  # labels chosen at Incluir
+
+    @property
+    def token(self):
+        """What only the portal's own links carry: a URL built from the ID alone does not open this draft."""
+        return f"ca{int(self.id) * 7919 % 100003:05d}"
 
 
 class FakePortal:
@@ -96,6 +102,15 @@ class FakePortal:
         self.sessions = []
         self.urls: list[str] = []
         self.pending_row_override = None  # callable(draft, row_html) -> row_html, to break a row on purpose
+        self.pending_extra_rows = ""  # raw <tr> rows added to every results page (an unreadable row, say)
+        self.pending_count_shown = True
+        self.pending_duplicates: set[str] = set()  # draft IDs listed twice
+        self.remove_noop = False  # the Remover answers but removes nothing
+        self.after_remove = None  # called after each Remover (to change how the next pages look)
+        self.remove_posts: list[dict] = []  # firstResult/page/position of each Remover received
+        self.document_extra_rows = ""  # raw <tr> rows added to the Informativo grid
+        self.subject_extra_rows = ""  # raw <tr> rows added to the draft's subject grid
+        self.invalid_rows: list[str] = []  # a row save whose file name has one of these answers 200 with an error, once
 
     def session(self):
         session = FakeSession(self)
@@ -141,6 +156,7 @@ class FakeSession:
         self.rows = {}  # upload rows registered in this page session
         self.pending_main = None
         self.search = None
+        self.page, self.page_rows = 1, []
         self.closed = False
 
     def close(self):
@@ -181,9 +197,14 @@ class FakeSession:
         if path == "Processo/cadastrar.seam":
             return self._reply(url, self._register_page())
         if path == "Processo/update.seam":
-            ids = parse_qs(urlsplit(url).query).get("idProcesso", [])
-            if not ids or ids[0] not in self.server.drafts:
-                return self._reply(url, "<p>Processo não encontrado</p>", status=404)
+            query = parse_qs(urlsplit(url).query)
+            ids, tokens = query.get("idProcesso", []), query.get("ca", [])
+            draft = self.server.drafts.get(ids[0]) if ids else None
+            if draft is None or tokens != [draft.token]:
+                # Without the portal's own link the page shows whatever the conversation had open, or nothing.
+                if self.draft_id in self.server.drafts:
+                    return self._reply(url, self._draft_page())
+                return self._reply(url, "<p>Acesso negado</p>")
             self.draft_id = ids[0]
             return self._reply(url, self._draft_page())
         if path == "Processo/ConsultaProcessoNaoProtocolado/listView.seam":
@@ -315,15 +336,39 @@ class FakeSession:
 
     def w_incluir(self, url, fields, files, action):
         draft = self.server.new_draft()
-        location = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&id={draft.id}"
+        for name, labels in (("area", AREAS), ("jurisdiction", JURISDICTIONS), ("judicialClass", CLASSES)):
+            combo = {
+                "area": "areaDireitoCombo",
+                "jurisdiction": "jurisdicaoCombo",
+                "judicialClass": "classeJudicialCombo",
+            }
+            value = fields.get(f"processoTrfForm:{combo[name]}", "")
+            draft.classification[name] = labels[int(value[1:])] if value.startswith("v") else None
+        location = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&id={draft.id}&ca={draft.token}"
         body = f'<meta name="Ajax-Response" content="redirect"/><meta name="Location" content="{location}"/>'
         return self._reply(url, body, state=False)
 
     # -- the draft page ------------------------------------------------------------------------------------------
 
+    def _identity_html(self):
+        draft = self.draft
+        action = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;ca={draft.token}"
+        combos = (
+            ("areaDireitoCombo", AREAS, "area"),
+            ("jurisdicaoCombo", JURISDICTIONS, "jurisdiction"),
+            ("classeJudicialCombo", CLASSES, "judicialClass"),
+        )
+        selects = "".join(
+            f'<select name="dadosIniciais:{name}" disabled="disabled">'
+            f"{option_list(labels, draft.classification.get(key))}</select>"
+            for name, labels, key in combos
+        )
+        return f'<form id="dadosIniciais" action="{action}">{selects}</form>'
+
     def _draft_page(self):
         return "".join(
             (
+                self._identity_html(),
                 self._subjects_html(),
                 self._parties_html(),
                 self._characteristics_html(),
@@ -364,7 +409,7 @@ class FakeSession:
                 + f"</table><span>{len(found)} resultados encontrados</span></form>"
             )
         return (
-            f'<table id="l_processoAssuntoListList">{rows}</table>'
+            f'<table id="l_processoAssuntoListList">{rows}{self.server.subject_extra_rows}</table>'
             '<form id="r_processoAssuntoListSearchForm"><input name="r_processoAssuntoListSearchForm:assuntoCompleto"/>'
             '<input type="hidden" name="r_processoAssuntoListSearchForm:page" value="1"/>'
             '<input type="hidden" name="r_processoAssuntoListSearchForm:searching" value="false"/>'
@@ -766,7 +811,9 @@ class FakeSession:
             for d in shown
         )
         pager = '<div class="rich-datascr" id="dsDocs"></div>' if size and len(documents) > size else ""
-        return f'<form id="fDocs"><table id="processoDocumentoGridList">{rows}</table>{pager}</form>'
+        header = "<thead><tr>" + "<th>c</th>" * 8 + "</tr></thead>"
+        extra = self.server.document_extra_rows
+        return f'<form id="fDocs"><table id="processoDocumentoGridList">{header}<tbody>{rows}{extra}</tbody></table>{pager}</form>'
 
     def r_pdf_mode(self, url, fields, files, action):
         return self._page(url)
@@ -830,6 +877,10 @@ class FakeSession:
     def w_row_save(self, url, fields, files, action):
         key = action.rsplit(":", 1)[1]
         row = self.rows[key]
+        refused = next((part for part in self.server.invalid_rows if part in row["name"]), None)
+        if refused is not None:
+            self.server.invalid_rows.remove(refused)
+            return self._reply(url, self._draft_page() + '<span class="rich-messages-label">Erro: tipo inválido</span>')
         if "content" in row:
             self.draft.documents.append(
                 {
@@ -865,17 +916,16 @@ class FakeSession:
             f"{count_html}{pager}</div>"
         )
 
-    def _pending_row(self, index, draft):
+    def _pending_row(self, position, page, draft):
         author = self.server.author_of(draft) or {"name": "SEM AUTOR"}
         passive = draft.passive[0]["name"] if draft.passive else "ENTE PÚBLICO"
-        form = f"consultaProcessoNaoProtocoladoGridList:{index}:f"
-        remover = a4j(
-            f"act:w_remove:{draft.id}",
-            form,
-            f",'parameters':{{'act:w_remove:{draft.id}':'act:w_remove:{draft.id}','firstResult':{index},'page':1}}",
-        )
+        size = self.server.pending_page_size
+        form = f"consultaProcessoNaoProtocoladoGridList:{position}:f"
+        key = f"consultaProcessoNaoProtocoladoGridList:{position}:act:w_remove"
+        remover = a4j(key, form, f",'parameters':{{'{key}':'{key}','firstResult':{(page - 1) * size},'page':{page}}}")
+        link = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;id={draft.id}&amp;ca={draft.token}"
         row = (
-            f'<tr><td><a href="{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;id={draft.id}">{draft.id}</a></td>'
+            f'<tr><td><a href="{link}">{draft.id}</a></td>'
             f"<td>PROCEDIMENTO FICTÍCIO {author['name']} X {passive}</td>"
             f'<td><form id="{form}"><input type="hidden" name="{form}" value="{form}"/>'
             f'<a title="Remover" onclick="{remover}"></a></form></td></tr>'
@@ -887,8 +937,11 @@ class FakeSession:
     def _render_search(self, url, page):
         found, size = self.search, self.server.pending_page_size
         shown = found[(page - 1) * size : page * size]
-        rows = "".join(self._pending_row((page - 1) * size + i, draft) for i, draft in enumerate(shown))
-        return self._reply(url, self._pending_page(rows, len(found), paged=len(found) > size))
+        self.page, self.page_rows = page, shown  # the Remover acts on a row of the page on screen, by position
+        rows = "".join(self._pending_row(i, page, draft) for i, draft in enumerate(shown))
+        count = len(found) if self.server.pending_count_shown else None
+        body = self._pending_page(rows + self.server.pending_extra_rows, count, paged=len(found) > size)
+        return self._reply(url, body)
 
     def r_pending_search(self, url, fields, files, action):
         form = "consultaProcessoNaoProtocoladoForm"
@@ -897,9 +950,13 @@ class FakeSession:
         found = []
         for draft in self.server.drafts.values():
             author = self.server.author_of(draft)
-            if author is None:
+            if not (name or cpf):
+                found.append(draft)  # no filter: every draft of the account
+            elif author is None:
                 continue  # a draft without an author is not found by a party search
-            if (cpf and author["cpf"] == cpf) or (name and name in author["name"].casefold()):
+            elif (cpf and author["cpf"] == cpf) or (name and name in author["name"].casefold()):
+                found.append(draft)
+            if draft.id in self.server.pending_duplicates and found and found[-1] is draft:
                 found.append(draft)
         self.search = found
         return self._render_search(url, 1)
@@ -908,8 +965,20 @@ class FakeSession:
         return self._render_search(url, int(fields["pagerForm:scroller"]))
 
     def w_remove(self, url, fields, files, action):
-        draft_id = action.rsplit(":", 1)[1]
-        self.server.drafts.pop(draft_id, None)
-        self.server.removed.append(draft_id)
-        self.search = [draft for draft in self.search or [] if draft.id != draft_id]
+        size = self.server.pending_page_size
+        key = next(k for k in fields if k.endswith(":act:w_remove"))
+        position = int(key.split(":")[1])
+        expected = {"firstResult": str((self.page - 1) * size), "page": str(self.page)}
+        posted = {name: fields.get(name) for name in expected}
+        if posted != expected or position >= len(self.page_rows):
+            self.server.remove_posts.append({**posted, "position": position, "draft": None})
+            return self._reply(url, self._pending_page() + '<span class="rich-messages-label">Erro: linha</span>')
+        draft = self.page_rows[position]
+        self.server.remove_posts.append({**expected, "position": position, "draft": draft.id})
+        if self.server.after_remove is not None:
+            self.server.after_remove()
+        if not self.server.remove_noop:
+            self.server.drafts.pop(draft.id, None)
+            self.server.removed.append(draft.id)
+            self.search = [item for item in self.search or [] if item.id != draft.id]
         return self._render_search(url, 1)

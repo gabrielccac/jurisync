@@ -3,167 +3,33 @@
 Every person, CPF, CNPJ, file and draft here is invented.
 """
 
-import io
 import logging
-from contextlib import nullcontext
 from dataclasses import replace
 
 import pytest
-from pypdf import PdfReader, PdfWriter
 
-from jurisync import portals
 from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts
-from jurisync.core import artifacts as artifacts_module
-from jurisync.core.artifacts import ArtifactStore
-from jurisync.core.filing import (
-    ArtifactRef,
-    FilingAddress,
-    FilingAttributes,
-    FilingDocument,
-    FilingParty,
-    FilingRepresentative,
-    FilingRunner,
-    InitialFilingDraft,
-    LocalFilingStore,
+from tests.connectors.pje.filing_support import (
+    AUTHOR,
+    AUTHOR_CPF,
+    FILE_NAMES,
+    HOMONYM_CPF,
+    INSS,
+    TENANT,
+    TRF5,
+    Context,
+    adapter_for,
+    assert_no_personal_data,
+    bound_transport,
+    draft_link,
+    make_server,
+    make_spec,
+    ready_draft,
+    resume,
+    run_to_end,
+    runner_for,
 )
-from tests.connectors.pje.pje_draft_fake import FakePortal, Person
-
-TRF5 = portals.pje("trf5-1g")
-TENANT = "office-test"
-AUTHOR = "Fulana Fictícia de Teste"
-AUTHOR_CPF = "12345678909"
-HOMONYM_CPF = "98765432100"
-LAWYER = "Beltrano Inventado Advogado"
-LAWYER_CPF = "11122233344"
-INSS = ("INSTITUTO FICTÍCIO DE SEGURO", "00000000000191")
-CEAB = ("CENTRAL FICTÍCIA DE BENEFÍCIOS", "00000000000272")
-MP = ("MINISTÉRIO PÚBLICO IMAGINÁRIO", "00000000000353")
-FILE_NAMES = ("Petição inicial de Fulana.pdf", "Laudo Médico Fulana.pdf", "Procuração Fulana.pdf")
-SECRETS = (AUTHOR, "Fulana", AUTHOR_CPF, "123.456.789-09", LAWYER, LAWYER_CPF, "Laudo", "Procura", INSS[0], MP[0])
-
-
-def pdf(label: str) -> bytes:
-    writer = PdfWriter()
-    writer.add_blank_page(width=200, height=200)
-    writer.add_metadata({"/Title": label})
-    out = io.BytesIO()
-    writer.write(out)
-    return out.getvalue()
-
-
-def pages_in_process(stream):
-    stream.seek(0)
-    return len(PdfReader(stream).pages)
-
-
-@pytest.fixture(autouse=True)
-def quick_pdf_pages(monkeypatch):
-    # The store validates PDFs in a subprocess, slow to start on some machines; the page count is the same.
-    monkeypatch.setattr(artifacts_module, "_pdf_pages", pages_in_process)
-
-
-@pytest.fixture
-def artifacts(tmp_path):
-    return ArtifactStore(tmp_path / "artifacts")
-
-
-def stored(store, name, content):
-    artifact = store.put(TENANT, name, io.BytesIO(content))
-    return ArtifactRef(artifact_id=artifact.id, sha256=artifact.sha256, size_bytes=artifact.size, pages=artifact.pages)
-
-
-def make_spec(artifacts, *, portal="trf5-1g", names=FILE_NAMES, contents=None, priorities=("Juízo 100% Digital",)):
-    contents = contents or [pdf(f"doc {index}") for index in range(len(names))]
-    refs = [stored(artifacts, name, content) for name, content in zip(names, contents, strict=True)]
-    documents = [
-        FilingDocument(role="main", doc_type="Petição inicial", description="Petição inicial", artifact=refs[0])
-    ] + [
-        FilingDocument(
-            role="supporting",
-            doc_type="Documento Comprobatório" if index == 1 else "Procuração",
-            description=f"Anexo {index}",
-            artifact=ref,
-            volume="1/1" if index == 1 else None,
-        )
-        for index, ref in enumerate(refs[1:], 1)
-    ]
-    lawyer = FilingRepresentative(name=LAWYER, cpf=LAWYER_CPF, oab_number="12345", oab_state="PE")
-    return InitialFilingDraft(
-        tenant=TENANT,
-        user="lawyer-1",
-        portal=portal,
-        court=portal,
-        parties=(
-            FilingParty(
-                pole="active",
-                role="AUTOR",
-                person_type="PF",
-                name=AUTHOR,
-                tax_id="123.456.789-09",
-                address=FilingAddress(cep="50000-000", numero="10"),
-                representatives=(lawyer,),
-            ),
-            FilingParty(pole="passive", role="RÉU", person_type="public_body", name=INSS[0], tax_id=INSS[1]),
-            FilingParty(pole="other", role="FISCAL DA LEI", person_type="public_body", name=MP[0], tax_id=MP[1]),
-        ),
-        attributes=FilingAttributes(claim_value_cents=500_000, legal_aid=True, priorities=priorities),
-        documents=tuple(documents),
-        routing={
-            "classification": {
-                "area": "DIREITO PREVIDENCIÁRIO",
-                "jurisdiction": "Cidade Fictícia",
-                "judicialClass": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
-            },
-            "subjects": [{"search": "Benefício", "code": "11946", "name": "Benefício Fictício"}],
-            "publicBodySearch": {INSS[1]: "instituto", MP[1]: "ministério"},
-        },
-    )
-
-
-def make_server(portal=TRF5):
-    server = FakePortal(portal)
-    server.people[AUTHOR_CPF] = Person(AUTHOR, AUTHOR_CPF)
-    server.lawyers[LAWYER_CPF] = (LAWYER, "OAB PE12345")
-    server.bodies = [INSS, CEAB, MP]
-    server.subjects = {
-        "11946": "DIREITO PREVIDENCIÁRIO | Benefício Fictício (11946)",
-        "6101": "DIREITO PREVIDENCIÁRIO | Benefício Inventado (6101)",
-    }
-    server.ceps = {"50000-000"}
-    return server
-
-
-@pytest.fixture
-def server():
-    return make_server()
-
-
-def adapter_for(server, artifacts, portal=TRF5):
-    return PjeFilingAdapter(
-        portal, lambda _: nullcontext(server.session()), StoredArtifacts(artifacts), sleep=lambda seconds: None
-    )
-
-
-@pytest.fixture
-def store(tmp_path):
-    with LocalFilingStore(tmp_path / "filing.sqlite") as store:
-        yield store
-
-
-def runner_for(store, adapter, key="trf5-1g"):
-    return FilingRunner(store, {key: adapter}, owner="runner:test", lease_seconds=30, heartbeat_seconds=0.05)
-
-
-def run_to_end(runner, spec, key="k1"):
-    snapshot = runner.enqueue(spec, idempotency_key=key)
-    assert runner.wait(snapshot.job_id, 30)
-    return runner.status(spec.tenant, snapshot.job_id, event_limit=100)
-
-
-def resume(runner, spec, job_id):
-    runner.start_or_resume(spec.tenant, job_id)
-    assert runner.wait(job_id, 30)
-    return runner.status(spec.tenant, job_id, event_limit=100)
+from tests.connectors.pje.pje_draft_fake import Person
 
 
 def test_the_runner_prepares_a_complete_draft_end_to_end(server, artifacts, store, caplog):
@@ -190,70 +56,6 @@ def test_the_runner_prepares_a_complete_draft_end_to_end(server, artifacts, stor
     runner.shutdown()
 
 
-# -- helpers for the scenarios -------------------------------------------------------------------------------------
-
-
-class Context:
-    """A PreparationContext in memory, for calling the adapter without the runner."""
-
-    def __init__(self, remote=None, done=None):
-        self.remote, self.done, self.events, self.items = remote, dict(done or {}), [], {}
-
-    job_id = "job-test"
-
-    @property
-    def remote_draft_id(self):
-        return self.remote
-
-    def completed(self, phase):
-        return self.done.get(phase)
-
-    def reserve_remote_creation(self):
-        self.events.append(("reserve",))
-
-    def bind_remote_draft(self, remote):
-        self.remote = remote
-        self.events.append(("bind", remote))
-
-    def record_phase_done(self, phase, fingerprint):
-        self.done[phase] = fingerprint
-
-    def emit_event(self, phase, code, **details):
-        self.events.append((phase, code, details.get("item_ref"), details.get("status", "ok")))
-
-    def update_items(self, kind, **counts):
-        self.items[kind] = counts
-
-    def heartbeat(self):
-        pass
-
-
-def assert_no_personal_data(caplog, *texts):
-    """Nothing a test used as a name, CPF, file name or draft link reaches the logs or the status."""
-    blob = caplog.text + "".join(str(text) for text in texts)
-    for secret in SECRETS:
-        assert secret not in blob, secret
-    assert "idProcesso" not in blob and "update.seam" not in blob
-    assert "900" not in caplog.text  # the draft's number is in the status, never in the log
-
-
-def bound_transport(server, artifacts, draft_id):
-    adapter = adapter_for(server, artifacts)
-    context = adapter.transport()
-    transport = context.__enter__()
-    transport.bind(draft_id)
-    return adapter, transport
-
-
-def ready_draft(server, artifacts, store, spec=None):
-    spec = spec or make_spec(artifacts)
-    runner = runner_for(store, adapter_for(server, artifacts))
-    status = run_to_end(runner, spec)
-    assert status.state == "ready", status.issue
-    runner.shutdown()
-    return spec, status.remote_draft_id
-
-
 # -- transport -----------------------------------------------------------------------------------------------------
 
 
@@ -277,7 +79,7 @@ def test_a_verification_cannot_write_and_a_write_needs_the_bound_draft_open(serv
 
     draft = server.new_draft()
     adapter, transport = bound_transport(server, artifacts, draft.id)
-    transport.open_draft(transport.draft_ref(f"{transport.update_url}?idProcesso={draft.id}", draft.id))
+    transport.open_draft(transport.draft_ref(draft_link(transport, draft), draft.id))
     transport.read_only = True
     with pytest.raises(ReadOnlyViolation):
         transport.ajax(transport.update_url, {}, "_viewRoot", {"act:w_char_save": "act:w_char_save"}, read=False)
@@ -393,7 +195,7 @@ def test_a_homonym_with_another_cpf_is_not_the_author(server, artifacts):
     server.people[HOMONYM_CPF] = Person(AUTHOR, HOMONYM_CPF)
     draft.active.append({"kind": "author", "name": AUTHOR, "cpf": HOMONYM_CPF, "address": None})
     _, transport = bound_transport(server, artifacts, draft.id)
-    ref = transport.draft_ref(f"{transport.update_url}?idProcesso={draft.id}", draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id)
     result = AuthorStep(transport, PartiesStep(transport)).ensure(ref, Author(AUTHOR, AUTHOR_CPF))
     assert result["added"] is True
     assert [party["cpf"] for party in draft.active] == [HOMONYM_CPF, AUTHOR_CPF]
@@ -408,7 +210,7 @@ def test_an_address_with_the_right_cep_and_another_number_is_not_reused(server, 
     server.people[AUTHOR_CPF].addresses.append({"cep": "50000-000", "numero": "99"})
     draft.active.append({"kind": "author", "name": AUTHOR, "cpf": AUTHOR_CPF, "address": 0})
     _, transport = bound_transport(server, artifacts, draft.id)
-    ref = transport.draft_ref(f"{transport.update_url}?idProcesso={draft.id}", draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id)
     step = AuthorStep(transport, PartiesStep(transport))
     author = Author(AUTHOR, AUTHOR_CPF, Address("50000-000", "10"))
     assert step.address_selected(ref, author) is False
@@ -428,7 +230,7 @@ def test_a_priority_shown_only_in_the_selector_is_still_added(server, artifacts)
     draft = server.new_draft()
     draft.legal_aid, draft.claim = "true", "5.000,00"
     _, transport = bound_transport(server, artifacts, draft.id)
-    ref = transport.draft_ref(f"{transport.update_url}?idProcesso={draft.id}", draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id)
     wanted = Characteristics("5.000,00", True, False, ("Idoso(a)",))
     step = CharacteristicsStep(transport)
     assert step.read(ref).matches(wanted) is False  # "Idoso(a)" is an option of the selector, not a saved priority
@@ -570,7 +372,7 @@ def test_an_extra_pdf_on_the_draft_needs_review_and_is_never_verified(server, ar
     assert ("documents", "mismatch", None, "failed") in context.events
     with adapter.transport() as transport:
         transport.bind(remote)
-        draft = transport.draft_ref(f"{transport.update_url}?idProcesso={remote}", remote)
+        draft = transport.draft_ref(draft_link(transport, server.drafts[remote]), remote)
         writes = len(server.writes())
         found = adapter.inspect(plan, transport, draft, adapter.manifest(plan))
     assert found.documents == "needs_review" and found.status == "needs_review"
