@@ -247,3 +247,235 @@ class AdvboxTransaction(TypedDict):
     internalOnly: bool
     chargeEnabled: bool
     registeredBy: str | None
+
+
+class AdvboxFoundCustomer(TypedDict):
+    """A person found by the global search (the CPF is masked; a CNPJ stays whole)."""
+
+    kind: Literal["customer"]
+    customerId: str
+    name: str | None
+    taxId: str | None
+    createdAt: str | None
+
+
+class AdvboxFoundLawsuit(TypedDict):
+    kind: Literal["lawsuit"]
+    lawsuitId: str | None
+    processNumber: str | None
+    folder: str | None
+    actionType: str | None
+    parties: list[str]
+
+
+class AdvboxTaxIdCheck(TypedDict):
+    """Whether a CPF/CNPJ is already registered (``customerId`` is the person that holds it)."""
+
+    success: bool
+    mode: Literal["tax_id"]
+    taxId: str
+    exists: bool
+    customerId: str | None
+
+
+class AdvboxCnjCheck(TypedDict):
+    """The court a CNJ number identifies; only ``valid`` is given for a number ADVBOX does not accept."""
+
+    success: bool
+    mode: Literal["cnj"]
+    valid: bool
+    courtId: NotRequired[str | None]
+    judiciary: NotRequired[str | None]
+    year: NotRequired[int | None]
+
+
+class AdvboxBoardCard(TypedDict):
+    lawsuitId: str
+    parties: str | None
+    group: str | None
+    actionType: str | None
+    processNumber: str | None
+    fees: float | None
+    stagnantDays: int | None
+    responsible: str | None
+
+
+class AdvboxBoardStage(TypedDict):
+    """One column of the CRM board; ``next`` reads the stage's other cards (``count`` is all of them)."""
+
+    stageId: str
+    name: str
+    count: int | None
+    cards: list[AdvboxBoardCard]
+    next: dict[str, object] | None
+
+
+class AdvboxBoardTotals(TypedDict):
+    """The board's counters; ``recent`` is the third one on the screen (labelled "Recebidos este mês" in the office tested)."""
+
+    processes: int | None
+    stagnant: int | None
+    recent: int | None
+    fees: float | None
+
+
+class AdvboxBoard(TypedDict):
+    success: bool
+    stepId: int
+    stages: list[AdvboxBoardStage]
+    totals: AdvboxBoardTotals
+    note: NotRequired[str]
+
+
+class AdvboxArchiveResult(TypedDict):
+    """Archive or restore of a person, lawsuit, workflow or template; ``changed`` is false when it was already so."""
+
+    success: bool
+    kind: Literal["customer", "lawsuit", "workflow", "template"]
+    id: str
+    archived: bool
+    label: str | None
+    changed: bool
+    state: Literal["active", "archived"]
+    confirmedBy: NotRequired[str]
+    dryRun: NotRequired[bool]
+    action: NotRequired[Literal["arquivar", "desarquivar"]]
+    note: NotRequired[str]
+
+
+class AdvboxComment(TypedDict):
+    """An entry of a lawsuit's activity feed. ``when`` is ADVBOX's relative time, ``approxAt`` an ISO estimate of it."""
+
+    postId: str | None
+    author: str
+    when: str
+    approxAt: str | None
+    assignedTo: list[str]
+    text: str
+
+
+class AdvboxWorkflow(TypedDict):
+    """A workflow template of the office; ``tasks`` is how many tasks it creates, ``stage`` the stage that triggers it."""
+
+    id: int
+    name: str
+    tasks: int | None
+    stage: str | None
+    createdAt: str | None
+
+
+class AdvboxPanel(TypedDict):
+    """The logged-in user's panel counters (``advbox_get_report`` my_panel)."""
+
+    pending: int
+    completed: int
+    points: int
+
+
+class AdvboxProductivityUser(TypedDict):
+    """A user of the productivity ranking; ``involvementPct`` is a percentage."""
+
+    id: str | None
+    name: str | None
+    occupation: str | None
+    points: NotRequired[int]
+    resolved: NotRequired[int]
+    late: NotRequired[int]
+    involvementPct: NotRequired[int]
+
+
+class AdvboxOverdueType(TypedDict):
+    """How many tasks of a task type are overdue."""
+
+    task: str
+    overdue: int
+
+
+class AdvboxBiFigure(TypedDict):
+    """A headline figure of a lifetime or expense report: money and counts as numbers, anything else as printed."""
+
+    label: str
+    value: str | int | float
+    unit: NotRequired[str]
+
+
+class AdvboxBiLine(TypedDict):
+    """The bars of a lifetime or expense report: average time of each phase (``3 meses e 12 dias``), the whole cycle
+    and the labelled figures (average fees, cost per process...)."""
+
+    prospection: str | None
+    production: str | None
+    execution: str | None
+    cycle: str | None
+    figures: dict[str, str | int | float]
+
+
+class AdvboxBiGroup(AdvboxBiLine):
+    group: str
+
+
+class AdvboxAutomation(TypedDict):
+    """A Flowter automation as the list shows it: ``trigger`` is the kind (Concluir tarefa, Alterar etapa)."""
+
+    id: str | None
+    name: str | None
+    trigger: str | None
+    active: bool
+    fires: str | None
+    createdAt: str | None
+
+
+class AdvboxAutomationTrigger(TypedDict):
+    type: str | None
+    when: NotRequired[str | None]
+    target: NotRequired[str | None]
+
+
+class AdvboxAutomationEvent(TypedDict):
+    """An event of an automation: ``kind`` is task, interval, condition, http...; only task events carry the delay."""
+
+    id: str | None
+    kind: str
+    title: str | None
+    text: str | None
+    detail: str | None
+    delayDays: NotRequired[int | None]
+    calendar: NotRequired[str | None]
+
+
+class AdvboxAutomationDetail(TypedDict):
+    id: str | None
+    name: str | None
+    active: bool
+    fires: str | None
+    createdAt: str | None
+    trigger: AdvboxAutomationTrigger
+    events: list[AdvboxAutomationEvent]
+
+
+class AdvboxTemplateRow(TypedDict):
+    """A document template of the library; ``updatedAt`` is a date, or a date and time for a recent change."""
+
+    templateId: str
+    name: str
+    updatedAt: str | None
+
+
+class AdvboxTemplate(TypedDict):
+    """A document template read by ``advbox_list_templates``: its data and its text as plain text, with the merge
+    fields as ``[[Name]]``. ``text`` is the body, cut to ``maxChars`` (``truncated`` says where to continue)."""
+
+    templateId: str
+    name: str
+    type: str | None
+    area: str | None
+    level: str | None
+    group: str | None
+    margins: str
+    letterhead: bool
+    public: bool
+    fields: list[str]
+    header: str
+    text: str
+    footer: str
+    truncated: NotRequired[Truncated]

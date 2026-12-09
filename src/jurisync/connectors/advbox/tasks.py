@@ -4,14 +4,17 @@ import re
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlencode
 
+from jurisync.connectors.advbox.comments import parse_post_status
 from jurisync.connectors.advbox.parsers import (
     build_create_body,
     build_edit_body,
+    parse_activity_details,
     parse_task_form,
     strict_date,
 )
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
+from jurisync.core.errors import PortalError
 
 DEDUPE_KEY = re.compile(r"[^\[\]\r\n]{1,80}")
 
@@ -56,6 +59,7 @@ class TasksMixin:
         account_id = WritesMixin.account_id
         _exclusive = WritesMixin._exclusive
         _send_task = WritesMixin._send_task
+        _post_once = WritesMixin._post_once
         _delete_s3_file = WritesMixin._delete_s3_file
 
     def _task_body(self, options):
@@ -369,6 +373,49 @@ class TasksMixin:
                     f"confirmed. Check the task before retrying. Response: {_plain(response)[:200] or '(empty)'}"
                 )
         return {"postId": str(post_id), "completed": True, "confirmedBy": "no longer among the pending tasks"}
+
+    def _task_state(self, post_id):
+        """``(state, modal)`` of a task as its modal shows it: ``completed`` or ``pending`` (the modal opens a completed
+        task; its edit form does not)."""
+        modal = self.session.using(lambda s: s.get_html(f"/posts/{quote(str(post_id), safe='')}/edit?autoread=0"))
+        return parse_post_status(modal)[0], modal
+
+    def reopen_task(self, post_id, *, expect_comments="", dry_run=False):
+        """Reopen a completed task (the modal's own button) and confirm it from the modal; ``dry_run`` only shows it."""
+        if not dry_run:
+            require_writes()
+        with self._exclusive():
+            state, modal = self._task_state(post_id)
+            details = parse_activity_details(modal)
+            if state != "completed":
+                raise ValueError(f"ADVBOX task {post_id} is not completed (it is pending); nothing to reopen")
+            if expect_comments and expect_comments not in details["description"]:
+                raise ValueError("The task's current comment does not contain the expected text; refusing to reopen")
+            if dry_run:
+                return {
+                    "dryRun": True,
+                    "action": "reopen",
+                    "postId": str(post_id),
+                    "title": details["title"],
+                    "comments": details["description"],
+                }
+            try:
+                answer, cause = self._post_once(
+                    f"/posts/done/{quote(str(post_id), safe='')}", {"id": str(post_id), "done": "0"}, "the reopening"
+                )
+            except (RuntimeError, ValueError) as refused:
+                raise PortalError(
+                    f"O ADVBOX recusou reabrir a tarefa {post_id}: {_plain(refused)}",
+                    next_step="não repita; o ADVBOX não desfaz tarefa retroativa e só reabre para quem pode editá-la. "
+                    "Avise o usuário.",
+                ) from refused
+            if self._task_state(post_id)[0] == "pending":
+                return {"postId": str(post_id), "reopened": True, "confirmedBy": "the task modal shows it pending"}
+        raise UnconfirmedWriteError(
+            f"ADVBOX {'did not answer' if cause else 'answered'}, but task {post_id} still shows as completed: the "
+            f"reopening is not confirmed. Check the task before retrying. "
+            f"Response: {_plain(answer or cause)[:200] or '(empty)'}"
+        )
 
     def delete_task(self, post_id, *, scope="this", comments="", expect_comments="", dry_run=False):
         """Soft-delete a task and confirm it from ADVBOX's answer; ``dry_run`` only shows the task."""

@@ -1,0 +1,201 @@
+{
+  "$defs": {
+    "AdvboxAutomationEvent": {
+      "description": "An event of an automation: ``kind`` is task, interval, condition, http...; only task events carry the delay.",
+      "properties": {
+        "calendar": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Calendar"
+        },
+        "delayDays": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Delaydays"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Detail"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Id"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Text"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Title"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "text",
+        "detail"
+      ],
+      "title": "AdvboxAutomationEvent",
+      "type": "object"
+    },
+    "AdvboxAutomationTrigger": {
+      "properties": {
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Type"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "When"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "AdvboxAutomationTrigger",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "active": {
+      "title": "Active",
+      "type": "boolean"
+    },
+    "createdAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Createdat"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/AdvboxAutomationEvent"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "fires": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Fires"
+    },
+    "id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Id"
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Name"
+    },
+    "trigger": {
+      "$ref": "#/$defs/AdvboxAutomationTrigger"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "active",
+    "fires",
+    "createdAt",
+    "trigger",
+    "events"
+  ],
+  "title": "AdvboxAutomationDetail",
+  "type": "object"
+}

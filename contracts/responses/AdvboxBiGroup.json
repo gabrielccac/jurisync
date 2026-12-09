@@ -1,0 +1,79 @@
+{
+  "properties": {
+    "cycle": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Cycle"
+    },
+    "execution": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Execution"
+    },
+    "figures": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          }
+        ]
+      },
+      "title": "Figures",
+      "type": "object"
+    },
+    "group": {
+      "title": "Group",
+      "type": "string"
+    },
+    "production": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Production"
+    },
+    "prospection": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Prospection"
+    }
+  },
+  "required": [
+    "prospection",
+    "production",
+    "execution",
+    "cycle",
+    "figures",
+    "group"
+  ],
+  "title": "AdvboxBiGroup",
+  "type": "object"
+}

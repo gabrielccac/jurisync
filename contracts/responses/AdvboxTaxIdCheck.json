@@ -1,0 +1,42 @@
+{
+  "description": "Whether a CPF/CNPJ is already registered (``customerId`` is the person that holds it).",
+  "properties": {
+    "customerId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Customerid"
+    },
+    "exists": {
+      "title": "Exists",
+      "type": "boolean"
+    },
+    "mode": {
+      "const": "tax_id",
+      "title": "Mode",
+      "type": "string"
+    },
+    "success": {
+      "title": "Success",
+      "type": "boolean"
+    },
+    "taxId": {
+      "title": "Taxid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "success",
+    "mode",
+    "taxId",
+    "exists",
+    "customerId"
+  ],
+  "title": "AdvboxTaxIdCheck",
+  "type": "object"
+}

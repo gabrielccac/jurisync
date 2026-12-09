@@ -1,0 +1,33 @@
+{
+  "description": "A headline figure of a lifetime or expense report: money and counts as numbers, anything else as printed.",
+  "properties": {
+    "label": {
+      "title": "Label",
+      "type": "string"
+    },
+    "unit": {
+      "title": "Unit",
+      "type": "string"
+    },
+    "value": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "title": "Value"
+    }
+  },
+  "required": [
+    "label",
+    "value"
+  ],
+  "title": "AdvboxBiFigure",
+  "type": "object"
+}

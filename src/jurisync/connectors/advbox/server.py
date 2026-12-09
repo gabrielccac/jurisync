@@ -2,7 +2,6 @@
 
 import base64
 import binascii
-import datetime
 import json
 import mimetypes
 from typing import Annotated, Any, Literal
@@ -15,15 +14,41 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ContentBlock, TextContent, Tool
 from pydantic import BaseModel, ConfigDict, Field
 
+from jurisync.connectors.advbox import tools_files, tools_records, tools_reports, tools_tasks, tools_templates
 from jurisync.connectors.advbox.client import AdvboxClient
-from jurisync.connectors.advbox.documents import AdvboxDocuments
+from jurisync.connectors.advbox.documents import UPLOAD_EXTENSIONS, AdvboxDocuments, check_upload_names
 from jurisync.connectors.advbox.parsers import compact_lawsuit_report
 from jurisync.connectors.advbox.session import (
     VERIFICATION_TRIES,
     AdvboxDeviceVerification,
     CodeRefused,
     pending_verification,
-    require_writes,
+)
+from jurisync.connectors.advbox.toolkit import (  # noqa: F401 - re-exported: tests and tool modules use these names
+    Date,
+    DryRun,
+    ExpectComments,
+    FilterUserIds,
+    Hour,
+    Id,
+    Ids,
+    MaxText,
+    Money,
+    Offset,
+    OptionalDate,
+    Page,
+    PageSize,
+    Search,
+    UserIds,
+    WriteDryRun,
+    _cut,
+    _cut_note,
+    _sliced,
+    _slim,
+    _within_budget,
+    advbox_date,
+    call,
+    write,
 )
 from jurisync.core import calls, names, responses
 from jurisync.core.documents_dir import resolve_saved_document
@@ -42,33 +67,6 @@ from jurisync.core.mcp import (
 from jurisync.core.tenant_local import TenantLocal
 from jurisync.customers import load_env_file
 from jurisync.registry import CONNECTORS
-
-Id = Annotated[str, Field(pattern=r"^\d+$")]
-Page = Annotated[int, Field(ge=1)]
-PageSize = Annotated[int, Field(ge=1, le=100)]
-Search = Annotated[str, Field(max_length=255, description="Empty = no filter.")]
-OptionalDate = Annotated[
-    str,
-    Field(
-        pattern=r"^(\d{4}-\d{2}-\d{2})?$",
-    ),
-]
-Date = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
-Hour = Annotated[str, Field(pattern=r"^(\d{2}:\d{2})?$")]
-UserIds = Annotated[
-    list[Annotated[int, Field(gt=0)]],
-    Field(
-        min_length=1,
-        max_length=20,
-    ),
-]
-FilterUserIds = Annotated[
-    list[Annotated[int, Field(gt=0)]] | None,
-    Field(
-        max_length=100,
-        description="User IDs (advbox_list_members), JSON list; omit for everyone.",
-    ),
-]
 
 # One client (cookie session, CSRF token, rate-limit cooldown) per office; a local install has a single one.
 client = TenantLocal(AdvboxClient, close=lambda value: value.close())
@@ -125,12 +123,26 @@ async def elicit_device_code(context, sent_to):
     return None
 
 
+def _drop_titles(schema):
+    """The schema without the ``title`` pydantic derives from each argument name ("Customerid"): noise that every
+    tool would repeat. A property that is itself called ``title`` is kept."""
+    if isinstance(schema, dict):
+        return {key: _drop_titles(value) for key, value in schema.items() if key != "title" or isinstance(value, dict)}
+    if isinstance(schema, list):
+        return [_drop_titles(item) for item in schema]
+    return schema
+
+
+def _without_titles(tool):
+    return tool.model_copy(update={"input_schema": _drop_titles(tool.input_schema)})
+
+
 class AdvboxServer(JurisyncServer):
     """When a call stops on ADVBOX's device verification, asks the user for the code (MCP elicitation) and repeats the
     call with the new session. Writes are never repeated: the agent calls them again."""
 
     async def list_tools(self) -> list[Tool]:
-        tools = await super().list_tools()
+        tools = [_without_titles(tool) for tool in await super().list_tools()]
         connector = CONNECTORS["advbox"]
         if connector.writes_allowed():
             return tools
@@ -161,24 +173,6 @@ class AdvboxServer(JurisyncServer):
         return await super().call_tool(name, arguments, context)
 
 
-def advbox_date(value):
-    """An ISO ``YYYY-MM-DD`` parameter as ADVBOX takes it (``DD/MM/YYYY``); empty and None pass through."""
-    return datetime.date.fromisoformat(value).strftime("%d/%m/%Y") if value else value
-
-
-def call(handler):
-    with tool_errors("ADVBOX"):
-        return handler()
-
-
-def write(handler, dry_run=False):
-    """Check the write grant before a mutation. A dry run only reads."""
-    with tool_errors("ADVBOX"):
-        if not dry_run:
-            require_writes()
-        return handler()
-
-
 def _text(value):
     return TextContent(type="text", text=value)
 
@@ -195,8 +189,8 @@ class Attachment(BaseModel):
 MAX_ATTACHMENTS = 5
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 ATTACHMENT_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".mp3", ".txt"}
-# A customer folder also keeps office documents (drafts, spreadsheets).
-UPLOAD_SUFFIXES = ATTACHMENT_SUFFIXES | {".doc", ".docx", ".odt", ".xls", ".xlsx"}
+# A customer's cloud takes every type ADVBOX's upload accepts (office documents, images, audio, video, zip, msg).
+UPLOAD_SUFFIXES = UPLOAD_EXTENSIONS
 
 
 def _saved_files(names, suffixes=ATTACHMENT_SUFFIXES):
@@ -273,32 +267,6 @@ SubStageId = Annotated[
         description="Sub-stage (Etapa) from a dryRun's subStageOptions. Empty: first of a new stage, else current.",
     ),
 ]
-
-
-ExpectComments = Annotated[
-    str,
-    Field(
-        max_length=255,
-        description="Text the current comment must contain, else refused.",
-    ),
-]
-DryRun = Annotated[bool, Field(description="Change nothing; return the task. Use first.")]
-WriteDryRun = Annotated[bool, Field(description="Validate and show what would be sent; send nothing. Use first.")]
-Ids = Annotated[list[Annotated[int, Field(gt=0)]], Field(max_length=20)]
-Offset = Annotated[int, Field(ge=0, description="Items to skip; pass the offset of `next` to read more.")]
-Money = Annotated[str, Field(pattern=r"^\d{1,12}([.,]\d{1,2})?$", description="Plain number, e.g. '250.50'.")]
-MaxText = Annotated[int, Field(ge=1, le=20000, description="Max chars of each text.")]
-
-
-def _slim(schema):
-    """The tool schema of a fields model without what every optional field repeats (null variant, default, title)."""
-    for field in schema.get("properties", {}).values():
-        for variant in field.pop("anyOf", []):
-            if variant.get("type") != "null":
-                field.update(variant)
-        field.pop("default", None)
-        field.pop("title", None)
-    schema.pop("title", None)
 
 
 class CustomerFields(BaseModel):
@@ -378,15 +346,6 @@ def _fields(model):
     return {key: value for key, value in model.model_dump(exclude_unset=True).items() if value is not None}
 
 
-def _within_budget(records, *, reserve=0):
-    """``records`` cut to fit the answer budget (the rows' ``links`` are dropped first); ``(shown, cut)``."""
-    if reserve + len(responses.compact(records)) <= responses.BUDGET - responses.MARGIN:
-        return records, False
-    slim = [{key: value for key, value in record.items() if key != "links"} for record in records]
-    shown = responses.slice_budget(slim, reserve=reserve)
-    return shown, len(shown) < len(records)
-
-
 def _table_answer(result, page, page_size):
     """A server-paged table (customers, lawsuits) as the list envelope, keeping the keys it always had."""
     shown, cut = _within_budget(result["records"])
@@ -408,36 +367,12 @@ def _table_answer(result, page, page_size):
     )
 
 
-def _sliced(items, *, key, offset, limit, **extra):
-    """A list read in full and paged here (``offset``/``limit``) within the answer budget, as the list envelope."""
-    window = items[offset : offset + limit]
-    shown = responses.slice_budget(window)
-    end = offset + len(shown)
-    more = {"offset": end} if end < len(items) else None
-    return {"success": True, **responses.listing(shown, key=key, total=len(items), more=more, **extra)}
-
-
-def _cut_note(shown, rows):
-    """What a list says when the answer budget cut it short (``next`` cannot resume a cut page)."""
-    if len(shown) == len(rows):
-        return {}
-    return {
-        "truncated": {"shown": len(shown), "total": len(rows)},
-        "note": f"The answer was cut to fit: {len(shown)} of {len(rows)} rows; ask for a smaller pageSize.",
-    }
-
-
 def _task_status(item):
     """``pending`` or ``completed`` for a task of the history; the edited and deleted versions the tab also lists are
     neither (they are the trail of a task that was replaced or removed)."""
     if item["state"] != "current":
         return item["state"]
     return "completed" if item["completed"] else "pending"
-
-
-def _cut(text, limit):
-    """``text`` cut to ``limit`` characters (0 = whole)."""
-    return text[:limit] + "…" if limit and len(text) > limit else text
 
 
 def create_server():
@@ -727,7 +662,7 @@ def create_server():
     @server.tool(
         name="advbox_get_settings",
         title="Get ADVBOX office settings",
-        description="One of the office's lists with ids, for the other tools: origins, task_types, stages (sub-stages/Etapas), lawsuit_types (with group), groups, users, partners, workflows, courts, systems, and financial (accounts with creditCard/asaas flags, cost centers, departments, expense and revenue categories). search filters by name. Cost: pageSize rows (financial: whole). "
+        description="One of the office's lists with ids, for the other tools: origins, task_types, stages (sub-stages/Etapas), lawsuit_types (with group), groups, users, partners, workflows, squads (Times), courts, systems, and financial (accounts with creditCard/asaas flags, cost centers, departments, expense and revenue categories). search filters by name; archived lists the archived (origins, stages, lawsuit_types, groups, workflows, squads). Cost: pageSize rows (financial: whole). "
         + responses.ENVELOPE
         + " Read-only.",
         annotations=READ_ONLY,
@@ -742,6 +677,7 @@ def create_server():
             "users",
             "partners",
             "workflows",
+            "squads",
             "courts",
             "systems",
             "financial",
@@ -749,8 +685,11 @@ def create_server():
         search: Annotated[str, Field(max_length=60, description="Name contains; empty = all.")] = "",
         page: Page = 1,
         pageSize: Annotated[int, Field(ge=1, le=100)] = 100,
+        archived: bool = False,
     ) -> dict[str, Any]:
-        result = call(lambda: client.get_settings(table, page=page, pageSize=pageSize, search=search))
+        result = call(
+            lambda: client.get_settings(table, page=page, pageSize=pageSize, search=search, archived=archived)
+        )
         if table == "financial":
             return {"success": True, "table": table, **result}
         shown = responses.slice_budget(result["records"])
@@ -901,15 +840,6 @@ def create_server():
     )
     def list_lawsuit_partners(lawsuitId: Id) -> dict[str, Any]:
         return {"result": call(lambda: client.list_lawsuit_partners(lawsuitId))}
-
-    @server.tool(
-        name="advbox_list_workflows",
-        title="List ADVBOX task templates",
-        description="Workflow templates (task models); steps via advbox_list_workflow_tasks. Read-only.",
-        annotations=READ_ONLY,
-    )
-    def list_workflows() -> dict[str, Any]:
-        return {"result": call(client.list_workflows)}
 
     @server.tool(
         name="advbox_list_workflow_tasks",
@@ -1072,14 +1002,14 @@ def create_server():
     @server.tool(
         name="advbox_upload_files",
         title="Upload files into an ADVBOX customer folder",
-        description="Upload files from the shared documents folder (savedAs names from court tools or advbox_download_file) into an existing customer folder. Stored as <name>_<number>.<ext> (storedName). On a clear refusal, files already uploaded are deleted again. If ADVBOX does not answer, the error says which files MAY be uploaded: list the folder and send only what is missing. Not idempotent: repeating uploads copies. Types: pdf, png, jpg, jpeg, mp3, txt, doc, docx, odt, xls, xlsx; max 25 MB each. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+        description="Upload files from the shared documents folder (savedAs names from court tools or advbox_download_file) into an existing customer folder, or the cloud's root (folder ''). Stored as <name>_<number>.<ext> (storedName). On a clear refusal, files already uploaded are deleted again. If ADVBOX does not answer, the error says which files MAY be uploaded: list the folder and send only what is missing. Not idempotent: repeating uploads copies. Types: pdf, doc, docx, xls, xlsx, odt, ods, odp, txt, csv, msg, zip, jpg, jpeg, png, gif, bmp, mp3, mp4, wma, avi (others refused before sending); max 25 MB each. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=WRITE,
     )
     def upload_files(
         customerId: Id,
         folder: Annotated[
             FolderPath,
-            Field(min_length=1, description="Folder path from advbox_list_files, e.g. '00-PROTOCOLAR'."),
+            Field(description="Folder path from advbox_list_files, e.g. '00-PROTOCOLAR'; '' = root."),
         ],
         files: Annotated[
             list[Annotated[str, Field(min_length=1, max_length=128)]],
@@ -1092,6 +1022,7 @@ def create_server():
         dryRun: Annotated[bool, Field(description="Check without uploading. Use first.")] = False,
     ) -> dict[str, Any]:
         def run():
+            check_upload_names(files)
             loaded = _saved_files(files, UPLOAD_SUFFIXES)
             return documents.upload_files(customerId, folder, loaded, dry_run=dryRun)
 
@@ -1257,11 +1188,18 @@ def create_server():
 
     @server.tool(
         name="advbox_complete_task",
-        title="Complete ADVBOX task",
-        description="Mark a PENDING task completed. Fails unless ADVBOX confirms. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+        title="Complete or reopen ADVBOX task",
+        description="Mark a PENDING task completed, or with reopen=true reopen a completed one (not a retroactive task). Fails unless ADVBOX confirms. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
         annotations=DESTRUCTIVE,
     )
-    def complete_task(postId: Id, expectComments: ExpectComments = "", dryRun: DryRun = False) -> dict[str, Any]:
+    def complete_task(
+        postId: Id,
+        expectComments: ExpectComments = "",
+        dryRun: DryRun = False,
+        reopen: Annotated[bool, Field(description="Reopen a completed task.")] = False,
+    ) -> dict[str, Any]:
+        if reopen:
+            return write(lambda: client.reopen_task(postId, expect_comments=expectComments, dry_run=dryRun), dryRun)
         return write(lambda: client.complete_task(postId, expect_comments=expectComments, dry_run=dryRun), dryRun)
 
     @server.tool(
@@ -1372,12 +1310,26 @@ def create_server():
     @server.tool(
         name="advbox_update_lawsuit",
         title="Update ADVBOX lawsuit",
-        description="Change fields of a lawsuit: only the fields passed change ('' clears a date or the CNJ); groupId and actionTypeId go together. The whole form is saved like the screen and read back. Stage/sub-stage: advbox_update_lawsuit_stage. Use dryRun first. Answer: changed fields and the lawsuit. Needs write access (ADVBOX_ALLOW_WRITES=false disables).",
+        description="Change fields of a lawsuit (only those passed; '' clears a date or the CNJ; groupId and actionTypeId go together) and/or its parties: customerIds (clients) and contraryIds (opposing parties) each replace the whole list, people must be active; omit to keep. Saved like the screen and read back; the partner sharing is never touched. Stage: advbox_update_lawsuit_stage. Use dryRun first. Answer: changed, lawsuit. Needs write access (ADVBOX_ALLOW_WRITES=false disables).",
         annotations=DESTRUCTIVE,
     )
-    def update_lawsuit(lawsuitId: Id, changes: LawsuitFields, dryRun: WriteDryRun = False) -> dict[str, Any]:
-        values = _fields(changes)
-        return {"success": True, **write(lambda: client.update_lawsuit(lawsuitId, values, dry_run=dryRun), dryRun)}
+    def update_lawsuit(
+        lawsuitId: Id,
+        changes: LawsuitFields | None = None,
+        customerIds: Annotated[list[Annotated[int, Field(gt=0)]], Field(min_length=1, max_length=10)] | None = None,
+        contraryIds: Annotated[list[Annotated[int, Field(gt=0)]], Field(max_length=10)] | None = None,
+        dryRun: WriteDryRun = False,
+    ) -> dict[str, Any]:
+        values = _fields(changes) if changes else {}
+        return {
+            "success": True,
+            **write(
+                lambda: client.update_lawsuit(
+                    lawsuitId, values, customer_ids=customerIds, contrary_ids=contraryIds, dry_run=dryRun
+                ),
+                dryRun,
+            ),
+        }
 
     @server.tool(
         name="advbox_create_movement",
@@ -1443,6 +1395,11 @@ def create_server():
             ),
         }
 
+    tools_files.register(server, client, documents)
+    tools_templates.register(server, client, documents)
+    tools_records.register(server, client, documents)
+    tools_tasks.register(server, client, documents)
+    tools_reports.register(server, client, documents)
     return server
 
 

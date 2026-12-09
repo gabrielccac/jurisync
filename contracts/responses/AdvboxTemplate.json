@@ -1,0 +1,132 @@
+{
+  "$defs": {
+    "Truncated": {
+      "properties": {
+        "nextOffset": {
+          "title": "Nextoffset",
+          "type": "integer"
+        },
+        "shown": {
+          "title": "Shown",
+          "type": "integer"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "shown",
+        "total"
+      ],
+      "title": "Truncated",
+      "type": "object"
+    }
+  },
+  "description": "A document template read by ``advbox_list_templates``: its data and its text as plain text, with the merge\nfields as ``[[Name]]``. ``text`` is the body, cut to ``maxChars`` (``truncated`` says where to continue).",
+  "properties": {
+    "area": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Area"
+    },
+    "fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Fields",
+      "type": "array"
+    },
+    "footer": {
+      "title": "Footer",
+      "type": "string"
+    },
+    "group": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Group"
+    },
+    "header": {
+      "title": "Header",
+      "type": "string"
+    },
+    "letterhead": {
+      "title": "Letterhead",
+      "type": "boolean"
+    },
+    "level": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Level"
+    },
+    "margins": {
+      "title": "Margins",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "public": {
+      "title": "Public",
+      "type": "boolean"
+    },
+    "templateId": {
+      "title": "Templateid",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "truncated": {
+      "$ref": "#/$defs/Truncated"
+    },
+    "type": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Type"
+    }
+  },
+  "required": [
+    "templateId",
+    "name",
+    "type",
+    "area",
+    "level",
+    "group",
+    "margins",
+    "letterhead",
+    "public",
+    "fields",
+    "header",
+    "text",
+    "footer"
+  ],
+  "title": "AdvboxTemplate",
+  "type": "object"
+}

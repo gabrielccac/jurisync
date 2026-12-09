@@ -1,0 +1,19 @@
+{
+  "description": "How many tasks of a task type are overdue.",
+  "properties": {
+    "overdue": {
+      "title": "Overdue",
+      "type": "integer"
+    },
+    "task": {
+      "title": "Task",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task",
+    "overdue"
+  ],
+  "title": "AdvboxOverdueType",
+  "type": "object"
+}

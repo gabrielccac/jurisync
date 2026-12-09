@@ -21,15 +21,19 @@ from jurisync.connectors.advbox.parsers import (
     parse_movements,
     unapplied_fields,
 )
+from jurisync.connectors.advbox.records import customer_state
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 from jurisync.core.errors import InputError, NotFound
 
 MIN_MOVEMENT_CHARS = 10  # the public API's minimum for a manual movement
 MAX_MOVEMENT_CHARS = 2000
+# The form's party lists and where the lawsuit detail names them.
+PARTY_KEYS = {"customer_list[]": "customers", "contrary_list[]": "contraryParties"}
 
 
 if TYPE_CHECKING:
+    from jurisync.connectors.advbox.customers import CustomersMixin
     from jurisync.connectors.advbox.reads import ReadsMixin
     from jurisync.connectors.advbox.stages import StagesMixin
     from jurisync.connectors.advbox.writes import WritesMixin
@@ -41,6 +45,8 @@ class LawsuitsMixin:
     session: AdvboxSession
     if TYPE_CHECKING:
         _table_payload = ReadsMixin._table_payload
+        customer_form = CustomersMixin.customer_form
+        list_customers = ReadsMixin.list_customers
         lawsuit_page = StagesMixin.lawsuit_page
         lawsuit_form = StagesMixin.lawsuit_form
         sub_stages = StagesMixin.sub_stages
@@ -309,26 +315,77 @@ class LawsuitsMixin:
         fresh = self._customer_lawsuits(customer_id) - known
         return fresh.pop() if len(fresh) == 1 else None
 
-    def update_lawsuit(self, lawsuit_id, changes, *, dry_run=False):
-        """Change fields of a lawsuit (``LAWSUIT_FIELDS``; ``None`` keeps, ``""`` clears a date or the CNJ): the form is
-        read, ``changes`` are applied and the whole form is saved, like the screen. Stage and sub-stage are changed by
+    def _party_plan(self, before, customer_ids, contrary_ids):
+        """``(send, names)`` for the parties of a lawsuit edit: ``send`` maps the form's party list (``customer_list[]``,
+        ``contrary_list[]``) to the ids to save, only for the lists that differ from the lawsuit's own; ``names``
+        maps every id of the final lists to a name. The people asked for must exist and be active."""
+        if customer_ids is not None and not customer_ids:
+            raise ValueError("customerIds cannot be empty: a lawsuit keeps at least one client")
+        current = {"customer_list[]": before["customers"], "contrary_list[]": before["contraryParties"]}
+        asked = {"customer_list[]": customer_ids, "contrary_list[]": contrary_ids}
+        names = {party["id"]: party["name"] for parties in current.values() for party in parties}
+        final = {
+            key: [str(item) for item in dict.fromkeys(ids)]
+            if ids is not None
+            else [party["id"] for party in current[key]]
+            for key, ids in asked.items()
+        }
+        both = set(final["customer_list[]"]) & set(final["contrary_list[]"])
+        if both:
+            raise InputError(
+                f"person {', '.join(sorted(both))} cannot be both client and opposing party",
+                next_step="tire a pessoa de uma das duas listas.",
+            )
+        for person in sorted({item for ids in final.values() for item in ids} - names.keys()):
+            state, names[person] = customer_state(self, person)
+            if state != "active":
+                raise InputError(
+                    f"person {person} is archived",
+                    next_step="restaure a pessoa (advbox_update_archive) ou escolha outra.",
+                )
+        send = {
+            key: final[key]
+            for key in final
+            if asked[key] is not None and set(final[key]) != {p["id"] for p in current[key]}
+        }
+        return send, {key: [{"id": item, "name": names[item]} for item in final[key]] for key in final}
+
+    def update_lawsuit(self, lawsuit_id, changes, *, customer_ids=None, contrary_ids=None, dry_run=False):
+        """Change fields of a lawsuit (``LAWSUIT_FIELDS``; ``None`` keeps, ``""`` clears a date or the CNJ) and/or its
+        parties (``customer_ids``: the clients; ``contrary_ids``: the opposing parties; ``None`` keeps, a list replaces
+        the whole list): the form is read, the changes are applied and the whole form is saved, like the screen. The
+        sharing with partner offices (``account_list[]``) is never touched. Stage and sub-stage are changed by
         ``update_lawsuit_stage``. Confirmed by reading the form again."""
         if not dry_run:
             require_writes()
+        changes = changes or {}
         overrides = lawsuit_overrides(changes)
-        if not overrides:
-            raise ValueError("nothing to change: pass at least one field")
+        if not overrides and customer_ids is None and contrary_ids is None:
+            raise ValueError("nothing to change: pass at least one field or party list")
         with self._exclusive():
             form, before = self._snapshot(lawsuit_id)
+            parties, final = self._party_plan(before, customer_ids, contrary_ids)
+            if not overrides and not parties:
+                return {"lawsuitId": str(lawsuit_id), "unchanged": True, "changed": [], "lawsuit": before} | (
+                    {"dryRun": True} if dry_run else {}
+                )
             if "groups_id" in overrides:
                 self._check_classification(overrides["groups_id"], overrides["type_lawsuits_id"])
             number = overrides.get("process_number")
             if number and number != before["processNumber"] and self._exists(number):
                 raise InputError(f"a lawsuit with CNJ {number} already exists", code="duplicate")
-            body = build_lawsuit_body(form, changes)
+            body = build_lawsuit_body(form, changes, parties)
             wanted = sorted(key for key, value in changes.items() if value is not None)
+            wanted += sorted(PARTY_KEYS[key] for key in parties)
             if dry_run:
-                return {"dryRun": True, "lawsuitId": str(lawsuit_id), "fields": wanted, "fieldCount": len(body)}
+                shown = {PARTY_KEYS[key]: final[key] for key in parties}
+                return {
+                    "dryRun": True,
+                    "lawsuitId": str(lawsuit_id),
+                    "fields": wanted,
+                    "fieldCount": len(body),
+                    **({"parties": shown} if shown else {}),
+                }
             _, cause = self._post_once(f"/lawsuits/{quote(str(lawsuit_id), safe='')}", body, "the lawsuit's data")
             try:
                 after_form, after = self._snapshot(lawsuit_id)
@@ -338,6 +395,11 @@ class LawsuitsMixin:
                     f"({_plain(error)}): the change of lawsuit {lawsuit_id} is NOT confirmed. Read it before retrying."
                 ) from error
         missing = unapplied_fields(overrides, after_form["pairs"])
+        missing += [
+            PARTY_KEYS[key]
+            for key, ids in parties.items()
+            if {party["id"] for party in after[PARTY_KEYS[key]]} != set(ids)
+        ]
         if missing:
             raise UnconfirmedWriteError(
                 f"The lawsuit form read back without the change of {', '.join(missing)}: the edit is NOT confirmed. "

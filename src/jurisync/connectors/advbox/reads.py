@@ -37,6 +37,8 @@ AGENDA_MAX_DAYS = 62
 # Configuration lists that come from a form, not from a table; and the table that has no id (task types: the Tarefas
 # filter has the ids, the table the points).
 FORM_SETTINGS = ("financial", "courts", "systems")
+# The settings tables that keep a list of archived rows (``report=inactive``); the others ignore the filter or have none.
+ARCHIVED_SETTINGS = ("origins", "stages", "lawsuit_types", "groups", "workflows", "squads")
 TASK_TYPE_PAGES = 5
 
 
@@ -86,8 +88,13 @@ class ReadsMixin:
     def list_lawsuits(self, **options):
         return self._table("lawsuits", **options)
 
-    def get_settings(self, table, *, page=1, pageSize=100, search=""):
+    def get_settings(self, table, *, page=1, pageSize=100, search="", archived=False):
         """One of the office's configuration lists: a table of the settings screens, or the lists of a form."""
+        if archived and table not in ARCHIVED_SETTINGS:
+            raise InputError(
+                f"{table} has no archived list",
+                next_step=f"archived só vale para {', '.join(ARCHIVED_SETTINGS)}; chame sem archived.",
+            )
         if table == "financial":
             return parse_financial_options(self.session.using(lambda s: s.get_html("/transactions/create")))
         if table in ("courts", "systems"):
@@ -95,7 +102,7 @@ class ReadsMixin:
             return {"total": len(options[table]), "records": options[table]}
         if table == "task_types":
             return self._task_types(page, pageSize, search)
-        path = settings_path(table, page=page, pageSize=pageSize, search=search)
+        path = settings_path(table, page=page, pageSize=pageSize, search=search, archived=archived)
         return parse_settings_table(self.session.using(lambda s: s.get_json(path)), table)
 
     def _task_types(self, page, page_size, search):

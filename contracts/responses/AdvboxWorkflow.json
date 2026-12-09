@@ -1,0 +1,55 @@
+{
+  "description": "A workflow template of the office; ``tasks`` is how many tasks it creates, ``stage`` the stage that triggers it.",
+  "properties": {
+    "createdAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Createdat"
+    },
+    "id": {
+      "title": "Id",
+      "type": "integer"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "stage": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Stage"
+    },
+    "tasks": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Tasks"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "tasks",
+    "stage",
+    "createdAt"
+  ],
+  "title": "AdvboxWorkflow",
+  "type": "object"
+}

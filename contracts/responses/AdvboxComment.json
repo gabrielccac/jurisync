@@ -1,0 +1,56 @@
+{
+  "description": "An entry of a lawsuit's activity feed. ``when`` is ADVBOX's relative time, ``approxAt`` an ISO estimate of it.",
+  "properties": {
+    "approxAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Approxat"
+    },
+    "assignedTo": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Assignedto",
+      "type": "array"
+    },
+    "author": {
+      "title": "Author",
+      "type": "string"
+    },
+    "postId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Postid"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "when": {
+      "title": "When",
+      "type": "string"
+    }
+  },
+  "required": [
+    "postId",
+    "author",
+    "when",
+    "approxAt",
+    "assignedTo",
+    "text"
+  ],
+  "title": "AdvboxComment",
+  "type": "object"
+}
