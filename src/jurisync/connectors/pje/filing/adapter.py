@@ -134,6 +134,8 @@ def translated() -> Iterator[None]:
         raise FilingNeedsHuman("O PJe abriu um rascunho diferente do vinculado a este protocolo.") from None
     except (SessionExpired, Inconclusive) as error:
         diagnostics.stopped(log, "PJe draft step stopped", error)
+        if isinstance(error, Inconclusive):
+            diagnostics.keep_answer("inconclusive", log)  # only in the local diagnostic mode
         raise PortalUnavailable("O PJe não mostrou o rascunho por inteiro; retome a preparação.") from None
     except ReadOnlyViolation as error:
         diagnostics.stopped(log, "PJe draft step stopped", error)

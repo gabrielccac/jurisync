@@ -617,52 +617,80 @@ class FakeSession:
                 f'onchange="{a4j("act:r_body_role")}">{option_list(ROLES)}</select></form>'
             )
         if modal in ("body_lookup", "body_results", "body_insert"):
-            form = (
-                "preCadastroPessoaFisicaForm" if ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
-            )
-            html = (
+            form = self._lookup_form()
+            return (
                 f'<form id="{form}"><input type="radio" name="{form}:tipoPessoa" value="F"/>'
                 f'<input type="radio" name="{form}:tipoPessoa" value="J"/>'
                 f'<input type="radio" name="{form}:isOrgaoPublico1SelectOneRadio" value="true"/>'
                 f'<input type="radio" name="{form}:isOrgaoPublico1SelectOneRadio" value="false"/>'
                 f'<input name="{form}:_nomePJ"/>'
                 f'<input type="button" name="{form}:btnPesquisarOrgaoPublico" onclick="{a4j("act:r_body_search")}"/>'
+                "</form>"
             )
-            if modal == "body_results":
-                term = ctx["term"].casefold()
-                found = [(name, cnpj) for name, cnpj in self.server.bodies if term in name.casefold()]
-                size = self.server.body_page_size or max(len(found), 1)
-                pages = max(1, -(-len(found) // size))
-                page = min(ctx.get("page", 1), pages)
-                shown = found[(page - 1) * size : page * size]
-                html += (
-                    f'<table class="rich-table" id="{form}:resultadoList"><thead><tr class="rich-table-subheader">'
-                    "<th>Nome</th><th>CNPJ</th><th></th></tr></thead><tbody>"
-                    + "".join(
-                        f'<tr class="rich-table-row"><td>{name}</td><td>{cnpj_text(cnpj)}</td>'
-                        f'<td><a onclick="{a4j("act:r_body_pick:" + cnpj, form)}">s</a></td></tr>'
-                        for name, cnpj in shown
-                    )
-                    + self.server.body_result_extra
-                    + "</tbody></table>"
-                )
-                if pages > 1:
-                    change = f"'similarityGroupingId':'{form}:act:r_body_page'"
-                    numbers = f"'minValue':'1','maxValue':'{pages}','sliderValue':'{page}'"
-                    script = f'new Richfaces.Slider("{form}:pg",{{{numbers},{change}}})'
-                    html += (
-                        f'<table class="rich-inslider rich-slider"><tr><td><input class="rich-inslider-field" '
-                        f'name="{form}:pg" value="{page}"/></td><td><script>{script}</script></td></tr></table>'
-                    )
-            if modal == "body_insert":
-                shows = self.server.body_selection_shows
-                cnpj = shows(ctx["cnpj"]) if shows else ctx["cnpj"]
-                html += (
-                    f"<span>Selecionado: {cnpj_text(cnpj)}</span>"
-                    f'<input type="button" name="{form}:btnInserirOrgPub" onclick="{a4j("act:w_body_insert")}"/>'
-                )
-            return html + "</form>"
         return ""
+
+    def _lookup_form(self):
+        return (
+            "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+        )
+
+    def _lookup_page(self):
+        """(rows shown, page, pages) of the public-body lookup."""
+        term = self.ctx["term"].casefold()
+        found = [(name, cnpj) for name, cnpj in self.server.bodies if term in name.casefold()]
+        size = self.server.body_page_size or max(len(found), 1)
+        pages = max(1, -(-len(found) // size))
+        page = min(self.ctx.get("page", 1), pages)
+        return found[(page - 1) * size : page * size], page, pages
+
+    def _lookup_region(self, selected=None):
+        """The lookup's answer as TRF5 sends it (live run, 12/2026): a partial A4J region with no <form>, every id
+        carrying the form's prefix; each row selected by the link inside its radionButtonOrgao div (an image of a
+        radio), its CNPJ only in its own cell; the page slider after the grid, posting its own A4J action."""
+        form = self._lookup_form()
+        grid = f"{form}:orgaoPublicoList"
+        shown, page, pages = self._lookup_page()
+        rows = ""
+        for index, (name, cnpj) in enumerate(shown):
+            if selected == index and self.server.body_selection_shows:
+                cnpj = self.server.body_selection_shows(cnpj)
+            pick = (
+                f"A4J.AJAX.Submit('{form}',event,{{'similarityGroupingId':'{grid}:act:r_body_pick:{index}',"
+                f"'containerId':'{grid}:{index}:regionInserirParte','parameters':{{'{grid}:act:r_body_pick:{index}':"
+                f"'{grid}:act:r_body_pick:{index}'}}}});return false;"
+            )
+            rows += (
+                f'<tr class="rich-table-row"><td class="rich-table-cell" id="{grid}:{index}:j_id3054">'
+                f'<div id="{grid}:{index}:radionButtonOrgao"><a href="#" id="{grid}:{index}:j_id3058" '
+                f'onclick="{pick}"><img src="/pje/img/radio.png"/></a></div></td>'
+                f'<td class="rich-table-cell" id="{grid}:{index}:c1">{name}</td>'
+                f'<td class="rich-table-cell" id="{grid}:{index}:c2">Órgão público</td>'
+                f'<td class="rich-table-cell" id="{grid}:{index}:c3">{cnpj_text(cnpj)}</td></tr>'
+            )
+        html = (
+            f'<div id="{form}:orgaoPublicoListPanel"><table class="rich-table" id="{grid}">'
+            '<thead><tr class="rich-table-subheader"><th></th><th>Nome</th><th>Tipo de pessoa</th><th>CNPJ</th>'
+            f"</tr></thead><tbody>{rows}{self.server.body_result_extra}</tbody></table>"
+        )
+        if pages > 1:
+            action = f"{form}:act:r_body_page"
+            # Inside the script's own string, as TRF5 writes it: every quote escaped with a backslash.
+            change = (
+                f"A4J.AJAX.Submit('{form}',event,{{'similarityGroupingId':'{action}',"
+                f"'containerId':'{form}:j_id3051','parameters':{{'{action}':'{action}'}}}} )"
+            ).replace("'", "\\'")
+            numbers = f"'minValue':'1','maxValue':'{pages}','sliderValue':'{page}'"
+            html += (
+                f'<table class="rich-inslider rich-slider" id="{form}:j_id3118"><tr><td>'
+                f'<input class="rich-inslider-field" name="{form}:j_id3118" value="{page}"/></td><td><script>'
+                f"new Richfaces.Slider(\"{form}:j_id3118\",{{{numbers},'onchange':'{change}'}});</script></td></tr></table>"
+            )
+        if selected is not None:
+            html += (
+                f'<div id="{grid}:{selected}:regionInserirParte">'
+                f'<input type="button" name="{form}:btnInserirOrgPub" onclick="{a4j("act:w_body_insert")}"/></div>'
+            )
+        return html + "</div>"
 
     def r_add_author(self, url, fields, files, action):
         self.modal, self.ctx = "person_type", {}
@@ -826,24 +854,21 @@ class FakeSession:
         return self._page(url)
 
     def r_body_search(self, url, fields, files, action):
-        form = (
-            "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
-        )
         self.modal = "body_results"
-        self.ctx["term"] = fields[f"{form}:_nomePJ"]
-        return self._page(url)
+        self.ctx["term"] = fields[f"{self._lookup_form()}:_nomePJ"]
+        self.ctx["page"] = 1
+        return self._reply(url, self._lookup_region())
 
     def r_body_page(self, url, fields, files, action):
-        form = (
-            "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
-        )
-        self.ctx["page"] = int(fields[f"{form}:pg"])
-        return self._page(url)
+        self.ctx["page"] = int(fields[f"{self._lookup_form()}:j_id3118"])
+        return self._reply(url, self._lookup_region())
 
     def r_body_pick(self, url, fields, files, action):
+        index = int(action.rsplit(":", 1)[1])
+        shown, _, _ = self._lookup_page()
         self.modal = "body_insert"
-        self.ctx["cnpj"] = action.rsplit(":", 1)[1]
-        return self._page(url)
+        self.ctx["cnpj"] = shown[index][1]
+        return self._reply(url, self._lookup_region(selected=index))
 
     def w_body_insert(self, url, fields, files, action):
         name = next(n for n, c in self.server.bodies if c == self.ctx["cnpj"])

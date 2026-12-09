@@ -5,22 +5,16 @@ CPF/CNPJ, its whole name and its role: a homonym, a body with another number or 
 """
 
 import re
+from dataclasses import dataclass
 from typing import cast
 
 from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.parsing import (
-    PartyGrid,
-    Slider,
-    action_in_form,
-    data_rows,
-    page_slider,
-    party_grid,
-    same_name,
-)
+from jurisync.connectors.pje.filing.parsing import PartyGrid, action_in_form, data_rows, party_grid, same_name
 from jurisync.connectors.pje.filing.plan import Attorney, PublicBody
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
+from jurisync.core.jsf import jsf_data
 
 ACTIVE = "poloAtivoDatalistDiv"
 PASSIVE = "poloPassivoDatalistDiv"
@@ -33,6 +27,77 @@ def masked_cpf(value: str) -> str:
     if len(digits) != 11:
         raise ValueError("CPF must have 11 digits")
     return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
+
+
+@dataclass(frozen=True)
+class LookupSlider:
+    """The page slider of the public-body lookup (a ``rich:inputNumberSlider`` in the lookup's region)."""
+
+    field: str  # the input that holds the page number
+    onchange: str  # the A4J submit its change sends
+    page: int
+    pages: int
+
+
+def region(html: str, lookup: str) -> Tag:
+    """Where an answer of the lookup is read: its ``<form>`` when it came whole, otherwise the partial A4J answer
+    itself (TRF5 sends the lookup's region without the form, every id carrying the form's ``lookup:`` prefix)."""
+    soup = BeautifulSoup(html, "html.parser")
+    form = soup.find("form", id=lookup)
+    return form if isinstance(form, Tag) else soup
+
+
+def merged(fields: dict[str, str], html: str, lookup: str) -> dict[str, str]:
+    """The lookup form's fields (from the page that had the form) with those the answer's region carries."""
+    shown = jsf_data(str(region(html, lookup)))[1]
+    return {**fields, **{name: value for name, value in shown.items() if name.startswith(f"{lookup}:")}}
+
+
+def row_index(row: Tag, grid: str) -> int | None:
+    """The row's index in its grid, from its cells' ids (``<grid>:<index>:...``); None when they disagree."""
+    found = {
+        int(match.group(1))
+        for cell in row.find_all(True, id=True)
+        if (match := re.match(rf"{re.escape(grid)}:(\d+):", str(cell["id"])))
+    }
+    return found.pop() if len(found) == 1 else None
+
+
+def row_of(area: Tag, grid: str, index: int) -> Tag | None:
+    table = area.find("table", id=grid)
+    rows = [row for row in data_rows(table) if row_index(row, grid) == index] if isinstance(table, Tag) else []
+    return rows[0] if len(rows) == 1 else None
+
+
+def selected_cnpjs(html: str, lookup: str, grid: str, index: int) -> list[str]:
+    """The CNPJs the selection's answer shows in the lookup's region, the list's other rows aside."""
+    area = BeautifulSoup(str(region(html, lookup)), "html.parser")
+    table = area.find("table", id=grid)
+    if isinstance(table, Tag):
+        for row in data_rows(table):
+            if row_index(row, grid) != index:
+                row.decompose()
+    return cnpjs_in(area.get_text(" ", strip=True))
+
+
+def lookup_slider(grid: Tag, lookup: str) -> LookupSlider | None:
+    """The page slider after the result grid, inside the lookup's region; None when the result has one page."""
+    table = grid.find_next("table", class_="rich-inslider")
+    if not isinstance(table, Tag) or not str(table.get("id") or "").startswith(f"{lookup}:"):
+        return None
+    script = next((s.get_text() for s in table.find_all("script") if "Richfaces.Slider" in s.get_text()), "")
+    script = script.replace("\\'", "'")
+    numbers = dict(re.findall(r"'(maxValue|sliderValue)':'(\d+)'", script))
+    field = table.find("input", class_="rich-inslider-field")
+    if (
+        not isinstance(field, Tag)
+        or not field.get("name")
+        or "maxValue" not in numbers
+        or "A4J.AJAX.Submit" not in script
+    ):
+        raise Inconclusive("PJe rendered a public-body page slider this client cannot read")
+    page = int(numbers.get("sliderValue") or str(field.get("value") or "") or 1)
+    return LookupSlider(str(field["name"]), script, page, int(numbers["maxValue"]))
 
 
 def cnpjs_in(text: str) -> list[str]:
@@ -101,84 +166,94 @@ class PartiesStep:
         fields[str(public[0]["name"])] = "true"
         fields[str(jsf.field(soup, "_nomePJ")["name"])] = body.search
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnPesquisarOrgaoPublico"), read=True)
-        html, row = self._body_row(html, lookup, body)
-        links = row.find_all("a", onclick=True)
+        # TRF5 answers the lookup, its pages and the selection with a partial A4J region and no <form> (live run,
+        # 12/2026): each answer is read in that region, and posted with this form's fields merged with the region's.
+        html, grid, index = self._body_row(fields, html, lookup, body)
+        row = row_of(region(html, lookup), grid, index)
+        links = row.find_all("a", onclick=True) if row is not None else []
         if len(links) != 1:
             raise RuntimeError("PJe public-body result has no unique selection action")
-        html = t.submit(t.update_url, jsf.form_fields(html, lookup), links[0], read=True)
-        # The selection must show this body's CNPJ, and no other, before anything is written.
-        chosen = BeautifulSoup(html, "html.parser").find("form", id=lookup)
-        if chosen is None or cnpjs_in(chosen.get_text(" ", strip=True)) != [body.cnpj]:
+        html = t.submit(t.update_url, merged(fields, html, lookup), links[0], read=True)
+        # The selection must show this body's CNPJ, and no other (rows of the list other than the chosen one aside),
+        # before anything is written.
+        if selected_cnpjs(html, lookup, grid, index) != [body.cnpj]:
             raise RuntimeError("PJe did not show the selected public body's CNPJ before Inserir")
-        insert = jsf.field(BeautifulSoup(html, "html.parser"), "btnInserirOrgPub")
-        t.submit(t.update_url, jsf.form_fields(html, lookup), insert, read=False)
+        insert = jsf.field(region(html, lookup), "btnInserirOrgPub")
+        t.submit(t.update_url, merged(fields, html, lookup), insert, read=False)
         if not self.body_present(self.panel(draft), body)[0]:
             raise RuntimeError("PJe did not associate the public body with the draft")
         return True
 
-    def _results(self, html: str, lookup: str) -> tuple[list[tuple[str, Tag]], int, Slider | None]:
-        """(rows as (CNPJ, row), unreadable rows, the page slider) of one answer of the lookup, read inside its own
-        form: the result grid (a ``rich-table``) and the slider after it. A row's CNPJ comes from its cells' text,
-        never from its action; a row with no CNPJ, or more than one, is unreadable."""
-        form = BeautifulSoup(html, "html.parser").find("form", id=lookup)
-        if form is None:
+    def _results(self, html: str, lookup: str) -> tuple[str, list[tuple[str, int]], int, LookupSlider | None]:
+        """(the result grid's id, rows as (CNPJ, index), unreadable rows, the page slider) of one answer of the
+        lookup, read in its region: the one ``rich-table`` whose id carries the form's prefix, and the slider after it.
+        A row's CNPJ comes from its cells' text, never from its action; a row with no CNPJ, or more than one, or no
+        index, is unreadable."""
+        area = region(html, lookup)
+        grids = [
+            table
+            for table in area.find_all("table", class_="rich-table")
+            if str(table.get("id") or "").startswith(f"{lookup}:")
+        ]
+        if len(grids) != 1:
             raise Inconclusive("PJe did not show the public-body lookup")
-        grids = form.find_all("table", class_="rich-table")
-        if len(grids) != 1 or not grids[0].get("id"):
-            raise Inconclusive("PJe did not show one public-body result grid")
+        grid = str(grids[0]["id"])
         rows, unreadable = [], 0
         for row in data_rows(grids[0]):
             found = cnpjs_in(row.get_text(" ", strip=True))
-            if len(found) == 1:
-                rows.append((found[0], row))
+            index = row_index(row, grid)
+            if len(found) == 1 and index is not None:
+                rows.append((found[0], index))
             else:
                 unreadable += 1
-        return rows, unreadable, page_slider(str(form), str(grids[0]["id"]))
+        return grid, rows, unreadable, lookup_slider(grids[0], lookup)
 
-    def _body_row(self, html: str, lookup: str, body: PublicBody) -> tuple[str, Tag]:
-        """(the answer showing it, the one result row with the body's CNPJ), read through every page of the lookup.
+    def _body_row(self, fields: dict[str, str], html: str, lookup: str, body: PublicBody) -> tuple[str, str, int]:
+        """(the answer showing it, the result grid's id, the row's index) of the one result row with the body's CNPJ,
+        read through every page of the lookup.
 
         Complete only when every page the slider announces was read, each answer being the page asked for with the
         same number of pages, and no row was unreadable; a partial lookup is ``Inconclusive`` (retryable). The CNPJ
         must appear exactly once in the whole result; the selection is then made on that row's own page."""
-        rows, unreadable, slider = self._results(html, lookup)
+        grid, rows, unreadable, slider = self._results(html, lookup)
         pages = slider.pages if slider is not None else 1
         if (slider is not None and slider.page != 1) or pages > MAX_RESULT_PAGES:
             raise Inconclusive("PJe did not show the public-body lookup from its first page")
-        matches = [(1, row) for cnpj, row in rows if cnpj == body.cnpj]
+        matches = [(1, index) for cnpj, index in rows if cnpj == body.cnpj]
         current = html
         for page in range(2, pages + 1):
-            current = self._goto(current, lookup, slider, page)
-            rows, more, shown = self._results(current, lookup)
+            current = self._goto(fields, current, lookup, slider, page)
+            grid, rows, more, shown = self._results(current, lookup)
             unreadable += more
             if shown is None or (shown.page, shown.pages) != (page, pages):
                 raise Inconclusive("PJe did not show the public-body result page asked for")
             slider = shown
-            matches += [(page, row) for cnpj, row in rows if cnpj == body.cnpj]
+            matches += [(page, index) for cnpj, index in rows if cnpj == body.cnpj]
         if unreadable:
             raise Inconclusive("PJe showed public-body results that could not be read")
         if len(matches) > 1:
             raise RuntimeError("PJe public-body lookup returned the CNPJ more than once")
         if not matches:
             raise RuntimeError("PJe public-body lookup did not return the requested CNPJ")
-        page = matches[0][0]
-        if pages == 1:
-            return html, matches[0][1]
-        current = self._goto(current, lookup, slider, page)
-        rows, more, shown = self._results(current, lookup)
-        found = [row for cnpj, row in rows if cnpj == body.cnpj]
+        page, index = matches[0]
+        if page == pages:
+            return current, grid, index
+        current = self._goto(fields, current, lookup, slider, page)
+        grid, rows, more, shown = self._results(current, lookup)
+        found = [at for cnpj, at in rows if cnpj == body.cnpj]
         if more or shown is None or shown.page != page or len(found) != 1:
             raise Inconclusive("PJe changed the public-body result page before the selection")
-        return current, found[0]
+        return current, grid, found[0]
 
-    def _goto(self, html: str, lookup: str, slider: Slider | None, page: int) -> str:
-        """Move the lookup's own page slider to ``page`` (the fields of the lookup form and the slider's action)."""
+    def _goto(self, fields: dict[str, str], html: str, lookup: str, slider: "LookupSlider | None", page: int) -> str:
+        """Move the lookup's own page slider to ``page``: its input, and the A4J action its change submits."""
         if slider is None:
             raise Inconclusive("PJe no longer shows the public-body result pages")
         t = self.t
-        fields = jsf.form_fields(html, lookup)
-        fields[slider.field] = str(page)
-        return t.ajax(t.update_url, fields, "_viewRoot", {slider.action: slider.action}, read=True)
+        posted = merged(fields, html, lookup)
+        posted[slider.field] = str(page)
+        container, action = jsf.ajax_event({"onchange": slider.onchange})
+        return t.ajax(t.update_url, posted, container, action, read=True)
 
     def ensure_attorney(self, draft: DraftRef, attorney: Attorney, html: str | None = None) -> bool:
         """Associate the attorney (CPF, name and OAB on one row) unless present. True if it was added."""

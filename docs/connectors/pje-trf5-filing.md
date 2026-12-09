@@ -124,8 +124,12 @@ Rules the steps keep:
   `errorUnexpected.seam`). A search alone cannot: a page that omits the row looks like a page without the draft.
   Without a new login for the proof nothing is sent. A guard that fails raises `FilingRejected` (nothing was sent);
   an unconfirmed deletion leaves it uncertain.
-- **Public bodies.** The lookup is read inside its own form: its result grid and the page slider after it (never the
-  first slider of the page). Every page the slider announces is read, each answer must be the page asked for, and a
+- **Public bodies.** TRF5 answers the lookup, each result page and the selection with a partial A4J region and no
+  `<form>` (live run, 12/2026): every id carries the lookup form's prefix (`preCadastroPessoaFisicaForm:`). Each
+  answer is read in that region (or in the form, when it comes whole) and posted with the lookup form's own fields
+  merged with the region's. The result grid is the one `rich-table` with that prefix; each row is selected by the link
+  inside its `radionButtonOrgao` div (an image of a radio, not an input); the page slider after the grid posts the
+  A4J action of its own `onchange`. Every page the slider announces is read, each answer must be the page asked for, and a
   row's CNPJ comes from its cells, not its action; a row without one CNPJ, or a partial lookup, is inconclusive
   (`portal_unavailable`, retryable). The CNPJ must appear once in the whole result; the selection, made on that row's
   own page, must show that CNPJ and no other before **Inserir**.
@@ -134,7 +138,10 @@ Rules the steps keep:
   traceback, the background fill's included. `filing-steps.json` holds the same, and a run's recorded error is a typed
   error's fixed text or a class name. For a live check on the lawyer's machine, `--diagnostics` (or
   `PJE_FILING_DIAGNOSTICS=1`) also logs the call's reference and the code locations the error went through (the
-  code's file, line and function only); it is off by default and never applies inside a hosted call.
+  code's file, line and function only); it is off by default and never applies inside a hosted call. In that mode
+  an answer that left a step inconclusive is also kept for inspection in `PJE_FILING_DIAGNOSTICS_DIR` (default
+  `~/.cache/jurisync/pje-diagnostics`), sanitized: the text's and the values' letters as "x", runs of five or more
+  digits as zeros, no ViewState, no query string in links; only the file's name is logged.
 
 Local runs hold a lock on the checkpoint for the whole operation (one process per run). They hash each payload PDF
 and store it once in `<run>/artifacts`; the checkpoint pins the portal, the tenant and the documents (sha256, size,

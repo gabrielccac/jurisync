@@ -6,20 +6,37 @@ with the draft's ``ca`` token. For a live check on the lawyer's own machine the 
 code locations the error went through: the code's own file, line and function, never the source line or a value. It
 is off unless ``--diagnostics`` (the CLI) or ``PJE_FILING_DIAGNOSTICS=1`` turns it on, and never applies inside a
 hosted office's call.
+
+In the mode, an answer that left a step inconclusive is also kept for inspection, sanitized (``sanitize_html``: every
+letter of the page's text and of the values it carries becomes "x", every run of five or more digits becomes zeros,
+the ViewState and the links' query strings are removed), in ``PJE_FILING_DIAGNOSTICS_DIR`` (default
+``~/.cache/jurisync/pje-diagnostics``). Only the file's name is logged.
 """
 
 import logging
+import os
 import re
+import time
 import traceback
+from contextvars import ContextVar
 from pathlib import Path
 
+from bs4 import BeautifulSoup, Comment
+
 from jurisync.core import calls, credentials
+from jurisync.paths import user_cache
 
 ENV = "PJE_FILING_DIAGNOSTICS"
 MAX_FRAMES = 30
 CODE_FILE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.py$")
 
 _requested = False
+_last_answer: ContextVar[str | None] = ContextVar("pje_filing_last_answer", default=None)
+LETTER = re.compile(r"[^\W\d_]")
+LONG_NUMBER = re.compile(r"\d{5,}")
+QUOTED = re.compile(r"(['\"])([^'\"\n]*\s[^'\"\n]*)\1")
+TEXT_ATTRIBUTES = ("value", "title", "alt", "placeholder", "data-dz-name", "label")
+LINK_ATTRIBUTES = ("href", "src", "action", "content")
 
 
 def enable(on: bool = True) -> None:
@@ -63,3 +80,48 @@ def stopped(logger: logging.Logger, what: str, error: BaseException, level: int 
     logger.log(
         level, "%s (%s, ref=%s) at %s", what, type(error).__name__, calls.current() or "-", " | ".join(locations(error))
     )
+
+
+def remember(html: str) -> None:
+    """Keep the last answer of this call, only in the mode (nothing is kept otherwise)."""
+    if enabled():
+        _last_answer.set(html)
+
+
+def sanitize_html(html: str) -> str:
+    """The answer with no personal data left: text letters as "x", long numbers as zeros, no ViewState, no query."""
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.find_all("input", attrs={"name": "javax.faces.ViewState"}) + soup.find_all(id="ajax-view-state"):
+        node.decompose()
+    for text in soup.find_all(string=True):
+        if isinstance(text, Comment):
+            text.replace_with(Comment(""))
+        elif text.parent is not None and text.parent.name in ("script", "style"):
+            # Code stays readable; a quoted string with a space in it (a sentence, a name) does not.
+            text.replace_with(QUOTED.sub(lambda m: m[1] + LETTER.sub("x", m[2]) + m[1], str(text)))
+        else:
+            text.replace_with(LETTER.sub("x", str(text)))
+    for tag in soup.find_all(True):
+        for attribute in TEXT_ATTRIBUTES:
+            if isinstance(tag.get(attribute), str):
+                tag[attribute] = LETTER.sub("x", str(tag[attribute]))
+        for attribute in LINK_ATTRIBUTES:
+            value = tag.get(attribute)
+            if isinstance(value, str) and "?" in value:
+                tag[attribute] = value.split("?", 1)[0] + "?x"
+    return LONG_NUMBER.sub(lambda m: "0" * len(m[0]), str(soup))
+
+
+def keep_answer(reason: str, logger: logging.Logger) -> Path | None:
+    """In the mode, write the last answer, sanitized, for inspection; log only the file's name."""
+    html = _last_answer.get()
+    if not enabled() or not html:
+        return None
+    directory = user_cache("pje-diagnostics", ENV + "_DIR")
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{time.strftime('%Y%m%d-%H%M%S')}-{re.sub(r'[^a-z0-9-]', '-', reason)}.html"
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+        output.write(sanitize_html(html))
+    logger.info("PJe answer kept for diagnosis as %s", target.name)
+    return target

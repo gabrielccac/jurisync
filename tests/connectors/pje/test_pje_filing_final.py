@@ -368,3 +368,73 @@ def test_an_adapter_without_fresh_sessions_still_resumes_by_the_cpf(server, arti
     assert resume(second, spec, failed.job_id).state == "ready"
     second.shutdown()
     assert INSS[1] in {body["cnpj"] for body in server.drafts[failed.remote_draft_id].passive}
+
+
+# -- the live lookup answers without a <form> (TRF5, 12/2026) --------------------------------------------------------
+
+
+LOOKUP = "preCadastroPessoaFisicaForm"
+
+
+def lookup_answer():
+    from pathlib import Path
+
+    return (Path(__file__).parent / "fixtures" / "filing_trf5" / "orgao-publico-busca.html").read_text(encoding="utf-8")
+
+
+def test_live_lookup_answer_without_a_form_is_read_in_its_region():
+    from jurisync.connectors.pje import jsf
+    from jurisync.connectors.pje.filing.parties import merged, region, row_of
+
+    html = lookup_answer()
+    step = PartiesStep.__new__(PartiesStep)
+    grid, rows, unreadable, slider = step._results(html, LOOKUP)
+    assert grid == f"{LOOKUP}:orgaoPublicoList" and unreadable == 0
+    assert rows == [("00000000000100", 0), ("00000000000200", 1)]
+    assert slider is not None and (slider.page, slider.pages, slider.field) == (1, 2, f"{LOOKUP}:j_id3118")
+    assert jsf.ajax_event({"onchange": slider.onchange}) == (
+        f"{LOOKUP}:j_id3051",
+        {f"{LOOKUP}:j_id3119": f"{LOOKUP}:j_id3119", "ajaxSingle": f"{LOOKUP}:j_id3118"},
+    )
+    row = row_of(region(html, LOOKUP), grid, 1)
+    assert row is not None and len(row.find_all("a", onclick=True)) == 1  # the link inside radionButtonOrgao
+    posted = merged({f"{LOOKUP}:tipoPessoa": "J"}, html, LOOKUP)
+    assert posted[f"{LOOKUP}:tipoPessoa"] == "J" and posted[f"{LOOKUP}:_nomePJ"] == "instituto"
+
+
+def test_live_a_lookup_answered_without_a_form_reaches_ready(server, artifacts, store):
+    paged_bodies(server)  # the fake answers the lookup, its pages and the selection as TRF5: no <form>
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state == "ready", status.issue
+    assert [body["cnpj"] for body in server.drafts[status.remote_draft_id].passive] == [INSS[1]]
+    runner.shutdown()
+
+
+def test_diagnostics_keep_the_inconclusive_answer_sanitized(server, artifacts, store, monkeypatch, tmp_path):
+    from jurisync.connectors.pje.filing import diagnostics
+
+    monkeypatch.setenv(diagnostics.ENV, "1")
+    monkeypatch.setenv(diagnostics.ENV + "_DIR", str(tmp_path / "kept"))
+    server.body_result_extra = '<tr class="rich-table-row"><td>FULANA INVENTADA 1234567</td></tr>'
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    runner.shutdown()
+    assert status.issue.code == "portal_unavailable"
+    [kept] = list((tmp_path / "kept").iterdir())
+    text = kept.read_text(encoding="utf-8")
+    assert "orgaoPublicoList" in text and "rich-table" in text  # the structure stays
+    assert "FULANA" not in text and "INVENTADA" not in text and "1234567" not in text and "0000000" in text
+    assert "javax.faces.ViewState" not in text
+
+
+def test_without_the_mode_no_answer_is_kept(server, artifacts, store, monkeypatch, tmp_path):
+    from jurisync.connectors.pje.filing import diagnostics
+
+    monkeypatch.delenv(diagnostics.ENV, raising=False)
+    monkeypatch.setenv(diagnostics.ENV + "_DIR", str(tmp_path / "kept"))
+    server.body_result_extra = '<tr class="rich-table-row"><td>linha</td></tr>'
+    runner = runner_for(store, adapter_for(server, artifacts))
+    run_to_end(runner, make_spec(artifacts))
+    runner.shutdown()
+    assert not (tmp_path / "kept").exists()

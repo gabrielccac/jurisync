@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 from curl_cffi.const import CurlHttpVersion
 
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.parsing import draft_identity
 from jurisync.connectors.pje.filing.retry import retrying
 from jurisync.core.http import UnsafeUrlError, require_url
@@ -180,6 +181,7 @@ class PjeTransport:
                 raise RuntimeError("PJe redirected the draft action to an error page")
             if redirect and not ajax_redirect:
                 raise RuntimeError("PJe did not name the new draft's page in its answer's headers")
+        diagnostics.remember(html)  # only in the local diagnostic mode
         self.answer_state = jsf.latest_state(html, None)  # this answer's own ViewState, None when it carried none
         self.state = self.answer_state or self.state
         return html
