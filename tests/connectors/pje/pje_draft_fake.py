@@ -375,7 +375,10 @@ class FakeSession:
         if self.server.location_without_token:
             location = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&id={draft.id}"
         body = f'<meta name="Ajax-Response" content="redirect"/><meta name="Location" content="{location}"/>'
-        return self._reply(url, body, state=False)
+        answer = self._reply(url, body, state=False)
+        # As TRF5 answers (live run, 12/2026): A4J's redirect is a 200 that also names the page in its headers.
+        answer.headers.update({"Ajax-Response": "redirect", "Location": location})
+        return answer
 
     # -- the draft page ------------------------------------------------------------------------------------------
 

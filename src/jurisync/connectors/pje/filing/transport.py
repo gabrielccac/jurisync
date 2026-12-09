@@ -126,8 +126,23 @@ class PjeTransport:
         return cast(str, retrying(call, sleep=lambda seconds: self.sleep(seconds), on_retry=counted))
 
     def _page(self, response: Any, url: str) -> str:
-        """The answer's HTML, if it landed on the expected page with a live session; tracks its ViewState."""
-        jsf.check_page(response, url, "PJe draft page")
+        """The answer's HTML, if it landed on the expected page with a live session; tracks its ViewState.
+
+        A4J answers a redirect (Incluir's, say) with a 200 that names the next page both in its ``Location`` header
+        and in the body's ``Location`` meta (TRF5, live run 12/2026). That is the action's answer, not an HTTP
+        redirect: its target is checked below like any meta redirect."""
+        headers = getattr(response, "headers", {}) or {}
+        ajax_redirect = response.status_code == 200 and str(headers.get("Ajax-Response", "")).lower() == "redirect"
+        if ajax_redirect:
+            target = str(headers.get("Location", ""))
+            if jsf.LOGIN_LOCATION.search(target):
+                raise SessionExpired("PJe sent the draft action to the login page")
+            if "errorUnexpected.seam" in target:
+                raise RuntimeError("PJe redirected the draft action to errorUnexpected.seam")
+            if not jsf.same_endpoint(getattr(response, "url", url) or url, url):
+                raise RuntimeError("PJe draft page returned an unexpected URL")
+        else:
+            jsf.check_page(response, url, "PJe draft page")
         html = response_html(response)
         soup = BeautifulSoup(html, "html.parser")
         if soup.find("meta", attrs={"name": "Ajax-Response", "content": "redirect"}) is not None:
