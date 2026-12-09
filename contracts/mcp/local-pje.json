@@ -8,10 +8,18 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Delete one draft from Não Protocolados by its draft number. The row must show the author's name, otherwise nothing is deleted. Uses the portal's own Remover action and confirms the draft is gone from a fresh search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
+      "description": "Delete one draft from Não Protocolados by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
       "inputSchema": {
         "properties": {
+          "authorCpf": {
+            "description": "The author's CPF.",
+            "maxLength": 14,
+            "minLength": 11,
+            "title": "Authorcpf",
+            "type": "string"
+          },
           "authorName": {
+            "description": "The author's full name.",
             "maxLength": 200,
             "minLength": 3,
             "title": "Authorname",
@@ -25,7 +33,8 @@
         },
         "required": [
           "draftId",
-          "authorName"
+          "authorName",
+          "authorCpf"
         ],
         "title": "draft_deleteArguments",
         "type": "object"
@@ -285,7 +294,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Report where a filing run stands: running, interrupted, failed or complete; which phases are recorded; the current step and the latest steps with durations. checkPje=true also reads the draft in PJe and compares its documents with the payload, which is the real test that a draft is complete. Read only.",
+      "description": "Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the payload, which is the real test that a draft is complete. Read only.",
       "inputSchema": {
         "properties": {
           "checkPje": {
@@ -1365,7 +1374,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from every results page (a last item {partial: true} when not all pages could be read). Read only; does not require a filing run.",
+      "description": "Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
       "inputSchema": {
         "properties": {
           "cpf": {
@@ -1395,6 +1404,13 @@
             "default": null,
             "description": "Party name, up to 200 characters. Give name, cpf, or both.",
             "title": "Name"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Drafts already read to skip, from next.offset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
           }
         },
         "title": "search_pending_draftsArguments",

@@ -35,28 +35,46 @@ Rules the steps keep:
 - **Creation.** `reserve_remote_creation` is committed right before **Incluir**; the `idProcesso` of PJe's answer is
   bound right after it, before any other request, and only if the URL is this portal's `update.seam` with one numeric
   ID. A lost answer leaves the job `creation_ambiguous` (the local checkpoint keeps `creating: true`): nothing creates
-  a second draft until a person checks Não Protocolados. A resumed job opens the bound draft by its listing link (or
-  its `update.seam?idProcesso=` page) and every write on `update.seam` needs that draft open.
-- **Identity.** The author is present only on an active-pole row with its CPF *and* name (a homonym is another
-  person); an address is reused only with the same CEP *and* number; a priority counts only in the priority grid; a
-  public body by its CNPJ (and role) on one row; the attorney by CPF, name and OAB on one row.
-- **Partial lists.** A paged or partial grid (document list, Não Protocolados, a party panel) is inconclusive: the
-  run stops resumably (`portal_unavailable`) and nothing is called verified.
+  a second draft until a person checks Não Protocolados.
+- **Which draft is open.** A draft is opened only by a link the portal gave (the Incluir answer, kept in the local
+  checkpoint, or its Não Protocolados row, searched by the author's CPF and then with no filter), never by a URL built
+  from the ID. The draft counts as open only when the page itself names that `idProcesso` (its forms and links) and no
+  other; every write on `update.seam` needs it open. A resumed draft must also show the reviewed area, jurisdiction
+  and class before anything is written.
+- **Resume.** A full run re-reads a draft it resumes, reopens each recorded phase the draft no longer satisfies (a
+  subject removed by hand, say), stops before any write on a conflict, and always ends with `verify`.
+- **Identity.** Each party row is read field by field (`NAME - [OAB UF000 -] CPF|CNPJ: number (ROLE)`): the author
+  is the row with its CPF, its whole normalized name and an author's role (an attorney or a homonym never counts); the
+  attorney by CPF, whole name, OAB and the ADVOGADO role; a public body by CNPJ and role. An address is reused only
+  with the same CEP *and* number; a priority counts only in the priority grid. `verify` compares whole sets: an extra
+  subject, party or priority is `needs_review`.
+- **Partial lists.** A data row that cannot be read, a paged grid or a count that does not match the rows read makes
+  the list inconclusive (subjects, parties, priorities, documents, Não Protocolados): the run stops resumably
+  (`portal_unavailable`) and nothing is called verified.
 - **Documents.** They come from `ArtifactRef`s resolved in the filing's tenant (`core.artifacts`); the bytes checked
-  are the bytes uploaded. Each is uploaded as `<its name>-<first 12 hex of its sha256>.pdf`; a listed row is the
-  item's only with that name, its type and description, one row per item, in the manifest's order. Two names equal
-  once normalized are refused before login; a PDF on the draft that the manifest lacks, a wrong type, a duplicate or
-  another order is `needs_human`. A round stops at the first row that fails, so the order holds on the next round or
-  resume. PJe does not expose the bytes or pages it holds: `verify` records `hash_unverifiable` for that.
-- **Deletion.** The Remover is posted only when the row's number column shows exactly the draft's ID and its active
-  pole names the author, after reading every page of the search; only a complete search without the draft confirms
-  it. A guard that fails raises `FilingRejected` (nothing was sent); an unconfirmed deletion leaves it uncertain.
+  are the bytes uploaded. Each is uploaded under its reviewed name (folded to ASCII, as before): that is the name in
+  the case. The final names must be unique once normalized, checked before login. A listed row is an item's only by
+  that name, its type and description, one row per item and one item per row, in the manifest's order; a PDF on the
+  draft that the manifest lacks, a wrong type, a duplicate, a row two items claim or another order is `needs_human`.
+  A round stops at the first row that fails, including a save PJe answers with HTTP 200 and a validation message, and
+  reads the list again before sending anything else. PJe shows neither the bytes, nor the pages, nor a stable document
+  ID: the name is limited evidence and `verify` records `hash_unverifiable`.
+- **Deletion.** It needs the author's CPF (the search filter) and full name. The search must be complete (every page
+  read, the rows adding up to PJe's count, no unreadable row) and list the draft exactly once, its number column
+  showing exactly the ID and its active pole ending with the author's whole name. The run then goes back to that row's
+  page and takes the row, its Remover (with its `firstResult`/`page`) and the ViewState from that one answer. Only a
+  complete new search without the draft confirms it. A guard that fails raises `FilingRejected` (nothing was sent);
+  an unconfirmed deletion leaves it uncertain.
 - **No personal data in logs or events.** Events carry codes, counts and references (`doc-01`, `party-active-01`);
   logs carry exception class names. `filing-steps.json` holds the same.
 
-Local runs store each payload PDF once in `<run>/artifacts` (a `core.artifacts` store, reused while the file is
-unchanged). A draft filled before this version has its PDFs under their plain names: the new manifest does not
-recognise them, so finish such a draft with the old version or delete it and prepare a new run.
+Local runs hold a lock on the checkpoint for the whole operation (one process per run). They hash each payload PDF
+and store it once in `<run>/artifacts`; the checkpoint pins the portal, the tenant and the documents (sha256, size,
+pages), and a payload that changes any of them is refused before login. Local writes are for TRF5 1G only. A single
+stage (`author`, `main-document`...) does only what it names and leaves the run `partial`; only a full run that
+passed `verify` is `complete`. `status` reads the local files only (no PDF is opened, nothing is written); a
+checkpoint or `filing-steps.json` written by an older version is read through an allowlist that drops names, file
+names and free error text.
 
 ## Codex desktop chat and MCP
 
