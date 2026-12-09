@@ -1,0 +1,33 @@
+{
+  "description": "A row of a configuration list; the other keys depend on the list (``reward``, ``group``, ``role``...).",
+  "properties": {
+    "id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Id"
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Name"
+    }
+  },
+  "required": [
+    "id",
+    "name"
+  ],
+  "title": "AdvboxSettingRecord",
+  "type": "object"
+}

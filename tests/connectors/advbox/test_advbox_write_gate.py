@@ -23,6 +23,26 @@ WRITE_CALLS = {
     "advbox_complete_task": {"postId": "1"},
     "advbox_delete_task": {"postId": "1"},
     "advbox_update_lawsuit_stage": {"lawsuitId": "1", "stageId": "3"},
+    "advbox_create_customer": {"name": "Cliente Ficticio", "originId": "1"},
+    "advbox_update_customer": {"customerId": "1", "changes": {"notes": "x"}},
+    "advbox_create_lawsuit": {
+        "customerIds": [1],
+        "groupId": 1,
+        "actionTypeId": 1,
+        "stageId": 3,
+        "subStageId": 1,
+    },
+    "advbox_update_lawsuit": {"lawsuitId": "1", "changes": {"notes": "x"}},
+    "advbox_create_movement": {"lawsuitId": "1", "date": "2026-12-10", "text": "Andamento de teste fictício"},
+    "advbox_delete_movement": {"lawsuitId": "1", "movementId": "1"},
+    "advbox_create_transaction": {
+        "entryType": "expense",
+        "accountId": 1,
+        "costCenterId": 1,
+        "categoryId": 1,
+        "amount": "0.01",
+        "dueDate": "2027-12-31",
+    },
 }
 # Not ADVBOX writes: the device check changes the account's trusted devices only; the others save files locally.
 NOT_GATED = {"advbox_verify_device", "advbox_download_file", "advbox_download_folder", "advbox_save_folder"}

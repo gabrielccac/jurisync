@@ -1,0 +1,81 @@
+{
+  "description": "One entry of a lawsuit's history: ``kind`` is task, stage, publication, transaction or registered.",
+  "properties": {
+    "completed": {
+      "title": "Completed",
+      "type": "boolean"
+    },
+    "createdAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Createdat"
+    },
+    "date": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Date"
+    },
+    "id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Id"
+    },
+    "kind": {
+      "title": "Kind",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "current",
+        "edited",
+        "deleted"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "users": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Users",
+      "type": "array"
+    }
+  },
+  "required": [
+    "kind",
+    "id",
+    "title",
+    "text",
+    "date",
+    "createdAt",
+    "users"
+  ],
+  "title": "AdvboxTimelineItem",
+  "type": "object"
+}

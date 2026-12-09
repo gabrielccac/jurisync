@@ -1,11 +1,15 @@
-"""Named ADVBOX operations: listings, reports, workflows, and guarded task writes.
+"""Named ADVBOX operations: listings, reports, workflows, and guarded writes.
 
-``AdvboxClient`` is assembled from one mixin per responsibility: ``reads`` (listings and reports), ``writes`` (office
-lock, file staging, the task POST), ``tasks`` (task writes) and ``stages`` (lawsuit stage); the request builders live
-in ``queries``. This module re-exports their names for the callers that import ``client``. A test that replaces a
+``AdvboxClient`` is assembled from one mixin per responsibility: ``reads`` (listings, settings, agenda and reports),
+``writes`` (office lock, file staging, the shared form POST), ``tasks`` (task writes), ``stages`` (lawsuit stage),
+``customers``, ``lawsuits`` (data, movements, history) and ``finance`` (entries); the request builders live in
+``queries``. This module re-exports their names for the callers that import ``client``. A test that replaces a
 name patches the module that uses it.
 """
 
+from jurisync.connectors.advbox.customers import CustomersMixin
+from jurisync.connectors.advbox.finance import FinanceMixin
+from jurisync.connectors.advbox.lawsuits import LawsuitsMixin
 from jurisync.connectors.advbox.parsers import base_url
 from jurisync.connectors.advbox.queries import (
     ACTIVITY_COLUMNS,
@@ -65,7 +69,7 @@ __all__ = [
 ]
 
 
-class AdvboxClient(ReadsMixin, WritesMixin, TasksMixin, StagesMixin):
+class AdvboxClient(ReadsMixin, WritesMixin, TasksMixin, StagesMixin, CustomersMixin, LawsuitsMixin, FinanceMixin):
     def __init__(self, session=None):
         self.session = session or AdvboxSession()
         self._courts = None

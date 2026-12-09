@@ -1,0 +1,40 @@
+{
+  "properties": {
+    "completedAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Completedat"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "important": {
+      "title": "Important",
+      "type": "boolean"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "urgent": {
+      "title": "Urgent",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "important",
+    "urgent",
+    "completedAt"
+  ],
+  "title": "AdvboxAgendaUser",
+  "type": "object"
+}

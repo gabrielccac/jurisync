@@ -74,6 +74,15 @@ class CodeRefused(RuntimeError):
         super().__init__(f"ADVBOX refused the code; check it with the client ({left} attempt(s) left)")
 
 
+# Screen data routes that answer JSON outside ``/content/`` (agenda window, overdue count).
+DATA_ROUTES = ("/fullcalendar", "/schedules/")
+
+
+# The one thing the connector deletes for real: a manual movement. People, lawsuits and entries are never deleted
+# here (ADVBOX only archives them, and an unknown ``action`` on that route restores instead).
+DELETE_ROUTES = r"/movements/\d+"
+
+
 VERIFICATION_SECONDS = 15 * 60
 VERIFICATION_TRIES = 3
 
@@ -523,6 +532,20 @@ class AdvboxSession:
         self._check(response, label, json_expected=True)
         return response.json()
 
+    def get_data(self, request_path):
+        """JSON of a screen's own data route (the agenda, the overdue count): only the routes in ``DATA_ROUTES``."""
+        if not request_path.startswith(DATA_ROUTES):
+            raise ValueError(f"ADVBOX request path must start with one of {', '.join(DATA_ROUTES)}")
+        label = _label("GET", request_path)
+        response = self._read(
+            "GET",
+            f"{base_url()}{request_path}",
+            label,
+            headers={"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self._check(response, label, json_expected=True)
+        return response.json()
+
     def get_html(self, request_path):
         label = _label("GET", request_path)
         response = self._read(
@@ -588,6 +611,32 @@ class AdvboxSession:
             if request_path.startswith("/content/"):
                 return self.post_content(request_path, body)
             return self.post_form(request_path, body)
+
+        return self.using(lambda session: session.with_csrf(build))
+
+    def delete(self, request_path, params=None):
+        """CSRF-protected ``DELETE`` (what the screen's delete buttons send); never replayed. Only the routes in
+        ``DELETE_ROUTES`` are allowed: the app's own "delete" of a person, a lawsuit or an entry only archives."""
+        require_writes()
+        request_path = _path(request_path)
+        if not re.fullmatch(DELETE_ROUTES, request_path):
+            raise ValueError("ADVBOX DELETE is only allowed on a movement (/movements/<id>)")
+
+        def build(token):
+            label = _label("DELETE", request_path)
+            response = self._send(
+                "DELETE",
+                f"{base_url()}{request_path}",
+                headers={
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "X-CSRF-TOKEN": token,
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+                data=urlencode([(key, str(value)) for key, value in (params or {}).items()]),
+            )
+            self._check(response, label, csrf=True, detail_chars=500)
+            return response.text
 
         return self.using(lambda session: session.with_csrf(build))
 

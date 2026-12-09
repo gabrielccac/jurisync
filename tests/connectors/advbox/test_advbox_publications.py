@@ -1,7 +1,9 @@
 import datetime
 import unittest
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
+from jurisync.connectors.advbox import queries
 from jurisync.connectors.advbox.client import (
     AdvboxClient,
     build_publications_query,
@@ -9,6 +11,7 @@ from jurisync.connectors.advbox.client import (
     resolve_court,
 )
 from jurisync.connectors.advbox.parsers import normalize_publications, parse_publication_courts, parse_publication_row
+from jurisync.core.errors import InputError
 from tests.connectors.advbox.helpers import fake_session
 
 ROW = [
@@ -84,6 +87,14 @@ class RequestTest(unittest.TestCase):
             with self.subTest(kwargs), self.assertRaises(ValueError):
                 publication_dates(**kwargs)
 
+    def test_a_start_older_than_the_31_day_window_is_refused_before_the_request(self):
+        today = datetime.date(2026, 10, 9)
+        self.assertEqual(publication_dates(dateFrom="08/09/2026", dateTo="09/10/2026", today=today)[0], "08/09/2026")
+        with self.assertRaises(InputError) as caught:
+            publication_dates(dateFrom="07/09/2026", dateTo="09/10/2026", today=today)
+        self.assertIn("08/09/2026", str(caught.exception))
+        self.assertIn("advbox_get_lawsuit_report", caught.exception.next_step)
+
     def test_query_carries_what_the_server_requires(self):
         query = parse_qs(
             build_publications_query(
@@ -118,6 +129,9 @@ class RequestTest(unittest.TestCase):
 
 
 class ListPublicationsTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(queries, "office_today", return_value=datetime.date(2026, 10, 9)))
+
     def client(self, payload=None, error=None):
         session = fake_session()
         session.csrf_token.return_value = "tok"

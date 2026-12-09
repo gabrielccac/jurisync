@@ -1,0 +1,167 @@
+{
+  "$defs": {
+    "AdvboxAgendaUser": {
+      "properties": {
+        "completedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Completedat"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "important": {
+          "title": "Important",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "urgent": {
+          "title": "Urgent",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "important",
+        "urgent",
+        "completedAt"
+      ],
+      "title": "AdvboxAgendaUser",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "actionType": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actiontype"
+    },
+    "allDay": {
+      "title": "Allday",
+      "type": "boolean"
+    },
+    "customers": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Customers"
+    },
+    "deadline": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Deadline"
+    },
+    "end": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "End"
+    },
+    "postId": {
+      "title": "Postid",
+      "type": "string"
+    },
+    "processNumber": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Processnumber"
+    },
+    "protocolNumber": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Protocolnumber"
+    },
+    "start": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Start"
+    },
+    "status": {
+      "enum": [
+        "pending",
+        "completed",
+        "overdue"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "task": {
+      "title": "Task",
+      "type": "string"
+    },
+    "users": {
+      "items": {
+        "$ref": "#/$defs/AdvboxAgendaUser"
+      },
+      "title": "Users",
+      "type": "array"
+    }
+  },
+  "required": [
+    "postId",
+    "start",
+    "end",
+    "deadline",
+    "allDay",
+    "task",
+    "processNumber",
+    "protocolNumber",
+    "actionType",
+    "customers",
+    "status",
+    "users"
+  ],
+  "title": "AdvboxAgendaEvent",
+  "type": "object"
+}

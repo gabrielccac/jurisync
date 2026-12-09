@@ -1,0 +1,96 @@
+{
+  "$defs": {
+    "AdvboxAccount": {
+      "properties": {
+        "asaas": {
+          "title": "Asaas",
+          "type": "boolean"
+        },
+        "creditCard": {
+          "title": "Creditcard",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "creditCard",
+        "asaas"
+      ],
+      "title": "AdvboxAccount",
+      "type": "object"
+    },
+    "AdvboxRef": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "AdvboxRef",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "accounts": {
+      "items": {
+        "$ref": "#/$defs/AdvboxAccount"
+      },
+      "title": "Accounts",
+      "type": "array"
+    },
+    "costCenters": {
+      "items": {
+        "$ref": "#/$defs/AdvboxRef"
+      },
+      "title": "Costcenters",
+      "type": "array"
+    },
+    "departments": {
+      "items": {
+        "$ref": "#/$defs/AdvboxRef"
+      },
+      "title": "Departments",
+      "type": "array"
+    },
+    "expenseCategories": {
+      "items": {
+        "$ref": "#/$defs/AdvboxRef"
+      },
+      "title": "Expensecategories",
+      "type": "array"
+    },
+    "revenueCategories": {
+      "items": {
+        "$ref": "#/$defs/AdvboxRef"
+      },
+      "title": "Revenuecategories",
+      "type": "array"
+    }
+  },
+  "required": [
+    "accounts",
+    "costCenters",
+    "departments",
+    "expenseCategories",
+    "revenueCategories"
+  ],
+  "title": "AdvboxFinancialOptions",
+  "type": "object"
+}

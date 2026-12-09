@@ -1,0 +1,61 @@
+{
+  "properties": {
+    "actionType": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actiontype"
+    },
+    "date": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Date"
+    },
+    "lawsuitId": {
+      "title": "Lawsuitid",
+      "type": "string"
+    },
+    "parties": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Parties"
+    },
+    "processNumber": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Processnumber"
+    }
+  },
+  "required": [
+    "lawsuitId",
+    "actionType",
+    "parties",
+    "processNumber",
+    "date"
+  ],
+  "title": "AdvboxCustomerLawsuit",
+  "type": "object"
+}

@@ -111,6 +111,13 @@ CONNECTORS = {
                     "advbox_complete_task",
                     "advbox_delete_task",
                     "advbox_update_lawsuit_stage",
+                    "advbox_create_customer",
+                    "advbox_update_customer",
+                    "advbox_create_lawsuit",
+                    "advbox_update_lawsuit",
+                    "advbox_create_movement",
+                    "advbox_delete_movement",
+                    "advbox_create_transaction",
                 }
             ),
         ),

@@ -124,7 +124,9 @@ class AdvboxDocuments:
         replaced, and the file tools must follow it instead of keeping the previous account's cookies."""
         return self._client.session
 
-    def list_customer_files(self, customer_id, folder=""):
+    def list_customer_files(self, customer_id, folder="", search=""):
+        """Folders and files of a customer; ``search`` is the screen's "Buscar em todas as pastas" text."""
+
         def read(session):
             html = session.with_csrf(
                 lambda token: session.post_form(
@@ -133,7 +135,7 @@ class AdvboxDocuments:
                         {
                             "root": "customer",
                             "folder": str(customer_id),
-                            "search": "",
+                            "search": search,
                             "path_filter": folder,
                             "order": "name,asc",
                             "_token": token,
@@ -145,7 +147,7 @@ class AdvboxDocuments:
             tree = parse_file_tree(html)
             for entry in tree["folders"]:
                 entry["zipUrl"] = folder_zip_url(customer_id, entry["path"])
-            return {"customerId": str(customer_id), "folder": folder, **tree}
+            return {"customerId": str(customer_id), "folder": folder, **({"search": search} if search else {}), **tree}
 
         return self.session.using(read)
 

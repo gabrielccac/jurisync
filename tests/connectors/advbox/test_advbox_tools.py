@@ -182,7 +182,11 @@ class CreateTaskToolTest(unittest.TestCase):
         with (
             mock.patch.object(server.client, "search_tasks", return_value={}) as search,
             mock.patch.object(server.client, "list_publications", return_value={}) as publications,
-            mock.patch.object(server.client, "list_lawsuits", return_value={}) as lawsuits,
+            mock.patch.object(
+                server.client,
+                "list_lawsuits",
+                return_value={"records": [], "total": 0, "filteredTotal": 0, "totalPages": 1},
+            ) as lawsuits,
         ):
             tool("advbox_search_tasks")(dateFrom="2026-11-01", dateTo="2026-11-30")
             tool("advbox_list_publicacoes")(dateFrom="2026-10-01", dateTo="2026-10-09")
@@ -206,6 +210,10 @@ class CreateTaskToolTest(unittest.TestCase):
                 dryRun=True,
             )
         self.assertIn("At most 5", str(caught.exception))
+
+
+# The listing row of the task edit_form describes: the logged-in user's own toggles are read (not marked).
+PENDING_ROW = {"postId": "285556378", "important": False, "urgent": False}
 
 
 def edit_form(editing="285556378", files=(("a_1.pdf", "111"),), comments="Linha 1 &amp; mais\nlinha 2", checked=""):
@@ -319,7 +327,7 @@ class UpdateTaskTest(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, WRITE_ENV))
         self.session = fake_session()
         self.client = AdvboxClient(session=self.session)
-        self.client.list_activities = mock.Mock(return_value={"records": [{"postId": "285556378"}]})
+        self.client.list_activities = mock.Mock(return_value={"records": [PENDING_ROW]})
 
     def test_stale_completed_or_deleted_tasks_are_refused(self):
         self.client.list_activities.return_value = {"records": [{"postId": "1"}]}
@@ -331,7 +339,7 @@ class UpdateTaskTest(unittest.TestCase):
 
     def test_pending_lookup_pages_through_full_pages_only(self):
         full = {"records": [{"postId": str(n)} for n in range(100)]}
-        self.client.list_activities.side_effect = [full, {"records": [{"postId": "285556378"}]}]
+        self.client.list_activities.side_effect = [full, {"records": [PENDING_ROW]}]
         self.assertTrue(self.client.is_pending("285556378", [216759]))
         self.assertEqual(self.client.list_activities.call_count, 2)
         self.client.list_activities.side_effect = [{"records": [{"postId": "7"}]}]
@@ -354,6 +362,44 @@ class UpdateTaskTest(unittest.TestCase):
         self.assertTrue(body["comments"].endswith("Mais."))
         self.assertEqual((result["postId"], result["replacedPostId"]), ("777", "285556378"))
         self.assertEqual(result["message"], "Tarefa editada com sucesso. x")
+
+    def test_an_edit_sends_back_the_important_and_urgent_flags_the_form_does_not_show(self):
+        """ADVBOX keeps them per user and the edit form shows both unchecked; a body without them clears them."""
+        self.client.list_activities.return_value = {"records": [{**PENDING_ROW, "important": True, "urgent": False}]}
+        self.serve(edit_form())
+        self.client.update_task("285556378", {"append_comments": "Mais."})
+        body = self.session.post.call_args.args[1]
+        self.assertEqual(body["important"], "1")
+        self.assertNotIn("urgent", body)
+        self.session.get_data.assert_not_called()
+
+    def test_flags_missing_from_the_row_are_read_from_the_agenda_of_the_day(self):
+        self.client.list_activities.return_value = {
+            "records": [{"postId": "285556378", "important": None, "urgent": None}]
+        }
+        self.session.get_data.return_value = [
+            {
+                "id": 285556378,
+                "users": [{"id": 216759, "pivot": {"user_id": 216759, "important": 0, "urgent": 1}}],
+            }
+        ]
+        self.serve(edit_form())
+        with mock.patch.object(self.client, "account_id", return_value=216759):
+            self.client.update_task("285556378", {})
+        body = self.session.post.call_args.args[1]
+        self.assertEqual(body["urgent"], "1")
+        self.assertNotIn("important", body)
+        self.assertIn("start=2026-10-08", self.session.get_data.call_args.args[0])
+
+    def test_an_edit_whose_flags_cannot_be_read_is_refused_instead_of_clearing_them(self):
+        self.client.list_activities.return_value = {
+            "records": [{"postId": "285556378", "important": None, "urgent": None}]
+        }
+        self.session.get_data.return_value = []
+        self.serve(edit_form())
+        with self.assertRaisesRegex(ValueError, "important/urgent"):
+            self.client.update_task("285556378", {})
+        self.session.post.assert_not_called()
 
     def test_new_files_are_staged_and_sent_as_codes(self):
         self.serve(edit_form())
