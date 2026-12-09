@@ -66,6 +66,9 @@ FilingState = Literal[
 ]
 FILING_STATES: tuple[str, ...] = get_args(FilingState)
 Owner = Literal["agent", "user", "support"]
+# What the progress counts: a fixed list, so no name taken from the content becomes a key of the status.
+ItemKind = Literal["documents", "parties", "subjects", "representatives", "attachments"]
+ITEM_KINDS: frozenset[str] = frozenset(get_args(ItemKind))
 EventStatus = Literal["ok", "skipped", "failed", "warning"]
 
 # Every code an event may carry: the core's lifecycle and the steps adapters report. A new step is added here, in code.
@@ -412,7 +415,7 @@ class FilingProgress(_FilingModel):
     current_phase: Slug | None = None
     completed_phases: tuple[Slug, ...] = ()
     remaining_phases: tuple[Slug, ...] = ()
-    items: dict[Slug, FilingItemCount] = {}
+    items: dict[ItemKind, FilingItemCount] = {}
     elapsed_seconds: Annotated[float, Field(ge=0)] = 0.0
     heartbeat_at: NonEmptyText | None = None
 

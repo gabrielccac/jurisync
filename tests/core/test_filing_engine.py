@@ -7,6 +7,7 @@ import logging
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
@@ -26,8 +27,10 @@ from jurisync.core.filing import (
     FilingDocument,
     FilingDraft,
     FilingIssue,
+    FilingItemCount,
     FilingNeedsHuman,
     FilingParty,
+    FilingProgress,
     FilingRejected,
     FilingRepresentative,
     FilingRunner,
@@ -388,6 +391,8 @@ def test_a_remote_id_owned_by_another_job_is_creation_ambiguous_not_needs_human(
     assert (settled.state, settled.remote_draft_id) == ("creation_ambiguous", None)
     assert settled.issue is not None and settled.issue.code == "filing_creation_ambiguous"
     assert [row["event"] for row in store.audit("office-a", other_id)][-2:] == ["remote_conflict", "creation_ambiguous"]
+    assert [item["kind"] for item in store.remote_candidates("office-a", other_id)] == ["remote_conflict"]
+    assert all("9001" not in str(tuple(row)) for row in store._read("select * from filing_audit"))
     with pytest.raises(InputError):
         store.resolve_needs_human("office-a", other_id, REVIEWER)
 
@@ -397,7 +402,7 @@ def test_preparation_and_deletion_exclude_each_other_on_the_remote_draft(store, 
     with pytest.raises(FilingBusy):
         store.begin_delete("office-a", job_id, "deleter:1", 30)
     with pytest.raises(FilingBusy):
-        store.acquire_remote_lock("office-a", "portal-a", "9001", "e" * 32, 30)
+        store.acquire_remote_lock("office-a", "portal-a", "9001", 30)
     store.mark_preparing_failed("office-a", job_id, token, issue("portal_unavailable", retryable=True))
     assert store.remote_lock_holder("office-a", "portal-a", "9001") is None
     deleting = store.begin_delete("office-a", job_id, "deleter:1", 30)
@@ -438,6 +443,9 @@ def test_snapshots_and_audit_are_append_only(store, spec):
                 connection.execute(sql)
     assert len(store.audit("office-a", job.id)) == 1
     assert store.spec("office-a", job.id) == spec
+    with closing(sqlite3.connect(store.path)) as connection:
+        with pytest.raises(sqlite3.OperationalError, match="rowid"):
+            connection.execute("select rowid from filing_snapshots")
 
 
 def test_a_snapshot_that_no_longer_matches_the_draft_hash_is_refused(store, spec):
@@ -615,8 +623,76 @@ def test_a_remote_id_arriving_after_recovery_is_kept_as_evidence_only(store, spe
     job = store.require_job("office-a", job_id)
     assert (job.state, job.remote_draft_id) == ("creation_ambiguous", None)
     last = store.audit("office-a", job_id)[-1]
-    assert (last["event"], last["actor"], last["detail"]) == ("late_remote_draft", SYSTEM_ACTOR, "9001")
+    candidate = store.remote_candidates("office-a", job_id)
+    assert [(item["kind"], item["remote_draft_id"]) for item in candidate] == [("late_remote_draft", "9001")]
+    assert (last["event"], last["actor"], last["detail"]) == ("late_remote_draft", SYSTEM_ACTOR, candidate[0]["digest"])
+    assert all("9001" not in str(tuple(row)) for row in store._read("select * from filing_audit"))
     assert store.remote_lock_holder("office-a", "portal-a", "9001") is None
+    assert store.remote_candidates("office-b", job_id) == []
+
+
+def test_a_foreign_token_never_writes_evidence(store, spec):
+    now = 1_000.0
+    job_id, token = started(store, spec, now=now)
+    store.reserve_remote_creation("office-a", job_id, token, clock=lambda: now)
+    audit = store.audit("office-a", job_id)
+    for foreign in ("f" * 32, "", None):
+        with pytest.raises(LeaseLost):
+            store.bind_remote_draft("office-a", job_id, foreign, "9001", clock=lambda: now)
+    store.recover_expired_leases(clock=lambda: now + 31)
+    with pytest.raises(LeaseLost):
+        store.bind_remote_draft("office-a", job_id, "f" * 32, "9002", clock=lambda: now + 32)
+    assert [row["event"] for row in store.audit("office-a", job_id)] == [
+        *(row["event"] for row in audit),
+        "lease_expired",
+    ]
+    assert store.remote_candidates("office-a", job_id) == []
+
+
+def test_a_write_waiting_for_the_lock_rechecks_the_lease_inside_the_transaction(store, spec):
+    now = [1_000.0]
+    clock = lambda: now[0]  # noqa: E731
+    job_id, token = started(store, spec, now=now[0], ttl=30)
+    entered = threading.Event()
+    with ThreadPoolExecutor(1) as threads:
+        with store._lock:
+            pending = threads.submit(store.renew_lease, "office-a", job_id, token, 30, clock=clock)
+            time.sleep(0.05)  # the renewal now waits for the store lock
+            entered.set()
+            now[0] += 31  # the lease expires while it waits
+        with pytest.raises(LeaseLost):
+            pending.result(timeout=5)
+    assert entered.is_set()
+    assert store.require_job("office-a", job_id).lease_until == 1_030.0
+
+
+def test_a_standalone_remote_lock_has_one_holder_per_acquisition(store):
+    now = 1_000.0
+    first = store.acquire_remote_lock("office-a", "portal-a", "9001", 30, clock=lambda: now)
+    with pytest.raises(FilingBusy):
+        store.acquire_remote_lock("office-a", "portal-a", "9001", 30, clock=lambda: now + 1)
+    store.renew_remote_lock("office-a", "portal-a", "9001", first, 30, clock=lambda: now + 20)
+    with pytest.raises(LeaseLost):
+        store.renew_remote_lock("office-a", "portal-a", "9001", "f" * 32, 30, clock=lambda: now + 21)
+    successor = store.acquire_remote_lock("office-a", "portal-a", "9001", 30, clock=lambda: now + 51)
+    assert successor != first
+    with pytest.raises(LeaseLost):
+        store.renew_remote_lock("office-a", "portal-a", "9001", first, 30, clock=lambda: now + 52)
+    assert store.release_remote_lock("office-a", "portal-a", "9001", first) is False
+    assert store.remote_lock_holder("office-a", "portal-a", "9001") == successor
+    assert store.release_remote_lock("office-a", "portal-a", "9001", successor) is True
+    assert store.remote_lock_holder("office-a", "portal-a", "9001") is None
+
+
+def test_progress_items_accept_only_the_fixed_kinds(store, spec):
+    job_id, token = started(store, spec)
+    store.update_progress("office-a", job_id, token, items={"documents": FilingItemCount(done=1, total=2)})
+    for kind in ("fulana_silva", "processos", "Documents"):
+        with pytest.raises(InputError):
+            store.update_progress("office-a", job_id, token, items={kind: FilingItemCount(done=1, total=2)})
+    assert set(store.require_job("office-a", job_id).progress["items"]) == {"documents"}
+    with pytest.raises(ValidationError):
+        FilingProgress(items={"fulana_silva": FilingItemCount(done=0, total=1)})
 
 
 def test_creation_ambiguous_refuses_automatic_retry_until_reconciled(store, spec, portal):
@@ -956,6 +1032,75 @@ def test_an_uncertain_deletion_needs_a_human_and_a_refusal_restores_the_draft(ru
     assert (after.state, after.next_action.action) == ("needs_human", "manual_portal_fix")
     assert after.issue is not None and after.issue.code == "filing_delete_uncertain"
     assert portal.deleted == []
+    adapter.delete_error = None
+    with pytest.raises(InputError) as refused:
+        runner.delete(spec.tenant, snapshot.job_id)
+    assert refused.value.code == "filing_delete_uncertain"
+    assert portal.deleted == []
+    store = runner._store
+    store.resolve_needs_human(spec.tenant, snapshot.job_id, REVIEWER)
+    assert runner.delete(spec.tenant, snapshot.job_id).state == "deleted"
+    assert portal.deleted == ["9001"]
+
+
+def test_a_slow_deletion_keeps_its_lease_and_shutdown_waits_for_it(store, spec, portal):
+    adapter = Adapter(portal)
+    runner = FilingRunner(store, {"portal-a": adapter}, owner=OWNER, lease_seconds=0.5, heartbeat_seconds=0.05)
+    snapshot = run(runner, spec)
+    adapter.delete_block = threading.Event()
+    deleting = threading.Thread(target=runner.delete, args=(spec.tenant, snapshot.job_id))
+    deleting.start()
+    try:
+        wait_for(lambda: runner.status(spec.tenant, snapshot.job_id).state == "deleting")
+        for _ in range(12):  # more than twice the lease: the heartbeat keeps it
+            time.sleep(0.1)
+            assert runner.status(spec.tenant, snapshot.job_id).state == "deleting"
+        assert runner.running() == 1
+        assert not runner.shutdown(timeout=0.2)  # still deleting
+        with pytest.raises(FilingBusy):
+            runner.delete(spec.tenant, snapshot.job_id)
+    finally:
+        adapter.delete_block.set()
+        deleting.join(5)
+    assert runner.shutdown(timeout=5)
+    assert runner.running() == 0
+    assert store.require_job(spec.tenant, snapshot.job_id).state == "deleted"
+    assert portal.deleted == ["9001"]
+
+
+def test_runs_are_tracked_per_acquisition_and_a_failed_thread_start_leaves_none(store, spec, portal, monkeypatch):
+    adapter = Adapter(portal)
+    adapter.fail_at_document = 2
+    runner = FilingRunner(store, {"portal-a": adapter}, owner=OWNER)
+    try:
+        snapshot = run(runner, spec)
+        assert snapshot.state == "preparing_failed"
+        assert runner.running() == 0
+
+        def refuse(self):
+            raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(threading.Thread, "start", refuse)
+        with pytest.raises(RuntimeError):
+            runner.start_or_resume(spec.tenant, snapshot.job_id)
+        monkeypatch.undo()
+        assert runner.running() == 0
+        job = store.require_job(spec.tenant, snapshot.job_id)
+        assert job.state == "preparing" and job.lease_token is not None  # left to the recovery
+        store.recover_expired_leases(clock=lambda: time.time() + 300)
+        adapter.fail_at_document = None
+        adapter.block = threading.Event()
+        runner.start_or_resume(spec.tenant, snapshot.job_id)
+        first = store.require_job(spec.tenant, snapshot.job_id).lease_token
+        assert set(runner._runs) == {first}
+        adapter.block.set()
+        assert runner.wait(snapshot.job_id, timeout=5)
+        assert runner.running() == 0
+        assert runner.status(spec.tenant, snapshot.job_id).state == "ready"
+    finally:
+        if adapter.block is not None:
+            adapter.block.set()
+        assert runner.shutdown(timeout=5)
 
 
 @pytest.mark.parametrize(

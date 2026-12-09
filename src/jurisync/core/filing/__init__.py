@@ -10,6 +10,7 @@ from jurisync.core.filing.models import (
     EVENT_CODES,
     FILING_STATES,
     ISSUE_NEXT_STEPS,
+    ITEM_KINDS,
     ArtifactRef,
     AsyncPreparationAdapter,
     FilingAdapter,
@@ -50,8 +51,10 @@ from jurisync.core.filing.models import (
 )
 from jurisync.core.filing.runner import FilingRunner, next_action
 from jurisync.core.filing.service import (
+    SENDING_HEARTBEAT_SECONDS,
     STALE_SENDING_SECONDS,
     FilingService,
+    FilingSubmitInProgress,
     _FilingStore,  # pyright: ignore[reportPrivateUsage] - re-exported for hosted.protocolo
     _FilingVault,  # pyright: ignore[reportPrivateUsage]
 )
@@ -71,6 +74,8 @@ __all__ = [
     "EVENT_CODES",
     "FILING_STATES",
     "ISSUE_NEXT_STEPS",
+    "ITEM_KINDS",
+    "SENDING_HEARTBEAT_SECONDS",
     "STALE_SENDING_SECONDS",
     "SYSTEM_ACTOR",
     "ArtifactRef",
@@ -100,6 +105,7 @@ __all__ = [
     "FilingRepresentative",
     "FilingRunner",
     "FilingService",
+    "FilingSubmitInProgress",
     "FilingSnapshotMismatch",
     "FilingSpec",
     "FilingState",

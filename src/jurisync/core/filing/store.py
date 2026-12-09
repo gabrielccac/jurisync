@@ -36,6 +36,7 @@ from jurisync.core.errors import InputError, NotFound, PortalError
 from jurisync.core.filing.models import (
     FILING_STATES,
     ISSUE_NEXT_STEPS,
+    ITEM_KINDS,
     EventStatus,
     FilingDraft,
     FilingEvent,
@@ -89,6 +90,7 @@ create table if not exists filing_jobs (
     receipt_ref text,
     lease_owner text,
     lease_token text,
+    creation_token text,
     lease_until real,
     heartbeat_at real,
     progress_json text not null default '{{}}',
@@ -105,7 +107,7 @@ create table if not exists filing_snapshots (
     job_id text primary key references filing_jobs(id),
     tenant text not null,
     payload_json text not null
-);
+) without rowid;
 create trigger if not exists filing_snapshots_no_update before update on filing_snapshots
 begin
     select raise(abort, 'filing snapshots are immutable');
@@ -158,10 +160,23 @@ create table if not exists remote_draft_locks (
     tenant text not null,
     portal text not null,
     remote_draft_id text not null,
-    holder text not null,
+    lock_token text not null,
     lease_until real not null,
     primary key (tenant, portal, remote_draft_id)
 );
+create index if not exists remote_draft_locks_by_token on remote_draft_locks (tenant, lock_token);
+-- Remote IDs a person may need to reconcile (a draft created after the run lost the job, or one already bound to
+-- another job). The audit only names them by digest.
+create table if not exists remote_draft_candidates (
+    id integer primary key autoincrement,
+    job_id text not null references filing_jobs(id),
+    tenant text not null,
+    kind text not null check (kind in ('late_remote_draft', 'remote_conflict')),
+    remote_draft_id text not null,
+    digest text not null,
+    at real not null
+);
+create index if not exists remote_draft_candidates_by_job on remote_draft_candidates (tenant, job_id, id);
 """
 
 
@@ -449,57 +464,97 @@ class LocalFilingStore:
 
     @staticmethod
     def _lock_remote(
-        db: sqlite3.Connection, tenant: str, portal: str, remote_draft_id: str, holder: str, until: float, now: float
+        db: sqlite3.Connection, tenant: str, portal: str, remote_draft_id: str, token: str, until: float, now: float
     ) -> None:
+        """Hold the remote draft under ``token``. A live lock under any other token is refused."""
         current = db.execute(
-            "select holder, lease_until from remote_draft_locks where tenant = ? and portal = ? and remote_draft_id = ?",
+            "select lock_token, lease_until from remote_draft_locks "
+            "where tenant = ? and portal = ? and remote_draft_id = ?",
             (tenant, portal, remote_draft_id),
         ).fetchone()
-        if current is not None and current["holder"] != holder and current["lease_until"] > now:
+        if current is not None and current["lock_token"] != token and current["lease_until"] > now:
             raise FilingBusy("O rascunho no portal está em uso por outra operação.")
         db.execute(
-            "insert into remote_draft_locks (tenant, portal, remote_draft_id, holder, lease_until) "
+            "insert into remote_draft_locks (tenant, portal, remote_draft_id, lock_token, lease_until) "
             "values (?, ?, ?, ?, ?) on conflict (tenant, portal, remote_draft_id) "
-            "do update set holder = excluded.holder, lease_until = excluded.lease_until",
-            (tenant, portal, remote_draft_id, holder, until),
-        )
-
-    @staticmethod
-    def _unlock_remote(db: sqlite3.Connection, tenant: str, portal: str, remote_draft_id: str, holder: str) -> None:
-        db.execute(
-            "delete from remote_draft_locks where tenant = ? and portal = ? and remote_draft_id = ? and holder = ?",
-            (tenant, portal, remote_draft_id, holder),
+            "do update set lock_token = excluded.lock_token, lease_until = excluded.lease_until",
+            (tenant, portal, remote_draft_id, token, until),
         )
 
     def acquire_remote_lock(
+        self, tenant: str, portal: str, remote_draft_id: str, ttl_seconds: float, *, clock: Clock | None = None
+    ) -> str:
+        """Hold the remote draft exclusively, outside a job's run. Returns this acquisition's ``lock_token``; a second
+        acquisition is refused while the lock is live, whoever asks."""
+        _check(_REMOTE_ID, remote_draft_id, "ID do rascunho no portal")
+        token = secrets.token_hex(16)
+        with self._write() as db:
+            now = self._now(clock)
+            self._lock_remote(db, tenant, portal, remote_draft_id, token, now + ttl_seconds, now)
+        return token
+
+    def renew_remote_lock(
         self,
         tenant: str,
         portal: str,
         remote_draft_id: str,
-        holder: str,
+        lock_token: str,
         ttl_seconds: float,
         *,
         clock: Clock | None = None,
     ) -> None:
-        """Hold the remote draft exclusively until the TTL passes or ``release_remote_lock``."""
-        _check(_REMOTE_ID, remote_draft_id, "ID do rascunho no portal")
-        _check_actor(holder)
-        now = self._now(clock)
+        """Extend a live lock of this acquisition. An expired or replaced lock is never revived."""
         with self._write() as db:
-            self._lock_remote(db, tenant, portal, remote_draft_id, holder, now + ttl_seconds, now)
+            now = self._now(clock)
+            renewed = db.execute(
+                "update remote_draft_locks set lease_until = ? where tenant = ? and portal = ? and remote_draft_id = ? "
+                "and lock_token = ? and lease_until > ?",
+                (now + ttl_seconds, tenant, portal, remote_draft_id, lock_token, now),
+            ).rowcount
+        if not renewed:
+            raise LeaseLost("A trava do rascunho no portal venceu ou passou a outra operação.")
 
-    def release_remote_lock(self, tenant: str, portal: str, remote_draft_id: str, holder: str) -> None:
+    def release_remote_lock(self, tenant: str, portal: str, remote_draft_id: str, lock_token: str) -> bool:
+        """Release the lock of this acquisition only; a successor's lock stays."""
         with self._write() as db:
-            self._unlock_remote(db, tenant, portal, remote_draft_id, holder)
+            return bool(
+                db.execute(
+                    "delete from remote_draft_locks where tenant = ? and portal = ? and remote_draft_id = ? "
+                    "and lock_token = ?",
+                    (tenant, portal, remote_draft_id, lock_token),
+                ).rowcount
+            )
 
     def remote_lock_holder(self, tenant: str, portal: str, remote_draft_id: str) -> str | None:
+        """The token holding the remote draft (a run's lease token or a ``lock_token``), or None."""
         rows = self._read(
-            "select holder from remote_draft_locks where tenant = ? and portal = ? and remote_draft_id = ?",
+            "select lock_token from remote_draft_locks where tenant = ? and portal = ? and remote_draft_id = ?",
             tenant,
             portal,
             remote_draft_id,
         )
-        return rows[0]["holder"] if rows else None
+        return rows[0]["lock_token"] if rows else None
+
+    def remote_candidates(self, tenant: str, job_id: str) -> list[dict[str, Any]]:
+        """Remote IDs recorded for a person to reconcile (``late_remote_draft``, ``remote_conflict``)."""
+        rows = self._read(
+            "select kind, remote_draft_id, digest, at from remote_draft_candidates "
+            "where tenant = ? and job_id = ? order by id",
+            tenant,
+            job_id,
+        )
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _candidate(db: sqlite3.Connection, row: sqlite3.Row, kind: str, remote_draft_id: str, now: float) -> None:
+        """Keep a remote ID for reconciliation; the audit gets only its digest."""
+        digest = hashlib.sha256(f"{row['tenant']}:{row['portal']}:{remote_draft_id}".encode()).hexdigest()[:32]
+        db.execute(
+            "insert into remote_draft_candidates (job_id, tenant, kind, remote_draft_id, digest, at) "
+            "values (?, ?, ?, ?, ?, ?)",
+            (row["id"], row["tenant"], kind, remote_draft_id, digest, now),
+        )
+        LocalFilingStore._audit(db, row["id"], kind, SYSTEM_ACTOR, now, digest)
 
     # Jobs and snapshots
 
@@ -509,8 +564,8 @@ class LocalFilingStore:
             raise InputError("Informe a chave de idempotência.")
         key = hashlib.sha256(f"{spec.tenant}:{idempotency_key}".encode()).hexdigest()
         user = actor_ref(spec.tenant, spec.user)
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = db.execute(
                 "select * from filing_jobs where tenant = ? and idempotency_key = ?", (spec.tenant, key)
             ).fetchone()
@@ -623,8 +678,8 @@ class LocalFilingStore:
     ) -> FilingJob:
         """Hold a job no run is working on. Returns the job with this acquisition's ``lease_token``."""
         _check_owner(owner)
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._row(db, tenant, job_id)
             if self._busy(row, now):
                 raise FilingBusy("Outra execução detém este protocolo.")
@@ -642,14 +697,14 @@ class LocalFilingStore:
         self, tenant: str, job_id: str, token: str, ttl_seconds: float, *, clock: Clock | None = None
     ) -> FilingJob:
         """Extend a live lease, and the remote draft's lock with it. An expired lease is never renewed."""
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._row(db, tenant, job_id)
             if row["lease_token"] != token or row["lease_until"] is None or row["lease_until"] <= now:
                 raise LeaseLost("Esta execução não detém mais o protocolo.")
             until = now + ttl_seconds
             db.execute(
-                "update remote_draft_locks set lease_until = ? where tenant = ? and portal = ? and holder = ?",
+                "update remote_draft_locks set lease_until = ? where tenant = ? and portal = ? and lock_token = ?",
                 (until, tenant, row["portal"], token),
             )
             return self._update(
@@ -668,7 +723,7 @@ class LocalFilingStore:
             row = self._row(db, tenant, job_id)
             if row["lease_token"] != token or row["state"] in _WORKING:
                 return False
-            db.execute("delete from remote_draft_locks where tenant = ? and holder = ?", (tenant, token))
+            db.execute("delete from remote_draft_locks where tenant = ? and lock_token = ?", (tenant, token))
             db.execute(
                 "update filing_jobs set lease_owner = null, lease_token = null, lease_until = null where id = ?",
                 (job_id,),
@@ -691,8 +746,8 @@ class LocalFilingStore:
         in ``preparing``. ``phases`` are the phases the run must complete before the job can be ``ready``."""
         _check_owner(owner)
         planned = [_check(_SLUG, phase, "Fase") for phase in phases]
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._row(db, tenant, job_id)
             state = row["state"]
             if state == "creation_ambiguous":
@@ -739,37 +794,39 @@ class LocalFilingStore:
 
     def reserve_remote_creation(self, tenant: str, job_id: str, token: str, *, clock: Clock | None = None) -> FilingJob:
         """Commit ``creating_remote`` before the portal is asked to create the draft."""
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("queued",))
             if row["remote_draft_id"] is not None:
                 raise InputError("O rascunho no portal já foi criado para este protocolo.")
             self._audit(db, job_id, "creating_remote", token, now, "queued")
             self._event(db, job_id, now, "lifecycle", "creating_remote")
-            return self._update(db, job_id, now, state="creating_remote")
+            return self._update(db, job_id, now, state="creating_remote", creation_token=token)
 
     def bind_remote_draft(
         self, tenant: str, job_id: str, token: str, remote_draft_id: str, *, clock: Clock | None = None
     ) -> FilingJob:
         """Record the draft the portal created, lock it for this run and move to ``preparing``.
 
-        A run that lost the job meanwhile gets ``LeaseLost``; the ID it brings is kept in the audit as evidence for the
-        person reconciling the portal, and the job is left as the recovery settled it.
+        A run that lost the job meanwhile gets ``LeaseLost``. If it is the run that reserved the creation, the ID it
+        brings is kept as a reconciliation candidate (the audit names it only by digest) and the job is left as the
+        recovery settled it. Any other token changes nothing.
         """
         _check(_REMOTE_ID, remote_draft_id, "ID do rascunho no portal")
-        now = self._now(clock)
         late = conflict = False
         with self._write() as db:
+            now = self._now(clock)
             row = self._row(db, tenant, job_id)
             if not self._holds(row, token, now, ("creating_remote",)):
-                self._audit(db, job_id, "late_remote_draft", SYSTEM_ACTOR, now, remote_draft_id)
+                if isinstance(token, str) and row["creation_token"] == token:
+                    self._candidate(db, row, "late_remote_draft", remote_draft_id, now)
                 late = True
             elif db.execute(
                 "select 1 from filing_jobs where tenant = ? and portal = ? and remote_draft_id = ? and id <> ? "
                 "and state not in ('deleted', 'failed')",
                 (tenant, row["portal"], remote_draft_id, job_id),
             ).fetchone():
-                self._audit(db, job_id, "remote_conflict", SYSTEM_ACTOR, now, remote_draft_id)
+                self._candidate(db, row, "remote_conflict", remote_draft_id, now)
                 conflict = True
             else:
                 self._lock_remote(db, tenant, row["portal"], remote_draft_id, token, row["lease_until"], now)
@@ -785,8 +842,8 @@ class LocalFilingStore:
     ) -> FilingJob:
         _check(_SLUG, phase, "Fase")
         _check(_FINGERPRINT, fingerprint, "Marca da fase")
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("queued", "preparing"))
             progress = json.loads(row["progress_json"])
             if phase not in progress.get("phases", ()):
@@ -814,8 +871,8 @@ class LocalFilingStore:
         clock: Clock | None = None,
     ) -> int:
         """Add an event of the run holding ``token``; ``phase`` must be one the adapter declared and becomes current."""
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
             progress = json.loads(row["progress_json"])
             if phase not in progress.get("phases", ()):
@@ -847,12 +904,14 @@ class LocalFilingStore:
         items: Mapping[str, FilingItemCount] | None = None,
         clock: Clock | None = None,
     ) -> FilingJob:
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
             counts = json.loads(row["progress_json"]).get("items", {})
             for kind, count in (items or {}).items():
-                counts[_check(_SLUG, kind, "Tipo de item")] = FilingItemCount.model_validate(count).model_dump()
+                if kind not in ITEM_KINDS:
+                    raise InputError("Tipo de item inválido.")
+                counts[kind] = FilingItemCount.model_validate(count).model_dump()
             return self._update(db, job_id, now, progress_json=self._progress(row, items=counts))
 
     def _finish(
@@ -869,7 +928,7 @@ class LocalFilingStore:
     ) -> FilingJob:
         """Leave the run: record ``target``, release the lease and the remote lock, in the caller's transaction."""
         job_id = row["id"]
-        db.execute("delete from remote_draft_locks where tenant = ? and holder = ?", (row["tenant"], token))
+        db.execute("delete from remote_draft_locks where tenant = ? and lock_token = ?", (row["tenant"], token))
         self._audit(db, job_id, target, token, now, row["state"])
         self._event(
             db,
@@ -891,8 +950,8 @@ class LocalFilingStore:
 
     def mark_ready(self, tenant: str, job_id: str, token: str, *, clock: Clock | None = None) -> FilingJob:
         """``ready`` only when every declared phase is complete and the snapshot still matches the draft hash."""
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("preparing",))
             phases = json.loads(row["progress_json"]).get("phases", [])
             completed = json.loads(row["completed_phases_json"])
@@ -911,8 +970,8 @@ class LocalFilingStore:
     ) -> FilingJob:
         """A failure while preparing is resumable; one while the portal was creating the draft is not: a draft may
         exist, so the job becomes ``creation_ambiguous``."""
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
             if row["state"] == "creating_remote":
                 ambiguous = _RECOVERY_ISSUES["creation_ambiguous"]
@@ -926,8 +985,8 @@ class LocalFilingStore:
     ) -> FilingJob:
         """A conflict in the portal. During ``creating_remote`` it is ``creation_ambiguous`` instead: resuming
         without the draft's ID would create a second one."""
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("queued", "creating_remote", "preparing"))
             if row["state"] == "creating_remote":
                 ambiguous = _RECOVERY_ISSUES["creation_ambiguous"]
@@ -939,8 +998,8 @@ class LocalFilingStore:
     def resolve_needs_human(self, tenant: str, job_id: str, actor: str, *, clock: Clock | None = None) -> FilingJob:
         """The lawyer fixed (or checked) the remote draft: the job may resume."""
         _check_actor(actor)
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._row(db, tenant, job_id)
             if row["state"] != "needs_human":
                 raise InputError("Este protocolo não aguarda correção manual.")
@@ -965,9 +1024,9 @@ class LocalFilingStore:
             raise InputError("Informe o ID do rascunho somente ao vincular o rascunho encontrado no portal.")
         if remote_draft_id is not None:
             _check(_REMOTE_ID, remote_draft_id, "ID do rascunho no portal")
-        now = self._now(clock)
         try:
             with self._write() as db:
+                now = self._now(clock)
                 row = self._row(db, tenant, job_id)
                 if row["state"] != "creation_ambiguous":
                     raise InputError("Este protocolo não está com a criação do rascunho incerta.")
@@ -994,13 +1053,21 @@ class LocalFilingStore:
         """Enter ``deleting`` with a new fencing token. Refused while a run (preparation, submit, another deletion)
         holds the job or the remote draft."""
         _check_owner(owner)
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._row(db, tenant, job_id)
             if self._busy(row, now):
                 raise FilingBusy("A preparação, o envio ou a exclusão deste protocolo está em andamento.")
             if row["state"] not in _DELETABLE or row["remote_draft_id"] is None:
                 raise InputError("Este rascunho não pode ser excluído neste estado.")
+            found = row_issue(row)
+            if found is not None and found.code == "filing_delete_uncertain":
+                raise InputError(
+                    "Uma exclusão anterior deste rascunho ficou incerta.",
+                    code="filing_delete_uncertain",
+                    next_step=ISSUE_NEXT_STEPS["filing_delete_uncertain"],
+                    actor="user",
+                )
             token, until = secrets.token_hex(16), now + ttl_seconds
             self._lock_remote(db, tenant, row["portal"], row["remote_draft_id"], token, until, now)
             self._audit(db, job_id, "deleting", token, now, row["state"])
@@ -1028,8 +1095,8 @@ class LocalFilingStore:
     ) -> FilingJob:
         """``deleted``; ``refused`` only when the portal refused before any effect (the previous state returns);
         ``uncertain`` otherwise: the job needs a person to check the portal."""
-        now = self._now(clock)
         with self._write() as db:
+            now = self._now(clock)
             row = self._fenced(db, tenant, job_id, token, now, ("deleting",))
             if outcome == "deleted":
                 return self._finish(db, row, token, "deleted", now, event="deleted", found=None)
@@ -1052,16 +1119,16 @@ class LocalFilingStore:
         becomes ``ambiguous`` (the receipt is checked before anything else) and ``deleting`` becomes ``needs_human``
         (the draft may be gone).
         """
-        now = self._now(clock)
         recovered = []
         with self._write() as db:
+            now = self._now(clock)
             rows = db.execute(
                 "select * from filing_jobs where lease_until is not null and lease_until <= ? order by updated", (now,)
             ).fetchall()
             for row in rows:
                 job_id, state = row["id"], row["state"]
                 db.execute(
-                    "delete from remote_draft_locks where tenant = ? and holder = ?",
+                    "delete from remote_draft_locks where tenant = ? and lock_token = ?",
                     (row["tenant"], row["lease_token"]),
                 )
                 target = _EXPIRED.get(state)

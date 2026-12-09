@@ -32,21 +32,38 @@ STALE_SENDING_SECONDS = 900
 _TOKEN = re.compile(r"([0-9]{1,12})\.[0-9a-f]{32}")
 log = logging.getLogger(__name__)
 
-# Submits in flight in this process, by (tenant, draft_id). However long the portal takes, a lookup in this process
-# never declares one of them stale; only another process (or a restart) can, after STALE_SENDING_SECONDS.
-_IN_FLIGHT: set[tuple[str, str]] = set()
+# While a submit is in flight its job's ``updated`` is touched this often, so another process never sweeps a live,
+# slow submit as stale.
+SENDING_HEARTBEAT_SECONDS = STALE_SENDING_SECONDS / 3
+
+# Submits in flight in this process: (tenant, draft_id) -> the attempt's token. However long the portal takes, a lookup
+# in this process never declares one of them stale; only another process (or a restart) can, after
+# STALE_SENDING_SECONDS without a heartbeat.
+_IN_FLIGHT: dict[tuple[str, str], str] = {}
 _IN_FLIGHT_LOCK = threading.Lock()
+
+
+class FilingSubmitInProgress(FilingAmbiguous, InputError):
+    """Another submit of the same draft is in flight in this process. This attempt sent nothing."""
+
+    code = "busy"
+    next_step = "não repita; outro envio deste rascunho está em curso. Consulte o recibo depois que ele terminar."
 
 
 @contextmanager
 def _sending(tenant: str, draft_id: str) -> Iterator[None]:
+    """Register this attempt; a second concurrent attempt is refused, and only this attempt removes its own entry."""
+    key, attempt = (tenant, draft_id), secrets.token_hex(16)
     with _IN_FLIGHT_LOCK:
-        _IN_FLIGHT.add((tenant, draft_id))
+        if key in _IN_FLIGHT:
+            raise FilingSubmitInProgress("O envio deste rascunho já está em andamento.")
+        _IN_FLIGHT[key] = attempt
     try:
         yield
     finally:
         with _IN_FLIGHT_LOCK:
-            _IN_FLIGHT.discard((tenant, draft_id))
+            if _IN_FLIGHT.get(key) == attempt:
+                del _IN_FLIGHT[key]
 
 
 def _is_sending(tenant: str, draft_id: str) -> bool:
@@ -98,6 +115,8 @@ class _FilingStore(Protocol):
         self, tenant: str, job_id: str, *, actor: str, stale_before: float
     ) -> Mapping[str, object] | None: ...
 
+    def touch_sending(self, tenant: str, job_id: str) -> bool: ...
+
 
 class _FilingVault(Protocol):
     @property
@@ -124,6 +143,7 @@ class FilingService:
         can_file: FilingPermission | None = None,
         clock: Callable[[], float] = time.time,
         stale_sending_seconds: float = STALE_SENDING_SECONDS,
+        sending_heartbeat_seconds: float = SENDING_HEARTBEAT_SECONDS,
     ) -> None:
         self._store = store
         self._vault = vault
@@ -131,6 +151,7 @@ class FilingService:
         self._can_file = can_file
         self._clock = clock
         self._stale_sending_seconds = stale_sending_seconds
+        self._sending_heartbeat_seconds = sending_heartbeat_seconds
 
     def _authorize(self, draft: FilingDraft, subject: str) -> str:
         if (
@@ -338,7 +359,9 @@ class FilingService:
             clock=self._clock,
         )
         try:
-            receipt = FilingReceipt.model_validate(adapter.submit(draft_id, draft))
+            with self._sending_heartbeat(draft.tenant, draft_id):
+                answer = adapter.submit(draft_id, draft)
+            receipt = FilingReceipt.model_validate(answer)
             if receipt.draft_id != draft_id:
                 raise InputError("O recibo não corresponde ao rascunho.")
             self._record_receipt(draft_id, draft, actor, receipt)
@@ -359,16 +382,38 @@ class FilingService:
             raise FilingAmbiguous("O portal pode ter recebido o protocolo. Confira o recibo.") from None
         return receipt
 
+    @contextmanager
+    def _sending_heartbeat(self, tenant: str, draft_id: str) -> Iterator[None]:
+        """Touch the ``sending`` job periodically while the portal answers."""
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(self._sending_heartbeat_seconds):
+                try:
+                    if not self._store.touch_sending(tenant, draft_id):
+                        return
+                except sqlite3.Error as error:
+                    log.warning("filing submit heartbeat failed (%s)", type(error).__name__)
+
+        thread = threading.Thread(target=beat, name="filing-sending", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join()
+
     def _record_receipt(self, draft_id: str, draft: FilingDraft, actor: str, receipt: FilingReceipt) -> None:
-        """Persist the receipt of this submit. If another process declared it stale meanwhile (``ambiguous``), the
-        receipt is still positive evidence: it settles the job as a portal receipt, never discarded."""
+        """Persist the receipt of this submit. If the job left ``sending`` meanwhile (another process declared it
+        stale, and maybe the lawyer then attested it was not filed), the receipt is still positive evidence: it settles
+        the job as a portal receipt, never discarded."""
         try:
             self._store.transition_filing_job(
                 draft.tenant, draft_id, "submitted", actor=actor, receipt_ref=receipt.receipt_ref
             )
         except InputError:
             job = self._store.filing_job(draft.tenant, draft_id)
-            if job is None or job["state"] != "ambiguous":
+            if job is None or job["state"] not in ("ambiguous", "failed"):
                 raise
             self._store.transition_filing_job(
                 draft.tenant,

@@ -680,6 +680,16 @@ class Store:
                 return self._filing_summary(job)
             if reconciliation == "portal_receipt" and job["state"] == "ambiguous":
                 previous = "ambiguous"
+            if (
+                reconciliation == "portal_receipt"
+                and job["state"] == "failed"
+                and db.execute(
+                    "select 1 from filing_audit where job_id = ? and event = 'failed' and detail = 'human_not_submitted'",
+                    (job_id,),
+                ).fetchone()
+            ):
+                # A receipt arriving after the lawyer attested no filing: positive evidence wins over the attestation.
+                previous = "failed"
             event = state
             if state == "confirmed" and confirmation_ref is not None:
                 at = clock()
@@ -764,6 +774,16 @@ class Store:
                 (job_id, actor, saved[0]["updated"]),
             )
             return self._filing_summary(saved[0])
+
+    def touch_sending(self, tenant: str, job_id: str) -> bool:
+        """Mark a submit still in flight: a live ``sending`` job is never swept as stale. False once it left sending."""
+        with self._filing_write() as db:
+            return bool(
+                db.execute(
+                    "update filing_jobs set updated = ? where tenant = ? and id = ? and state = 'sending'",
+                    (time.time(), tenant, job_id),
+                ).rowcount
+            )
 
     def recover_stale_sending(self, stale_before: float) -> list[tuple[str, str]]:
         """Sweep every office for submits that never recorded an outcome. Returns ``(tenant, job_id)`` of each one moved."""

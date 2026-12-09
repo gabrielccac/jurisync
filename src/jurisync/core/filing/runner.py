@@ -211,8 +211,14 @@ class _JobContext:
 
 @dataclass
 class _Run:
-    thread: threading.Thread
+    """One acquisition of a job by this runner: a preparation thread, or a deletion in the caller's thread."""
+
+    job_id: str
+    thread: threading.Thread | None
     done: threading.Event
+
+    def alive(self) -> bool:
+        return not self.done.is_set() or (self.thread is not None and self.thread.is_alive())
 
 
 def _in_context(target: Callable[..., None], *args: object) -> Callable[[], None]:
@@ -244,6 +250,7 @@ class FilingRunner:
         self._heartbeat_seconds = heartbeat_seconds
         self._poll_after = poll_after_seconds
         self._clock = clock
+        # By lease token: every acquisition, including a resumed run whose predecessor is still finishing.
         self._runs: dict[str, _Run] = {}
         self._lock = threading.Lock()
         self._stopping = threading.Event()
@@ -290,19 +297,30 @@ class FilingRunner:
             job = self._store.start_preparation(
                 tenant, job_id, self.owner, self._lease_seconds, phases=adapter.phases(spec), clock=self._clock
             )
+            token = str(job.lease_token)
             done = threading.Event()
             thread = threading.Thread(
                 target=_in_context(self._work, job, adapter, spec, done), name=f"filing-{job_id[:8]}", daemon=True
             )
-            self._runs[job_id] = _Run(thread, done)
-            thread.start()
+            self._runs[token] = _Run(job_id, thread, done)
+            try:
+                thread.start()
+            except BaseException:
+                # The job keeps its lease: it expires and the recovery settles the job.
+                del self._runs[token]
+                raise
         return self.status(tenant, job_id)
 
     def wait(self, job_id: str, timeout: float | None = None) -> bool:
-        """Block until the job's run in this runner ends. True if it ended (or none is running)."""
+        """Block until every run of the job in this runner ends. True if they ended (or none is running)."""
         with self._lock:
-            run = self._runs.get(job_id)
-        return run is None or run.done.wait(timeout)
+            runs = [run for run in self._runs.values() if run.job_id == job_id]
+        deadline = None if timeout is None else time.monotonic() + timeout
+        return all(run.done.wait(None if deadline is None else max(0.0, deadline - time.monotonic())) for run in runs)
+
+    def _forget(self, token: str) -> None:
+        with self._lock:
+            self._runs.pop(token, None)
 
     def _work(self, job: FilingJob, adapter: AsyncPreparationAdapter, spec: FilingSpec, done: threading.Event) -> None:
         tenant, job_id = job.tenant, job.id
@@ -311,8 +329,8 @@ class FilingRunner:
         beat = threading.Thread(
             target=_in_context(self._beat, tenant, job_id, context.token, beat_stop, lost), daemon=True
         )
-        beat.start()
         try:
+            beat.start()
             adapter.prepare(spec, context)
             self._complete(tenant, job_id, context.token)
         except LeaseLost:
@@ -328,10 +346,9 @@ class FilingRunner:
             # No lease release here: a recorded outcome already released it, and an unrecorded one must leave the
             # lease to expire so the recovery settles the job.
             beat_stop.set()
-            beat.join()
-            with self._lock:
-                if (current := self._runs.get(job_id)) is not None and current.done is done:
-                    del self._runs[job_id]
+            if beat.is_alive():
+                beat.join()
+            self._forget(context.token)
             done.set()
 
     def _complete(self, tenant: str, job_id: str, token: str) -> None:
@@ -373,10 +390,31 @@ class FilingRunner:
         if not adapter.capabilities.supports_draft_delete or not isinstance(adapter, RemoteDraftDeleter):
             raise NotSupported("Este portal não permite excluir o rascunho por aqui.")
         spec = self._store.spec(tenant, job_id)
-        job = self._store.begin_delete(tenant, job_id, self.owner, self._lease_seconds, clock=self._clock)
-        token = str(job.lease_token)
+        done = threading.Event()
+        with self._lock:
+            if self._stopping.is_set():
+                raise FilingBusy("O executor de protocolos está encerrando.")
+            job = self._store.begin_delete(tenant, job_id, self.owner, self._lease_seconds, clock=self._clock)
+            token = str(job.lease_token)
+            self._runs[token] = _Run(job_id, None, done)
+        lost, beat_stop = threading.Event(), threading.Event()
+        beat = threading.Thread(target=_in_context(self._beat, tenant, job_id, token, beat_stop, lost), daemon=True)
         try:
-            adapter.delete_remote_draft(spec, str(job.remote_draft_id))
+            beat.start()
+            self._remove_remote(adapter, spec, tenant, job_id, token, str(job.remote_draft_id))
+        finally:
+            beat_stop.set()
+            if beat.is_alive():
+                beat.join()
+            self._forget(token)
+            done.set()
+        return self.status(tenant, job_id)
+
+    def _remove_remote(
+        self, adapter: RemoteDraftDeleter, spec: FilingSpec, tenant: str, job_id: str, token: str, remote: str
+    ) -> None:
+        try:
+            adapter.delete_remote_draft(spec, remote)
         except FilingRejected:
             self._store.finish_delete(tenant, job_id, token, "refused", clock=self._clock)
             raise
@@ -384,10 +422,10 @@ class FilingRunner:
             try:
                 self._store.finish_delete(tenant, job_id, token, "uncertain", clock=self._clock)
             except (LeaseLost, sqlite3.Error) as error:
+                # The lease expires and the recovery leaves the job needs_human.
                 log.warning("filing job %s could not record the deletion outcome (%s)", job_id, type(error).__name__)
             raise
         self._store.finish_delete(tenant, job_id, token, "deleted", clock=self._clock)
-        return self.status(tenant, job_id)
 
     def status(self, tenant: str, job_id: str, *, since_seq: int = 0, event_limit: int = 20) -> FilingStatusSnapshot:
         """The job's state, progress, events after ``since_seq`` and the next action, without personal data."""
@@ -438,5 +476,7 @@ class FilingRunner:
             runs = list(self._runs.values())
         deadline = time.monotonic() + timeout
         for run in runs:
-            run.thread.join(max(0.0, deadline - time.monotonic()))
-        return not any(run.thread.is_alive() for run in runs)
+            run.done.wait(max(0.0, deadline - time.monotonic()))
+            if run.thread is not None:
+                run.thread.join(max(0.0, deadline - time.monotonic()))
+        return not any(run.alive() for run in runs)
