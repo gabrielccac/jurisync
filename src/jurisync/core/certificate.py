@@ -11,6 +11,7 @@ next time an A1 is loaded (``remove_stale_pems``).
 
 import base64
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -122,6 +123,31 @@ def load_configured(
     if not pin:
         raise MissingLogin(f"Set {pin_name} to the A1 certificate password")
     return load_a1(p12_path, pin, name=file_name)
+
+
+# ICP-Brasil e-CPF: the holder's common name ends in ``:<CPF>``.
+ICP_CPF = re.compile(r":(\d{11})$")
+
+
+def holder_cpf(cert: Certificate) -> str | None:
+    """The CPF of an ICP-Brasil e-CPF (the digits after ``:`` in its common name); None for any other certificate."""
+    from cryptography.x509.oid import NameOID
+
+    names = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    match = ICP_CPF.search(str(names[0].value).strip()) if names else None
+    return match.group(1) if match else None
+
+
+def configured_holder_cpf(prefix: str = "") -> str | None:
+    """The CPF of the holder of the account's A1 (``load_configured(prefix)``), or None when there is no A1, it
+    cannot be opened, or it is not an e-CPF. Opening it costs no login."""
+    if not is_configured(prefix):
+        return None
+    try:
+        _, cert, _ = load_configured(prefix)
+    except (MissingLogin, OSError, ValueError):
+        return None
+    return holder_cpf(cert)
 
 
 def write_pem(
