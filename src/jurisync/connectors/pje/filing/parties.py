@@ -114,6 +114,7 @@ def attorney_present(grid: PartyGrid, attorney: Attorney) -> bool:
 class PartiesStep:
     def __init__(self, transport: PjeTransport) -> None:
         self.t = transport
+        self._lookup_page: dict[str, str] = {}  # the lookup slider's field on the selected row's page
 
     def panel(self, draft: DraftRef) -> str:
         return self.t.open_tab(draft, "tabPartes")
@@ -173,13 +174,16 @@ class PartiesStep:
         links = row.find_all("a", onclick=True) if row is not None else []
         if len(links) != 1:
             raise RuntimeError("PJe public-body result has no unique selection action")
-        html = t.submit(t.update_url, merged(fields, html, lookup), links[0], read=True)
+        # The selection and Inserir go with the lookup form's own fields, as the e7213e15 runs that filled drafts live
+        # did (posting the region's fields as well got HTTP 404 on TRF5, 12/2026), and the slider on the row's page.
+        posted = {**fields, **self._lookup_page}
+        html = t.submit(t.update_url, posted, links[0], read=True)
         # The selection must show this body's CNPJ, and no other (rows of the list other than the chosen one aside),
         # before anything is written.
         if selected_cnpjs(html, lookup, grid, index) != [body.cnpj]:
             raise RuntimeError("PJe did not show the selected public body's CNPJ before Inserir")
         insert = jsf.field(region(html, lookup), "btnInserirOrgPub")
-        t.submit(t.update_url, merged(fields, html, lookup), insert, read=False)
+        t.submit(t.update_url, posted, insert, read=False)
         if not self.body_present(self.panel(draft), body)[0]:
             raise RuntimeError("PJe did not associate the public body with the draft")
         return True
@@ -240,6 +244,7 @@ class PartiesStep:
         if not matches:
             raise RuntimeError("PJe public-body lookup did not return the requested CNPJ")
         page, index = matches[0]
+        self._lookup_page = {slider.field: str(page)} if slider is not None else {}
         if page == pages:
             return current, grid, index
         current = self._goto(fields, current, lookup, slider, page)
