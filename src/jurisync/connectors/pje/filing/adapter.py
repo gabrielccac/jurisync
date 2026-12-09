@@ -17,7 +17,7 @@ conflict on the draft needs a person (``FilingNeedsHuman``), bad input is ``inva
 import logging
 import time
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -41,7 +41,7 @@ from jurisync.connectors.pje.filing.transport import (
     has_draft_flow,
 )
 from jurisync.core.artifacts import ArtifactStore
-from jurisync.core.errors import InputError, JurisyncError, NotFound, PortalError, PortalUnavailable
+from jurisync.core.errors import LOGIN, InputError, JurisyncError, NotFound, PortalError, PortalUnavailable
 from jurisync.core.filing import (
     ArtifactRef,
     FilingCapabilities,
@@ -50,7 +50,7 @@ from jurisync.core.filing import (
     FilingSpec,
     PreparationContext,
 )
-from jurisync.core.session_pool import SessionExpired
+from jurisync.core.session_pool import LoginFailed, SessionExpired
 from jurisync.portals import Portal
 
 log = logging.getLogger(__name__)
@@ -183,7 +183,16 @@ class PjeFilingAdapter:
 
     @contextmanager
     def transport(self) -> Iterator[PjeTransport]:
-        with self._sessions(self.portal) as session:
+        """A transport on a session of the portal. A login that does not go through keeps its reason as the code."""
+        with ExitStack() as stack:
+            try:
+                session = stack.enter_context(self._sessions(self.portal))
+            except LoginFailed as error:
+                actor, retryable = LOGIN.get(error.reason, ("operator", False))
+                log.info("PJe login for the draft failed (%s)", error.reason)
+                raise PortalError(
+                    "O login no portal não foi concluído.", code=error.reason, retryable=retryable, actor=actor
+                ) from None
             yield PjeTransport(self.portal, session, sleep=self._sleep)
 
     def manifest(self, plan: DraftPlan) -> DocumentManifest:

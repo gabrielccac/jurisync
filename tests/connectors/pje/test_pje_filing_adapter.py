@@ -367,6 +367,20 @@ def test_a_session_that_expires_mid_phase_stops_resumably_and_the_resume_finishe
     runner.shutdown()
 
 
+def test_a_login_that_does_not_go_through_keeps_its_reason(server, artifacts, store):
+    from jurisync.core.session_pool import LoginFailed
+
+    def refused(portal):
+        raise LoginFailed("refused", reason="otp_refused")
+
+    adapter = PjeFilingAdapter(TRF5, refused, StoredArtifacts(artifacts))
+    runner = runner_for(store, adapter)
+    status = run_to_end(runner, make_spec(artifacts))
+    assert (status.state, status.issue.code, status.issue.owner) == ("preparing_failed", "otp_refused", "support")
+    assert server.requests == []
+    runner.shutdown()
+
+
 # -- identity in the grids -----------------------------------------------------------------------------------------
 
 

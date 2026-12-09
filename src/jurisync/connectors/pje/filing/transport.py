@@ -140,6 +140,7 @@ class PjeTransport:
     def get(self, url: str) -> str:
         """Open a page (a read, repeated after a transient failure). The page's ViewState starts a new conversation."""
         self.check_url(url)
+        self.opened = None  # a new page: the draft it shows is set by open_draft
 
         def once() -> str:
             self.requests += 1
