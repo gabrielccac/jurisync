@@ -230,7 +230,7 @@ PORTALS = {
         *(Portal(f"trt{n}-{instance}", "pje", f"TRT{n}", instance, f"pje.trt{n}.jus.br",
                  "/primeirograu/" if instance == "1g" else "/segundograu/", "certificate_totp",
                  f"TRT{n}_{instance.upper()}", region=f"{n:02}", justice="5", flavor="kz")
-          for n in (7, 4, 9, 2, 18, 12, 15, 1, 5, 20, 6, 10, 17, 19, 23, 24, 3, 11, 14, 21)
+          for n in (7, 4, 9, 2, 18, 12, 15, 1, 5, 20, 6, 10, 17, 19, 23, 24, 3, 11, 14, 21, 8)
           for instance in ("1g", "2g")),
         Portal(
             "tst", "pje", "TST", "2g", "pje.tst.jus.br", "/tst/", "certificate_totp", "TST",

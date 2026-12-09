@@ -92,6 +92,8 @@ class PortalRegistryTest(unittest.TestCase):
                 "trt14-2g",
                 "trt21-1g",
                 "trt21-2g",
+                "trt8-1g",
+                "trt8-2g",
                 "tst",
                 "tjrj-1g",
                 "tjrj-2g",
