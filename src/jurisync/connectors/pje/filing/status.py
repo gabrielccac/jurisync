@@ -10,8 +10,10 @@ from typing import Any
 
 from jurisync.connectors.pje.filing.adapter import Inspection
 from jurisync.connectors.pje.filing.checkpoint import pid_alive
+from jurisync.connectors.pje.filing.local import migrate
 from jurisync.connectors.pje.filing.manifest import DocumentManifest
 from jurisync.connectors.pje.filing.plan import DraftPlan
+from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.core.mcp import sanitize_diagnostics
 
 LEGACY_COMPLETE = {"documents_complete", "characteristics_complete", "parties_complete", "verify_complete"}
@@ -22,15 +24,15 @@ def run_state(checkpoint: dict) -> str:
     status = checkpoint.get("status")
     if status == "running":
         return "running" if pid_alive(checkpoint.get("pid")) else "interrupted"
-    if status in ("complete", "failed", "interrupted"):
+    if status in ("complete", "failed", "interrupted", "partial"):
         return status
     # Checkpoints written before runs recorded a status: only the end-of-run label tells.
     return "complete" if checkpoint.get("stage") in LEGACY_COMPLETE else "unknown"
 
 
 def _steps(checkpoint_path: Path | str) -> list[dict]:
-    path = Path(checkpoint_path).with_name("filing-steps.json")
-    return json.loads(path.read_text(encoding="utf-8")).get("steps", []) if path.exists() else []
+    """The run's steps, read through the timeline's allowlist (an older file may hold names)."""
+    return StepTimeline(Path(checkpoint_path).with_name("filing-steps.json"), None).steps
 
 
 def pje_check(found: Inspection, manifest: DocumentManifest | None) -> dict[str, Any]:
@@ -63,7 +65,7 @@ def run_status(
     check: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Status of one run. Pass the plan to compare phases with the record, and a PJe check to judge the draft."""
-    checkpoint = json.loads(Path(checkpoint_path).read_text(encoding="utf-8"))
+    checkpoint = migrate(json.loads(Path(checkpoint_path).read_text(encoding="utf-8")))
     state = run_state(checkpoint)
     steps = _steps(checkpoint_path)
     last_run = steps[-1].get("run") if steps else None
@@ -81,8 +83,7 @@ def run_status(
         **({"documentStates": checkpoint["documentStates"]} if checkpoint.get("documentStates") else {}),
         **({"items": checkpoint["items"]} if checkpoint.get("items") else {}),
         "recentSteps": [
-            {key: step.get(key) for key in ("phase", "code", "item", "status", "requests", "at")}
-            for step in current[-4:]
+            {key: step.get(key) for key in ("phase", "code", "item", "status", "at")} for step in current[-4:]
         ],
     }
     if state in ("running", "interrupted") and checkpoint.get("currentPhase"):
@@ -116,6 +117,6 @@ def next_step(state: str, result: dict[str, Any]) -> str | None:
         return None
     if state == "running":
         return "wait: the fill is still running"
-    if state in ("failed", "interrupted", "unknown") or result.get("conclusion") == "incomplete":
+    if state in ("failed", "interrupted", "unknown", "partial") or result.get("conclusion") == "incomplete":
         return "resume: call pje_fill_draft with stage resume"
     return None

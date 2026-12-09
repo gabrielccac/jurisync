@@ -35,10 +35,12 @@ def test_a_local_run_creates_fills_checks_and_deletes_through_the_adapter(run_di
     assert set(local["phases"].values()) == {"done"}
 
     found = run_stage("pending-search", cpf=AUTHOR_CPF, session=server.session())
-    assert [row["draftId"] for row in found] == ["9001"]
+    assert [row["draftId"] for row in found["drafts"]] == ["9001"] and found["complete"] is True
     with pytest.raises(Exception, match="nada foi excluído"):
-        run_stage("delete-draft", draft_id="9001", name="Outra Pessoa Qualquer", session=server.session())
-    assert run_stage("delete-draft", draft_id="9001", name=AUTHOR, session=server.session()) == {
+        run_stage(
+            "delete-draft", draft_id="9001", name="Outra Pessoa Qualquer", cpf=AUTHOR_CPF, session=server.session()
+        )
+    assert run_stage("delete-draft", draft_id="9001", name=AUTHOR, cpf=AUTHOR_CPF, session=server.session()) == {
         "draftId": "9001",
         "deleted": True,
     }

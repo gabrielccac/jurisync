@@ -728,7 +728,7 @@ def create_server():
     @server.tool(
         name="pje_search_pending_drafts",
         title="Search TRF5 PJe drafts in Não Protocolados",
-        description="Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from every results page (a last item {partial: true} when not all pages could be read). Read only; does not require a filing run.",
+        description="Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
         annotations=READ_ONLY,
     )
     def search_pending_drafts(
@@ -739,11 +739,12 @@ def create_server():
             str | None,
             Field(max_length=30, description="Party CPF, with or without punctuation. Give name, cpf, or both."),
         ] = None,
+        offset: Annotated[int, Field(ge=0, description="Drafts already read to skip, from next.offset.")] = 0,
     ) -> dict[str, Any]:
         name, cpf = (name or "").strip() or None, (cpf or "").strip() or None
         if not (name or cpf):
             raise tool_error("PJe", InputError("Name or CPF is required"))
-        return _draft_stage("PJe pending search", "pending-search", name=name, cpf=cpf)
+        return _draft_stage("PJe pending search", "pending-search", name=name, cpf=cpf, offset=offset)
 
     @server.tool(
         name="pje_fill_draft",
@@ -759,19 +760,20 @@ def create_server():
     @server.tool(
         name="pje_delete_draft",
         title="Delete a TRF5 PJe draft",
-        description="Delete one draft from Não Protocolados by its draft number. The row must show the author's name, otherwise nothing is deleted. Uses the portal's own Remover action and confirms the draft is gone from a fresh search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
+        description="Delete one draft from Não Protocolados by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
         annotations=DESTRUCTIVE,
     )
     def draft_delete(
         draftId: Annotated[str, StringConstraints(pattern=r"^\d{1,12}$")],
-        authorName: Annotated[str, Field(min_length=3, max_length=200)],
+        authorName: Annotated[str, Field(min_length=3, max_length=200, description="The author's full name.")],
+        authorCpf: Annotated[str, Field(min_length=11, max_length=14, description="The author's CPF.")],
     ) -> dict[str, Any]:
-        return _draft_stage("PJe draft delete", "delete-draft", name=authorName, draft_id=draftId)
+        return _draft_stage("PJe draft delete", "delete-draft", name=authorName, cpf=authorCpf, draft_id=draftId)
 
     @server.tool(
         name="pje_get_draft_status",
         title="TRF5 PJe draft run status",
-        description="Report where a filing run stands: running, interrupted, failed or complete; which phases are recorded; the current step and the latest steps with durations. checkPje=true also reads the draft in PJe and compares its documents with the payload, which is the real test that a draft is complete. Read only.",
+        description="Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the payload, which is the real test that a draft is complete. Read only.",
         annotations=READ_ONLY,
     )
     def draft_status(runId: RunId, checkPje: bool = False) -> dict[str, Any]:

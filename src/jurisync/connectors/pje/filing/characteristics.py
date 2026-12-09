@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.parsing import priority_labels
 from jurisync.connectors.pje.filing.plan import Characteristics
-from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
+from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 
 FORM = "formAdicionarCaracteristicasProcesso"
 
@@ -26,15 +26,21 @@ class SavedCharacteristics:
     legal_aid: str | None
     injunction: str | None
     claim_value: str
-    priorities: tuple[str, ...] | None  # None: the priority grid could not be read
+    priorities: tuple[str, ...] | None  # None: the priority grid could not be read whole
+
+    def fields_match(self, wanted: Characteristics) -> bool:
+        return (self.legal_aid, self.injunction, self.claim_value) == (
+            str(wanted.legal_aid).lower(),
+            str(wanted.injunction).lower(),
+            wanted.claim_value,
+        )
 
     def matches(self, wanted: Characteristics) -> bool:
+        """The three fields and exactly the reviewed priorities: a saved priority the spec lacks is a difference."""
         return (
-            self.legal_aid == str(wanted.legal_aid).lower()
-            and self.injunction == str(wanted.injunction).lower()
-            and self.claim_value == wanted.claim_value
+            self.fields_match(wanted)
             and self.priorities is not None
-            and all(label in self.priorities for label in wanted.priorities)
+            and sorted(set(self.priorities)) == sorted(set(wanted.priorities))
         )
 
 
@@ -64,7 +70,7 @@ class CharacteristicsStep:
             saved.get(legal_aid),
             saved.get(injunction),
             claim_amount(saved.get(claim, "")),
-            tuple(labels) if labels is not None else None,
+            tuple(labels[0]) if labels is not None and labels[1] else None,
         )
 
     def ensure(self, draft: DraftRef, wanted: Characteristics) -> dict[str, bool]:
@@ -101,7 +107,7 @@ class CharacteristicsStep:
         added = False
         for label in wanted.priorities:
             if current.priorities is None:
-                raise RuntimeError("PJe did not render the draft's priority list")
+                raise Inconclusive("PJe did not show the draft's whole priority list")
             if label in current.priorities:
                 continue
             soup = BeautifulSoup(html, "html.parser")

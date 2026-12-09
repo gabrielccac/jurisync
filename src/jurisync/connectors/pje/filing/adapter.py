@@ -27,7 +27,8 @@ from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch
-from jurisync.connectors.pje.filing.parties import PartiesStep, attorney_present
+from jurisync.connectors.pje.filing.parsing import remote_classification
+from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, PartiesStep
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, from_spec
 from jurisync.connectors.pje.filing.retry import is_transient
@@ -88,6 +89,7 @@ class Inspection:
     """What a read-only check of the draft found, per area. Only references and counts: no content."""
 
     listed: Status
+    classification: Status
     subjects: Status
     parties: Status
     characteristics: Status
@@ -98,6 +100,7 @@ class Inspection:
     def areas(self) -> dict[str, Status]:
         return {
             "listed": self.listed,
+            "classification": self.classification,
             "subjects": self.subjects,
             "parties": self.parties,
             "characteristics": self.characteristics,
@@ -202,50 +205,116 @@ class PjeFilingAdapter:
         return DocumentManifest.build(plan.documents or (), lambda ref: artifacts.resolve(plan.tenant, ref))
 
     def run(
-        self, plan: DraftPlan, context: PreparationContext, *, only: frozenset[str] | None = None, force: bool = False
+        self,
+        plan: DraftPlan,
+        context: PreparationContext,
+        *,
+        only: frozenset[str] | None = None,
+        force: bool = False,
+        parts: frozenset[str] | None = None,
+        record: bool = True,
     ) -> None:
-        """Run the plan's phases (``only`` some of them; ``force`` even when recorded with the same fingerprint)."""
+        """Run the plan's phases.
+
+        A complete run (``only`` None) re-reads a draft it resumes, reopens every recorded phase the draft no longer
+        satisfies and always ends with the read-only verification. ``only`` runs some phases (``force``: even when
+        recorded); ``parts`` limits them further (``author``, ``attorneys``, ``bodies``, ``main``, ``supporting``)
+        and ``record=False`` records nothing, for a single local stage.
+        """
+        recorded = context.completed("create_draft")
+        if context.remote_draft_id is not None and recorded not in (None, plan.fingerprint("create_draft")):
+            raise InputError(
+                "A classificação mudou depois de criado o rascunho; confira o rascunho no PJe ou prepare uma nova "
+                "execução."
+            )
         manifest = self.manifest(plan) if plan.documents else None  # bytes checked before any request
         with self.transport() as t, translated():
-            draft = self._draft(plan, t, context)
-            if context.completed("create_draft") != plan.fingerprint("create_draft"):
+            draft, created = self._draft(plan, t, context)
+            if not created:
+                self._check_classification(plan, t, draft)
+            if record and recorded is None:
                 context.record_phase_done("create_draft", plan.fingerprint("create_draft"))
-            for phase in plan.phases[1:]:
-                fingerprint = plan.fingerprint(phase)
-                if (only is not None and phase not in only) or (not force and context.completed(phase) == fingerprint):
+            phases = [phase for phase in plan.phases[1:-1] if only is None or phase in only]
+            pending = [p for p in phases if force or context.completed(p) != plan.fingerprint(p)]
+            if only is None and not created and any(context.completed(p) for p in phases):
+                pending = self._reopened(plan, t, draft, manifest, phases, pending)
+            for phase in phases:
+                if phase not in pending:
                     continue
                 context.heartbeat()
                 if phase == "subjects":
                     self._subjects(plan, t, draft, context)
                 elif phase == "parties":
-                    self._parties(plan, t, draft, context)
+                    self._parties(plan, t, draft, context, parts)
                 elif phase == "characteristics":
                     self._characteristics(plan, t, draft, context)
-                elif phase == "documents":
-                    self._documents(manifest, t, draft, context)
                 else:
-                    self._verify(plan, manifest, t, draft, context)
-                context.record_phase_done(phase, fingerprint)
+                    self._documents(manifest, t, draft, context, parts)
+                if record:
+                    context.record_phase_done(phase, plan.fingerprint(phase))
+            if only is None or "verify" in only:
+                self._verify(plan, manifest, t, draft, context)  # never skipped: the draft may have changed by hand
+                if record:
+                    context.record_phase_done("verify", plan.fingerprint("verify"))
 
-    def _draft(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> DraftRef:
-        """The bound draft, or a new one: reserved right before Incluir and bound right after it."""
+    def _reopened(
+        self,
+        plan: DraftPlan,
+        t: PjeTransport,
+        draft: DraftRef,
+        manifest: DocumentManifest | None,
+        phases: list[str],
+        pending: list[str],
+    ) -> list[str]:
+        """The phases to run on a resumed draft: the pending ones, plus each recorded one the draft no longer shows.
+
+        A conflict a run cannot settle (another subject, an extra party or PDF) stops before any write.
+        """
+        found = self.inspect(plan, t, draft, manifest)
+        if "needs_review" in found.areas.values():
+            raise FilingNeedsHuman("O rascunho no PJe diverge do protocolo revisado em algo que só uma pessoa resolve.")
+        missing = {area for area, status in found.areas.items() if status == "missing"}
+        return [phase for phase in phases if phase in pending or phase in missing]
+
+    def _check_classification(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef) -> None:
+        """A draft bound before this run must show the reviewed area, jurisdiction and class before any write."""
+        shown = remote_classification(t.open_draft(draft))
+        if shown is None:
+            raise Inconclusive("PJe did not show the draft's classification")
+        if shown != _classification_labels(plan):
+            raise FilingNeedsHuman("A classificação do rascunho no PJe não é a do protocolo revisado.")
+
+    def _draft(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> tuple[DraftRef, bool]:
+        """(the bound draft, whether this run created it). A new one is reserved right before Incluir and bound right
+        after it. A bound one is opened only by a link the portal itself gave (the local checkpoint keeps the one
+        from Incluir; otherwise Não Protocolados), and only once the page proves it is that draft."""
         remote = context.remote_draft_id
         if remote is None:
             context.emit_event("create_draft", "creating")
             draft = ClassificationStep(t).create(
                 plan.classification, reserve=context.reserve_remote_creation, bind=context.bind_remote_draft
             )
+            remember = getattr(context, "remember_draft_url", None)
+            if callable(remember):
+                remember(draft.url)
             context.emit_event("create_draft", "item_done", item_ref="draft-01")
-            return draft
-        # The listing's own link when the draft already shows its author; otherwise the draft page of the bound ID
-        # (a draft without an author is not found by a party search). Either URL is checked against the ID.
-        draft = None
-        with suppress(Inconclusive):
-            draft = PendingStep(t).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
-        if draft is None:
-            draft = t.draft_ref(f"{t.update_url}?idProcesso={remote}&id={remote}", remote)
+            t.open_draft(draft)
+            return draft, True
+        known = getattr(context, "remote_draft_url", None)
+        if isinstance(known, str) and known:
+            draft = t.draft_ref(known, remote)
+        else:
+            pending = PendingStep(t)
+            draft = None
+            with suppress(Inconclusive):
+                draft = pending.draft(remote, cpf=plan.author.cpf, name=plan.author.name)
+            if draft is None:
+                draft = pending.draft(remote, cpf=None, name=None)  # every draft of the account: one with no author yet
+            if draft is None:
+                raise FilingNeedsHuman("O rascunho vinculado não aparece em Não Protocolados.")
         t.bind(remote)
-        return draft
+        t.open_draft(draft)  # the page must name this draft before anything is written
+        return draft, False
 
     def _subjects(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext) -> None:
         total = len(plan.subjects)
@@ -259,35 +328,46 @@ class PjeFilingAdapter:
 
         SubjectsStep(t).ensure(draft, plan.subjects, on_item)
 
-    def _parties(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext) -> None:
+    def _parties(
+        self,
+        plan: DraftPlan,
+        t: PjeTransport,
+        draft: DraftRef,
+        context: PreparationContext,
+        parts: frozenset[str] | None = None,
+    ) -> None:
+        parts = parts or frozenset({"author", "attorneys", "bodies"})
         parties = PartiesStep(t)
-        total = 1 + len(plan.attorneys) + len(plan.bodies)
+        attorneys = plan.attorneys if "attorneys" in parts else ()
+        bodies = plan.bodies if "bodies" in parts else ()
+        total = ("author" in parts) + len(attorneys) + len(bodies)
         done = 0
 
-        def report(code_added: str, added: bool, ref: str) -> None:
+        def report(added: bool, ref: str) -> None:
             nonlocal done
             done += 1
             context.emit_event(
-                "parties", code_added if added else "item_skipped", item_ref=ref, status="ok" if added else "skipped"
+                "parties", "party_added" if added else "item_skipped", item_ref=ref, status="ok" if added else "skipped"
             )
             context.update_items("parties", done=done, total=total)
 
         panel: str | None = parties.panel(draft)
-        result = AuthorStep(t, parties).ensure(draft, plan.author, panel)
-        report("party_added", result["added"], "party-active-01")
-        if result["added"] or result["addressChanged"]:
-            context.emit_event("parties", "field_set", item_ref="party-active-01")
-            panel = None
-        for index, attorney in enumerate(plan.attorneys, 1):
+        if "author" in parts:
+            result = AuthorStep(t, parties).ensure(draft, plan.author, panel)
+            report(result["added"], "party-active-01")
+            if result["added"] or result["addressChanged"]:
+                context.emit_event("parties", "field_set", item_ref="party-active-01")
+                panel = None
+        for index, attorney in enumerate(attorneys, 1):
             added = parties.ensure_attorney(draft, attorney, panel)
-            report("party_added", added, f"rep-{index:02d}")
+            report(added, f"rep-{index:02d}")
             panel = None if added else panel
         counters = {"passive": 0, "other": 0}
-        for body in plan.bodies:
+        for body in bodies:
             pole = "passive" if body.role is None else "other"
             counters[pole] += 1
             added = parties.ensure_body(draft, body, panel)
-            report("party_added", added, f"party-{pole}-{counters[pole]:02d}")
+            report(added, f"party-{pole}-{counters[pole]:02d}")
             panel = None if added else panel
 
     def _characteristics(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext) -> None:
@@ -299,7 +379,12 @@ class PjeFilingAdapter:
         )
 
     def _documents(
-        self, manifest: DocumentManifest | None, t: PjeTransport, draft: DraftRef, context: PreparationContext
+        self,
+        manifest: DocumentManifest | None,
+        t: PjeTransport,
+        draft: DraftRef,
+        context: PreparationContext,
+        parts: frozenset[str] | None = None,
     ) -> None:
         assert manifest is not None  # the phase only exists with documents
         first: dict[int, str] = {}
@@ -316,7 +401,8 @@ class PjeFilingAdapter:
             context.heartbeat()
 
         try:
-            DocumentsStep(t).ensure(draft, manifest, on_round=on_round, sleep=self._sleep)
+            roles = frozenset({"main", "supporting"}) & (parts or frozenset({"main", "supporting"}))
+            DocumentsStep(t).ensure(draft, manifest, on_round=on_round, sleep=self._sleep, roles=roles)
         except DocumentsNeedReview as error:
             if error.match is not None:
                 for item in manifest.items:
@@ -328,6 +414,8 @@ class PjeFilingAdapter:
                     context.emit_event("documents", "mismatch", status="failed", error_code="filing_needs_human")
             raise
         for item in manifest.items:
+            if parts is not None and item.role not in parts:
+                continue
             if first.get(item.index) == "verified":
                 context.emit_event("documents", "already_attached", item_ref=item.ref, status="skipped")
             else:
@@ -348,46 +436,42 @@ class PjeFilingAdapter:
     def _inspect(
         self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, manifest: DocumentManifest | None
     ) -> Inspection:
+        """Every area compared whole: what the spec asks for, nothing else, from grids read entirely."""
         try:
             listed: Status = (
                 "verified" if PendingStep(t).find(draft.id, cpf=plan.author.cpf, name=plan.author.name) else "missing"
             )
         except Inconclusive:
             listed = "inconclusive"
+        except DraftMismatch:
+            listed = "needs_review"
+        shown = remote_classification(t.open_draft(draft))
+        classification: Status = (
+            "inconclusive" if shown is None else "verified" if shown == _classification_labels(plan) else "needs_review"
+        )
         codes, complete = SubjectsStep(t).read(draft)
         wanted = {subject.code for subject in plan.subjects}
         subjects: Status = (
-            "needs_review"
-            if set(codes) - wanted
+            "inconclusive"
+            if not complete
+            else "needs_review"
+            if set(codes) - wanted or len(codes) != len(set(codes))
             else "verified"
             if wanted <= set(codes)
             else "missing"
-            if complete
-            else "inconclusive"
         )
-        parties_step = PartiesStep(t)
-        panel = parties_step.panel(draft)
-        checks = [PartiesStep.author_present(panel, plan.author.cpf, plan.author.name)]
-        active_rows, active_complete = PartiesStep.rows(panel, "poloAtivoDatalistDiv")
-        checks += [(attorney_present(active_rows, item), active_complete) for item in plan.attorneys]
-        checks += [parties_step.body_present(panel, body) for body in plan.bodies]
-        parties: Status = (
-            "verified"
-            if all(present for present, _ in checks)
-            else "inconclusive"
-            if not all(conclusive for _, conclusive in checks)
-            else "missing"
-        )
-        if parties == "verified" and plan.author.address is not None:
-            parties = "verified" if AuthorStep(t, parties_step).address_selected(draft, plan.author) else "missing"
+        parties = self._parties_status(plan, t, draft)
         characteristics: Status = "verified"
         if plan.characteristics is not None:
             saved = CharacteristicsStep(t).read(draft)
+            wanted_priorities = set(plan.characteristics.priorities)
             characteristics = (
                 "inconclusive"
                 if saved.priorities is None
                 else "verified"
                 if saved.matches(plan.characteristics)
+                else "needs_review"
+                if set(saved.priorities) - wanted_priorities
                 else "missing"
             )
         documents: Status = "verified"
@@ -395,15 +479,46 @@ class PjeFilingAdapter:
         if manifest is not None:
             match = manifest.match(DocumentsStep(t).listing(draft))
             documents = (
-                "needs_review"
+                "inconclusive"
+                if not match.complete
+                else "needs_review"
                 if match.needs_review
                 else "verified"
                 if match.verified
-                else "inconclusive"
-                if not match.complete
                 else "missing"
             )
-        return Inspection(listed, subjects, parties, characteristics, documents, match)
+        return Inspection(listed, classification, subjects, parties, characteristics, documents, match)
+
+    def _parties_status(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef) -> Status:
+        """Each pole holds exactly the reviewed parties, each one row matched by its own fields."""
+        step = PartiesStep(t)
+        panel = step.panel(draft)
+        active, passive, others = (step.grid(panel, panel_id) for panel_id in (ACTIVE, PASSIVE, OTHERS))
+        if not (active.complete and passive.complete and others.complete):
+            return "inconclusive"
+        expected_active = [lambda row: row.is_author(plan.author.cpf, plan.author.name)] + [
+            lambda row, a=a: row.is_attorney(a.cpf, a.name, a.oab_state, a.oab_number) for a in plan.attorneys
+        ]
+        expected_passive = [lambda row, b=b: row.is_body(b.cnpj, None) for b in plan.bodies if b.role is None]
+        expected_others = [lambda row, b=b: row.is_body(b.cnpj, b.role) for b in plan.bodies if b.role is not None]
+        found: list[Status] = []
+        for grid, expected in ((active, expected_active), (passive, expected_passive), (others, expected_others)):
+            claimed = [sum(test(row) for row in grid.rows) for test in expected]
+            extra = [row for row in grid.rows if not any(test(row) for test in expected)]
+            found.append(
+                "needs_review"
+                if extra or any(count > 1 for count in claimed)
+                else "missing"
+                if 0 in claimed
+                else "verified"
+            )
+        if "needs_review" in found:
+            return "needs_review"
+        if "missing" in found:
+            return "missing"
+        if plan.author.address is not None and not AuthorStep(t, step).address_selected(draft, plan.author):
+            return "missing"
+        return "verified"
 
     def _verify(
         self,
@@ -423,13 +538,13 @@ class PjeFilingAdapter:
             context.emit_event("verify", "mismatch", status="failed", error_code="filing_needs_human")
             raise FilingNeedsHuman("O rascunho no PJe não confere com o protocolo revisado.")
         if manifest is not None:
-            # Name (with the hash tag), type, description and order were proven; the bytes PJe holds were not.
+            # Name, type, description, count and order were proven; the bytes and pages PJe holds were not.
             context.emit_event("verify", "hash_unverifiable", status="warning")
         context.emit_event("verify", "verified")
 
     # -- deletion ------------------------------------------------------------------------------------------------
 
-    def delete(self, draft_id: str, *, name: str, cpf: str | None = None) -> None:
+    def delete(self, draft_id: str, *, name: str, cpf: str) -> None:
         """Delete the draft from Não Protocolados under the column guards; see ``PendingStep.delete``.
 
         ``FilingRejected`` means nothing was posted; any other error means the outcome is uncertain.
@@ -446,3 +561,11 @@ class PjeFilingAdapter:
             if step is None or not step.posted:
                 raise FilingRejected("A exclusão não foi enviada ao PJe; nada foi excluído.") from None
             raise PortalError("O PJe não confirmou a exclusão do rascunho; confira em Não Protocolados.") from None
+
+
+def _classification_labels(plan: DraftPlan) -> dict[str, str]:
+    return {
+        "area": plan.classification.area,
+        "jurisdiction": plan.classification.jurisdiction,
+        "judicial_class": plan.classification.judicial_class,
+    }

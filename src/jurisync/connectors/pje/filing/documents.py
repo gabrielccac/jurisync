@@ -17,7 +17,7 @@ from bs4 import BeautifulSoup
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch, Listing, ManifestItem
 from jurisync.connectors.pje.filing.names import same_stored_name
-from jurisync.connectors.pje.filing.parsing import document_listing, messages
+from jurisync.connectors.pje.filing.parsing import document_listing, refused
 from jurisync.connectors.pje.filing.retry import DELAYS
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.jsf import jsf_data
@@ -76,8 +76,11 @@ class DocumentsStep:
         *,
         on_round: Callable[[DocumentMatch, dict[int, int]], None],
         sleep: Callable[[float], None],
+        roles: frozenset[str] = frozenset({"main", "supporting"}),
     ) -> DocumentMatch:
-        """Bring the draft to the manifest. ``on_round(match, attempts)`` after every read of the list."""
+        """Bring the draft's ``roles`` documents to the manifest. ``on_round(match, attempts)`` after every read of
+        the list. The whole manifest is still matched, so a conflict anywhere stops the work."""
+        wanted = [item for item in manifest.items if item.role in roles]
         attempts: dict[int, int] = {}
         match = manifest.match(self.listing(draft))
         for round_number in range(1, MAX_ROUNDS + 1):
@@ -86,7 +89,7 @@ class DocumentsStep:
                 raise DocumentsNeedReview(match)
             if not match.complete:
                 raise Inconclusive("PJe showed only part of the draft's documents")
-            missing = [item for item in manifest.items if match.states[item.index] == "missing"]
+            missing = [item for item in wanted if match.states[item.index] == "missing"]
             if not missing:
                 return match
             for item in missing:
@@ -109,7 +112,9 @@ class DocumentsStep:
         on_round(match, attempts)
         if match.needs_review:
             raise DocumentsNeedReview(match)
-        if not match.verified:
+        if not match.complete:
+            raise Inconclusive("PJe showed only part of the draft's documents")
+        if any(match.states[item.index] != "verified" for item in wanted):
             raise RuntimeError("PJe did not retain every document on the draft")
         return match
 
@@ -201,8 +206,8 @@ class DocumentsStep:
         if oncomplete is None or "gravarDocumentoPdf();" not in oncomplete.get_text():
             raise RuntimeError("PJe did not confirm completion of the main PDF upload")
         saved = t.ajax(t.update_url, fields, "_viewRoot", {save.group(1): save.group(1)}, read=False)
-        if messages(saved):
-            log.warning("PJe answered the main petition save with %d messages", messages(saved))
+        if refused(saved):
+            raise RuntimeError("PJe answered the main petition save with a message that is not a success")
 
     # -- supporting documents ------------------------------------------------------------------------------------
 
@@ -318,5 +323,7 @@ class DocumentsStep:
             raise RuntimeError("PJe did not render the row's actions")
         t.submit(t.update_url, fields, update, read=False)
         saved = t.submit(t.update_url, fields, save, read=False)
-        if messages(saved):
-            log.info("PJe answered a row save with %d messages", messages(saved))
+        if refused(saved):
+            # HTTP 200 with a validation message: this row may not be saved. Stop the batch here, so no later row
+            # is saved ahead of it; the round reads the list again before anything else is sent.
+            raise RuntimeError("PJe answered a row save with a message that is not a success")

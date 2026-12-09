@@ -1,9 +1,10 @@
 """Local filing runs: one stage or the whole fill, on the same ``PjeFilingAdapter`` the filing core runs.
 
-A run's ``payload.json`` becomes a ``DraftPlan`` (its PDFs stored once in the run's artifact store) and its
-``checkpoint.json`` is the ``PreparationContext`` (``local.CheckpointContext``). ``create-fill`` and ``fill`` run every
-phase, skipping the ones recorded with the same fingerprint; a single stage runs its phase again. The portal comes
-from the payload; the run-less searches (``pending-search``, ``delete-draft``) use ``DEFAULT_PORTAL``.
+A run's ``payload.json`` becomes a ``DraftPlan`` (its PDFs hashed and stored once in the run's artifact store) and
+its ``checkpoint.json`` is the ``PreparationContext`` (``local.CheckpointContext``). ``create-fill`` and ``fill`` run
+every phase, skip the ones recorded with the same fingerprint, reopen any the draft no longer satisfies and end with
+the read-only verification; a single stage runs only the part it names and records nothing. Writes are for
+``WRITE_PORTALS``; the run-less searches (``pending-search``, ``delete-draft``) use ``DEFAULT_PORTAL``.
 """
 
 import argparse
@@ -19,18 +20,33 @@ from jurisync.connectors.pje.auth.certificate import cert_login
 from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtifacts, translated
 from jurisync.connectors.pje.filing.checkpoint import now, pid_alive, write_checkpoint
 from jurisync.connectors.pje.filing.classification import ClassificationStep
-from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbiguous, LocalArtifacts
-from jurisync.connectors.pje.filing.payload import plan_from_payload, validate_fill_payload
+from jurisync.connectors.pje.filing.local import (
+    SCHEMA,
+    CheckpointContext,
+    CreationAmbiguous,
+    LocalArtifacts,
+    check_pins,
+    migrate,
+    pin,
+    pinned_refs,
+)
+from jurisync.connectors.pje.filing.payload import (
+    classification_of,
+    payload_portal,
+    plan_from_payload,
+    validate_fill_payload,
+)
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import DraftPlan
 from jurisync.connectors.pje.filing.status import pje_check, run_status
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.filing.transport import PjeTransport
-from jurisync.core import credentials
+from jurisync.core import credentials, file_lock
 from jurisync.core.errors import InputError, NotFound
 from jurisync.core.http import enable_request_logging
 from jurisync.core.mcp import sanitize_diagnostics
+from jurisync.core.responses import listing, slice_budget
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.paths import REPO_ROOT
@@ -76,19 +92,6 @@ WRITE_STAGES = frozenset(
     }
 )
 
-# A single stage runs the phase that holds it (the party stages run the whole parties phase, the document stages the
-# whole documents phase: both only add what the draft still lacks).
-PHASE_OF = {
-    "create": "create_draft",
-    "subject": "subjects",
-    "author": "parties",
-    "attorney": "parties",
-    "public-bodies": "parties",
-    "characteristics": "characteristics",
-    "main-document": "documents",
-    "supporting-documents": "documents",
-    "documents": "documents",
-}
 
 # A run without a caller's session logs in through a pool, so the login semaphore and the wait after a refused
 # login apply. Each run still gets a new login and closes it itself: the pooled entry is never reused.
@@ -100,16 +103,33 @@ logins = SessionPool(
 )
 
 
-def search_pending(transport: PjeTransport, name: str | None, cpf: str | None) -> list[dict[str, Any]]:
-    """Every Não Protocolados result of the search (all pages)."""
+WRITE_PORTALS = frozenset({"trf5-1g"})  # the portals whose drafts the local tools may write
+# A single stage runs the part of a phase it names; it records no phase and never marks the run complete.
+STAGE_SCOPE: dict[str, tuple[str, frozenset[str] | None]] = {
+    "subject": ("subjects", None),
+    "author": ("parties", frozenset({"author"})),
+    "attorney": ("parties", frozenset({"attorneys"})),
+    "public-bodies": ("parties", frozenset({"bodies"})),
+    "characteristics": ("characteristics", None),
+    "main-document": ("documents", frozenset({"main"})),
+    "supporting-documents": ("documents", frozenset({"supporting"})),
+    "documents": ("documents", frozenset({"main", "supporting"})),
+}
+
+
+def search_pending(transport: PjeTransport, name: str | None, cpf: str | None, offset: int = 0) -> dict[str, Any]:
+    """Every Não Protocolados result of the search (all pages), in the list envelope and within the answer budget."""
     found = PendingStep(transport).search(name=name, cpf=cpf)
-    return [{"draftId": row.draft_id, "draftUrl": row.url, "summary": row.summary} for row in found.rows] + (
-        [] if found.complete else [{"partial": True}]
+    items = [{"draftId": row.draft_id, "draftUrl": row.url, "summary": row.row.summary} for row in found.rows]
+    shown = slice_budget(items, offset=offset)
+    more = {"offset": offset + len(shown)} if offset + len(shown) < len(items) else None
+    return listing(
+        shown, key="drafts", total=found.total if found.complete else None, more=more, complete=found.complete
     )
 
 
 def _load(path: str | None) -> dict | None:
-    if not path:
+    if not path or not Path(path).exists():
         return None
     with open(path, encoding="utf-8") as source:
         return json.load(source)
@@ -119,17 +139,13 @@ def _tenant() -> str:
     return credentials.tenant() or "local"
 
 
-def _plan(payload: dict, checkpoint_path: str | None) -> DraftPlan:
-    if not checkpoint_path:
-        raise ValueError("--checkpoint is required for this stage")
-    store = LocalArtifacts(Path(checkpoint_path).parent / "artifacts", _tenant())
-    return plan_from_payload(payload, tenant=_tenant(), store=store.put)
+def _store(checkpoint_path: str) -> LocalArtifacts:
+    return LocalArtifacts(Path(checkpoint_path).parent / "artifacts", _tenant())
 
 
-def _adapter(plan_portal: str, session: Any, checkpoint_path: str | None) -> PjeFilingAdapter:
-    root = Path(checkpoint_path).parent / "artifacts" if checkpoint_path else Path(".")
-    store = LocalArtifacts(root, _tenant()).store
-    return PjeFilingAdapter(plan_portal, lambda portal: nullcontext(session), StoredArtifacts(store))
+def _adapter(portal: str, session: Any, checkpoint_path: str | None) -> PjeFilingAdapter:
+    artifacts = StoredArtifacts(_store(checkpoint_path).store) if checkpoint_path else None
+    return PjeFilingAdapter(portal, lambda _: nullcontext(session), artifacts)
 
 
 @contextmanager
@@ -144,13 +160,28 @@ def _owned_session(portal_key: str, session: Any):
             owned.close()
 
 
+@contextmanager
+def _run_lock(checkpoint_path: str):
+    """One process per run, held from the first read of the checkpoint to the last write."""
+    try:
+        with file_lock.locked(checkpoint_path, wait=0):
+            yield
+    except file_lock.LockBusy:
+        raise InputError("Outra execução está usando este rascunho agora; aguarde ela terminar.") from None
+
+
+def _read_checkpoint(checkpoint_path: str) -> dict[str, Any] | None:
+    path = Path(checkpoint_path)
+    return migrate(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
+
+
 def _context(checkpoint: dict, checkpoint_path: str, stage: str) -> CheckpointContext:
     timeline = StepTimeline(Path(checkpoint_path).with_name("filing-steps.json"), stage)
     return CheckpointContext(checkpoint, lambda data: write_checkpoint(checkpoint_path, data), timeline)
 
 
-def _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, *, only=None, force=False):
-    """Run the adapter on the checkpoint, recording running/complete/failed for the status."""
+def _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, *, full=True, **options):
+    """Run the adapter on the checkpoint. Only a full run that passed the final verification is ``complete``."""
     if checkpoint.get("creating") and not checkpoint.get("draftId"):
         raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
     holder = checkpoint.get("pid")
@@ -160,15 +191,15 @@ def _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, *, only=None,
     checkpoint.update(status="running", pid=os.getpid(), startedAt=now(), error=None)
     context.save()
     try:
-        adapter.run(plan, context, only=only, force=force)
+        adapter.run(plan, context, **options)
     except BaseException as error:
         failed = isinstance(error, Exception)
-        # Read back by pje_get_draft_status: no URLs, local paths or session tokens in the recorded text.
+        # Read back by pje_get_draft_status: the adapter's messages are fixed texts; no URL, path or token.
         message = sanitize_diagnostics(f"{type(error).__name__}: {error}")[:300]
         checkpoint.update(status="failed" if failed else "interrupted", error=message)
         context.save()
         raise
-    checkpoint.update(status="complete", error=None)
+    checkpoint.update(status="complete" if full else "partial", error=None)
     context.save()
     return {
         "draftId": checkpoint.get("draftId"),
@@ -182,10 +213,20 @@ def _new_checkpoint(checkpoint_path: str) -> dict:
     """Create the run's checkpoint before anything is sent, so the creation can be reserved in it."""
     destination = Path(checkpoint_path)
     descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    checkpoint = {"runId": destination.parent.name, "stage": "starting", "createdAt": now()}
+    checkpoint = {"schema": SCHEMA, "runId": destination.parent.name, "stage": "starting", "createdAt": now()}
     with os.fdopen(descriptor, "w", encoding="utf-8") as output:
         json.dump(checkpoint, output, ensure_ascii=False, indent=2)
     return checkpoint
+
+
+def _read_plan(payload: dict | None, checkpoint: dict | None) -> DraftPlan | None:
+    """The plan for a read: the run's pinned documents, no file opened; None when the payload is not usable."""
+    if payload is None:
+        return None
+    try:
+        return plan_from_payload(payload, tenant=_tenant(), pinned=pinned_refs(checkpoint or {}))
+    except ValueError:
+        return None
 
 
 def run_stage(
@@ -200,11 +241,13 @@ def run_stage(
     session: Any = None,
     verify_all: bool = False,
     draft_id: str | None = None,
+    offset: int = 0,
 ) -> Any:
-    """Run one draft stage; pass an authenticated session of the payload's portal to reuse it.
+    """Run one draft stage; pass an authenticated session of the run's portal to reuse it.
 
-    ``fill`` and ``create-fill`` skip phases the checkpoint records as done for this payload; ``verify_all`` runs
-    every phase again (each still only adds what the draft lacks).
+    Reads take only what they read: ``status`` the local files (nothing is written, no PDF is opened),
+    ``classification`` the payload, ``subject-options`` and ``pending`` the checkpoint. Writes hold the run's lock,
+    check the pinned portal, tenant and documents before login, and are limited to ``WRITE_PORTALS``.
     """
     if stage not in STAGES:
         raise ValueError(f"Unknown draft stage: {stage}")
@@ -212,67 +255,108 @@ def run_stage(
     if stage == "status":
         if not checkpoint_path:
             raise ValueError("status requires a checkpoint")
-        plan = _plan(payload, checkpoint_path) if payload else None
-        return run_status(checkpoint_path, plan)
-    if stage in ("pending-search", "delete-draft"):
-        if stage == "pending-search" and not (name or cpf):
+        checkpoint = _read_checkpoint(checkpoint_path) or {}
+        return run_status(checkpoint_path, _read_plan(payload, checkpoint))
+    if stage == "pending-search":
+        if not (name or cpf):
             raise ValueError("pending-search requires a name or CPF")
-        if stage == "delete-draft" and not (draft_id and name):
-            raise ValueError("delete-draft requires the draft number and the author's name")
+        with _owned_session(DEFAULT_PORTAL, session) as live, translated():
+            return search_pending(PjeTransport(portals.pje(DEFAULT_PORTAL), live), name, cpf, offset)
+    if stage == "delete-draft":
+        if not (draft_id and name and cpf):
+            raise ValueError("delete-draft requires the draft number, the author's name and the author's CPF")
         with _owned_session(DEFAULT_PORTAL, session) as live:
-            if stage == "pending-search":
-                transport = PjeTransport(portals.pje(DEFAULT_PORTAL), live)
-                with translated():
-                    return search_pending(transport, name, cpf)
-            adapter = PjeFilingAdapter(DEFAULT_PORTAL, lambda portal: nullcontext(live), None)
-            adapter.delete(str(draft_id), name=str(name))
+            _adapter(DEFAULT_PORTAL, live, None).delete(str(draft_id), name=str(name), cpf=str(cpf))
             return {"draftId": draft_id, "deleted": True}
+    if stage == "classification":
+        if payload is None:
+            raise ValueError("classification requires a payload")
+        portal = payload_portal(payload)
+        with _owned_session(portal, session) as live, _adapter(portal, live, None).transport() as t, translated():
+            return ClassificationStep(t).options(classification_of(payload))
+    if not checkpoint_path:
+        raise ValueError("--checkpoint is required for this stage")
+    if stage in ("subject-options", "pending", "status-check"):
+        return _read_stage(stage, payload, checkpoint_path, search, page, session)
     if payload is None:
         raise ValueError("A payload is required for this stage")
+    return _write_stage(stage, payload, checkpoint_path, session, verify_all)
+
+
+def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, page, session) -> Any:
+    checkpoint = _read_checkpoint(checkpoint_path)
+    if checkpoint is None or not checkpoint.get("draftId"):
+        raise NotFound("This run has no draft yet; use stage create-fill")
+    draft_id = str(checkpoint["draftId"])
+    portal = str(checkpoint.get("portal") or (payload_portal(payload) if payload else DEFAULT_PORTAL))
+    plan = _read_plan(payload, checkpoint)
     if stage == "subject-options" and (not search or page < 1):
         raise ValueError("subject-options requires search text and a positive page")
+    with _owned_session(portal, session) as live:
+        adapter = _adapter(portal, live, checkpoint_path)
+        with adapter.transport() as t, translated():
+            pending = PendingStep(t)
+            if stage == "pending":
+                author = plan.author if plan is not None else None
+                found = pending.find(draft_id, cpf=author.cpf if author else None, name=author.name if author else None)
+                return {"draftId": draft_id, "inNaoProtocolados": found is not None}
+            known = checkpoint.get("draftUrl")
+            draft = t.draft_ref(str(known), draft_id) if known else pending.draft(draft_id, cpf=None, name=None)
+            if draft is None:
+                raise NotFound("The draft was not found in Não Protocolados")
+            if stage == "subject-options":
+                return SubjectsStep(t).search(draft, str(search), page)
+            if plan is None:
+                raise ValueError("status-check requires the run's payload")
+            manifest = adapter.manifest(plan) if plan.documents else None
+            found = adapter.inspect(plan, t, draft, manifest)
+            return run_status(checkpoint_path, plan, pje_check(found, manifest))
+
+
+def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, verify_all: bool) -> Any:
+    portal = payload_portal(payload)
+    if portal not in WRITE_PORTALS:
+        raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
     if stage in ("create-fill", "fill"):
         validate_fill_payload(payload)
-    plan = _plan(payload, checkpoint_path)  # documents stored and checked before any login
-    with _owned_session(plan.portal, session) as live:
-        return _run(stage, plan, live, str(checkpoint_path), search, page, verify_all)
-
-
-def _run(stage: str, plan: DraftPlan, session: Any, checkpoint_path: str, search, page, verify_all) -> Any:
-    adapter = _adapter(plan.portal, session, checkpoint_path)
-    if stage == "classification":
-        with adapter.transport() as t, translated():
-            return ClassificationStep(t).options(plan.classification)
-    if stage in ("create", "create-fill"):
-        if Path(checkpoint_path).exists():
+    with _run_lock(checkpoint_path):
+        checkpoint = _read_checkpoint(checkpoint_path)
+        if checkpoint is not None and checkpoint.get("creating") and not checkpoint.get("draftId"):
+            raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
+        creating = stage in ("create", "create-fill")
+        if creating and checkpoint is not None:
             raise InputError("This run already has a checkpoint; use stage fill to continue it")
-        checkpoint = _new_checkpoint(checkpoint_path)
-        only = frozenset({"create_draft"}) if stage == "create" else None
-        return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, only=only)
-    if not Path(checkpoint_path).exists():
-        raise NotFound("This run has no draft yet; use stage create-fill")
-    checkpoint = json.loads(Path(checkpoint_path).read_text(encoding="utf-8"))
-    if stage == "fill":
-        return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, force=verify_all)
-    if stage in PHASE_OF:
-        phase = PHASE_OF[stage]
-        if phase not in plan.phases:
-            raise InputError("The payload has nothing for this stage")
-        return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, only=frozenset({phase}), force=True)
-    draft_id = checkpoint.get("draftId")
-    if not draft_id:
-        raise NotFound("This run has no draft yet; use stage create-fill")
-    with adapter.transport() as t, translated():
-        draft = PendingStep(t).draft(str(draft_id), cpf=plan.author.cpf, name=plan.author.name)
-        if stage == "pending":
-            return {"draftId": draft_id, "inNaoProtocolados": draft is not None}
-        if draft is None:
-            raise NotFound("The draft was not found in Não Protocolados")
-        if stage == "subject-options":
-            return SubjectsStep(t).search(draft, str(search), page)
-        manifest = adapter.manifest(plan) if plan.documents else None
-        found = adapter.inspect(plan, t, draft, manifest)
-        return run_status(checkpoint_path, plan, pje_check(found, manifest))
+        if not creating and (checkpoint is None or not checkpoint.get("draftId")):
+            raise NotFound("This run has no draft yet; use stage create-fill")
+        plan = plan_from_payload(payload, tenant=_tenant(), store=_store(checkpoint_path).put)
+        if checkpoint is not None:
+            checkpoint.setdefault("portal", DEFAULT_PORTAL)  # an older run had no pin: it could only be TRF5 1G
+            check_pins(checkpoint, plan, _tenant())
+        checkpoint = checkpoint if checkpoint is not None else _new_checkpoint(checkpoint_path)
+        pin(checkpoint, plan, _tenant())
+        with _owned_session(plan.portal, session) as live:
+            adapter = _adapter(plan.portal, live, checkpoint_path)
+            if stage == "create":
+                return _run_phases(
+                    adapter, plan, checkpoint, checkpoint_path, stage, full=False, only=frozenset({"create_draft"})
+                )
+            if stage in ("create-fill", "fill"):
+                return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, force=verify_all)
+            phase, parts = STAGE_SCOPE[stage]
+            if phase not in plan.phases:
+                raise InputError("The payload has nothing for this stage")
+            return _run_phases(
+                adapter,
+                plan,
+                checkpoint,
+                checkpoint_path,
+                stage,
+                full=False,
+                only=frozenset({phase}),
+                force=True,
+                parts=parts,
+                record=False,
+            )
 
 
 def main() -> None:
@@ -318,4 +402,4 @@ def main() -> None:
     )
 
 
-__all__ = ["DEFAULT_PORTAL", "STAGES", "WRITE_STAGES", "main", "run_stage", "search_pending"]
+__all__ = ["DEFAULT_PORTAL", "STAGES", "WRITE_PORTALS", "WRITE_STAGES", "main", "run_stage", "search_pending"]

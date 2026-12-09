@@ -12,7 +12,6 @@ from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts
 from tests.connectors.pje.filing_support import (
     AUTHOR,
     AUTHOR_CPF,
-    FILE_NAMES,
     HOMONYM_CPF,
     INSS,
     TENANT,
@@ -335,21 +334,27 @@ def test_names_that_collide_once_normalized_are_refused_before_any_request(serve
     runner.shutdown()
 
 
-def test_the_same_file_name_with_other_bytes_is_not_the_manifest_item(artifacts):
+def test_a_row_is_an_item_by_its_reviewed_name_type_and_description_in_order(artifacts):
     from jurisync.connectors.pje.filing.manifest import DocumentManifest, ListedDocument, Listing
-    from jurisync.connectors.pje.filing.names import tagged_name
     from jurisync.connectors.pje.filing.plan import from_spec
 
     spec = make_spec(artifacts)
     plan = from_spec(spec)
     manifest = DocumentManifest.build(plan.documents, lambda ref: StoredArtifacts(artifacts).resolve(TENANT, ref))
+    assert [item.upload_name for item in manifest.items] == [
+        "Peticao inicial de Fulana.pdf",
+        "Laudo Medico Fulana.pdf",
+        "Procuracao Fulana.pdf",
+    ]
     listed = [ListedDocument(item.upload_name, item.doc_type, item.description) for item in manifest.items]
-    other = tagged_name(FILE_NAMES[1], "f" * 64)  # same file name, other bytes
-    match = manifest.match(
-        Listing((listed[0], ListedDocument(other, "Documento Comprobatório", "Anexo 1"), listed[2]), True)
-    )
+    other = ListedDocument("Outro arquivo.pdf", "Documento Comprobatório", "Anexo 1")
+    match = manifest.match(Listing((listed[0], other, listed[2]), True))
     assert match.states == {1: "verified", 2: "missing", 3: "verified"}
     assert match.extras == (1,) and match.needs_review and not match.verified
+    retyped = manifest.match(
+        Listing((listed[0], ListedDocument(listed[1].name, "Procuração", "Anexo 1"), listed[2]), True)
+    )
+    assert retyped.states[2] == "wrong_type" and retyped.needs_review
     reordered = manifest.match(Listing((listed[0], listed[2], listed[1]), True))
     assert reordered.of("verified") == [1, 2, 3] and not reordered.ordered and reordered.needs_review
     partial = manifest.match(Listing(tuple(listed), False))

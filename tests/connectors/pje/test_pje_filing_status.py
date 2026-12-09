@@ -85,15 +85,14 @@ class TimelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "filing-steps.json"
             first = StepTimeline(path, "fill")
-            first.record("parties", "party_added", item="party-active-01", requests=4)
-            first.record("documents", "document_attached", item="doc-01", requests=9)
+            first.record("parties", "party_added", item="party-active-01")
+            first.record("documents", "document_attached", item="doc-01")
             again = StepTimeline(path, "fill")
             again.record("verify", "verified")
             saved = json.loads(path.read_text(encoding="utf-8"))["steps"]
         self.assertEqual([step["code"] for step in saved], ["party_added", "document_attached", "verified"])
-        self.assertEqual([step["requests"] for step in saved[:2]], [4, 5])
         self.assertNotEqual(saved[0]["run"], saved[2]["run"])
-        self.assertEqual(set(saved[0]), {"run", "stage", "phase", "code", "item", "status", "requests", "at", "error"})
+        self.assertEqual(set(saved[0]), {"run", "stage", "phase", "code", "item", "status", "at", "error"})
 
 
 class RunStatusTests(unittest.TestCase):
@@ -251,6 +250,7 @@ class BackgroundFillTests(unittest.TestCase):
             checkpoint.write_text(
                 json.dumps(
                     {
+                        "schema": 2,
                         "status": "failed",
                         "error": "OSError: cannot read /home/office/docs/laudo.pdf from https://pje1g.trf5.jus.br/pje/x",
                     }

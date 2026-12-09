@@ -77,6 +77,10 @@ def validate_characteristics(characteristics: Any) -> str:
     return claim_value
 
 
+def classification_of(payload: dict) -> Classification:
+    return _classification(payload)
+
+
 def payload_portal(payload: dict) -> str:
     key = payload.get("portal")
     if not isinstance(key, str):
@@ -123,7 +127,8 @@ def local_documents(payload: dict) -> list[dict]:
     return items
 
 
-def validate_fill_payload(payload: dict) -> None:
+def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
+    """Check the payload before any request; ``files`` False skips the local PDFs (a read that does not open them)."""
     payload_portal(payload)
     payload_subjects(payload)
     author = payload.get("author") or {}
@@ -138,6 +143,8 @@ def validate_fill_payload(payload: dict) -> None:
     if "characteristics" in payload:
         validate_characteristics(payload["characteristics"])
     for item in local_documents(payload):
+        if not files:
+            continue
         source = Path(item["path"]).expanduser()
         if source.suffix.lower() != ".pdf" or not source.is_file() or source.stat().st_size > MAX_BYTES:
             raise ValueError("Each document must be an existing PDF of at most 10 MB")
@@ -152,9 +159,16 @@ def _classification(payload: dict) -> Classification:
     )
 
 
-def plan_from_payload(payload: dict, *, tenant: str, store: Callable[[Path], ArtifactRef] | None = None) -> DraftPlan:
-    """The plan of a local payload. ``store`` keeps each document once and returns its reference."""
-    validate_fill_payload(payload)
+def plan_from_payload(
+    payload: dict,
+    *,
+    tenant: str,
+    store: Callable[[Path], ArtifactRef] | None = None,
+    pinned: list[ArtifactRef] | None = None,
+) -> DraftPlan:
+    """The plan of a local payload. ``store`` keeps each document once and returns its reference; ``pinned`` gives
+    the references a run already pinned instead (no file is opened)."""
+    validate_fill_payload(payload, files=pinned is None)
     author = payload["author"]
     address = author.get("address")
     plan_address = None
@@ -190,6 +204,11 @@ def plan_from_payload(payload: dict, *, tenant: str, store: Callable[[Path], Art
         )
     documents = None
     items = local_documents(payload)
+    if items and pinned is not None:
+        if len(pinned) != len(items):
+            raise ValueError("The payload's documents are not the ones the run pinned")
+        refs = iter(pinned)
+        store = lambda path: next(refs)  # noqa: E731 - the pinned references, in the payload's order
     if items:
         if store is None:
             raise ValueError("A document store is required for a payload with documents")

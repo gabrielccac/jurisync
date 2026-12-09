@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 from curl_cffi.const import CurlHttpVersion
 
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.filing.parsing import draft_identity
 from jurisync.connectors.pje.filing.retry import retrying
 from jurisync.core.http import UnsafeUrlError, require_url
 from jurisync.core.jsf import response_html
@@ -155,9 +156,15 @@ class PjeTransport:
         return self._repeat(once)
 
     def open_draft(self, draft: DraftRef) -> str:
-        """GET the draft page, after checking its URL is still this portal's page of that draft."""
+        """GET the draft page and take it as open only when the page itself names that draft and no other.
+
+        A URL is only a request: PJe may answer it with the conversation's previous draft or an error page, so the
+        identity comes from the answer (``parsing.draft_identity``), never from the URL that was asked for.
+        """
         self.draft_ref(draft.url, draft.id)
         html = self.get(draft.url)
+        if draft_identity(html, urlsplit(self.update_url).path) != {draft.id}:
+            raise DraftMismatch("The page PJe opened does not show the draft bound to this filing")
         self.opened = draft.id
         return html
 

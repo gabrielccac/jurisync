@@ -12,7 +12,7 @@ from typing import Any, cast
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.parsing import has_identifier, name_matches
+from jurisync.connectors.pje.filing.parsing import party_row, same_name, text
 from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep, masked_cpf
 from jurisync.connectors.pje.filing.plan import Address, Author
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
@@ -115,7 +115,7 @@ class AuthorStep:
         fields[str(jsf.field(soup, "preCadastroPessoaFisica_nrCPF")["name"])] = masked_cpf(author.cpf)
         html = t.submit(t.update_url, fields, jsf.field(soup, "pesquisarDocumentoPrincipal"), read=True)
         soup = BeautifulSoup(html, "html.parser")
-        if not name_matches(str(jsf.field(soup, "dsNomeCivil").get("value", "")), author.name):
+        if not same_name(str(jsf.field(soup, "dsNomeCivil").get("value", "")), author.name):
             raise RuntimeError("Author CPF lookup did not match the expected name")
         fields = jsf.form_fields(html, "preCadastroPessoaFisicaForm")
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
@@ -123,7 +123,7 @@ class AuthorStep:
         details = soup.find("form", id=INSERT_FORM)
         if details is None:
             raise RuntimeError("PJe did not render author details")
-        if not name_matches(str(jsf.field(details, "nomeDecoration:nome").get("value", "")), author.name):
+        if not same_name(str(jsf.field(details, "nomeDecoration:nome").get("value", "")), author.name):
             raise RuntimeError("Author details did not match the CPF lookup")
         for suffix in ("nomeGenitoraDecoration:nomeGenitora", "dataNascimentoDecoration:dataNascimentoInputDate"):
             if not jsf.field(details, suffix).get("value"):
@@ -189,8 +189,9 @@ class AuthorStep:
         matches = []
         for link in active.find_all("a", id=re.compile(r"gridPartesPoloAtivoEdit$")):
             row = link.find_parent("tr", class_="rich-table-row")
-            row_text = row.get_text(" ", strip=True) if row is not None else ""
-            if name_matches(row_text, author.name) and has_identifier(row_text, author.cpf):
+            cells = row.find_all("td", recursive=False) if row is not None else []
+            parsed = party_row(text(cells[0])) if cells else None
+            if parsed is not None and parsed.is_author(author.cpf, author.name):
                 matches.append(link)
         if len(matches) != 1:
             raise RuntimeError("Expected one editable author matching name and CPF")
@@ -201,7 +202,7 @@ class AuthorStep:
         html = t.ajax(t.update_url, jsf.form_fields(html, str(form["id"])), container, action, read=True)
         soup = BeautifulSoup(html, "html.parser")
         details = soup.find("form", id=INSERT_FORM)
-        if details is None or not name_matches(
+        if details is None or not same_name(
             str(jsf.field(details, "nomeDecoration:nome").get("value", "")), author.name
         ):
             raise RuntimeError("PJe author editor did not match the expected name")

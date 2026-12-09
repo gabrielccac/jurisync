@@ -96,6 +96,6 @@ always passes `profile: "victor"`**. Steps 1, 3, 4 and 5 above are unchanged; re
 4. `filing_finalize` with `profile: "victor"` and `overrides` writes `payload.json` only when the checks pass (one main
    petition; the claim value and CPF appear in the petition). Show its summary to the user before creating the draft.
 5. `pje_fill_draft` with `create-fill` starts the fill in the background. Follow it with `pje_get_draft_status`, and use
-   `checkPje: true` to confirm the draft in PJe. `pje_delete_draft` removes a draft by number (it asks first).
+   `checkPje: true` to confirm the draft in PJe. `pje_delete_draft` removes a draft by number with the author's full name and CPF (it asks first).
 
 The filing root (`JURISYNC_FILING_DIR`) is shared by both servers, so the same `runId` works in each.

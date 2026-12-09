@@ -4,10 +4,6 @@ import re
 import unicodedata
 from pathlib import Path
 
-# Characters of the stored name kept from the artifact's own name: the rest of the name is its hash tag.
-STEM_LENGTH = 60
-TAG_LENGTH = 12
-
 
 def ascii_name(name: str) -> str:
     """ASCII filename for uploads: PJe stores UTF-8 names as Latin-1 mojibake (PETIÇÃO -> PETIÃÃO)."""
@@ -30,14 +26,12 @@ def normalized_stem(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", stem).strip()
 
 
-def tagged_name(name: str, sha256: str) -> str:
-    """The name a manifest item is uploaded with: its own (ASCII) stem and a tag of its bytes' hash.
-
-    The tag ties a row PJe lists to one manifest item: a file with the same name and other bytes does not match it.
-    """
-    stem = re.sub(r"\.pdf$", "", ascii_name(name), flags=re.I)
-    stem = re.sub(r"\s+", " ", stem).strip(" .-_")[:STEM_LENGTH].strip(" .-_") or "documento"
-    return f"{stem}-{sha256[:TAG_LENGTH]}.pdf"
+def upload_name_of(name: str) -> str:
+    """The name a document is uploaded with: its reviewed name, folded to ASCII, ending in ``.pdf``."""
+    sent = ascii_name(name).strip(" .")
+    if not sent:
+        return ""
+    return sent if sent.lower().endswith(".pdf") else f"{sent}.pdf"
 
 
 def variants(stored: str) -> set[str]:

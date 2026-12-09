@@ -1,7 +1,7 @@
 """Parties other than the author: public bodies (passive pole and other participants) and the attorney.
 
-A party counts as present only when one row of its own panel shows its exact CPF/CNPJ and its name, so a homonym or
-a body with another number never stands in for it.
+A party counts as present only when one row of its own panel, read field by field (``parsing.party_grid``), shows its
+CPF/CNPJ, its whole name and its role: a homonym, a body with another number or an attorney never stands in for it.
 """
 
 import re
@@ -10,7 +10,7 @@ from typing import cast
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.parsing import action_in_form, has_identifier, has_party, name_matches, pole_rows
+from jurisync.connectors.pje.filing.parsing import PartyGrid, action_in_form, has_identifier, party_grid, same_name
 from jurisync.connectors.pje.filing.plan import Attorney, PublicBody
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 
@@ -27,10 +27,9 @@ def masked_cpf(value: str) -> str:
     return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
 
 
-def attorney_present(rows: list[str], attorney: Attorney) -> bool:
-    oab = re.compile(rf"\bOAB\s*{re.escape(attorney.oab_state)}\s*0*{re.escape(attorney.oab_number)}\b", re.I)
+def attorney_present(grid: PartyGrid, attorney: Attorney) -> bool:
     return any(
-        has_identifier(row, attorney.cpf) and name_matches(row, attorney.name) and oab.search(row) for row in rows
+        row.is_attorney(attorney.cpf, attorney.name, attorney.oab_state, attorney.oab_number) for row in grid.rows
     )
 
 
@@ -42,20 +41,15 @@ class PartiesStep:
         return self.t.open_tab(draft, "tabPartes")
 
     @staticmethod
-    def rows(html: str, panel_id: str) -> tuple[list[str], bool]:
-        found = pole_rows(html, panel_id)
-        if found is None:
-            return [], True  # PJe omits an empty pole's panel
-        return found
+    def grid(html: str, panel_id: str) -> PartyGrid:
+        found = party_grid(html, panel_id)
+        return found if found is not None else PartyGrid((), True)  # PJe omits an empty pole's panel
 
     def body_present(self, html: str, body: PublicBody) -> tuple[bool, bool]:
-        """(present, conclusive) for a public body in its panel; a role, when given, must be on the same row."""
-        rows, complete = self.rows(html, PASSIVE if body.role is None else OTHERS)
-        present = any(
-            has_identifier(row, body.cnpj) and (body.role is None or body.role.casefold() in row.casefold())
-            for row in rows
-        )
-        return present, present or complete
+        """(present, conclusive) for a public body in its panel; a role, when given, must be the row's role."""
+        grid = self.grid(html, PASSIVE if body.role is None else OTHERS)
+        present = any(row.is_body(body.cnpj, body.role) for row in grid.rows)
+        return present, present or grid.complete
 
     def ensure_body(self, draft: DraftRef, body: PublicBody, html: str | None = None) -> bool:
         """Associate the body unless present. True if it was added."""
@@ -138,12 +132,12 @@ class PartiesStep:
         if not all((attorney.cpf, attorney.name, attorney.oab_number, attorney.oab_state)):
             raise ValueError("Attorney CPF, name, OAB number and state are required")
         html = html if html is not None else self.panel(draft)
-        rows, complete = self.rows(html, ACTIVE)
-        if attorney_present(rows, attorney):
+        grid = self.grid(html, ACTIVE)
+        if attorney_present(grid, attorney):
             return False
-        if not complete:
+        if not grid.complete:
             raise Inconclusive("PJe showed only part of a party panel")
-        if any(has_identifier(row, attorney.cpf) for row in rows):
+        if any(row.tax_id == attorney.cpf for row in grid.rows):
             raise RuntimeError("Draft attorney CPF is present with a different name or OAB")
         toolbar = "formVincularPoloAtivo"
         html = t.submit(
@@ -163,20 +157,20 @@ class PartiesStep:
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnPesquisarAdvogado"), read=True)
         soup = BeautifulSoup(html, "html.parser")
         name = jsf.field(soup, "dsNomeAdvogadoCivil")
-        if not name_matches(str(name.get("value", "")), attorney.name):
+        if not same_name(str(name.get("value", "")), attorney.name):
             raise RuntimeError("PJe attorney lookup did not match the expected name")
         fields[str(name["name"])] = str(name["value"])
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, "formInserirRepresentanteProcesso")
         t.submit(t.update_url, fields, jsf.field(soup, "btnInserirRepresentante"), read=False)
-        if not attorney_present(self.rows(self.panel(draft), ACTIVE)[0], attorney):
+        if not attorney_present(self.grid(self.panel(draft), ACTIVE), attorney):
             raise RuntimeError("PJe did not associate the attorney with the author")
         return True
 
     @staticmethod
     def author_present(html: str, cpf: str, name: str) -> tuple[bool, bool]:
-        """(present, conclusive): one active-pole row with the author's CPF and name."""
-        rows, complete = PartiesStep.rows(html, ACTIVE)
-        present = has_party(rows, cpf, name)
-        return present, present or complete
+        """(present, conclusive): one active-pole row with the author's CPF, whole name and an author's role."""
+        grid = PartiesStep.grid(html, ACTIVE)
+        present = any(row.is_author(cpf, name) for row in grid.rows)
+        return present, present or grid.complete

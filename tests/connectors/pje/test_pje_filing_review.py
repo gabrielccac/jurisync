@@ -414,7 +414,9 @@ def test_15_a_pdf_replaced_with_the_same_size_and_time_is_not_reused(run_dir, tm
     path = tmp_path / "laudo.pdf"
     info = path.stat()
     content = path.read_bytes()
-    path.write_bytes(content.replace(b"laudo.pdf", b"laudo.pdX"))
+    replaced = content.replace(b"(laudo", b"(LAUDO")  # same size, other bytes, still a valid PDF
+    assert replaced != content
+    path.write_bytes(replaced)
     os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
     assert path.stat().st_size == info.st_size
     with pytest.raises(InputError):

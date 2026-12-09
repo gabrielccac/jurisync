@@ -7,12 +7,14 @@ from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import filing
 from jurisync.connectors.pje.filing import validate_fill_payload
-from jurisync.connectors.pje.filing.names import normalized_stem, same_stored_name, tagged_name
+from jurisync.connectors.pje.filing.names import normalized_stem, same_stored_name, upload_name_of
 from jurisync.connectors.pje.filing.parsing import (
+    ends_with_name,
     has_identifier,
-    name_matches,
-    pending_rows,
+    party_row,
+    pending_page,
     priority_labels,
+    same_name,
     subject_rows,
 )
 from jurisync.connectors.pje.filing.plan import claim_text
@@ -48,17 +50,27 @@ class ReaderTests(unittest.TestCase):
         self.assertTrue(has_identifier("FULANA - CPF: 123.456.789-09", "12345678909"))
         self.assertFalse(has_identifier("FULANA - CPF: 123.456.789-091", "12345678909"))
         self.assertFalse(has_identifier("processo 9123456789099", "12345678909"))
-        self.assertTrue(name_matches("FULANA FICTÍCIA DE TESTE - CPF", "Fulana Ficticia de Teste"))
-        self.assertFalse(name_matches("FULANA FICTÍCIA", "Fulana Ficticia de Teste"))
+        self.assertTrue(same_name("FULANA  FICTÍCIA DE TESTE", "Fulana Ficticia de Teste"))
+        self.assertFalse(same_name("FULANA FICTÍCIA DE TESTE SANTOS", "Fulana Ficticia de Teste"))
+        self.assertFalse(same_name("FULANA FICTÍCIA DE TESTE", "Fulana Teste"))
+        self.assertTrue(ends_with_name("CLASSE FICTÍCIA FULANA DE TESTE", "Fulana de Teste"))
+        self.assertFalse(ends_with_name("CLASSE FICTÍCIA FULANA DE TESTE", "Teste"[1:]))
+        lawyer = party_row("BELTRANO DE TAL - OAB PE012345 - CPF: 111.222.333-44 (ADVOGADO)")
+        assert lawyer is not None
+        self.assertEqual((lawyer.tax_id, lawyer.role, lawyer.oab), ("11122233344", "ADVOGADO", "PE12345"))
+        self.assertFalse(lawyer.is_author("11122233344", "Beltrano de Tal"))
+        self.assertIsNone(party_row("linha sem identificação"))
 
     def test_a_priority_counts_only_from_its_own_grid(self):
         selector_only = (
             '<form id="formAddPrioridadeProcesso"><select><option>Idoso(a)</option></select></form>'
             '<table id="processoPrioridadeProcessoAbaList"></table><p>Idoso(a)</p>'
         )
-        self.assertEqual(priority_labels(selector_only), [])
+        self.assertEqual(priority_labels(selector_only), ([], True))
         saved = '<table id="processoPrioridadeProcessoAbaList"><tr><td>Idoso(a)</td><td></td></tr></table>'
-        self.assertEqual(priority_labels(saved), ["Idoso(a)"])
+        self.assertEqual(priority_labels(saved), (["Idoso(a)"], True))
+        unreadable = saved.replace("</table>", "<tr><td></td></tr></table>")
+        self.assertEqual(priority_labels(unreadable), (["Idoso(a)"], False))
         self.assertIsNone(priority_labels("<p>nothing rendered</p>"))
 
     def test_pending_rows_read_the_id_and_poles_by_column(self):
@@ -67,13 +79,14 @@ class ReaderTests(unittest.TestCase):
             '<td><a href="/pje/Processo/update.seam?idProcesso=4100&amp;id=4100">4100</a></td>'
             "<td>CLASSE FICTÍCIA FULANA DE TAL X ENTE PÚBLICO</td><td></td></tr></table>"
         )
-        [found] = pending_rows(row, "/pje/Processo/update.seam")
+        page = pending_page(row, "/pje/Processo/update.seam")
+        [found] = page.rows
         self.assertEqual(
             (found.draft_id, found.active, found.passive), ("4100", "CLASSE FICTÍCIA FULANA DE TAL", "ENTE PÚBLICO")
         )
         other_id = row.replace(">4100</a>", ">41000</a>")
-        with self.assertRaisesRegex(RuntimeError, "number column"):
-            pending_rows(other_id, "/pje/Processo/update.seam")
+        broken = pending_page(other_id, "/pje/Processo/update.seam")
+        self.assertEqual((broken.rows, broken.unreadable), ((), 1))
 
     def test_claim_values_use_the_portal_format(self):
         self.assertEqual(claim_text(500_000), "5.000,00")
@@ -111,11 +124,11 @@ class UploadNameTests(unittest.TestCase):
         self.assertFalse(filing.same_name("10-PETICAO INICIAL_9999.pdf", path))
         self.assertEqual(filing.upload_name(Path('/tmp/a"b.pdf')), "a_b.pdf")
 
-    def test_the_stored_name_carries_a_tag_of_the_bytes(self):
-        name = tagged_name("Laudo Médico.pdf", "ab" * 32)
-        self.assertEqual(name, "Laudo Medico-abababababab.pdf")
-        self.assertTrue(same_stored_name("Laudo Medico-abababababab.pdf", name))
-        self.assertFalse(same_stored_name("Laudo Medico-cdcdcdcdcdcd.pdf", name))
+    def test_the_uploaded_name_is_the_reviewed_name_in_ascii(self):
+        name = upload_name_of("Laudo Médico")
+        self.assertEqual(name, "Laudo Medico.pdf")
+        self.assertTrue(same_stored_name("Laudo Médico.pdf".encode().decode("latin-1"), "Laudo Médico.pdf"))
+        self.assertFalse(same_stored_name("Laudo Medico 2.pdf", name))
         self.assertEqual(normalized_stem("LAUDO  médico.PDF"), normalized_stem("laudo_medico.pdf"))
 
 
