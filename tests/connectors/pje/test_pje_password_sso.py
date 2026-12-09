@@ -277,3 +277,35 @@ def test_the_one_code_sent_is_never_about_to_expire(monkeypatch):
         assert session.post.call_count == 2  # the credentials, then exactly one code
         if not waits:
             assert session.post.call_args.kwargs["data"]["otp"] == totp.totp(account).at(now)
+
+
+def test_a_login_that_fails_closes_the_session_it_opened(monkeypatch):
+    session = Mock()
+    monkeypatch.setattr(sso.requests, "Session", Mock(return_value=session))
+    monkeypatch.setattr(sso, "_sso_page", Mock(side_effect=RuntimeError("Initial PJe page did not redirect")))
+    with pytest.raises(RuntimeError):
+        sso.login_session("123.456.789-09", "pw", None, portal="tst")
+    session.close.assert_called_once()
+
+
+@pytest.mark.parametrize("retry_flow", [True, False])
+def test_a_flow_error_is_retried_only_when_asked_and_every_failed_session_is_closed(monkeypatch, retry_flow):
+    form = '<form id="kc-form-login" action="https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/authenticate">'
+    sso_url = "https://sso.cloud.pje.jus.br/auth/realms/pje/protocol/openid-connect/auth"
+    monkeypatch.setattr(sso, "_sso_page", lambda session, url: page(200, sso_url, text=form))
+    opened = []
+
+    def new_session():
+        session = Mock()
+        session.post.return_value = page(200, sso_url, text=PDPJ_ERROR_PAGE)
+        opened.append(session)
+        return session
+
+    monkeypatch.setattr(sso.requests, "Session", new_session)
+    with pytest.raises(LoginFailed) as raised:
+        sso.login_session("123.456.789-09", "pw", None, portal="tst", retry_flow=retry_flow)
+    assert raised.value.flow_error
+    # A dedicated login (retry_flow=False) sends the credentials once; a read's login tries once more.
+    assert len(opened) == (2 if retry_flow else 1)
+    assert sum(session.post.call_count for session in opened) == len(opened)
+    assert all(session.close.call_count == 1 for session in opened)

@@ -51,7 +51,7 @@ from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.filing.transport import PjeTransport
 from jurisync.connectors.pje.process import authenticate
-from jurisync.core import credentials, file_lock
+from jurisync.core import credentials, errors, file_lock
 from jurisync.core.errors import InputError, JurisyncError, NotFound
 from jurisync.core.http import enable_request_logging
 from jurisync.core.mcp import sanitize_diagnostics
@@ -104,8 +104,10 @@ WRITE_STAGES = frozenset(
 
 def new_login(portal_key: str) -> Any:
     """A new login of the portal by its configured method (A1, A3 or password, each with its authenticator code), never
-    the saved cookie session: ``process.authenticate``, which also asks the A3 to be ready (``a3.require_ready``)."""
-    return authenticate(portal_key)[0]
+    the saved cookie session: ``process.authenticate``, which also asks the A3 to be ready (``a3.require_ready``). The
+    credentials are sent once: a password login's Keycloak flow error is not answered with a second login here (the
+    pool's rules decide on another attempt)."""
+    return authenticate(portal_key, retry_flow=False)[0]
 
 
 # A run without a caller's session logs in through a pool, so the login semaphore and the wait after a refused
@@ -269,6 +271,19 @@ def _context(checkpoint: dict, checkpoint_path: str, stage: str) -> CheckpointCo
     return CheckpointContext(checkpoint, lambda data: write_checkpoint(checkpoint_path, data), timeline)
 
 
+MAX_ERROR = 600  # characters of a stopped run's error kept in its checkpoint
+
+
+def error_line(error: BaseException) -> str:
+    """What a stopped run keeps for its status (``pje_get_draft_status``): a typed error's class, code, fixed text and
+    next step (a wait after a refused login says until when); any other error only its class, as its text may quote
+    a label or a name. Sanitized (no URL, path or token) and bounded."""
+    if not isinstance(error, JurisyncError):
+        return type(error).__name__
+    line = f"{type(error).__name__}: [{error.code}] {error} Próximo passo: {error.next_step}"
+    return sanitize_diagnostics(line)[:MAX_ERROR]
+
+
 def _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, *, full=True, **options):
     """Run the adapter on the checkpoint. Only a full run that passed the final verification is ``complete``."""
     if checkpoint.get("creating") and not checkpoint.get("draftId"):
@@ -283,11 +298,15 @@ def _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, *, full=True,
         adapter.run(plan, context, **options)
     except BaseException as error:
         failed = isinstance(error, Exception)
-        # Read back by pje_get_draft_status: the adapter's messages are fixed texts; no URL, path or token.
-        # A typed error carries a fixed text; any other only its class (its text may quote a label or a name).
-        text = f": {error}" if isinstance(error, JurisyncError) else ""
-        message = sanitize_diagnostics(f"{type(error).__name__}{text}")[:300]
-        checkpoint.update(status="failed" if failed else "interrupted", error=message)
+        if checkpoint.get("creating") and not checkpoint.get("draftId") and not isinstance(error, CreationAmbiguous):
+            # The creation was reserved and never bound: the draft may exist. Said at once, never "try again".
+            ambiguous = CreationAmbiguous("O PJe não respondeu à criação do rascunho; ele pode ter sido criado.")
+            checkpoint.update(status="failed" if failed else "interrupted", error=error_line(ambiguous))
+            context.save()
+            if failed:
+                raise ambiguous from None
+            raise
+        checkpoint.update(status="failed" if failed else "interrupted", error=error_line(error))
         context.save()
         raise
     checkpoint.update(status="complete" if full else "partial", error=None)
@@ -465,8 +484,10 @@ def _write_stage(
         if checkpoint is not None and checkpoint.get("creating") and not checkpoint.get("draftId"):
             raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
         creating = stage in ("create", "create-fill")
-        if creating and checkpoint is not None:
-            raise InputError("This run already has a checkpoint; use stage fill to continue it")
+        if creating and checkpoint is not None and checkpoint.get("draftId"):
+            raise InputError("This run already has a draft; use stage fill to continue it")
+        # A checkpoint with nothing reserved nor bound (a login that did not go through, a busy login slot) is
+        # created again in the same run, once its tenant, portal and documents are checked below under this lock.
         if not creating and (checkpoint is None or not checkpoint.get("draftId")):
             raise NotFound("This run has no draft yet; use stage create-fill")
         plan = plan_from_payload(payload, tenant=_tenant(), store=_store(checkpoint_path).put)
@@ -540,6 +561,13 @@ def main() -> None:
             verify_all=args.verify_all,
             draft_id=args.draft_id,
         )
+    except JurisyncError as error:
+        if args.mcp:
+            raise
+        problem = errors.describe(error)
+        assert problem is not None  # a typed error always describes itself
+        # The core's rendering: code, fixed text and the next step (a wait after a refused login says until when).
+        parser.exit(1, errors.render("PJe draft", problem, sanitize_diagnostics) + "\n")
     except ValueError as error:
         if args.mcp:
             raise

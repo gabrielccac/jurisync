@@ -6,6 +6,8 @@ its one login goes through ``SessionPool.fresh_login`` (the portals served, the 
 Every person, CPF and draft here is invented; no portal is contacted.
 """
 
+import json
+import sys
 import threading
 from contextlib import ExitStack, nullcontext
 from unittest import mock
@@ -17,15 +19,16 @@ from jurisync.connectors.pje import server as pje_server
 from jurisync.connectors.pje.auth import certificate as pje_certificate
 from jurisync.connectors.pje.auth.record import login_record, record
 from jurisync.connectors.pje.filing import run as run_module
-from jurisync.connectors.pje.filing.adapter import USED, PjeFilingAdapter, StoredArtifacts
+from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtifacts
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.local import CreationAmbiguous
 from jurisync.connectors.pje.filing.run import new_login as real_new_login
 from jurisync.connectors.pje.filing.run import run_stage
-from jurisync.core import a3, login_refusals, session_pool
+from jurisync.connectors.pje.filing.transport import USED
+from jurisync.core import a3, certificate, login_refusals, session_pool
 from jurisync.core.errors import JurisyncError, NotEnabled
 from jurisync.core.filing import FilingNeedsHuman
-from jurisync.core.session_pool import LoginRejected, SessionPool
+from jurisync.core.session_pool import LoginRejected, PortalNotAllowed, SessionPool
 from tests.connectors.pje.filing_support import AUTHOR, AUTHOR_CPF, TRF5, Context, adapter_for, make_spec
 
 INCLUIR = "act:w_incluir"
@@ -116,6 +119,8 @@ def test_a_dedicated_login_is_the_configured_method_and_never_the_cookie_cache(m
     assert real_new_login("trf5-1g") is made
     assert [name for name, login in logins.items() if login.called] == [method]
     assert ready.called == (method == "a3_totp")  # the A3 must be ready before it contacts the portal
+    if method == "password_totp":  # the credentials are sent once: no second login after a Keycloak flow error
+        assert logins[method].call_args.kwargs == {"retry_flow": False}
 
 
 def test_an_a3_that_is_not_ready_here_sends_nothing(monkeypatch):
@@ -156,12 +161,26 @@ def test_a_lost_answer_to_incluir_is_ambiguous_and_the_resume_never_presses_it_a
     server, run_dir, cli_pool, dedicated
 ):
     server.fault(INCLUIR, "lose_after")
-    with pytest.raises(JurisyncError):
+    with pytest.raises(CreationAmbiguous) as raised:  # at once: never portal_unavailable, never "try again"
         run_stage("create", **paths(run_dir))
+    assert raised.value.code == "filing_creation_ambiguous" and raised.value.retryable is False
+    saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
+    assert "[filing_creation_ambiguous]" in saved["error"] and saved["creating"] and "draftId" not in saved
     assert incluirs(server) == 1 and dedicated[0].closed
-    with pytest.raises(CreationAmbiguous):
-        run_stage("fill", **paths(run_dir))
+    for stage in ("fill", "create", "create-fill"):
+        with pytest.raises(CreationAmbiguous):
+            run_stage(stage, **paths(run_dir))
     assert incluirs(server) == 1 and len(dedicated) == 1  # refused before any login
+
+
+def test_an_mcp_creation_without_an_answer_is_ambiguous_on_the_first_answer(server, mcp, dedicated):
+    server.fault(INCLUIR, "lose_after")
+    pje_server._fill_job("run1", "create-fill")
+    assert pje_server.fill_errors[("", "run1")].startswith("[filing_creation_ambiguous]")
+    assert "retryable=false" in pje_server.fill_errors[("", "run1")]
+    with pytest.raises(Exception, match=r"\[filing_creation_ambiguous\]"):
+        pje_server._start_fill("run1", "create-fill")
+    assert incluirs(server) == 1 and len(dedicated) == 1
 
 
 # -- the MCP server: the pooled session is never opened for a creation ----------------------------------------------
@@ -297,7 +316,9 @@ def adapter_offering(server, artifacts, offered):
     )
 
 
-@pytest.mark.parametrize("offered", ["borrowed", "restored-from-cache", "used-by-a-draft-conversation"])
+@pytest.mark.parametrize(
+    "offered", ["borrowed", "restored-from-cache", "used-by-a-draft-conversation", "used-by-a-pending-search"]
+)
 def test_a_session_that_is_not_a_new_login_is_never_promoted_and_nothing_is_reserved(server, artifacts, offered):
     session = server.session()
     if offered == "restored-from-cache":
@@ -307,6 +328,8 @@ def test_a_session_that_is_not_a_new_login_is_never_promoted_and_nothing_is_rese
     if offered == "borrowed":
         with adapter.transport() as t:  # the run's own (or a pooled) session
             t.get(t.register_url)
+    elif offered == "used-by-a-pending-search":
+        run_stage("pending-search", name=AUTHOR, session=session)  # a transport of its own, not the adapter's
     elif offered == "used-by-a-draft-conversation":
         with ExitStack() as stack:
             adapter._fresh_transport(stack, "refused").get(adapter.portal.url("Processo/cadastrar.seam"))
@@ -316,3 +339,135 @@ def test_a_session_that_is_not_a_new_login_is_never_promoted_and_nothing_is_rese
     with pytest.raises(FilingNeedsHuman):
         adapter.run(adapter.plan(make_spec(artifacts)), context)
     assert ("reserve",) not in context.events and len(server.requests) == sent and incluirs(server) == 0
+
+
+# -- a creation stopped before its reservation keeps its run ---------------------------------------------------------
+
+
+def busy_slots(monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()  # every login slot of the server is busy
+    monkeypatch.setattr(session_pool, "_login_slots", slots)
+    monkeypatch.setenv("JURISYNC_LOGIN_WAIT_SECONDS", "0.1")
+    return slots
+
+
+def started(run_id, stage):
+    answer = pje_server._start_fill(run_id, stage)
+    pje_server.fill_jobs[("", run_id)].join(60)
+    return answer
+
+
+def test_a_busy_login_then_the_same_run_creates_its_draft_once(server, run_dir, mcp, dedicated, monkeypatch):
+    slots = busy_slots(monkeypatch)
+    assert started("run1", "create-fill")["state"] == "started"
+    assert pje_server.fill_errors[("", "run1")].startswith("[busy]")
+    saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
+    assert not saved.get("creating") and not saved.get("draftId")  # nothing reserved: the run stays usable
+    slots.release()  # the slot is free again
+    assert started("run1", "create-fill")["state"] == "started"
+    assert ("", "run1") not in pje_server.fill_errors
+    saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
+    assert saved["draftId"] and saved["status"] == "complete"
+    assert incluirs(server) == 1 and len(dedicated) == 1
+    with pytest.raises(Exception, match="already has a draft"):
+        pje_server._start_fill("run1", "create-fill")
+
+
+def test_a_cli_run_refused_before_its_reservation_is_created_again(server, run_dir, cli_pool, dedicated, monkeypatch):
+    slots = busy_slots(monkeypatch)
+    with pytest.raises(JurisyncError, match="ocupados"):
+        run_stage("create-fill", **paths(run_dir))
+    slots.release()
+    result = run_stage("create-fill", **paths(run_dir))
+    assert "verify" in result["completed"] and incluirs(server) == 1 and len(dedicated) == 1
+    with pytest.raises(JurisyncError, match="already has a draft"):
+        run_stage("create", **paths(run_dir))
+
+
+def test_a_run_of_another_office_is_not_created_again(server, run_dir, cli_pool, dedicated, monkeypatch):
+    slots = busy_slots(monkeypatch)
+    with pytest.raises(JurisyncError):
+        run_stage("create", **paths(run_dir))
+    slots.release()
+    saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
+    (run_dir / "checkpoint.json").write_text(json.dumps({**saved, "tenant": "outro-escritorio"}), encoding="utf-8")
+    with pytest.raises(JurisyncError, match="outro portal ou escritório"):
+        run_stage("create", **paths(run_dir))
+    assert dedicated == [] and incluirs(server) == 0
+
+
+# -- the wait after a refused login reaches the status and the command line ----------------------------------------
+
+
+def test_the_status_of_a_refused_creation_says_how_long_to_wait(server, mcp, dedicated):
+    pool, _ = mcp
+    refused_once(pool)
+    pje_server._fill_job("run1", "create-fill")
+    kept = pje_server.fill_errors[("", "run1")]
+    assert kept.startswith("[credentials_refused]") and "Próximo passo: aguarde" in kept
+    status = pje_server._draft_stage("PJe draft status", "status", "run1")["result"]
+    assert "[credentials_refused]" in status["error"] and "aguarde" in status["error"]
+    assert dedicated == [] and server.requests == []
+
+
+def test_the_command_line_says_how_long_to_wait(server, run_dir, cli_pool, dedicated, monkeypatch, capsys):
+    refused_once(cli_pool)
+    monkeypatch.setattr(
+        sys, "argv", ["filing", "--stage", "create", "--payload", paths(run_dir)["payload_path"], "--checkpoint",
+                      paths(run_dir)["checkpoint_path"]],
+    )  # fmt: skip
+    monkeypatch.setattr(run_module, "load_env_file", lambda *args: None)
+    monkeypatch.setattr(run_module, "enable_request_logging", lambda: None)
+    with pytest.raises(SystemExit) as stopped:
+        run_module.main()
+    assert stopped.value.code == 1
+    printed = capsys.readouterr().err
+    assert "[credentials_refused]" in printed and "Próximo passo: aguarde" in printed
+    assert dedicated == [] and server.requests == []
+
+
+# -- a login that cannot read its configuration is not "not configured" ---------------------------------------------
+
+
+def opener_raising(error):
+    def opened(portal):
+        raise error
+
+    return opened
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "hint"),
+    [
+        (PortalNotAllowed("No login is configured for trf5-1g"), "not_configured", "login configurado"),
+        (certificate.CertificateUnreadable("wrong PIN"), "certificate_unreadable", "PIN"),
+        (ValueError("bad authenticator secret"), "unexpected", "autenticador"),
+    ],
+    ids=["portal-not-served", "a1-wrong-pin", "other-unreadable-setting"],
+)
+def test_a_login_that_cannot_start_says_why_and_sends_nothing(server, artifacts, error, code, hint):
+    adapter = PjeFilingAdapter(
+        TRF5, opener_raising(error), StoredArtifacts(artifacts), fresh_sessions=opener_raising(error)
+    )
+    context = MemoryContext()
+    with pytest.raises(JurisyncError) as raised:
+        adapter.run(adapter.plan(make_spec(artifacts)), context)
+    assert raised.value.code == code and hint in f"{raised.value} {raised.value.next_step}"
+    assert ("reserve",) not in context.events and server.requests == []
+
+
+def test_only_portals_the_office_logs_in_to_are_refused_as_such():
+    pool = SessionPool(login=mock.Mock(), refresh=lambda portal, session: session, close=lambda session: None)
+    pool.only(["trf1-1g"])
+    with pytest.raises(PortalNotAllowed) as raised:
+        pool.fresh_login("trf5-1g")
+    assert isinstance(raised.value, ValueError)  # the callers that caught ValueError still do
+
+
+def test_an_a1_that_does_not_open_with_its_pin_is_its_own_error(tmp_path):
+    broken = tmp_path / "certificado-ficticio.p12"
+    broken.write_bytes(b"not a pkcs12 file")
+    with pytest.raises(certificate.CertificateUnreadable) as raised:
+        certificate.load_a1(broken, "0000")
+    assert isinstance(raised.value, ValueError) and "certificado-ficticio" not in str(raised.value)

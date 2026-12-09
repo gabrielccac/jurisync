@@ -8,6 +8,7 @@ import json
 import pytest
 
 from jurisync.connectors.pje.filing import run_stage
+from jurisync.connectors.pje.filing.local import CreationAmbiguous
 from tests.connectors.pje.filing_support import AUTHOR, AUTHOR_CPF, LAWYER, make_server
 
 
@@ -51,8 +52,9 @@ def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
     server = make_server()
     server.fault("act:w_incluir", "lose_after")
     payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
-    with pytest.raises(Exception, match="não respondeu"):
+    with pytest.raises(CreationAmbiguous, match="não respondeu") as raised:  # said at once, never "try again"
         run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    assert raised.value.code == "filing_creation_ambiguous" and not raised.value.retryable
     saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
     assert saved["creating"] is True and "draftId" not in saved
     with pytest.raises(Exception, match="nova execução|ficou sem resposta|já tem"):

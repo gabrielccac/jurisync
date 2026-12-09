@@ -9,7 +9,8 @@ A session idle longer than ``revalidate_after`` seconds is checked with
 Waiting is bounded: a call gives up after ``JURISYNC_SESSION_WAIT_SECONDS`` waiting for the same office's call on the
 portal, and after ``JURISYNC_LOGIN_WAIT_SECONDS`` waiting for a login slot, with ``SessionBusy`` instead of hanging.
 
-Logins are the expensive, risky step: at most ``JURISYNC_MAX_LOGINS`` run at once in the process. After a portal
+Logins are the expensive, risky step: at most ``JURISYNC_MAX_LOGINS`` run at once in the process, and one at a time per
+office and portal (in every pool), the wait below checked again once that turn is had. After a portal
 refuses a login, the next attempt with the same credentials waits a short, growing time that depends on what was
 refused and on the portal (``core.login_refusals``): a few wrong passwords lock the account, so the pool never sends
 them one after the other, and it never stops trying for good either. Sessions unused for ``idle_ttl`` seconds are closed
@@ -55,6 +56,10 @@ REFUSALS = (
     "blocked",
 )
 REASONS = (*REFUSALS, "captcha", "code_required", "code_expired", "portal_unavailable", "login_missing", "unexpected")
+
+
+class PortalNotAllowed(ValueError):
+    """The account has no login configured for this portal (``SessionPool.only``); nothing was sent."""
 
 
 class SessionBusy(RuntimeError):
@@ -229,6 +234,9 @@ def waits(now: float | None = None) -> list[dict[str, str | int]]:
 
 _login_slots = None
 _login_slots_guard = threading.Lock()
+# One login at a time per (tenant, portal), across every pool: an attempt queued behind one the portal refuses sees
+# that refusal before it sends anything. Apart from the pools' session locks, which a running call may hold.
+_turns: dict[tuple[str, str], threading.Lock] = {}
 
 
 def login_slots() -> threading.BoundedSemaphore:
@@ -354,40 +362,63 @@ class SessionPool[S]:
         if held:
             raise LoginFailed(f"{portal}: the kept session is gone; no new login while it is kept")
         if self._only is not None and portal not in self._only:
-            raise ValueError(
+            raise PortalNotAllowed(
                 f"No login is configured for {portal} on this account; configured: {', '.join(self._only)}"
             )
 
     def _new_login(self, key: tuple[str, str], portal: str, login: Callable[[str], S] | None = None) -> S:
         self._require_login_allowed(key, portal)
-        kept = require_login_due(portal, self._wall_clock())
-        with self._login_attempt(portal):
-            try:
-                value = (login or self._login)(portal)
-            except LoginRejected as error:
-                record_login_refusal(portal, error, self._wall_clock())
-                raise
+        require_login_due(portal, self._wall_clock())  # a wait not over yet never queues for a slot
+        with self._login_turn(portal):
+            # Checked again with the turn held: an attempt queued meanwhile may have been refused.
+            kept = require_login_due(portal, self._wall_clock())
+            with self._counted(portal):
+                try:
+                    value = (login or self._login)(portal)
+                except LoginRejected as error:
+                    record_login_refusal(portal, error, self._wall_clock())
+                    raise
             if kept is not None:
                 _ledger("clear", *key)
             return value
 
     @contextmanager
-    def _login_attempt(self, portal: str) -> Iterator[None]:
-        slots = login_slots()
-        if not slots.acquire(timeout=self._wait(self._login_wait, "JURISYNC_LOGIN_WAIT_SECONDS", DEFAULT_LOGIN_WAIT)):
-            raise SessionBusy(f"{portal}: every login slot of the server stayed busy; try again in a few minutes")
+    def _login_turn(self, portal: str) -> Iterator[None]:
+        """This office's turn to log in to the portal (one at a time, in every pool), then a login slot of the
+        process; ``SessionBusy`` when either is not had within the login wait."""
+        wait = self._wait(self._login_wait, "JURISYNC_LOGIN_WAIT_SECONDS", DEFAULT_LOGIN_WAIT)
+        deadline = time.monotonic() + wait
+        with _login_slots_guard:
+            turn = _turns.setdefault((credentials.tenant(), portal), threading.Lock())
+        if not turn.acquire(timeout=wait):
+            raise SessionBusy(f"{portal}: another login of this office on the portal is still running; try again soon")
         try:
-            began = time.monotonic()
+            slots = login_slots()
+            if not slots.acquire(timeout=max(0, deadline - time.monotonic())):
+                raise SessionBusy(f"{portal}: every login slot of the server stayed busy; try again in a few minutes")
             try:
-                service.count_login()
                 yield
-            except Exception as error:
-                _report_login(portal, error, began)
-                raise
-            else:
-                _report_login(portal, None, began)
+            finally:
+                slots.release()
         finally:
-            slots.release()
+            turn.release()
+
+    @contextmanager
+    def _counted(self, portal: str) -> Iterator[None]:
+        began = time.monotonic()
+        try:
+            service.count_login()
+            yield
+        except Exception as error:
+            _report_login(portal, error, began)
+            raise
+        else:
+            _report_login(portal, None, began)
+
+    @contextmanager
+    def _login_attempt(self, portal: str) -> Iterator[None]:
+        with self._login_turn(portal), self._counted(portal):
+            yield
 
     def complete_login(self, portal: str, finish: Callable[[], S]) -> None:
         """Keep a session authenticated by a second step. ``finish`` owns the challenge and its refusal accounting."""

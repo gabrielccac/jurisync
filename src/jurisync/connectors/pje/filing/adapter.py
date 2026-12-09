@@ -23,12 +23,13 @@ from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from jurisync import portals
-from jurisync.connectors.pje.auth.record import certificate_holder, login_record
+from jurisync.connectors.pje.auth.record import certificate_holder
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
+from jurisync.connectors.pje.filing.local import CreationAmbiguous
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch
 from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, remote_classification
 from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, PartiesStep
@@ -43,8 +44,10 @@ from jurisync.connectors.pje.filing.transport import (
     PjeTransport,
     ReadOnlyViolation,
     has_draft_flow,
+    is_new_login,
 )
 from jurisync.core.artifacts import ArtifactStore
+from jurisync.core.certificate import CertificateUnreadable
 from jurisync.core.errors import (
     LOGIN,
     InputError,
@@ -63,15 +66,17 @@ from jurisync.core.filing import (
     FilingSpec,
     PreparationContext,
 )
-from jurisync.core.session_pool import LoginFailed, SessionBusy, SessionExpired
+from jurisync.core.session_pool import LoginFailed, PortalNotAllowed, SessionBusy, SessionExpired
 from jurisync.portals import Portal
 
 log = logging.getLogger(__name__)
 
 SessionOpener = Callable[[Portal], AbstractContextManager[Any]]
 Status = Literal["verified", "missing", "needs_review", "inconclusive"]
-# Set on every session a draft conversation ran on (the run's own or a fresh one): it is never offered as fresh again.
-USED = "_jurisync_draft_session"
+CERTIFICATE_STEP = "não repita; confira o arquivo do certificado A1 e o PIN configurados e a validade do certificado."
+LOGIN_UNREADABLE_STEP = (
+    "não repita; confira o login configurado deste portal (o arquivo do certificado A1 e o PIN, ou o autenticador)."
+)
 BUSY_STEP = "todos os logins do servidor estão em uso; tente de novo em alguns minutos."
 
 
@@ -219,22 +224,20 @@ class PjeFilingAdapter:
         """A transport on a session of the portal. A login that does not go through keeps its reason as the code."""
         with ExitStack() as stack:
             session = _opened(stack, self._sessions, self.portal)
-            _mark_used(session)
             yield PjeTransport(self.portal, session, sleep=self._sleep)
 
     def _fresh_transport(self, stack: ExitStack, refused: str) -> PjeTransport:
         """A transport on a new login with no draft selected; ``refused`` when this adapter cannot open one.
 
-        Only a session a login has just made qualifies: one restored from the cookie cache (it records no login) or
-        one any draft conversation already ran on (the run's own, borrowed from a pool, or an earlier fresh one) is
-        refused before anything is sent, so before any reservation."""
+        Only a session a login has just made qualifies (``is_new_login``): one restored from the cookie cache (it
+        records no login) or one any transport already ran on (the run's own, borrowed from a pool, a search's, or an
+        earlier fresh one) is refused before anything is sent, so before any reservation."""
         if self._fresh_sessions is None:
             raise FilingNeedsHuman(refused)
         session = _opened(stack, self._fresh_sessions, self.portal)
-        if login_record(session) is None or getattr(session, USED, False):
+        if not is_new_login(session):
             log.info("PJe draft: the session offered as new was not a new login; nothing was sent")
             raise FilingNeedsHuman(refused)
-        _mark_used(session)
         return PjeTransport(self.portal, session, sleep=self._sleep, fresh=True)
 
     def manifest(self, plan: DraftPlan) -> DocumentManifest:
@@ -337,15 +340,31 @@ class PjeFilingAdapter:
         and bound right after it, with Incluir's own link as the job's locator when that link has the shape of one
         (``locator_shape``), in one write. TRF5's Incluir link carries no ``ca`` token (live run 12/2026); it is kept
         all the same. The rest of the run goes on in this same conversation.
+
+        Anything that stops the creation once the reservation is made and before the draft is bound (a lost answer to
+        Incluir among them) is ``CreationAmbiguous`` at once: the draft may exist, so it is never repeated.
         """
+        reserved = False
+
+        def reserve() -> None:
+            nonlocal reserved
+            context.reserve_remote_creation()
+            reserved = True
+
         context.emit_event("create_draft", "creating")
-        draft = ClassificationStep(t).create(
-            plan.classification,
-            reserve=context.reserve_remote_creation,
-            bind=lambda draft_id, url: context.bind_remote_draft(
-                draft_id, locator=url if locator_shape(t, url, draft_id) else None
-            ),
-        )
+        try:
+            draft = ClassificationStep(t).create(
+                plan.classification,
+                reserve=reserve,
+                bind=lambda draft_id, url: context.bind_remote_draft(
+                    draft_id, locator=url if locator_shape(t, url, draft_id) else None
+                ),
+            )
+        except Exception as error:
+            if not reserved or context.remote_draft_id is not None or isinstance(error, CreationAmbiguous):
+                raise
+            diagnostics.stopped(log, "PJe draft creation unanswered", error)
+            raise CreationAmbiguous("O PJe não respondeu à criação do rascunho; ele pode ter sido criado.") from None
         context.emit_event("create_draft", "item_done", item_ref="draft-01")
         t.open_draft(draft)
         return draft
@@ -685,17 +704,26 @@ def _opened(stack: ExitStack, opener: SessionOpener, portal: Portal) -> Any:
         raise PortalUnavailable(
             "Os logins do servidor estão ocupados; nada foi enviado.", code="busy", next_step=BUSY_STEP
         ) from None
-    except ValueError:
-        # ``SessionPool.only``: the office has no login configured for this portal.
+    except CertificateUnreadable:
+        log.info("PJe login for the draft: the A1 certificate could not be opened with its PIN")
+        raise NotConfigured(
+            "O certificado A1 configurado não abriu com o PIN; nada foi enviado ao portal.",
+            code="certificate_unreadable",
+            next_step=CERTIFICATE_STEP,
+        ) from None
+    except PortalNotAllowed:
         log.info("PJe login for the draft refused: no login configured for the portal")
         raise NotConfigured("O escritório não tem login configurado neste portal; nada foi enviado.") from None
-
-
-def _mark_used(session: Any) -> None:
-    try:
-        setattr(session, USED, True)
-    except (AttributeError, TypeError):
-        pass  # an object that takes no attribute keeps no login record either: never taken as fresh
+    except ValueError as error:
+        # The login could not read what is configured for it (an authenticator secret, a file): not a refusal by
+        # the portal, and not a missing login either. Its text may name a file: only the class is logged.
+        diagnostics.stopped(log, "PJe login for the draft could not read its configuration", error)
+        raise PortalError(
+            "O login configurado não pôde ser lido; nada foi enviado ao portal.",
+            code="unexpected",
+            next_step=LOGIN_UNREADABLE_STEP,
+            actor="operator",
+        ) from None
 
 
 def is_certificate_holder(row: PartyRow, holder: str | None) -> bool:

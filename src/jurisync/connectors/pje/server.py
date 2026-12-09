@@ -19,6 +19,7 @@ from jurisync.connectors.pje.acervo import read_acervo
 from jurisync.connectors.pje.audiencias import read_pauta
 from jurisync.connectors.pje.auth.sessions import auth_method, is_authenticated
 from jurisync.connectors.pje.filing import diagnostics as filing_diagnostics
+from jurisync.connectors.pje.filing.local import CreationAmbiguous
 from jurisync.connectors.pje.inbox import bucket_situation, read_counters, read_inbox
 from jurisync.connectors.pje.parsers import iso_pt, parties_of_sides, party_entries
 from jurisync.connectors.pje.process import (
@@ -29,7 +30,7 @@ from jurisync.connectors.pje.process import (
     require_own_number,
 )
 from jurisync.connectors.pje.push import read_push
-from jurisync.core import a3, calls, certificate, ciencia, credentials, intimacao, remoteid
+from jurisync.core import a3, calls, certificate, ciencia, credentials, errors, intimacao, remoteid
 from jurisync.core.documents import validate_document_ids
 from jurisync.core.errors import InputError, JurisyncError, NotFound, WritesDisabled
 from jurisync.core.mcp import (
@@ -252,12 +253,16 @@ def _job_key(run_id):
     return (credentials.tenant(), run_id)
 
 
+MAX_BACKGROUND_ERROR = 800
+
+
 def _background_error(error: BaseException) -> str:
-    """What a background fill keeps for pje_get_draft_status: the code and fixed text of an anticipated error, or a
-    fixed line with a reference for anything else. Its text and traceback are never logged (they may name a file or a
-    party); the log gets its class, and in the local diagnostic mode its code locations (``filing.diagnostics``)."""
-    if isinstance(error, JurisyncError):
-        return f"[{error.code}] {sanitize_diagnostics(str(error))[:240]}"
+    """What a background fill keeps for pje_get_draft_status: an anticipated error as the core renders it (code, fixed
+    text and next step, e.g. until when a refused login waits), sanitized and bounded, or a fixed line with a
+    reference for anything else. Its text and traceback are never logged (they may name a file or a party); the log
+    gets its class, and in the local diagnostic mode its code locations (``filing.diagnostics``)."""
+    if isinstance(error, JurisyncError) and (problem := errors.describe(error)) is not None:
+        return errors.render("PJe draft", problem, sanitize_diagnostics)[:MAX_BACKGROUND_ERROR]
     ref = calls.current() or calls.new_id()
     filing_diagnostics.stopped(log, f"background draft fill failed (ref={ref})", error, logging.ERROR)
     return f"[unexpected] A preparação parou por um erro inesperado (ref={ref})."
@@ -295,9 +300,16 @@ def _start_fill(run_id, requested):
     payload, checkpoint = draft_paths(run_id)
     with tool_errors("PJe draft"):
         filing.validate_fill_payload(json.loads(payload.read_text(encoding="utf-8")))
-        if stage == "create-fill" and checkpoint.exists():
+        # A checkpoint whose creation never got as far as the reservation (a login that did not go through, a busy
+        # login slot) is created again in the same run; the run itself checks its office, portal and documents.
+        saved = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.exists() else {}
+        if stage == "create-fill" and saved.get("draftId"):
             raise tool_error("PJe draft", InputError("This run already has a draft; use stage fill to continue it"))
-        if stage == "fill" and not checkpoint.exists():
+        if saved.get("creating") and not saved.get("draftId"):
+            raise tool_error(
+                "PJe draft", CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
+            )
+        if stage == "fill" and not saved.get("draftId"):
             raise tool_error("PJe draft", InputError("This run has no draft yet; use stage create-fill"))
     fill_errors.pop(key, None)
     # A new thread starts with an empty context: carry the caller's credential scope (the office, when hosted).

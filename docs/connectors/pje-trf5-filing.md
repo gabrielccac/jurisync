@@ -42,7 +42,15 @@ Rules the steps keep:
   it, never the run's or the server's pooled session first; a bound draft resumes on the run's session. Only a
   session a login has just made is taken as new: one that records no login (`auth.record`; restored from the cookie
   cache) or that any draft conversation already used is refused before the reservation. The login functions record on
-  the session the method used and, for an A1, its holder's CPF. Without such an opener nothing is created or deleted.
+  the session the method used and, for an A1, its holder's CPF; every session a `PjeTransport` was made on (a
+  search's included) is marked used. A dedicated password login sends its credentials once (no second login after a
+  Keycloak flow error), and any session a failed login opened is closed. Without such an opener nothing is created
+  or deleted.
+- **A creation stopped before its reservation** (a busy login slot, a refused or deferred login) leaves the run
+  usable: `create`/`create-fill` on the same run creates it, once its office, portal and documents are checked under
+  the run's lock. A stop after the reservation and before the draft is bound (a lost answer to Incluir) is
+  `filing_creation_ambiguous` on the first answer, never a retryable error. The status and the CLI keep the error's
+  next step (until when a refused login waits).
 - **Creation.** **Incluir** is pressed only in a new login where no draft page nor Não Protocolados was requested.
   That conversation can show only the draft its Incluir created, so its page is taken as that draft
   (`PjeTransport.born_of`), even without `ca`, until the author's CPF search finds its row; any other conversation

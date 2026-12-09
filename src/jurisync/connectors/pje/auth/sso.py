@@ -87,16 +87,17 @@ def _sso_page(session, app_url):
     return response
 
 
-def login_session(username, password, account, app_url=None, expected_app_host=None, portal=None):
+def login_session(username, password, account, app_url=None, expected_app_host=None, portal=None, *, retry_flow=True):
     """Password + TOTP login through the PDPJ SSO.
 
     A Keycloak flow error at the credential step (no OTP form, nothing refused) gets one fresh attempt on a new
-    session; a refusal, a WAF page or a second flow error is raised as is.
+    session, unless ``retry_flow`` is False (a dedicated login under the pool's rules sends the credentials once); a
+    refusal, a WAF page or a second flow error is raised as is. A session that did not log in is closed.
     """
     try:
         return _login_once(username, password, account, app_url, expected_app_host, portal)
     except LoginFailed as error:
-        if not getattr(error, "flow_error", False):
+        if not (retry_flow and getattr(error, "flow_error", False)):
             raise
         log.info("PJe SSO interrupted the login flow (%s); one fresh attempt", error)
     try:
@@ -108,10 +109,21 @@ def login_session(username, password, account, app_url=None, expected_app_host=N
 
 
 def _login_once(username, password, account, app_url, expected_app_host, portal):
+    session = requests.Session()
+    try:
+        return _login_on(session, username, password, account, app_url, expected_app_host, portal)
+    except BaseException:
+        try:
+            session.close()
+        except Exception:
+            log.debug("closing a failed login session failed", exc_info=True)  # the login's own error matters
+        raise
+
+
+def _login_on(session, username, password, account, app_url, expected_app_host, portal):
     config = portals.pje(portal or "trf1-2g")
     app_url = app_url or config.login_url
     expected_app_host = expected_app_host or config.host
-    session = requests.Session()
     response = _sso_page(session, app_url)
     form_id = login_form_id(response.text)
     login_url = form_action(response.text, response.url, form_id)

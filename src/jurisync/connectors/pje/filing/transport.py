@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 from curl_cffi.const import CurlHttpVersion
 
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.auth.record import login_record
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.parsing import draft_identity
 from jurisync.connectors.pje.filing.retry import retrying
@@ -49,6 +50,23 @@ class Inconclusive(RuntimeError):
     """PJe showed only part of a list (a paged or partial grid): an absence there proves nothing."""
 
 
+# Set on every session a transport ran on: such a session is never offered as a new login again.
+USED = "_jurisync_draft_session"
+
+
+def is_new_login(session: Any) -> bool:
+    """Whether ``session`` is one a login has just made and no transport ran on yet: it records its login
+    (``auth.record``; a session restored from the cookie cache records none) and carries no ``USED`` mark."""
+    return login_record(session) is not None and not getattr(session, USED, False)
+
+
+def mark_used(session: Any) -> None:
+    try:
+        setattr(session, USED, True)
+    except (AttributeError, TypeError):
+        pass  # an object that takes no attribute keeps no login record either: never taken as a new login
+
+
 class DraftMismatch(RuntimeError):
     """The draft page or URL is not the draft bound to the job."""
 
@@ -72,9 +90,13 @@ class PjeTransport:
         self, portal: Portal, session: Any, *, sleep: Callable[[float], None] = time.sleep, fresh: bool = False
     ) -> None:
         """``fresh``: the session is a new login in which no draft was selected yet (only such a conversation may
-        press Incluir, see ``incluir``)."""
+        press Incluir, see ``incluir``); refused when it is not (``is_new_login``). Every session a transport is
+        made on is marked used (``mark_used``), whatever the transport does with it."""
         if not has_draft_flow(portal):
             raise ValueError("This portal has no JSF PJe draft flow")
+        if fresh and not is_new_login(session):
+            raise RuntimeError("Only a new login no transport ran on can start a new draft conversation")
+        mark_used(session)  # None (a transport for URL checks only) takes no mark
         self.portal = portal
         self.session = session
         self.sleep = sleep

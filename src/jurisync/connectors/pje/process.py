@@ -78,8 +78,11 @@ def portal_session(portal, session=None):
         session.close()
 
 
-def authenticate(portal):
-    """A new login with the method assigned to this portal, ignoring and not touching the saved session."""
+def authenticate(portal, *, retry_flow=True):
+    """A new login with the method assigned to this portal, ignoring and not touching the saved session.
+
+    ``retry_flow=False`` sends a password login's credentials once, even after a Keycloak flow error (a dedicated
+    login under the pool's rules: the pool decides whether to try again)."""
     config = portals.pje(portal)
     method = auth_method(portal)
     if method == "a3_totp":
@@ -93,7 +96,7 @@ def authenticate(portal):
 
         session, response = cert_login(portal), None
     else:
-        session, response = _password_login(portal, config)
+        session, response = _password_login(portal, config, retry_flow=retry_flow)
     return session, response
 
 
@@ -102,8 +105,10 @@ def password_login(portal):
     return _password_login(portal, portals.pje(portal))[0]
 
 
-def _password_login(portal, config):
-    session, response = login_session(*credentials(portal), config.login_url, config.host, portal=portal)
+def _password_login(portal, config, *, retry_flow=True):
+    session, response = login_session(
+        *credentials(portal), config.login_url, config.host, portal=portal, retry_flow=retry_flow
+    )
     return record(session, "password_totp"), response
 
 

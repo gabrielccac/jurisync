@@ -94,6 +94,10 @@ def credential_names(prefix: str = "") -> tuple[str, str]:
     return DEFAULT_FILE, DEFAULT_PIN
 
 
+class CertificateUnreadable(ValueError):
+    """The A1 file could not be opened with its PIN (a wrong PIN, or not a PKCS#12 file); nothing was sent anywhere."""
+
+
 def load_a1(
     p12_path: str | Path | None, pin: str | None, *, name: str = DEFAULT_FILE
 ) -> tuple[PrivateKeyTypes, Certificate, list[Certificate]]:
@@ -103,9 +107,14 @@ def load_a1(
     remove_stale_pems()
 
     data = Path(p12_path).read_bytes() if p12_path else credentials.read_file(name)
-    key, cert, chain = pkcs12.load_key_and_certificates(data, (pin or "").encode("utf-8"))
+    try:
+        key, cert, chain = pkcs12.load_key_and_certificates(data, (pin or "").encode("utf-8"))
+    except ValueError:
+        raise CertificateUnreadable(
+            "The A1 file could not be opened with its PIN (wrong PIN or not a PKCS#12 file)"
+        ) from None
     if key is None or cert is None:
-        raise ValueError("A1 file has no private key/certificate (wrong PIN?)")
+        raise CertificateUnreadable("A1 file has no private key/certificate (wrong PIN?)")
     return key, cert, list(chain or [])
 
 
