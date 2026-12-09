@@ -25,13 +25,15 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
+from jurisync import portals
+from jurisync.connectors.pje.filing.profiles import TRF5_1G, PjeFilingProfile, profile_for
 from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing import ArtifactRef, FilingSpec, InitialFilingDraft
 from jurisync.core.filing.models import thaw_json
 
 PHASES = ("create_draft", "subjects", "parties", "characteristics", "documents", "verify")
 FINGERPRINT_VERSION = "pje-draft-v2"
-MAX_DOCUMENT_BYTES = 10_000_000
+MAX_DOCUMENT_BYTES = TRF5_1G.max_document_bytes  # TRF5 1G's, kept for older callers: the portal's is its profile's
 
 Text = Annotated[str, StringConstraints(pattern=r"\S", max_length=300)]
 
@@ -212,10 +214,30 @@ def _routing(spec: InitialFilingDraft) -> Routing:
         raise InputError("O bloco de distribuição do PJe (routing) é inválido.") from None
 
 
-def from_spec(spec: FilingSpec) -> DraftPlan:
-    """The plan of an initial filing; anything PJe's draft flow cannot hold is refused before login."""
+def _profile(portal_key: str, profile: PjeFilingProfile | None) -> PjeFilingProfile:
+    """The spec portal's profile: ``profile`` when the caller holds one (an adapter, for its own portal), else the
+    registered one of a wired JSF PJe portal; anything else is refused before login."""
+    if profile is not None:
+        if profile.portal != portal_key:
+            raise InputError("O protocolo é de outro portal.")
+        return profile
+    from jurisync.connectors.pje.filing.transport import has_draft_flow  # transport imports this module's users
+
+    try:
+        portal = portals.pje(portal_key)
+    except (KeyError, ValueError):
+        raise NotSupported("O rascunho só é preparado em portais do PJe.") from None
+    if not has_draft_flow(portal):
+        raise NotSupported("Este portal do PJe não tem o fluxo de rascunho do Jurisync.")
+    return profile_for(portal_key)
+
+
+def from_spec(spec: FilingSpec, *, profile: PjeFilingProfile | None = None) -> DraftPlan:
+    """The plan of an initial filing; anything PJe's draft flow cannot hold is refused before login, a portal without
+    a filing profile (``profiles.profile_for``) among it. The parties, roles and areas allowed stay TRF5's."""
     if not isinstance(spec, InitialFilingDraft):
         raise NotSupported("No PJe o Jurisync só prepara rascunhos de petição inicial.")
+    profile = _profile(spec.portal, profile)
     routing = _routing(spec)
     active = [party for party in spec.parties if party.pole == "active"]
     if len(active) != 1 or active[0].person_type != "PF":
@@ -270,8 +292,8 @@ def from_spec(spec: FilingSpec) -> DraftPlan:
     ordered = sorted(spec.documents, key=lambda item: item.role != "main")
     documents = []
     for item in ordered:
-        if item.artifact.size_bytes > MAX_DOCUMENT_BYTES:
-            raise InputError("Cada PDF do PJe pode ter até 10 MB.")
+        if item.artifact.size_bytes > profile.max_document_bytes:
+            raise InputError(f"Cada PDF do PJe pode ter até {profile.size_text}.")
         documents.append(DocumentSpec(item.role, item.doc_type, item.description, item.volume or "", item.artifact))
     return DraftPlan(
         portal=spec.portal,

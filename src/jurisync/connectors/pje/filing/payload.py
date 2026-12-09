@@ -25,10 +25,10 @@ from jurisync.connectors.pje.filing.plan import (
     cep_text,
     digits,
 )
+from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, has_profile, profile_for
 from jurisync.connectors.pje.filing.transport import has_draft_flow
+from jurisync.core.errors import InputError
 from jurisync.core.filing import ArtifactRef
-
-MAX_BYTES = 10_000_000
 
 
 def address_cep(address: Any) -> str:
@@ -83,6 +83,8 @@ def classification_of(payload: dict) -> Classification:
 
 
 def payload_portal(payload: dict) -> str:
+    """The payload's portal: a JSF PJe portal with a filing profile (``profiles``), checked before any request. A
+    portal without a profile is ``InputError`` (a ``ValueError``), never run with another portal's values."""
     key = payload.get("portal")
     if not isinstance(key, str):
         raise ValueError("payload.portal is required")
@@ -92,7 +94,15 @@ def payload_portal(payload: dict) -> str:
         raise ValueError("payload.portal is not a PJe portal") from None
     if not has_draft_flow(portal):
         raise ValueError("payload.portal has no PJe draft flow")
+    if not has_profile(key):
+        raise InputError(
+            "O preparo de rascunhos do PJe só atende portais com perfil de protocolo (hoje, o TRF5 1º grau)."
+        )
     return key
+
+
+def payload_profile(payload: dict) -> PjeFilingProfile:
+    return profile_for(payload_portal(payload))
 
 
 def local_documents(payload: dict) -> list[dict]:
@@ -129,8 +139,9 @@ def local_documents(payload: dict) -> list[dict]:
 
 
 def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
-    """Check the payload before any request; ``files`` False skips the local PDFs (a read that does not open them)."""
-    payload_portal(payload)
+    """Check the payload before any request, under its portal's profile (document limit, description rule);
+    ``files`` False skips the local PDFs (a read that does not open them)."""
+    profile = payload_profile(payload)
     payload_subjects(payload)
     author = payload.get("author") or {}
     required = (("authorCpf", payload.get("authorCpf")), ("author.name", author.get("name")))
@@ -144,16 +155,23 @@ def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
     if "characteristics" in payload:
         validate_characteristics(payload["characteristics"])
     for item in local_documents(payload):
-        if item["role"] == "supporting" and not same_description(
-            str(item["description"]), Path(str(item["path"])).name
-        ):
-            # TRF5 stores the file name without .pdf as the description, whatever the row sends (live run, 12/2026).
-            raise ValueError("A supporting document's description must be its file name without .pdf")
+        if item["role"] == "supporting":
+            description = str(item["description"])
+            if profile.supporting_description_mode == "filename_stem":
+                # TRF5 stores the file name without .pdf as the description, whatever the row sends (live run, 12/2026).
+                if not same_description(description, Path(str(item["path"])).name):
+                    raise ValueError("A supporting document's description must be its file name without .pdf")
+            elif not description.strip():
+                raise ValueError("Each supporting document needs a description")
         if not files:
             continue
         source = Path(item["path"]).expanduser()
-        if source.suffix.lower() != ".pdf" or not source.is_file() or source.stat().st_size > MAX_BYTES:
-            raise ValueError("Each document must be an existing PDF of at most 10 MB")
+        if (
+            source.suffix.lower() != ".pdf"
+            or not source.is_file()
+            or source.stat().st_size > profile.max_document_bytes
+        ):
+            raise ValueError(f"Each document must be an existing PDF of at most {profile.size_text}")
 
 
 def _classification(payload: dict) -> Classification:

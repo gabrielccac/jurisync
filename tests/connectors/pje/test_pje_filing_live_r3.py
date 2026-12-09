@@ -162,10 +162,23 @@ def holder_run(server, artifacts, store, method, holder):
         ("certificate_totp", HOLDER_CPF, "ready"),
         ("certificate_totp", None, "needs_human"),
         ("certificate_totp", "99988877766", "needs_human"),
-        ("password_totp", HOLDER_CPF, "needs_human"),
+        # PR B: an e-CPF A3 and a password login whose username is a CPF prove the holder too (auth.record).
+        ("a3_totp", HOLDER_CPF, "ready"),
+        ("a3_totp", None, "needs_human"),
+        ("password_totp", HOLDER_CPF, "ready"),
+        ("password_totp", None, "needs_human"),
         (None, None, "needs_human"),
     ],
-    ids=["a1-holder", "a1-holder-unknown", "another-holder", "password-login", "cached-session"],
+    ids=[
+        "a1-holder",
+        "a1-holder-unknown",
+        "another-holder",
+        "a3-holder",
+        "a3-e-cnpj-or-unknown",
+        "password-cpf-username",
+        "password-other-username",
+        "cached-session",
+    ],
 )
 def test_live_4_the_certificate_holders_row_is_expected_only_when_the_session_proves_it(
     server, artifacts, store, method, holder, state

@@ -253,9 +253,29 @@ def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None
 def _holder(loaded):
     """The e-CPF holder's CPF of the loaded ``(key, cert, chain)``; None when it cannot be read (not proven)."""
     try:
-        return certificate.holder_cpf(loaded[1])
+        return holder_of(loaded[1])
+    except IndexError:
+        return None
+
+
+def holder_of(cert):
+    """The CPF of the e-CPF that signed a login; None for an e-CNPJ (``a3.is_company``: its CNPJ name carries no
+    person) or any certificate whose CPF cannot be read. Only what that certificate proves: never guessed."""
+    try:
+        if cert is None or a3.is_company(cert):
+            return None
+        return certificate.holder_cpf(cert)
     except (AttributeError, IndexError, TypeError, ValueError):
         return None
+
+
+def _token_holder(token):
+    """The e-CPF holder of the A3 that just signed the login: the leaf of its chain (``A3Signer.chain[0]``,
+    ``RemoteIDSigner.chain[0]``). None when the token shows no chain, or the leaf is an e-CNPJ or has no CPF."""
+    chain = getattr(token, "chain", None)
+    if not isinstance(chain, (list, tuple)) or not chain:
+        return None
+    return holder_of(chain[0])
 
 
 def a3_cert_login(portal, session=None, *, signer=None):
@@ -274,7 +294,9 @@ def a3_cert_login(portal, session=None, *, signer=None):
         return found
 
     with a3.held_token(signer) as token:
-        return record(_login(session, config, account, token), "a3_totp")
+        logged = _login(session, config, account, token)
+        # The holder of the certificate that signed this login, in memory only (never in the cookie cache).
+        return record(logged, "a3_totp", _token_holder(token))
 
 
 def _page_shape(response):

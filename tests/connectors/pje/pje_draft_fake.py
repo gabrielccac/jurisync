@@ -145,11 +145,14 @@ class FakePortal:
 
     @pending_page_size.setter
     def pending_page_size(self, size):
-        """A portal whose Não Protocolados pages hold ``size`` rows: the client is told the same capacity."""
-        from jurisync.connectors.pje.filing import pending
+        """A portal whose Não Protocolados pages hold ``size`` rows: its profile, if it has one, says the same."""
+        from dataclasses import replace
+
+        from jurisync.connectors.pje.filing import profiles
 
         self._page_size = size
-        pending.PAGE_CAPACITY[self.portal.key] = size
+        if self.portal.key in profiles.PROFILES:
+            profiles.PROFILES[self.portal.key] = replace(profiles.PROFILES[self.portal.key], page_capacity=size)
 
     def session(self):
         from jurisync.connectors.pje.auth.record import record

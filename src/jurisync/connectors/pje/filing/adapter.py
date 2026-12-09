@@ -23,7 +23,7 @@ from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from jurisync import portals
-from jurisync.connectors.pje.auth.record import certificate_holder
+from jurisync.connectors.pje.auth.record import logged_in_holder
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
@@ -35,6 +35,7 @@ from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, rem
 from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, PartiesStep
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, from_spec
+from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
 from jurisync.connectors.pje.filing.retry import is_transient
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.transport import (
@@ -81,8 +82,9 @@ BUSY_STEP = "todos os logins do servidor estão em uso; tente de novo em alguns 
 
 
 class ArtifactSource(Protocol):
-    def resolve(self, tenant: str, ref: ArtifactRef) -> tuple[str, bytes]:
-        """(stored name, bytes) of the tenant's artifact, checked against ``ref``."""
+    def resolve(self, tenant: str, ref: ArtifactRef, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[str, bytes]:
+        """(stored name, bytes) of the tenant's artifact, checked against ``ref``; at most ``max_bytes`` + 1 bytes
+        are read, so a larger file shows as larger than the limit."""
         ...
 
 
@@ -92,13 +94,15 @@ class StoredArtifacts:
     def __init__(self, store: ArtifactStore) -> None:
         self.store = store
 
-    def resolve(self, tenant: str, ref: ArtifactRef) -> tuple[str, bytes]:
+    def resolve(self, tenant: str, ref: ArtifactRef, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[str, bytes]:
+        """``max_bytes`` is the portal's limit (the adapter passes its profile's): one byte past it is read, so the
+        manifest refuses a larger file instead of uploading a cut one."""
         try:
             artifact, handle = self.store.get(tenant, ref.artifact_id)
         except FileNotFoundError:
             raise NotFound("Um anexo do protocolo não foi encontrado ou expirou.") from None
         with handle:
-            content = handle.read(MAX_DOCUMENT_BYTES + 1)
+            content = handle.read(max_bytes + 1)
         if (artifact.sha256, artifact.size, artifact.pages) != (ref.sha256, ref.size_bytes, ref.pages):
             raise InputError("Um anexo não confere com o conteúdo revisado.")
         return artifact.name, content
@@ -176,24 +180,32 @@ class PjeFilingAdapter:
         *,
         sleep: Callable[[float], None] = time.sleep,
         fresh_sessions: SessionOpener | None = None,
+        profile: PjeFilingProfile | None = None,
     ) -> None:
         """``fresh_sessions`` opens a session with no draft selected yet (a new login like the others): the only kind
         in which a draft is created, reopened by its locator, or its deletion confirmed. Without it, creating and
         deleting are refused before anything is sent, and a reopening is left to a person.
 
-        PJe adds to the active pole, by itself, the lawyer whose A1 logged in (TRF5, live run 12/2026): one ADVOGADO
-        row with that CPF and an OAB is expected there only when the session records that login and that holder
-        (``auth.record``). Otherwise (a password or A3 login, a session restored from the cache) it needs a person."""
+        ``profile`` is the portal's filing profile (``profiles``), by default its registered one: a portal without
+        one is refused here (``NotSupported``), before any session is opened.
+
+        PJe adds to the active pole, by itself, the lawyer who logged in (TRF5, live run 12/2026): one ADVOGADO row
+        with that CPF and an OAB is expected there only when the session records a login that proves that holder's CPF
+        (``auth.record.logged_in_holder``: an e-CPF A1 or A3, or a password login whose username is a CPF). Otherwise
+        (an e-CNPJ, another username, a session restored from the cache) it needs a person."""
         self.portal = portals.pje(portal) if isinstance(portal, str) else portal
         if not has_draft_flow(self.portal):
             raise ValueError("This portal has no JSF PJe draft flow")
+        if profile is not None and profile.portal != self.portal.key:
+            raise ValueError("The filing profile is another portal's")
+        self.profile = profile or profile_for(self.portal.key)
         self._sessions = sessions
         self._fresh_sessions = fresh_sessions
         self._artifacts = artifacts
         self._sleep = sleep
         self.capabilities = FilingCapabilities(
             filing_types=("peticao_inicial",),
-            max_attachment_bytes=MAX_DOCUMENT_BYTES,
+            max_attachment_bytes=self.profile.max_document_bytes,
             kinds=("inicial",),
             modes=("draft_only",),
             supports_draft_delete=True,
@@ -202,7 +214,7 @@ class PjeFilingAdapter:
     # -- core protocols ------------------------------------------------------------------------------------------
 
     def plan(self, spec: FilingSpec) -> DraftPlan:
-        plan = from_spec(spec)
+        plan = from_spec(spec, profile=self.profile)
         if plan.portal != self.portal.key:
             raise InputError("O protocolo é de outro portal.")
         return plan
@@ -244,7 +256,12 @@ class PjeFilingAdapter:
         artifacts = self._artifacts
         if artifacts is None:
             raise InputError("Este uso do adaptador não resolve anexos.")
-        return DocumentManifest.build(plan.documents or (), lambda ref: artifacts.resolve(plan.tenant, ref))
+        limit = self.profile.max_document_bytes
+        return DocumentManifest.build(
+            plan.documents or (),
+            lambda ref: artifacts.resolve(plan.tenant, ref, max_bytes=limit),
+            profile=self.profile,
+        )
 
     def run(
         self,
@@ -326,10 +343,10 @@ class PjeFilingAdapter:
 
     def _check_classification(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef) -> None:
         """A draft bound before this run must show the reviewed area, jurisdiction and class before any write."""
-        shown = remote_classification(t.open_tab(draft, "form"))  # the "Dados iniciais" tab
+        shown = self._shown_classification(t, draft)  # the "Dados iniciais" tab
         if shown is None:
             raise Inconclusive("PJe did not show the draft's classification")
-        if shown != _classification_labels(plan):
+        if shown != self._classification_labels(plan):
             raise FilingNeedsHuman("A classificação do rascunho no PJe não é a do protocolo revisado.")
 
     def _create(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> DraftRef:
@@ -353,7 +370,7 @@ class PjeFilingAdapter:
 
         context.emit_event("create_draft", "creating")
         try:
-            draft = ClassificationStep(t).create(
+            draft = ClassificationStep(t, profile=self.profile).create(
                 plan.classification,
                 reserve=reserve,
                 bind=lambda draft_id, url: context.bind_remote_draft(
@@ -382,7 +399,7 @@ class PjeFilingAdapter:
         remote = context.remote_draft_id
         assert remote is not None  # only a bound run resumes
         t.bind(remote)
-        draft = PendingStep(t).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
+        draft = PendingStep(t, profile=self.profile).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
         if draft is not None:
             t.open_draft(draft)
             return draft, t
@@ -411,7 +428,7 @@ class PjeFilingAdapter:
         try:
             draft = t.draft_ref(locator, remote, issued=carries_token(t, locator))
             t.open_draft(draft)
-            if remote_classification(t.open_tab(draft, "form")) != _classification_labels(plan):
+            if self._shown_classification(t, draft) != self._classification_labels(plan):
                 raise DraftMismatch("The page the locator opened does not show the draft's classification")
         except (DraftMismatch, Inconclusive):
             raise FilingNeedsHuman(refused) from None
@@ -528,6 +545,14 @@ class PjeFilingAdapter:
 
     # -- read-only verification ----------------------------------------------------------------------------------
 
+    def _shown_classification(self, t: PjeTransport, draft: DraftRef) -> dict[str, str] | None:
+        """What the draft's "Dados iniciais" tab shows in the profile's combos."""
+        return remote_classification(t.open_tab(draft, "form"), self.profile.remote_combos)
+
+    def _classification_labels(self, plan: DraftPlan) -> dict[str, str]:
+        """The reviewed choice of each of the profile's combos, keyed as ``remote_classification`` keys them."""
+        return {attribute: getattr(plan.classification, attribute) for attribute, _ in self.profile.remote_combos}
+
     def inspect(
         self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, manifest: DocumentManifest | None
     ) -> Inspection:
@@ -543,16 +568,19 @@ class PjeFilingAdapter:
     ) -> Inspection:
         """Every area compared whole: what the spec asks for, nothing else, from grids read entirely."""
         try:
-            listed: Status = (
-                "verified" if PendingStep(t).find(draft.id, cpf=plan.author.cpf, name=plan.author.name) else "missing"
-            )
+            found_row = PendingStep(t, profile=self.profile).find(draft.id, cpf=plan.author.cpf, name=plan.author.name)
+            listed: Status = "verified" if found_row else "missing"
         except Inconclusive:
             listed = "inconclusive"
         except DraftMismatch:
             listed = "needs_review"
-        shown = remote_classification(t.open_tab(draft, "form"))
+        shown = self._shown_classification(t, draft)
         classification: Status = (
-            "inconclusive" if shown is None else "verified" if shown == _classification_labels(plan) else "needs_review"
+            "inconclusive"
+            if shown is None
+            else "verified"
+            if shown == self._classification_labels(plan)
+            else "needs_review"
         )
         codes, complete = SubjectsStep(t).read(draft)
         wanted = {subject.code for subject in plan.subjects}
@@ -612,8 +640,8 @@ class PjeFilingAdapter:
             claimed = [sum(test(row) for row in grid.rows) for test in expected]
             extra = [row for row in grid.rows if not any(test(row) for test in expected)]
             if grid is active:
-                # The certificate holder PJe added by itself: one row at most, and only when the holder is known.
-                holder = [row for row in extra if is_certificate_holder(row, certificate_holder(t.session))]
+                # The lawyer PJe added by itself: one row at most, and only when the login proved the holder's CPF.
+                holder = [row for row in extra if is_certificate_holder(row, logged_in_holder(t.session))]
                 extra = [row for row in extra if row not in holder] + holder[1:]
             found.append(
                 "needs_review"
@@ -669,7 +697,7 @@ class PjeFilingAdapter:
 
         try:
             with self.transport() as t:
-                step = PendingStep(t)
+                step = PendingStep(t, profile=self.profile)
                 step.delete(draft_id, name=name, cpf=cpf, gone=gone if self._fresh_sessions is not None else None)
         except FilingRejected:
             raise
@@ -727,17 +755,9 @@ def _opened(stack: ExitStack, opener: SessionOpener, portal: Portal) -> Any:
 
 
 def is_certificate_holder(row: PartyRow, holder: str | None) -> bool:
-    """The active-pole row PJe adds for the lawyer whose A1 logged in: an attorney's role, that lawyer's CPF and an
-    OAB. Without a known holder no row is."""
+    """The active-pole row PJe adds for the lawyer who logged in: an attorney's role, that lawyer's CPF and an OAB.
+    Without a proven holder (``auth.record.logged_in_holder``) no row is."""
     return holder is not None and row.role in ATTORNEY_ROLES and row.tax_id == holder and bool(row.oab)
-
-
-def _classification_labels(plan: DraftPlan) -> dict[str, str]:
-    return {
-        "area": plan.classification.area,
-        "jurisdiction": plan.classification.jurisdiction,
-        "judicial_class": plan.classification.judicial_class,
-    }
 
 
 def locator_shape(t: PjeTransport, url: str, draft_id: str) -> bool:

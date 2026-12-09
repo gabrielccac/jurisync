@@ -22,10 +22,10 @@ from tests.connectors.pje.filing_support import (
 
 @pytest.fixture(autouse=True)
 def page_capacity(monkeypatch):
-    # The fake portal sets the client's page capacity to its own page size; undone after each test.
-    from jurisync.connectors.pje.filing import pending
+    # The fake portal sets its profile's page capacity to its own page size; undone after each test.
+    from jurisync.connectors.pje.filing import profiles
 
-    monkeypatch.setattr(pending, "PAGE_CAPACITY", dict(pending.PAGE_CAPACITY))
+    monkeypatch.setattr(profiles, "PROFILES", dict(profiles.PROFILES))
 
 
 @pytest.fixture(autouse=True)

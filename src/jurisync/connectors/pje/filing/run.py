@@ -4,7 +4,9 @@ A run's ``payload.json`` becomes a ``DraftPlan`` (its PDFs hashed and stored onc
 its ``checkpoint.json`` is the ``PreparationContext`` (``local.CheckpointContext``). ``create-fill`` and ``fill`` run
 every phase, skip the ones recorded with the same fingerprint, reopen any the draft no longer satisfies and end with
 the read-only verification; a single stage runs only the part it names and records nothing. Writes are for
-``WRITE_PORTALS``; the run-less searches (``pending-search``, ``delete-draft``) use ``DEFAULT_PORTAL``.
+``WRITE_PORTALS`` (the portals with a filing profile, ``profiles``). The run-less stages (``pending-search``,
+``delete-draft``) take their portal explicitly (``portal``, ``--portal``), ``DEFAULT_PORTAL`` when none is named, and
+check it before any session is opened.
 """
 
 import argparse
@@ -46,10 +48,11 @@ from jurisync.connectors.pje.filing.payload import (
 )
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import DraftPlan
+from jurisync.connectors.pje.filing.profiles import profile_for, supported_portals
 from jurisync.connectors.pje.filing.status import pje_check, run_status
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
-from jurisync.connectors.pje.filing.transport import PjeTransport
+from jurisync.connectors.pje.filing.transport import PjeTransport, has_draft_flow
 from jurisync.connectors.pje.process import authenticate
 from jurisync.core import credentials, errors, file_lock
 from jurisync.core.errors import InputError, JurisyncError, NotFound
@@ -60,7 +63,7 @@ from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.paths import REPO_ROOT
 
-# The portal of the searches that have no run (and so no payload naming one).
+# The portal of the run-less stages when the caller names none (the only one they served before ``portal``).
 DEFAULT_PORTAL = "trf5-1g"
 
 STAGES = (
@@ -126,7 +129,9 @@ logins = SessionPool(
 )
 
 
-WRITE_PORTALS = frozenset({"trf5-1g"})  # the portals whose drafts the local tools may write
+WRITE_PORTALS = supported_portals()  # the portals whose drafts the local tools may write: those with a profile
+# The stages with no run (and so no payload naming the portal): the caller names it, or DEFAULT_PORTAL is used.
+RUNLESS_STAGES = frozenset({"pending-search", "delete-draft"})
 # A single stage runs the part of a phase it names; it records no phase and never marks the run complete.
 STAGE_SCOPE: dict[str, tuple[str, frozenset[str] | None]] = {
     "subject": ("subjects", None),
@@ -184,17 +189,45 @@ def fresh_opener(pool: SessionPool) -> SessionOpener:
     return opened
 
 
-def preflight(stage: str, payload_path: str | None, checkpoint_path: str | None) -> str | None:
+def draft_portal(stage: str, portal: str | None) -> str:
+    """The portal of a run-less stage (``RUNLESS_STAGES``): ``portal``, else ``DEFAULT_PORTAL``. It must be a JSF PJe
+    portal with a filing profile, and one of ``WRITE_PORTALS`` for a deletion; checked before any session is opened.
+    A portal without a profile is ``NotSupported``, never searched with another portal's page capacity."""
+    key = DEFAULT_PORTAL if portal is None else portal  # an empty key is refused below, never taken as the default
+    try:
+        config = portals.pje(key)
+    except (KeyError, ValueError):
+        raise InputError("O portal informado não é um portal do PJe; nada foi enviado.") from None
+    if stage == "delete-draft" and key not in WRITE_PORTALS:
+        raise InputError("A exclusão de rascunhos só atende os portais com perfil de protocolo (hoje, o TRF5 1º grau).")
+    if not has_draft_flow(config):
+        raise InputError("Este portal do PJe não tem o fluxo de rascunho do Jurisync; nada foi enviado.")
+    profile_for(key)
+    return key
+
+
+def _portal_option(stage: str, portal: str | None) -> None:
+    if portal is not None and stage not in RUNLESS_STAGES:
+        raise ValueError("portal is only for pending-search and delete-draft; a run uses its payload's portal")
+
+
+def preflight(
+    stage: str, payload_path: str | None = None, checkpoint_path: str | None = None, *, portal: str | None = None
+) -> str | None:
     """The guards a stage needs before any session is opened; returns the portal its session must be of.
 
-    A write needs a payload of ``WRITE_PORTALS``; a run already bound keeps its pinned portal and tenant, and a run
-    whose creation went unanswered is refused. Reads go to the run's pinned portal.
+    A run-less stage checks its portal (``draft_portal``). A write needs a payload of ``WRITE_PORTALS``; a run already
+    bound keeps its pinned portal and tenant, and a run whose creation went unanswered is refused. Reads go to the
+    run's pinned portal.
     """
+    _portal_option(stage, portal)
+    if stage in RUNLESS_STAGES:
+        return draft_portal(stage, portal)
     payload = _load(payload_path)
     checkpoint = _read_checkpoint(checkpoint_path) if checkpoint_path else None
     if checkpoint is not None and checkpoint.get("tenant") not in (None, _tenant()):
         raise InputError("Esta execução pertence a outro escritório; prepare uma nova execução.")
-    if stage not in WRITE_STAGES or stage == "delete-draft":
+    if stage not in WRITE_STAGES:
         pinned = checkpoint.get("portal") if checkpoint else None
         return str(pinned) if pinned else (payload_portal(payload) if payload else None)
     if payload is None:
@@ -369,9 +402,12 @@ def run_stage(
     offset: int = 0,
     fresh_sessions: SessionOpener | None = None,
     sessions: Callable[[str], AbstractContextManager[Any]] | None = None,
+    portal: str | None = None,
 ) -> Any:
     """Run one draft stage; pass an authenticated session of the run's portal (``session``), or an opener of the
-    server's pooled one by portal key (``sessions``), to reuse it.
+    server's pooled one by portal key (``sessions``), to reuse it. ``portal`` names the portal of a run-less stage
+    (``pending-search``, ``delete-draft``; ``DEFAULT_PORTAL`` when None), checked before any session is opened; any
+    other stage uses its run's portal.
 
     Reads take only what they read: ``status`` the local files (nothing is written, no PDF is opened),
     ``classification`` the payload, ``subject-options`` and ``pending`` the checkpoint. Writes hold the run's lock,
@@ -381,6 +417,7 @@ def run_stage(
     """
     if stage not in STAGES:
         raise ValueError(f"Unknown draft stage: {stage}")
+    _portal_option(stage, portal)
     payload = _load(payload_path)
     if stage == "status":
         if not checkpoint_path:
@@ -390,15 +427,17 @@ def run_stage(
     if stage == "pending-search":
         if not (name or cpf):
             raise ValueError("pending-search requires a name or CPF")
-        with _owned_session(DEFAULT_PORTAL, session, sessions) as live, translated():
-            return search_pending(PjeTransport(portals.pje(DEFAULT_PORTAL), live), name, cpf, offset)
+        key = draft_portal(stage, portal)
+        with _owned_session(key, session, sessions) as live, translated():
+            return search_pending(PjeTransport(portals.pje(key), live), name, cpf, offset)
     if stage == "delete-draft":
         if not (draft_id and name and cpf):
             raise ValueError("delete-draft requires the draft number, the author's name and the author's CPF")
+        key = draft_portal(stage, portal)
         # The Remover runs on the run's session; its second proof (the draft's own link on the error page) on a
         # dedicated login of its own.
-        opener = _run_sessions(DEFAULT_PORTAL, session, sessions)
-        _adapter(DEFAULT_PORTAL, opener, None, fresh_sessions).delete(str(draft_id), name=str(name), cpf=str(cpf))
+        opener = _run_sessions(key, session, sessions)
+        _adapter(key, opener, None, fresh_sessions).delete(str(draft_id), name=str(name), cpf=str(cpf))
         return {"draftId": draft_id, "deleted": True}
     if stage == "classification":
         if payload is None:
@@ -427,6 +466,7 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
         raise NotFound("This run has no draft yet; use stage create-fill")
     draft_id = str(checkpoint["draftId"])
     portal = str(checkpoint.get("portal") or (payload_portal(payload) if payload else DEFAULT_PORTAL))
+    profile_for(portal)  # a run of a portal without a profile is refused before any login
     plan = _read_plan(payload, checkpoint)
     if stage == "subject-options" and (not search or page < 1):
         raise ValueError("subject-options requires search text and a positive page")
@@ -543,6 +583,11 @@ def main() -> None:
     parser.add_argument("--page", type=int, default=1, help="Assunto result page (default: 1)")
     parser.add_argument("--draft-id", help="Draft number for the delete-draft stage")
     parser.add_argument(
+        "--portal",
+        help=f"PJe portal of the pending-search and delete-draft stages (default: {DEFAULT_PORTAL}); a run uses its "
+        "payload's",
+    )
+    parser.add_argument(
         "--verify-all", action="store_true", help="Run every phase again instead of trusting the checkpoint"
     )
     parser.add_argument(
@@ -566,6 +611,7 @@ def main() -> None:
             cpf=args.cpf,
             verify_all=args.verify_all,
             draft_id=args.draft_id,
+            portal=args.portal,
         )
     except JurisyncError as error:
         if args.mcp:
@@ -589,9 +635,11 @@ def main() -> None:
 
 __all__ = [
     "DEFAULT_PORTAL",
+    "RUNLESS_STAGES",
     "STAGES",
     "WRITE_PORTALS",
     "WRITE_STAGES",
+    "draft_portal",
     "fresh_opener",
     "main",
     "new_login",

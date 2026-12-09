@@ -117,14 +117,16 @@ def make_server(portal=TRF5):
     return server
 
 
-def adapter_for(server, artifacts, portal=TRF5, *, fresh=True):
-    """The adapter on the fake; ``fresh`` gives it an opener of brand-new sessions (no draft selected)."""
+def adapter_for(server, artifacts, portal=TRF5, *, fresh=True, profile=None):
+    """The adapter on the fake; ``fresh`` gives it an opener of brand-new sessions (no draft selected). ``profile``
+    is the portal's filing profile when it has no registered one (a portal of the tests only)."""
     return PjeFilingAdapter(
         portal,
         lambda _: nullcontext(server.session()),
         StoredArtifacts(artifacts),
         sleep=lambda seconds: None,
         fresh_sessions=(lambda _: nullcontext(server.session())) if fresh else None,
+        profile=profile,
     )
 
 

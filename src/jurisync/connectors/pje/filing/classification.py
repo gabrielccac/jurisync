@@ -7,19 +7,25 @@ from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.plan import Classification
+from jurisync.connectors.pje.filing.profiles import TRF5_COMBOS, Combo, PjeFilingProfile, profile_for
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
-# (plan attribute, combo, key of the answer, key of its option count): the answer keeps the payload's own keys.
-COMBOS = (
-    ("area", "areaDireitoCombo", "area", "areaOptions"),
-    ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
-    ("judicial_class", "classeJudicialCombo", "judicialClass", "classOptions"),
-)
+# The TRF5 combos, under their former name: (plan attribute, combo, key of the answer, key of its option count).
+COMBOS = TRF5_COMBOS
 
 
 class ClassificationStep:
-    def __init__(self, transport: PjeTransport) -> None:
+    def __init__(
+        self,
+        transport: PjeTransport,
+        *,
+        profile: PjeFilingProfile | None = None,
+        combos: tuple[Combo, ...] | None = None,
+    ) -> None:
+        """The combos are ``combos`` when given, else the profile's (``profile``, else the transport portal's own:
+        a portal without a profile is refused before any request)."""
         self.t = transport
+        self.combos = combos or (profile or profile_for(transport.portal.key)).classification_combos
 
     def _form(self, classification: Classification) -> tuple[dict[str, str], str, dict[str, Any]]:
         """Select area, jurisdiction and class in order; each choice refreshes the next list (reads, nothing saved)."""
@@ -29,7 +35,7 @@ class ClassificationStep:
         soup = BeautifulSoup(html, "html.parser")
         include = str(jsf.field(soup, "incluiProcessoButton")["name"])
         options: dict[str, Any] = {}
-        for attribute, combo, key, count_key in COMBOS:
+        for attribute, combo, key, count_key in self.combos:
             label = getattr(classification, attribute)
             selector, value, count = jsf.select_option(soup, combo, label)
             fields[str(selector["name"])] = value

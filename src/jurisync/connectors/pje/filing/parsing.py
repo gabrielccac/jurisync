@@ -192,18 +192,21 @@ def draft_identity(html: str, update_path: str) -> set[str]:
     return {value for value in found if value}
 
 
-CLASSIFICATION_COMBOS = (
+# (plan attribute, combo suffix) of TRF5 1G; a portal's own come from its profile (``PjeFilingProfile.remote_combos``).
+CLASSIFICATION_COMBOS: tuple[tuple[str, str], ...] = (
     ("area", "areaDireitoCombo"),
     ("jurisdiction", "jurisdicaoCombo"),
     ("judicial_class", "classeJudicialCombo"),
 )
 
 
-def remote_classification(html: str) -> dict[str, str] | None:
-    """The area, jurisdiction and class the draft shows (the selected option of each combo); None if not shown."""
+def remote_classification(
+    html: str, combos: tuple[tuple[str, str], ...] = CLASSIFICATION_COMBOS
+) -> dict[str, str] | None:
+    """The option each of ``combos`` shows selected on the draft, keyed by its plan attribute; None if not shown."""
     soup = BeautifulSoup(html, "html.parser")
     found = {}
-    for key, suffix in CLASSIFICATION_COMBOS:
+    for key, suffix in combos:
         selects = [s for s in soup.find_all("select") if str(s.get("name") or "").endswith(suffix)]
         if len(selects) != 1:
             return None

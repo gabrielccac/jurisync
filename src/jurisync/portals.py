@@ -625,14 +625,23 @@ def with_portal_note(description, keys):
 def offer_portals(server, keys):
     """List only ``keys`` as the ``portal`` choices of the server's tools, and the portals once, in its first tool.
 
-    An agent shown every wired portal tries the ones the account has no login for.
+    An agent shown every wired portal tries the ones the account has no login for. A tool's own choices are never
+    widened: one that takes fewer portals (a ``const``, or an enum such as the PJe draft tools' portals with a filing
+    profile) keeps them when the account has none of them (the call is then refused before any login), and a default
+    the account cannot use is dropped, so the caller names the portal.
     """
     keys, noted = list(keys), False
     for tool in server._tool_manager.list_tools():
         field = tool.parameters.get("properties", {}).get("portal")
         if field is None or "const" in field:
             continue
-        field["enum"] = [key for key in field.get("enum", keys) if key in keys] or keys
+        own = field.get("enum") or keys
+        field["enum"] = [key for key in own if key in keys] or own
+        if "default" in field and field["default"] not in field["enum"]:
+            del field["default"]
+            required = tool.parameters.setdefault("required", [])
+            if "portal" not in required:
+                required.append("portal")
         field["description"] = PORTAL_HELP
         if not noted:
             tool.description, noted = with_portal_note(tool.description, keys), True

@@ -8,7 +8,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Delete one draft from Não Protocolados by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
+      "description": "Delete one draft from Não Protocolados of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
       "inputSchema": {
         "properties": {
           "authorCpf": {
@@ -28,6 +28,13 @@
           "draftId": {
             "pattern": "^\\d{1,12}$",
             "title": "Draftid",
+            "type": "string"
+          },
+          "portal": {
+            "const": "trf5-1g",
+            "default": "trf5-1g",
+            "description": "PJe portal of the drafts (default trf5-1g): only a portal with a filing profile, today trf5-1g.",
+            "title": "Portal",
             "type": "string"
           }
         },
@@ -1382,7 +1389,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
+      "description": "Search the authenticated Não Protocolados list of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
       "inputSchema": {
         "properties": {
           "cpf": {
@@ -1419,6 +1426,13 @@
             "minimum": 0,
             "title": "Offset",
             "type": "integer"
+          },
+          "portal": {
+            "const": "trf5-1g",
+            "default": "trf5-1g",
+            "description": "PJe portal of the drafts (default trf5-1g): only a portal with a filing profile, today trf5-1g.",
+            "title": "Portal",
+            "type": "string"
           }
         },
         "title": "search_pending_draftsArguments",

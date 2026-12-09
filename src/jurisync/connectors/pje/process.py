@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from jurisync import portals
 from jurisync.connectors.pje import search
-from jurisync.connectors.pje.auth.record import record
+from jurisync.connectors.pje.auth.record import record, username_cpf
 from jurisync.connectors.pje.auth.sessions import auth_method, load_session, save_session
 from jurisync.connectors.pje.auth.sso import login_session
 from jurisync.connectors.pje.documents import read_selected_documents, validate_document_ids
@@ -106,10 +106,13 @@ def password_login(portal):
 
 
 def _password_login(portal, config, *, retry_flow=True):
+    """A password + TOTP login. The holder's CPF is recorded (in memory, never in the cookie cache) only when the
+    username sent is exactly a CPF (``auth.record.username_cpf``); any other username proves no CPF."""
+    username, password, account = credentials(portal)
     session, response = login_session(
-        *credentials(portal), config.login_url, config.host, portal=portal, retry_flow=retry_flow
+        username, password, account, config.login_url, config.host, portal=portal, retry_flow=retry_flow
     )
-    return record(session, "password_totp"), response
+    return record(session, "password_totp", username_cpf(username)), response
 
 
 def fetch_process(

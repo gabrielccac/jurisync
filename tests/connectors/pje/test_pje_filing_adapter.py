@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 
 from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts
+from jurisync.connectors.pje.filing.profiles import TRF5_1G
 from tests.connectors.pje.filing_support import (
     AUTHOR,
     AUTHOR_CPF,
@@ -495,7 +496,8 @@ def test_the_adapter_only_prepares_drafts(server, artifacts):
 def test_another_portal_with_another_root_runs_the_same_flow(artifacts, store):
     other = replace(TRF5, key="trf9-1g", tribunal="TRF9", host="pje.trf9.example.invalid", root="/pje1g/")
     server = make_server(other)
-    adapter = adapter_for(server, artifacts, other)
+    # A portal of the tests only: it has no registered profile, so the adapter is given one (TRF5's values).
+    adapter = adapter_for(server, artifacts, other, profile=replace(TRF5_1G, portal="trf9-1g"))
     runner = runner_for(store, adapter, key="trf9-1g")
     status = run_to_end(runner, make_spec(artifacts, portal="trf9-1g"))
     assert status.state == "ready", status.issue

@@ -63,10 +63,20 @@ from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
+DRAFT_PORTAL_HELP = (
+    f"PJe portal of the drafts (default {filing.DEFAULT_PORTAL}): only a portal with a filing profile, today "
+    + ", ".join(sorted(filing.supported_portals()))
+    + "."
+)
 if TYPE_CHECKING:
     type Portal = str
+    type DraftPortal = str
 else:
     Portal = Annotated[Literal[portals.keys("pje")], Field(description=PORTAL_HELP)]
+    # Only the portals with a filing profile, never every PJe court. With one profile the schema is a "const", which
+    # ``offer_portals`` keeps as it is (never widened to the office's other portals); an office without that portal is
+    # refused by the pool before any login.
+    DraftPortal = Annotated[Literal[tuple(sorted(filing.supported_portals()))], Field(description=DRAFT_PORTAL_HELP)]
 RunId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 DraftReadStage = Literal["classification", "subject-options", "pending"]
 DraftWriteStage = Literal[
@@ -339,14 +349,19 @@ def _draft_stage(label, stage, run_id=None, **options):
     elif stage in filing.WRITE_STAGES:
         # A write is never repeated on its own: a second create would leave two drafts. Its guards run before login.
         with tool_errors(label):
-            filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
+            filing.preflight(
+                stage, options.get("payload_path"), options.get("checkpoint_path"), portal=options.get("portal")
+            )
             result = filing.run_stage(stage, **options, **_pooled())
     else:
         with tool_errors(label):
-            portal = filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
+            # The portal is checked (draft flow, filing profile) before the pool is asked for a session of it.
+            target = filing.preflight(
+                stage, options.get("payload_path"), options.get("checkpoint_path"), portal=options.get("portal")
+            )
             fresh = filing.fresh_opener(sessions)
             result = sessions.run(
-                portal or filing.DEFAULT_PORTAL,
+                target or filing.DEFAULT_PORTAL,
                 lambda session: filing.run_stage(stage, session=session, fresh_sessions=fresh, **options),
             )
     return {**({"runId": run_id} if run_id is not None else {}), "success": True, "stage": stage, "result": result}
@@ -756,7 +771,7 @@ def create_server():
     @server.tool(
         name="pje_search_pending_drafts",
         title="Search TRF5 PJe drafts in Não Protocolados",
-        description="Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
+        description="Search the authenticated Não Protocolados list of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
         annotations=READ_ONLY,
     )
     def search_pending_drafts(
@@ -768,11 +783,12 @@ def create_server():
             Field(max_length=30, description="Party CPF, with or without punctuation. Give name, cpf, or both."),
         ] = None,
         offset: Annotated[int, Field(ge=0, description="Drafts already read to skip, from next.offset.")] = 0,
+        portal: DraftPortal = filing.DEFAULT_PORTAL,
     ) -> dict[str, Any]:
         name, cpf = (name or "").strip() or None, (cpf or "").strip() or None
         if not (name or cpf):
             raise tool_error("PJe", InputError("Name or CPF is required"))
-        return _draft_stage("PJe pending search", "pending-search", name=name, cpf=cpf, offset=offset)
+        return _draft_stage("PJe pending search", "pending-search", name=name, cpf=cpf, offset=offset, portal=portal)
 
     @server.tool(
         name="pje_fill_draft",
@@ -788,15 +804,18 @@ def create_server():
     @server.tool(
         name="pje_delete_draft",
         title="Delete a TRF5 PJe draft",
-        description="Delete one draft from Não Protocolados by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
+        description="Delete one draft from Não Protocolados of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
         annotations=DESTRUCTIVE,
     )
     def draft_delete(
         draftId: Annotated[str, StringConstraints(pattern=r"^\d{1,12}$")],
         authorName: Annotated[str, Field(min_length=3, max_length=200, description="The author's full name.")],
         authorCpf: Annotated[str, Field(min_length=11, max_length=14, description="The author's CPF.")],
+        portal: DraftPortal = filing.DEFAULT_PORTAL,
     ) -> dict[str, Any]:
-        return _draft_stage("PJe draft delete", "delete-draft", name=authorName, cpf=authorCpf, draft_id=draftId)
+        return _draft_stage(
+            "PJe draft delete", "delete-draft", name=authorName, cpf=authorCpf, draft_id=draftId, portal=portal
+        )
 
     @server.tool(
         name="pje_get_draft_status",

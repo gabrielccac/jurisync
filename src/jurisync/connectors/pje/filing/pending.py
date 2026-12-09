@@ -1,12 +1,13 @@
 """Não Protocolados: find drafts, page by page, and delete one under column guards.
 
-TRF5 1G (captured 12/2026) lists the account's drafts on the GET itself, 20 per page, with no result count; the pages
-come from a ``rich:inputNumberSlider`` in its own form after the grid. That listing holds drafts that are not ours and
-is never read: every search filters by the author's name and/or CPF, and pages only through the filtered result (a
-search without a filter is refused before any request). A search reads every page the slider announces for it (up to
-``MAX_PAGES``) and keeps every row as listed, a repeated ID included. It is *complete* only when every page was
-read, each answer is the page asked for with the same number of pages, every page but the last holds as many rows
-as the first (20 on TRF5) and no row was unreadable. A partial search never proves a draft absent, nor is it ground for a deletion.
+TRF5 1G (captured 12/2026) lists the account's drafts on the GET itself, 20 per page (the profile's
+``page_capacity``), with no result count; the pages come from a ``rich:inputNumberSlider`` in its own form after the
+grid. That listing holds drafts that are not ours and is never read: every search filters by the author's name and/or
+CPF, and pages only through the filtered result (a search without a filter is refused before any request). A search
+reads every page the slider announces for it (up to ``MAX_PAGES``) and keeps every row as listed, a repeated ID
+included. It is *complete* only when every page was read, each answer is the page asked for with the same number of
+pages, every page but the last holds the portal's page capacity (20 on TRF5) and no row was unreadable. A partial
+search never proves a draft absent, nor is it ground for a deletion.
 
 A deletion needs a complete search by the author's CPF with exactly one row of the draft, whose link names exactly its
 ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of
@@ -35,6 +36,7 @@ from jurisync.connectors.pje.filing.parsing import (
     same_name,
 )
 from jurisync.connectors.pje.filing.parties import masked_cpf
+from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
 from jurisync.connectors.pje.filing.transport import DraftMismatch, DraftRef, Inconclusive, PjeTransport
 from jurisync.core.filing import FilingRejected
 
@@ -70,17 +72,20 @@ class PendingSearch:
         return [found for found in self.rows if found.draft_id == draft_id]
 
 
-# Rows a Não Protocolados page holds when full, per portal (TRF5 1G, captured 12/2026: 20). A full page is the only
-# evidence that a page before the last lost no row; a portal not listed here uses the default.
-PAGE_CAPACITY: dict[str, int] = {"trf5-1g": 20}
-DEFAULT_PAGE_CAPACITY = 20
-
-
 class PendingStep:
-    def __init__(self, transport: PjeTransport, *, capacity: int | None = None) -> None:
+    def __init__(
+        self, transport: PjeTransport, *, capacity: int | None = None, profile: PjeFilingProfile | None = None
+    ) -> None:
+        """``capacity``: the rows of a full Não Protocolados page (a full page is the only evidence that a page before
+        the last lost no row). Without it, the profile's (``profile``, else the transport portal's own): a portal
+        without a profile is refused here, before any search or deletion, never given a guessed capacity."""
+        if capacity is not None and capacity < 1:
+            raise ValueError("A page holds at least one row")
         self.t = transport
         self.update_path = urlsplit(transport.update_url).path
-        self.capacity = capacity or PAGE_CAPACITY.get(transport.portal.key, DEFAULT_PAGE_CAPACITY)
+        self.capacity = (
+            capacity if capacity is not None else (profile or profile_for(transport.portal.key)).page_capacity
+        )
         self.posted = False  # whether a Remover was sent (from then on, a failure leaves the outcome uncertain)
         self._filter: tuple[str, str] = ("", "")
 

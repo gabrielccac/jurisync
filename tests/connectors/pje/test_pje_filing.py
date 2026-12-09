@@ -166,7 +166,10 @@ class PayloadTests(unittest.TestCase):
         for key in ("nowhere", "trf5-legacy"):
             with self.assertRaises(ValueError):
                 validate_fill_payload({**PAYLOAD, "portal": key})
-        validate_fill_payload({**PAYLOAD, "portal": "trf1-1g"})
+        # A JSF portal with no filing profile is refused too (never run with TRF5's values).
+        with self.assertRaisesRegex(ValueError, "perfil de protocolo"):
+            validate_fill_payload({**PAYLOAD, "portal": "trf1-1g"})
+        validate_fill_payload(PAYLOAD)
 
 
 class UploadNameTests(unittest.TestCase):

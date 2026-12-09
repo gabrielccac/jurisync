@@ -5,9 +5,12 @@ Each item is one stored artifact (``core.artifacts``), resolved in the filing's 
 from a local path between that check and the upload.
 
 Each item is uploaded under its reviewed name (folded to ASCII, as PJe mangles UTF-8 names): that is the name the
-lawyer sees in the case. TRF5 stores a supporting document's description as that name without ``.pdf``, whatever the
-row sends (live run, 12/2026; the field that would set it is not known): a supporting document whose reviewed
-description reads otherwise is refused before any request, and the description expected on the draft is the stem. The final names must be unique once normalized, checked before any request. PJe's document
+lawyer sees in the case. The size limit and the description rule are the portal's (``profiles.PjeFilingProfile``):
+TRF5 stores a supporting document's description as that name without ``.pdf``, whatever the row sends (live run,
+12/2026; the field that would set it is not known), so under ``filename_stem`` a supporting document whose reviewed
+description reads otherwise is refused before any request, and the description expected on the draft is the stem;
+under ``free_text`` the reviewed description is the one expected. The final names must be unique once normalized,
+checked before any request. PJe's document
 grid shows the stored name, the type and the description; it does not expose the bytes, their hash, the page count
 or a stable document ID. So a listed row is an item's only if its name, type and description match, one row per item
 and one item per row, in the manifest's order: the name is limited evidence, and the verification says the bytes
@@ -27,7 +30,8 @@ from jurisync.connectors.pje.filing.names import (
     upload_name_of,
     upload_stem,
 )
-from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DocumentSpec
+from jurisync.connectors.pje.filing.plan import DocumentSpec
+from jurisync.connectors.pje.filing.profiles import TRF5_1G, PjeFilingProfile
 from jurisync.core.errors import InputError
 from jurisync.core.filing import ArtifactRef
 
@@ -115,38 +119,56 @@ def _same_text(listed: str, expected: str) -> bool:
     return cut != plain and len(cut) >= 20 and wanted.startswith(cut)
 
 
+def _description(document: DocumentSpec, name: str, profile: PjeFilingProfile) -> str:
+    """The description the draft must show for ``document`` stored as ``name``, under the portal's rule."""
+    if document.role == "main":
+        return document.description
+    if profile.supporting_description_mode == "filename_stem":
+        if not same_description(document.description, name):
+            raise InputError(
+                "Neste portal (como no TRF5) a descrição de um anexo é o nome do arquivo sem .pdf; use esse nome como "
+                "descrição."
+            )
+        return upload_stem(name)
+    if not document.description.strip():
+        raise InputError("Cada anexo precisa de uma descrição.")
+    return document.description
+
+
 @dataclass(frozen=True)
 class DocumentManifest:
     items: tuple[ManifestItem, ...]
 
     @classmethod
-    def build(cls, documents: Sequence[DocumentSpec], resolve: Resolver) -> "DocumentManifest":
-        """Resolve and check every artifact once; refuse names that collide once normalized."""
+    def build(
+        cls, documents: Sequence[DocumentSpec], resolve: Resolver, *, profile: PjeFilingProfile | None = None
+    ) -> "DocumentManifest":
+        """Resolve and check every artifact once against the portal's limit and description rule (``profile``; TRF5 1G
+        for a caller that names none); refuse names that collide once normalized."""
+        profile = profile or TRF5_1G
         if not documents or documents[0].role != "main" or sum(item.role == "main" for item in documents) != 1:
             raise InputError("O manifesto precisa de exatamente uma petição principal, a primeira.")
         items, stems = [], set()
         for index, document in enumerate(documents, 1):
             ref = document.artifact
             name, content = resolve(ref)
+            # The size first: a reader stops one byte past the portal's limit, so a larger file is said to be larger.
+            if not content.startswith(b"%PDF-") or len(content) > profile.max_document_bytes:
+                raise InputError(f"Cada anexo do PJe precisa ser um PDF de até {profile.size_text}.")
             if hashlib.sha256(content).hexdigest() != ref.sha256 or len(content) != ref.size_bytes:
                 raise InputError("Um anexo não confere com o conteúdo revisado.")
-            if not content.startswith(b"%PDF-") or len(content) > MAX_DOCUMENT_BYTES:
-                raise InputError("Cada anexo do PJe precisa ser um PDF de até 10 MB.")
             sent = upload_name_of(name)
             stem = normalized_stem(sent)
             if not stem or stem in stems:
                 raise InputError("Dois anexos têm o mesmo nome depois de normalizado; renomeie um deles.")
             stems.add(stem)
-            if document.role == "supporting" and not same_description(document.description, name):
-                raise InputError(
-                    "No TRF5 a descrição de um anexo é o nome do arquivo sem .pdf; use esse nome como descrição."
-                )
+            description = _description(document, name, profile)
             items.append(
                 ManifestItem(
                     index=index,
                     role=document.role,
                     doc_type=document.doc_type,
-                    description=document.description if document.role == "main" else upload_stem(name),
+                    description=description,
                     volume=document.volume,
                     sha256=ref.sha256,
                     size=ref.size_bytes,
