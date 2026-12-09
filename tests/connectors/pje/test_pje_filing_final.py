@@ -266,7 +266,7 @@ def test_h8_subject_options_without_payload_and_a_link_without_token_is_refused_
 
 def paged_bodies(server):
     server.body_page_size = 1
-    server.bodies = [("INSTITUTO FICTÍCIO DE ARQUIVO", "00000000000434"), INSS, *server.bodies[1:]]
+    server.bodies = [("INSTITUTO FICTÍCIO DE ARQUIVO", "44555666000100"), INSS, *server.bodies[1:]]
 
 
 def test_b_a_body_on_the_second_result_page_is_found_by_the_lookups_own_slider(server, artifacts, store):
@@ -423,14 +423,15 @@ def test_live_the_selection_is_proven_by_the_marked_row_only(server, artifacts, 
     def answer(*rows):
         return f'<div id="f:x"><table id="{grid}"><tbody>{"".join(rows)}</tbody></table></div>'
 
-    other, inss = "00.000.000/0000-01", "29.979.036/0001-40"
+    digits = INSS[1]  # the fictitious body's CNPJ (sintético, DV inválido), shown masked as PJe shows it
+    other, inss = "00.000.000/0000-01", f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
     good = answer(row(0, "radio-button-uncheck", other), row(1, "radio-button", inss))
-    assert selection_shows(good, "f", grid, 1, "29979036000140")
-    assert not selection_shows(good, "f", grid, 0, "29979036000140")  # another row is the marked one
+    assert selection_shows(good, "f", grid, 1, digits)
+    assert not selection_shows(good, "f", grid, 0, digits)  # another row is the marked one
     two = answer(row(0, "radio-button", other), row(1, "radio-button", inss))
-    assert not selection_shows(two, "f", grid, 1, "29979036000140")
+    assert not selection_shows(two, "f", grid, 1, digits)
     unmarked = answer(row(0, "radio-button-uncheck", other), row(1, "radio-button-uncheck", inss))
-    assert not selection_shows(unmarked, "f", grid, 1, "29979036000140")
+    assert not selection_shows(unmarked, "f", grid, 1, digits)
 
 
 def test_diagnostics_keep_the_inconclusive_answer_sanitized(server, artifacts, store, monkeypatch, tmp_path):

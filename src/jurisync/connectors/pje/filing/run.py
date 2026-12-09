@@ -229,6 +229,14 @@ def run_portal(checkpoint: dict | None, payload: dict | None) -> str | None:
     return payload_portal(payload) if payload else None
 
 
+def _check_write_portal(checkpoint: dict, portal: str) -> None:
+    """A write's checkpoint, read by ``run_portal`` as a read's is: a key present with an invalid value (``null``
+    among them) is refused, a pinned portal must be the payload's, and only a checkpoint without the key (an older
+    run) takes the payload's portal."""
+    if run_portal(checkpoint, None) not in (None, portal):
+        raise InputError("Esta execução pertence a outro portal ou escritório; prepare uma nova execução.")
+
+
 def _portal_option(stage: str, portal: str | None) -> None:
     if portal is not None and stage not in RUNLESS_STAGES:
         raise ValueError("portal is only for pending-search and delete-draft; a run uses its payload's portal")
@@ -261,8 +269,7 @@ def preflight(
         raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
     validate_fill_payload(payload, files=False)  # the documents' descriptions among them, before any login
     if checkpoint is not None:
-        if checkpoint.get("portal") not in (None, portal):
-            raise InputError("Esta execução pertence a outro portal ou escritório; prepare uma nova execução.")
+        _check_write_portal(checkpoint, portal)
         if checkpoint.get("creating") and not checkpoint.get("draftId"):
             raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
     return portal
@@ -563,6 +570,7 @@ def _write_stage(
             raise NotFound("This run has no draft yet; use stage create-fill")
         plan = plan_from_payload(payload, tenant=_tenant(), store=_store(checkpoint_path).put)
         if checkpoint is not None:
+            _check_write_portal(checkpoint, plan.portal)  # under the lock too: the checkpoint may have changed
             checkpoint.setdefault("portal", DEFAULT_PORTAL)  # an older run had no pin: it could only be TRF5 1G
             check_pins(checkpoint, plan, _tenant())
         checkpoint = checkpoint if checkpoint is not None else _new_checkpoint(checkpoint_path)

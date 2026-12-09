@@ -147,14 +147,16 @@ def holder_cpf(cert: Certificate) -> str | None:
     return match.group(1) if match else None
 
 
-# ICP-Brasil SAN otherName with a natural person's data (DOC-ICP-04): birth date (DDMMAAAA), CPF (11 digits), NIS
-# (11 digits), RG (15 characters) and the RG's issuer with its state (6 characters in the current text, 10 in older
-# ones); a value the holder lacks is filled with zeros.
+# ICP-Brasil SAN otherName with a natural person's data (DOC-ICP-04, 7.1.2.2 c and f): birth date (DDMMAAAA), CPF
+# (11 digits), NIS (11 digits), RG (15 positions), then the RG's issuer and its state in up to 10 positions, only
+# the ones needed, and left out when there is no RG; a value the holder lacks is filled with zeros.
 ICP_BRASIL_PERSON = "2.16.76.1.3.1"
 ICP_PERSON_FIELD = re.compile(
-    r"(?P<birth>\d{8})(?P<cpf>\d{11})(?P<nis>\d{11})(?P<rg>[0-9A-Za-z ]{15})"
-    r"(?P<issuer>[0-9A-Za-z /-]{6}|[0-9A-Za-z /-]{10})"
+    r"(?P<birth>\d{8})(?P<cpf>\d{11})(?P<nis>\d{11})(?P<rg>[0-9A-Za-z ./-]{15})(?P<issuer>[0-9A-Za-z ./-]{0,10})"
 )
+# An issuer and state: letters, optionally split by one separator ("SSPPE", "SSP/PE", "SDS-PE", "SSP PE"); padding
+# spaces after it. Never punctuation alone.
+ICP_ISSUER = re.compile(r"[A-Za-z]+(?:[ ./-]?[A-Za-z]+)*\s*")
 # The string types the otherName's value is encoded as (OCTET STRING, UTF8String, PrintableString, IA5String).
 _ICP_STRING_TAGS = frozenset({0x04, 0x0C, 0x13, 0x16})
 
@@ -178,8 +180,9 @@ def _der_text(value: bytes) -> str | None:
 
 
 def _person_field_cpf(value: bytes) -> str | None:
-    """The CPF of one well-formed natural person's field: the whole layout matches, the birth date is a real date
-    and the CPF is not zeros. None otherwise."""
+    """The CPF of one well-formed natural person's field: the whole layout matches, the birth date is a real date,
+    the issuer agrees with the RG (left out without one, letters with one) and the CPF's check digits are right.
+    None otherwise."""
     import datetime
 
     text = _der_text(value)
@@ -191,8 +194,25 @@ def _person_field_cpf(value: bytes) -> str | None:
         datetime.date(int(birth[4:]), int(birth[2:4]), int(birth[:2]))
     except ValueError:
         return None
+    rg, issuer = match["rg"].strip(" 0"), match["issuer"]
+    if not rg and issuer.strip():
+        return None  # no RG: its issuer is left out
+    if rg and not ICP_ISSUER.fullmatch(issuer):
+        return None  # an RG: its issuer and state, in letters
     cpf = match["cpf"]
-    return None if cpf == "0" * 11 else cpf
+    return cpf if cpf_valid(cpf) else None
+
+
+def cpf_valid(cpf: str) -> bool:
+    """Whether ``cpf`` is 11 digits, not all the same, whose two check digits are right."""
+    if not re.fullmatch(r"\d{11}", cpf) or len(set(cpf)) == 1:
+        return False
+    digits = [int(char) for char in cpf]
+    for size in (9, 10):
+        total = sum(digit * weight for digit, weight in zip(digits[:size], range(size + 1, 1, -1), strict=True))
+        if (total * 10) % 11 % 10 != digits[size]:
+            return False
+    return True
 
 
 def person_cpf(cert: Certificate) -> str | None:

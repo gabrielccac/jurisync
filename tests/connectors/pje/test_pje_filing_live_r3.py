@@ -216,7 +216,7 @@ def self_signed(common_name, person=None):
         .not_valid_after(now + datetime.timedelta(days=1))
     )
     if person is not None:
-        text = f"01011990{person}{'0' * 11}{'0' * 15}SSPXX     ".encode("ascii")
+        text = f"01011990{person}{'0' * 11}{'0' * 15}".encode("ascii")  # no RG, so no issuer
         field = x509.OtherName(
             x509.ObjectIdentifier(certificate.ICP_BRASIL_PERSON), b"\x04" + bytes([len(text)]) + text
         )
@@ -234,12 +234,13 @@ def test_live_4_the_a1_login_records_its_holder_on_the_session():
     from jurisync.connectors.pje.auth.record import certificate_holder
 
     session = mock.Mock()
-    cert = self_signed(f"{HOLDER.upper()}:{HOLDER_CPF}", person=HOLDER_CPF)
+    accepted = "61305728408"  # inventado, com DV válido: o campo de PF só é aceito com o CPF conferido
+    cert = self_signed(f"{HOLDER.upper()}:{accepted}", person=accepted)
     with (
         mock.patch.object(cert_login, "load_configured", return_value=("key", cert, [])),
         mock.patch.object(cert_login, "_login", return_value=session),
     ):
-        assert certificate_holder(cert_login.cert_login("trf5-1g", "JBSWY3DPEHPK3PXP")) == HOLDER_CPF
+        assert certificate_holder(cert_login.cert_login("trf5-1g", "JBSWY3DPEHPK3PXP")) == accepted
 
 
 # -- 5. the author's name stays strict ----------------------------------------------------------------------------

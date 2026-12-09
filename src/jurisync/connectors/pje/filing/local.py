@@ -98,7 +98,9 @@ def pinned_refs(checkpoint: dict[str, Any]) -> list[ArtifactRef]:
 
 def check_pins(checkpoint: dict[str, Any], plan: DraftPlan, tenant: str) -> None:
     """Refuse, before login, a payload whose portal, tenant or documents differ from what the run pinned."""
-    if checkpoint.get("portal") not in (None, plan.portal) or checkpoint.get("tenant") not in (None, tenant):
+    # A key present must hold the plan's portal (``null`` is no portal); only a missing key is an older run's.
+    portal_differs = "portal" in checkpoint and checkpoint["portal"] != plan.portal
+    if portal_differs or checkpoint.get("tenant") not in (None, tenant):
         raise InputError("Esta execução pertence a outro portal ou escritório; prepare uma nova execução.")
     pinned = checkpoint.get("manifest")
     if pinned is not None and [(i["role"], i["sha256"], i["size"], i["pages"]) for i in pinned] != [

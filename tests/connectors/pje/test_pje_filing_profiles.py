@@ -732,7 +732,7 @@ def test_a_partial_offer_requires_the_portal_in_the_schema_and_in_the_call():
 def person_name(cpf):
     """The ICP-Brasil natural person's SAN field (2.16.76.1.3.1): birth date, CPF, NIS, RG and its issuer (DOC-ICP-04),
     every value invented."""
-    text = f"01011990{cpf}{'0' * 11}{'0' * 15}{'SSPXX':<10}".encode("ascii")
+    text = f"01011990{cpf}{'0' * 11}{'0' * 15}".encode("ascii")  # no RG, so no issuer
     return x509.OtherName(ObjectIdentifier(certificate.ICP_BRASIL_PERSON), b"\x04" + bytes([len(text)]) + text)
 
 
@@ -835,37 +835,62 @@ def octets(text, tag=b"\x04"):
     return tag + bytes([len(raw)]) + raw
 
 
-WHOLE = f"01011990{HOLDER_CPF}{'0' * 11}{'0' * 15}SSPXX     "  # birth, CPF, NIS, RG, issuer and state (10)
+# HOLDER_CPF is invented with right check digits (a field is accepted only then); the RG is invented too.
+RG = "000000012345678"
+WHOLE = f"01011990{HOLDER_CPF}{'0' * 11}{RG}SSPPE"  # birth, CPF, NIS, RG, issuer and state (only the positions used)
+NO_RG = f"01011990{HOLDER_CPF}{'0' * 11}{'0' * 15}"  # no RG: the issuer left out
 
 
 @pytest.mark.parametrize(
     ("values", "expected"),
     [
-        ((octets(WHOLE),), HOLDER_CPF),
+        ((octets(WHOLE),), HOLDER_CPF),  # issuer SSPPE, 5 positions
         ((octets(WHOLE, b"\x0c"),), HOLDER_CPF),  # UTF8String
-        ((octets(WHOLE[:-4]),), HOLDER_CPF),  # the issuer and state in 6 positions (the current layout)
+        ((octets(f"{WHOLE[:-5]}SSP/PE"),), HOLDER_CPF),  # with a separator
+        ((octets(f"{WHOLE}     "),), HOLDER_CPF),  # padded to 10 positions
+        ((octets(NO_RG),), HOLDER_CPF),  # no RG, no issuer
+        ((octets(f"{NO_RG}{' ' * 10}"),), HOLDER_CPF),  # no RG, an empty issuer
+        ((octets(f"{NO_RG}SSPPE"),), None),  # an issuer without an RG
+        ((octets(WHOLE[:-5]),), None),  # an RG without its issuer
+        ((octets(f"{WHOLE[:-5]}//////"),), None),  # six slashes: punctuation alone
+        ((octets(f"{NO_RG}//////"),), None),
+        ((octets(WHOLE.replace(HOLDER_CPF, "1" * 11)),), None),  # eleven equal digits
+        ((octets(WHOLE.replace(HOLDER_CPF, "22233344400")),), None),  # wrong check digits
+        ((octets(f"{NO_RG}{' ' * 10}".replace(HOLDER_CPF, "1" * 11)),), None),  # eleven equal digits, no RG
+        ((octets(f"{NO_RG}{' ' * 10}".replace(HOLDER_CPF, "22233344400")),), None),  # wrong check digits, no RG
         ((octets(f"01011990{HOLDER_CPF}"),), None),  # birth and CPF only: not the whole field
         ((octets(WHOLE.replace("01011990", "31021990")),), None),  # 31/02: no such date
         ((octets(WHOLE.replace("01011990", "01131990")),), None),  # month 13
         ((octets(WHOLE.replace(HOLDER_CPF, "0" * 11)),), None),  # no CPF
         ((octets(WHOLE.replace(HOLDER_CPF, "2223334440X")),), None),  # a letter in the CPF
-        ((octets(WHOLE + "Z"),), None),  # one position too many
+        ((octets(f"{WHOLE}ZZZZZZ"),), None),  # an issuer of 11 positions
         ((octets(bytes([0xC3, 0xA9])),), None),  # not ASCII
         ((b"\x02\x01\x00",), None),  # not a string
         ((octets(WHOLE), octets(WHOLE)), None),  # two person's fields, even equal: unknown
-        ((octets(WHOLE), octets(WHOLE.replace(HOLDER_CPF, "33344455506"))), None),  # two conflicting
+        ((octets(WHOLE), octets(WHOLE.replace(HOLDER_CPF, "33344455508"))), None),  # two conflicting
         ((octets(WHOLE), b"\x02\x01\x00"), None),  # one unreadable: never dropped in silence
     ],
     ids=[
-        "whole",
+        "sspe",
         "utf8",
-        "issuer-6",
+        "separator",
+        "padded",
+        "no-rg-no-issuer",
+        "no-rg-empty-issuer",
+        "issuer-without-rg",
+        "rg-without-issuer",
+        "six-slashes",
+        "six-slashes-no-rg",
+        "repeated-cpf",
+        "wrong-check-digits",
+        "repeated-cpf-no-rg",
+        "wrong-check-digits-no-rg",
         "short",
         "bad-day",
         "bad-month",
         "zero-cpf",
         "letter-in-cpf",
-        "too-long",
+        "issuer-too-long",
         "not-ascii",
         "not-a-string",
         "two-equal",
@@ -1255,3 +1280,101 @@ def test_an_explicit_falsy_description_is_never_the_file_name(tmp_path, mode, gi
     supporting["description"] = given
     with pytest.raises(InputError, match="descrição"):
         validate_fill_payload(payload, files=False)
+
+
+# -- 9. review round 3 ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stage", ["fill", "create-fill", "subject"])
+def test_a_write_on_a_checkpoint_whose_portal_is_null_opens_no_session(run_dir, stage):
+    payload, checkpoint = run_dir / "payload.json", run_dir / "checkpoint.json"
+    checkpoint.write_text(
+        json.dumps({"schema": 2, "draftId": "9001", "portal": None, "tenant": "local"}), encoding="utf-8"
+    )
+    with pytest.raises(InputError):
+        run.preflight(stage, str(payload), str(checkpoint))
+    opened, fresh = [], []
+
+    @contextmanager
+    def sessions(key):
+        opened.append(key)
+        yield mock.MagicMock()
+
+    @contextmanager
+    def fresh_sessions(portal):
+        fresh.append(portal)
+        yield mock.MagicMock()
+
+    with pytest.raises(InputError):
+        run.run_stage(
+            stage,
+            payload_path=str(payload),
+            checkpoint_path=str(checkpoint),
+            sessions=sessions,
+            fresh_sessions=fresh_sessions,
+        )
+    assert opened == [] and fresh == []  # never the default portal's session
+    assert json.loads(checkpoint.read_text(encoding="utf-8"))["portal"] is None  # nothing pinned over it
+
+
+def test_a_write_keeps_the_fallback_only_for_a_checkpoint_without_the_key(run_dir):
+    from jurisync.connectors.pje.filing.local import check_pins
+
+    payload = json.loads((run_dir / "payload.json").read_text(encoding="utf-8"))
+    checkpoint = run_dir / "checkpoint.json"
+    checkpoint.write_text(json.dumps({"schema": 2, "draftId": "9001", "tenant": "local"}), encoding="utf-8")
+    assert run.preflight("fill", str(run_dir / "payload.json"), str(checkpoint)) == "trf5-1g"
+    plan = SimpleNamespace(portal="trf5-1g", documents=None)
+    check_pins({"tenant": "local"}, plan, "local")  # pyright: ignore[reportArgumentType] - no key: an older run
+    with pytest.raises(InputError):
+        check_pins({"portal": None, "tenant": "local"}, plan, "local")  # pyright: ignore[reportArgumentType]
+    assert payload["portal"] == "trf5-1g"
+
+
+def counters_call(server_module, keys, tool, portal):
+    import asyncio
+
+    from mcp.client.client import Client
+
+    srv = server_module.create_server()
+    offer_portals(srv, keys)
+
+    async def call():
+        async with Client(srv) as client:
+            return await client.call_tool(tool, {"portal": portal})
+
+    return asyncio.run(call())
+
+
+@pytest.mark.parametrize(
+    ("system", "keys", "tool", "asked"),
+    [
+        ("pje", ["trf5-1g", "tjap-1g"], "pje_get_counters", "trf1-1g"),
+        ("eproc", ["tjmg-1g", "trf4-1g-sc"], "eproc_get_counters", "tjsp-1g"),
+    ],
+)
+def test_a_portal_outside_the_offer_is_the_cores_invalid_input(system, keys, tool, asked):
+    import importlib
+
+    server_module = importlib.import_module(f"jurisync.connectors.{system}.server")
+    result = counters_call(server_module, keys, tool, asked)
+    text = result.content[0].text  # pyright: ignore[reportAttributeAccessIssue]
+    assert result.is_error
+    assert "[invalid_input]" in text and "Próximo passo:" in text and "ref=" in text
+    assert all(key in text.split("Próximo passo:")[1] for key in keys)  # the portals it takes
+    assert asked not in text and "literal_error" not in text and "input_value" not in text  # no raw validation
+
+
+def test_the_portal_check_leaves_every_offered_or_absent_portal_to_the_tool():
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from jurisync.core.mcp import check_portal
+
+    parameters = {"properties": {"portal": {"enum": ["trf5-1g", "tjap-1g"]}}}
+    check_portal("t", parameters, {"portal": "tjap-1g"})
+    check_portal("t", parameters, {})
+    check_portal("t", {"properties": {}}, {"portal": "x"})
+    check_portal("t", {"properties": {"portal": {"const": "trf5-1g"}}}, {"portal": "trf5-1g"})
+    for given in ("trf1-1g", ["trf5-1g"], None, 0):
+        with pytest.raises(ToolError, match=r"\[invalid_input\]"):
+            check_portal("t", parameters, {"portal": given})

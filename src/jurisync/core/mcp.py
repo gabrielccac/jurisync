@@ -252,6 +252,8 @@ class JurisyncServer(MCPServer):
             try:
                 call = super().call_tool
                 tool = self._tool_manager.get_tool(name)
+                if tool is not None:
+                    check_portal(name, tool.parameters, arguments)
                 may_give_ciencia = tool is not None and tool.annotations == MAY_GIVE_CIENCIA
 
                 async def invoke():
@@ -312,6 +314,23 @@ class JurisyncServer(MCPServer):
             return None, None
         calls.annotate(portal=portal_key(normalized))
         return service.read_key(self._read_namespace, name, normalized), ttl
+
+
+def check_portal(name: str, parameters: dict[str, Any], arguments: object) -> None:
+    """Refuse, as the core's ``invalid_input`` with the accepted keys and the call's ref, a ``portal`` the tool's
+    schema does not offer. Without it the SDK's own validation answers with Pydantic's raw text (the value given
+    included), no code, no next step and no ref."""
+    field = parameters.get("properties", {}).get("portal")
+    if not isinstance(field, dict) or not isinstance(arguments, dict) or "portal" not in arguments:
+        return
+    accepted = [field["const"]] if "const" in field else field.get("enum")
+    if not accepted or (isinstance(arguments["portal"], str) and arguments["portal"] in accepted):
+        return
+    refused = errors.InputError(
+        "O portal pedido não é um dos que esta tool atende neste servidor.",
+        next_step=f"chame de novo com portal igual a um destes: {', '.join(map(str, accepted))}.",
+    )
+    raise ToolError(errors.render(name, errors.describe(refused) or errors.UNEXPECTED, sanitize_diagnostics))
 
 
 # The shape of a portal key (trf1-1g, tjms-eproc-1g): starts with a letter, so a CPF or a process number never matches.

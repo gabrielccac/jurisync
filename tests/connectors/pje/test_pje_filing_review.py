@@ -288,7 +288,7 @@ def test_7_a_short_document_row_is_inconclusive(server, artifacts, store):
 
 def test_7_a_party_the_spec_does_not_have_is_not_verified(server, artifacts, store):
     found = inspect_ready(
-        server, artifacts, store, lambda draft: draft.passive.append({"name": "ENTE A MAIS", "cnpj": "00000000000434"})
+        server, artifacts, store, lambda draft: draft.passive.append({"name": "ENTE A MAIS", "cnpj": "44555666000100"})
     )
     assert found.parties == "needs_review"
 

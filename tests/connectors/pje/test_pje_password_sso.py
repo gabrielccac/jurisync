@@ -179,7 +179,7 @@ def test_a_disabled_account_is_told_apart_and_identifiers_are_masked():
 
 def test_the_pdpj_theme_gets_the_cpf_as_digits_and_the_trf_theme_as_configured():
     assert keycloak.sso_username("123.456.789-09", "kc-form-login") == "12345678909"
-    assert keycloak.sso_username("12.345.678/0001-95", "kc-form-login") == "12345678000195"
+    assert keycloak.sso_username("12.345.678/0001-00", "kc-form-login") == "12345678000100"
     assert keycloak.sso_username("123.456.789-09", "loginForm") == "123.456.789-09"
     assert keycloak.sso_username("someone@example.com", "kc-form-login") == "someone@example.com"
 
