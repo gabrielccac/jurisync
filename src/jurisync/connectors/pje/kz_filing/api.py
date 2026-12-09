@@ -1,0 +1,328 @@
+"""The PJe-JT (KZ) REST calls a draft of a petição inicial needs: domain reads, the draft's reads and its writes.
+
+Every call goes to ``/pje-comum-api/api`` on the session the login opened (cookies ``access_token``, ``refresh_token``
+and ``Xsrf-Token``), with the ``X-XSRF-TOKEN`` header carrying the cookie's value. A 401 renews the token once
+(``/pje-seguranca/api/token/refresh``) and repeats the call once: the portal refused it before doing anything. Any
+other failure is never repeated here, a write least of all.
+
+The shapes below come from the read-only mapping of TRT5 1º grau and from the public bundle of the app
+(``pjekz``): ``POST /processos/dadosiniciaisautuacao/`` creates, ``PUT /processos/{id}?alteracaoParcial=true`` saves
+the whole process back, ``POST .../partes/porParteAdvogados`` takes ``{idParteProcessuals, idAdvogados}`` and
+``PATCH /processos/naoprotocolados/remover`` takes the list of IDs. The protocol (``PUT /processos/{id}/protocolo``)
+and every signature are out of this module on purpose: nothing here files.
+"""
+
+import base64
+import json
+import logging
+import re
+from collections.abc import Callable
+from typing import Any
+
+from jurisync import portals
+from jurisync.connectors.pje.kz import API, TOKEN
+from jurisync.core.errors import NotFound, PortalError, PortalUnavailable
+from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request
+from jurisync.core.mcp import sanitize_diagnostics
+from jurisync.core.session_pool import SessionExpired
+
+logger = logging.getLogger(__name__)
+
+WRITE_TIMEOUT = 120  # an upload of a PDF in base64 takes longer than a read
+MAX_PORTAL_MESSAGE = 300
+XSRF_COOKIE = "xsrf-token"
+TRAILING_ID = re.compile(r"(\d+)\D*$")
+
+
+def _cookie(session: Any, name: str) -> str | None:
+    """The value of the session's cookie ``name`` (case-insensitive); None when the login set none."""
+    jar = getattr(getattr(session, "cookies", None), "jar", None)
+    if jar is not None:
+        for cookie in jar:
+            if str(cookie.name).lower() == name:
+                return cookie.value
+        return None
+    cookies = getattr(session, "cookies", None) or {}
+    for key, value in dict(cookies).items():
+        if str(key).lower() == name:
+            return value
+    return None
+
+
+def portal_message(response: Any) -> str:
+    """The portal's own ``codigoErro``/``mensagem``, sanitized and bounded, for the error of a refused call."""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    parts = [str(body.get(key) or "") for key in ("codigoErro", "mensagem")]
+    text = " ".join(part for part in parts if part).strip()
+    return sanitize_diagnostics(text)[:MAX_PORTAL_MESSAGE]
+
+
+def created_id(response: Any) -> str:
+    """The ID of a created draft: a number, an object with ``id`` or a text that ends with it."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, int) and not isinstance(body, bool):
+        return str(body)
+    if isinstance(body, dict) and str(body.get("id", "")).isdigit():
+        return str(body["id"])
+    match = TRAILING_ID.search(str(getattr(response, "text", "") or ""))
+    if match is None:
+        raise PortalError("O PJe criou o rascunho sem devolver o número; confira em Não Protocolados.")
+    return match.group(1)
+
+
+class KzFilingApi:
+    """One portal's REST API on an authenticated session, for the draft flow only."""
+
+    def __init__(self, session: Any, portal: str, *, timeout: float = TIMEOUT) -> None:
+        self.session = session
+        self.config = portals.pje(portal)
+        if not self.config.kz:
+            raise ValueError("This portal is not a PJe-JT (KZ) portal")
+        self.origin = f"https://{self.config.host}"
+        self.timeout = timeout
+        self._user: int | None = None
+
+    # -- transport -----------------------------------------------------------------------------------------------
+
+    def _headers(self, body: bool) -> dict[str, str]:
+        headers = {"Accept": "application/json, text/plain, */*"}
+        if body:
+            headers["Content-Type"] = "application/json"
+        token = _cookie(self.session, XSRF_COOKIE)
+        if token:
+            headers["X-XSRF-TOKEN"] = token
+        return headers
+
+    def _send(self, method: str, url: str, params: dict | None, data: str | None, timeout: float) -> Any:
+        call: Callable[..., Any] = getattr(self.session, method.lower())
+        response = call(
+            url,
+            params=params,
+            data=data,
+            headers=self._headers(data is not None),
+            impersonate=IMPERSONATE,
+            allow_redirects=False,
+            timeout=timeout,
+        )
+        log_request(method, url, response.status_code)
+        return response
+
+    def refresh(self) -> dict[str, Any]:
+        """Renew the token cookies; the claims of the new token (``id`` is the logged-in user's person)."""
+        response = self._send("GET", self.origin + TOKEN, None, None, self.timeout)
+        if response.status_code not in (200, 201):
+            raise SessionExpired(f"PJe token refresh returned HTTP {response.status_code}")
+        try:
+            token = response.json()["access_token"]
+        except (ValueError, KeyError, TypeError):
+            raise SessionExpired("PJe token refresh returned no token") from None
+        return _claims(token)
+
+    def call(
+        self,
+        method: str,
+        path: str,
+        *,
+        label: str,
+        params: dict | None = None,
+        body: Any = None,
+        allow: tuple[int, ...] = (),
+        timeout: float | None = None,
+    ) -> Any:
+        """One call; a 401 renews the token and repeats it once. ``allow`` lists statuses returned, not raised."""
+        url = self.origin + API + path
+        data = None if body is None else json.dumps(body, ensure_ascii=False)
+        wait = timeout or self.timeout
+        response = self._send(method, url, params, data, wait)
+        if response.status_code == 401:
+            self.refresh()
+            response = self._send(method, url, params, data, wait)
+        status = response.status_code
+        if 200 <= status < 300 or status in allow:
+            return response
+        if status == 401:
+            raise SessionExpired(f"{label}: HTTP 401; a sessão expirou")
+        if 300 <= status < 400 or status == 403:
+            raise SessionExpired(f"{label}: HTTP {status}; a sessão foi recusada")
+        if status == 404:
+            raise NotFound(f"{label}: HTTP 404 {portal_message(response)}".strip())
+        if status >= 500:
+            raise PortalUnavailable(f"{label}: HTTP {status} {portal_message(response)}".strip())
+        raise PortalError(f"{label}: HTTP {status} {portal_message(response)}".strip())
+
+    def json(self, path: str, *, label: str, params: dict | None = None, allow: tuple[int, ...] = ()) -> Any:
+        response = self.call("GET", path, label=label, params=params, allow=allow)
+        if response.status_code in allow or response.status_code == 204 or not (response.text or "").strip():
+            return None
+        try:
+            return response.json()
+        except ValueError:
+            raise PortalError(f"{label}: o PJe não devolveu JSON") from None
+
+    # -- identity ------------------------------------------------------------------------------------------------
+
+    @property
+    def user(self) -> int:
+        """The person ID of the logged-in lawyer (the token's ``id``)."""
+        if self._user is None:
+            claims = self.refresh()
+            if not str(claims.get("id", "")).isdigit():
+                raise PortalError("O token do PJe não traz o usuário.")
+            self._user = int(claims["id"])
+        return self._user
+
+    # -- domain reads --------------------------------------------------------------------------------------------
+
+    def jurisdictions(self) -> list[dict]:
+        return self.json("/dominio/jurisdicoes", label="PJe jurisdições") or []
+
+    def classes(self, jurisdiction: int) -> list[dict]:
+        return (
+            self.json(
+                f"/dominio/classesjudiciais/jurisdicao/{jurisdiction}",
+                params={"classeInicial": "true"},
+                label="PJe classes",
+            )
+            or []
+        )
+
+    def party_types(self, judicial_class: int) -> dict:
+        return self.json(f"/dominio/classesjudiciais/{judicial_class}/tipospartedospolos", label="PJe tipos de parte")
+
+    def subjects(self, jurisdiction: int, judicial_class: int) -> list[dict]:
+        params = {"idJurisdicao": str(jurisdiction), "idClasseJudicial": str(judicial_class)}
+        return self.json("/dominio/assuntos", params=params, label="PJe assuntos") or []
+
+    def initial_petition_type(self) -> int:
+        found = self.json(
+            "/parametros/PARAMETRO_ID_TIPO_PETICAO_INICIAL", params={"opcional": "false"}, label="PJe parâmetro"
+        )
+        value = str((found or {}).get("valorVariavel", ""))
+        if not value.isdigit():
+            raise PortalError("O PJe não informou o tipo de documento da petição inicial.")
+        return int(value)
+
+    def natural_person(self, cpf: str) -> dict | None:
+        """The registered person of ``cpf`` (``/pessoas/fisicas/cpf/{cpf}``, else the search by ``cpf``)."""
+        found = self.json(f"/pessoas/fisicas/cpf/{cpf}", label="PJe pessoa física", allow=(404, 204))
+        if not found:
+            found = self.json("/pessoas/fisicas", params={"cpf": cpf}, label="PJe pessoa física", allow=(404,))
+        return _first(found)
+
+    def legal_person(self, cnpj: str) -> dict | None:
+        found = self.json(
+            "/pessoas/juridicas", params={"cnpj": cnpj, "situacao": "TODOS"}, label="PJe pessoa jurídica", allow=(404,)
+        )
+        return _first(found)
+
+    def addresses(self, person: int) -> list[dict]:
+        found = self.json(f"/pessoas/{person}/enderecos", label="PJe endereços", allow=(404,))
+        if isinstance(found, dict):
+            found = found.get("resultado")
+        return found if isinstance(found, list) else []
+
+    # -- the draft's reads ---------------------------------------------------------------------------------------
+
+    def process(self, draft: str) -> dict:
+        return self.json(f"/processos/id/{draft}", label="PJe rascunho")
+
+    def parties(self, draft: str) -> dict:
+        return self.json(f"/processos/id/{draft}/partes", label="PJe partes") or {}
+
+    def draft_subjects(self, draft: str) -> list[dict]:
+        return self.json(f"/processos/id/{draft}/assuntos", label="PJe assuntos do rascunho") or []
+
+    def documents(self, draft: str) -> list[dict]:
+        found = self.json(f"/processos/id/{draft}/documentos", label="PJe documentos", allow=(404,))
+        if isinstance(found, dict):
+            found = found.get("resultado")
+        return found if isinstance(found, list) else []
+
+    def main_draft_document(self, draft: str) -> dict | None:
+        """The petition being drafted (``minuta/U/metadados``); None when there is none yet."""
+        found = self.json(f"/processos/id/{draft}/documentos/minuta/U/metadados", label="PJe minuta", allow=(404,))
+        return found if isinstance(found, dict) else None
+
+    def pending(self, draft: str) -> list[dict]:
+        """Não Protocolados rows of this draft (empty once it is removed)."""
+        params = {"pagina": "1", "tamanhoPagina": "10", "idProcesso": draft}
+        found = self.json("/processos/naoprotocolados", params=params, label="PJe não protocolados")
+        rows = (found or {}).get("resultado") if isinstance(found, dict) else found
+        return [row for row in rows or [] if str(row.get("id")) == str(draft)]
+
+    # -- writes (never repeated here) ----------------------------------------------------------------------------
+
+    def create(self, body: dict) -> str:
+        response = self.call("POST", "/processos/dadosiniciaisautuacao/", body=body, label="PJe criar rascunho")
+        return created_id(response)
+
+    def add_subject(self, draft: str, subject: dict, principal: bool) -> None:
+        body = {"idProcesso": int(draft), "assunto": subject, "principal": principal}
+        self.call("POST", f"/processos/id/{draft}/assuntos/", body=body, label="PJe incluir assunto")
+
+    def add_party(self, draft: str, body: dict) -> None:
+        self.call("POST", f"/processos/id/{draft}/partes/", body=body, label="PJe incluir parte")
+
+    def add_lawyers(self, draft: str, parties: list[int], lawyers: list[int]) -> None:
+        body = {"idParteProcessuals": parties, "idAdvogados": lawyers}
+        self.call("POST", f"/processos/id/{draft}/partes/porParteAdvogados", body=body, label="PJe incluir advogado")
+
+    def save_process(self, process: dict) -> None:
+        self.call(
+            "PUT",
+            f"/processos/{process['id']}",
+            params={"alteracaoParcial": "true"},
+            body=process,
+            label="PJe alterar rascunho",
+        )
+
+    def save_main_document(self, draft: str, document: dict) -> dict:
+        response = self.call(
+            "POST",
+            f"/processos/id/{draft}/documentos/minuta/U/metadados",
+            body=document,
+            label="PJe salvar petição",
+            timeout=WRITE_TIMEOUT,
+        )
+        return _object(response)
+
+    def save_attachment(self, draft: str, document: dict) -> dict:
+        response = self.call(
+            "POST", f"/processos/id/{draft}/documentos/", body=document, label="PJe salvar anexo", timeout=WRITE_TIMEOUT
+        )
+        return _object(response)
+
+    def remove(self, drafts: list[int]) -> None:
+        self.call("PATCH", "/processos/naoprotocolados/remover", body=drafts, label="PJe remover rascunho")
+
+
+def _claims(token: str) -> dict[str, Any]:
+    try:
+        payload = token.split(".")[1]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (ValueError, IndexError, AttributeError):
+        raise SessionExpired("PJe token refresh returned an unreadable token") from None
+
+
+def _first(found: Any) -> dict | None:
+    if isinstance(found, dict) and isinstance(found.get("resultado"), list):
+        found = found["resultado"]
+    if isinstance(found, list):
+        return found[0] if found and isinstance(found[0], dict) else None
+    return found if isinstance(found, dict) and found else None
+
+
+def _object(response: Any) -> dict:
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
