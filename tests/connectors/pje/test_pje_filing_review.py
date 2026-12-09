@@ -344,7 +344,7 @@ def test_10_a_row_refused_with_a_validation_message_stops_the_batch_and_keeps_th
     status = run_to_end(runner_for(store, adapter_for(server, artifacts)), make_spec(artifacts))
     assert status.state == "ready", status.issue
     documents = server.drafts[status.remote_draft_id].documents
-    assert [doc["description"] for doc in documents] == ["Petição inicial", "Anexo 1", "Anexo 2"]
+    assert [doc["description"] for doc in documents] == ["Petição inicial", "Laudo Medico Fulana", "Procuracao Fulana"]
 
 
 # -- 11. personal data written by the old version is not carried forward -----------------------------------------

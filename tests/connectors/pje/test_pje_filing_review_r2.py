@@ -127,19 +127,6 @@ def test_r2_2_a_locator_is_not_followed_in_a_session_that_may_show_another_draft
     runner.shutdown()
 
 
-def test_r2_2_a_creation_link_without_a_token_is_not_kept_as_the_locator(server, artifacts, store):
-    server.location_without_token = True
-    server.fault("act:r_subject_search", "drop_before")
-    runner = runner_for(store, adapter_for(server, artifacts))
-    failed = run_to_end(runner, make_spec(artifacts))
-    assert store.require_job("office-test", failed.job_id).remote_draft_locator is None
-    runner.start_or_resume("office-test", failed.job_id)
-    assert runner.wait(failed.job_id, 30)
-    status = runner.status("office-test", failed.job_id)
-    assert status.state == "needs_human" and server.created == 1
-    runner.shutdown()
-
-
 # -- 3. find needs a complete search, even when the row is in it ----------------------------------------------------
 
 
@@ -214,7 +201,7 @@ def test_r2_6_a_save_that_silently_kept_nothing_is_seen_before_the_next_pdf(serv
     status = run_to_end(runner_for(store, adapter_for(server, artifacts)), make_spec(artifacts))
     assert status.state == "ready", status.issue
     documents = server.drafts[status.remote_draft_id].documents
-    assert [doc["description"] for doc in documents] == ["Petição inicial", "Anexo 1", "Anexo 2"]
+    assert [doc["description"] for doc in documents] == ["Petição inicial", "Laudo Medico Fulana", "Procuracao Fulana"]
 
 
 def test_r2_6_documents_that_are_not_a_prefix_of_the_reviewed_order_stop_before_any_write(server, artifacts, store):

@@ -17,7 +17,15 @@ from typing import Any
 
 from jurisync import portals
 from jurisync.connectors.pje.auth.certificate import cert_login
-from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtifacts, locator_shape, translated
+from jurisync.connectors.pje.auth.sessions import auth_method
+from jurisync.connectors.pje.filing import diagnostics
+from jurisync.connectors.pje.filing.adapter import (
+    PjeFilingAdapter,
+    StoredArtifacts,
+    carries_token,
+    locator_shape,
+    translated,
+)
 from jurisync.connectors.pje.filing.checkpoint import now, pid_alive, write_checkpoint
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.local import (
@@ -42,7 +50,7 @@ from jurisync.connectors.pje.filing.status import pje_check, run_status
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.filing.transport import PjeTransport
-from jurisync.core import credentials, file_lock
+from jurisync.core import certificate, credentials, file_lock
 from jurisync.core.errors import InputError, NotFound
 from jurisync.core.http import enable_request_logging
 from jurisync.core.mcp import sanitize_diagnostics
@@ -162,6 +170,7 @@ def preflight(stage: str, payload_path: str | None, checkpoint_path: str | None)
     portal = payload_portal(payload)
     if portal not in WRITE_PORTALS:
         raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
+    validate_fill_payload(payload, files=False)  # the documents' descriptions among them, before any login
     if checkpoint is not None:
         if checkpoint.get("portal") not in (None, portal):
             raise InputError("Esta execução pertence a outro portal ou escritório; prepare uma nova execução.")
@@ -185,9 +194,24 @@ def _store(checkpoint_path: str) -> LocalArtifacts:
     return LocalArtifacts(Path(checkpoint_path).parent / "artifacts", _tenant())
 
 
-def _adapter(portal: str, session: Any, checkpoint_path: str | None, fresh: Any = None) -> PjeFilingAdapter:
+def _adapter(
+    portal: str, session: Any, checkpoint_path: str | None, fresh: Any = None, holder: str | None = None
+) -> PjeFilingAdapter:
     artifacts = StoredArtifacts(_store(checkpoint_path).store) if checkpoint_path else None
-    return PjeFilingAdapter(portal, lambda _: nullcontext(session), artifacts, fresh_sessions=fresh)
+    return PjeFilingAdapter(
+        portal, lambda _: nullcontext(session), artifacts, fresh_sessions=fresh, certificate_holder_cpf=holder
+    )
+
+
+def certificate_holder(portal: str, lent: bool) -> str | None:
+    """The CPF of the A1 holder the run's sessions log in with, or None when they do not log in with an A1.
+
+    A run's own logins (``logins``, ``fresh_logins``) always use the A1; a session the caller lends (the MCP server's
+    pool) does when the portal's method is the certificate. PJe adds that lawyer to the active pole by itself.
+    """
+    if lent and auth_method(portal) != "certificate_totp":
+        return None
+    return certificate.configured_holder_cpf()
 
 
 @contextmanager
@@ -348,7 +372,7 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
     if stage == "subject-options" and (not search or page < 1):
         raise ValueError("subject-options requires search text and a positive page")
     with _owned_session(portal, session) as live:
-        adapter = _adapter(portal, live, checkpoint_path)
+        adapter = _adapter(portal, live, checkpoint_path, holder=certificate_holder(portal, session is not None))
         with adapter.transport() as t, translated():
             pending = PendingStep(t)
             if stage == "pending":
@@ -359,7 +383,7 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
             known = checkpoint.get("draftUrl")
             if stage == "subject-options":
                 # Only lists the portal's subject choices (nothing of the draft is read or written).
-                if known and locator_shape(t, str(known), draft_id):
+                if known and locator_shape(t, str(known), draft_id) and carries_token(t, str(known)):
                     draft = t.draft_ref(str(known), draft_id, issued=True)
                 elif plan is not None:
                     draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
@@ -402,7 +426,8 @@ def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, 
         checkpoint = checkpoint if checkpoint is not None else _new_checkpoint(checkpoint_path)
         pin(checkpoint, plan, _tenant())
         with _owned_session(plan.portal, session) as live:
-            adapter = _adapter(plan.portal, live, checkpoint_path, fresh)
+            holder = certificate_holder(plan.portal, session is not None)
+            adapter = _adapter(plan.portal, live, checkpoint_path, fresh, holder)
             if stage == "create":
                 return _run_phases(
                     adapter, plan, checkpoint, checkpoint_path, stage, full=False, only=frozenset({"create_draft"})
@@ -441,8 +466,15 @@ def main() -> None:
     parser.add_argument(
         "--verify-all", action="store_true", help="Run every phase again instead of trusting the checkpoint"
     )
+    parser.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help=f"Log a stopped step's sanitized message and code locations (also {diagnostics.ENV}=1); local only",
+    )
     parser.add_argument("--mcp", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.diagnostics:
+        diagnostics.enable()
     enable_request_logging()
     try:
         result = run_stage(

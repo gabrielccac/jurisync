@@ -23,12 +23,13 @@ from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from jurisync import portals
+from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch
-from jurisync.connectors.pje.filing.parsing import remote_classification
+from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, remote_classification
 from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, PartiesStep
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, from_spec
@@ -124,19 +125,23 @@ def translated() -> Iterator[None]:
         yield
     except JurisyncError:
         raise  # FilingNeedsHuman, PreparationCancelled and the context's own errors among them
-    except DocumentsNeedReview:
+    except DocumentsNeedReview as error:
+        diagnostics.stopped(log, "PJe draft step stopped", error)
         raise FilingNeedsHuman("Os documentos do rascunho precisam de conferência no PJe.") from None
-    except DraftMismatch:
+    except DraftMismatch as error:
+        diagnostics.stopped(log, "PJe draft step stopped", error)
         raise FilingNeedsHuman("O PJe abriu um rascunho diferente do vinculado a este protocolo.") from None
     except (SessionExpired, Inconclusive) as error:
-        log.info("PJe draft step stopped (%s)", type(error).__name__)
+        diagnostics.stopped(log, "PJe draft step stopped", error)
         raise PortalUnavailable("O PJe não mostrou o rascunho por inteiro; retome a preparação.") from None
-    except ReadOnlyViolation:
+    except ReadOnlyViolation as error:
+        diagnostics.stopped(log, "PJe draft step stopped", error)
         raise PortalError("A conferência do rascunho tentou alterar o PJe e foi interrompida.") from None
-    except ValueError:
+    except ValueError as error:
+        diagnostics.stopped(log, "PJe draft step stopped", error)
         raise InputError("Os dados do protocolo não servem para o rascunho do PJe.") from None
     except Exception as error:  # noqa: BLE001 - adapter boundary: becomes a typed error with a fixed message
-        log.info("PJe draft step failed (%s)", type(error).__name__)
+        diagnostics.stopped(log, "PJe draft step failed", error)
         if is_transient(error):
             raise PortalUnavailable("O PJe não respondeu a tempo; retome a preparação.") from None
         raise PortalError("O PJe respondeu de um jeito inesperado nesta etapa do rascunho.") from None
@@ -151,9 +156,14 @@ class PjeFilingAdapter:
         *,
         sleep: Callable[[float], None] = time.sleep,
         fresh_sessions: SessionOpener | None = None,
+        certificate_holder_cpf: str | None = None,
     ) -> None:
         """``fresh_sessions`` opens a session with no draft selected yet (a new login): the only kind in which a draft
-        is reopened by its locator. Without it such a reopening is left to a person."""
+        is reopened by its locator. Without it such a reopening is left to a person.
+
+        ``certificate_holder_cpf`` is the CPF of the A1 holder the sessions log in with, when they log in with one.
+        PJe adds that lawyer to the active pole by itself (TRF5, live run 12/2026), so one ADVOGADO row with that CPF
+        and an OAB is expected there. Unknown (None: a password or A3 login, hosted), such a row needs a person."""
         self.portal = portals.pje(portal) if isinstance(portal, str) else portal
         if not has_draft_flow(self.portal):
             raise ValueError("This portal has no JSF PJe draft flow")
@@ -161,6 +171,7 @@ class PjeFilingAdapter:
         self._fresh_sessions = fresh_sessions
         self._artifacts = artifacts
         self._sleep = sleep
+        self._holder_cpf = certificate_holder_cpf
         self.capabilities = FilingCapabilities(
             filing_types=("peticao_inicial",),
             max_attachment_bytes=MAX_DOCUMENT_BYTES,
@@ -296,12 +307,11 @@ class PjeFilingAdapter:
         """(the bound draft, whether this run created it, the transport the run goes on with).
 
         A new draft is reserved right before Incluir and bound right after it, with Incluir's own link as the job's
-        locator when that link has the shape of one (this portal's draft page, one ``idProcesso`` equal to the ID, a
-        single non-empty ``ca`` token), in one write. A bound draft is reopened by its Não Protocolados row, found by
-        a complete search by the author's CPF (the account's other drafts are never read). A draft with no author yet
-        is not listed that way: it is reopened by the locator, only in a fresh session (no draft selected) and only if
-        the page passes the identity rules and shows the reviewed classification. Anything short of that stops the
-        job for a person, and the draft is never created again.
+        locator when that link has the shape of one (``locator_shape``), in one write. TRF5's Incluir link carries no
+        ``ca`` token (live run 12/2026); it is kept all the same. A bound draft is reopened by its Não Protocolados
+        row, found by a complete search by the author's CPF (the account's other drafts are never read). A draft with
+        no author yet is not listed that way: it is reopened by the locator (``_reopen_by_locator``). Anything short
+        of that stops the job for a person, and the draft is never created again.
         """
         remote = context.remote_draft_id
         if remote is None:
@@ -327,10 +337,14 @@ class PjeFilingAdapter:
     def _reopen_by_locator(
         self, plan: DraftPlan, remote: str, locator: str | None, stack: ExitStack
     ) -> tuple[DraftRef, PjeTransport]:
-        """Reopen, in a fresh session, a draft the author search cannot find, by the link Incluir gave. The page must
-        pass the identity rules and show the reviewed classification (which alone proves little: it is shared by many
-        drafts, so the fresh session is what rules out another draft being on screen). Anything short of that is for
-        a person to check; a dropped connection or an expired session stays retryable."""
+        """Reopen, in a fresh session, a draft the author search cannot find, by the link Incluir gave.
+
+        The page must prove it is this draft and show the reviewed classification. The classification alone proves
+        little (many drafts share it), and so does a fresh session: it rules out a draft left on screen by an earlier
+        action, not a portal that ignores the link. The proof is the portal's own ``ca`` token in the link, or a page
+        that names exactly this ``idProcesso`` (``PjeTransport.open_draft``). TRF5 gives neither for Incluir's link
+        (no ``ca``; its draft page names no ``idProcesso``), so there such a draft is left to a person. Anything short
+        of the proof is for a person to check; a dropped connection or an expired session stays retryable."""
         refused = "O link guardado não reabriu o rascunho vinculado; confira-o no portal."
         if not locator:
             raise FilingNeedsHuman("O rascunho vinculado não tem autor nem link guardado; confira-o no portal.")
@@ -348,7 +362,7 @@ class PjeFilingAdapter:
             raise FilingNeedsHuman(refused)
         t.bind(remote)
         try:
-            draft = t.draft_ref(locator, remote, issued=True)
+            draft = t.draft_ref(locator, remote, issued=carries_token(t, locator))
             t.open_draft(draft)
             if remote_classification(t.open_tab(draft, "form")) != _classification_labels(plan):
                 raise DraftMismatch("The page the locator opened does not show the draft's classification")
@@ -549,6 +563,10 @@ class PjeFilingAdapter:
         for grid, expected in ((active, expected_active), (passive, expected_passive), (others, expected_others)):
             claimed = [sum(test(row) for row in grid.rows) for test in expected]
             extra = [row for row in grid.rows if not any(test(row) for test in expected)]
+            if grid is active:
+                # The certificate holder PJe added by itself: one row at most, and only when the holder is known.
+                holder = [row for row in extra if self._is_certificate_holder(row)]
+                extra = [row for row in extra if row not in holder] + holder[1:]
             found.append(
                 "needs_review"
                 if extra or any(count > 1 for count in claimed)
@@ -563,6 +581,16 @@ class PjeFilingAdapter:
         if plan.author.address is not None and not AuthorStep(t, step).address_selected(draft, plan.author):
             return "missing"
         return "verified"
+
+    def _is_certificate_holder(self, row: PartyRow) -> bool:
+        """The active-pole row PJe adds for the lawyer whose A1 logged in: an attorney's role, that lawyer's CPF and
+        an OAB. Without a known holder no row is."""
+        return (
+            self._holder_cpf is not None
+            and row.role in ATTORNEY_ROLES
+            and row.tax_id == self._holder_cpf
+            and bool(row.oab)
+        )
 
     def _verify(
         self,
@@ -602,7 +630,7 @@ class PjeFilingAdapter:
         except FilingRejected:
             raise
         except Exception as error:  # noqa: BLE001 - classified by whether the Remover was posted
-            log.info("PJe draft deletion stopped (%s)", type(error).__name__)
+            diagnostics.stopped(log, "PJe draft deletion stopped", error)
             if step is None or not step.posted:
                 raise FilingRejected("A exclusão não foi enviada ao PJe; nada foi excluído.") from None
             raise PortalError("O PJe não confirmou a exclusão do rascunho; confira em Não Protocolados.") from None
@@ -617,12 +645,20 @@ def _classification_labels(plan: DraftPlan) -> dict[str, str]:
 
 
 def locator_shape(t: PjeTransport, url: str, draft_id: str) -> bool:
-    """Whether ``url`` has the shape of a draft link the portal issued: this portal's ``update.seam`` with one
-    ``idProcesso`` equal to the draft's ID, an ``id`` (if any) equal to it, and one non-empty ``ca`` token."""
+    """Whether ``url`` has the shape of a link to this draft: this portal's ``update.seam`` with one ``idProcesso``
+    equal to the draft's ID, an ``id`` (if any) equal to it, and at most one ``ca`` token, not empty. Keeping such a
+    link proves nothing by itself; see ``carries_token`` and ``PjeFilingAdapter._reopen_by_locator``."""
     try:
         t.draft_ref(url, draft_id)
     except DraftMismatch:
         return False
     query = parse_qs(urlsplit(urljoin(t.update_url, url)).query)
     tokens = query.get("ca", [])
-    return query.get("id", [draft_id]) == [draft_id] and len(tokens) == 1 and bool(tokens[0].strip())
+    return query.get("id", [draft_id]) == [draft_id] and len(tokens) <= 1 and all(token.strip() for token in tokens)
+
+
+def carries_token(t: PjeTransport, url: str) -> bool:
+    """Whether the link carries the portal's ``ca`` token: one only the portal issues for that draft (Não
+    Protocolados rows have it; TRF5's Incluir link does not)."""
+    tokens = parse_qs(urlsplit(urljoin(t.update_url, url)).query).get("ca", [])
+    return len(tokens) == 1 and bool(tokens[0].strip())

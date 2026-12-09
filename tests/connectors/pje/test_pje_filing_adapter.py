@@ -449,7 +449,11 @@ def test_the_order_holds_after_a_resume(server, artifacts, store):
     server.refuse_bytes = set()
     status = resume(runner, spec, failed.job_id)
     assert status.state == "ready", status.issue
-    assert [doc["description"] for doc in draft.documents] == ["Petição inicial", "Anexo 1", "Anexo 2"]
+    assert [doc["description"] for doc in draft.documents] == [
+        "Petição inicial",
+        "Laudo Medico Fulana",
+        "Procuracao Fulana",
+    ]
     runner.shutdown()
 
 

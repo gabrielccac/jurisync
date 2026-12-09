@@ -34,6 +34,20 @@ def upload_name_of(name: str) -> str:
     return sent if sent.lower().endswith(".pdf") else f"{sent}.pdf"
 
 
+def upload_stem(name: str) -> str:
+    """The upload name without ``.pdf``: the description TRF5 stores for a supporting document, whatever description
+    the row's ``descDoc`` sends (live run, 12/2026)."""
+    sent = upload_name_of(name)
+    return sent[:-4] if sent.lower().endswith(".pdf") else sent
+
+
+def same_description(description: str, name: str) -> bool:
+    """Whether a reviewed description reads as the stem PJe stores for the file uploaded from ``name`` (accents,
+    case and spacing aside)."""
+    wanted = " ".join(fold(description).split())
+    return bool(wanted) and wanted == " ".join(fold(upload_stem(name)).split())
+
+
 def variants(stored: str) -> set[str]:
     candidates = {stored}
     try:

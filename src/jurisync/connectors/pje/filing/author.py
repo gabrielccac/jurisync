@@ -12,6 +12,7 @@ from typing import Any, cast
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.parsing import party_of, same_name
 from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep, masked_cpf
 from jurisync.connectors.pje.filing.plan import Address, Author
@@ -137,7 +138,9 @@ class AuthorStep:
                 html, chosen = self._address_before_insert(html, detail_fields, author.address)
             except RuntimeError as error:
                 # Nothing of the party is saved until Incluir: reload and take the separate address step.
-                log.warning("Inline author address failed (%s); using the separate address step", type(error).__name__)
+                diagnostics.stopped(
+                    log, "Inline author address failed; using the separate address step", error, logging.WARNING
+                )
                 return self.ensure(draft, author, inline=False)
         fields = chosen if chosen is not None else author_form_fields(html, detail_fields)
         t.submit(t.update_url, fields, insert, read=False)

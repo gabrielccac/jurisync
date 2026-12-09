@@ -124,6 +124,10 @@ class FakePortal:
         self.subject_extra_rows = ""  # raw <tr> rows added to the draft's subject grid
         self.digest_is_sha1 = False  # numeroDocumento = SHA-1 of the bytes (a meaning not confirmed on TRF5)
         self.invalid_rows: list[str] = []  # a row save whose file name has one of these answers 200 with an error, once
+        # (name, cpf, "OAB UF123"): the lawyer whose A1 logged in, whom PJe adds to the active pole with the author
+        self.certificate_holder: tuple[str, str, str] | None = None
+        self.opens_by_id = False  # update.seam opens a draft from its idProcesso alone, in any session
+        self.names_draft_id = False  # the draft page names its idProcesso (TRF5 1G does not)
 
     @property
     def pending_page_size(self):
@@ -227,7 +231,9 @@ class FakeSession:
             query = parse_qs(urlsplit(url).query)
             ids, tokens = query.get("idProcesso", []), query.get("ca", [])
             draft = self.server.drafts.get(ids[0]) if ids else None
-            if draft is None or tokens != [draft.token]:
+            # The tab the page shows first: "assunto" unless the link names another (Não Protocolados: tab=form).
+            self.tab = query.get("tab", ["assunto"])[0]
+            if draft is None or (tokens != [draft.token] and not self.server.opens_by_id):
                 # Without the portal's own link the page shows whatever the conversation had open, or nothing.
                 if self.draft_id in self.server.drafts:
                     return self._reply(url, self._draft_page())
@@ -300,7 +306,7 @@ class FakeSession:
         "jsonProcessoDocumento": "act:w_register_rows",
         "carregaProtocolarDocumentoBean": "act:w_main_meta",
     }
-    TABS = ("tabPartes", "novoAnexo", "informativo", "processoPrioridadeProcesso", "form")
+    TABS = ("assunto", "tabPartes", "novoAnexo", "informativo", "processoPrioridadeProcesso", "form")
 
     @classmethod
     def _action(cls, path, fields):
@@ -400,8 +406,14 @@ class FakeSession:
         return f'<form id="dadosIniciais" action="{action}">{selects}</form>'
 
     def _draft_page(self):
+        named = (
+            f'<input type="hidden" name="dadosIniciais:idProcesso" value="{self.draft.id}"/>'
+            if self.server.names_draft_id
+            else ""
+        )
         return "".join(
             (
+                named,
                 self._identity_html(),
                 self._subjects_html(),
                 self._parties_html(),
@@ -425,6 +437,10 @@ class FakeSession:
     # subjects
 
     def _subjects_html(self):
+        if self.tab != "assunto":
+            # As TRF5 renders it (live run, 12/2026): the subject list and its search live in the "assunto" tab only;
+            # a page opened on another tab (Não Protocolados links open "form") has neither.
+            return ""
         rows = "".join(
             f'<tr class="rich-table-row"><td></td><td>{code}</td><td></td><td>{self.server.subjects[code]}</td><td>Não</td></tr>'
             for code in self.draft.subjects
@@ -721,6 +737,10 @@ class FakeSession:
         self.draft.active.append(
             {"kind": "author", "name": person.name, "cpf": person.cpf, "address": self.ctx.get("selection")}
         )
+        holder = self.server.certificate_holder
+        if holder is not None and not any(p["cpf"] == holder[1] for p in self.draft.active):
+            # As TRF5 does (live run, 12/2026): the lawyer whose certificate logged in joins the active pole.
+            self.draft.active.append({"kind": "attorney", "name": holder[0], "cpf": holder[1], "oab": holder[2]})
         self.modal, self.ctx = None, {}
         return self._page(url)
 
@@ -973,7 +993,8 @@ class FakeSession:
                 {
                     "name": row["name"],
                     "type": row["type"],
-                    "description": fields[f"formularioUpload:docs:{key}:descDoc"],
+                    # As TRF5 stores it (live run, 12/2026): the file name without .pdf, whatever descDoc said.
+                    "description": row["name"].rsplit(".", 1)[0],
                     "number": fields[f"formularioUpload:docs:{key}:numeroDoc"],
                     "content": row["content"],
                 }

@@ -58,18 +58,19 @@ def stored(store, name, content):
 def make_spec(artifacts, *, portal="trf5-1g", names=FILE_NAMES, contents=None, priorities=("Juízo 100% Digital",)):
     contents = contents or [pdf(f"doc {index}") for index in range(len(names))]
     refs = [stored(artifacts, name, content) for name, content in zip(names, contents, strict=True)]
-    documents = [
-        FilingDocument(role="main", doc_type="Petição inicial", description="Petição inicial", artifact=refs[0])
-    ] + [
-        FilingDocument(
-            role="supporting",
-            doc_type="Documento Comprobatório" if index == 1 else "Procuração",
-            description=f"Anexo {index}",
-            artifact=ref,
-            volume="1/1" if index == 1 else None,
-        )
-        for index, ref in enumerate(refs[1:], 1)
-    ]
+    documents = (
+        [FilingDocument(role="main", doc_type="Petição inicial", description="Petição inicial", artifact=refs[0])]
+        + [
+            FilingDocument(
+                role="supporting",
+                doc_type="Documento Comprobatório" if index == 1 else "Procuração",
+                description=names[index].rsplit(".", 1)[0],  # TRF5 stores the file name without .pdf
+                artifact=ref,
+                volume="1/1" if index == 1 else None,
+            )
+            for index, ref in enumerate(refs[1:], 1)
+        ]
+    )
     lawyer = FilingRepresentative(name=LAWYER, cpf=LAWYER_CPF, oab_number="12345", oab_state="PE")
     return InitialFilingDraft(
         tenant=TENANT,

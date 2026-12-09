@@ -15,6 +15,7 @@ from collections.abc import Callable
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch, Listing, ManifestItem
 from jurisync.connectors.pje.filing.names import same_stored_name
 from jurisync.connectors.pje.filing.parsing import document_listing, refused
@@ -110,7 +111,7 @@ class DocumentsStep:
             except DocumentsNeedReview:
                 raise
             except Exception as error:  # noqa: BLE001 - one attempt: the next read of the list decides what is there
-                log.warning("PJe document attempt %d stopped (%s)", attempts[item.index], type(error).__name__)
+                diagnostics.stopped(log, f"PJe document attempt {attempts[item.index]} stopped", error, logging.WARNING)
                 sleep(DELAYS[min(attempts[item.index] - 1, len(DELAYS) - 1)])
 
     # -- the main petition ---------------------------------------------------------------------------------------

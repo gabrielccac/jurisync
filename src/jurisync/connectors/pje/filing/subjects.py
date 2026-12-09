@@ -1,4 +1,9 @@
-"""Draft subjects (assuntos): search, association and the read-only check."""
+"""Draft subjects (assuntos): search, association and the read-only check.
+
+The subject list and its search form live in the draft's ``assunto`` tab. A page opened by Incluir's link shows that
+tab first; one opened by a Não Protocolados link (``tab=form``) shows the "Dados iniciais" tab and no subject list at
+all (TRF5, live run 12/2026). So the tab is always opened explicitly, as the other areas' tabs are.
+"""
 
 import re
 from collections.abc import Callable
@@ -12,6 +17,7 @@ from jurisync.connectors.pje.filing.plan import Subject
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 
 SEARCH_FORM = "r_processoAssuntoListSearchForm"
+TAB = "assunto"
 
 
 def has_subject_code(table: Any, code: str) -> bool:
@@ -39,7 +45,7 @@ class SubjectsStep:
         """List PJe assunto choices without associating one with the draft."""
         if not term.strip() or page < 1:
             raise ValueError("Subject search needs text and a positive page number")
-        html = self._query(self.t.open_draft(draft), term.strip(), page)
+        html = self._query(self.t.open_tab(draft, TAB), term.strip(), page)
         soup = BeautifulSoup(html, "html.parser")
         table = soup.find(id="r_processoAssuntoListList")
         if table is None:
@@ -58,12 +64,12 @@ class SubjectsStep:
 
     def read(self, draft: DraftRef) -> tuple[list[str], bool]:
         """(codes on the draft, whether the list is complete). A read."""
-        return associated_codes(self.t.open_draft(draft))
+        return associated_codes(self.t.open_tab(draft, TAB))
 
     def ensure(self, draft: DraftRef, subjects: tuple[Subject, ...], on_item: Callable[[int, bool], None]) -> None:
         """Associate each subject the draft lacks; ``on_item(position, added)`` after each one."""
         t = self.t
-        html = t.open_draft(draft)
+        html = t.open_tab(draft, TAB)
         for position, subject in enumerate(subjects, 1):
             codes, complete = associated_codes(html)
             if subject.code in codes:

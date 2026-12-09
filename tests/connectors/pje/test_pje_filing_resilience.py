@@ -222,6 +222,7 @@ class ServerResumeTests(unittest.TestCase):
 
         with (
             mock.patch.object(self.server, "sessions", Pool()),
+            mock.patch("jurisync.connectors.pje.filing.run.validate_fill_payload"),  # the stub run has no real payload
             mock.patch.object(self.server.filing, "run_stage", side_effect=lambda *a, **k: seen.update(k)) as run,
         ):
             self.server._fill_job("run1", "fill")

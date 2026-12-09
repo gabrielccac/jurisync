@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from jurisync import portals
+from jurisync.connectors.pje.filing.names import same_description
 from jurisync.connectors.pje.filing.plan import (
     Address,
     Attorney,
@@ -143,6 +144,11 @@ def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
     if "characteristics" in payload:
         validate_characteristics(payload["characteristics"])
     for item in local_documents(payload):
+        if item["role"] == "supporting" and not same_description(
+            str(item["description"]), Path(str(item["path"])).name
+        ):
+            # TRF5 stores the file name without .pdf as the description, whatever the row sends (live run, 12/2026).
+            raise ValueError("A supporting document's description must be its file name without .pdf")
         if not files:
             continue
         source = Path(item["path"]).expanduser()

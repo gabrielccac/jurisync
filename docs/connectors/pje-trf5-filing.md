@@ -41,17 +41,28 @@ Rules the steps keep:
   the Incluir answer (kept in the local checkpoint) or its Não Protocolados row, whose link carries the portal's `ca`
   token (searched by the author's CPF). A draft bound before its author was added is not listed that way: it is
   reopened by its *locator*, the Incluir link the core binds with the ID in the same transaction (local runs keep it
-  in the checkpoint). The core never shows the locator (not in events, progress, audit or status). The reopened page
-  must pass the same identity rules and show the reviewed classification; a missing locator, or one that fails or
-  proves nothing, stops the job for a person (`needs_human`) and never creates the draft again. A page that names
+  in the checkpoint). The core never shows the locator (not in events, progress, audit or status). TRF5's Incluir
+  answers `update.seam?idProcesso=N&id=N` *without* `ca` (live run, 12/2026); that link is kept all the same, but it
+  is followed only in a brand-new session and only with proof that the page is draft N: the portal's `ca` token in
+  the link, or a page that names exactly that `idProcesso`. TRF5 gives neither (its draft page never names the ID),
+  so there a draft that stopped before its author stays with a person; a portal whose page names the ID is reopened.
+  The reopened page must also show the reviewed classification; a missing locator, or one that fails or proves
+  nothing, stops the job for a person (`needs_human`) and never creates the draft again. A page that names
   another `idProcesso` is a mismatch; a page opened by a built URL without evidence is inconclusive; in both cases
   nothing is written. A resumed draft must also show, in its "Dados iniciais" tab (`form`), the reviewed area,
   jurisdiction and class before anything is written.
+- **Tabs.** Each area is read from its own tab: `assunto` (subjects and their search), `tabPartes`,
+  `processoPrioridadeProcesso`, `novoAnexo`, `informativo`, `form`. A Não Protocolados link (`tab=form`, with the
+  `cid` of the session that listed it) opens "Dados iniciais", without the subject list (live run, 12/2026); the
+  Incluir link opens `assunto`. So subjects are never read from the page a link opens.
 - **Resume.** A full run re-reads a draft it resumes, reopens each recorded phase the draft no longer satisfies (a
   subject removed by hand, say), stops before any write on a conflict, and always ends with `verify`.
 - **Identity.** Each party row is read field by field (`NAME - [OAB UF000 -] CPF|CNPJ: number (ROLE)`): the author
   is the row with its CPF, its whole normalized name and an author's role (an attorney or a homonym never counts); the
-  attorney by CPF, whole name, OAB and the ADVOGADO role; a public body by CNPJ and role. An address is reused only
+  attorney by CPF, whole name, OAB and the ADVOGADO role; a public body by CNPJ and role. PJe adds by itself, to the
+  active pole, the lawyer whose certificate logged in (an ADVOGADO row with OAB and that CPF; live run, 12/2026): one
+  such row is expected only when the run knows the CPF of the A1 holder it logs in with (`core.certificate`, local
+  runs whose login is the A1); otherwise, or with a second such row, the pole is `needs_review`. An address is reused only
   with the same CEP *and* number; a priority counts only in the priority grid. `verify` compares whole sets: an extra
   subject, party or priority is `needs_review`.
 - **Fail closed until proven live.** Whatever depends on PJe behaviour not yet observed live refuses instead of
@@ -66,7 +77,10 @@ Rules the steps keep:
   the text after the role (the party's representation) is not part of its identity.
 - **Documents.** They come from `ArtifactRef`s resolved in the filing's tenant (`core.artifacts`); the bytes checked
   are the bytes uploaded. Each is uploaded under its reviewed name (folded to ASCII, as before): that is the name in
-  the case. The final names must be unique once normalized, checked before login. A listed row is an item's only by
+  the case. The final names must be unique once normalized, checked before login. TRF5 stores a supporting
+  document's description as its file name without `.pdf`, whatever the row's `descDoc` sends (live run, 12/2026; the
+  field that would set it was not found): a supporting description that reads otherwise (accents, case and spacing
+  aside) is refused before login, and the stem is what `verify` expects. A listed row is an item's only by
   that name, its type and description, one row per item and one item per row, in the manifest's order; a PDF on the
   draft that the manifest lacks, a wrong type, a duplicate, a row two items claim or another order is `needs_human`.
   A round stops at the first row that fails, including a save PJe answers with HTTP 200 and a validation message, and
@@ -90,7 +104,9 @@ Rules the steps keep:
   search without the draft confirms it. A guard that fails raises `FilingRejected` (nothing was sent); an unconfirmed
   deletion leaves it uncertain.
 - **No personal data in logs or events.** Events carry codes, counts and references (`doc-01`, `party-active-01`);
-  logs carry exception class names. `filing-steps.json` holds the same.
+  logs carry exception class names. `filing-steps.json` holds the same. For a live check on the lawyer's machine,
+  `--diagnostics` (or `PJE_FILING_DIAGNOSTICS=1`) also logs a stopped step's message and its code locations (file,
+  line, function), both through `sanitize_diagnostics`; it is off by default and never applies inside a hosted call.
 
 Local runs hold a lock on the checkpoint for the whole operation (one process per run). They hash each payload PDF
 and store it once in `<run>/artifacts`; the checkpoint pins the portal, the tenant and the documents (sha256, size,
@@ -193,7 +209,7 @@ The current working mock payload is private at
       {
         "path": "/absolute/path/anexo.pdf",
         "type": "Documento Comprobatório",
-        "description": "Anexo"
+        "description": "anexo"
       }
     ]
   }
@@ -205,9 +221,10 @@ replace them for each real matter. PDF paths must exist on the machine running
 the script. The live TRF5 upload panel shows PDF files up to 10.0 MB; this
 client uses a conservative 10,000,000-byte limit per file. DOC/DOCX sources
 must be converted before this adapter receives them. `number` is an optional
-document field; supporting `description` defaults to the filename stem.
-Victor's split supporting PDFs set `number` to the volume fraction (for example,
-`1/2`) and repeat it in the description.
+document field; supporting `description` defaults to the filename stem and, on
+TRF5, must be that stem (PJe stores it whatever is sent). Victor's split
+supporting PDFs set `number` to the volume fraction (for example, `1/2`) and
+carry it in the file name, which is the description PJe shows.
 `claimValue` uses Brazilian currency format, and `legalAid` and `injunction`
 are JSON booleans. Omit `characteristics` or `documents` only when intentionally
 stopping before those stages.

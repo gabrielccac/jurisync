@@ -5,7 +5,9 @@ Each item is one stored artifact (``core.artifacts``), resolved in the filing's 
 from a local path between that check and the upload.
 
 Each item is uploaded under its reviewed name (folded to ASCII, as PJe mangles UTF-8 names): that is the name the
-lawyer sees in the case. The final names must be unique once normalized, checked before any request. PJe's document
+lawyer sees in the case. TRF5 stores a supporting document's description as that name without ``.pdf``, whatever the
+row sends (live run, 12/2026; the field that would set it is not known): a supporting document whose reviewed
+description reads otherwise is refused before any request, and the description expected on the draft is the stem. The final names must be unique once normalized, checked before any request. PJe's document
 grid shows the stored name, the type and the description; it does not expose the bytes, their hash, the page count
 or a stable document ID. So a listed row is an item's only if its name, type and description match, one row per item
 and one item per row, in the manifest's order: the name is limited evidence, and the verification says the bytes
@@ -18,7 +20,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from jurisync.connectors.pje.filing.names import normalized_stem, same_stored_name, upload_name_of
+from jurisync.connectors.pje.filing.names import (
+    normalized_stem,
+    same_description,
+    same_stored_name,
+    upload_name_of,
+    upload_stem,
+)
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DocumentSpec
 from jurisync.core.errors import InputError
 from jurisync.core.filing import ArtifactRef
@@ -129,12 +137,16 @@ class DocumentManifest:
             if not stem or stem in stems:
                 raise InputError("Dois anexos têm o mesmo nome depois de normalizado; renomeie um deles.")
             stems.add(stem)
+            if document.role == "supporting" and not same_description(document.description, name):
+                raise InputError(
+                    "No TRF5 a descrição de um anexo é o nome do arquivo sem .pdf; use esse nome como descrição."
+                )
             items.append(
                 ManifestItem(
                     index=index,
                     role=document.role,
                     doc_type=document.doc_type,
-                    description=document.description,
+                    description=document.description if document.role == "main" else upload_stem(name),
                     volume=document.volume,
                     sha256=ref.sha256,
                     size=ref.size_bytes,
