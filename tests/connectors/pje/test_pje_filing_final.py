@@ -17,7 +17,6 @@ from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.parsing import party_grid, priority_labels
 from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep
 from jurisync.connectors.pje.filing.pending import PendingStep
-from jurisync.connectors.pje.filing.run import _new_login as real_new_login
 from jurisync.connectors.pje.filing.status import pje_check
 from jurisync.connectors.pje.filing.transport import PjeTransport
 from jurisync.core.errors import JurisyncError, PortalError
@@ -103,7 +102,7 @@ def test_c2_incluir_is_refused_before_the_reservation_in_a_used_conversation(ser
 # -- 3. the producer's descriptions are the ones the consumer accepts: see tests/workflows ---------------------------
 
 
-# -- 4. new logins like the run's session, out of the pool -----------------------------------------------------------
+# -- 4. dedicated logins by the configured method (more in test_pje_filing_single_login) -------------------------
 
 
 def test_h4_a_cli_resume_by_the_locator_does_not_wait_for_its_own_pooled_session(
@@ -123,23 +122,6 @@ def test_h4_a_cli_resume_by_the_locator_does_not_wait_for_its_own_pooled_session
         run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint)
     result = run_stage("fill", payload_path=payload, checkpoint_path=checkpoint)
     assert "verify" in result["completed"] and server.created == 1
-
-
-@pytest.mark.parametrize("method", ["password_totp", "a3_totp", "certificate_totp"])
-def test_h4_a_new_login_keeps_the_method_of_the_session_it_is_like(server, method, monkeypatch):
-    server.login_method = method
-    calls = []
-    monkeypatch.setattr(run_module, "_new_login", lambda key, used, like: calls.append(used) or server.session())
-    with run_module.fresh_like("trf5-1g", server.session())(TRF5):
-        pass
-    assert calls == [method]
-    logins = {"certificate_totp": "cert_login", "a3_totp": "a3_cert_login", "password_totp": "password_login"}
-    mocks = {name: mock.Mock(return_value="session") for name in logins.values()}
-    for name, replacement in mocks.items():
-        monkeypatch.setattr(run_module, name, replacement)
-    monkeypatch.setattr(run_module.a3, "require_local", lambda: None)
-    real_new_login("trf5-1g", method, None)
-    assert [name for name, called in mocks.items() if called.called] == [logins[method]]
 
 
 # -- 5. the A4J redirect is taken from Incluir alone, and only whole ------------------------------------------------

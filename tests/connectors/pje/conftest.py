@@ -30,16 +30,24 @@ def page_capacity(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fake_new_logins(monkeypatch):
-    # A new login "like" a fake session is another session of the same fake portal; never a real login in a test.
+    # A dedicated login (``run.new_login``) is a new session of the fake portal the test made last; never a real login.
     from jurisync.connectors.pje.filing import run
-    from tests.connectors.pje.pje_draft_fake import FakeSession
+    from tests.connectors.pje import pje_draft_fake
 
-    def new_login(portal_key, method, like):
-        if not isinstance(like, FakeSession):
+    made = []
+    original = pje_draft_fake.FakePortal.__init__
+
+    def remembered(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        made.append(self)
+
+    def new_login(portal_key):
+        if not made:
             raise AssertionError("a test asked for a real PJe login")
-        return like.server.session()
+        return made[-1].session()
 
-    monkeypatch.setattr(run, "_new_login", new_login, raising=False)
+    monkeypatch.setattr(pje_draft_fake.FakePortal, "__init__", remembered)
+    monkeypatch.setattr(run, "new_login", new_login)
 
 
 @pytest.fixture(autouse=True)

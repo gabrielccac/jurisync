@@ -33,11 +33,16 @@ write raises) and is the only way to `ready`. Capabilities are `draft_only`: no 
 Rules the steps keep:
 
 - **New logins.** Creating a draft, reopening one by its locator and confirming a deletion each need a session in
-  which no draft was selected: a new login with the same method and account as the run's session (`fresh_like`),
-  made directly, not through the session pool (the run already holds its portal's pooled session). The login
-  functions record on the session the method used and, for an A1, its holder's CPF (`auth.record`); a session
-  restored from the cookie cache records none and is assumed to be of the configured method (the cache is keyed by
-  account). Without such an opener nothing is created or deleted.
+  which no draft was selected: a dedicated login by the portal's configured method (`run.new_login`, that is
+  `process.authenticate`, with `a3.require_ready` for an A3), never the cookie cache, made by the pool's
+  `SessionPool.fresh_login` (`run.fresh_opener`): the portals the server serves, the wait after a refused login and
+  `JURISYNC_MAX_LOGINS` apply, the pool keeps nothing and never takes the portal's session lock, and the session is
+  closed however the run ends. The CLI uses its own pool (`run.logins`), the MCP server its `sessions`. The branch is
+  chosen before any session is opened: a creation (no draft bound yet) opens exactly that one login and runs whole on
+  it, never the run's or the server's pooled session first; a bound draft resumes on the run's session. Only a
+  session a login has just made is taken as new: one that records no login (`auth.record`; restored from the cookie
+  cache) or that any draft conversation already used is refused before the reservation. The login functions record on
+  the session the method used and, for an A1, its holder's CPF. Without such an opener nothing is created or deleted.
 - **Creation.** **Incluir** is pressed only in a new login where no draft page nor Não Protocolados was requested.
   That conversation can show only the draft its Incluir created, so its page is taken as that draft
   (`PjeTransport.born_of`), even without `ca`, until the author's CPF search finds its row; any other conversation

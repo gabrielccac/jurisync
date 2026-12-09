@@ -227,7 +227,8 @@ def test_a_login_that_does_not_go_through_keeps_its_reason(server, artifacts, st
     def refused(portal):
         raise LoginFailed("refused", reason="otp_refused")
 
-    adapter = PjeFilingAdapter(TRF5, refused, StoredArtifacts(artifacts))
+    # A creation's only login is the dedicated one: its refusal keeps the reason, and nothing else is opened.
+    adapter = PjeFilingAdapter(TRF5, refused, StoredArtifacts(artifacts), fresh_sessions=refused)
     runner = runner_for(store, adapter)
     status = run_to_end(runner, make_spec(artifacts))
     assert (status.state, status.issue.code, status.issue.owner) == ("preparing_failed", "otp_refused", "support")

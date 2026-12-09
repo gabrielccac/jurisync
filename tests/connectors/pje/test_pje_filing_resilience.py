@@ -220,13 +220,18 @@ class ServerResumeTests(unittest.TestCase):
 
                 return Context()
 
+        def opened(*args, **kwargs):
+            with kwargs["sessions"]("trf5-1g") as session:
+                seen["session"] = session
+
         with (
             mock.patch.object(self.server, "sessions", Pool()),
             mock.patch("jurisync.connectors.pje.filing.run.validate_fill_payload"),  # the stub run has no real payload
-            mock.patch.object(self.server.filing, "run_stage", side_effect=lambda *a, **k: seen.update(k)) as run,
+            mock.patch.object(self.server.filing, "run_stage", side_effect=opened) as run,
         ):
             self.server._fill_job("run1", "fill")
-            self.assertEqual(run.call_args.kwargs["session"], "pooled-session")
+            self.assertEqual(seen["session"], "pooled-session")  # opened by the run only when it needs it
+            self.assertIn("fresh_sessions", run.call_args.kwargs)
             self.assertNotIn(("", "run1"), self.server.fill_errors)
             seen["fail"] = True
             self.server._fill_job("run1", "fill")

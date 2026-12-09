@@ -23,7 +23,7 @@ from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from jurisync import portals
-from jurisync.connectors.pje.auth.record import certificate_holder
+from jurisync.connectors.pje.auth.record import certificate_holder, login_record
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
@@ -45,7 +45,16 @@ from jurisync.connectors.pje.filing.transport import (
     has_draft_flow,
 )
 from jurisync.core.artifacts import ArtifactStore
-from jurisync.core.errors import LOGIN, InputError, JurisyncError, NotFound, PortalError, PortalUnavailable
+from jurisync.core.errors import (
+    LOGIN,
+    InputError,
+    JurisyncError,
+    NotConfigured,
+    NotFound,
+    PortalError,
+    PortalUnavailable,
+    login_step,
+)
 from jurisync.core.filing import (
     ArtifactRef,
     FilingCapabilities,
@@ -54,13 +63,16 @@ from jurisync.core.filing import (
     FilingSpec,
     PreparationContext,
 )
-from jurisync.core.session_pool import LoginFailed, SessionExpired
+from jurisync.core.session_pool import LoginFailed, SessionBusy, SessionExpired
 from jurisync.portals import Portal
 
 log = logging.getLogger(__name__)
 
 SessionOpener = Callable[[Portal], AbstractContextManager[Any]]
 Status = Literal["verified", "missing", "needs_review", "inconclusive"]
+# Set on every session a draft conversation ran on (the run's own or a fresh one): it is never offered as fresh again.
+USED = "_jurisync_draft_session"
+BUSY_STEP = "todos os logins do servidor estão em uso; tente de novo em alguns minutos."
 
 
 class ArtifactSource(Protocol):
@@ -206,27 +218,23 @@ class PjeFilingAdapter:
     def transport(self) -> Iterator[PjeTransport]:
         """A transport on a session of the portal. A login that does not go through keeps its reason as the code."""
         with ExitStack() as stack:
-            try:
-                session = stack.enter_context(self._sessions(self.portal))
-            except LoginFailed as error:
-                actor, retryable = LOGIN.get(error.reason, ("operator", False))
-                log.info("PJe login for the draft failed (%s)", error.reason)
-                raise PortalError(
-                    "O login no portal não foi concluído.", code=error.reason, retryable=retryable, actor=actor
-                ) from None
+            session = _opened(stack, self._sessions, self.portal)
+            _mark_used(session)
             yield PjeTransport(self.portal, session, sleep=self._sleep)
 
     def _fresh_transport(self, stack: ExitStack, refused: str) -> PjeTransport:
-        """A transport on a new login with no draft selected; ``refused`` when this adapter cannot open one."""
+        """A transport on a new login with no draft selected; ``refused`` when this adapter cannot open one.
+
+        Only a session a login has just made qualifies: one restored from the cookie cache (it records no login) or
+        one any draft conversation already ran on (the run's own, borrowed from a pool, or an earlier fresh one) is
+        refused before anything is sent, so before any reservation."""
         if self._fresh_sessions is None:
             raise FilingNeedsHuman(refused)
-        try:
-            session = stack.enter_context(self._fresh_sessions(self.portal))
-        except LoginFailed as error:
-            actor, retryable = LOGIN.get(error.reason, ("operator", False))
-            raise PortalError(
-                "O login no portal não foi concluído.", code=error.reason, retryable=retryable, actor=actor
-            ) from None
+        session = _opened(stack, self._fresh_sessions, self.portal)
+        if login_record(session) is None or getattr(session, USED, False):
+            log.info("PJe draft: the session offered as new was not a new login; nothing was sent")
+            raise FilingNeedsHuman(refused)
+        _mark_used(session)
         return PjeTransport(self.portal, session, sleep=self._sleep, fresh=True)
 
     def manifest(self, plan: DraftPlan) -> DocumentManifest:
@@ -260,9 +268,14 @@ class PjeFilingAdapter:
             )
         manifest = self.manifest(plan) if plan.documents else None  # bytes checked before any request
         with ExitStack() as stack, translated():
-            t = stack.enter_context(self.transport())
-            draft, created, t = self._draft(plan, t, context, stack)
-            if not created:
+            # The branch is chosen before any session is opened: a creation runs whole on one new login (the only
+            # session it opens), a resume on the run's own session.
+            created = context.remote_draft_id is None
+            if created:
+                t = self._fresh_transport(stack, "Criar o rascunho exige uma sessão nova do portal; nada foi criado.")
+                draft = self._create(plan, t, context)
+            else:
+                draft, t = self._resume(plan, stack.enter_context(self.transport()), context, stack)
                 self._check_classification(plan, t, draft)
             if record and recorded is None:
                 context.record_phase_done("create_draft", plan.fingerprint("create_draft"))
@@ -316,42 +329,45 @@ class PjeFilingAdapter:
         if shown != _classification_labels(plan):
             raise FilingNeedsHuman("A classificação do rascunho no PJe não é a do protocolo revisado.")
 
-    def _draft(
-        self, plan: DraftPlan, t: PjeTransport, context: PreparationContext, stack: ExitStack
-    ) -> tuple[DraftRef, bool, PjeTransport]:
-        """(the bound draft, whether this run created it, the transport the run goes on with).
+    def _create(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> DraftRef:
+        """Create the draft on ``t``, a new login where no draft was selected (``_fresh_transport``).
 
-        A new draft is created only in a new login where no draft was selected (``fresh_sessions``; without one nothing
-        is sent): the conversation Incluir starts there shows only the draft it created, so its page is taken as that
-        draft until the author's CPF search finds its row (``PjeTransport.born_of``). The draft is reserved right before
-        Incluir and bound right after it, with Incluir's own link as the job's locator when that link has the shape of
-        one (``locator_shape``), in one write. TRF5's Incluir link carries no
-        ``ca`` token (live run 12/2026); it is kept all the same. A bound draft is reopened by its Não Protocolados
-        row, found by a complete search by the author's CPF (the account's other drafts are never read). A draft with
-        no author yet is not listed that way: it is reopened by the locator (``_reopen_by_locator``). Anything short
-        of that stops the job for a person, and the draft is never created again.
+        The conversation Incluir starts there shows only the draft it created, so its page is taken as that draft until
+        the author's CPF search finds its row (``PjeTransport.born_of``). The draft is reserved right before Incluir
+        and bound right after it, with Incluir's own link as the job's locator when that link has the shape of one
+        (``locator_shape``), in one write. TRF5's Incluir link carries no ``ca`` token (live run 12/2026); it is kept
+        all the same. The rest of the run goes on in this same conversation.
+        """
+        context.emit_event("create_draft", "creating")
+        draft = ClassificationStep(t).create(
+            plan.classification,
+            reserve=context.reserve_remote_creation,
+            bind=lambda draft_id, url: context.bind_remote_draft(
+                draft_id, locator=url if locator_shape(t, url, draft_id) else None
+            ),
+        )
+        context.emit_event("create_draft", "item_done", item_ref="draft-01")
+        t.open_draft(draft)
+        return draft
+
+    def _resume(
+        self, plan: DraftPlan, t: PjeTransport, context: PreparationContext, stack: ExitStack
+    ) -> tuple[DraftRef, PjeTransport]:
+        """(the bound draft, the transport the run goes on with) for a draft an earlier run created.
+
+        It is reopened by its Não Protocolados row, found by a complete search by the author's CPF (the account's other
+        drafts are never read). A draft with no author yet is not listed that way: it is reopened by the locator
+        (``_reopen_by_locator``). Anything short of that stops the job for a person, and the draft is never created
+        again.
         """
         remote = context.remote_draft_id
-        if remote is None:
-            t = self._fresh_transport(stack, "Criar o rascunho exige uma sessão nova do portal; nada foi criado.")
-            context.emit_event("create_draft", "creating")
-            draft = ClassificationStep(t).create(
-                plan.classification,
-                reserve=context.reserve_remote_creation,
-                bind=lambda draft_id, url: context.bind_remote_draft(
-                    draft_id, locator=url if locator_shape(t, url, draft_id) else None
-                ),
-            )
-            context.emit_event("create_draft", "item_done", item_ref="draft-01")
-            t.open_draft(draft)
-            return draft, True, t
+        assert remote is not None  # only a bound run resumes
         t.bind(remote)
         draft = PendingStep(t).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
         if draft is not None:
             t.open_draft(draft)
-            return draft, False, t
-        fresh = self._reopen_by_locator(plan, remote, context.remote_draft_locator, stack)
-        return fresh[0], False, fresh[1]
+            return draft, t
+        return self._reopen_by_locator(plan, remote, context.remote_draft_locator, stack)
 
     def _reopen_by_locator(
         self, plan: DraftPlan, remote: str, locator: str | None, stack: ExitStack
@@ -643,6 +659,43 @@ class PjeFilingAdapter:
             if step is None or not step.posted:
                 raise FilingRejected("A exclusão não foi enviada ao PJe; nada foi excluído.") from None
             raise PortalError("O PJe não confirmou a exclusão do rascunho; confira em Não Protocolados.") from None
+
+
+def _opened(stack: ExitStack, opener: SessionOpener, portal: Portal) -> Any:
+    """The session ``opener`` gives, entered on ``stack``. A login the pool or the portal did not let through leaves
+    as the core's typed error with its own code and next step (the wait after a refusal, a busy login slot, a portal
+    the office has no login for); nothing of the draft was sent."""
+    try:
+        return stack.enter_context(opener(portal))
+    except JurisyncError:
+        raise  # an A3 not enabled here, the cloud A3's code to ask for...
+    except LoginFailed as error:
+        reason = error.reason if error.reason in LOGIN else "unexpected"
+        actor, retryable = LOGIN[reason]
+        log.info("PJe login for the draft failed (%s)", reason)
+        raise PortalError(
+            "O login no portal não foi concluído.",
+            code=reason,
+            next_step=login_step(reason, retryable, error.retry_at),  # with the wait after a refusal, if any
+            retryable=retryable,
+            actor=actor,
+        ) from None
+    except SessionBusy:
+        log.info("PJe login for the draft waited too long for a login slot")
+        raise PortalUnavailable(
+            "Os logins do servidor estão ocupados; nada foi enviado.", code="busy", next_step=BUSY_STEP
+        ) from None
+    except ValueError:
+        # ``SessionPool.only``: the office has no login configured for this portal.
+        log.info("PJe login for the draft refused: no login configured for the portal")
+        raise NotConfigured("O escritório não tem login configurado neste portal; nada foi enviado.") from None
+
+
+def _mark_used(session: Any) -> None:
+    try:
+        setattr(session, USED, True)
+    except (AttributeError, TypeError):
+        pass  # an object that takes no attribute keeps no login record either: never taken as fresh
 
 
 def is_certificate_holder(row: PartyRow, holder: str | None) -> bool:

@@ -263,20 +263,20 @@ def _background_error(error: BaseException) -> str:
     return f"[unexpected] A preparação parou por um erro inesperado (ref={ref})."
 
 
+def _pooled():
+    """What a draft write runs on: the pooled session, opened only when the run needs it (a fill reuses and refreshes
+    it, so a fill and its retries do not log in again each time), and dedicated logins under the same pool's rules
+    (``filing.fresh_opener``): creating a draft opens exactly one of those, never the pooled session first."""
+    return {"sessions": sessions.session, "fresh_sessions": filing.fresh_opener(sessions)}
+
+
 def _fill_job(run_id, stage):
     key = _job_key(run_id)  # the job runs in a copy of the caller's context, so this is the caller's tenant
     payload, checkpoint = draft_paths(run_id)
     try:
         # The guards (portal allowed, run pinned to this portal and office) run before any login.
-        portal = filing.preflight(stage, str(payload), str(checkpoint))
-        # The pooled session is reused and refreshed, so a fill and its retries do not log in again each time.
-        with sessions.session(portal or filing.DEFAULT_PORTAL) as session:
-            filing.run_stage(
-                stage,
-                payload_path=str(payload),
-                checkpoint_path=str(checkpoint),
-                session=session,
-            )
+        filing.preflight(stage, str(payload), str(checkpoint))
+        filing.run_stage(stage, payload_path=str(payload), checkpoint_path=str(checkpoint), **_pooled())
         fill_errors.pop(key, None)
     except BaseException as error:  # noqa: BLE001 - background job boundary: the error is kept for pje_get_draft_status
         fill_errors[key] = _background_error(error)
@@ -327,14 +327,15 @@ def _draft_stage(label, stage, run_id=None, **options):
     elif stage in filing.WRITE_STAGES:
         # A write is never repeated on its own: a second create would leave two drafts. Its guards run before login.
         with tool_errors(label):
-            portal = filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
-            with sessions.session(portal or filing.DEFAULT_PORTAL) as session:
-                result = filing.run_stage(stage, session=session, **options)
+            filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
+            result = filing.run_stage(stage, **options, **_pooled())
     else:
         with tool_errors(label):
             portal = filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
+            fresh = filing.fresh_opener(sessions)
             result = sessions.run(
-                portal or filing.DEFAULT_PORTAL, lambda session: filing.run_stage(stage, session=session, **options)
+                portal or filing.DEFAULT_PORTAL,
+                lambda session: filing.run_stage(stage, session=session, fresh_sessions=fresh, **options),
             )
     return {**({"runId": run_id} if run_id is not None else {}), "success": True, "stage": stage, "result": result}
 

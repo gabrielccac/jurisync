@@ -17,12 +17,10 @@ from pathlib import Path
 from typing import Any
 
 from jurisync import portals
-from jurisync.connectors.pje.auth.certificate import a3_cert_login, cert_login
-from jurisync.connectors.pje.auth.record import login_record
-from jurisync.connectors.pje.auth.sessions import auth_method
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.adapter import (
     PjeFilingAdapter,
+    SessionOpener,
     StoredArtifacts,
     carries_token,
     locator_shape,
@@ -52,8 +50,8 @@ from jurisync.connectors.pje.filing.status import pje_check, run_status
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.filing.transport import PjeTransport
-from jurisync.connectors.pje.process import password_login
-from jurisync.core import a3, credentials, file_lock
+from jurisync.connectors.pje.process import authenticate
+from jurisync.core import credentials, file_lock
 from jurisync.core.errors import InputError, JurisyncError, NotFound
 from jurisync.core.http import enable_request_logging
 from jurisync.core.mcp import sanitize_diagnostics
@@ -104,10 +102,16 @@ WRITE_STAGES = frozenset(
 )
 
 
+def new_login(portal_key: str) -> Any:
+    """A new login of the portal by its configured method (A1, A3 or password, each with its authenticator code), never
+    the saved cookie session: ``process.authenticate``, which also asks the A3 to be ready (``a3.require_ready``)."""
+    return authenticate(portal_key)[0]
+
+
 # A run without a caller's session logs in through a pool, so the login semaphore and the wait after a refused
 # login apply. Each run still gets a new login and closes it itself: the pooled entry is never reused.
 logins = SessionPool(
-    login=lambda portal: cert_login(portal),
+    login=lambda portal: new_login(portal),
     refresh=lambda portal, session: None,
     close=lambda session: None,
     revalidate_after=-1,
@@ -153,37 +157,23 @@ def _pending_item(draft_id: str, url: str, summary: str) -> dict[str, Any]:
     return item
 
 
-def fresh_like(portal_key: str, session: Any) -> Callable[[Any], AbstractContextManager[Any]]:
-    """An opener of brand-new logins (no draft selected yet) with the method and the account of ``session``.
+def fresh_opener(pool: SessionPool) -> SessionOpener:
+    """An opener of dedicated logins (no draft selected yet): each one a ``new_login`` made by ``pool.fresh_login``.
 
-    The method is the one ``session`` records (``auth.record``); a session restored from the cookie cache records
-    none and was made by the portal's configured method, which is used. Each login is made directly, not through a
-    pool: the run already holds its portal's pooled session, and the pool would wait for it (``SessionBusy``).
+    So the pool's rules apply (the portals it serves, the wait after a refused login, ``JURISYNC_MAX_LOGINS``), the
+    cookie cache is neither read nor written, the pool keeps nothing and never takes its portal's session lock (the
+    run may hold its pooled session). The session is closed however the block ends.
     """
-    found = login_record(session)
-    method = found.method if found is not None else auth_method(portal_key)
 
     @contextmanager
     def opened(portal: Any) -> Iterator[Any]:
-        fresh = _new_login(portal.key, method, session)
+        fresh = pool.fresh_login(portal.key, lambda key: new_login(key))
         try:
             yield fresh
         finally:
             fresh.close()
 
     return opened
-
-
-def _new_login(portal_key: str, method: str, like: Any) -> Any:
-    """A new login of ``portal_key`` by ``method`` (the account comes from the same configuration as ``like``'s)."""
-    if method == "certificate_totp":
-        return cert_login(portal_key)
-    if method == "a3_totp":
-        a3.require_local()
-        return a3_cert_login(portal_key)
-    if method == "password_totp":
-        return password_login(portal_key)
-    raise InputError("O método de login desta sessão não abre uma sessão nova do portal.")
 
 
 def preflight(stage: str, payload_path: str | None, checkpoint_path: str | None) -> str | None:
@@ -228,18 +218,29 @@ def _store(checkpoint_path: str) -> LocalArtifacts:
     return LocalArtifacts(Path(checkpoint_path).parent / "artifacts", _tenant())
 
 
-def _adapter(portal: str, session: Any, checkpoint_path: str | None, fresh: Any = None) -> PjeFilingAdapter:
-    """The adapter on ``session``; ``fresh`` opens new logins like it (``fresh_like``) unless the caller gave one."""
+def _adapter(
+    portal: str, sessions: SessionOpener, checkpoint_path: str | None, fresh: SessionOpener | None = None
+) -> PjeFilingAdapter:
+    """The adapter on the run's session (``sessions``, opened only when a step needs it); ``fresh`` opens its
+    dedicated logins (``fresh_opener`` of this module's pool unless the caller gave one)."""
     artifacts = StoredArtifacts(_store(checkpoint_path).store) if checkpoint_path else None
-    return PjeFilingAdapter(
-        portal, lambda _: nullcontext(session), artifacts, fresh_sessions=fresh or fresh_like(portal, session)
-    )
+    return PjeFilingAdapter(portal, sessions, artifacts, fresh_sessions=fresh or fresh_opener(logins))
+
+
+def _given(session: Any) -> SessionOpener:
+    return lambda _: nullcontext(session)
 
 
 @contextmanager
-def _owned_session(portal_key: str, session: Any):
+def _owned_session(portal_key: str, session: Any, sessions: Callable[[str], AbstractContextManager[Any]] | None = None):
+    """The caller's ``session``, else one from the caller's ``sessions`` (the server's pool), else a login of this
+    module's pool, closed at the end."""
     if session is not None:
         yield session
+        return
+    if sessions is not None:
+        with sessions(portal_key) as pooled:
+            yield pooled
         return
     with logins.session(portal_key) as owned:
         try:
@@ -341,13 +342,17 @@ def run_stage(
     verify_all: bool = False,
     draft_id: str | None = None,
     offset: int = 0,
-    fresh_sessions: Any = None,
+    fresh_sessions: SessionOpener | None = None,
+    sessions: Callable[[str], AbstractContextManager[Any]] | None = None,
 ) -> Any:
-    """Run one draft stage; pass an authenticated session of the run's portal to reuse it.
+    """Run one draft stage; pass an authenticated session of the run's portal (``session``), or an opener of the
+    server's pooled one by portal key (``sessions``), to reuse it.
 
     Reads take only what they read: ``status`` the local files (nothing is written, no PDF is opened),
     ``classification`` the payload, ``subject-options`` and ``pending`` the checkpoint. Writes hold the run's lock,
-    check the pinned portal, tenant and documents before login, and are limited to ``WRITE_PORTALS``.
+    check the pinned portal, tenant and documents before login, and are limited to ``WRITE_PORTALS``. A write opens
+    the run's session only when a step needs it: creating a draft opens just one dedicated login (``fresh_sessions``,
+    default ``fresh_opener(logins)``), and the whole run goes on in it.
     """
     if stage not in STAGES:
         raise ValueError(f"Unknown draft stage: {stage}")
@@ -360,32 +365,38 @@ def run_stage(
     if stage == "pending-search":
         if not (name or cpf):
             raise ValueError("pending-search requires a name or CPF")
-        with _owned_session(DEFAULT_PORTAL, session) as live, translated():
+        with _owned_session(DEFAULT_PORTAL, session, sessions) as live, translated():
             return search_pending(PjeTransport(portals.pje(DEFAULT_PORTAL), live), name, cpf, offset)
     if stage == "delete-draft":
         if not (draft_id and name and cpf):
             raise ValueError("delete-draft requires the draft number, the author's name and the author's CPF")
-        with _owned_session(DEFAULT_PORTAL, session) as live:
-            _adapter(DEFAULT_PORTAL, live, None, fresh_sessions).delete(str(draft_id), name=str(name), cpf=str(cpf))
-            return {"draftId": draft_id, "deleted": True}
+        # The Remover runs on the run's session; its second proof (the draft's own link on the error page) on a
+        # dedicated login of its own.
+        opener = _run_sessions(DEFAULT_PORTAL, session, sessions)
+        _adapter(DEFAULT_PORTAL, opener, None, fresh_sessions).delete(str(draft_id), name=str(name), cpf=str(cpf))
+        return {"draftId": draft_id, "deleted": True}
     if stage == "classification":
         if payload is None:
             raise ValueError("classification requires a payload")
         portal = payload_portal(payload)
-        with _owned_session(portal, session) as live, _adapter(portal, live, None).transport() as t, translated():
+        adapter = _adapter(portal, _run_sessions(portal, session, sessions), None, fresh_sessions)
+        with adapter.transport() as t, translated():
             return ClassificationStep(t).options(classification_of(payload))
     if not checkpoint_path:
         raise ValueError("--checkpoint is required for this stage")
     if stage in ("subject-options", "pending", "status-check"):
-        return _read_stage(stage, payload, checkpoint_path, search, page, session)
+        return _read_stage(stage, payload, checkpoint_path, search, page, session, sessions, fresh_sessions)
     if payload is None:
         raise ValueError("A payload is required for this stage")
-    # Creating a draft, reopening it by its locator and confirming a deletion need a session with no draft selected:
-    # a new login like the run's session (``fresh_like``), unless the caller gives its own opener.
-    return _write_stage(stage, payload, checkpoint_path, session, verify_all, fresh_sessions)
+    return _write_stage(stage, payload, checkpoint_path, session, verify_all, fresh_sessions, sessions)
 
 
-def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, page, session) -> Any:
+def _run_sessions(portal_key: str, session: Any, sessions: Callable[[str], AbstractContextManager[Any]] | None):
+    """The adapter's opener of the run's session (``_owned_session``): nothing is opened until a step asks for it."""
+    return lambda _: _owned_session(portal_key, session, sessions)
+
+
+def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, page, session, sessions, fresh) -> Any:
     checkpoint = _read_checkpoint(checkpoint_path)
     if checkpoint is None or not checkpoint.get("draftId"):
         raise NotFound("This run has no draft yet; use stage create-fill")
@@ -404,8 +415,8 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
             "subject-options needs the run's payload (the draft is found by its author) unless the run keeps a draft "
             "link with the portal's ca token"
         )
-    with _owned_session(portal, session) as live:
-        adapter = _adapter(portal, live, checkpoint_path)
+    with _owned_session(portal, session, sessions) as live:
+        adapter = _adapter(portal, _given(live), checkpoint_path, fresh)
         with adapter.transport() as t, translated():
             pending = PendingStep(t)
             if stage == "pending":
@@ -435,7 +446,15 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
             return run_status(checkpoint_path, plan, pje_check(found, manifest, documents_expected))
 
 
-def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, verify_all: bool, fresh: Any) -> Any:
+def _write_stage(
+    stage: str,
+    payload: dict,
+    checkpoint_path: str,
+    session: Any,
+    verify_all: bool,
+    fresh: SessionOpener | None,
+    sessions: Callable[[str], AbstractContextManager[Any]] | None,
+) -> Any:
     portal = payload_portal(payload)
     if portal not in WRITE_PORTALS:
         raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
@@ -456,31 +475,32 @@ def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, 
             check_pins(checkpoint, plan, _tenant())
         checkpoint = checkpoint if checkpoint is not None else _new_checkpoint(checkpoint_path)
         pin(checkpoint, plan, _tenant())
-        with _owned_session(plan.portal, session) as live:
-            adapter = _adapter(plan.portal, live, checkpoint_path, fresh)
-            if stage == "create":
-                created = _run_phases(
-                    adapter, plan, checkpoint, checkpoint_path, stage, full=False, only=frozenset({"create_draft"})
-                )
-                # As before the adapter: the new draft's number and Incluir's link to it (the run's locator).
-                return {**created, "draftUrl": checkpoint.get("draftUrl"), "stage": "created"}
-            if stage in ("create-fill", "fill"):
-                return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, force=verify_all)
-            phase, parts = STAGE_SCOPE[stage]
-            if phase not in plan.phases:
-                raise InputError("The payload has nothing for this stage")
-            return _run_phases(
-                adapter,
-                plan,
-                checkpoint,
-                checkpoint_path,
-                stage,
-                full=False,
-                only=frozenset({phase}),
-                force=True,
-                parts=parts,
-                record=False,
+        # The run's session is opened by the adapter only for a draft already bound: a creation (no draft yet) opens
+        # one dedicated login (``fresh``) and nothing else.
+        adapter = _adapter(plan.portal, _run_sessions(plan.portal, session, sessions), checkpoint_path, fresh)
+        if stage == "create":
+            created = _run_phases(
+                adapter, plan, checkpoint, checkpoint_path, stage, full=False, only=frozenset({"create_draft"})
             )
+            # As before the adapter: the new draft's number and Incluir's link to it (the run's locator).
+            return {**created, "draftUrl": checkpoint.get("draftUrl"), "stage": "created"}
+        if stage in ("create-fill", "fill"):
+            return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, force=verify_all)
+        phase, parts = STAGE_SCOPE[stage]
+        if phase not in plan.phases:
+            raise InputError("The payload has nothing for this stage")
+        return _run_phases(
+            adapter,
+            plan,
+            checkpoint,
+            checkpoint_path,
+            stage,
+            full=False,
+            only=frozenset({phase}),
+            force=True,
+            parts=parts,
+            record=False,
+        )
 
 
 def main() -> None:
@@ -538,8 +558,9 @@ __all__ = [
     "STAGES",
     "WRITE_PORTALS",
     "WRITE_STAGES",
-    "fresh_like",
+    "fresh_opener",
     "main",
+    "new_login",
     "preflight",
     "run_stage",
     "search_pending",
