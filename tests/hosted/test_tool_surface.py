@@ -37,7 +37,7 @@ CONNECTOR_CEILINGS = {
     "tjnet": 3263,
     "djen": 7183,
     "jte": 4379,
-    "advbox": 25948,
+    "advbox": 55104,
     "juridiq": 49367,
 }
 # /tribunais/mcp: (tools, characters of tools/list plus the initialize instructions).

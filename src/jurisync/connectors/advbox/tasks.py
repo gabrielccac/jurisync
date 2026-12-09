@@ -2,12 +2,13 @@
 
 import re
 from typing import TYPE_CHECKING
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from jurisync.connectors.advbox.parsers import (
     build_create_body,
     build_edit_body,
     parse_task_form,
+    strict_date,
 )
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
@@ -170,8 +171,8 @@ class TasksMixin:
             created.update(duplicate=False, dedupeMarker=marker)
         return created
 
-    def is_pending(self, post_id, guests, *, max_pages=6):
-        """True when ``post_id`` is listed among the pending tasks of ``guests``.
+    def pending_record(self, post_id, guests, *, max_pages=6):
+        """The listing row of ``post_id`` when it is among the pending tasks of ``guests``, else None.
 
         An edit replaces a task, but the old post stays readable; this stops an edit of a stale, completed or
         deleted post from creating a second copy.
@@ -186,11 +187,43 @@ class TasksMixin:
                 dateFrom="",
                 dateTo="",
             )
-            if any(record["postId"] == str(post_id) for record in result["records"]):
-                return True
+            for record in result["records"]:
+                if record["postId"] == str(post_id):
+                    return record
             if len(result["records"]) < 100:
-                return False
-        return False
+                return None
+        return None
+
+    def is_pending(self, post_id, guests, *, max_pages=6):
+        """True when ``post_id`` is listed among the pending tasks of ``guests``."""
+        return self.pending_record(post_id, guests, max_pages=max_pages) is not None
+
+    def task_flags(self, post_id, guests, date, record=None):
+        """The task's ``important`` and ``urgent`` as ADVBOX keeps them for the logged-in user.
+
+        The edit form does not show them checked, so an edit that does not send them back clears both. The task's
+        listing row carries the user's own toggles; when the row has none (the user is not a guest of the task) the
+        agenda of the task's day tells, by the ``pivot`` of its users."""
+        if record and record.get("important") is not None and record.get("urgent") is not None:
+            return {"important": bool(record["important"]), "urgent": bool(record["urgent"])}
+        day = strict_date(date, "date")
+        if day is None:
+            return None
+        query = urlencode(
+            {"start": day.isoformat(), "end": day.isoformat(), "user": "", "column": "start", "completed": "0"}
+        )
+        events = self.session.using(lambda s: s.get_data(f"/fullcalendar?{query}"))
+        account = self.account_id()
+        for event in events if isinstance(events, list) else []:
+            if str(event.get("id")) != str(post_id):
+                continue
+            users = [user.get("pivot") or {} for user in event.get("users") or []]
+            own = [pivot for pivot in users if account and pivot.get("user_id") == account] or users
+            return {
+                "important": any(pivot.get("important") for pivot in own),
+                "urgent": any(pivot.get("urgent") for pivot in own),
+            }
+        return None
 
     def read_task_form(self, post_id):
         """The task's pre-filled edit form as plain values (read-only)."""
@@ -202,7 +235,8 @@ class TasksMixin:
         form = self.read_task_form(post_id)
         if form["editing"] != str(post_id):
             raise ValueError(f"ADVBOX returned the form of task {form['editing']}, not {post_id}")
-        if not self.is_pending(post_id, form["guests"]):
+        record = self.pending_record(post_id, form["guests"])
+        if record is None:
             raise ValueError(
                 f"ADVBOX task {post_id} is not among the pending tasks of its guests "
                 "(already replaced by an edit, completed or deleted); refusing to edit"
@@ -212,7 +246,13 @@ class TasksMixin:
         missing = [name for name in remove_files if name not in {item["name"] for item in form["files"]}]
         if missing:
             raise ValueError(f"The task has no attachment named {', '.join(missing)}")
-        body = build_edit_body(form, account_id=self.account_id(), **changes)
+        flags = self.task_flags(post_id, form["guests"], form["date"], record)
+        if flags is None:
+            raise ValueError(
+                f"ADVBOX task {post_id} was not found in the agenda of {form['date']}, so its important/urgent flags "
+                "cannot be read; refusing to edit (the edit would clear them)"
+            )
+        body = build_edit_body(form, account_id=self.account_id(), flags=flags, **changes)
         return form, body
 
     def preview_update(self, post_id, changes, attachments=(), expect_comments="", remove_files=()):
