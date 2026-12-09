@@ -154,9 +154,41 @@ ICP_BRASIL_PERSON = "2.16.76.1.3.1"
 ICP_PERSON_FIELD = re.compile(
     r"(?P<birth>\d{8})(?P<cpf>\d{11})(?P<nis>\d{11})(?P<rg>[0-9A-Za-z ./-]{15})(?P<issuer>[0-9A-Za-z ./-]{0,10})"
 )
-# An issuer and state: letters, optionally split by one separator ("SSPPE", "SSP/PE", "SDS-PE", "SSP PE"); padding
-# spaces after it. Never punctuation alone.
-ICP_ISSUER = re.compile(r"[A-Za-z]+(?:[ ./-]?[A-Za-z]+)*\s*")
+# An issuer and its state: the issuing body in letters (two or more, possibly split by one separator), then the
+# state's two letters, optionally after one separator ("SSPPE", "SSP/PE", "SDS-PE", "SSP PE"); padding after it in
+# spaces or zeros. Never punctuation alone, a lone letter nor a body without its state.
+ICP_ISSUER = re.compile(r"(?P<body>[A-Za-z]{2,}(?:[ ./-][A-Za-z]+)*?)[ ./-]?(?P<state>[A-Za-z]{2})[ 0]*")
+BRAZIL_STATES = frozenset(
+    [
+        "AC",
+        "AL",
+        "AP",
+        "AM",
+        "BA",
+        "CE",
+        "DF",
+        "ES",
+        "GO",
+        "MA",
+        "MT",
+        "MS",
+        "MG",
+        "PA",
+        "PB",
+        "PR",
+        "PE",
+        "PI",
+        "RJ",
+        "RN",
+        "RS",
+        "RO",
+        "RR",
+        "SC",
+        "SP",
+        "SE",
+        "TO",
+    ]
+)
 # The string types the otherName's value is encoded as (OCTET STRING, UTF8String, PrintableString, IA5String).
 _ICP_STRING_TAGS = frozenset({0x04, 0x0C, 0x13, 0x16})
 
@@ -197,8 +229,11 @@ def _person_field_cpf(value: bytes) -> str | None:
     rg, issuer = match["rg"].strip(" 0"), match["issuer"]
     if not rg and issuer.strip():
         return None  # no RG: its issuer is left out
-    if rg and not ICP_ISSUER.fullmatch(issuer):
-        return None  # an RG: its issuer and state, in letters
+    if rg and not re.search(r"[0-9A-Za-z]", rg):
+        return None  # an RG of punctuation alone: malformed
+    issued = ICP_ISSUER.fullmatch(issuer) if rg else None
+    if rg and (issued is None or issued["state"].upper() not in BRAZIL_STATES):
+        return None  # an RG: its issuing body and a real state, in letters
     cpf = match["cpf"]
     return cpf if cpf_valid(cpf) else None
 

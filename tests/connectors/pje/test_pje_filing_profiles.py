@@ -869,6 +869,11 @@ NO_RG = f"01011990{HOLDER_CPF}{'0' * 11}{'0' * 15}"  # no RG: the issuer left ou
         ((octets(WHOLE), octets(WHOLE)), None),  # two person's fields, even equal: unknown
         ((octets(WHOLE), octets(WHOLE.replace(HOLDER_CPF, "33344455508"))), None),  # two conflicting
         ((octets(WHOLE), b"\x02\x01\x00"), None),  # one unreadable: never dropped in silence
+        ((octets(f"{WHOLE}00000"),), HOLDER_CPF),  # padded with zeros after a whole issuer and state
+        ((octets(f"{WHOLE[:-5]}X"),), None),  # a lone letter: no body, no state
+        ((octets(f"{WHOLE[:-5]}SSP/P"),), None),  # a state of one letter
+        ((octets(f"{WHOLE[:-5]}SSPXX"),), None),  # no such state
+        ((octets(WHOLE.replace(RG, "-" * 15)),), None),  # an RG of punctuation alone
     ],
     ids=[
         "sspe",
@@ -896,6 +901,11 @@ NO_RG = f"01011990{HOLDER_CPF}{'0' * 11}{'0' * 15}"  # no RG: the issuer left ou
         "two-equal",
         "two-conflicting",
         "one-unreadable",
+        "zero-padded",
+        "lone-letter",
+        "one-letter-state",
+        "unknown-state",
+        "punctuation-rg",
     ],
 )
 def test_the_person_field_is_read_only_when_whole_and_alone(values, expected):
@@ -1315,6 +1325,34 @@ def test_a_write_on_a_checkpoint_whose_portal_is_null_opens_no_session(run_dir, 
         )
     assert opened == [] and fresh == []  # never the default portal's session
     assert json.loads(checkpoint.read_text(encoding="utf-8"))["portal"] is None  # nothing pinned over it
+
+
+@pytest.mark.parametrize("draft", [None, "9001"], ids=["no-draft", "draft"])
+def test_a_write_refuses_a_null_portal_first_under_the_lock(run_dir, draft):
+    """Under the lock the checkpoint's portal is checked before the draft, the plan or any document is stored."""
+    checkpoint = run_dir / "checkpoint.json"
+    state = {"schema": 2, "portal": None, "tenant": "local"}
+    if draft:
+        state["draftId"] = draft
+    checkpoint.write_text(json.dumps(state), encoding="utf-8")
+    opened = []
+
+    @contextmanager
+    def sessions(key):
+        opened.append(key)
+        yield mock.MagicMock()
+
+    with mock.patch.object(run, "preflight", return_value="trf5-1g"), pytest.raises(InputError):
+        run.run_stage(
+            "fill",
+            payload_path=str(run_dir / "payload.json"),
+            checkpoint_path=str(checkpoint),
+            sessions=sessions,
+            fresh_sessions=sessions,
+        )
+    assert opened == []
+    artifacts = run_dir / "artifacts"
+    assert not artifacts.exists() or not any(path.is_file() for path in artifacts.rglob("*"))
 
 
 def test_a_write_keeps_the_fallback_only_for_a_checkpoint_without_the_key(run_dir):

@@ -559,6 +559,8 @@ def _write_stage(
         validate_fill_payload(payload)
     with _run_lock(checkpoint_path):
         checkpoint = _read_checkpoint(checkpoint_path)
+        if checkpoint is not None:
+            _check_write_portal(checkpoint, portal)  # first, under the lock: before the draft, the plan or any file
         if checkpoint is not None and checkpoint.get("creating") and not checkpoint.get("draftId"):
             raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
         creating = stage in ("create", "create-fill")
@@ -570,7 +572,6 @@ def _write_stage(
             raise NotFound("This run has no draft yet; use stage create-fill")
         plan = plan_from_payload(payload, tenant=_tenant(), store=_store(checkpoint_path).put)
         if checkpoint is not None:
-            _check_write_portal(checkpoint, plan.portal)  # under the lock too: the checkpoint may have changed
             checkpoint.setdefault("portal", DEFAULT_PORTAL)  # an older run had no pin: it could only be TRF5 1G
             check_pins(checkpoint, plan, _tenant())
         checkpoint = checkpoint if checkpoint is not None else _new_checkpoint(checkpoint_path)
