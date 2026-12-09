@@ -5,6 +5,7 @@ phase tests covered. Every person, CPF, CNPJ, file and draft here is invented.
 import json
 import os
 import shutil
+from contextlib import nullcontext
 
 import pytest
 
@@ -56,7 +57,13 @@ def edit_payload(run_dir, change):
 
 def created(run_dir, server):
     payload, checkpoint = paths(run_dir)
-    run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "create-fill",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     return payload, checkpoint
 
 
@@ -130,7 +137,13 @@ def test_3_a_local_run_bound_in_one_portal_is_refused_in_another(run_dir):
     edit_payload(run_dir, lambda data: data.update(portal="trf1-1g"))
     requests = len(server.urls)
     with pytest.raises(InputError):
-        run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+        run_stage(
+            "fill",
+            payload_path=payload,
+            checkpoint_path=checkpoint,
+            session=server.session(),
+            fresh_sessions=lambda _: nullcontext(server.session()),
+        )
     assert len(server.urls) == requests
 
 
@@ -139,7 +152,13 @@ def test_3_local_writes_are_only_for_trf5_first_instance(run_dir):
     edit_payload(run_dir, lambda data: data.update(portal="trf1-1g"))
     payload, checkpoint = paths(run_dir)
     with pytest.raises(InputError):
-        run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+        run_stage(
+            "create-fill",
+            payload_path=payload,
+            checkpoint_path=checkpoint,
+            session=server.session(),
+            fresh_sessions=lambda _: nullcontext(server.session()),
+        )
     assert server.urls == [] and not (run_dir / "checkpoint.json").exists()
 
 
@@ -152,7 +171,13 @@ def test_4_a_classification_changed_after_the_draft_exists_stops_the_run(run_dir
     requests = len(server.urls)
     edit_payload(run_dir, lambda data: data["classification"].update(jurisdiction="Outra Cidade"))
     with pytest.raises(InputError):
-        run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+        run_stage(
+            "fill",
+            payload_path=payload,
+            checkpoint_path=checkpoint,
+            session=server.session(),
+            fresh_sessions=lambda _: nullcontext(server.session()),
+        )
     assert len(server.urls) == requests
 
 
@@ -178,7 +203,13 @@ def test_5_a_fill_after_completion_restores_what_was_removed_in_pje(run_dir):
     payload, checkpoint = created(run_dir, server)
     [draft] = server.drafts.values()
     draft.subjects.clear()  # removed by hand in PJe
-    run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "fill",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     assert draft.subjects == ["11946"]
     status = run_stage("status-check", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert status["conclusion"] == "verified"
@@ -295,7 +326,13 @@ def test_9_a_second_process_on_the_same_run_does_not_start(run_dir):
     payload, checkpoint = paths(run_dir)
     with file_lock.locked(checkpoint):
         with pytest.raises(InputError):
-            run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+            run_stage(
+                "create-fill",
+                payload_path=payload,
+                checkpoint_path=checkpoint,
+                session=server.session(),
+                fresh_sessions=lambda _: nullcontext(server.session()),
+            )
     assert server.urls == [] and server.created == 0
 
 
@@ -362,13 +399,31 @@ def test_11_a_legacy_timeline_and_checkpoint_lose_their_personal_data(run_dir):
 def test_12_single_stages_stay_within_their_scope(run_dir):
     server = make_server()
     payload, checkpoint = paths(run_dir)
-    run_stage("create", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "create",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
     assert saved["status"] != "complete"
     [draft] = server.drafts.values()
-    run_stage("author", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "author",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     assert [party["kind"] for party in draft.active] == ["author"] and draft.passive == [] and draft.others == []
-    run_stage("main-document", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "main-document",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     assert [doc["type"] for doc in draft.documents] == ["Petição inicial"]
     status = run_stage("status", payload_path=payload, checkpoint_path=checkpoint)
     assert status["state"] != "complete" and status["next"].startswith("resume")
@@ -380,12 +435,24 @@ def test_12_single_stages_stay_within_their_scope(run_dir):
 def test_13_local_reads_need_only_what_they_read(run_dir, tmp_path):
     server = make_server()
     payload, checkpoint = paths(run_dir)
-    run_stage("create", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "create",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     options = run_stage("subject-options", checkpoint_path=checkpoint, search="Benefício", session=server.session())
     assert [item["code"] for item in options["results"]] == ["11946", "6101"]
     classification = run_stage("classification", payload_path=payload, session=server.session())
     assert classification["classOptions"] == 2
-    run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "fill",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     for name in ("peticao.pdf", "laudo.pdf"):
         shutil.move(tmp_path / name, tmp_path / f"moved-{name}")
     before = sorted(path.name for path in (run_dir / "artifacts").rglob("*"))
@@ -424,7 +491,13 @@ def test_15_a_pdf_replaced_with_the_same_size_and_time_is_not_reused(run_dir, tm
     os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
     assert path.stat().st_size == info.st_size
     with pytest.raises(InputError):
-        run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+        run_stage(
+            "fill",
+            payload_path=payload,
+            checkpoint_path=checkpoint,
+            session=server.session(),
+            fresh_sessions=lambda _: nullcontext(server.session()),
+        )
 
 
 # -- restored: a changed payload reruns only its phase ------------------------------------------------------------
@@ -435,7 +508,13 @@ def test_a_changed_payload_reruns_only_its_phase(run_dir):
     payload, checkpoint = created(run_dir, server)
     writes = len(server.writes())
     edit_payload(run_dir, lambda data: data["characteristics"].update(claimValue="7.000,00"))
-    run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    run_stage(
+        "fill",
+        payload_path=payload,
+        checkpoint_path=checkpoint,
+        session=server.session(),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
     assert server.writes()[writes:] == ["act:w_char_save"]
     [draft] = server.drafts.values()
     assert draft.claim == "7.000,00"

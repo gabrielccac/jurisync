@@ -17,7 +17,7 @@ from typing import Any
 
 from jurisync import portals
 from jurisync.connectors.pje.auth.certificate import cert_login
-from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtifacts, translated
+from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtifacts, locator_shape, translated
 from jurisync.connectors.pje.filing.checkpoint import now, pid_alive, write_checkpoint
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.local import (
@@ -120,12 +120,54 @@ STAGE_SCOPE: dict[str, tuple[str, frozenset[str] | None]] = {
 def search_pending(transport: PjeTransport, name: str | None, cpf: str | None, offset: int = 0) -> dict[str, Any]:
     """Every Não Protocolados result of the search (all pages), in the list envelope and within the answer budget."""
     found = PendingStep(transport).search(name=name, cpf=cpf)
-    items = [{"draftId": row.draft_id, "draftUrl": row.url, "summary": row.row.summary} for row in found.rows]
+    items = [_pending_item(row.draft_id, row.url, row.row.summary) for row in found.rows]
     shown = slice_budget(items, offset=offset)
     more = {"offset": offset + len(shown)} if offset + len(shown) < len(items) else None
     return listing(
         shown, key="drafts", total=found.total if found.complete else None, more=more, complete=found.complete
     )
+
+
+MAX_SUMMARY = 600  # characters of a row's summary in the answer; the rest is cut and said so
+
+
+def _pending_item(draft_id: str, url: str, summary: str) -> dict[str, Any]:
+    """One search result, bounded before the answer's budget is applied (one huge row cannot exceed it)."""
+    item: dict[str, Any] = {"draftId": draft_id, "draftUrl": url[:2048], "summary": summary[:MAX_SUMMARY]}
+    if len(summary) > MAX_SUMMARY:
+        item["summaryTruncated"] = True
+    return item
+
+
+def fresh_logins(portal: Any):
+    """A brand-new login of the portal, closed after use: a session with no draft selected yet."""
+    return _owned_session(portal.key, None)
+
+
+def preflight(stage: str, payload_path: str | None, checkpoint_path: str | None) -> str | None:
+    """The guards a stage needs before any session is opened; returns the portal its session must be of.
+
+    A write needs a payload of ``WRITE_PORTALS``; a run already bound keeps its pinned portal and tenant, and a run
+    whose creation went unanswered is refused. Reads go to the run's pinned portal.
+    """
+    payload = _load(payload_path)
+    checkpoint = _read_checkpoint(checkpoint_path) if checkpoint_path else None
+    if checkpoint is not None and checkpoint.get("tenant") not in (None, _tenant()):
+        raise InputError("Esta execução pertence a outro escritório; prepare uma nova execução.")
+    if stage not in WRITE_STAGES or stage == "delete-draft":
+        pinned = checkpoint.get("portal") if checkpoint else None
+        return str(pinned) if pinned else (payload_portal(payload) if payload else None)
+    if payload is None:
+        raise ValueError("A payload is required for this stage")
+    portal = payload_portal(payload)
+    if portal not in WRITE_PORTALS:
+        raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
+    if checkpoint is not None:
+        if checkpoint.get("portal") not in (None, portal):
+            raise InputError("Esta execução pertence a outro portal ou escritório; prepare uma nova execução.")
+        if checkpoint.get("creating") and not checkpoint.get("draftId"):
+            raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
+    return portal
 
 
 def _load(path: str | None) -> dict | None:
@@ -143,9 +185,9 @@ def _store(checkpoint_path: str) -> LocalArtifacts:
     return LocalArtifacts(Path(checkpoint_path).parent / "artifacts", _tenant())
 
 
-def _adapter(portal: str, session: Any, checkpoint_path: str | None) -> PjeFilingAdapter:
+def _adapter(portal: str, session: Any, checkpoint_path: str | None, fresh: Any = None) -> PjeFilingAdapter:
     artifacts = StoredArtifacts(_store(checkpoint_path).store) if checkpoint_path else None
-    return PjeFilingAdapter(portal, lambda _: nullcontext(session), artifacts)
+    return PjeFilingAdapter(portal, lambda _: nullcontext(session), artifacts, fresh_sessions=fresh)
 
 
 @contextmanager
@@ -220,10 +262,19 @@ def _new_checkpoint(checkpoint_path: str) -> dict:
 
 
 def _read_plan(payload: dict | None, checkpoint: dict | None) -> DraftPlan | None:
-    """The plan for a read: the run's pinned documents, no file opened; None when the payload is not usable."""
+    """The plan for a read: the run's pinned documents, no file opened; None when the payload is not usable.
+
+    A checkpoint from before the manifest pins no document: the plan then has no documents (``documents`` None),
+    so the author, the parties and the phases without documents can still be read, and the documents are reported
+    as not checkable rather than guessed from the local files.
+    """
     if payload is None:
         return None
     try:
+        if (checkpoint or {}).get("manifest") is None and payload.get("documents"):
+            return plan_from_payload(
+                {key: value for key, value in payload.items() if key != "documents"}, tenant=_tenant()
+            )
         return plan_from_payload(payload, tenant=_tenant(), pinned=pinned_refs(checkpoint or {}))
     except ValueError:
         return None
@@ -242,6 +293,7 @@ def run_stage(
     verify_all: bool = False,
     draft_id: str | None = None,
     offset: int = 0,
+    fresh_sessions: Any = None,
 ) -> Any:
     """Run one draft stage; pass an authenticated session of the run's portal to reuse it.
 
@@ -280,7 +332,10 @@ def run_stage(
         return _read_stage(stage, payload, checkpoint_path, search, page, session)
     if payload is None:
         raise ValueError("A payload is required for this stage")
-    return _write_stage(stage, payload, checkpoint_path, session, verify_all)
+    # A draft reopened by its locator needs a session with no draft selected: a new login, unless the caller gives
+    # its own opener of fresh sessions. A caller that lends its own session and no opener gets no reopening.
+    fresh = fresh_sessions if fresh_sessions is not None else (fresh_logins if session is None else None)
+    return _write_stage(stage, payload, checkpoint_path, session, verify_all, fresh)
 
 
 def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, page, session) -> Any:
@@ -302,24 +357,30 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
                 found = pending.find(draft_id, cpf=plan.author.cpf, name=plan.author.name)
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
             known = checkpoint.get("draftUrl")
-            if known:
-                draft = t.draft_ref(str(known), draft_id, issued=True)
-            elif plan is not None:
-                draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
-            else:
-                raise ValueError("This run keeps no draft link; give its payload to search by the author")
-            if draft is None:
-                raise NotFound("The draft was not found in Não Protocolados")
             if stage == "subject-options":
+                # Only lists the portal's subject choices (nothing of the draft is read or written).
+                if known and locator_shape(t, str(known), draft_id):
+                    draft = t.draft_ref(str(known), draft_id, issued=True)
+                elif plan is not None:
+                    draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
+                else:
+                    raise ValueError("This run keeps no draft link; give its payload to search by the author")
+                if draft is None:
+                    raise NotFound("The draft was not found in Não Protocolados")
                 return SubjectsStep(t).search(draft, str(search), page)
             if plan is None:
                 raise ValueError("status-check requires the run's payload")
+            # The check reports on the draft: it is opened only by its row in a complete search by its author.
+            draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
+            if draft is None:
+                raise NotFound("The draft is not listed by its author in Não Protocolados; check it in PJe")
             manifest = adapter.manifest(plan) if plan.documents else None
             found = adapter.inspect(plan, t, draft, manifest)
-            return run_status(checkpoint_path, plan, pje_check(found, manifest))
+            documents_expected = bool((payload or {}).get("documents"))
+            return run_status(checkpoint_path, plan, pje_check(found, manifest, documents_expected))
 
 
-def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, verify_all: bool) -> Any:
+def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, verify_all: bool, fresh: Any) -> Any:
     portal = payload_portal(payload)
     if portal not in WRITE_PORTALS:
         raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
@@ -341,7 +402,7 @@ def _write_stage(stage: str, payload: dict, checkpoint_path: str, session: Any, 
         checkpoint = checkpoint if checkpoint is not None else _new_checkpoint(checkpoint_path)
         pin(checkpoint, plan, _tenant())
         with _owned_session(plan.portal, session) as live:
-            adapter = _adapter(plan.portal, live, checkpoint_path)
+            adapter = _adapter(plan.portal, live, checkpoint_path, fresh)
             if stage == "create":
                 return _run_phases(
                     adapter, plan, checkpoint, checkpoint_path, stage, full=False, only=frozenset({"create_draft"})
@@ -408,4 +469,14 @@ def main() -> None:
     )
 
 
-__all__ = ["DEFAULT_PORTAL", "STAGES", "WRITE_PORTALS", "WRITE_STAGES", "main", "run_stage", "search_pending"]
+__all__ = [
+    "DEFAULT_PORTAL",
+    "STAGES",
+    "WRITE_PORTALS",
+    "WRITE_STAGES",
+    "fresh_logins",
+    "main",
+    "preflight",
+    "run_stage",
+    "search_pending",
+]

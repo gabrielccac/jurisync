@@ -303,8 +303,9 @@ def party_grid(html: str, panel_id: str) -> PartyGrid | None:
             unreadable += 1
         else:
             rows.append(found)
-    paged = pager(str(grid)).scroller is not None
-    return PartyGrid(tuple(rows), not unreadable and not paged and len(grids) <= 1)
+    paged = pager(str(grid))
+    counted = paged.total is None or paged.total == len(rows) + unreadable  # a count shown must match the rows
+    return PartyGrid(tuple(rows), not unreadable and paged.scroller is None and counted and len(grids) <= 1)
 
 
 # -- characteristics -------------------------------------------------------------------------------------------
@@ -324,7 +325,9 @@ def priority_labels(html: str) -> tuple[list[str], bool] | None:
             labels.append(label)
         else:
             unreadable += 1
-    return labels, not unreadable and pager(str(grid)).scroller is None
+    paged = pager(str(grid))
+    counted = paged.total is None or paged.total == len(labels) + unreadable  # a count shown must match the rows
+    return labels, not unreadable and paged.scroller is None and counted
 
 
 # -- documents -------------------------------------------------------------------------------------------------

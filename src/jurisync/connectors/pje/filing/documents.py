@@ -78,45 +78,40 @@ class DocumentsStep:
         sleep: Callable[[float], None],
         roles: frozenset[str] = frozenset({"main", "supporting"}),
     ) -> DocumentMatch:
-        """Bring the draft's ``roles`` documents to the manifest. ``on_round(match, attempts)`` after every read of
-        the list. The whole manifest is still matched, so a conflict anywhere stops the work."""
+        """Bring the draft's ``roles`` documents to the manifest, one PDF at a time.
+
+        Before anything is added, the documents already on the draft must be a prefix of the reviewed order (the
+        first k of the manifest, in order): otherwise a person settles it, before any write. Each PDF is sent in a page
+        session of its own and the draft's list is read again before the next one, so a save PJe did not keep (an
+        HTTP 200 with a message, a lost answer) is seen before another PDF lands after it. ``on_round(match,
+        attempts)`` after every read of the list. The whole manifest is matched, so a conflict anywhere stops the work.
+        """
         wanted = [item for item in manifest.items if item.role in roles]
         attempts: dict[int, int] = {}
-        match = manifest.match(self.listing(draft))
-        for round_number in range(1, MAX_ROUNDS + 1):
+        while True:
+            match = manifest.match(self.listing(draft))
             on_round(match, attempts)
-            if match.needs_review:
+            if match.needs_review or not match.prefix:
                 raise DocumentsNeedReview(match)
             if not match.complete:
                 raise Inconclusive("PJe showed only part of the draft's documents")
             missing = [item for item in wanted if match.states[item.index] == "missing"]
             if not missing:
                 return match
-            for item in missing:
-                attempts[item.index] = attempts.get(item.index, 0) + 1
-            failed = False
+            item = missing[0]
+            if attempts.get(item.index, 0) >= MAX_ROUNDS:
+                raise RuntimeError("PJe did not retain every document on the draft")
+            attempts[item.index] = attempts.get(item.index, 0) + 1
             try:
-                if missing[0].role == "main":
-                    self._main(draft, missing[0])
-                    missing = missing[1:]
-                if missing:
-                    self._batch(draft, missing)
+                if item.role == "main":
+                    self._main(draft, item)
+                else:
+                    self._batch(draft, [item])
             except DocumentsNeedReview:
                 raise
-            except Exception as error:  # noqa: BLE001 - one round: the next read of the list decides what is there
-                failed = True
-                log.warning("PJe document round %d stopped (%s)", round_number, type(error).__name__)
-            if failed and round_number < MAX_ROUNDS:
-                sleep(DELAYS[min(round_number - 1, len(DELAYS) - 1)])
-            match = manifest.match(self.listing(draft))
-        on_round(match, attempts)
-        if match.needs_review:
-            raise DocumentsNeedReview(match)
-        if not match.complete:
-            raise Inconclusive("PJe showed only part of the draft's documents")
-        if any(match.states[item.index] != "verified" for item in wanted):
-            raise RuntimeError("PJe did not retain every document on the draft")
-        return match
+            except Exception as error:  # noqa: BLE001 - one attempt: the next read of the list decides what is there
+                log.warning("PJe document attempt %d stopped (%s)", attempts[item.index], type(error).__name__)
+                sleep(DELAYS[min(attempts[item.index] - 1, len(DELAYS) - 1)])
 
     # -- the main petition ---------------------------------------------------------------------------------------
 

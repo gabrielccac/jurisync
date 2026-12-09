@@ -21,6 +21,14 @@ from tests.connectors.pje.filing_support import (
 
 
 @pytest.fixture(autouse=True)
+def page_capacity(monkeypatch):
+    # The fake portal sets the client's page capacity to its own page size; undone after each test.
+    from jurisync.connectors.pje.filing import pending
+
+    monkeypatch.setattr(pending, "PAGE_CAPACITY", dict(pending.PAGE_CAPACITY))
+
+
+@pytest.fixture(autouse=True)
 def quick_pdf_pages(monkeypatch):
     # The store validates PDFs in a subprocess, slow to start on some machines; the page count is the same.
     monkeypatch.setattr(artifacts_module, "_pdf_pages", pages_in_process)

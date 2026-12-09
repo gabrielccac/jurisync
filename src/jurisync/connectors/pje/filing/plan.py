@@ -18,6 +18,7 @@ skips a phase only when that slice is unchanged.
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -163,6 +164,16 @@ class DraftPlan:
         return hashlib.sha256(content.encode()).hexdigest()[:32]
 
 
+# The roles the adapter prepares and verifies; any other is refused before the draft exists.
+AUTHOR_ROLES = frozenset({"autor", "autora", "requerente"})
+PASSIVE_ROLES = frozenset({"reu", "re"})
+
+
+def normalized_role(value: str) -> str:
+    plain = "".join(char for char in unicodedata.normalize("NFD", value) if unicodedata.category(char) != "Mn")
+    return " ".join(plain.casefold().split())
+
+
 def digits(value: str) -> str:
     return re.sub(r"\D", "", value or "")
 
@@ -203,7 +214,11 @@ def from_spec(spec: FilingSpec) -> DraftPlan:
     if len(active) != 1 or active[0].person_type != "PF":
         raise NotSupported("O rascunho do PJe aceita um único autor pessoa física por enquanto.")
     first = active[0]
+    if normalized_role(first.role) not in AUTHOR_ROLES:
+        raise NotSupported("O rascunho do PJe só prepara o autor no papel de autor (ou requerente) por enquanto.")
     address = first.address
+    if address is not None and (address.complemento or "").strip():
+        raise NotSupported("O complemento do endereço ainda não pode ser conferido no PJe; envie o protocolo sem ele.")
     author = Author(
         name=first.name,
         cpf=_cpf(first.tax_id),
@@ -222,6 +237,10 @@ def from_spec(spec: FilingSpec) -> DraftPlan:
         cnpj = digits(party.tax_id)
         if party.person_type != "public_body" or len(cnpj) != 14:
             raise NotSupported("O rascunho do PJe só associa órgãos públicos aos outros polos por enquanto.")
+        if party.representatives or party.address is not None:
+            raise NotSupported("O rascunho do PJe ainda não associa representantes nem endereço de órgão público.")
+        if party.pole == "passive" and normalized_role(party.role) not in PASSIVE_ROLES:
+            raise NotSupported("O rascunho do PJe só associa órgão público ao polo passivo como réu por enquanto.")
         search = routing.public_body_search.get(cnpj)
         if search is None:
             raise InputError("Informe em routing.publicBodySearch o texto de busca de cada órgão público.")

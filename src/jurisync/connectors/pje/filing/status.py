@@ -35,8 +35,9 @@ def _steps(checkpoint_path: Path | str) -> list[dict]:
     return StepTimeline(Path(checkpoint_path).with_name("filing-steps.json"), None).steps
 
 
-def pje_check(found: Inspection, manifest: DocumentManifest | None) -> dict[str, Any]:
-    """The inspection as the status shows it: per area, and the documents by reference."""
+def pje_check(found: Inspection, manifest: DocumentManifest | None, documents_expected: bool = False) -> dict[str, Any]:
+    """The inspection as the status shows it: per area, and the documents by reference. Documents the payload has
+    but the run never pinned (a checkpoint from before the manifest) are reported as not checked, never verified."""
     check: dict[str, Any] = {
         "inNaoProtocolados": found.listed == "verified",
         "areas": found.areas,
@@ -47,7 +48,7 @@ def pje_check(found: Inspection, manifest: DocumentManifest | None) -> dict[str,
         refs = {item.index: item.ref for item in manifest.items}
         check["documents"] = {
             "expected": len(manifest.items),
-            "listed": len(match.rows) + len(match.extras),
+            "listed": match.listed,
             "complete": match.complete,
             "ok": [refs[i] for i in match.of("verified")],
             "missing": [refs[i] for i in match.of("missing")],
@@ -56,6 +57,9 @@ def pje_check(found: Inspection, manifest: DocumentManifest | None) -> dict[str,
             "unexpected": len(match.extras),
             "ordered": match.ordered,
         }
+    elif documents_expected:
+        check["documents"] = {"checked": False}
+        check["verified"] = False
     return check
 
 

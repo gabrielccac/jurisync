@@ -116,9 +116,14 @@ def make_server(portal=TRF5):
     return server
 
 
-def adapter_for(server, artifacts, portal=TRF5):
+def adapter_for(server, artifacts, portal=TRF5, *, fresh=True):
+    """The adapter on the fake; ``fresh`` gives it an opener of brand-new sessions (no draft selected)."""
     return PjeFilingAdapter(
-        portal, lambda _: nullcontext(server.session()), StoredArtifacts(artifacts), sleep=lambda seconds: None
+        portal,
+        lambda _: nullcontext(server.session()),
+        StoredArtifacts(artifacts),
+        sleep=lambda seconds: None,
+        fresh_sessions=(lambda _: nullcontext(server.session())) if fresh else None,
     )
 
 

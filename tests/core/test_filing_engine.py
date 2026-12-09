@@ -1243,7 +1243,7 @@ def test_a_locator_stays_in_its_tenant(store, spec):
     assert store.require_job("office-a", job_a).remote_draft_locator == LOCATOR
 
 
-def test_a_database_from_before_the_locator_column_still_works(tmp_path, spec):
+def test_a_database_from_before_the_locator_column_gains_it_once(tmp_path, spec):
     from jurisync.core.filing import store as store_module
 
     path = tmp_path / "old.sqlite"
@@ -1253,5 +1253,7 @@ def test_a_database_from_before_the_locator_column_still_works(tmp_path, spec):
         job_id, token = started(old, spec)
         old.reserve_remote_creation("office-a", job_id, token)
         job = old.bind_remote_draft("office-a", job_id, token, "9001", locator=LOCATOR)
-        assert (job.remote_draft_id, job.remote_draft_locator) == ("9001", None)
+        assert (job.remote_draft_id, job.remote_draft_locator) == ("9001", LOCATOR)  # a new bind keeps its locator
         assert old.require_job("office-a", job_id).state == "preparing"
+    with LocalFilingStore(path) as again:  # the migration runs once: opening again changes nothing
+        assert again.require_job("office-a", job_id).remote_draft_locator == LOCATOR

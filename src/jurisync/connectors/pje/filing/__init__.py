@@ -9,7 +9,15 @@ from jurisync.connectors.pje.filing.adapter import Inspection, PjeFilingAdapter,
 from jurisync.connectors.pje.filing.names import same_name, upload_name
 from jurisync.connectors.pje.filing.payload import payload_portal, plan_from_payload, validate_fill_payload
 from jurisync.connectors.pje.filing.plan import PHASES, DraftPlan, from_spec
-from jurisync.connectors.pje.filing.run import DEFAULT_PORTAL, STAGES, WRITE_STAGES, main, run_stage
+from jurisync.connectors.pje.filing.run import (
+    DEFAULT_PORTAL,
+    STAGES,
+    WRITE_STAGES,
+    fresh_logins,
+    main,
+    preflight,
+    run_stage,
+)
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
@@ -25,10 +33,12 @@ __all__ = [
     "PjeTransport",
     "StepTimeline",
     "StoredArtifacts",
+    "fresh_logins",
     "from_spec",
     "main",
     "payload_portal",
     "plan_from_payload",
+    "preflight",
     "run_stage",
     "same_name",
     "upload_name",

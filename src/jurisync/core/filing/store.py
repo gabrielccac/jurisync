@@ -13,8 +13,8 @@ state that says what is known: ``creation_ambiguous`` (a draft may exist), ``pre
 
 With the remote ID the adapter may bind an opaque *locator* (the portal's own link to the draft, say), in the same
 transaction. The store never reads it: it hands it back to the run that resumes the job and keeps it out of events,
-progress, the audit and the status, as sensitive data. A database created before the column existed is read as if
-no locator was ever bound (and binds none).
+progress, the audit and the status, as sensitive data. A database created before the column existed gets it added
+(nullable) when the store opens: its earlier jobs simply have no locator.
 
 Rows hold no personal data: the user is an opaque reference, the idempotency key a digest, audit actors are hex
 references, and events only carry codes from fixed vocabularies, declared phases, counts and item references such as
@@ -354,8 +354,11 @@ class LocalFilingStore:
         self._lock = threading.RLock()
         with self._db:
             self._db.executescript("begin immediate;\n" + SCHEMA)
-        columns = {row["name"] for row in self._db.execute("pragma table_info(filing_jobs)")}
-        self._locators = "remote_draft_locator" in columns  # a database from before the column binds none
+        with self._db:
+            self._db.execute("begin immediate")
+            columns = {row["name"] for row in self._db.execute("pragma table_info(filing_jobs)")}
+            if "remote_draft_locator" not in columns:  # a database from before the column: add it, once
+                self._db.execute("alter table filing_jobs add column remote_draft_locator text")
 
     def close(self) -> None:
         with self._lock:
@@ -871,10 +874,9 @@ class LocalFilingStore:
                 self._lock_remote(db, tenant, row["portal"], remote_draft_id, token, row["lease_until"], now)
                 self._audit(db, job_id, "remote_bound", token, now, "creating_remote")
                 self._event(db, job_id, now, "lifecycle", "remote_bound")
-                bound: dict[str, object] = {"state": "preparing", "remote_draft_id": remote_draft_id}
-                if self._locators:
-                    bound["remote_draft_locator"] = locator
-                return self._update(db, job_id, now, **bound)
+                return self._update(
+                    db, job_id, now, state="preparing", remote_draft_id=remote_draft_id, remote_draft_locator=locator
+                )
         if late or not conflict:
             raise LeaseLost("Esta execução perdeu o protocolo antes de registrar o rascunho criado.")
         raise FilingNeedsHuman("O portal devolveu um rascunho que já pertence a outro protocolo.")

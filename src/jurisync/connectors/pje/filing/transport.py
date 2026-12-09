@@ -16,7 +16,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
@@ -56,7 +56,7 @@ class DraftRef:
     """A draft of this portal: its numeric ``idProcesso`` and the ``update.seam`` URL that opens it."""
 
     id: str
-    url: str
+    url: str = field(repr=False)  # carries the portal's ca token: never in a repr or a log
     issued: bool = False  # the portal itself gave this link (Incluir's answer, a Não Protocolados row)
 
 
@@ -80,6 +80,7 @@ class PjeTransport:
         # Writes on these paths change a draft: they need the bound draft open.
         self._draft_paths = {urlsplit(self.update_url).path, urlsplit(self.upload_url).path}
         self.state: str | None = None
+        self.answer_state: str | None = None
         self.referer: str | None = None
         self.requests = 0
         self.retries = 0
@@ -136,7 +137,8 @@ class PjeTransport:
                 raise SessionExpired("PJe sent the draft action to the login page")
             if "errorUnexpected.seam" in target or "errorUnexpected.seam" in html:
                 raise RuntimeError("PJe redirected the draft action to errorUnexpected.seam")
-        self.state = jsf.latest_state(html, self.state)
+        self.answer_state = jsf.latest_state(html, None)  # this answer's own ViewState, None when it carried none
+        self.state = self.answer_state or self.state
         return html
 
     def get(self, url: str) -> str:

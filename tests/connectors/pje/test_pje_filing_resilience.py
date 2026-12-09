@@ -229,10 +229,11 @@ class ServerResumeTests(unittest.TestCase):
             self.assertNotIn(("", "run1"), self.server.fill_errors)
             seen["fail"] = True
             self.server._fill_job("run1", "fill")
-        self.assertIn("did not reach an authenticated", self.server.fill_errors[("", "run1")])
+        self.assertTrue(self.server.fill_errors[("", "run1")].startswith("[unexpected] "))
         with mock.patch.object(self.server, "_draft_stage", return_value={"result": {"state": "failed"}}):
             status = self.server.create_server()._tool_manager.get_tool("pje_get_draft_status").fn("run1")
-        self.assertIn("authenticated", status["result"]["lastStartError"])
+        self.assertIn("[unexpected]", status["result"]["lastStartError"])
+        self.assertNotIn("authenticated", status["result"]["lastStartError"])
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ so consecutive calls skip the password/certificate + TOTP login.
 
 import contextvars
 import json
+import logging
 import threading
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -27,9 +28,9 @@ from jurisync.connectors.pje.process import (
     require_own_number,
 )
 from jurisync.connectors.pje.push import read_push
-from jurisync.core import certificate, ciencia, credentials, intimacao
+from jurisync.core import calls, certificate, ciencia, credentials, intimacao
 from jurisync.core.documents import validate_document_ids
-from jurisync.core.errors import InputError, NotFound, WritesDisabled
+from jurisync.core.errors import InputError, JurisyncError, NotFound, WritesDisabled
 from jurisync.core.mcp import (
     DESTRUCTIVE,
     MAY_GIVE_CIENCIA,
@@ -80,6 +81,8 @@ DraftWriteStage = Literal[
     "supporting-documents",
     "documents",
 ]
+
+log = logging.getLogger(__name__)
 
 
 def configured_portals():
@@ -247,28 +250,34 @@ def _job_key(run_id):
     return (credentials.tenant(), run_id)
 
 
-def _draft_portal(run_id=None):
-    """The portal of a run (its payload says it); the run-less tools use the filing's default portal."""
-    if run_id is None:
-        return filing.DEFAULT_PORTAL
-    payload, _ = draft_paths(run_id)
-    try:
-        return filing.payload_portal(json.loads(payload.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        return filing.DEFAULT_PORTAL  # the stage itself reports the missing or invalid payload
+def _background_error(error: BaseException) -> str:
+    """What a background fill keeps for pje_get_draft_status: the code and fixed text of an anticipated error, or a
+    fixed line with a reference for anything else (its text, which may name a file, goes only to the log)."""
+    if isinstance(error, JurisyncError):
+        return f"[{error.code}] {sanitize_diagnostics(str(error))[:240]}"
+    ref = calls.current() or calls.new_id()
+    log.error("background draft fill failed (ref=%s)", ref, exc_info=error)
+    return f"[unexpected] A preparação parou por um erro inesperado (ref={ref})."
 
 
 def _fill_job(run_id, stage):
     key = _job_key(run_id)  # the job runs in a copy of the caller's context, so this is the caller's tenant
     payload, checkpoint = draft_paths(run_id)
     try:
+        # The guards (portal allowed, run pinned to this portal and office) run before any login.
+        portal = filing.preflight(stage, str(payload), str(checkpoint))
         # The pooled session is reused and refreshed, so a fill and its retries do not log in again each time.
-        with sessions.session(_draft_portal(run_id)) as session:
-            filing.run_stage(stage, payload_path=str(payload), checkpoint_path=str(checkpoint), session=session)
+        with sessions.session(portal or filing.DEFAULT_PORTAL) as session:
+            filing.run_stage(
+                stage,
+                payload_path=str(payload),
+                checkpoint_path=str(checkpoint),
+                session=session,
+                fresh_sessions=filing.fresh_logins,
+            )
         fill_errors.pop(key, None)
     except BaseException as error:  # noqa: BLE001 - background job boundary: the error is kept for pje_get_draft_status
-        # The text goes to the calling agent: no URLs, local paths or session tokens.
-        fill_errors[key] = sanitize_diagnostics(f"{type(error).__name__}: {error}")[:300]
+        fill_errors[key] = _background_error(error)
 
 
 def _start_fill(run_id, requested):
@@ -310,17 +319,21 @@ def _draft_stage(label, stage, run_id=None, **options):
         payload, checkpoint = draft_paths(run_id)
         options["checkpoint_path"] = str(checkpoint)
         options["payload_path"] = str(payload)
-    portal = _draft_portal(run_id)
     if stage == "status":  # reads local files only: no login needed
         with tool_errors(label):
             result = filing.run_stage(stage, **options)
     elif stage in filing.WRITE_STAGES:
-        # A write is never repeated on its own: a second create would leave two drafts.
-        with tool_errors(label), sessions.session(portal) as session:
-            result = filing.run_stage(stage, session=session, **options)
+        # A write is never repeated on its own: a second create would leave two drafts. Its guards run before login.
+        with tool_errors(label):
+            portal = filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
+            with sessions.session(portal or filing.DEFAULT_PORTAL) as session:
+                result = filing.run_stage(stage, session=session, fresh_sessions=filing.fresh_logins, **options)
     else:
         with tool_errors(label):
-            result = sessions.run(portal, lambda session: filing.run_stage(stage, session=session, **options))
+            portal = filing.preflight(stage, options.get("payload_path"), options.get("checkpoint_path"))
+            result = sessions.run(
+                portal or filing.DEFAULT_PORTAL, lambda session: filing.run_stage(stage, session=session, **options)
+            )
     return {**({"runId": run_id} if run_id is not None else {}), "success": True, "stage": stage, "result": result}
 
 

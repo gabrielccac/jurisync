@@ -238,7 +238,7 @@ class BackgroundFillTests(unittest.TestCase):
         self.assertEqual(list(server.fill_errors), [("office-a", "same-run")])
         error = failed["result"]["error"]
         self.assertEqual(failed["result"]["state"], "failed")
-        self.assertIn("RuntimeError: login failed", error)
+        self.assertTrue(error.startswith("[unexpected] "))  # a fixed line: the exception's text stays in the log
         for leaked in ("https://", "abc123", "/home/office", "a1.p12"):
             self.assertNotIn(leaked, error)
 

@@ -10,10 +10,11 @@ from jurisync.connectors.pje.filing.parsing import created_location
 from jurisync.connectors.pje.filing.plan import Classification
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
+# (plan attribute, combo, key of the answer, key of its option count): the answer keeps the payload's own keys.
 COMBOS = (
-    ("area", "areaDireitoCombo", "areaOptions"),
-    ("jurisdiction", "jurisdicaoCombo", "jurisdictionOptions"),
-    ("judicial_class", "classeJudicialCombo", "classOptions"),
+    ("area", "areaDireitoCombo", "area", "areaOptions"),
+    ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
+    ("judicial_class", "classeJudicialCombo", "judicialClass", "classOptions"),
 )
 
 
@@ -29,8 +30,8 @@ class ClassificationStep:
         soup = BeautifulSoup(html, "html.parser")
         include = str(jsf.field(soup, "incluiProcessoButton")["name"])
         options: dict[str, Any] = {}
-        for key, combo, count_key in COMBOS:
-            label = getattr(classification, key)
+        for attribute, combo, key, count_key in COMBOS:
+            label = getattr(classification, attribute)
             selector, value, count = jsf.select_option(soup, combo, label)
             fields[str(selector["name"])] = value
             html = t.submit(t.register_url, fields, selector, read=True)

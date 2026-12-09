@@ -102,7 +102,7 @@ class FakePortal:
         self.removed: list[str] = []
         self.requests: list[tuple[str, str, str | None]] = []  # (method, path, action)
         self.faults: list[dict] = []
-        self.pending_page_size = 20
+        self._page_size = 20
         self.document_page_size = 0  # 0: never paged
         self.refuse_bytes: set[str] = set()
         self.sessions = []
@@ -112,12 +112,30 @@ class FakePortal:
         self.pending_count_shown = True
         self.pending_duplicates: set[str] = set()  # draft IDs listed twice
         self.remove_noop = False  # the Remover answers but removes nothing
+        self.filter_ignored = False  # the search answers with a message and the unfiltered listing
+        self.first_page_shown = 1  # the page a new search answers with (a portal that does not start at 1)
+        self.hide_slider = False  # results answered with no page slider at all
+        self.stateless_pending = False  # Não Protocolados answers carry no ViewState (the old one stays valid)
+        self.location_without_token = False  # Incluir answers with a link that has no ca token
+        self.silent_unsaved_rows: list[str] = []  # a row save that answers 200, no message, and keeps nothing; once
         self.after_remove = None  # called after each Remover (to change how the next pages look)
         self.remove_posts: list[dict] = []  # firstResult/page/position of each Remover received
         self.document_extra_rows = ""  # raw <tr> rows added to the Informativo grid
         self.subject_extra_rows = ""  # raw <tr> rows added to the draft's subject grid
         self.digest_is_sha1 = False  # numeroDocumento = SHA-1 of the bytes (a meaning not confirmed on TRF5)
         self.invalid_rows: list[str] = []  # a row save whose file name has one of these answers 200 with an error, once
+
+    @property
+    def pending_page_size(self):
+        return self._page_size
+
+    @pending_page_size.setter
+    def pending_page_size(self, size):
+        """A portal whose Não Protocolados pages hold ``size`` rows: the client is told the same capacity."""
+        from jurisync.connectors.pje.filing import pending
+
+        self._page_size = size
+        pending.PAGE_CAPACITY[self.portal.key] = size
 
     def session(self):
         session = FakeSession(self)
@@ -164,6 +182,7 @@ class FakeSession:
         self.pending_main = None
         self.search = None
         self.page, self.page_rows = 1, []
+        self.filter = ("", "")
         self.tab = None
         self.closed = False
 
@@ -216,8 +235,9 @@ class FakeSession:
             self.draft_id = ids[0]
             return self._reply(url, self._draft_page())
         if path == "Processo/ConsultaProcessoNaoProtocolado/listView.seam":
+            self.filter = ("", "")
             self.search = list(self.server.drafts.values())  # the GET already lists every draft of the account
-            return self._render_search(url, 1)
+            return self._render_search(url, 1, post=False)
         return self._reply(url, "", status=404)
 
     def post(self, url, data=None, headers=None, **kwargs):
@@ -352,6 +372,8 @@ class FakeSession:
             value = fields.get(f"processoTrfForm:{combo[name]}", "")
             draft.classification[name] = labels[int(value[1:])] if value.startswith("v") else None
         location = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&id={draft.id}&ca={draft.token}"
+        if self.server.location_without_token:
+            location = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&id={draft.id}"
         body = f'<meta name="Ajax-Response" content="redirect"/><meta name="Location" content="{location}"/>'
         return self._reply(url, body, state=False)
 
@@ -927,6 +949,10 @@ class FakeSession:
     def w_row_save(self, url, fields, files, action):
         key = action.rsplit(":", 1)[1]
         row = self.rows[key]
+        silent = next((part for part in self.server.silent_unsaved_rows if part in row["name"]), None)
+        if silent is not None:
+            self.server.silent_unsaved_rows.remove(silent)
+            return self._reply(url, self._draft_page())  # 200, no message, nothing kept
         refused = next((part for part in self.server.invalid_rows if part in row["name"]), None)
         if refused is not None:
             self.server.invalid_rows.remove(refused)
@@ -947,11 +973,12 @@ class FakeSession:
 
     def _pending_page(self, rows_html="", pages=1, page=1):
         form = "consultaProcessoNaoProtocoladoForm"
+        shown_name, shown_cpf = self.filter  # the search form echoes the filter of the result it shows
         search = (
-            f'<form id="{form}"><input name="{form}:nomeParte:nomeParteDecoration:nomeParte"/>'
+            f'<form id="{form}"><input name="{form}:nomeParte:nomeParteDecoration:nomeParte" value="{shown_name}"/>'
             f'<input type="radio" name="{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:j_id217" value="false"/>'
             f'<input type="radio" name="{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:j_id217" value="true"/>'
-            f'<input name="{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF"/>'
+            f'<input name="{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF" value="{shown_cpf}"/>'
             f'<input type="button" name="{form}:consulta" onclick="{a4j("act:r_pending_search", form)}"/></form>'
         )
         # Another list's datascroller, hidden, as on the real page: it is not this grid's pager.
@@ -1009,13 +1036,14 @@ class FakeSession:
             row = self.server.pending_row_override(draft, row)
         return row
 
-    def _render_search(self, url, page):
+    def _render_search(self, url, page, *, post=True):
         found, size = self.search, self.server.pending_page_size
         pages = max(1, -(-len(found) // size))
         shown = found[(page - 1) * size : page * size]
         self.page, self.page_rows = page, shown  # the Remover acts on a row of the page on screen, by position
         rows = "".join(self._pending_row(i, page, draft) for i, draft in enumerate(shown))
-        return self._reply(url, self._pending_page(rows + self.server.pending_extra_rows, pages, page))
+        body = self._pending_page(rows + self.server.pending_extra_rows, 1 if self.server.hide_slider else pages, page)
+        return self._reply(url, body, state=not (post and self.server.stateless_pending))
 
     def r_pending_search(self, url, fields, files, action):
         form = "consultaProcessoNaoProtocoladoForm"
@@ -1033,7 +1061,11 @@ class FakeSession:
             if draft.id in self.server.pending_duplicates and found and found[-1] is draft:
                 found.append(draft)
         self.search = found
-        return self._render_search(url, 1)
+        self.filter = (fields.get(f"{form}:nomeParte:nomeParteDecoration:nomeParte", ""), cpf_text(cpf) if cpf else "")
+        if self.server.filter_ignored:  # a validation answer that comes back with the account's whole listing
+            self.search, self.filter = list(self.server.drafts.values()), ("", "")
+            return self._reply(url, self._pending_page() + '<span class="rich-messages-label">Erro: filtro</span>')
+        return self._render_search(url, self.server.first_page_shown)
 
     def r_pending_page(self, url, fields, files, action):
         return self._render_search(url, int(fields["pg:slider"]))

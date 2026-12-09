@@ -24,6 +24,8 @@ from bs4 import BeautifulSoup
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.parsing import (
     PendingRow,
+    digits,
+    messages,
     page_slider,
     pending_page,
     remover_action,
@@ -65,26 +67,39 @@ class PendingSearch:
         return [found for found in self.rows if found.draft_id == draft_id]
 
 
+# Rows a Não Protocolados page holds when full, per portal (TRF5 1G, captured 12/2026: 20). A full page is the only
+# evidence that a page before the last lost no row; a portal not listed here uses the default.
+PAGE_CAPACITY: dict[str, int] = {"trf5-1g": 20}
+DEFAULT_PAGE_CAPACITY = 20
+
+
 class PendingStep:
-    def __init__(self, transport: PjeTransport) -> None:
+    def __init__(self, transport: PjeTransport, *, capacity: int | None = None) -> None:
         self.t = transport
         self.update_path = urlsplit(transport.update_url).path
+        self.capacity = capacity or PAGE_CAPACITY.get(transport.portal.key, DEFAULT_PAGE_CAPACITY)
         self.posted = False  # whether a Remover was sent (from then on, a failure leaves the outcome uncertain)
+        self._filter: tuple[str, str] = ("", "")
 
     def _first_page(self, name: str | None, cpf: str | None) -> str:
         """The first page of a search by the author's name and/or CPF. Without either it is refused before any
-        request: the unfiltered listing holds the account's other drafts and is never read."""
+        request: the unfiltered listing holds the account's other drafts and is never read. Of the GET only the search
+        form is taken (its grid, the account's whole listing, is never parsed), and the answer must echo the filter."""
         t = self.t
         name = (name or "").strip()
         if not (name or cpf):
             raise ValueError("Não Protocolados is only searched by the author's name or CPF")
-        html = t.get(t.pending_url)
+        page = t.get(t.pending_url)
+        form = BeautifulSoup(page, "html.parser").find("form", id=FORM)
+        if form is None:
+            raise RuntimeError("PJe did not render the Não Protocolados search form")
+        html = str(form)  # the search form alone
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, FORM)
-        if name:
-            fields[str(jsf.field(soup, "nomeParteDecoration:nomeParte")["name"])] = name
+        masked = masked_cpf(cpf) if cpf else ""
+        fields[str(jsf.field(soup, "nomeParteDecoration:nomeParte")["name"])] = name
+        fields[str(jsf.field(soup, "numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF")["name"])] = masked
         if cpf:
-            fields[str(jsf.field(soup, "numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF")["name"])] = masked_cpf(cpf)
             radios = [
                 radio
                 for radio in soup.find_all("input", attrs={"type": "radio"})
@@ -93,7 +108,24 @@ class PendingStep:
             if len(radios) != 1:
                 raise RuntimeError("PJe did not render the CPF selection")
             fields[str(radios[0]["name"])] = "false"
-        return t.submit(t.pending_url, fields, jsf.field(soup, f"{FORM}:consulta"), read=True)
+        self._filter = (name, digits(masked))
+        answer = t.submit(t.pending_url, fields, jsf.field(soup, f"{FORM}:consulta"), read=True)
+        self._check_filter(answer)
+        return answer
+
+    def _check_filter(self, html: str) -> None:
+        """An answer is the filtered result only if it echoes the filter it was asked for and carries no message
+        (a validation answer can come back with the account's whole listing)."""
+        if messages(html):
+            raise Inconclusive("PJe answered the Não Protocolados search with a message")
+        form = BeautifulSoup(html, "html.parser").find("form", id=FORM)
+        if form is None:
+            raise Inconclusive("PJe did not show which filter its Não Protocolados answer applied")
+        soup = BeautifulSoup(str(form), "html.parser")
+        shown_name = str(jsf.field(soup, "nomeParteDecoration:nomeParte").get("value") or "").strip()
+        shown_cpf = digits(str(jsf.field(soup, "numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF").get("value") or ""))
+        if (shown_name, shown_cpf) != self._filter:
+            raise Inconclusive("PJe answered Não Protocolados with another filter")
 
     def _goto(self, html: str, page: int) -> str:
         """Move the page slider to ``page`` (its form's fields, the page number and the action its change submits)."""
@@ -103,7 +135,9 @@ class PendingStep:
             raise Inconclusive("PJe no longer shows the page of the draft")
         fields = jsf.form_fields(html, slider.form)
         fields[slider.field] = str(page)
-        return t.ajax(t.pending_url, fields, "_viewRoot", {slider.action: slider.action}, read=True)
+        answer = t.ajax(t.pending_url, fields, "_viewRoot", {slider.action: slider.action}, read=True)
+        self._check_filter(answer)
+        return answer
 
     def _page(self, name: str | None, cpf: str | None, page: int) -> str:
         """The answer that shows ``page`` of the search, reached from its first page."""
@@ -111,10 +145,16 @@ class PendingStep:
         return html if page == 1 else self._goto(html, page)
 
     def search(self, *, name: str | None = None, cpf: str | None = None) -> PendingSearch:
-        """Every result of the search, through all the pages its slider announces."""
+        """Every result of the filtered search, through all the pages its slider announces.
+
+        Complete only on positive evidence: the first answer is page 1; every page before the last holds exactly the
+        portal's capacity; the last holds 1 to capacity rows and its slider says it is the last; with no slider the
+        one page holds fewer rows than the capacity (a full page without a slider could hide a second one); and no
+        row was unreadable. Anything else is partial.
+        """
         html = self._first_page(name, cpf)
         rows: list[FoundRow] = []
-        unreadable, pages, read, full = 0, 1, 0, 0
+        unreadable, pages, read = 0, 1, 0
         for page in range(1, MAX_PAGES + 1):
             parsed = pending_page(html, self.update_path)
             read = page
@@ -124,16 +164,20 @@ class PendingStep:
                     rows.append(FoundRow(row, page, self.t.draft_ref(row.href, row.draft_id, issued=True).url))
                 except DraftMismatch:
                     unreadable += 1  # a link outside this portal's draft pages is not a row we can act on
-            shown = parsed.slider.pages if parsed.slider is not None else 1
+            size = len(parsed.rows) + parsed.unreadable
+            slider = parsed.slider
             if page == 1:
-                pages = shown
-            elif parsed.slider is None or shown != pages or parsed.slider.page != page:
+                pages = slider.pages if slider is not None else 1
+                if (slider is not None and slider.page != 1) or (slider is None and size >= self.capacity):
+                    unreadable += 1  # not page 1, or a full page whose next page would not be announced
+                    break
+            elif slider is None or slider.pages != pages or slider.page != page:
                 unreadable += 1  # not the page asked for, or the number of pages changed while paging
                 break
-            size = len(parsed.rows) + parsed.unreadable
-            full = size if page == 1 else full
-            if (page < pages and size != full) or (pages > 1 and not 0 < size <= full):
-                unreadable += 1  # every page before the last is as full as the first: rows are missing
+            if (page < pages and size != self.capacity) or (
+                page == pages and pages > 1 and not 0 < size <= self.capacity
+            ):
+                unreadable += 1  # a page before the last lost rows, or the last one is not a last page
             if page >= pages:
                 break
             html = self._goto(html, page + 1)
@@ -141,20 +185,18 @@ class PendingStep:
         return PendingSearch(tuple(rows), complete, len(rows) if complete else None)
 
     def find(self, draft_id: str, *, cpf: str | None, name: str | None) -> FoundRow | None:
-        """The draft's one row in a search by the author's CPF (or, without one, by name), with the author in its
-        active pole when ``name`` is given. Raises when the search is partial (an absence would prove nothing) or the
-        row is repeated or names someone else; a search with neither is refused."""
+        """The draft's one row in a complete search by the author's CPF (or, without one, by name), with the author in
+        its active pole when ``name`` is given. A partial search raises even when the row is in it: a second row of the
+        same ID could be in the part not read. Raises too when the row is repeated or names someone else."""
         result = self.search(cpf=cpf) if cpf else self.search(name=name)
+        if not result.complete:
+            raise Inconclusive("PJe showed only part of Não Protocolados")
         rows = result.with_id(draft_id)
         if len(rows) > 1:
             raise DraftMismatch("PJe listed one draft ID more than once")
-        if rows:
-            if name is not None and not same_name(rows[0].row.active, name):
-                raise DraftMismatch("The draft's active pole does not show the author")
-            return rows[0]
-        if not result.complete:
-            raise Inconclusive("PJe showed only part of Não Protocolados")
-        return None
+        if rows and name is not None and not same_name(rows[0].row.active, name):
+            raise DraftMismatch("The draft's active pole does not show the author")
+        return rows[0] if rows else None
 
     def draft(self, draft_id: str, *, cpf: str | None, name: str | None) -> DraftRef | None:
         found = self.find(draft_id, cpf=cpf, name=name)
@@ -188,6 +230,8 @@ class PendingStep:
             self.t.draft_ref(fresh[0].href, draft_id, issued=True)
         except DraftMismatch:
             raise FilingRejected("O rascunho não é deste portal; nada foi excluído.") from None
+        if self.t.answer_state is None:
+            raise FilingRejected("A página do rascunho veio sem estado próprio; nada foi excluído.")
         form, container, action = remover_action(fresh[0].row)
         self.posted = True
         self.t.ajax(self.t.pending_url, jsf.form_fields(str(form), str(form["id"])), container, action, read=False)

@@ -174,11 +174,9 @@ def plan_from_payload(
     plan_address = None
     if address is not None:
         numero = address.get("numero")
-        plan_address = Address(
-            address_cep(address),
-            numero.strip() if isinstance(numero, str) else "",
-            str(address.get("complemento") or "").strip(),
-        )
+        if str(address.get("complemento") or "").strip():
+            raise ValueError("author.address.complemento cannot be checked in PJe yet; leave it out")
+        plan_address = Address(address_cep(address), numero.strip() if isinstance(numero, str) else "")
     attorney = payload.get("attorney")
     attorneys = ()
     if attorney is not None:

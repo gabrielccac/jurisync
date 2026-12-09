@@ -38,6 +38,7 @@ LOCAL_ARTIFACT_TTL = 30 * 86400
 LOCAL_ARTIFACT_BYTES = 2 * 2**30
 CHUNK = 1 << 20
 REF = re.compile(r"^doc-\d{2,4}$")
+STATE_VALUES = frozenset(DOCUMENT_STATES.values())
 LEGACY_ERROR = "Erro registrado por uma versão anterior; consulte o status com checkPje ou retome a execução."
 FIELDS = frozenset(
     {
@@ -62,9 +63,9 @@ def migrate(checkpoint: dict[str, Any]) -> dict[str, Any]:
     states = clean.get("documentStates")
     if isinstance(states, dict):
         clean["documentStates"] = {
-            ref: {key: value for key, value in state.items() if key in ("state", "attempts")}
+            ref: {"state": state["state"]}
             for ref, state in states.items()
-            if REF.match(str(ref)) and isinstance(state, dict)
+            if REF.match(str(ref)) and isinstance(state, dict) and state.get("state") in STATE_VALUES
         }
     if clean.get("schema") != SCHEMA:
         if clean.get("error"):
@@ -220,9 +221,10 @@ class LocalArtifacts:
     def put(self, path: Path) -> ArtifactRef:
         digest = sha256_of(path)
         known = self._known()
-        if digest in known:
+        key = f"{digest}|{path.name}"  # the bytes and the reviewed name: a renamed file is stored under its new name
+        if key in known:
             try:
-                artifact = self.store.stat(self.tenant, known[digest])
+                artifact = self.store.stat(self.tenant, known[key])
             except FileNotFoundError:
                 artifact = None
             if artifact is not None and artifact.pages is not None and artifact.sha256 == digest:
@@ -233,7 +235,7 @@ class LocalArtifacts:
             artifact = self.store.put(self.tenant, path.name, source)
         if artifact.pages is None or artifact.sha256 != digest:
             raise InputError("Um documento local não é um PDF válido ou mudou durante a leitura.")
-        known[digest] = artifact.id
+        known[key] = artifact.id
         write_checkpoint(self.index, known)
         return ArtifactRef(
             artifact_id=artifact.id, sha256=artifact.sha256, size_bytes=artifact.size, pages=artifact.pages

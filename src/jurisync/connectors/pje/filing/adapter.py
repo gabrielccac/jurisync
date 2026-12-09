@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from jurisync import portals
 from jurisync.connectors.pje.filing.author import AuthorStep
@@ -149,11 +150,15 @@ class PjeFilingAdapter:
         artifacts: ArtifactSource | None,
         *,
         sleep: Callable[[float], None] = time.sleep,
+        fresh_sessions: SessionOpener | None = None,
     ) -> None:
+        """``fresh_sessions`` opens a session with no draft selected yet (a new login): the only kind in which a draft
+        is reopened by its locator. Without it such a reopening is left to a person."""
         self.portal = portals.pje(portal) if isinstance(portal, str) else portal
         if not has_draft_flow(self.portal):
             raise ValueError("This portal has no JSF PJe draft flow")
         self._sessions = sessions
+        self._fresh_sessions = fresh_sessions
         self._artifacts = artifacts
         self._sleep = sleep
         self.capabilities = FilingCapabilities(
@@ -228,8 +233,9 @@ class PjeFilingAdapter:
                 "execução."
             )
         manifest = self.manifest(plan) if plan.documents else None  # bytes checked before any request
-        with self.transport() as t, translated():
-            draft, created = self._draft(plan, t, context)
+        with ExitStack() as stack, translated():
+            t = stack.enter_context(self.transport())
+            draft, created, t = self._draft(plan, t, context, stack)
             if not created:
                 self._check_classification(plan, t, draft)
             if record and recorded is None:
@@ -284,15 +290,18 @@ class PjeFilingAdapter:
         if shown != _classification_labels(plan):
             raise FilingNeedsHuman("A classificação do rascunho no PJe não é a do protocolo revisado.")
 
-    def _draft(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> tuple[DraftRef, bool]:
-        """(the bound draft, whether this run created it).
+    def _draft(
+        self, plan: DraftPlan, t: PjeTransport, context: PreparationContext, stack: ExitStack
+    ) -> tuple[DraftRef, bool, PjeTransport]:
+        """(the bound draft, whether this run created it, the transport the run goes on with).
 
         A new draft is reserved right before Incluir and bound right after it, with Incluir's own link as the job's
-        locator, in one write. A bound draft is reopened by its Não Protocolados row, found by the author's CPF (the
-        account's other drafts are never read); a draft that has no author yet is not listed that way, so it is
-        reopened by the locator. Either way the page must pass the transport's identity rules before anything is
-        written: a locator that is missing, invalid, fails or proves nothing stops the job for a person, and the
-        draft is never created again.
+        locator when that link has the shape of one (this portal's draft page, one ``idProcesso`` equal to the ID, a
+        single non-empty ``ca`` token), in one write. A bound draft is reopened by its Não Protocolados row, found by
+        a complete search by the author's CPF (the account's other drafts are never read). A draft with no author yet
+        is not listed that way: it is reopened by the locator, only in a fresh session (no draft selected) and only if
+        the page passes the identity rules and shows the reviewed classification. Anything short of that stops the
+        job for a person, and the draft is never created again.
         """
         remote = context.remote_draft_id
         if remote is None:
@@ -300,37 +309,56 @@ class PjeFilingAdapter:
             draft = ClassificationStep(t).create(
                 plan.classification,
                 reserve=context.reserve_remote_creation,
-                bind=lambda draft_id, url: context.bind_remote_draft(draft_id, locator=url),
+                bind=lambda draft_id, url: context.bind_remote_draft(
+                    draft_id, locator=url if locator_shape(t, url, draft_id) else None
+                ),
             )
             context.emit_event("create_draft", "item_done", item_ref="draft-01")
             t.open_draft(draft)
-            return draft, True
+            return draft, True, t
         t.bind(remote)
         draft = PendingStep(t).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
         if draft is not None:
             t.open_draft(draft)
-            return draft, False
-        return self._reopen_by_locator(plan, t, remote, context.remote_draft_locator), False
+            return draft, False, t
+        fresh = self._reopen_by_locator(plan, remote, context.remote_draft_locator, stack)
+        return fresh[0], False, fresh[1]
 
-    @staticmethod
-    def _reopen_by_locator(plan: DraftPlan, t: PjeTransport, remote: str, locator: str | None) -> DraftRef:
-        """Reopen a draft the author search cannot find by the link Incluir gave. The page must pass the identity
-        rules and show the reviewed classification (the one content a draft without an author already has); anything
-        short of that is for a person to check (a dropped connection or an expired session stays retryable)."""
+    def _reopen_by_locator(
+        self, plan: DraftPlan, remote: str, locator: str | None, stack: ExitStack
+    ) -> tuple[DraftRef, PjeTransport]:
+        """Reopen, in a fresh session, a draft the author search cannot find, by the link Incluir gave. The page must
+        pass the identity rules and show the reviewed classification (which alone proves little: it is shared by many
+        drafts, so the fresh session is what rules out another draft being on screen). Anything short of that is for
+        a person to check; a dropped connection or an expired session stays retryable."""
+        refused = "O link guardado não reabriu o rascunho vinculado; confira-o no portal."
         if not locator:
             raise FilingNeedsHuman("O rascunho vinculado não tem autor nem link guardado; confira-o no portal.")
+        if self._fresh_sessions is None:
+            raise FilingNeedsHuman("Reabrir o rascunho pelo link guardado exige uma sessão nova; confira-o no portal.")
+        try:
+            session = stack.enter_context(self._fresh_sessions(self.portal))
+        except LoginFailed as error:
+            actor, retryable = LOGIN.get(error.reason, ("operator", False))
+            raise PortalError(
+                "O login no portal não foi concluído.", code=error.reason, retryable=retryable, actor=actor
+            ) from None
+        t = PjeTransport(self.portal, session, sleep=self._sleep)
+        if not locator_shape(t, locator, remote):
+            raise FilingNeedsHuman(refused)
+        t.bind(remote)
         try:
             draft = t.draft_ref(locator, remote, issued=True)
             t.open_draft(draft)
             if remote_classification(t.open_tab(draft, "form")) != _classification_labels(plan):
                 raise DraftMismatch("The page the locator opened does not show the draft's classification")
         except (DraftMismatch, Inconclusive):
-            raise FilingNeedsHuman("O link guardado não reabriu o rascunho vinculado; confira-o no portal.") from None
+            raise FilingNeedsHuman(refused) from None
         except RuntimeError as error:
             if isinstance(error, SessionExpired) or is_transient(error):
                 raise
-            raise FilingNeedsHuman("O link guardado não reabriu o rascunho vinculado; confira-o no portal.") from None
-        return draft
+            raise FilingNeedsHuman(refused) from None
+        return draft, t
 
     def _subjects(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext) -> None:
         total = len(plan.subjects)
@@ -586,3 +614,15 @@ def _classification_labels(plan: DraftPlan) -> dict[str, str]:
         "jurisdiction": plan.classification.jurisdiction,
         "judicial_class": plan.classification.judicial_class,
     }
+
+
+def locator_shape(t: PjeTransport, url: str, draft_id: str) -> bool:
+    """Whether ``url`` has the shape of a draft link the portal issued: this portal's ``update.seam`` with one
+    ``idProcesso`` equal to the draft's ID, an ``id`` (if any) equal to it, and one non-empty ``ca`` token."""
+    try:
+        t.draft_ref(url, draft_id)
+    except DraftMismatch:
+        return False
+    query = parse_qs(urlsplit(urljoin(t.update_url, url)).query)
+    tokens = query.get("ca", [])
+    return query.get("id", [draft_id]) == [draft_id] and len(tokens) == 1 and bool(tokens[0].strip())

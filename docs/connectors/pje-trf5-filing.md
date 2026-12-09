@@ -54,6 +54,11 @@ Rules the steps keep:
   attorney by CPF, whole name, OAB and the ADVOGADO role; a public body by CNPJ and role. An address is reused only
   with the same CEP *and* number; a priority counts only in the priority grid. `verify` compares whole sets: an extra
   subject, party or priority is `needs_review`.
+- **Fail closed until proven live.** Whatever depends on PJe behaviour not yet observed live refuses instead of
+  inferring success: a search counts as complete only on positive evidence (the first answer is page 1, every page
+  before the last holds the portal's capacity, 20 on TRF5, a page without a slider holds fewer, the answer echoes the
+  filter and carries no message); the Remover needs the ViewState of the very answer it comes from; a draft is
+  reopened by its locator only in a brand-new session; each PDF is followed by a new read of the list.
 - **Partial lists.** A grid is read from its own rows only (PJe nests modal tables inside the action cells): a data
   row that cannot be read, a visible datascroller (a hidden one, `display: none`, means one page) or a count that does
   not match the rows read makes the list inconclusive (subjects, parties, priorities, documents, Não Protocolados): the
@@ -102,9 +107,22 @@ subject choices, and **Não Protocolados** checks. `pje_fill_draft` exposes the
 CLI's create/fill stages and requires `PJE_ALLOW_DRAFT_WRITES=true` in the MCP
 process. Neither tool exposes **Protocolar**.
 `pje_search_pending_drafts` searches **Não Protocolados** by party name, CPF, or
-both, reading every results page (a last `{partial: true}` item says some could not
-be read), without requiring a filing run. The run-less tools use TRF5 1G; a run's
-stages use the portal its `payload.json` names (any JSF PJe portal).
+both (one of them is required), reading every page of the filtered result, without
+requiring a filing run. The run-less tools use TRF5 1G; the local write stages are
+for TRF5 1G only, and their guards (portal, the run's pinned portal and office, an
+unanswered creation) run before any login.
+
+Migrating callers of the two tools changed in this version:
+
+```text
+pje_search_pending_drafts {cpf}            before: result = [{draftId, draftUrl, summary}, ...]
+                                           now:    result = {drafts: [{draftId, draftUrl, summary,
+                                                   summaryTruncated?}], returned, total, next, complete}
+                                                   next = {offset: n} reads on; complete=false means some page
+                                                   or row could not be read: an absence then proves nothing
+pje_delete_draft {draftId, authorName}     now also requires authorCpf (the search filter); authorName is the
+                                           author's full name as PJe shows it in the active pole
+```
 
 The inspection and write tools take a `runId` and read `payload.json` and `checkpoint.json` from
 `$JURISYNC_FILING_DIR/<runId>` (default:

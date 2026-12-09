@@ -13,6 +13,7 @@ were not proven (``hash_unverifiable``).
 """
 
 import hashlib
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -71,9 +72,16 @@ class DocumentMatch:
     ordered: bool
     complete: bool
     proven: tuple[int, ...] = ()  # items whose row's numeroDocumento is the SHA-1 of their bytes
+    listed: int = 0  # rows the grid showed, whatever they matched
 
     def of(self, state: ItemState) -> list[int]:
         return [index for index, found in self.states.items() if found == state]
+
+    @property
+    def prefix(self) -> bool:
+        """The documents on the draft are the first k of the manifest, in order: the next one can only go after."""
+        present = sorted(self.rows)
+        return present == list(range(1, len(present) + 1))
 
     @property
     def needs_review(self) -> bool:
@@ -86,10 +94,17 @@ class DocumentMatch:
         return self.complete and not self.needs_review and not self.of("missing")
 
 
+TRUNCATED = re.compile(r"\s*(?:\.\.\.|…)$")
+
+
 def _same_text(listed: str, expected: str) -> bool:
+    """The same description; a shorter one only when the row itself shows it was cut (ends with "..." or "…")."""
     plain = " ".join(listed.split()).casefold()
     wanted = " ".join(expected.split()).casefold()
-    return plain == wanted or (len(plain) >= 20 and wanted.startswith(plain))  # PJe may cut a long description
+    if plain == wanted:
+        return True
+    cut = TRUNCATED.sub("", plain)
+    return cut != plain and len(cut) >= 20 and wanted.startswith(cut)
 
 
 @dataclass(frozen=True)
@@ -170,4 +185,5 @@ class DocumentManifest:
             if states[item.index] == "verified"
             and listing.rows[rows[item.index]].digest == hashlib.sha1(item.content, usedforsecurity=False).hexdigest()
         )
-        return DocumentMatch(states, rows, extras, positions == sorted(positions), listing.complete, proven)
+        ordered = positions == sorted(positions)
+        return DocumentMatch(states, rows, extras, ordered, listing.complete, proven, len(listing.rows))
