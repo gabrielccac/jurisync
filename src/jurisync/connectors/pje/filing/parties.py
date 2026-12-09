@@ -11,7 +11,14 @@ from typing import cast
 from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.parsing import PartyGrid, action_in_form, data_rows, party_grid, same_name
+from jurisync.connectors.pje.filing.parsing import (
+    PartyGrid,
+    action_in_form,
+    data_rows,
+    normalized,
+    party_grid,
+    same_name,
+)
 from jurisync.connectors.pje.filing.plan import Attorney, PublicBody
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.jsf import jsf_data
@@ -20,6 +27,34 @@ ACTIVE = "poloAtivoDatalistDiv"
 PASSIVE = "poloPassivoDatalistDiv"
 OTHERS = "outrosParticipantesDatalistDiv"
 MAX_RESULT_PAGES = 20
+
+
+PASSIVE_ROLE = "RÉU"  # the passive pole's type where the portal asks for it (TRF1 1G)
+
+
+def party_type_step(transport: PjeTransport, html: str, role: str) -> str:
+    """The party form after its type step; ``html`` itself when there is none.
+
+    TRF1 1G (live run, 12/2026) opens "Associar parte ao processo" with a first step, "Tipo da Parte" (AUTOR, RÉU,
+    LITISCONSORTE...), and renders the person form only after one is chosen; TRF5 renders the person form at once.
+    When the step is shown, the option whose label is ``role`` (accents and case aside) is chosen; none, or two, is
+    refused: another type would put the party in the wrong role."""
+    soup = BeautifulSoup(html, "html.parser")
+    if soup.find("input", attrs={"name": re.compile(r":tipoPessoa$")}) is not None:
+        return html
+    container = soup.find(id="regionAssociarParte") or soup.find(id="mpAssociarParteProcessoContainer")
+    select = container.find("select") if isinstance(container, Tag) else None
+    if not isinstance(select, Tag):
+        return html
+    form = select.find_parent("form")
+    wanted = normalized(role)
+    options = [o for o in select.find_all("option") if normalized(o.get_text(" ", strip=True)) == wanted]
+    if not isinstance(form, Tag) or not form.get("id") or len(options) != 1:
+        labels = [o.get_text(" ", strip=True) for o in select.find_all("option")]
+        raise RuntimeError(f"PJe party type step has no single {role} option (offered: {labels})")
+    fields = jsf.form_fields(html, str(form["id"]))
+    fields[str(select["name"])] = str(options[0].get("value", ""))
+    return transport.submit(transport.update_url, fields, select, read=True)
 
 
 def masked_cpf(value: str) -> str:
@@ -159,6 +194,8 @@ class PartiesStep:
         toolbar = "formVincularPoloPassivo" if body.role is None else "formVincularOutrosParticipantes"
         reset = "supResetarVincPartePP" if body.role is None else "supResetarVincParteOP"
         html = t.submit(t.update_url, jsf.form_fields(html, toolbar), action_in_form(html, toolbar, reset), read=True)
+        if body.role is None:
+            html = party_type_step(t, html, PASSIVE_ROLE)
         if body.role is not None:
             soup = BeautifulSoup(html, "html.parser")
             selector, role_value, _ = jsf.select_option(soup, "comboParticipacao", body.role)

@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.parsing import party_of, same_name
-from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep, masked_cpf
+from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep, masked_cpf, party_type_step
 from jurisync.connectors.pje.filing.plan import Address, Author
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.jsf import jsf_data
@@ -102,6 +102,7 @@ class AuthorStep:
         if opener is None:
             raise RuntimeError("PJe active-party action was not rendered")
         html = t.submit(t.update_url, jsf.form_fields(html, "formVincularPoloAtivo"), opener, read=True)
+        html = party_type_step(t, html, author.role)
         soup = BeautifulSoup(html, "html.parser")
         person = jsf.field(soup, "tipoPessoa:0")
         fields = jsf.form_fields(html, "preCadastroPessoaFisicaForm")
@@ -126,8 +127,11 @@ class AuthorStep:
             raise RuntimeError("PJe did not render author details")
         if not same_name(str(jsf.field(details, "nomeDecoration:nome").get("value", "")), author.name):
             raise RuntimeError("Author details did not match the CPF lookup")
+        # TRF5 shows and requires the mother's name and the birth date; TRF1 1G (live run, 12/2026) renders no
+        # mother's name field. A detail the portal renders must be filled; one it does not render is not asked.
         for suffix in ("nomeGenitoraDecoration:nomeGenitora", "dataNascimentoDecoration:dataNascimentoInputDate"):
-            if not jsf.field(details, suffix).get("value"):
+            shown = details.find_all(attrs={"name": re.compile(re.escape(suffix) + "$")})
+            if len(shown) > 1 or (shown and not shown[0].get("value")):
                 raise RuntimeError("PJe returned the author without a required detail")
         insert = jsf.field(details, "btnInserirParteProcesso")
         detail_fields = jsf.form_fields(html, INSERT_FORM)
