@@ -247,12 +247,23 @@ def _job_key(run_id):
     return (credentials.tenant(), run_id)
 
 
+def _draft_portal(run_id=None):
+    """The portal of a run (its payload says it); the run-less tools use the filing's default portal."""
+    if run_id is None:
+        return filing.DEFAULT_PORTAL
+    payload, _ = draft_paths(run_id)
+    try:
+        return filing.payload_portal(json.loads(payload.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return filing.DEFAULT_PORTAL  # the stage itself reports the missing or invalid payload
+
+
 def _fill_job(run_id, stage):
     key = _job_key(run_id)  # the job runs in a copy of the caller's context, so this is the caller's tenant
     payload, checkpoint = draft_paths(run_id)
     try:
         # The pooled session is reused and refreshed, so a fill and its retries do not log in again each time.
-        with sessions.session("trf5-1g") as session:
+        with sessions.session(_draft_portal(run_id)) as session:
             filing.run_stage(stage, payload_path=str(payload), checkpoint_path=str(checkpoint), session=session)
         fill_errors.pop(key, None)
     except BaseException as error:  # noqa: BLE001 - background job boundary: the error is kept for pje_get_draft_status
@@ -298,18 +309,18 @@ def _draft_stage(label, stage, run_id=None, **options):
     if run_id is not None:
         payload, checkpoint = draft_paths(run_id)
         options["checkpoint_path"] = str(checkpoint)
-        if stage != "subject-options":
-            options["payload_path"] = str(payload)
+        options["payload_path"] = str(payload)
+    portal = _draft_portal(run_id)
     if stage == "status":  # reads local files only: no login needed
         with tool_errors(label):
             result = filing.run_stage(stage, **options)
     elif stage in filing.WRITE_STAGES:
         # A write is never repeated on its own: a second create would leave two drafts.
-        with tool_errors(label), sessions.session("trf5-1g") as session:
+        with tool_errors(label), sessions.session(portal) as session:
             result = filing.run_stage(stage, session=session, **options)
     else:
         with tool_errors(label):
-            result = sessions.run("trf5-1g", lambda session: filing.run_stage(stage, session=session, **options))
+            result = sessions.run(portal, lambda session: filing.run_stage(stage, session=session, **options))
     return {**({"runId": run_id} if run_id is not None else {}), "success": True, "stage": stage, "result": result}
 
 
@@ -717,7 +728,7 @@ def create_server():
     @server.tool(
         name="pje_search_pending_drafts",
         title="Search TRF5 PJe drafts in Não Protocolados",
-        description="Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from the first results page. Read only; does not require a filing run.",
+        description="Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from every results page (a last item {partial: true} when not all pages could be read). Read only; does not require a filing run.",
         annotations=READ_ONLY,
     )
     def search_pending_drafts(

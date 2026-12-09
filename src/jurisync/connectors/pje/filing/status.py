@@ -1,21 +1,23 @@
-"""Where a filing run stands: read from its files, optionally confirmed against PJe.
+"""Where a local filing run stands: read from its files, optionally confirmed against PJe.
 
-A run is only `complete` when its checkpoint says so. Whether the *draft* is complete is a separate question that only
-PJe can answer, so `check_pje` reads the draft's documents and compares them with the payload.
+A run is only ``complete`` when its checkpoint says so. Whether the *draft* is complete is a separate question that
+only PJe answers: the read-only inspection (``PjeFilingAdapter.inspect``) compares the draft with the plan.
 """
 
 import json
 from pathlib import Path
 from typing import Any
 
-from jurisync.connectors.pje.filing.checkpoint import phase_fingerprints, pid_alive
-from jurisync.connectors.pje.filing.documents import documents_diff
+from jurisync.connectors.pje.filing.adapter import Inspection
+from jurisync.connectors.pje.filing.checkpoint import pid_alive
+from jurisync.connectors.pje.filing.manifest import DocumentManifest
+from jurisync.connectors.pje.filing.plan import DraftPlan
 from jurisync.core.mcp import sanitize_diagnostics
 
-LEGACY_COMPLETE = {"documents_complete", "characteristics_complete", "parties_complete"}
+LEGACY_COMPLETE = {"documents_complete", "characteristics_complete", "parties_complete", "verify_complete"}
 
 
-def run_state(checkpoint):
+def run_state(checkpoint: dict) -> str:
     """running / interrupted / failed / complete, from what the run last recorded about itself."""
     status = checkpoint.get("status")
     if status == "running":
@@ -26,19 +28,47 @@ def run_state(checkpoint):
     return "complete" if checkpoint.get("stage") in LEGACY_COMPLETE else "unknown"
 
 
-def _steps(checkpoint_path):
+def _steps(checkpoint_path: Path | str) -> list[dict]:
     path = Path(checkpoint_path).with_name("filing-steps.json")
     return json.loads(path.read_text(encoding="utf-8")).get("steps", []) if path.exists() else []
 
 
-def run_status(checkpoint_path, payload=None, client=None):
-    """Status of one run. Pass a payload to compare phases with the ledger, and a client to check PJe live."""
+def pje_check(found: Inspection, manifest: DocumentManifest | None) -> dict[str, Any]:
+    """The inspection as the status shows it: per area, and the documents by reference."""
+    check: dict[str, Any] = {
+        "inNaoProtocolados": found.listed == "verified",
+        "areas": found.areas,
+        "verified": found.status == "verified",
+    }
+    if manifest is not None and found.match is not None:
+        match = found.match
+        refs = {item.index: item.ref for item in manifest.items}
+        check["documents"] = {
+            "expected": len(manifest.items),
+            "listed": len(match.rows) + len(match.extras),
+            "complete": match.complete,
+            "ok": [refs[i] for i in match.of("verified")],
+            "missing": [refs[i] for i in match.of("missing")],
+            "wrongType": [refs[i] for i in match.of("wrong_type")],
+            "duplicates": [refs[i] for i in match.of("duplicate")],
+            "unexpected": len(match.extras),
+            "ordered": match.ordered,
+        }
+    return check
+
+
+def run_status(
+    checkpoint_path: Path | str,
+    plan: DraftPlan | None = None,
+    check: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Status of one run. Pass the plan to compare phases with the record, and a PJe check to judge the draft."""
     checkpoint = json.loads(Path(checkpoint_path).read_text(encoding="utf-8"))
     state = run_state(checkpoint)
     steps = _steps(checkpoint_path)
-    last_run = steps[-1]["run"] if steps else None
-    current = [step for step in steps if step["run"] == last_run]
-    result = {
+    last_run = steps[-1].get("run") if steps else None
+    current = [step for step in steps if step.get("run") == last_run]
+    result: dict[str, Any] = {
         "draftId": checkpoint.get("draftId"),
         "state": state,
         "stage": checkpoint.get("stage"),
@@ -47,24 +77,25 @@ def run_status(checkpoint_path, payload=None, client=None):
         # Recorded from an exception: it may name local paths or portal URLs, which the calling agent must not see.
         "error": sanitize_diagnostics(checkpoint["error"]) if checkpoint.get("error") else None,
         "pid": checkpoint.get("pid"),
+        **({"creationAmbiguous": True} if checkpoint.get("creating") and not checkpoint.get("draftId") else {}),
         **({"documentStates": checkpoint["documentStates"]} if checkpoint.get("documentStates") else {}),
+        **({"items": checkpoint["items"]} if checkpoint.get("items") else {}),
         "recentSteps": [
-            {key: step.get(key) for key in ("step", "document", "status", "seconds", "requests", "startedAt")}
+            {key: step.get(key) for key in ("phase", "code", "item", "status", "requests", "at")}
             for step in current[-4:]
         ],
     }
-    running = [step for step in current if step["status"] in ("running", "interrupted")]
-    if running:
-        result["currentStep"] = running[-1]["step"]
-    if payload is not None:
+    if state in ("running", "interrupted") and checkpoint.get("currentPhase"):
+        result["currentStep"] = checkpoint["currentPhase"]
+    if plan is not None:
         ledger = checkpoint.get("completed", {})
         result["phases"] = {
-            name: "done" if ledger.get(name) == key else "pending" for name, key in phase_fingerprints(payload).items()
+            name: "done" if ledger.get(name) == plan.fingerprint(name) else "pending" for name in plan.phases
         }
-    if client is not None and payload is not None:
-        result["pje"] = _check_pje(client, checkpoint, payload)
-        phases_done = all(value == "done" for value in result["phases"].values())
-        if result["pje"]["verified"]:
+    if check is not None:
+        result["pje"] = check
+        phases_done = all(value == "done" for value in result.get("phases", {}).values())
+        if check["verified"]:
             result["conclusion"] = "verified" if phases_done else "complete_in_pje_record_incomplete"
         else:
             result["conclusion"] = "incomplete"
@@ -74,11 +105,13 @@ def run_status(checkpoint_path, payload=None, client=None):
     return result
 
 
-def next_step(state, result):
+def next_step(state: str, result: dict[str, Any]) -> str | None:
     """What to do next, from the run state and the PJe check: resume, review by hand, or nothing."""
-    problems = (result.get("pje") or {}).get("documents", {})
-    if problems.get("wrongType") or problems.get("duplicates"):
-        return "needsHuman: fix the listed documents in PJe, or delete the draft and prepare a new run"
+    if result.get("creationAmbiguous"):
+        return "needsHuman: check Não Protocolados for a draft this run may have created before starting a new run"
+    areas = (result.get("pje") or {}).get("areas", {})
+    if "needs_review" in areas.values():
+        return "needsHuman: fix the listed items in PJe, or delete the draft and prepare a new run"
     if result.get("conclusion") == "verified":
         return None
     if state == "running":
@@ -86,31 +119,3 @@ def next_step(state, result):
     if state in ("failed", "interrupted", "unknown") or result.get("conclusion") == "incomplete":
         return "resume: call pje_fill_draft with stage resume"
     return None
-
-
-def _check_pje(client, checkpoint, payload):
-    row = client._pending_row(checkpoint["draftId"], payload["author"]["name"])
-    check: dict[str, Any] = {"inNaoProtocolados": row is not None}
-    expected = []
-    if "documents" in payload:
-        main = payload["documents"]["main"]
-        expected = [{"path": main["path"], "type": main.get("type", "Petição inicial")}]
-        expected += payload["documents"].get("supporting", [])
-    if row is None:
-        check.update(documents={"expected": len(expected), "missing": [Path(i["path"]).name for i in expected]})
-        check["verified"] = False
-        return check
-    listed = client.review_documents(row["draftUrl"]) if expected else []
-    diff = documents_diff(listed, expected)
-    check["documents"] = {
-        "expected": len(expected),
-        "listed": len(listed),
-        "missing": diff["missing"],
-        "wrongType": diff["wrongType"],
-        "duplicates": diff["duplicates"],
-        "unexpected": diff["unexpected"],
-        "ok": diff["ok"],
-        "onDraft": [{"name": item["name"], "type": item["type"]} for item in listed],
-    }
-    check["verified"] = diff["verified"]
-    return check

@@ -1,0 +1,884 @@
+"""An offline PJe that speaks the draft pages' JSF/A4J protocol, for the filing adapter's tests.
+
+It is strict where the real portal may be lenient: every postback must carry the ViewState of the last answer (an older
+one gets HTTP 500 and is counted in ``stale``), a session can expire in the middle of a phase (the login page comes
+back), an answer can be lost after PJe acted on the request, and the Não Protocolados and document grids can be paged.
+
+Every person, CPF, CNPJ and file here is invented.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from urllib.parse import parse_qs, parse_qsl, urlsplit
+
+from jurisync.portals import Portal
+
+NO = "org.jboss.seam.ui.NoSelectionConverter.noSelectionValue"
+TYPES = ("Petição inicial", "Documento Comprobatório", "Procuração", "Outros Documentos")
+PRIORITIES = ("Idoso(a)", "Juízo 100% Digital", "Pessoa com deficiência")
+ROLES = ("FISCAL DA LEI", "ÓRGÃO DE CUMPRIMENTO")
+AREAS = ("DIREITO PREVIDENCIÁRIO", "DIREITO CIVIL")
+JURISDICTIONS = ("Cidade Fictícia", "Outra Cidade")
+CLASSES = ("PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)", "PROCEDIMENTO COMUM CÍVEL (7)")
+
+
+def digits(value):
+    return re.sub(r"\D", "", value or "")
+
+
+def cpf_text(value):
+    d = digits(value)
+    return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+
+
+def cnpj_text(value):
+    d = digits(value)
+    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+
+
+def a4j(key, form="f", extra=""):
+    return f"A4J.AJAX.Submit('{form}',event,{{'similarityGroupingId':'{key}','containerId':'_viewRoot'{extra}}})"
+
+
+def option_list(labels, selected=None):
+    options = [f'<option value="{NO}">Selecione</option>']
+    for index, label in enumerate(labels):
+        mark = " selected" if label == selected else ""
+        options.append(f'<option value="v{index}"{mark}>{label}</option>')
+    return "".join(options)
+
+
+@dataclass
+class Person:
+    name: str
+    cpf: str
+    addresses: list = field(default_factory=list)  # [{"cep", "numero"}]
+
+
+@dataclass
+class Draft:
+    id: str
+    subjects: list = field(default_factory=list)
+    active: list = field(default_factory=list)  # {"kind": "author"|"attorney", "name", "cpf", "address", "oab"}
+    passive: list = field(default_factory=list)  # {"name", "cnpj"}
+    others: list = field(default_factory=list)  # {"name", "cnpj", "role"}
+    legal_aid: str = "false"
+    injunction: str = "false"
+    claim: str = ""
+    priorities: list = field(default_factory=list)
+    documents: list = field(default_factory=list)  # {"name", "type", "description", "content"}
+    main_name: str = ""
+
+
+class FakePortal:
+    """The server: drafts, registries and faults shared by every session (login) of the tests."""
+
+    def __init__(self, portal: Portal):
+        self.portal = portal
+        self.root = portal.root
+        self.drafts: dict[str, Draft] = {}
+        self.next_id = 9000
+        self.people: dict[str, Person] = {}
+        self.lawyers: dict[str, tuple[str, str]] = {}  # cpf -> (name, "OAB UF123")
+        self.bodies: list[tuple[str, str]] = []  # (name, cnpj)
+        self.subjects: dict[str, str] = {}  # code -> full path
+        self.ceps: set[str] = set()
+        self.stale = 0
+        self.created = 0
+        self.removed: list[str] = []
+        self.requests: list[tuple[str, str, str | None]] = []  # (method, path, action)
+        self.faults: list[dict] = []
+        self.pending_page_size = 10
+        self.document_page_size = 0  # 0: never paged
+        self.refuse_bytes: set[str] = set()
+        self.sessions = []
+        self.pending_row_override = None  # callable(draft, row_html) -> row_html, to break a row on purpose
+
+    def session(self):
+        session = FakeSession(self)
+        self.sessions.append(session)
+        return session
+
+    def fault(self, action, mode="lose_after", times=1):
+        """``lose_after``: PJe acts, the answer is lost; ``expire``: the session goes back to the login page."""
+        self.faults.append({"action": action, "mode": mode, "times": times})
+
+    def take_fault(self, action):
+        for fault in self.faults:
+            if fault["times"] > 0 and action.startswith(fault["action"]):
+                fault["times"] -= 1
+                return fault["mode"]
+        return None
+
+    def new_draft(self):
+        self.next_id += 1
+        self.created += 1
+        draft = Draft(str(self.next_id))
+        self.drafts[draft.id] = draft
+        return draft
+
+    def author_of(self, draft):
+        return next((party for party in draft.active if party["kind"] == "author"), None)
+
+    def writes(self):
+        return [action for method, _, action in self.requests if method == "WRITE"]
+
+
+class FakeSession:
+    """One login: the ViewState chain, the open draft and whatever modal the last action opened."""
+
+    def __init__(self, server: FakePortal):
+        self.server = server
+        self.counter = 0
+        self.state = None
+        self.expired = False
+        self.draft_id = None
+        self.modal = None
+        self.ctx = {}  # what the open modal is about (cpf, pending address, chosen body...)
+        self.rows = {}  # upload rows registered in this page session
+        self.pending_main = None
+        self.search = None
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+    # -- plumbing ------------------------------------------------------------------------------------------------
+
+    def _new_state(self):
+        self.counter += 1
+        self.state = f"s{self.counter}"
+        return self.state
+
+    def _reply(self, url, body, *, status=200, state=True):
+        if state:
+            body = body + f'<input type="hidden" name="javax.faces.ViewState" value="{self._new_state()}"/>'
+        html = f"<html><body>{body}</body></html>"
+        return SimpleNamespace(
+            status_code=status,
+            url=url,
+            content=html.encode("utf-8"),
+            text=html,
+            headers={"Content-Type": "text/html; charset=UTF-8"},
+        )
+
+    def _login_page(self, url):
+        return self._reply(url, '<form id="loginform"><input name="username"/></form>', state=False)
+
+    def _path(self, url):
+        return urlsplit(url).path.removeprefix(self.server.root)
+
+    def get(self, url, **kwargs):
+        path = self._path(url)
+        self.server.requests.append(("GET", path, None))
+        if self.expired:
+            return self._login_page(url)
+        self.modal, self.ctx, self.rows = None, {}, {}
+        if path == "Processo/cadastrar.seam":
+            return self._reply(url, self._register_page())
+        if path == "Processo/update.seam":
+            ids = parse_qs(urlsplit(url).query).get("idProcesso", [])
+            if not ids or ids[0] not in self.server.drafts:
+                return self._reply(url, "<p>Processo não encontrado</p>", status=404)
+            self.draft_id = ids[0]
+            return self._reply(url, self._draft_page())
+        if path == "Processo/ConsultaProcessoNaoProtocolado/listView.seam":
+            self.search = None
+            return self._reply(url, self._pending_page())
+        return self._reply(url, "", status=404)
+
+    def post(self, url, data=None, headers=None, **kwargs):
+        path = self._path(url)
+        content_type = (headers or {}).get("Content-Type", "")
+        if content_type.startswith("multipart/form-data"):
+            fields, files = self._multipart(data, content_type)
+        else:
+            fields, files = dict(parse_qsl(data or "", keep_blank_values=True)), {}
+        if self.expired:
+            self.server.requests.append(("POST", path, "expired"))
+            return self._login_page(url)
+        if fields.get("javax.faces.ViewState") != self.state:
+            self.server.stale += 1
+            self.server.requests.append(("POST", path, "stale"))
+            return self._reply(url, "<p>View expired</p>", status=500, state=False)
+        action = "act:w_main_bytes" if files and path == "Processo/update.seam" else self._action(path, fields)
+        mode = self.server.take_fault(action)
+        if mode == "expire":
+            self.expired = True
+            self.server.requests.append(("POST", path, "expired"))
+            return self._login_page(url)
+        if mode == "drop_before":
+            raise TimeoutError("Operation timed out")
+        handler = self._dispatch(path, action)
+        writes = handler.__name__.startswith("w_")
+        self.server.requests.append(("WRITE" if writes else "POST", path, action))
+        reply = handler(url, fields, files, action)
+        if mode == "lose_after":
+            raise TimeoutError("Operation timed out")
+        return reply
+
+    @staticmethod
+    def _multipart(data, content_type):
+        boundary = content_type.split("boundary=", 1)[1].encode()
+        fields, files = {}, {}
+        for part in bytes(data).split(b"--" + boundary):
+            if b"\r\n\r\n" not in part:
+                continue
+            head, value = part.split(b"\r\n\r\n", 1)
+            value = value.removesuffix(b"\r\n")
+            name = re.search(rb'name="([^"]+)"', head)
+            filename = re.search(rb'filename="([^"]+)"', head)
+            if name is None:
+                continue
+            if filename:
+                files[name.group(1).decode()] = (filename.group(1).decode(), value)
+            else:
+                fields[name.group(1).decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+        return fields, files
+
+    SPECIAL = {
+        "supResetarVincRepPA": "act:r_rep_open",
+        "supResetarVincPartePP": "act:r_body_open_passive",
+        "supResetarVincParteOP": "act:r_body_open_other",
+        "uploadDocumentoPrincipalDecoration:j_id101": "act:r_upload_complete",
+        "j_id202": "act:w_main_save",
+        "processoTrfForm:incluiProcessoButton": "act:w_incluir",
+        "jsonProcessoDocumento": "act:w_register_rows",
+        "carregaProtocolarDocumentoBean": "act:w_main_meta",
+        "pagerForm:scroller": "act:r_pending_page",
+    }
+    TABS = ("tabPartes", "novoAnexo", "informativo", "processoPrioridadeProcesso")
+
+    @classmethod
+    def _action(cls, path, fields):
+        if path == "seam/resource/upload":
+            return "act:w_upload_bytes"
+        if fields.get("_richfaces_file_upload_action") == "progress":
+            return "act:r_progress"
+        # An A4J action is posted as {id: id}; a field that merely mentions an action id is not one.
+        for key, value in fields.items():
+            if value == key and (key.startswith("act:") or ":act:" in key):
+                return key[key.index("act:") :]
+        for key, action in cls.SPECIAL.items():
+            if any(name == key or name.endswith(":" + key) for name in fields):
+                return action
+        for tab in cls.TABS:
+            if tab in fields:
+                return "act:r_tab"
+        return "act:r_unknown"
+
+    def _dispatch(self, path, action):
+        return getattr(self, action.split(":")[1], self.r_unknown)
+
+    def r_rep_open(self, url, fields, files, action):
+        self.modal, self.ctx = "rep_type", {}
+        return self._page(url)
+
+    def r_body_open_passive(self, url, fields, files, action):
+        self.modal, self.ctx = "body_lookup", {"role": None}
+        return self._page(url)
+
+    def r_body_open_other(self, url, fields, files, action):
+        self.modal, self.ctx = "role", {}
+        return self._page(url)
+
+    def r_upload_complete(self, url, fields, files, action):
+        return self._reply(url, '<span id="org.ajax4jsf.oncomplete">gravarDocumentoPdf();</span>')
+
+    def r_unknown(self, url, fields, files, action):
+        return self._reply(url, "<p>Ação desconhecida</p>", status=500, state=False)
+
+    @property
+    def draft(self) -> Draft:
+        return self.server.drafts[self.draft_id]
+
+    # -- registration --------------------------------------------------------------------------------------------
+
+    def _register_page(self):
+        combos = (("areaDireitoCombo", AREAS), ("jurisdicaoCombo", JURISDICTIONS), ("classeJudicialCombo", CLASSES))
+        selects = "".join(
+            f'<select name="processoTrfForm:{name}" onchange="{a4j("act:r_combo:" + name)}">{option_list(labels)}</select>'
+            for name, labels in combos
+        )
+        return (
+            f'<form id="processoTrfForm">{selects}'
+            '<input type="submit" name="processoTrfForm:incluiProcessoButton" value="Incluir"/></form>'
+        )
+
+    def r_combo(self, url, fields, files, action):
+        return self._reply(url, self._register_page())
+
+    def w_incluir(self, url, fields, files, action):
+        draft = self.server.new_draft()
+        location = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&id={draft.id}"
+        body = f'<meta name="Ajax-Response" content="redirect"/><meta name="Location" content="{location}"/>'
+        return self._reply(url, body, state=False)
+
+    # -- the draft page ------------------------------------------------------------------------------------------
+
+    def _draft_page(self):
+        return "".join(
+            (
+                self._subjects_html(),
+                self._parties_html(),
+                self._characteristics_html(),
+                self._upload_html(),
+                self._documents_html(),
+                self._modal_html(),
+            )
+        )
+
+    def r_tab(self, url, fields, files, action):
+        self.modal, self.ctx = None, {}
+        return self._reply(url, self._draft_page())
+
+    def _page(self, url):
+        return self._reply(url, self._draft_page())
+
+    # subjects
+
+    def _subjects_html(self):
+        rows = "".join(
+            f"<tr><td></td><td>{code}</td><td>{self.server.subjects[code]}</td><td>Não</td></tr>"
+            for code in self.draft.subjects
+        )
+        results = ""
+        if self.modal == "subject_results":
+            term = self.ctx["term"].casefold()
+            found = [(c, p) for c, p in self.server.subjects.items() if term in p.casefold() and c not in self.draft.subjects]
+            results = (
+                '<form id="r_processoAssuntoListForm"><input type="hidden" name="r_processoAssuntoListForm" '
+                'value="r_processoAssuntoListForm"/><table id="r_processoAssuntoListList">'
+                + "".join(
+                    f'<tr><td><a onclick="{a4j("act:w_subject_add:" + code, "r_processoAssuntoListForm")}">+</a></td>'
+                    f"<td>{code}</td><td>{path}</td><td>Não</td></tr>"
+                    for code, path in found
+                )
+                + f"</table><span>{len(found)} resultados encontrados</span></form>"
+            )
+        return (
+            f'<table id="l_processoAssuntoListList">{rows}</table>'
+            '<form id="r_processoAssuntoListSearchForm"><input name="r_processoAssuntoListSearchForm:assuntoCompleto"/>'
+            '<input type="hidden" name="r_processoAssuntoListSearchForm:page" value="1"/>'
+            '<input type="hidden" name="r_processoAssuntoListSearchForm:searching" value="false"/>'
+            f'<input type="button" name="r_processoAssuntoListSearchForm:search" onclick="{a4j("act:r_subject_search")}"/>'
+            f"</form>{results}"
+        )
+
+    def r_subject_search(self, url, fields, files, action):
+        self.modal, self.ctx = "subject_results", {"term": fields["r_processoAssuntoListSearchForm:assuntoCompleto"]}
+        return self._page(url)
+
+    def w_subject_add(self, url, fields, files, action):
+        code = action.rsplit(":", 1)[1]
+        if code not in self.draft.subjects:
+            self.draft.subjects.append(code)
+        self.modal = None
+        return self._page(url)
+
+    # parties
+
+    def _parties_html(self):
+        active = []
+        for index, party in enumerate(self.draft.active):
+            if party["kind"] == "author":
+                edit = f'<a id="fAtivo:{index}:gridPartesPoloAtivoEdit" onclick="{a4j("act:r_party_edit:" + party["cpf"], "fAtivo")}">e</a>'
+                active.append(
+                    f'<tr class="rich-table-row"><td>{party["name"]} - CPF: {cpf_text(party["cpf"])} (AUTOR)</td>'
+                    f"<td>{edit}</td></tr>"
+                )
+            else:
+                active.append(
+                    f'<tr class="rich-table-row"><td>{party["name"]} - {party["oab"]} - CPF: {cpf_text(party["cpf"])}'
+                    " (ADVOGADO)</td></tr>"
+                )
+        passive = "".join(
+            f'<tr class="rich-table-row"><td>{body["name"]} - CNPJ: {cnpj_text(body["cnpj"])} (RÉU)</td></tr>'
+            for body in self.draft.passive
+        )
+        others = "".join(
+            f'<tr class="rich-table-row"><td>{body["name"]} - CNPJ: {cnpj_text(body["cnpj"])} ({body["role"]})</td></tr>'
+            for body in self.draft.others
+        )
+        return (
+            f'<div id="poloAtivoDatalistDiv"><form id="fAtivo"><input type="hidden" name="fAtivo" value="fAtivo"/>'
+            f"<table>{''.join(active)}</table></form></div>"
+            f'<div id="poloPassivoDatalistDiv"><table>{passive}</table></div>'
+            f'<div id="outrosParticipantesDatalistDiv"><table>{others}</table></div>'
+            '<form id="formVincularPoloAtivo"><input type="hidden" name="formVincularPoloAtivo" value="formVincularPoloAtivo"/>'
+            f'<a onclick="{a4j("formVincularPoloAtivo:act:r_add_author", "formVincularPoloAtivo")}"><span id="addParteA">+</span></a>'
+            f'<a onclick="{a4j("formVincularPoloAtivo:supResetarVincRepPA", "formVincularPoloAtivo")}">r</a></form>'
+            '<form id="formVincularPoloPassivo"><input type="hidden" name="formVincularPoloPassivo" value="formVincularPoloPassivo"/>'
+            f'<a onclick="{a4j("formVincularPoloPassivo:supResetarVincPartePP", "formVincularPoloPassivo")}">p</a></form>'
+            '<form id="formVincularOutrosParticipantes"><input type="hidden" name="formVincularOutrosParticipantes" '
+            'value="formVincularOutrosParticipantes"/>'
+            f'<a onclick="{a4j("formVincularOutrosParticipantes:supResetarVincParteOP", "formVincularOutrosParticipantes")}">o</a></form>'
+        )
+
+    def _modal_html(self):
+        modal, ctx = self.modal, self.ctx
+        if modal == "person_type":
+            return (
+                '<form id="preCadastroPessoaFisicaForm"><input type="radio" name="preCadastroPessoaFisicaForm:tipoPessoa" '
+                f'id="preCadastroPessoaFisicaForm:tipoPessoa:0" value="F" onclick="{a4j("act:r_person_f")}"/></form>'
+            )
+        if modal == "pf_cpf":
+            return (
+                '<form id="preCadastroPessoaFisicaForm"><input type="hidden" name="preCadastroPessoaFisicaForm:tipoPessoa" value="F"/>'
+                '<input type="radio" name="preCadastroPessoaFisicaForm:isBrasileiroSelectOneRadio" '
+                'id="preCadastroPessoaFisicaForm:isBrasileiroSelectOneRadio:0" value="true"/>'
+                '<input name="preCadastroPessoaFisicaForm:preCadastroPessoaFisica_nrCPF"/>'
+                f'<input type="button" name="preCadastroPessoaFisicaForm:pesquisarDocumentoPrincipal" onclick="{a4j("act:r_person_search")}"/>'
+                "</form>"
+            )
+        if modal == "pf_found":
+            person = self.server.people.get(ctx["cpf"])
+            name = person.name if person else ""
+            return (
+                '<form id="preCadastroPessoaFisicaForm">'
+                f'<input name="preCadastroPessoaFisicaForm:dsNomeCivil" value="{name}"/>'
+                f'<input type="button" name="preCadastroPessoaFisicaForm:btnConfirmarCadastro" onclick="{a4j("act:w_person_confirm")}"/>'
+                "</form>"
+            )
+        if modal in ("insert_party", "edit_party"):
+            return self._party_form()
+        if modal == "rep_type":
+            return (
+                '<form id="formTipoRepresentacao"><select name="formTipoRepresentacao:comboRepresentacao" '
+                f'onchange="{a4j("act:r_rep_type")}">{option_list(("ADVOGADO", "PROCURADOR"))}</select></form>'
+            )
+        if modal == "rep_cpf":
+            return (
+                '<form id="preCadastroAdvogadoForm"><input name="preCadastroAdvogadoForm:preCadastroAdvogado_nrCPF"/>'
+                f'<input type="button" name="preCadastroAdvogadoForm:btnPesquisarAdvogado" onclick="{a4j("act:r_rep_search")}"/></form>'
+            )
+        if modal == "rep_found":
+            name = self.server.lawyers.get(ctx["cpf"], ("", ""))[0]
+            return (
+                f'<form id="preCadastroAdvogadoForm"><input name="preCadastroAdvogadoForm:dsNomeAdvogadoCivil" value="{name}"/>'
+                f'<input type="button" name="preCadastroAdvogadoForm:btnConfirmarCadastro" onclick="{a4j("act:w_rep_confirm")}"/></form>'
+            )
+        if modal == "rep_insert":
+            return (
+                '<form id="formInserirRepresentanteProcesso"><input type="hidden" name="formInserirRepresentanteProcesso" '
+                'value="formInserirRepresentanteProcesso"/><input type="button" '
+                f'name="formInserirRepresentanteProcesso:btnInserirRepresentante" onclick="{a4j("act:w_rep_insert")}"/></form>'
+            )
+        if modal == "role":
+            return (
+                '<form id="formPasso1AssociarParticipante"><select name="formPasso1AssociarParticipante:comboParticipacao" '
+                f'onchange="{a4j("act:r_body_role")}">{option_list(ROLES)}</select></form>'
+            )
+        if modal in ("body_lookup", "body_results", "body_insert"):
+            form = "preCadastroPessoaFisicaForm" if ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+            html = (
+                f'<form id="{form}"><input type="radio" name="{form}:tipoPessoa" value="F"/>'
+                f'<input type="radio" name="{form}:tipoPessoa" value="J"/>'
+                f'<input type="radio" name="{form}:isOrgaoPublico1SelectOneRadio" value="true"/>'
+                f'<input type="radio" name="{form}:isOrgaoPublico1SelectOneRadio" value="false"/>'
+                f'<input name="{form}:_nomePJ"/>'
+                f'<input type="button" name="{form}:btnPesquisarOrgaoPublico" onclick="{a4j("act:r_body_search")}"/>'
+            )
+            if modal == "body_results":
+                term = ctx["term"].casefold()
+                html += "<table>" + "".join(
+                    f'<tr><td>{name}</td><td>{cnpj_text(cnpj)}</td><td><a onclick="{a4j("act:r_body_pick:" + cnpj)}">s</a></td></tr>'
+                    for name, cnpj in self.server.bodies
+                    if term in name.casefold()
+                ) + "</table>"
+            if modal == "body_insert":
+                html += f'<input type="button" name="{form}:btnInserirOrgPub" onclick="{a4j("act:w_body_insert")}"/>'
+            return html + "</form>"
+        return ""
+
+    def r_add_author(self, url, fields, files, action):
+        self.modal, self.ctx = "person_type", {}
+        return self._page(url)
+
+    def r_person_f(self, url, fields, files, action):
+        self.modal = "pf_cpf"
+        return self._page(url)
+
+    def r_person_search(self, url, fields, files, action):
+        self.modal, self.ctx = "pf_found", {"cpf": digits(fields["preCadastroPessoaFisicaForm:preCadastroPessoaFisica_nrCPF"])}
+        return self._page(url)
+
+    def w_person_confirm(self, url, fields, files, action):
+        self.modal = "insert_party"
+        self.ctx.update(address_tab=False, selection=None, cep=None, suggestions=False)
+        return self._page(url)
+
+    # the party form (insert or edit) and its address tab
+
+    def _party_form(self):
+        ctx = self.ctx
+        person = self.server.people[ctx["cpf"]]
+        edit = self.modal == "edit_party"
+        html = (
+            '<form id="formInserirParteProcesso">'
+            f'<input name="formInserirParteProcesso:nomeDecoration:nome" value="{person.name}"/>'
+            '<input name="formInserirParteProcesso:nomeGenitoraDecoration:nomeGenitora" value="Mãe Inventada"/>'
+            '<input name="formInserirParteProcesso:dataNascimentoDecoration:dataNascimentoInputDate" value="01/01/1970"/>'
+            '<input type="hidden" name="formInserirParteProcesso:tpParteAlteracao" value="1"/>'
+            '<input type="hidden" name="formInserirParteProcesso:comboParteSigilosa" value="false"/>'
+            '<input type="hidden" name="formInserirParteProcesso:comboMoradorRua" value="false"/>'
+            '<input type="hidden" name="formInserirParteProcesso:comboRepresentante" value="false"/>'
+            f'<table id="formInserirParteProcesso:enderecoUsuario_shifted" onclick="{a4j("act:r_address_tab", "formInserirParteProcesso")}"></table>'
+        )
+        if edit:
+            html += f'<input type="button" name="formInserirParteProcesso:btnAtualizarParte" onclick="{a4j("act:w_party_update", "formInserirParteProcesso")}"/>'
+        else:
+            html += f'<input type="button" name="formInserirParteProcesso:btnInserirParteProcesso" onclick="{a4j("act:w_party_insert", "formInserirParteProcesso")}"/>'
+        if ctx.get("address_tab"):
+            selected = self._selected_address()
+            rows = "".join(
+                f'<tr class="rich-table-row"><td></td><td></td><td>{a["cep"]}</td><td>Rua Inventada</td><td>Bairro</td>'
+                f'<td>{a["numero"]}</td><td><a onclick="{a4j(f"act:w_address_pick:{i}", "formEnderecos")}">'
+                f'<img src="/img/radio-button{"" if i == selected else "-uncheck"}_16x16.png"/></a></td></tr>'
+                for i, a in enumerate(person.addresses)
+            )
+            cep_value = ctx.get("cep") or ""
+            html += (
+                '<input id="formInserirParteProcesso:cadastroPartePessoaEnderecoCEP" '
+                f'name="formInserirParteProcesso:cadastroPartePessoaEnderecoCEP" value="{cep_value}"/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecologradouro" value=""/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecobairro" value=""/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecomunicipio" value=""/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecoestado" value=""/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEndereconumeroEndereco" value=""/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecocomplemento" value=""/>'
+                '<input type="hidden" name="formInserirParteProcesso:sugCEP_selection" value=""/>'
+                f'<input type="button" name="formInserirParteProcesso:cadastroPartePessoaEnderecobtnGravarEndereco" onclick="{a4j("act:w_address_save", "formInserirParteProcesso")}"/>'
+                "<script>new RichFaces.Suggestion('formInserirParteProcesso','formInserirParteProcesso:cadastroPartePessoaEnderecoCEP',"
+                "'formInserirParteProcesso:act:r_cep',{'containerId':'cepRegion','onselect':function(suggestion,event)"
+                "{A4J.AJAX.Submit('formInserirParteProcesso',event,{'similarityGroupingId':'act:r_cep_pick'})}})</script>"
+            )
+            if ctx.get("suggestions"):
+                html += '<table><tr class="richfaces_suggestionEntry"><td>Rua Inventada</td></tr></table>'
+            html += "</form>"
+            html += (
+                '<form id="formEnderecos"><input type="hidden" name="formEnderecos" value="formEnderecos"/>'
+                f'<table id="formInserirParteProcesso:cadastroPartePessoaEnderecoenderecoGridTabList">{rows}</table></form>'
+            )
+            return html
+        return html + "</form>"
+
+    def _selected_address(self):
+        if self.ctx.get("selection") is not None:
+            return self.ctx["selection"]
+        party = next((p for p in self.draft.active if p.get("cpf") == self.ctx["cpf"]), None)
+        return party.get("address") if party else None
+
+    def r_address_tab(self, url, fields, files, action):
+        self.ctx["address_tab"] = True
+        return self._page(url)
+
+    def r_cep(self, url, fields, files, action):
+        self.ctx["suggestions"] = fields.get("inputvalue") in self.server.ceps
+        return self._page(url)
+
+    def r_cep_pick(self, url, fields, files, action):
+        self.ctx["cep"] = fields.get("formInserirParteProcesso:cadastroPartePessoaEnderecoCEP")
+        self.ctx["suggestions"] = False
+        return self._page(url)
+
+    def w_address_save(self, url, fields, files, action):
+        person = self.server.people[self.ctx["cpf"]]
+        person.addresses.append(
+            {"cep": self.ctx["cep"], "numero": fields["formInserirParteProcesso:cadastroPartePessoaEndereconumeroEndereco"]}
+        )
+        self.ctx["selection"] = len(person.addresses) - 1  # a new address comes marked "Usar no processo"
+        self.ctx["cep"] = None
+        return self._page(url)
+
+    def w_address_pick(self, url, fields, files, action):
+        self.ctx["selection"] = int(action.rsplit(":", 1)[1])
+        return self._page(url)
+
+    def w_party_insert(self, url, fields, files, action):
+        person = self.server.people[self.ctx["cpf"]]
+        self.draft.active.append(
+            {"kind": "author", "name": person.name, "cpf": person.cpf, "address": self.ctx.get("selection")}
+        )
+        self.modal, self.ctx = None, {}
+        return self._page(url)
+
+    def r_party_edit(self, url, fields, files, action):
+        self.modal = "edit_party"
+        self.ctx = {"cpf": action.rsplit(":", 1)[1], "address_tab": False, "selection": None}
+        return self._page(url)
+
+    def w_party_update(self, url, fields, files, action):
+        party = next(p for p in self.draft.active if p.get("cpf") == self.ctx["cpf"])
+        if self.ctx.get("selection") is not None:
+            party["address"] = self.ctx["selection"]
+        self.modal, self.ctx = None, {}
+        return self._page(url)
+
+    # attorney
+
+    def r_rep_type(self, url, fields, files, action):
+        self.modal = "rep_cpf"
+        return self._page(url)
+
+    def r_rep_search(self, url, fields, files, action):
+        self.modal, self.ctx = "rep_found", {"cpf": digits(fields["preCadastroAdvogadoForm:preCadastroAdvogado_nrCPF"])}
+        return self._page(url)
+
+    def w_rep_confirm(self, url, fields, files, action):
+        self.modal = "rep_insert"
+        return self._page(url)
+
+    def w_rep_insert(self, url, fields, files, action):
+        name, oab = self.server.lawyers[self.ctx["cpf"]]
+        self.draft.active.append({"kind": "attorney", "name": name, "cpf": self.ctx["cpf"], "oab": oab})
+        self.modal, self.ctx = None, {}
+        return self._page(url)
+
+    # public bodies
+
+    def r_body_role(self, url, fields, files, action):
+        chosen = fields["formPasso1AssociarParticipante:comboParticipacao"]
+        self.modal, self.ctx = "body_lookup", {"role": ROLES[int(chosen[1:])]}
+        return self._page(url)
+
+    def r_body_search(self, url, fields, files, action):
+        form = "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+        self.modal = "body_results"
+        self.ctx["term"] = fields[f"{form}:_nomePJ"]
+        return self._page(url)
+
+    def r_body_pick(self, url, fields, files, action):
+        self.modal = "body_insert"
+        self.ctx["cnpj"] = action.rsplit(":", 1)[1]
+        return self._page(url)
+
+    def w_body_insert(self, url, fields, files, action):
+        name = next(n for n, c in self.server.bodies if c == self.ctx["cnpj"])
+        if self.ctx.get("role") is None:
+            self.draft.passive.append({"name": name, "cnpj": self.ctx["cnpj"]})
+        else:
+            self.draft.others.append({"name": name, "cnpj": self.ctx["cnpj"], "role": self.ctx["role"]})
+        self.modal, self.ctx = None, {}
+        return self._page(url)
+
+    # characteristics
+
+    def _characteristics_html(self):
+        draft = self.draft
+
+        def radio(name, value):
+            return "".join(
+                f'<input type="radio" id="formAdicionarCaracteristicasProcesso:{name}:{i}" '
+                f'name="formAdicionarCaracteristicasProcesso:{name}" value="{v}"{" checked" if v == value else ""}/>'
+                for i, v in enumerate(("true", "false"))
+            )
+
+        grid = "".join(f"<tr><td>{label}</td><td></td></tr>" for label in draft.priorities)
+        return (
+            '<form id="formAdicionarCaracteristicasProcesso">'
+            + radio("justicaGratuitaSelectOneRadio", draft.legal_aid)
+            + radio("tutelaLiminarSelectOneRadio", draft.injunction)
+            + f'<input name="formAdicionarCaracteristicasProcesso:valorCausaDecoration:valorCausa" value="{draft.claim}"/>'
+            + f'<input type="button" name="formAdicionarCaracteristicasProcesso:salvaCaracteristicaProcessoButton" onclick="{a4j("act:w_char_save")}"/>'
+            + "</form>"
+            + '<form id="formAddPrioridadeProcesso"><select name="formAddPrioridadeProcesso:prioridadeProcessoDecoration:prioridadeProcesso" '
+            + f'onchange="{a4j("act:r_priority_pick")}">{option_list(PRIORITIES)}</select>'
+            + f'<input type="button" name="formAddPrioridadeProcesso:save" onclick="{a4j("act:w_priority_save")}"/></form>'
+            + f'<table id="processoPrioridadeProcessoAbaList">{grid}</table>'
+        )
+
+    def w_char_save(self, url, fields, files, action):
+        prefix = "formAdicionarCaracteristicasProcesso:"
+        self.draft.legal_aid = fields[prefix + "justicaGratuitaSelectOneRadio"]
+        self.draft.injunction = fields[prefix + "tutelaLiminarSelectOneRadio"]
+        self.draft.claim = fields[prefix + "valorCausaDecoration:valorCausa"]
+        return self._page(url)
+
+    def r_priority_pick(self, url, fields, files, action):
+        return self._page(url)
+
+    def w_priority_save(self, url, fields, files, action):
+        value = fields["formAddPrioridadeProcesso:prioridadeProcessoDecoration:prioridadeProcesso"]
+        label = PRIORITIES[int(value[1:])]
+        if label not in self.draft.priorities:
+            self.draft.priorities.append(label)
+        return self._page(url)
+
+    # documents
+
+    def _upload_html(self):
+        rows = ""
+        for key, row in self.rows.items():
+            prefix = f"formularioUpload:docs:{key}"
+            rows += (
+                f'<div data-dz-name="{row["name"]}"><select name="{prefix}:tipoDoc" onchange="{a4j(f"act:w_row_type:{key}", "formularioUpload")}">'
+                f"{option_list(TYPES)}</select>"
+                f'<input name="{prefix}:descDoc" value=""/><input name="{prefix}:numeroDoc" value=""/>'
+                f'<input type="hidden" name="{prefix}:ordem" value="{key}"/>'
+                f'<a id="{prefix}:commandLinkAtualizarComboTipoDocumento" onclick="{a4j(f"act:w_row_update:{key}", "formularioUpload")}"></a>'
+                f'<a id="{prefix}:commandLinkGravar" onclick="{a4j(f"act:w_row_save:{key}", "formularioUpload")}"></a></div>'
+            )
+        return (
+            '<form id="formularioUpload"><input type="hidden" name="cid" value="77"/>'
+            '<input type="hidden" name="formularioUpload" value="formularioUpload"/>'
+            f'<input type="radio" name="raTipoDocPrincipal" value="PDF" checked onclick="{a4j("act:r_pdf_mode", "formularioUpload")}"/>'
+            '<input type="radio" name="raTipoDocPrincipal" value="HTML"/>'
+            f'<div id="divArquivos"><select name="formularioUpload:cbTDDecoration:cbTD">{option_list(TYPES)}</select>'
+            '<input name="formularioUpload:ipDescDecoration:ipDesc"/><input name="formularioUpload:ipNroDecoration:ipNro"/>'
+            '<input type="file" name="uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal:file"/></div>'
+            f"{rows}</form>"
+            f'<div id="divNomeArquivo"><span class="outNomeArquivo">{self.draft.main_name}</span></div>'
+            "<script id=\"acaoAjaxAdicionarProcessoDocumento\">var x={'containerId':'docRows'}</script>"
+            "<script>var u={'onuploadcomplete':function(event){A4J.AJAX.Submit('formularioUpload',event,{"
+            "'similarityGroupingId':'uploadDocumentoPrincipalDecoration:j_id101'})}};"
+            "gravarDocumentoPdf=function(){A4J.AJAX.Submit('formularioUpload',null,{'similarityGroupingId':'j_id202'})}</script>"
+        )
+
+    def _documents_html(self):
+        documents = self.draft.documents
+        size = self.server.document_page_size
+        shown = documents[:size] if size else documents
+        rows = "".join(
+            "<tr>" + "<td></td>" * 5 + f'<td><a title="{d["name"]} ({len(d["content"]) // 1024 + 1} KB)">abrir</a></td>'
+            f'<td>{d["description"]}</td><td>{d["type"]}</td></tr>'
+            for d in shown
+        )
+        pager = '<div class="rich-datascr" id="dsDocs"></div>' if size and len(documents) > size else ""
+        return f'<form id="fDocs"><table id="processoDocumentoGridList">{rows}</table>{pager}</form>'
+
+    def r_pdf_mode(self, url, fields, files, action):
+        return self._page(url)
+
+    def w_main_meta(self, url, fields, files, action):
+        self.pending_main = {
+            "type": TYPES[int(fields["formularioUpload:cbTDDecoration:cbTD"][1:])],
+            "description": fields["formularioUpload:ipDescDecoration:ipDesc"],
+        }
+        return self._page(url)
+
+    def r_progress(self, url, fields, files, action):
+        return self._reply(url, "<span>progress</span>")
+
+    def w_main_bytes(self, url, fields, files, action):
+        name, content = files["uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal:file"]
+        self.pending_main.update(name=name, content=content)
+        return self._reply(url, "<p>uploaded</p>")
+
+    def w_main_save(self, url, fields, files, action):
+        main = self.pending_main
+        self.draft.documents.insert(
+            0, {"name": main["name"], "type": main["type"], "description": main["description"], "content": main["content"]}
+        )
+        self.draft.main_name = main["name"]
+        return self._page(url)
+
+    def w_register_rows(self, url, fields, files, action):
+        entries = json.loads(json.loads(fields["jsonProcessoDocumento"])["array"])
+        start = len(self.rows)
+        for offset, entry in enumerate(entries):
+            self.rows[str(start + offset)] = {"name": entry["nome"], "size": entry["tamanho"]}
+        return self._page(url)
+
+    def w_row_type(self, url, fields, files, action):
+        key = action.rsplit(":", 1)[1]
+        value = fields[f"formularioUpload:docs:{key}:tipoDoc"]
+        self.rows[key]["type"] = TYPES[int(value[1:])]
+        return self._page(url)
+
+    def w_upload_bytes(self, url, fields, files, action):
+        name, content = files["file[]"]
+        row = next(row for row in self.rows.values() if row["name"] == name)
+        ok = name not in self.server.refuse_bytes
+        if ok:
+            row["content"] = content
+        body = json.dumps({"requisicao": ok, "arquivos": [{"upload": ok, "nome": name, "tamanho": len(content)}]})
+        return SimpleNamespace(status_code=200, url=url, content=body.encode(), text=body, headers={}, json=lambda: json.loads(body))
+
+    def w_row_update(self, url, fields, files, action):
+        return self._page(url)
+
+    def w_row_save(self, url, fields, files, action):
+        key = action.rsplit(":", 1)[1]
+        row = self.rows[key]
+        if "content" in row:
+            self.draft.documents.append(
+                {
+                    "name": row["name"],
+                    "type": row["type"],
+                    "description": fields[f"formularioUpload:docs:{key}:descDoc"],
+                    "number": fields[f"formularioUpload:docs:{key}:numeroDoc"],
+                    "content": row["content"],
+                }
+            )
+        return self._page(url)
+
+    # Não Protocolados
+
+    def _pending_page(self, rows_html="", count=None, paged=False):
+        form = "consultaProcessoNaoProtocoladoForm"
+        search = (
+            f'<form id="{form}"><input name="{form}:nomeParteDecoration:nomeParte"/>'
+            f'<input name="{form}:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF"/>'
+            f'<input type="radio" name="{form}:numeroCPFCNPJRadioCPFCNPJ" value="true"/>'
+            f'<input type="radio" name="{form}:numeroCPFCNPJRadioCPFCNPJ" value="false"/>'
+            f'<input type="button" name="{form}:consulta" onclick="{a4j("act:r_pending_search", form)}"/></form>'
+        )
+        count_html = f"<span>{count} resultados encontrados</span>" if count is not None else ""
+        pager = (
+            '<form id="pagerForm"><input type="hidden" name="pagerForm" value="pagerForm"/>'
+            '<div class="rich-datascr" id="pagerForm:scroller"></div></form>'
+            if paged
+            else ""
+        )
+        return (
+            f'{search}<div id="gridArea"><table id="consultaProcessoNaoProtocoladoGridList">{rows_html}</table>'
+            f"{count_html}{pager}</div>"
+        )
+
+    def _pending_row(self, index, draft):
+        author = self.server.author_of(draft) or {"name": "SEM AUTOR"}
+        passive = draft.passive[0]["name"] if draft.passive else "ENTE PÚBLICO"
+        form = f"consultaProcessoNaoProtocoladoGridList:{index}:f"
+        remover = a4j(f"act:w_remove:{draft.id}", form, f",'parameters':{{'act:w_remove:{draft.id}':'act:w_remove:{draft.id}','firstResult':{index},'page':1}}")
+        row = (
+            f'<tr><td><a href="{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;id={draft.id}">{draft.id}</a></td>'
+            f"<td>PROCEDIMENTO FICTÍCIO {author['name']} X {passive}</td>"
+            f'<td><form id="{form}"><input type="hidden" name="{form}" value="{form}"/>'
+            f'<a title="Remover" onclick="{remover}"></a></form></td></tr>'
+        )
+        if self.server.pending_row_override is not None:
+            row = self.server.pending_row_override(draft, row)
+        return row
+
+    def _render_search(self, url, page):
+        found, size = self.search, self.server.pending_page_size
+        shown = found[(page - 1) * size : page * size]
+        rows = "".join(self._pending_row((page - 1) * size + i, draft) for i, draft in enumerate(shown))
+        return self._reply(url, self._pending_page(rows, len(found), paged=len(found) > size))
+
+    def r_pending_search(self, url, fields, files, action):
+        form = "consultaProcessoNaoProtocoladoForm"
+        name = fields.get(f"{form}:nomeParteDecoration:nomeParte", "").casefold()
+        cpf = digits(fields.get(f"{form}:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF", ""))
+        found = []
+        for draft in self.server.drafts.values():
+            author = self.server.author_of(draft)
+            if author is None:
+                continue  # a draft without an author is not found by a party search
+            if (cpf and author["cpf"] == cpf) or (name and name in author["name"].casefold()):
+                found.append(draft)
+        self.search = found
+        return self._render_search(url, 1)
+
+    def r_pending_page(self, url, fields, files, action):
+        return self._render_search(url, int(fields["pagerForm:scroller"]))
+
+    def w_remove(self, url, fields, files, action):
+        draft_id = action.rsplit(":", 1)[1]
+        self.server.drafts.pop(draft_id, None)
+        self.server.removed.append(draft_id)
+        self.search = [draft for draft in self.search or [] if draft.id != draft_id]
+        return self._render_search(url, 1)

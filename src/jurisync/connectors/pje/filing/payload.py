@@ -1,31 +1,45 @@
-"""Payload validation and value formats; runs before any network call."""
+"""A local run's ``payload.json``: validation before any network call, and its ``DraftPlan``.
+
+The payload keeps its historical shape (see ``docs/connectors/pje-trf5-filing.md``). Its documents are local PDF paths:
+``plan_from_payload`` stores each one once in the run's artifact store (``core.artifacts``) and the plan carries the
+resulting ``ArtifactRef``, so the bytes checked here are the bytes uploaded.
+"""
 
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+from jurisync import portals
+from jurisync.connectors.pje.filing.plan import (
+    Address,
+    Attorney,
+    Author,
+    Characteristics,
+    Classification,
+    DocumentSpec,
+    DraftPlan,
+    PublicBody,
+    Subject,
+    cep_text,
+    digits,
+)
+from jurisync.connectors.pje.filing.transport import has_draft_flow
+from jurisync.core.filing import ArtifactRef
+
+MAX_BYTES = 10_000_000
 
 
-def masked_cpf(value):
-    digits = re.sub(r"\D", "", value)
-    if len(digits) != 11:
-        raise ValueError("CPF must have 11 digits")
-    return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
-
-
-def address_cep(address):
+def address_cep(address: Any) -> str:
     if not isinstance(address, dict):
         raise ValueError("author.address must be an object")
     raw = str(address.get("cep", "")).strip()
     if not re.fullmatch(r"\d{5}-?\d{3}", raw):
         raise ValueError("author.address.cep must have 8 digits")
-    cep = raw.replace("-", "")
-    return f"{cep[:5]}-{cep[5:]}"
+    return cep_text(raw)
 
 
-def claim_amount(value):
-    return re.sub(r"^R\$\s*", "", value.strip())
-
-
-def payload_subjects(payload):
+def payload_subjects(payload: dict) -> list[dict]:
     if "subject" in payload and "subjects" in payload:
         raise ValueError("Use subject or subjects, not both")
     subjects = payload.get("subjects", [payload["subject"]] if "subject" in payload else [])
@@ -44,7 +58,7 @@ def payload_subjects(payload):
     return subjects
 
 
-def validate_characteristics(characteristics):
+def validate_characteristics(characteristics: Any) -> str:
     if not isinstance(characteristics, dict):
         raise ValueError("characteristics must be an object")
     claim_value = characteristics.get("claimValue")
@@ -63,27 +77,143 @@ def validate_characteristics(characteristics):
     return claim_value
 
 
-def validate_fill_payload(payload):
+def payload_portal(payload: dict) -> str:
+    key = payload.get("portal")
+    if not isinstance(key, str):
+        raise ValueError("payload.portal is required")
+    try:
+        portal = portals.pje(key)
+    except (KeyError, ValueError):
+        raise ValueError("payload.portal is not a PJe portal") from None
+    if not has_draft_flow(portal):
+        raise ValueError("payload.portal has no PJe draft flow")
+    return key
+
+
+def local_documents(payload: dict) -> list[dict]:
+    """The payload's documents, main first, with their defaults filled in."""
+    documents = payload.get("documents")
+    if documents is None:
+        return []
+    if not isinstance(documents, dict) or not isinstance(documents.get("main"), dict):
+        raise ValueError("documents.main is required")
+    main = documents["main"]
+    items = [
+        {
+            "role": "main",
+            "path": main.get("path", ""),
+            "type": main.get("type", "Petição inicial"),
+            "description": main.get("description", "Petição inicial"),
+            "number": main.get("number", ""),
+        }
+    ]
+    for item in documents.get("supporting", []):
+        if not isinstance(item, dict) or not item.get("type"):
+            raise ValueError("each supporting document needs a path and a type")
+        path = Path(item.get("path", "")).expanduser()
+        items.append(
+            {
+                "role": "supporting",
+                "path": item.get("path", ""),
+                "type": item["type"],
+                "description": item.get("description") or path.stem,
+                "number": item.get("number", ""),
+            }
+        )
+    return items
+
+
+def validate_fill_payload(payload: dict) -> None:
+    payload_portal(payload)
     payload_subjects(payload)
     author = payload.get("author") or {}
     required = (("authorCpf", payload.get("authorCpf")), ("author.name", author.get("name")))
     missing = [name for name, value in required if not value]
     if missing:
         raise ValueError(f"Missing draft payload fields: {', '.join(missing)}")
-    if not isinstance(payload["authorCpf"], str):
-        raise ValueError("authorCpf must be a string")
-    masked_cpf(payload["authorCpf"])
+    if not isinstance(payload["authorCpf"], str) or len(digits(payload["authorCpf"])) != 11:
+        raise ValueError("authorCpf must be a CPF string with 11 digits")
     if author.get("address") is not None:
         address_cep(author["address"])
     if "characteristics" in payload:
         validate_characteristics(payload["characteristics"])
-    documents = payload.get("documents")
-    if documents is not None:
-        if not isinstance(documents, dict):
-            raise ValueError("documents must be an object")
-        if not documents.get("main", {}).get("path"):
-            raise ValueError("documents.main.path is required")
-        for item in (documents["main"], *documents.get("supporting", [])):
-            source = Path(item.get("path", "")).expanduser()
-            if source.suffix.lower() != ".pdf" or not source.is_file() or source.stat().st_size > 10_000_000:
-                raise ValueError(f"Document must be an existing PDF of at most 10 MB: {source}")
+    for item in local_documents(payload):
+        source = Path(item["path"]).expanduser()
+        if source.suffix.lower() != ".pdf" or not source.is_file() or source.stat().st_size > MAX_BYTES:
+            raise ValueError("Each document must be an existing PDF of at most 10 MB")
+
+
+def _classification(payload: dict) -> Classification:
+    found = payload.get("classification")
+    if not isinstance(found, dict):
+        raise ValueError("classification is required")
+    return Classification.model_validate(
+        {key: found.get(key) for key in ("area", "jurisdiction", "judicialClass")}, strict=False
+    )
+
+
+def plan_from_payload(payload: dict, *, tenant: str, store: Callable[[Path], ArtifactRef] | None = None) -> DraftPlan:
+    """The plan of a local payload. ``store`` keeps each document once and returns its reference."""
+    validate_fill_payload(payload)
+    author = payload["author"]
+    address = author.get("address")
+    plan_address = None
+    if address is not None:
+        numero = address.get("numero")
+        plan_address = Address(
+            address_cep(address),
+            numero.strip() if isinstance(numero, str) else "",
+            str(address.get("complemento") or "").strip(),
+        )
+    attorney = payload.get("attorney")
+    attorneys = ()
+    if attorney is not None:
+        if not all(attorney.get(key) for key in ("cpf", "name", "oabNumber", "oabState")):
+            raise ValueError("Attorney CPF, name, OAB number and state are required")
+        attorneys = (
+            Attorney(attorney["name"], digits(attorney["cpf"]), digits(attorney["oabNumber"]), attorney["oabState"]),
+        )
+    bodies = []
+    for body, role in [(payload["passive"], None)] if payload.get("passive") else []:
+        bodies.append(PublicBody(body["name"], digits(body["cnpj"]), body["search"], role))
+    for body in payload.get("otherParticipants") or []:
+        bodies.append(PublicBody(body["name"], digits(body["cnpj"]), body["search"], body["role"]))
+    characteristics = None
+    if "characteristics" in payload:
+        found = payload["characteristics"]
+        priority = found.get("priority")
+        characteristics = Characteristics(
+            validate_characteristics(found),
+            found["legalAid"],
+            found["injunction"],
+            (priority.strip(),) if isinstance(priority, str) else (),
+        )
+    documents = None
+    items = local_documents(payload)
+    if items:
+        if store is None:
+            raise ValueError("A document store is required for a payload with documents")
+        documents = tuple(
+            DocumentSpec(
+                item["role"],
+                item["type"],
+                item["description"],
+                str(item["number"] or ""),
+                store(Path(item["path"]).expanduser()),
+            )
+            for item in items
+        )
+    return DraftPlan(
+        portal=payload_portal(payload),
+        classification=_classification(payload),
+        subjects=tuple(
+            Subject.model_validate({key: subject[key] for key in ("search", "code", "name")}, strict=False)
+            for subject in payload_subjects(payload)
+        ),
+        author=Author(author["name"], digits(payload["authorCpf"]), plan_address),
+        attorneys=attorneys,
+        bodies=tuple(bodies),
+        characteristics=characteristics,
+        documents=documents,
+        tenant=tenant,
+    )

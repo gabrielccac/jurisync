@@ -1,21 +1,34 @@
-"""TRF5 PJe draft preparation through the portal's current JSF forms.
+"""PJe draft preparation (petição inicial) through the portal's JSF forms, for any JSF PJe portal.
 
-This package deliberately has no protocol submission action. `run_stage` is the entry point; `DraftClient`
-holds the per-section operations (see the mixin modules) and `StepTimeline` records what each step cost.
+``PjeFilingAdapter`` plugs the draft steps into the filing core's runner; ``run_stage`` runs the same adapter for the
+local tools and the command line. There is deliberately no protocol submission here: the draft stops in Não
+Protocolados for the lawyer to review and file.
 """
 
-from jurisync.connectors.pje.filing.client import DraftClient
+from jurisync.connectors.pje.filing.adapter import Inspection, PjeFilingAdapter, StoredArtifacts
 from jurisync.connectors.pje.filing.names import same_name, upload_name
-from jurisync.connectors.pje.filing.payload import validate_fill_payload
-from jurisync.connectors.pje.filing.run import STAGES, WRITE_STAGES, main, run_stage
+from jurisync.connectors.pje.filing.payload import payload_portal, plan_from_payload, validate_fill_payload
+from jurisync.connectors.pje.filing.plan import PHASES, DraftPlan, from_spec
+from jurisync.connectors.pje.filing.run import DEFAULT_PORTAL, STAGES, WRITE_STAGES, main, run_stage
 from jurisync.connectors.pje.filing.timeline import StepTimeline
+from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
 __all__ = [
+    "DEFAULT_PORTAL",
+    "PHASES",
     "STAGES",
     "WRITE_STAGES",
-    "DraftClient",
+    "DraftPlan",
+    "DraftRef",
+    "Inspection",
+    "PjeFilingAdapter",
+    "PjeTransport",
     "StepTimeline",
+    "StoredArtifacts",
+    "from_spec",
     "main",
+    "payload_portal",
+    "plan_from_payload",
     "run_stage",
     "same_name",
     "upload_name",

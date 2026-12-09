@@ -1,22 +1,20 @@
-"""Draft subjects (assuntos): search and association."""
+"""Draft subjects (assuntos): search, association and the read-only check."""
 
 import re
-from typing import TYPE_CHECKING, cast
+from collections.abc import Callable
+from typing import Any
 
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.constants import UPDATE_URL
+from jurisync.connectors.pje.filing.parsing import associated_codes, subject_rows
+from jurisync.connectors.pje.filing.plan import Subject
+from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
+
+SEARCH_FORM = "r_processoAssuntoListSearchForm"
 
 
-def subject_rows(table):
-    for row in table.find_all("tr") if table else []:
-        cells = [cell.get_text(" ", strip=True) for cell in row.find_all("td", recursive=False)]
-        if len(cells) >= 4 and re.fullmatch(r"\d+", cells[1]):
-            yield row, cells[1], cells[2], cells[3] == "Sim"
-
-
-def has_subject_code(table, code):
+def has_subject_code(table: Any, code: str) -> bool:
     for row in table.find_all("tr") if table else []:
         cells = row.find_all("td", recursive=False)
         if len(cells) > 1 and cells[1].get_text(" ", strip=True) == code:
@@ -24,28 +22,24 @@ def has_subject_code(table, code):
     return False
 
 
-if TYPE_CHECKING:
-    from jurisync.connectors.pje.filing.client import DraftClient
+class SubjectsStep:
+    def __init__(self, transport: PjeTransport) -> None:
+        self.t = transport
 
+    def _query(self, html: str, term: str, page: int) -> str:
+        t = self.t
+        soup = BeautifulSoup(html, "html.parser")
+        fields = jsf.form_fields(html, SEARCH_FORM)
+        fields[str(jsf.field(soup, "assuntoCompleto")["name"])] = term
+        fields[f"{SEARCH_FORM}:page"] = str(page)
+        fields[f"{SEARCH_FORM}:searching"] = "true"
+        return t.submit(t.update_url, fields, jsf.field(soup, f"{SEARCH_FORM}:search"), read=True)
 
-class SubjectsMixin:
-    def _query_subjects(self, html, soup, term, page):
-        client = cast("DraftClient", self)
-        fields = jsf.form_fields(html, "r_processoAssuntoListSearchForm")
-        query = jsf.field(soup, "assuntoCompleto")
-        fields[query["name"]] = term()
-        fields["r_processoAssuntoListSearchForm:page"] = page
-        fields["r_processoAssuntoListSearchForm:searching"] = "true"
-        search = jsf.field(soup, "r_processoAssuntoListSearchForm:search")
-        return client.submit(UPDATE_URL, html, fields, search)
-
-    def search_subjects(self, draft_url, search_term, page=1):
+    def search(self, draft: DraftRef, term: str, page: int = 1) -> dict[str, Any]:
         """List PJe assunto choices without associating one with the draft."""
-        client = cast("DraftClient", self)
-        if not search_term.strip() or page < 1:
+        if not term.strip() or page < 1:
             raise ValueError("Subject search needs text and a positive page number")
-        html = client.get(draft_url)
-        html = self._query_subjects(html, BeautifulSoup(html, "html.parser"), search_term.strip, str(page))
+        html = self._query(self.t.open_draft(draft), term.strip(), page)
         soup = BeautifulSoup(html, "html.parser")
         table = soup.find(id="r_processoAssuntoListList")
         if table is None:
@@ -56,49 +50,42 @@ class SubjectsMixin:
             results.append({"code": code, "name": name, "path": full_path, "complementary": complementary})
         count = re.search(r"(\d+)\s+resultados?\s+encontrados?", soup.get_text(" ", strip=True), re.I)
         return {
-            "search": search_term.strip(),
+            "search": term.strip(),
             "page": page,
             "total": int(count.group(1)) if count else None,
             "results": results,
         }
 
-    def add_subjects(self, draft_url, subjects):
-        """Associate every subject; the draft page is read once and again only after a change."""
-        client = cast("DraftClient", self)
-        page, results = None, []
-        for subject in subjects:
-            page = page if page is not None else client.get(draft_url)
-            result = self.add_subject(draft_url, subject, page=page)
-            if not result["alreadyAdded"]:
-                page = None
-            results.append(result)
-        return results
+    def read(self, draft: DraftRef) -> tuple[list[str], bool]:
+        """(codes on the draft, whether the list is complete). A read."""
+        return associated_codes(self.t.open_draft(draft))
 
-    def add_subject(self, draft_url, subject, page=None):
-        client = cast("DraftClient", self)
-        html = page if page is not None else client.get(draft_url)
-        soup = BeautifulSoup(html, "html.parser")
-        associated = soup.find(id="l_processoAssuntoListList")
-        already_added = has_subject_code(associated, subject["code"])
-        if already_added:
-            return {"alreadyAdded": True, "subjectCode": subject["code"]}
-        html = self._query_subjects(html, soup, lambda: subject["search"], "1")
-        soup = BeautifulSoup(html, "html.parser")
-        table = soup.find(id="r_processoAssuntoListList")
-        matches = [
-            row
-            for row, code, full_path, _ in subject_rows(table)
-            if code == subject["code"] and subject["name"] in full_path
-        ]
-        if len(matches) != 1:
-            raise RuntimeError(f"Subject lookup returned {len(matches)} matching rows")
-        link = matches[0].find("a", onclick=True)
-        form = link.find_parent("form") if link else None
-        if form is None:
-            raise RuntimeError("PJe did not render the subject selection action")
-        container, action = jsf.ajax_event(link)  # before the form id, as on main: no A4J action is a RuntimeError
-        html = client.ajax(UPDATE_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
-        associated = BeautifulSoup(html, "html.parser").find(id="l_processoAssuntoListList")
-        if not has_subject_code(associated, subject["code"]):
-            raise RuntimeError("PJe did not show the subject on the draft")
-        return {"alreadyAdded": False, "subjectCode": subject["code"]}
+    def ensure(self, draft: DraftRef, subjects: tuple[Subject, ...], on_item: Callable[[int, bool], None]) -> None:
+        """Associate each subject the draft lacks; ``on_item(position, added)`` after each one."""
+        t = self.t
+        html = t.open_draft(draft)
+        for position, subject in enumerate(subjects, 1):
+            codes, complete = associated_codes(html)
+            if subject.code in codes:
+                on_item(position, False)
+                continue
+            if not complete:
+                raise Inconclusive("PJe showed only part of the draft's subjects")
+            html = self._query(html, subject.search, 1)
+            table = BeautifulSoup(html, "html.parser").find(id="r_processoAssuntoListList")
+            matches = [
+                row for row, code, path, _ in subject_rows(table) if code == subject.code and subject.name in path
+            ]
+            if len(matches) != 1:
+                raise RuntimeError("Subject lookup did not return exactly one matching row")
+            link = matches[0].find("a", onclick=True)
+            if link is None:
+                raise RuntimeError("PJe did not render the subject selection action")
+            container, action = jsf.ajax_event(link)  # before the form: a link without an action is a RuntimeError
+            form = link.find_parent("form")
+            if form is None or not form.get("id"):
+                raise RuntimeError("PJe did not render the subject selection action")
+            html = t.ajax(t.update_url, jsf.form_fields(html, str(form["id"])), container, action, read=False)
+            if subject.code not in associated_codes(html)[0]:
+                raise RuntimeError("PJe did not show the subject on the draft")
+            on_item(position, True)

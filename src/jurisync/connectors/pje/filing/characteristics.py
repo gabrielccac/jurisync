@@ -1,80 +1,119 @@
-"""Draft characteristics: legal aid, injunction, claim value, and priority."""
+"""Draft characteristics: legal aid, injunction, claim value and priorities.
 
-from typing import TYPE_CHECKING, cast
+A priority is on the draft only when its own grid lists it: the same label in the selector (the options to add) or
+anywhere else in the page proves nothing.
+"""
+
+import re
+from dataclasses import dataclass
 
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.constants import UPDATE_URL
-from jurisync.connectors.pje.filing.payload import claim_amount, validate_characteristics
+from jurisync.connectors.pje.filing.parsing import priority_labels
+from jurisync.connectors.pje.filing.plan import Characteristics
+from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
-if TYPE_CHECKING:
-    from jurisync.connectors.pje.filing.client import DraftClient
+FORM = "formAdicionarCaracteristicasProcesso"
 
 
-class CharacteristicsMixin:
-    def characteristics_panel(self, draft_url):
-        client = cast("DraftClient", self)
-        return client.open_tab(draft_url, "processoPrioridadeProcesso")
+def claim_amount(value: str) -> str:
+    return re.sub(r"^R\$\s*", "", value.strip())
 
-    def save_characteristics(self, draft_url, characteristics):
-        client = cast("DraftClient", self)
-        claim_value = validate_characteristics(characteristics)
-        html = self.characteristics_panel(draft_url)
-        soup = BeautifulSoup(html, "html.parser")
-        fields = jsf.form_fields(html, "formAdicionarCaracteristicasProcesso")
-        legal_aid = jsf.field(soup, "justicaGratuitaSelectOneRadio:0")
-        injunction = jsf.field(soup, "tutelaLiminarSelectOneRadio:0")
-        claim = jsf.field(soup, "valorCausaDecoration:valorCausa")
-        legal_aid_name = cast(str, legal_aid["name"])
-        injunction_name = cast(str, injunction["name"])
-        claim_name = cast(str, claim["name"])
-        fields[legal_aid_name] = str(characteristics["legalAid"]).lower()
-        fields[injunction_name] = str(characteristics["injunction"]).lower()
-        fields[claim_name] = claim_value
-        current = jsf.form_fields(html, "formAdicionarCaracteristicasProcesso")
-        already_saved = (
-            current.get(legal_aid_name) == fields[legal_aid_name]
-            and current.get(injunction_name) == fields[injunction_name]
-            and claim_amount(current.get(claim_name, "")) == claim_value
+
+@dataclass(frozen=True)
+class SavedCharacteristics:
+    legal_aid: str | None
+    injunction: str | None
+    claim_value: str
+    priorities: tuple[str, ...] | None  # None: the priority grid could not be read
+
+    def matches(self, wanted: Characteristics) -> bool:
+        return (
+            self.legal_aid == str(wanted.legal_aid).lower()
+            and self.injunction == str(wanted.injunction).lower()
+            and self.claim_value == wanted.claim_value
+            and self.priorities is not None
+            and all(label in self.priorities for label in wanted.priorities)
         )
-        if not already_saved:
-            save = jsf.field(soup, "salvaCaracteristicaProcessoButton")
-            client.submit(UPDATE_URL, html, fields, save)
-            html = self.characteristics_panel(draft_url)
+
+
+class CharacteristicsStep:
+    def __init__(self, transport: PjeTransport) -> None:
+        self.t = transport
+
+    def panel(self, draft: DraftRef) -> str:
+        return self.t.open_tab(draft, "processoPrioridadeProcesso")
+
+    @staticmethod
+    def _names(html: str) -> tuple[str, str, str]:
+        soup = BeautifulSoup(html, "html.parser")
+        return (
+            str(jsf.field(soup, "justicaGratuitaSelectOneRadio:0")["name"]),
+            str(jsf.field(soup, "tutelaLiminarSelectOneRadio:0")["name"]),
+            str(jsf.field(soup, "valorCausaDecoration:valorCausa")["name"]),
+        )
+
+    def read(self, draft: DraftRef, html: str | None = None) -> SavedCharacteristics:
+        """What the draft holds now. A read."""
+        html = html if html is not None else self.panel(draft)
+        legal_aid, injunction, claim = self._names(html)
+        saved = jsf.form_fields(html, FORM)
+        labels = priority_labels(html)
+        return SavedCharacteristics(
+            saved.get(legal_aid),
+            saved.get(injunction),
+            claim_amount(saved.get(claim, "")),
+            tuple(labels) if labels is not None else None,
+        )
+
+    def ensure(self, draft: DraftRef, wanted: Characteristics) -> dict[str, bool]:
+        """Save the three fields if they differ, then add each priority the grid lacks. Says what was saved."""
+        t = self.t
+        html = self.panel(draft)
+        current = self.read(draft, html)
+        legal_aid, injunction, claim = self._names(html)
+        saved_fields = False
+        if (current.legal_aid, current.injunction, current.claim_value) != (
+            str(wanted.legal_aid).lower(),
+            str(wanted.injunction).lower(),
+            wanted.claim_value,
+        ):
+            fields = jsf.form_fields(html, FORM)
+            fields.update(
+                {
+                    legal_aid: str(wanted.legal_aid).lower(),
+                    injunction: str(wanted.injunction).lower(),
+                    claim: wanted.claim_value,
+                }
+            )
+            save = jsf.field(BeautifulSoup(html, "html.parser"), "salvaCaracteristicaProcessoButton")
+            t.submit(t.update_url, fields, save, read=False)
+            html = self.panel(draft)
+            current = self.read(draft, html)
+            saved_fields = True
+            if (current.legal_aid, current.injunction, current.claim_value) != (
+                str(wanted.legal_aid).lower(),
+                str(wanted.injunction).lower(),
+                wanted.claim_value,
+            ):
+                raise RuntimeError("PJe did not retain the draft characteristics")
+        added = False
+        for label in wanted.priorities:
+            if current.priorities is None:
+                raise RuntimeError("PJe did not render the draft's priority list")
+            if label in current.priorities:
+                continue
             soup = BeautifulSoup(html, "html.parser")
-        saved = jsf.form_fields(html, "formAdicionarCaracteristicasProcesso")
-        expected = {
-            legal_aid_name: str(characteristics["legalAid"]).lower(),
-            injunction_name: str(characteristics["injunction"]).lower(),
-            claim_name: claim_value,
-        }
-        for name, value in expected.items():
-            actual = claim_amount(saved.get(name, "")) if name == claim_name else saved.get(name)
-            if actual != value:
-                raise RuntimeError(f"PJe did not retain the characteristic {name.rsplit(':', 1)[-1]}")
-        priority_label = characteristics.get("priority")
-        priority_added = False
-        if priority_label:
-            list_node = soup.find(id="processoPrioridadeProcessoAbaList")
-            if list_node is None or priority_label not in list_node.get_text(" ", strip=True):
-                selector, value, _ = jsf.select_option(
-                    soup, "prioridadeProcessoDecoration:prioridadeProcesso", priority_label
-                )
-                priority_fields = jsf.form_fields(html, "formAddPrioridadeProcesso")
-                priority_fields[selector["name"]] = value
-                save_priority = jsf.field(soup, "formAddPrioridadeProcesso:save")
-                html = client.submit(UPDATE_URL, html, priority_fields, selector)
-                html = client.submit(UPDATE_URL, html, priority_fields, save_priority)
-                priority_added = True
-                html = self.characteristics_panel(draft_url)
-                if priority_label not in BeautifulSoup(html, "html.parser").get_text(" ", strip=True):
-                    raise RuntimeError("PJe did not retain the requested priority")
-        return {
-            "claimValue": claim_value,
-            "legalAid": characteristics["legalAid"],
-            "injunction": characteristics["injunction"],
-            "priority": priority_label,
-            "priorityAdded": priority_added,
-            "alreadySaved": already_saved,
-        }
+            selector, value, _ = jsf.select_option(soup, "prioridadeProcessoDecoration:prioridadeProcesso", label)
+            fields = jsf.form_fields(html, "formAddPrioridadeProcesso")
+            fields[str(selector["name"])] = value
+            save_priority = jsf.field(soup, "formAddPrioridadeProcesso:save")
+            t.submit(t.update_url, fields, selector, read=True)
+            t.submit(t.update_url, fields, save_priority, read=False)
+            html = self.panel(draft)
+            current = self.read(draft, html)
+            if current.priorities is None or label not in current.priorities:
+                raise RuntimeError("PJe did not retain the requested priority")
+            added = True
+        return {"fieldsSaved": saved_fields, "priorityAdded": added}

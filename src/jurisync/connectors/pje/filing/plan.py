@@ -1,0 +1,257 @@
+"""What a PJe draft must hold, read once from the reviewed spec (or a local run's payload) and validated before login.
+
+``DraftPlan`` is the one input of the draft steps. The core's ``InitialFilingDraft`` maps onto it (``from_spec``): the
+active PF party is the author, its representatives the attorneys, passive and other public bodies the bodies to
+associate, ``attributes`` the characteristics and ``routing`` the PJe block below. A local run's ``payload.json``
+maps onto the same plan (``payload.plan_from_payload``), so both run the same steps.
+
+``routing`` for PJe::
+
+    {"classification": {"area": "...", "jurisdiction": "...", "judicialClass": "..."},
+     "subjects": [{"search": "...", "code": "11946", "name": "..."}],
+     "publicBodySearch": {"<CNPJ digits>": "<name text PJe's lookup searches>"}}
+
+Each phase's fingerprint covers the slice of the plan it works from (the classification included), so a resumed run
+skips a phase only when that slice is unchanged.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+
+from jurisync.core.errors import InputError, NotSupported
+from jurisync.core.filing import ArtifactRef, FilingSpec, InitialFilingDraft
+from jurisync.core.filing.models import thaw_json
+
+PHASES = ("create_draft", "subjects", "parties", "characteristics", "documents", "verify")
+FINGERPRINT_VERSION = "pje-draft-v2"
+MAX_DOCUMENT_BYTES = 10_000_000
+
+Text = Annotated[str, StringConstraints(pattern=r"\S", max_length=300)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class Classification(_Strict):
+    area: Text
+    jurisdiction: Text
+    judicial_class: Text = Field(alias="judicialClass")
+
+    model_config = ConfigDict(
+        strict=True, extra="forbid", frozen=True, hide_input_in_errors=True, populate_by_name=True
+    )
+
+
+class Subject(_Strict):
+    search: Text
+    code: Annotated[str, StringConstraints(pattern=r"^\d{1,10}$")]
+    name: Text
+
+
+class Routing(_Strict):
+    classification: Classification
+    subjects: Annotated[tuple[Subject, ...], Field(min_length=1, max_length=30)]
+    public_body_search: dict[Annotated[str, StringConstraints(pattern=r"^\d{14}$")], Text] = Field(
+        default_factory=dict, alias="publicBodySearch"
+    )
+
+    model_config = ConfigDict(
+        strict=True, extra="forbid", frozen=True, hide_input_in_errors=True, populate_by_name=True
+    )
+
+    @model_validator(mode="after")
+    def _unique_subjects(self) -> "Routing":
+        codes = [subject.code for subject in self.subjects]
+        if len(codes) != len(set(codes)):
+            raise ValueError("subjects must have unique codes")
+        return self
+
+
+@dataclass(frozen=True)
+class Address:
+    cep: str  # 00000-000
+    numero: str
+    complemento: str = ""
+
+
+@dataclass(frozen=True)
+class Author:
+    name: str
+    cpf: str  # 11 digits
+    address: Address | None = None
+
+
+@dataclass(frozen=True)
+class Attorney:
+    name: str
+    cpf: str
+    oab_number: str
+    oab_state: str
+
+
+@dataclass(frozen=True)
+class PublicBody:
+    name: str
+    cnpj: str  # 14 digits
+    search: str
+    role: str | None = None  # None: the passive pole; otherwise the participation of another participant
+
+
+@dataclass(frozen=True)
+class Characteristics:
+    claim_value: str  # Brazilian format, 1.000,00
+    legal_aid: bool
+    injunction: bool
+    priorities: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DocumentSpec:
+    role: Literal["main", "supporting"]
+    doc_type: str
+    description: str
+    volume: str
+    artifact: ArtifactRef
+
+
+@dataclass(frozen=True)
+class DraftPlan:
+    portal: str
+    classification: Classification
+    subjects: tuple[Subject, ...]
+    author: Author
+    attorneys: tuple[Attorney, ...] = ()
+    bodies: tuple[PublicBody, ...] = ()
+    characteristics: Characteristics | None = None
+    documents: tuple[DocumentSpec, ...] | None = None  # main first, then the supporting ones in order
+    tenant: str = ""
+    seal: str = ""  # the reviewed snapshot's hash: the verification's fingerprint
+
+    @property
+    def phases(self) -> tuple[str, ...]:
+        skipped = {"characteristics"} if self.characteristics is None else set()
+        if self.documents is None:
+            skipped.add("documents")
+        return tuple(phase for phase in PHASES if phase not in skipped)
+
+    def fingerprint(self, phase: str) -> str:
+        """A digest of the slice of the plan ``phase`` works from."""
+        slices: dict[str, Callable[[], Any]] = {
+            "create_draft": lambda: self.classification.model_dump(mode="json"),
+            "subjects": lambda: [self.classification.model_dump(mode="json"), [s.model_dump() for s in self.subjects]],
+            "parties": lambda: [
+                repr(self.author),
+                [repr(item) for item in self.attorneys],
+                [repr(b) for b in self.bodies],
+            ],
+            "characteristics": lambda: repr(self.characteristics),
+            "documents": lambda: [
+                [item.role, item.doc_type, item.description, item.volume, item.artifact.sha256]
+                + [item.artifact.size_bytes, item.artifact.pages]
+                for item in self.documents or ()
+            ],
+            "verify": lambda: [self.seal, [self.fingerprint(name) for name in self.phases if name != "verify"]],
+        }
+        content = json.dumps([FINGERPRINT_VERSION, phase, slices[phase]()], sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(content.encode()).hexdigest()[:32]
+
+
+def digits(value: str) -> str:
+    return re.sub(r"\D", "", value or "")
+
+
+def cep_text(value: str) -> str:
+    raw = digits(value)
+    if len(raw) != 8:
+        raise InputError("O CEP do endereço precisa de 8 dígitos.")
+    return f"{raw[:5]}-{raw[5:]}"
+
+
+def claim_text(cents: int) -> str:
+    """1234567 -> "12.345,67", the format of PJe's claim value field."""
+    reais, centavos = divmod(cents, 100)
+    return f"{reais:,}".replace(",", ".") + f",{centavos:02d}"
+
+
+def _cpf(value: str) -> str:
+    found = digits(value)
+    if len(found) != 11:
+        raise InputError("O CPF precisa de 11 dígitos.")
+    return found
+
+
+def _routing(spec: InitialFilingDraft) -> Routing:
+    try:
+        return Routing.model_validate(thaw_json(spec.routing), strict=False)
+    except ValidationError:
+        raise InputError("O bloco de distribuição do PJe (routing) é inválido.") from None
+
+
+def from_spec(spec: FilingSpec) -> DraftPlan:
+    """The plan of an initial filing; anything PJe's draft flow cannot hold is refused before login."""
+    if not isinstance(spec, InitialFilingDraft):
+        raise NotSupported("No PJe o Jurisync só prepara rascunhos de petição inicial.")
+    routing = _routing(spec)
+    active = [party for party in spec.parties if party.pole == "active"]
+    if len(active) != 1 or active[0].person_type != "PF":
+        raise NotSupported("O rascunho do PJe aceita um único autor pessoa física por enquanto.")
+    first = active[0]
+    address = first.address
+    author = Author(
+        name=first.name,
+        cpf=_cpf(first.tax_id),
+        address=Address(cep_text(address.cep), address.numero.strip(), (address.complemento or "").strip())
+        if address is not None
+        else None,
+    )
+    attorneys = tuple(
+        Attorney(rep.name, _cpf(rep.cpf), digits(rep.oab_number), rep.oab_state.strip().upper())
+        for rep in first.representatives
+    )
+    bodies = []
+    for party in spec.parties:
+        if party.pole == "active":
+            continue
+        cnpj = digits(party.tax_id)
+        if party.person_type != "public_body" or len(cnpj) != 14:
+            raise NotSupported("O rascunho do PJe só associa órgãos públicos aos outros polos por enquanto.")
+        search = routing.public_body_search.get(cnpj)
+        if search is None:
+            raise InputError("Informe em routing.publicBodySearch o texto de busca de cada órgão público.")
+        bodies.append(PublicBody(party.name, cnpj, search, None if party.pole == "passive" else party.role))
+    attributes = spec.attributes
+    if attributes.secrecy_level:
+        raise NotSupported("O rascunho do PJe ainda não marca sigilo.")
+    if attributes.claim_value_cents is None:
+        raise InputError("O valor da causa é obrigatório no rascunho do PJe.")
+    characteristics = Characteristics(
+        claim_text(attributes.claim_value_cents),
+        attributes.legal_aid,
+        attributes.injunction,
+        tuple(dict.fromkeys(attributes.priorities)),
+    )
+    ordered = sorted(spec.documents, key=lambda item: item.role != "main")
+    documents = []
+    for item in ordered:
+        if item.artifact.size_bytes > MAX_DOCUMENT_BYTES:
+            raise InputError("Cada PDF do PJe pode ter até 10 MB.")
+        documents.append(DocumentSpec(item.role, item.doc_type, item.description, item.volume or "", item.artifact))
+    return DraftPlan(
+        portal=spec.portal,
+        classification=routing.classification,
+        subjects=routing.subjects,
+        author=author,
+        attorneys=attorneys,
+        bodies=tuple(bodies),
+        characteristics=characteristics,
+        documents=tuple(documents),
+        tenant=spec.tenant,
+        seal=spec.draft_hash,
+    )

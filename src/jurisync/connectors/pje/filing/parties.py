@@ -1,79 +1,115 @@
-"""Other parties: the party panel, public bodies (passive pole and other participants), and the attorney."""
+"""Parties other than the author: public bodies (passive pole and other participants) and the attorney.
+
+A party counts as present only when one row of its own panel shows its exact CPF/CNPJ and its name, so a homonym or
+a body with another number never stands in for it.
+"""
 
 import re
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.constants import UPDATE_URL
-from jurisync.connectors.pje.filing.parsing import action_in_form, has_identifier, name_matches
-from jurisync.connectors.pje.filing.payload import masked_cpf
+from jurisync.connectors.pje.filing.parsing import action_in_form, has_identifier, has_party, name_matches, pole_rows
+from jurisync.connectors.pje.filing.plan import Attorney, PublicBody
+from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 
-if TYPE_CHECKING:
-    from jurisync.connectors.pje.filing.client import DraftClient
+ACTIVE = "poloAtivoDatalistDiv"
+PASSIVE = "poloPassivoDatalistDiv"
+OTHERS = "outrosParticipantesDatalistDiv"
+MAX_RESULT_PAGES = 20
 
 
-class PartiesMixin:
-    def party_panel(self, draft_url):
-        client = cast("DraftClient", self)
-        return client.open_tab(draft_url, "tabPartes")
+def masked_cpf(value: str) -> str:
+    digits = re.sub(r"\D", "", value)
+    if len(digits) != 11:
+        raise ValueError("CPF must have 11 digits")
+    return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
 
-    def _public_body(self, draft_url, body, *, role=None, panel=None):
-        client = cast("DraftClient", self)
-        html = panel if panel is not None else self.party_panel(draft_url)
-        panel_id = "poloPassivoDatalistDiv" if role is None else "outrosParticipantesDatalistDiv"
-        panel = BeautifulSoup(html, "html.parser").find(id=panel_id)
 
-        def present(panel):
-            if panel is None:
-                return False
-            rows = [row.get_text(" ", strip=True) for row in panel.find_all("tr")]
-            return any(has_identifier(text, body["cnpj"]) and (role is None or role in text) for text in rows)
+def attorney_present(rows: list[str], attorney: Attorney) -> bool:
+    oab = re.compile(rf"\bOAB\s*{re.escape(attorney.oab_state)}\s*0*{re.escape(attorney.oab_number)}\b", re.I)
+    return any(
+        has_identifier(row, attorney.cpf) and name_matches(row, attorney.name) and oab.search(row) for row in rows
+    )
 
-        if present(panel):
-            return {"alreadyAdded": True, "cnpjMatched": True}
-        toolbar_id = "formVincularPoloPassivo" if role is None else "formVincularOutrosParticipantes"
-        toolbar_action = "supResetarVincPartePP" if role is None else "supResetarVincParteOP"
-        html = client.submit(
-            UPDATE_URL, html, jsf.form_fields(html, toolbar_id), action_in_form(html, toolbar_id, toolbar_action)
+
+class PartiesStep:
+    def __init__(self, transport: PjeTransport) -> None:
+        self.t = transport
+
+    def panel(self, draft: DraftRef) -> str:
+        return self.t.open_tab(draft, "tabPartes")
+
+    @staticmethod
+    def rows(html: str, panel_id: str) -> tuple[list[str], bool]:
+        found = pole_rows(html, panel_id)
+        if found is None:
+            return [], True  # PJe omits an empty pole's panel
+        return found
+
+    def body_present(self, html: str, body: PublicBody) -> tuple[bool, bool]:
+        """(present, conclusive) for a public body in its panel; a role, when given, must be on the same row."""
+        rows, complete = self.rows(html, PASSIVE if body.role is None else OTHERS)
+        present = any(
+            has_identifier(row, body.cnpj) and (body.role is None or body.role.casefold() in row.casefold())
+            for row in rows
         )
-        if role is not None:
-            role_form = "formPasso1AssociarParticipante"
+        return present, present or complete
+
+    def ensure_body(self, draft: DraftRef, body: PublicBody, html: str | None = None) -> bool:
+        """Associate the body unless present. True if it was added."""
+        t = self.t
+        html = html if html is not None else self.panel(draft)
+        present, conclusive = self.body_present(html, body)
+        if present:
+            return False
+        if not conclusive:
+            raise Inconclusive("PJe showed only part of a party panel")
+        toolbar = "formVincularPoloPassivo" if body.role is None else "formVincularOutrosParticipantes"
+        reset = "supResetarVincPartePP" if body.role is None else "supResetarVincParteOP"
+        html = t.submit(t.update_url, jsf.form_fields(html, toolbar), action_in_form(html, toolbar, reset), read=True)
+        if body.role is not None:
             soup = BeautifulSoup(html, "html.parser")
-            selector, role_value, _ = jsf.select_option(soup, "comboParticipacao", role)
-            fields = jsf.form_fields(html, role_form)
-            fields[selector["name"]] = role_value
-            html = client.submit(UPDATE_URL, html, fields, selector)
-        lookup_form = "preCadastroPessoaFisicaForm" if role is None else "preCadastroParticipantePessoaFisicaForm"
+            selector, role_value, _ = jsf.select_option(soup, "comboParticipacao", body.role)
+            fields = jsf.form_fields(html, "formPasso1AssociarParticipante")
+            fields[str(selector["name"])] = role_value
+            html = t.submit(t.update_url, fields, selector, read=True)
+        lookup = "preCadastroPessoaFisicaForm" if body.role is None else "preCadastroParticipantePessoaFisicaForm"
         soup = BeautifulSoup(html, "html.parser")
-        fields = jsf.form_fields(html, lookup_form)
-        form = soup.find("form", id=lookup_form)
+        fields = jsf.form_fields(html, lookup)
+        form = soup.find("form", id=lookup)
         assert form is not None  # form_fields already checked that the form was rendered
-        person_type = [
-            element
-            for element in form.find_all("input")
-            if cast(str, element.get("name") or "").endswith(":tipoPessoa") and element.get("value") == "J"
+        inputs = form.find_all("input")
+        person = [e for e in inputs if cast(str, e.get("name") or "").endswith(":tipoPessoa") and e.get("value") == "J"]
+        public = [
+            e
+            for e in inputs
+            if cast(str, e.get("name") or "").endswith("isOrgaoPublico1SelectOneRadio") and e.get("value") == "true"
         ]
-        public_body = [
-            element
-            for element in form.find_all("input")
-            if cast(str, element.get("name") or "").endswith("isOrgaoPublico1SelectOneRadio")
-            and element.get("value") == "true"
-        ]
-        if len(person_type) != 1 or len(public_body) != 1:
+        if len(person) != 1 or len(public) != 1:
             raise RuntimeError("PJe did not render the public-body person options")
-        name = jsf.field(soup, "_nomePJ")
-        fields[person_type[0]["name"]] = "J"
-        fields[public_body[0]["name"]] = "true"
-        fields[name["name"]] = body["search"]
-        search = jsf.field(soup, "btnPesquisarOrgaoPublico")
-        html = client.submit(UPDATE_URL, html, fields, search)
+        fields[str(person[0]["name"])] = "J"
+        fields[str(public[0]["name"])] = "true"
+        fields[str(jsf.field(soup, "_nomePJ")["name"])] = body.search
+        html = t.submit(t.update_url, fields, jsf.field(soup, "btnPesquisarOrgaoPublico"), read=True)
+        row = self._body_row(html, fields, body)
+        links = row.find_all("a", onclick=True)
+        if len(links) != 1:
+            raise RuntimeError("PJe public-body result has no unique selection action")
+        html = t.submit(t.update_url, fields, links[0], read=True)
+        insert = jsf.field(BeautifulSoup(html, "html.parser"), "btnInserirOrgPub")
+        t.submit(t.update_url, fields, insert, read=False)
+        if not self.body_present(self.panel(draft), body)[0]:
+            raise RuntimeError("PJe did not associate the public body with the draft")
+        return True
+
+    def _body_row(self, html: str, fields: dict[str, str], body: PublicBody):
+        """The one result row with the body's CNPJ, through every page of the lookup."""
+        t = self.t
         soup = BeautifulSoup(html, "html.parser")
-        pages = 1
-        slider = next(
-            (script.get_text() for script in soup.find_all("script") if "new Richfaces.Slider" in script.get_text()), ""
-        )
+        slider = next((s.get_text() for s in soup.find_all("script") if "new Richfaces.Slider" in s.get_text()), "")
+        pages, slider_id = 1, None
         if slider:
             slider = slider.replace("\\'", "'")
             slider_id = re.search(r'new Richfaces\.Slider\("([^"]+)"', slider)
@@ -81,93 +117,66 @@ class PartiesMixin:
             if not slider_id or not maximum:
                 raise RuntimeError("PJe public-body result pager could not be read")
             pages = int(maximum.group(1))
-            if pages > 20:
+            if pages > MAX_RESULT_PAGES:
                 raise RuntimeError("PJe public-body lookup has too many result pages")
-        else:
-            slider_id = None
-        row = None
         for page in range(1, pages + 1):
-            candidates = [
-                item for item in soup.find_all("tr") if has_identifier(item.get_text(" ", strip=True), body["cnpj"])
-            ]
-            if len(candidates) == 1:
-                row = candidates[0]
-                break
+            rows = [row for row in soup.find_all("tr") if has_identifier(row.get_text(" ", strip=True), body.cnpj)]
+            if len(rows) == 1:
+                return rows[0]
+            if len(rows) > 1:
+                raise RuntimeError("PJe public-body lookup returned the CNPJ more than once")
             if page == pages or slider_id is None:
                 break
             fields[slider_id.group(1)] = str(page + 1)
-            html = client.submit(UPDATE_URL, html, fields, {"onchange": slider})
+            html = t.submit(t.update_url, fields, {"onchange": slider}, read=True)
             soup = BeautifulSoup(html, "html.parser")
-        if row is None:
-            raise RuntimeError("PJe public-body lookup did not return the requested CNPJ")
-        links = row.find_all("a", onclick=True)
-        if len(links) != 1:
-            raise RuntimeError("PJe public-body result has no unique selection action")
-        html = client.submit(UPDATE_URL, html, fields, links[0])
-        soup = BeautifulSoup(html, "html.parser")
-        insert = jsf.field(soup, "btnInserirOrgPub")
-        html = client.submit(UPDATE_URL, html, fields, insert)
-        panel = BeautifulSoup(self.party_panel(draft_url), "html.parser").find(id=panel_id)
-        if not present(panel):
-            raise RuntimeError("PJe did not associate the public body with the draft")
-        return {"alreadyAdded": False, "cnpjMatched": True}
+        raise RuntimeError("PJe public-body lookup did not return the requested CNPJ")
 
-    def add_passive_body(self, draft_url, body, panel=None):
-        return self._public_body(draft_url, body, panel=panel)
-
-    def add_other_participant(self, draft_url, body, panel=None):
-        return self._public_body(draft_url, body, role=body["role"], panel=panel)
-
-    def add_attorney(self, draft_url, attorney, panel=None):
-        client = cast("DraftClient", self)
-        if (
-            not all(attorney.get(key) for key in ("cpf", "name", "oabNumber", "oabState"))
-            or attorney["oabState"] == jsf.NO_SELECTION
-        ):
+    def ensure_attorney(self, draft: DraftRef, attorney: Attorney, html: str | None = None) -> bool:
+        """Associate the attorney (CPF, name and OAB on one row) unless present. True if it was added."""
+        t = self.t
+        if not all((attorney.cpf, attorney.name, attorney.oab_number, attorney.oab_state)):
             raise ValueError("Attorney CPF, name, OAB number and state are required")
-
-        def matches(panel):
-            if panel is None:
-                return False
-            oab = re.compile(rf"\bOAB\s*{re.escape(attorney['oabState'])}\s*{re.escape(attorney['oabNumber'])}\b", re.I)
-            return any(
-                has_identifier(text, attorney["cpf"]) and name_matches(text, attorney["name"]) and oab.search(text)
-                for text in (row.get_text(" ", strip=True) for row in panel.find_all("tr"))
-            )
-
-        html = panel if panel is not None else self.party_panel(draft_url)
-        panel = BeautifulSoup(html, "html.parser").find(id="poloAtivoDatalistDiv")
-        if matches(panel):
-            return {"alreadyAdded": True, "identityMatched": True}
-        if panel is not None and has_identifier(panel.get_text(" ", strip=True), attorney["cpf"]):
+        html = html if html is not None else self.panel(draft)
+        rows, complete = self.rows(html, ACTIVE)
+        if attorney_present(rows, attorney):
+            return False
+        if not complete:
+            raise Inconclusive("PJe showed only part of a party panel")
+        if any(has_identifier(row, attorney.cpf) for row in rows):
             raise RuntimeError("Draft attorney CPF is present with a different name or OAB")
         toolbar = "formVincularPoloAtivo"
-        html = client.submit(
-            UPDATE_URL, html, jsf.form_fields(html, toolbar), action_in_form(html, toolbar, "supResetarVincRepPA")
+        html = t.submit(
+            t.update_url,
+            jsf.form_fields(html, toolbar),
+            action_in_form(html, toolbar, "supResetarVincRepPA"),
+            read=True,
         )
         soup = BeautifulSoup(html, "html.parser")
         role, value, _ = jsf.select_option(soup, "comboRepresentacao", "ADVOGADO")
         fields = jsf.form_fields(html, "formTipoRepresentacao")
-        fields[role["name"]] = value
-        html = client.submit(UPDATE_URL, html, fields, role)
+        fields[str(role["name"])] = value
+        html = t.submit(t.update_url, fields, role, read=True)
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, "preCadastroAdvogadoForm")
-        cpf = jsf.field(soup, "preCadastroAdvogado_nrCPF")
-        fields[cpf["name"]] = masked_cpf(attorney["cpf"])
-        search = jsf.field(soup, "btnPesquisarAdvogado")
-        html = client.submit(UPDATE_URL, html, fields, search)
+        fields[str(jsf.field(soup, "preCadastroAdvogado_nrCPF")["name"])] = masked_cpf(attorney.cpf)
+        html = t.submit(t.update_url, fields, jsf.field(soup, "btnPesquisarAdvogado"), read=True)
         soup = BeautifulSoup(html, "html.parser")
         name = jsf.field(soup, "dsNomeAdvogadoCivil")
-        if not name_matches(name.get("value", ""), attorney["name"]):
+        if not name_matches(str(name.get("value", "")), attorney.name):
             raise RuntimeError("PJe attorney lookup did not match the expected name")
-        fields[name["name"]] = name["value"]
-        confirm = jsf.field(soup, "btnConfirmarCadastro")
-        html = client.submit(UPDATE_URL, html, fields, confirm)
+        fields[str(name["name"])] = str(name["value"])
+        html = t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, "formInserirRepresentanteProcesso")
-        insert = jsf.field(soup, "btnInserirRepresentante")
-        client.submit(UPDATE_URL, html, fields, insert)
-        panel = BeautifulSoup(self.party_panel(draft_url), "html.parser").find(id="poloAtivoDatalistDiv")
-        if not matches(panel):
+        t.submit(t.update_url, fields, jsf.field(soup, "btnInserirRepresentante"), read=False)
+        if not attorney_present(self.rows(self.panel(draft), ACTIVE)[0], attorney):
             raise RuntimeError("PJe did not associate the attorney with the author")
-        return {"alreadyAdded": False, "identityMatched": True}
+        return True
+
+    @staticmethod
+    def author_present(html: str, cpf: str, name: str) -> tuple[bool, bool]:
+        """(present, conclusive): one active-pole row with the author's CPF and name."""
+        rows, complete = PartiesStep.rows(html, ACTIVE)
+        present = has_party(rows, cpf, name)
+        return present, present or complete

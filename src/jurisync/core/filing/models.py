@@ -81,6 +81,8 @@ EVENT_CODES = frozenset(
         # adapter steps
         "creating", "item_started", "item_done", "item_skipped", "item_failed", "field_set", "party_added",
         "document_attached", "already_attached", "document_signed", "verified", "mismatch", "retrying",
+        # the portal lists what is attached but not its bytes: matched by name, type and order, not by hash
+        "hash_unverifiable",
     }
 )  # fmt: skip
 
