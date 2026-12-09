@@ -147,6 +147,8 @@ def test_only_the_judicial_portals_use_the_rest_flavor():
         "trt14-2g",
         "trt21-1g",
         "trt21-2g",
+        "trt8-1g",
+        "trt8-2g",
         "trt2-1g",
         "trt2-2g",
         "tst",
