@@ -27,7 +27,7 @@ from jurisync.connectors.pje.process import (
     require_own_number,
 )
 from jurisync.connectors.pje.push import read_push
-from jurisync.core import certificate, ciencia, credentials, intimacao
+from jurisync.core import a3, certificate, ciencia, credentials, intimacao, remoteid
 from jurisync.core.documents import validate_document_ids
 from jurisync.core.errors import InputError, NotFound, WritesDisabled
 from jurisync.core.mcp import (
@@ -85,12 +85,13 @@ DraftWriteStage = Literal[
 def configured_portals():
     """PJe portals this account can log in to: an authenticator plus the A1 (or the A3 token) where the portal takes
     it, else a username and password. Empty when none is; read through the credential scope (the office, hosted).
-    An A3 portal is ready only on the office's own computer: hosted, the token is not there (``a3.require_local``)."""
+    An A3 portal is ready only on the office's own computer: hosted, the token is not there (``a3.require_local``), and
+    the Certisign cloud A3 the server signs through RemoteID-linux does not sign the SSO's MD5 challenge."""
 
     def ready(key):
         config, method = portals.pje(key), auth_method(key)
         if method == "a3_totp":
-            return not credentials.tenant()
+            return a3.available(md5=True)
         if config.pje1x:
             # PJe 1.x (no SSO): the A1 signs the login page's challenge and no authenticator code is asked.
             return method == "certificate_totp" and certificate.is_configured()
@@ -781,6 +782,18 @@ def create_server():
             # checkpoint; without this line the run would still look as if nothing had been tried.
             response["result"]["lastStartError"] = fill_errors[key]
         return response
+
+    @server.tool(
+        name="pje_verify_a3_code",
+        title=remoteid.AUTHORIZE_TITLE,
+        description=remoteid.AUTHORIZE_DESCRIPTION,
+        annotations=READ_ONLY,
+    )
+    def pje_verify_a3_code(
+        code: Annotated[str, Field(pattern=r"^\s*\d{6}\s*$", description=remoteid.CODE_DESCRIPTION)],
+    ) -> dict[str, Any]:
+        with tool_errors("PJe"):
+            return remoteid.authorize(code)
 
     return server
 

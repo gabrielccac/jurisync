@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from jurisync import portals
-from jurisync.core import a3, credentials
+from jurisync.core import a3, credentials, remoteid
 from jurisync.paths import REPO_ROOT
 
 # Methods a customer may declare. Connectors decide how each one logs in. "a3_totp" is the A3 (a token, or a cloud A3
@@ -218,6 +218,21 @@ def hosted_mode(name):
     return mode, str(table.get("reason", "")).strip()
 
 
+# settings.toml [hosted] a3: the one A3 the hosted server may sign for an office, Certisign's cloud A3 through
+# RemoteID-linux on the server (core.remoteid). Absent: every A3 portal stays on the office's computer.
+HOSTED_A3 = ("remoteid",)
+
+
+def hosted_cloud_a3(name):
+    """Whether the office opts in to the server signing its Certisign cloud A3 (``[hosted] a3 = "remoteid"``)."""
+    value = settings(name).get("hosted", {}).get("a3") if name else None
+    if value is None:
+        return False
+    if value not in HOSTED_A3:
+        raise ValueError(f"settings.toml [hosted] a3 must be one of {', '.join(HOSTED_A3)}")
+    return True
+
+
 def load_env_file(path=None):
     """Load KEY=VALUE lines like `node --env-file`: existing variables win.
 
@@ -355,8 +370,10 @@ def validate(name):
     problems = []
     if not setups and not required:
         problems.append(f"{name}: portals.toml declares no portal and no [env] secrets")
+    cloud_a3 = False
     try:
         hosted_mode(name)
+        cloud_a3 = hosted_cloud_a3(name)
     except (ValueError, tomllib.TOMLDecodeError) as error:
         problems.append(f"{name}: {error}")
     example = folder / ".env.example"
@@ -379,10 +396,14 @@ def validate(name):
     secrets = {
         variable.strip() for setup in setups.values() for group in setup.secrets for variable in group.split("|")
     }
-    if module.lower() in a3.CLOUD_MODULES and "PJE_A3_PIN" in secrets | set(required):
+    if module.lower() in a3.CLOUD_MODULES and "PJE_A3_PIN" in secrets | set(required) and not cloud_a3:
         problems.append(
             f"{name}: PJE_A3_PIN is never read with PJE_A3_MODULE={module}: the login is authorised in the "
             "certificate's app; drop it from secrets"
+        )
+    if cloud_a3 and module.lower() != remoteid.CERTISIGN:
+        problems.append(
+            f'{name}: settings.toml [hosted] a3 = "remoteid" needs [env].set PJE_A3_MODULE = "{remoteid.CERTISIGN}"'
         )
     return problems
 

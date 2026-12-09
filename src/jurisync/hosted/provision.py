@@ -10,7 +10,9 @@ Two steps on two machines, so no secret is typed on the server and none is print
 ``export`` reads each customer's ``portals.toml`` and own ``.env`` (never the shared root ``.env``, which holds other
 offices' accounts) and decides, per portal, whether the server can log in there:
 
-* A3 portals (``*_A3_PIN``: a physical token) are skipped: the token has to be on the machine that logs in.
+* A3 portals (``*_A3_PIN``: a physical token) are skipped: the token has to be on the machine that logs in. An office
+  whose ``settings.toml`` says ``[hosted] a3 = "remoteid"`` keeps its Eproc A3 portals: the server signs its Certisign
+  cloud A3 through RemoteID-linux (``core.remoteid``), with ``PJE_A3_PIN`` and ``PJE_A3_CERT`` in its vault.
 * Portals whose declared secrets are missing are skipped, so the server never tries a login that cannot work.
 * Legacy names (``*_USUARIO``/``*_SENHA``/``*_EXPORT_DATA``, older prefixes) become the canonical ones in the bundle;
   the customer's ``.env`` is not changed.
@@ -44,6 +46,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from jurisync import customers, portals, registry
+from jurisync.core import remoteid
 from jurisync.hosted.store import Store, Tenant
 from jurisync.hosted.vault import Vault, require_tenant_id
 from jurisync.install import credentials_bundle
@@ -186,22 +189,31 @@ def plan_office(customer: str, values: Mapping[str, str], *, name: str | None = 
     values = {**values, **customers.fixed_variables(customer)}
     values, renamed = canonical_names(values, list(setups))
     plan = OfficePlan(tenant=customer, name=name or customer.title(), customer=customer, renamed=renamed)
-    browsers, switched = 0, []
+    browsers, switched, cloud_portals = 0, [], []
+    cloud_a3 = customers.hosted_cloud_a3(customer)
     for key, setup in setups.items():
         config = portals.get(key)
         if setup.method == customers.PUBLIC:
             plan.portals.append(key)
             plan.notes.append(f"{key}: {PUBLIC_NOTE}")
             continue
-        if is_a3(setup):
+        if is_a3(setup) and not cloud_a3:
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
             continue
-        missing = [group for group in required_groups(setup) if not group_present(group, values)]
+        if is_a3(setup) and config.system == "pje" and not remoteid.SIGNS_MD5:
+            plan.skipped[key] = "A3 em nuvem no servidor: o RemoteID-linux não assina o desafio MD5 do SSO do PJe"
+            continue
+        groups = required_groups(setup)
+        if is_a3(setup):
+            groups = (*groups, remoteid.PIN, remoteid.CHOSEN_CERTIFICATE)
+        missing = [group for group in groups if not group_present(group, values)]
         if missing:
             plan.skipped[key] = "faltam " + ", ".join(missing)
             continue
         plan.portals.append(key)
-        if "password_email" in (setup.method, config.auth):
+        if is_a3(setup):
+            cloud_portals.append(key)
+        elif "password_email" in (setup.method, config.auth):
             plan.notes.append(f"{key}: {CODE_BY_EMAIL}")
         else:
             plan.checks.append(key)
@@ -221,6 +233,12 @@ def plan_office(customer: str, values: Mapping[str, str], *, name: str | None = 
                 plan.notes.append(f"{service}: {NO_DEVICE}")
             else:
                 plan.checks.append(service)
+    if cloud_portals:
+        plan.notes.append(
+            "A3 em nuvem da Certisign assinado no servidor (RemoteID-linux): cada login pede uma sessão aberta com o "
+            "código do e-Token (eproc_verify_a3_code ou python -m jurisync.core.remoteid); fora do teste automático: "
+            + ", ".join(cloud_portals)
+        )
     if switched:
         plan.notes.append(
             "no computador do escritório estes portais entram pelo A3; no servidor usam o login declarado "
@@ -276,7 +294,8 @@ def vault_content(plan: OfficePlan, values: Mapping[str, str]) -> tuple[dict[str
     }
     # Files are looked for only now: a file (an old QR) of a name that does not go cannot stop the provisioning.
     picked = resolve_files(picked, customers.customer_dir(plan.customer))
-    return cli.normalize(picked, {}, wanted | set(picked), public)
+    cloud_a3 = customers.hosted_cloud_a3(plan.customer) if plan.customer else False
+    return cli.normalize(picked, {}, wanted | set(picked), public, cloud_a3=cloud_a3)
 
 
 def read_customer_env(customer: str) -> dict[str, str]:

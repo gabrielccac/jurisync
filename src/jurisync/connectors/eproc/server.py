@@ -32,7 +32,7 @@ from jurisync.connectors.eproc.notices import list_notices
 from jurisync.connectors.eproc.parsers import PRAZO_FILTER
 from jurisync.connectors.eproc.process import fetch_process
 from jurisync.connectors.eproc.report import BUDGET_NOTE, MAX_REPORT_PAGES, list_processes
-from jurisync.core import certificate, ciencia, credentials, intimacao
+from jurisync.core import a3, certificate, ciencia, intimacao, remoteid
 from jurisync.core.mcp import (
     MAY_GIVE_CIENCIA,
     READ_ONLY,
@@ -62,13 +62,13 @@ def configured_portals():
     """Eproc portals whose login is set in the current credentials; ``()`` when none is. A certificate portal needs
     the A1 only (its authenticator is read when the portal asks for a code); a password or A3 portal needs its
     authenticator too. An A3 portal is ready only on the office's own computer: hosted, the token is not there
-    (``a3.require_local``)."""
+    (``a3.require_local``), unless the office's Certisign cloud A3 is signed by the server (``core.remoteid``)."""
 
     def ready(config):
         method = auth_method(config.key)
         authenticator = config.env("2FA_DATA") or config.env("2FA_QR")
         if method == "a3_totp":
-            return authenticator and not credentials.tenant()
+            return authenticator and a3.available()
         if method.startswith("certificate"):
             # The A1 is the login; the authenticator is read only if the portal asks for a code after it (TJSE opens
             # the panel with the certificate alone).
@@ -522,6 +522,18 @@ def create_server(keys=None):
         for marker in block.get("eventos") or []:
             iso_dates(marker, "dateTime")
         return result
+
+    @server.tool(
+        name="eproc_verify_a3_code",
+        title=remoteid.AUTHORIZE_TITLE,
+        description=remoteid.AUTHORIZE_DESCRIPTION,
+        annotations=READ_ONLY,
+    )
+    def eproc_verify_a3_code(
+        code: Annotated[str, Field(pattern=r"^\s*\d{6}\s*$", description=remoteid.CODE_DESCRIPTION)],
+    ) -> dict[str, Any]:
+        with tool_errors("Eproc"):
+            return remoteid.authorize(code)
 
     return server
 

@@ -88,6 +88,8 @@ TOOL_CODES = frozenset(
         # default, captcha, password, receipt, access limit, timeout, rate) and the PJe ciência check.
         "flow_required", "captcha_required", "password_required", "receipt_required", "access_limit",
         "portal_timeout", "rate_limited", "results_changed", "ciencia_unchecked",
+        # The Certisign cloud A3 the server signs (``core.remoteid``): no session open, or a refused authorisation.
+        "a3_code_required", "a3_refused",
     }
 )  # fmt: skip
 OWN_CODES = frozenset(
