@@ -13,6 +13,14 @@ class PortalRegistryTest(unittest.TestCase):
         tjap = portals.pje("tjap-1g")
         self.assertEqual(tjap.login_url, "https://pje.tjap.jus.br/1g/login.seam")
         self.assertEqual(tjap.search_url, "https://pje.tjap.jus.br/1g/Processo/ConsultaProcesso/listView.seam")
+        tjap_2g = portals.pje("tjap-2g")
+        self.assertEqual(tjap_2g.login_url, "https://pje.tjap.jus.br/2g/login.seam")
+        self.assertEqual(tjap_2g.search_url, "https://pje.tjap.jus.br/2g/Processo/ConsultaProcesso/listView.seam")
+        self.assertEqual(
+            (tjap_2g.tribunal, tjap_2g.instance, tjap_2g.justice, tjap_2g.region), ("TJAP", "2g", "8", "03")
+        )
+        self.assertEqual(tjap_2g.env_prefix, "TJAP_2G")
+        self.assertEqual(tjap_2g.auth, "password_totp")
         self.assertEqual(portals.eproc("jfsc").login_url, "https://eproc.jfsc.jus.br/eprocV2/")
 
     def test_lookup_is_strict_about_system_and_wiring(self):
@@ -39,6 +47,7 @@ class PortalRegistryTest(unittest.TestCase):
                 "trf5-tru",
                 "trf5-legacy",
                 "tjap-1g",
+                "tjap-2g",
                 "tjpe-1g",
                 "tjpe-2g",
                 "tjce-1g",
@@ -220,6 +229,9 @@ class PortalRegistryTest(unittest.TestCase):
         self.assertEqual([p.key for p in portals.for_process("0001234-56.2026.8.12.0001")], ["tjms-esaj"])
         self.assertEqual(portals.for_host("eproc1g.tjrs.jus.br").key, "tjrs-1g")
         self.assertEqual(portals.for_host("pje.tjap.jus.br").key, "tjap-1g")
+        # TJAP serves both instances on one host: the application path tells them apart.
+        self.assertEqual(portals.for_host("pje.tjap.jus.br", "/2g/Processo/x.seam").key, "tjap-2g")
+        self.assertEqual(portals.for_host("pje.tjap.jus.br", "/1g/Painel/x.seam").key, "tjap-1g")
         self.assertIsNone(portals.for_host("evil.example"))
         self.assertEqual([p.key for p in portals.for_process("5012366-88.2025.4.04.7104")], ["trf4-1g-rs"])
         self.assertEqual([p.key for p in portals.for_process("5012366-88.2025.4.04.7204")], ["trf4-1g-sc"])
@@ -245,7 +257,8 @@ class PortalRegistryTest(unittest.TestCase):
         self.assertEqual(portals.for_host("pje1g.trf5.jus.br").key, "trf5-1g")
         self.assertEqual(portals.for_host("pje2g.trf3.jus.br").key, "trf3-2g")
         self.assertEqual([p.key for p in portals.for_process("1024853-70.2023.4.01.3400")], ["trf1-1g", "trf1-2g"])
-        self.assertEqual([p.key for p in portals.for_process("0001234-56.2026.8.03.0001")], ["tjap-1g"])
+        # An appeal keeps its number, so a TJAP number alone never points to the 2G (only a link path does).
+        self.assertEqual([p.key for p in portals.for_process("0001234-00.2026.8.03.0001")], ["tjap-1g"])
         self.assertEqual([p.key for p in portals.for_process("0001271-74.2026.8.17.0001")], ["tjpe-1g", "tjpe-2g"])
         self.assertEqual([p.key for p in portals.for_process("0001271-74.2026.8.06.0001")], ["tjce-1g", "tjce-2g"])
         self.assertEqual(portals.for_host("pje.tjce.jus.br", "/pje2grau/x.seam").key, "tjce-2g")
