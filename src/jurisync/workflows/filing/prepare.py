@@ -201,17 +201,19 @@ def supporting_documents(rows):
     for row in rows:
         if row["role"] != "supporting":
             continue
-        stem = Path(row["name"]).stem
+        # PJe TRF5 stores a supporting document's description as its uploaded file's name without .pdf, whatever is
+        # sent; the consumer refuses any other. So the description is the final file's stem (a volume's included) and
+        # a volume's fraction goes in ``number``.
         parts = row.get("parts")
         if not parts:
-            documents.append({"path": row["path"], "type": row["type"], "description": stem})
+            documents.append({"path": row["path"], "type": row["type"], "description": Path(row["path"]).stem})
             continue
         for index, part in enumerate(parts, 1):
             documents.append(
                 {
                     "path": part["path"],
                     "type": row["type"],
-                    "description": f"{stem} - volume {index}/{len(parts)}",
+                    "description": Path(part["path"]).stem,
                     "number": f"{index}/{len(parts)}",
                 }
             )

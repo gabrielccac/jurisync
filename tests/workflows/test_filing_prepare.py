@@ -470,3 +470,34 @@ class ReviewReasonTest(RunFolder):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProducerConsumerTest(RunFolder):
+    """What finalize writes is what the PJe filing accepts before any login (descriptions included)."""
+
+    def test_a_finalized_payload_passes_the_filing_preflight(self):
+        from jurisync.connectors.pje.filing.run import preflight
+
+        self.write({"2-LAUDOS MÉDICOS_9352.pdf": b"%PDF-1.4\nlaudo"})
+        self.prepare()
+        with candidates():
+            result = finalize_review(self.out / "review.json", FACTS, profile=PROFILE)
+        payload = json.loads(Path(result["payloadPath"]).read_text(encoding="utf-8"))
+        descriptions = {Path(item["path"]).stem: item["description"] for item in payload["documents"]["supporting"]}
+        self.assertEqual(descriptions, {stem: stem for stem in descriptions})
+        self.assertEqual(preflight("fill", result["payloadPath"], None), "trf5-1g")
+
+    def test_each_volume_is_described_by_its_own_file_and_numbered(self):
+        from jurisync.workflows.filing.prepare import supporting_documents
+
+        row = {
+            "role": "supporting",
+            "name": "3-PROVAS RURAIS_9436.pdf",
+            "path": "/x/3-PROVAS RURAIS.pdf",
+            "type": "Documento Comprobatório",
+            "parts": [{"path": "/x/3-PROVAS RURAIS-vol-01.pdf"}, {"path": "/x/3-PROVAS RURAIS-vol-02.pdf"}],
+        }
+        self.assertEqual(
+            [(item["description"], item["number"]) for item in supporting_documents([row])],
+            [("3-PROVAS RURAIS-vol-01", "1/2"), ("3-PROVAS RURAIS-vol-02", "2/2")],
+        )
