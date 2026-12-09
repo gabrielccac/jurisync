@@ -39,7 +39,8 @@ Rules the steps keep:
 - **Which draft is open.** On TRF5 1G (read-only capture, 12/2026) `update.seam?idProcesso=N` built from the ID
   opens a draft page that never names N, so a URL proves nothing. A draft is opened only by a link the portal gave:
   the Incluir answer (kept in the local checkpoint) or its Não Protocolados row, whose link carries the portal's `ca`
-  token (searched by the author's CPF, then in the unfiltered listing the GET already shows). A page that names
+  token (searched by the author's CPF). A draft bound before its author was added cannot be found that way: only the
+  local checkpoint's Incluir link reopens it; without one the job stops for a person (`needs_human`). A page that names
   another `idProcesso` is a mismatch; a page opened by a built URL without evidence is inconclusive; in both cases
   nothing is written. A resumed draft must also show, in its "Dados iniciais" tab (`form`), the reviewed area,
   jurisdiction and class before anything is written.
@@ -65,7 +66,10 @@ Rules the steps keep:
   download link, a 40-hex `numeroDocumento`; its meaning is not confirmed. Bytes count as proven only when that value
   is the SHA-1 of the document's bytes; otherwise the name is limited evidence and `verify` records
   `hash_unverifiable`. Answers are ISO-8859-1; the client decodes by the declared charset.
-- **Não Protocolados.** The GET lists the account's drafts, 20 per page, with no result count; the pages come from a
+- **Não Protocolados.** The GET lists all of the account's drafts, including old ones that are not the
+  integration's: that listing is never read. Every search, resume lookup and deletion filters by the author's name
+  and/or CPF and pages only through the filtered result; a search without a filter is refused before any request.
+  Results come 20 per page, with no result count; the pages come from a
   `rich:inputNumberSlider` in its own form after the grid (found by structure, not by its generated ids). Columns:
   actions (open link with `ca`, Remover), checkbox, process (class, subject, then the poles in their own element as
   `ACTIVE X PASSIVE`), situation. The ID is not shown as text: it is the `idProcesso` (and `id`) of the row's one

@@ -1,13 +1,15 @@
 """Não Protocolados: find drafts, page by page, and delete one under column guards.
 
 TRF5 1G (captured 12/2026) lists the account's drafts on the GET itself, 20 per page, with no result count; the pages
-come from a ``rich:inputNumberSlider`` in its own form after the grid. A search reads every page the slider announces
-(up to ``MAX_PAGES``) and keeps every row as listed, a repeated ID included. It is *complete* only when every page was
+come from a ``rich:inputNumberSlider`` in its own form after the grid. That listing holds drafts that are not ours and
+is never read: every search filters by the author's name and/or CPF, and pages only through the filtered result (a
+search without a filter is refused before any request). A search reads every page the slider announces for it (up to
+``MAX_PAGES``) and keeps every row as listed, a repeated ID included. It is *complete* only when every page was
 read, each answer is the page asked for with the same number of pages, every page but the last holds as many rows
 as the first (20 on TRF5) and no row was unreadable. A partial search never proves a draft absent, nor is it ground for a deletion.
 
-A deletion needs a complete search with exactly one row of the draft, whose number column shows exactly its ID and
-whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of that row and takes the row, its
+A deletion needs a complete search by the author's CPF with exactly one row of the draft, whose link names exactly its
+ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of that row and takes the row, its
 Remover and the ViewState from that one answer, right before posting. Only a complete search without the draft
 confirms the deletion.
 """
@@ -70,13 +72,13 @@ class PendingStep:
         self.posted = False  # whether a Remover was sent (from then on, a failure leaves the outcome uncertain)
 
     def _first_page(self, name: str | None, cpf: str | None) -> str:
-        """The first page of a search by name or by CPF; with neither, the listing the GET already shows (every draft
-        of the account)."""
+        """The first page of a search by the author's name and/or CPF. Without either it is refused before any
+        request: the unfiltered listing holds the account's other drafts and is never read."""
         t = self.t
         name = (name or "").strip()
-        html = t.get(t.pending_url)
         if not (name or cpf):
-            return html
+            raise ValueError("Não Protocolados is only searched by the author's name or CPF")
+        html = t.get(t.pending_url)
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, FORM)
         if name:
@@ -139,12 +141,10 @@ class PendingStep:
         return PendingSearch(tuple(rows), complete, len(rows) if complete else None)
 
     def find(self, draft_id: str, *, cpf: str | None, name: str | None) -> FoundRow | None:
-        """The draft's one row, with the author in its active pole when ``name`` is given.
-
-        Without a CPF the search has no filter (a draft without an author is not found by a party search). Raises when
-        the search is partial (an absence would prove nothing) or the row is repeated or names someone else.
-        """
-        result = self.search(cpf=cpf)
+        """The draft's one row in a search by the author's CPF (or, without one, by name), with the author in its
+        active pole when ``name`` is given. Raises when the search is partial (an absence would prove nothing) or the
+        row is repeated or names someone else; a search with neither is refused."""
+        result = self.search(cpf=cpf) if cpf else self.search(name=name)
         rows = result.with_id(draft_id)
         if len(rows) > 1:
             raise DraftMismatch("PJe listed one draft ID more than once")

@@ -458,16 +458,32 @@ def test_a_slider_page_shorter_than_the_first_makes_the_search_partial(server, a
     assert server.remove_posts == []
 
 
-def test_the_unfiled_listing_is_read_with_no_filter_from_the_get_itself(server):
+def test_a_search_without_the_authors_name_or_cpf_is_refused_before_any_request(server):
     from jurisync.connectors.pje.filing.pending import PendingStep
 
-    server.pending_page_size = 2
-    [orphan] = [server.new_draft()]  # no author yet: a party search cannot find it
     drafts_of_the_author(server, 3)
     transport = PjeTransport(TRF5, server.session(), sleep=lambda seconds: None)
-    found = PendingStep(transport).search()
-    assert found.complete and orphan.id in {row.draft_id for row in found.rows}
-    assert not [action for method, _, action in server.requests if action == "act:r_pending_search"]
+    with pytest.raises(ValueError):
+        PendingStep(transport).search()
+    with pytest.raises(ValueError):
+        PendingStep(transport).find(next(iter(server.drafts)), cpf=None, name=None)
+    assert server.urls == []
+
+
+def test_only_the_filtered_result_is_paged_never_the_accounts_other_drafts(server, artifacts):
+    from jurisync.connectors.pje.filing.pending import PendingStep
+
+    for _ in range(45):  # ~3 pages of drafts that are not ours
+        foreign = server.new_draft()
+        foreign.active.append({"kind": "author", "name": "OUTRA PESSOA", "cpf": "22233344405", "address": None})
+    ours = drafts_of_the_author(server, 25)  # 2 pages once filtered by our author
+    transport = PjeTransport(TRF5, server.session(), sleep=lambda seconds: None)
+    found = PendingStep(transport).search(cpf=AUTHOR_CPF)
+    assert found.complete and [row.draft_id for row in found.rows] == [draft.id for draft in ours]
+    assert [a for _, _, a in server.requests if a == "act:r_pending_page"] == ["act:r_pending_page"]
+    adapter_for(server, artifacts).delete(ours[22].id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert server.removed == [ours[22].id]
+    assert all(entry["draft"] in (None, ours[22].id) for entry in server.remove_posts)
 
 
 def test_document_bytes_count_as_proven_only_when_the_portal_digest_is_their_sha1(server, artifacts, store):

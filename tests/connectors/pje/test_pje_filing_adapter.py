@@ -136,18 +136,34 @@ def test_a_draft_url_on_another_host_after_incluir_is_never_bound(server, artifa
     runner.shutdown()
 
 
-def test_a_failure_right_after_the_bind_resumes_the_same_draft(server, artifacts, store, caplog):
-    server.fault("act:r_subject_search", "drop_before")
+def test_a_failure_after_the_bind_resumes_the_same_draft_found_by_its_author(server, artifacts, store, caplog):
+    server.fault("act:w_char_save", "drop_before")  # the author is on the draft already
     spec = make_spec(artifacts)
     runner = runner_for(store, adapter_for(server, artifacts))
     failed = run_to_end(runner, spec)
     assert failed.state == "preparing_failed"
     assert (failed.issue.code, failed.issue.retryable) == ("portal_unavailable", True)
-    assert failed.progress.completed_phases == ("create_draft",)
+    assert failed.progress.completed_phases == ("create_draft", "subjects", "parties")
     status = resume(runner, spec, failed.job_id)
     assert status.state == "ready" and status.remote_draft_id == failed.remote_draft_id
     assert server.created == 1 and server.stale == 0
     assert_no_personal_data(caplog, failed, status)
+    runner.shutdown()
+
+
+def test_a_draft_bound_before_it_has_an_author_is_never_looked_for_in_the_whole_listing(server, artifacts, store):
+    server.fault("act:r_subject_search", "drop_before")  # right after the bind: no author yet
+    for _ in range(45):  # the account's other drafts, which are never read
+        foreign = server.new_draft()
+        foreign.active.append({"kind": "author", "name": "OUTRA PESSOA", "cpf": "22233344405", "address": None})
+    spec = make_spec(artifacts)
+    runner = runner_for(store, adapter_for(server, artifacts))
+    failed = run_to_end(runner, spec)
+    assert failed.state == "preparing_failed" and failed.progress.completed_phases == ("create_draft",)
+    status = resume(runner, spec, failed.job_id)
+    # Found by its author it cannot be (it has none) and the unfiltered listing is not read: a person checks it.
+    assert (status.state, status.issue.code) == ("needs_human", "filing_needs_human")
+    assert server.created == 46 and not [a for _, _, a in server.requests if a == "act:r_pending_page"]
     runner.shutdown()
 
 

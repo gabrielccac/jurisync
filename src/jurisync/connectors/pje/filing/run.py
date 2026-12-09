@@ -297,15 +297,17 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
         with adapter.transport() as t, translated():
             pending = PendingStep(t)
             if stage == "pending":
-                author = plan.author if plan is not None else None
-                found = pending.find(draft_id, cpf=author.cpf if author else None, name=author.name if author else None)
+                if plan is None:
+                    raise ValueError("pending requires the run's payload: Não Protocolados is searched by its author")
+                found = pending.find(draft_id, cpf=plan.author.cpf, name=plan.author.name)
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
             known = checkpoint.get("draftUrl")
-            draft = (
-                t.draft_ref(str(known), draft_id, issued=True)
-                if known
-                else pending.draft(draft_id, cpf=None, name=None)
-            )
+            if known:
+                draft = t.draft_ref(str(known), draft_id, issued=True)
+            elif plan is not None:
+                draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
+            else:
+                raise ValueError("This run keeps no draft link; give its payload to search by the author")
             if draft is None:
                 raise NotFound("The draft was not found in Não Protocolados")
             if stage == "subject-options":

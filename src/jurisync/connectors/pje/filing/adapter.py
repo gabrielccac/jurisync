@@ -17,7 +17,7 @@ conflict on the draft needs a person (``FilingNeedsHuman``), bad input is ``inva
 import logging
 import time
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -304,14 +304,13 @@ class PjeFilingAdapter:
         if isinstance(known, str) and known:
             draft = t.draft_ref(known, remote, issued=True)  # kept from Incluir: only portal links are stored
         else:
-            pending = PendingStep(t)
-            draft = None
-            with suppress(Inconclusive):
-                draft = pending.draft(remote, cpf=plan.author.cpf, name=plan.author.name)
+            # Only a search by the author's CPF: the account's other drafts are never read. A draft that has no author
+            # yet is not found that way, and without the link Incluir gave there is no safe way to reopen it.
+            draft = PendingStep(t).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
             if draft is None:
-                draft = pending.draft(remote, cpf=None, name=None)  # every draft of the account: one with no author yet
-            if draft is None:
-                raise FilingNeedsHuman("O rascunho vinculado não aparece em Não Protocolados.")
+                raise FilingNeedsHuman(
+                    "O rascunho vinculado não aparece na busca pelo autor em Não Protocolados; confira-o no portal."
+                )
         t.bind(remote)
         t.open_draft(draft)  # the page must name this draft before anything is written
         return draft, False
