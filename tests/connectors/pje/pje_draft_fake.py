@@ -135,7 +135,7 @@ class FakePortal:
         self.incluir_header = None  # callable(location) -> the Location header Incluir answers with (to break it)
         self.incluir_body_extra = ""  # raw HTML added to Incluir's answer
         self.hide_saved_upload_rows = False  # the upload area omits the rows of the supporting PDFs already saved
-        self.body_result_extra = ""  # raw <tr> rows added to every public-body result page
+        self.body_result_extra = ""  # raw <tr> rows added to every public-body result page ("{grid}": its id)
         self.body_selection_shows = None  # callable(cnpj) -> the CNPJ the selection shows (another, to break it)
         self.names_draft_id = False  # the draft page names its idProcesso (TRF5 1G does not)
 
@@ -670,7 +670,7 @@ class FakeSession:
         html = (
             f'<div id="{form}:orgaoPublicoListPanel"><table class="rich-table" id="{grid}">'
             '<thead><tr class="rich-table-subheader"><th></th><th>Nome</th><th>Tipo de pessoa</th><th>CNPJ</th>'
-            f"</tr></thead><tbody>{rows}{self.server.body_result_extra}</tbody></table>"
+            f"</tr></thead><tbody>{rows}{self.server.body_result_extra.replace('{grid}', grid)}</tbody></table>"
         )
         if pages > 1:
             action = f"{form}:act:r_body_page"

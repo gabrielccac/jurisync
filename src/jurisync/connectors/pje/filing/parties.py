@@ -187,8 +187,8 @@ class PartiesStep:
     def _results(self, html: str, lookup: str) -> tuple[str, list[tuple[str, int]], int, LookupSlider | None]:
         """(the result grid's id, rows as (CNPJ, index), unreadable rows, the page slider) of one answer of the
         lookup, read in its region: the one ``rich-table`` whose id carries the form's prefix, and the slider after it.
-        A row's CNPJ comes from its cells' text, never from its action; a row with no CNPJ, or more than one, or no
-        index, is unreadable."""
+        A row's CNPJ comes from its cells' text, never from its action; a row with more than one CNPJ, or no index, is
+        unreadable; a row with an index and no CNPJ (a body registered without one) is skipped."""
         area = region(html, lookup)
         grids = [
             table
@@ -204,6 +204,10 @@ class PartiesStep:
             index = row_index(row, grid)
             if len(found) == 1 and index is not None:
                 rows.append((found[0], index))
+            elif not found and index is not None:
+                # A body registered without a CNPJ (TRF5 lists them, live run 12/2026): never the one asked for,
+                # since the selection must show the CNPJ; it neither matches nor hides a match.
+                continue
             else:
                 unreadable += 1
         return grid, rows, unreadable, lookup_slider(grids[0], lookup)

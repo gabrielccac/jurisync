@@ -411,6 +411,20 @@ def test_live_a_lookup_answered_without_a_form_reaches_ready(server, artifacts, 
     runner.shutdown()
 
 
+def test_live_a_listed_body_without_a_cnpj_is_skipped_not_unreadable(server, artifacts, store):
+    # TRF5 (live run, 12/2026): the "inss" lookup lists, on its second page, a body registered without a CNPJ.
+    paged_bodies(server)
+    server.body_result_extra = (
+        '<tr class="rich-table-row"><td class="rich-table-cell" id="{grid}:9:j_id3054"></td>'
+        '<td class="rich-table-cell" id="{grid}:9:c1">ÓRGÃO FICTÍCIO SEM CNPJ</td></tr>'
+    )
+    runner = runner_for(store, adapter_for(server, artifacts))
+    status = run_to_end(runner, make_spec(artifacts))
+    assert status.state == "ready", status.issue
+    assert [body["cnpj"] for body in server.drafts[status.remote_draft_id].passive] == [INSS[1]]
+    runner.shutdown()
+
+
 def test_diagnostics_keep_the_inconclusive_answer_sanitized(server, artifacts, store, monkeypatch, tmp_path):
     from jurisync.connectors.pje.filing import diagnostics
 
