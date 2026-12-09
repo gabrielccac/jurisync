@@ -136,6 +136,7 @@ class _JobContext:
         self._lease_seconds = lease_seconds
         self._clock = clock
         self._remote = job.remote_draft_id
+        self._locator = job.remote_draft_locator
         self._completed = dict(job.completed_phases)
         self._creating = False
 
@@ -150,6 +151,10 @@ class _JobContext:
     @property
     def remote_draft_id(self) -> str | None:
         return self._remote
+
+    @property
+    def remote_draft_locator(self) -> str | None:
+        return self._locator
 
     def _check(self) -> None:
         if self._lost.is_set():
@@ -166,10 +171,13 @@ class _JobContext:
         self._store.reserve_remote_creation(self._tenant, self._job_id, self._token, clock=self._clock)
         self._creating = True
 
-    def bind_remote_draft(self, remote_draft_id: str) -> None:
+    def bind_remote_draft(self, remote_draft_id: str, locator: str | None = None) -> None:
         self._creating = False
-        self._store.bind_remote_draft(self._tenant, self._job_id, self._token, remote_draft_id, clock=self._clock)
+        self._store.bind_remote_draft(
+            self._tenant, self._job_id, self._token, remote_draft_id, locator=locator, clock=self._clock
+        )
         self._remote = remote_draft_id
+        self._locator = locator
 
     def record_phase_done(self, phase: str, fingerprint: str) -> None:
         self._store.record_phase(self._tenant, self._job_id, self._token, phase, fingerprint, clock=self._clock)

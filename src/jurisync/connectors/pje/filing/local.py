@@ -133,14 +133,10 @@ class CheckpointContext:
         return str(found) if found else None
 
     @property
-    def remote_draft_url(self) -> str | None:
+    def remote_draft_locator(self) -> str | None:
         """The portal's own link to the draft (from Incluir); the adapter checks it before using it."""
         found = self.checkpoint.get("draftUrl")
         return str(found) if found else None
-
-    def remember_draft_url(self, url: str) -> None:
-        self.checkpoint["draftUrl"] = url
-        self.save()
 
     def completed(self, phase: str) -> str | None:
         return self.checkpoint.get("completed", {}).get(phase)
@@ -153,8 +149,8 @@ class CheckpointContext:
         self.checkpoint["creating"] = True
         self.save()
 
-    def bind_remote_draft(self, remote_draft_id: str) -> None:
-        self.checkpoint.update(draftId=remote_draft_id, creating=False, stage="created")
+    def bind_remote_draft(self, remote_draft_id: str, locator: str | None = None) -> None:
+        self.checkpoint.update(draftId=remote_draft_id, draftUrl=locator, creating=False, stage="created")
         self.save()
         self.timeline.record("create_draft", "remote_bound", item="draft-01")
 

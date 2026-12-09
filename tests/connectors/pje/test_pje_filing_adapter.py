@@ -3,6 +3,7 @@
 Every person, CPF, CNPJ, file and draft here is invented.
 """
 
+import json
 import logging
 from dataclasses import replace
 
@@ -151,8 +152,9 @@ def test_a_failure_after_the_bind_resumes_the_same_draft_found_by_its_author(ser
     runner.shutdown()
 
 
-def test_a_draft_bound_before_it_has_an_author_is_never_looked_for_in_the_whole_listing(server, artifacts, store):
-    server.fault("act:r_subject_search", "drop_before")  # right after the bind: no author yet
+def failed_before_the_author(server, artifacts, store):
+    """A run that bound its draft and stopped before adding the author, among the account's other drafts."""
+    server.fault("act:r_subject_search", "drop_before")
     for _ in range(45):  # the account's other drafts, which are never read
         foreign = server.new_draft()
         foreign.active.append({"kind": "author", "name": "OUTRA PESSOA", "cpf": "22233344405", "address": None})
@@ -160,10 +162,45 @@ def test_a_draft_bound_before_it_has_an_author_is_never_looked_for_in_the_whole_
     runner = runner_for(store, adapter_for(server, artifacts))
     failed = run_to_end(runner, spec)
     assert failed.state == "preparing_failed" and failed.progress.completed_phases == ("create_draft",)
+    return spec, runner, failed
+
+
+def test_a_failure_before_the_author_resumes_the_same_draft_by_its_locator(server, artifacts, store, caplog):
+    caplog.set_level(logging.DEBUG)
+    spec, runner, failed = failed_before_the_author(server, artifacts, store)
     status = resume(runner, spec, failed.job_id)
-    # Found by its author it cannot be (it has none) and the unfiltered listing is not read: a person checks it.
+    assert status.state == "ready", status.issue
+    assert status.remote_draft_id == failed.remote_draft_id and server.created == 46
+    assert not [a for _, _, a in server.requests if a == "act:r_pending_page"]  # the whole listing is never read
+    token = server.drafts[status.remote_draft_id].token
+    shown = (
+        status.model_dump_json()
+        + failed.model_dump_json()
+        + json.dumps(store.audit(spec.tenant, status.job_id))
+        + repr(store.job(spec.tenant, status.job_id))
+        + caplog.text
+    )
+    assert token not in shown and "ca=" not in shown and "update.seam" not in shown
+    runner.shutdown()
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        None,
+        "https://pje1g.trf5.jus.br/pje/Processo/update.seam?idProcesso={id}&id={id}",
+        "https://outro.example.invalid/x",
+    ],
+    ids=["missing", "built-without-token", "elsewhere"],
+)
+def test_a_missing_or_useless_locator_leaves_the_draft_to_a_person(server, artifacts, store, locator):
+    spec, runner, failed = failed_before_the_author(server, artifacts, store)
+    value = locator.format(id=failed.remote_draft_id) if locator else None
+    store._db.execute("update filing_jobs set remote_draft_locator = ? where id = ?", (value, failed.job_id))
+    writes = len(server.writes())
+    status = resume(runner, spec, failed.job_id)
     assert (status.state, status.issue.code) == ("needs_human", "filing_needs_human")
-    assert server.created == 46 and not [a for _, _, a in server.requests if a == "act:r_pending_page"]
+    assert server.created == 46 and len(server.writes()) == writes  # no second create, nothing written
     runner.shutdown()
 
 

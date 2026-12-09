@@ -3,6 +3,7 @@
 Every party, CPF, CNPJ and process here is fictitious (synthetic CPF, CNJ with check digits 00).
 """
 
+import json
 import logging
 import sqlite3
 import threading
@@ -1187,3 +1188,70 @@ def test_shutdown_waits_for_delete_final_status_read(store, spec, portal, monkey
     assert result["shutdown"] is True
     assert result["snapshot"].state == "deleted"
     assert runner.running() == 0
+
+
+# The remote draft's locator: opaque, kept with the ID, handed back to the resuming run, never shown.
+
+LOCATOR = "https://portal.example.invalid/drafts/edit?draft=9001&token=s3cr3t-l0cat0r"
+
+
+def test_the_locator_is_bound_with_the_id_and_handed_back_to_the_next_run(store, spec, portal):
+    job_id, token = started(store, spec)
+    store.reserve_remote_creation("office-a", job_id, token)
+    job = store.bind_remote_draft("office-a", job_id, token, "9001", locator=LOCATOR)
+    assert (job.remote_draft_id, job.remote_draft_locator) == ("9001", LOCATOR)
+    assert LOCATOR not in repr(job)
+    seen = {}
+
+    class Reader(Adapter):
+        def prepare(self, spec, context):
+            seen["locator"] = context.remote_draft_locator
+            super().prepare(spec, context)
+
+    store.mark_preparing_failed("office-a", job_id, token, issue("portal_unavailable", retryable=True))
+    runner = FilingRunner(store, {"portal-a": Reader(portal)}, owner=OWNER, lease_seconds=30, heartbeat_seconds=0.05)
+    portal.drafts["9001"] = []
+    runner.start_or_resume("office-a", job_id)
+    assert runner.wait(job_id, 5)
+    status = runner.status("office-a", job_id, event_limit=100)
+    assert seen["locator"] == LOCATOR and status.state == "ready"
+    shown = status.model_dump_json() + json.dumps(store.audit("office-a", job_id)) + repr(store.job("office-a", job_id))
+    assert LOCATOR not in shown and "s3cr3t" not in shown
+    runner.shutdown()
+
+
+def test_a_locator_must_be_bounded_text_without_control_characters(store, spec):
+    job_id, token = started(store, spec)
+    store.reserve_remote_creation("office-a", job_id, token)
+    for bad in ("", "x" * 5000, "line\nbreak", 42):
+        with pytest.raises(InputError):
+            store.bind_remote_draft("office-a", job_id, token, "9001", locator=bad)
+    assert store.require_job("office-a", job_id).state == "creating_remote"
+
+
+def test_a_locator_stays_in_its_tenant(store, spec):
+    other = spec.model_copy(update={"tenant": "office-b"})
+    job_a, token_a = started(store, spec, "key-a")
+    store.reserve_remote_creation("office-a", job_a, token_a)
+    store.bind_remote_draft("office-a", job_a, token_a, "9001", locator=LOCATOR)
+    job_b = store.create_or_get_job(other, idempotency_key="key-b")
+    token_b = store.start_preparation("office-b", job_b.id, OWNER, 30, phases=PHASES).lease_token
+    store.reserve_remote_creation("office-b", job_b.id, token_b)
+    store.bind_remote_draft("office-b", job_b.id, token_b, "9001")  # the same portal number in another office
+    assert store.job("office-b", job_a) is None
+    assert store.require_job("office-b", job_b.id).remote_draft_locator is None
+    assert store.require_job("office-a", job_a).remote_draft_locator == LOCATOR
+
+
+def test_a_database_from_before_the_locator_column_still_works(tmp_path, spec):
+    from jurisync.core.filing import store as store_module
+
+    path = tmp_path / "old.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(store_module.SCHEMA.replace("    remote_draft_locator text,\n", ""))
+    with LocalFilingStore(path) as old:
+        job_id, token = started(old, spec)
+        old.reserve_remote_creation("office-a", job_id, token)
+        job = old.bind_remote_draft("office-a", job_id, token, "9001", locator=LOCATOR)
+        assert (job.remote_draft_id, job.remote_draft_locator) == ("9001", None)
+        assert old.require_job("office-a", job_id).state == "preparing"

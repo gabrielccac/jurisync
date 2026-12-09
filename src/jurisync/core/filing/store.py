@@ -11,6 +11,11 @@ same owner name, changes nothing. An expired lease is never renewed: ``recover_e
 state that says what is known: ``creation_ambiguous`` (a draft may exist), ``preparing_failed`` (resumable),
 ``ambiguous`` (a submit may have gone through) or ``needs_human`` (a deletion may have happened).
 
+With the remote ID the adapter may bind an opaque *locator* (the portal's own link to the draft, say), in the same
+transaction. The store never reads it: it hands it back to the run that resumes the job and keeps it out of events,
+progress, the audit and the status, as sensitive data. A database created before the column existed is read as if
+no locator was ever bound (and binds none).
+
 Rows hold no personal data: the user is an opaque reference, the idempotency key a digest, audit actors are hex
 references, and events only carry codes from fixed vocabularies, declared phases, counts and item references such as
 ``doc-01``. Only ``filing_snapshots`` keeps the spec, which a resume needs; it is immutable.
@@ -25,7 +30,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -87,6 +92,7 @@ create table if not exists filing_jobs (
     state text not null check (state in ({_STATE_LIST})),
     draft_hash text not null,
     remote_draft_id text,
+    remote_draft_locator text,
     receipt_ref text,
     lease_owner text,
     lease_token text,
@@ -250,6 +256,8 @@ class FilingJob:
     completed_phases: dict[str, str]
     created: float
     updated: float
+    # Opaque and sensitive (a link to the draft): never in a repr, an event, the audit or the status.
+    remote_draft_locator: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "FilingJob":
@@ -273,6 +281,8 @@ class FilingJob:
             completed_phases=json.loads(row["completed_phases_json"]),
             created=row["created"],
             updated=row["updated"],
+            # ``in row`` would look at the values of a sqlite3.Row: its column names come from keys().
+            remote_draft_locator=row["remote_draft_locator"] if "remote_draft_locator" in list(row.keys()) else None,
         )
 
     @property
@@ -309,6 +319,17 @@ def _check_actor(actor: str) -> str:
     return actor
 
 
+MAX_LOCATOR = 4096
+
+
+def _check_locator(locator: object) -> None:
+    """An opaque locator: text, bounded, without control characters. Its content is never checked or shown."""
+    if locator is None:
+        return
+    if not isinstance(locator, str) or not 0 < len(locator) <= MAX_LOCATOR or any(ord(c) < 32 for c in locator):
+        raise InputError("Localizador do rascunho inválido.")
+
+
 def _dump(value: object) -> str:
     return json.dumps(value, separators=(",", ":"))
 
@@ -333,6 +354,8 @@ class LocalFilingStore:
         self._lock = threading.RLock()
         with self._db:
             self._db.executescript("begin immediate;\n" + SCHEMA)
+        columns = {row["name"] for row in self._db.execute("pragma table_info(filing_jobs)")}
+        self._locators = "remote_draft_locator" in columns  # a database from before the column binds none
 
     def close(self) -> None:
         with self._lock:
@@ -804,15 +827,24 @@ class LocalFilingStore:
             return self._update(db, job_id, now, state="creating_remote", creation_token=token)
 
     def bind_remote_draft(
-        self, tenant: str, job_id: str, token: str, remote_draft_id: str, *, clock: Clock | None = None
+        self,
+        tenant: str,
+        job_id: str,
+        token: str,
+        remote_draft_id: str,
+        *,
+        locator: str | None = None,
+        clock: Clock | None = None,
     ) -> FilingJob:
-        """Record the draft the portal created, lock it for this run and move to ``preparing``.
+        """Record the draft the portal created (and its opaque ``locator``), lock it for this run and move to
+        ``preparing``, in one transaction.
 
         A run that lost the job meanwhile gets ``LeaseLost``. If it is the run that reserved the creation, the ID it
         brings is kept as a reconciliation candidate (the audit names it only by digest) and the job is left as the
         recovery settled it. Any other token changes nothing.
         """
         _check(_REMOTE_ID, remote_draft_id, "ID do rascunho no portal")
+        _check_locator(locator)
         late = conflict = False
         with self._write() as db:
             now = self._now(clock)
@@ -839,7 +871,10 @@ class LocalFilingStore:
                 self._lock_remote(db, tenant, row["portal"], remote_draft_id, token, row["lease_until"], now)
                 self._audit(db, job_id, "remote_bound", token, now, "creating_remote")
                 self._event(db, job_id, now, "lifecycle", "remote_bound")
-                return self._update(db, job_id, now, state="preparing", remote_draft_id=remote_draft_id)
+                bound: dict[str, object] = {"state": "preparing", "remote_draft_id": remote_draft_id}
+                if self._locators:
+                    bound["remote_draft_locator"] = locator
+                return self._update(db, job_id, now, **bound)
         if late or not conflict:
             raise LeaseLost("Esta execução perdeu o protocolo antes de registrar o rascunho criado.")
         raise FilingNeedsHuman("O portal devolveu um rascunho que já pertence a outro protocolo.")

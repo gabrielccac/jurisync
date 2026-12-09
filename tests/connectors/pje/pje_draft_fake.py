@@ -388,6 +388,8 @@ class FakeSession:
         )
 
     def r_tab(self, url, fields, files, action):
+        if self.draft_id not in self.server.drafts:
+            return self._reply(url, "<p>Acesso negado</p>")  # no draft open in this conversation
         self.modal, self.ctx = None, {}
         self.tab = next((tab for tab in (*self.TABS, "form") if tab in fields), None)
         return self._reply(url, self._draft_page())

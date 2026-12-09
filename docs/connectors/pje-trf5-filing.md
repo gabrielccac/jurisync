@@ -39,8 +39,11 @@ Rules the steps keep:
 - **Which draft is open.** On TRF5 1G (read-only capture, 12/2026) `update.seam?idProcesso=N` built from the ID
   opens a draft page that never names N, so a URL proves nothing. A draft is opened only by a link the portal gave:
   the Incluir answer (kept in the local checkpoint) or its Não Protocolados row, whose link carries the portal's `ca`
-  token (searched by the author's CPF). A draft bound before its author was added cannot be found that way: only the
-  local checkpoint's Incluir link reopens it; without one the job stops for a person (`needs_human`). A page that names
+  token (searched by the author's CPF). A draft bound before its author was added is not listed that way: it is
+  reopened by its *locator*, the Incluir link the core binds with the ID in the same transaction (local runs keep it
+  in the checkpoint). The core never shows the locator (not in events, progress, audit or status). The reopened page
+  must pass the same identity rules and show the reviewed classification; a missing locator, or one that fails or
+  proves nothing, stops the job for a person (`needs_human`) and never creates the draft again. A page that names
   another `idProcesso` is a mismatch; a page opened by a built URL without evidence is inconclusive; in both cases
   nothing is written. A resumed draft must also show, in its "Dados iniciais" tab (`form`), the reviewed area,
   jurisdiction and class before anything is written.

@@ -285,35 +285,52 @@ class PjeFilingAdapter:
             raise FilingNeedsHuman("A classificação do rascunho no PJe não é a do protocolo revisado.")
 
     def _draft(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> tuple[DraftRef, bool]:
-        """(the bound draft, whether this run created it). A new one is reserved right before Incluir and bound right
-        after it. A bound one is opened only by a link the portal itself gave (the local checkpoint keeps the one
-        from Incluir; otherwise Não Protocolados), and only once the page proves it is that draft."""
+        """(the bound draft, whether this run created it).
+
+        A new draft is reserved right before Incluir and bound right after it, with Incluir's own link as the job's
+        locator, in one write. A bound draft is reopened by its Não Protocolados row, found by the author's CPF (the
+        account's other drafts are never read); a draft that has no author yet is not listed that way, so it is
+        reopened by the locator. Either way the page must pass the transport's identity rules before anything is
+        written: a locator that is missing, invalid, fails or proves nothing stops the job for a person, and the
+        draft is never created again.
+        """
         remote = context.remote_draft_id
         if remote is None:
             context.emit_event("create_draft", "creating")
             draft = ClassificationStep(t).create(
-                plan.classification, reserve=context.reserve_remote_creation, bind=context.bind_remote_draft
+                plan.classification,
+                reserve=context.reserve_remote_creation,
+                bind=lambda draft_id, url: context.bind_remote_draft(draft_id, locator=url),
             )
-            remember = getattr(context, "remember_draft_url", None)
-            if callable(remember):
-                remember(draft.url)
             context.emit_event("create_draft", "item_done", item_ref="draft-01")
             t.open_draft(draft)
             return draft, True
-        known = getattr(context, "remote_draft_url", None)
-        if isinstance(known, str) and known:
-            draft = t.draft_ref(known, remote, issued=True)  # kept from Incluir: only portal links are stored
-        else:
-            # Only a search by the author's CPF: the account's other drafts are never read. A draft that has no author
-            # yet is not found that way, and without the link Incluir gave there is no safe way to reopen it.
-            draft = PendingStep(t).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
-            if draft is None:
-                raise FilingNeedsHuman(
-                    "O rascunho vinculado não aparece na busca pelo autor em Não Protocolados; confira-o no portal."
-                )
         t.bind(remote)
-        t.open_draft(draft)  # the page must name this draft before anything is written
-        return draft, False
+        draft = PendingStep(t).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
+        if draft is not None:
+            t.open_draft(draft)
+            return draft, False
+        return self._reopen_by_locator(plan, t, remote, context.remote_draft_locator), False
+
+    @staticmethod
+    def _reopen_by_locator(plan: DraftPlan, t: PjeTransport, remote: str, locator: str | None) -> DraftRef:
+        """Reopen a draft the author search cannot find by the link Incluir gave. The page must pass the identity
+        rules and show the reviewed classification (the one content a draft without an author already has); anything
+        short of that is for a person to check (a dropped connection or an expired session stays retryable)."""
+        if not locator:
+            raise FilingNeedsHuman("O rascunho vinculado não tem autor nem link guardado; confira-o no portal.")
+        try:
+            draft = t.draft_ref(locator, remote, issued=True)
+            t.open_draft(draft)
+            if remote_classification(t.open_tab(draft, "form")) != _classification_labels(plan):
+                raise DraftMismatch("The page the locator opened does not show the draft's classification")
+        except (DraftMismatch, Inconclusive):
+            raise FilingNeedsHuman("O link guardado não reabriu o rascunho vinculado; confira-o no portal.") from None
+        except RuntimeError as error:
+            if isinstance(error, SessionExpired) or is_transient(error):
+                raise
+            raise FilingNeedsHuman("O link guardado não reabriu o rascunho vinculado; confira-o no portal.") from None
+        return draft
 
     def _subjects(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext) -> None:
         total = len(plan.subjects)

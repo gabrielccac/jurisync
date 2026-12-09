@@ -42,16 +42,17 @@ class ClassificationStep:
         return self._form(classification)[2]
 
     def create(
-        self, classification: Classification, *, reserve: Callable[[], None], bind: Callable[[str], None]
+        self, classification: Classification, *, reserve: Callable[[], None], bind: Callable[[str, str], None]
     ) -> DraftRef:
-        """Press Incluir once. ``reserve`` runs right before the request; ``bind`` gets the new ID right after it,
-        before any other request. A lost answer leaves the reservation unresolved: the draft is never created twice."""
+        """Press Incluir once. ``reserve`` runs right before the request; ``bind`` gets the new ID and PJe's own link
+        to it right after it, before any other request. A lost answer leaves the reservation unresolved: the draft is
+        never created twice."""
         t = self.t
         fields, include, _ = self._form(classification)
         fields[include] = include
         reserve()
         html = t.ajax(t.register_url, fields, "_viewRoot", {}, read=False)
         draft = t.draft_ref(created_location(html), issued=True)
-        bind(draft.id)
+        bind(draft.id, draft.url)
         t.bind(draft.id)
         return draft

@@ -491,6 +491,10 @@ class PreparationContext(Protocol):
     soon as the portal returns its ID: a crash in between leaves the job ``creation_ambiguous`` for a person to
     reconcile, never a second draft. ``bind_remote_draft`` and ``record_phase_done`` always record what already happened
     in the portal; the other callbacks raise ``PreparationCancelled`` when the runner stops.
+
+    ``bind_remote_draft`` may also take an opaque ``locator`` (the portal's own link to the draft): it is kept with the
+    ID, in the same transaction, and comes back as ``remote_draft_locator`` to a run that resumes the job. It is
+    sensitive: it never reaches an event, the progress, the audit or the status.
     """
 
     @property
@@ -499,13 +503,16 @@ class PreparationContext(Protocol):
     @property
     def remote_draft_id(self) -> str | None: ...
 
+    @property
+    def remote_draft_locator(self) -> str | None: ...
+
     def completed(self, phase: str) -> str | None:
         """The fingerprint a previous run recorded for ``phase``, or None if it still has to run."""
         ...
 
     def reserve_remote_creation(self) -> None: ...
 
-    def bind_remote_draft(self, remote_draft_id: str) -> None: ...
+    def bind_remote_draft(self, remote_draft_id: str, locator: str | None = None) -> None: ...
 
     def record_phase_done(self, phase: str, fingerprint: str) -> None: ...
 
