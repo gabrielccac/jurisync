@@ -12,7 +12,7 @@ from typing import Any, cast
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.parsing import party_row, same_name, text
+from jurisync.connectors.pje.filing.parsing import party_of, same_name
 from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep, masked_cpf
 from jurisync.connectors.pje.filing.plan import Address, Author
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
@@ -189,8 +189,7 @@ class AuthorStep:
         matches = []
         for link in active.find_all("a", id=re.compile(r"gridPartesPoloAtivoEdit$")):
             row = link.find_parent("tr", class_="rich-table-row")
-            cells = row.find_all("td", recursive=False) if row is not None else []
-            parsed = party_row(text(cells[0])) if cells else None
+            parsed = party_of(row) if row is not None else None
             if parsed is not None and parsed.is_author(author.cpf, author.name):
                 matches.append(link)
         if len(matches) != 1:

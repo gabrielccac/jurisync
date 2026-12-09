@@ -51,7 +51,7 @@ class ClassificationStep:
         fields[include] = include
         reserve()
         html = t.ajax(t.register_url, fields, "_viewRoot", {}, read=False)
-        draft = t.draft_ref(created_location(html))
+        draft = t.draft_ref(created_location(html), issued=True)
         bind(draft.id)
         t.bind(draft.id)
         return draft

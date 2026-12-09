@@ -57,6 +57,7 @@ class DraftRef:
 
     id: str
     url: str
+    issued: bool = False  # the portal itself gave this link (Incluir's answer, a Não Protocolados row)
 
 
 def has_draft_flow(portal: Portal) -> bool:
@@ -99,7 +100,7 @@ class PjeTransport:
             raise DraftMismatch("PJe answered or linked outside the portal's draft pages")
         return url
 
-    def draft_ref(self, url: str, expected_id: str | None = None) -> DraftRef:
+    def draft_ref(self, url: str, expected_id: str | None = None, *, issued: bool = False) -> DraftRef:
         """A validated draft URL: ``update.seam`` of this portal with exactly one numeric ``idProcesso``."""
         absolute = urljoin(self.update_url, url)
         self.check_url(absolute)
@@ -109,7 +110,7 @@ class PjeTransport:
             raise DraftMismatch("PJe did not link a draft page with one numeric ID")
         if expected_id is not None and ids[0] != expected_id:
             raise DraftMismatch("The draft page is not the draft bound to this filing")
-        return DraftRef(ids[0], absolute)
+        return DraftRef(ids[0], absolute, issued)
 
     def bind(self, draft_id: str | None) -> None:
         self.bound = draft_id
@@ -156,15 +157,21 @@ class PjeTransport:
         return self._repeat(once)
 
     def open_draft(self, draft: DraftRef) -> str:
-        """GET the draft page and take it as open only when the page itself names that draft and no other.
+        """GET the draft page and take it as open only with evidence that it is that draft.
 
-        A URL is only a request: PJe may answer it with the conversation's previous draft or an error page, so the
-        identity comes from the answer (``parsing.draft_identity``), never from the URL that was asked for.
+        TRF5 1G (captured 12/2026) answers ``update.seam?idProcesso=N`` built from the ID alone with a draft page that
+        never names N, so the URL proves nothing. The evidence is a link the portal itself gave (Incluir's answer, the
+        draft's Não Protocolados row with its ``ca`` token), or a page that names exactly this ``idProcesso``. A page
+        that names another one is a mismatch; one opened by a built URL without any evidence is inconclusive, and in
+        both cases nothing can be written.
         """
         self.draft_ref(draft.url, draft.id)
         html = self.get(draft.url)
-        if draft_identity(html, urlsplit(self.update_url).path) != {draft.id}:
-            raise DraftMismatch("The page PJe opened does not show the draft bound to this filing")
+        shown = draft_identity(html, urlsplit(self.update_url).path)
+        if shown and shown != {draft.id}:
+            raise DraftMismatch("The page PJe opened shows another draft")
+        if not shown and not draft.issued:
+            raise Inconclusive("PJe opened a draft page that does not prove which draft it is")
         self.opened = draft.id
         return html
 

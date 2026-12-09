@@ -301,7 +301,11 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
                 found = pending.find(draft_id, cpf=author.cpf if author else None, name=author.name if author else None)
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
             known = checkpoint.get("draftUrl")
-            draft = t.draft_ref(str(known), draft_id) if known else pending.draft(draft_id, cpf=None, name=None)
+            draft = (
+                t.draft_ref(str(known), draft_id, issued=True)
+                if known
+                else pending.draft(draft_id, cpf=None, name=None)
+            )
             if draft is None:
                 raise NotFound("The draft was not found in Não Protocolados")
             if stage == "subject-options":

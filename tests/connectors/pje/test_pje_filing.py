@@ -9,16 +9,28 @@ from jurisync.connectors.pje import filing
 from jurisync.connectors.pje.filing import validate_fill_payload
 from jurisync.connectors.pje.filing.names import normalized_stem, same_stored_name, upload_name_of
 from jurisync.connectors.pje.filing.parsing import (
+    associated_codes,
+    document_listing,
+    draft_identity,
     ends_with_name,
     has_identifier,
+    party_grid,
     party_row,
     pending_page,
     priority_labels,
+    remover_action,
     same_name,
     subject_rows,
 )
 from jurisync.connectors.pje.filing.plan import claim_text
 from jurisync.connectors.pje.filing.subjects import has_subject_code
+
+FIXTURES = Path(__file__).parent / "fixtures" / "filing_trf5"
+
+
+def fixture(name):
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
 
 PAYLOAD = {
     "portal": "trf5-1g",
@@ -73,20 +85,64 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(priority_labels(unreadable), (["Idoso(a)"], False))
         self.assertIsNone(priority_labels("<p>nothing rendered</p>"))
 
-    def test_pending_rows_read_the_id_and_poles_by_column(self):
-        row = (
-            '<table id="consultaProcessoNaoProtocoladoGridList"><tr>'
-            '<td><a href="/pje/Processo/update.seam?idProcesso=4100&amp;id=4100">4100</a></td>'
-            "<td>CLASSE FICTÍCIA FULANA DE TAL X ENTE PÚBLICO</td><td></td></tr></table>"
-        )
-        page = pending_page(row, "/pje/Processo/update.seam")
-        [found] = page.rows
+    def test_the_unfiled_grid_reads_the_id_from_the_portal_link_and_the_poles_from_their_own_element(self):
+        html = fixture("nao-protocolados.html")
+        page = pending_page(html, "/pje/Processo/update.seam")
+        self.assertEqual([row.draft_id for row in page.rows], ["4100", "4101"])
         self.assertEqual(
-            (found.draft_id, found.active, found.passive), ("4100", "CLASSE FICTÍCIA FULANA DE TAL", "ENTE PÚBLICO")
+            (page.rows[0].active, page.rows[0].passive), ("FULANA FICTÍCIA DE TESTE", "ENTE PÚBLICO IMAGINÁRIO - EPI")
         )
-        other_id = row.replace(">4100</a>", ">41000</a>")
-        broken = pending_page(other_id, "/pje/Processo/update.seam")
-        self.assertEqual((broken.rows, broken.unreadable), ((), 1))
+        self.assertEqual(page.unreadable, 0)
+        # The other list's hidden datascroller is not this grid's pager: the slider after the grid is.
+        assert page.slider is not None
+        self.assertEqual(
+            (page.slider.form, page.slider.field, page.slider.action, page.slider.page, page.slider.pages),
+            ("j_id330", "j_id330:j_id331", "j_id330:j_id332", 1, 3),
+        )
+        _, _, action = remover_action(page.rows[0].row)
+        self.assertEqual((action["firstResult"], action["page"]), ("0", "1"))
+        for broken in (
+            html.replace("&amp;ca=abc123", ""),  # a link without the portal's token
+            html.replace("idProcesso=4100&amp;id=4100", "idProcesso=4100&amp;id=4109"),  # two IDs in one link
+            html.replace("FULANA FICTÍCIA DE TESTE X ", "FULANA FICTÍCIA DE TESTE "),  # poles not told apart
+        ):
+            self.assertEqual(pending_page(broken, "/pje/Processo/update.seam").unreadable, 1)
+
+    def test_party_grids_read_each_row_from_its_data_cell(self):
+        html = fixture("partes.html")
+        active = party_grid(html, "poloAtivoDatalistDiv")
+        assert active is not None
+        self.assertTrue(active.complete)  # the hidden datascroller means one page
+        author, lawyer = active.rows
+        self.assertTrue(author.is_author("12345678909", "Fulana Fictícia de Teste"))
+        self.assertTrue(lawyer.is_attorney("00000000000", "Beltrano Inventado Advogado", "PE", "12345"))
+        passive = party_grid(html, "poloPassivoDatalistDiv")
+        assert passive is not None
+        self.assertEqual((passive.rows[0].role, passive.rows[0].tax_id), ("RÉU", "00000000000000"))
+        other = party_grid(html, "outrosParticipantesDatalistDiv")
+        assert other is not None
+        self.assertTrue(other.rows[0].is_body("00000000000000", "Fiscal da Lei"))
+        visible = html.replace('j_id1790" style=" ; display: none"', 'j_id1790"')
+        self.assertFalse(party_grid(visible, "poloAtivoDatalistDiv").complete)  # pyright: ignore[reportOptionalMemberAccess]
+
+    def test_priorities_documents_and_the_draft_page_as_captured(self):
+        self.assertEqual(priority_labels(fixture("prioridades.html")), (["Juízo 100% Digital"], True))
+        listing = document_listing(fixture("informativo.html"))
+        self.assertTrue(listing.complete)
+        [row] = listing.rows
+        self.assertEqual(
+            (row.name, row.doc_type, row.description, row.remote_id, row.digest),
+            (
+                "Peticao inicial.pdf",
+                "Petição inicial",
+                "Petição inicial",
+                "900001",
+                "0123456789abcdef0123456789abcdef01234567",
+            ),
+        )
+        draft = fixture("rascunho.html")
+        self.assertEqual(draft_identity(draft, "/pje/Processo/update.seam"), set())  # nothing names the draft
+        self.assertEqual(associated_codes(draft), (["11946"], True))
 
     def test_claim_values_use_the_portal_format(self):
         self.assertEqual(claim_text(500_000), "5.000,00")

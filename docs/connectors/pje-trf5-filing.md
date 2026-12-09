@@ -36,11 +36,13 @@ Rules the steps keep:
   bound right after it, before any other request, and only if the URL is this portal's `update.seam` with one numeric
   ID. A lost answer leaves the job `creation_ambiguous` (the local checkpoint keeps `creating: true`): nothing creates
   a second draft until a person checks Não Protocolados.
-- **Which draft is open.** A draft is opened only by a link the portal gave (the Incluir answer, kept in the local
-  checkpoint, or its Não Protocolados row, searched by the author's CPF and then with no filter), never by a URL built
-  from the ID. The draft counts as open only when the page itself names that `idProcesso` (its forms and links) and no
-  other; every write on `update.seam` needs it open. A resumed draft must also show the reviewed area, jurisdiction
-  and class before anything is written.
+- **Which draft is open.** On TRF5 1G (read-only capture, 12/2026) `update.seam?idProcesso=N` built from the ID
+  opens a draft page that never names N, so a URL proves nothing. A draft is opened only by a link the portal gave:
+  the Incluir answer (kept in the local checkpoint) or its Não Protocolados row, whose link carries the portal's `ca`
+  token (searched by the author's CPF, then in the unfiltered listing the GET already shows). A page that names
+  another `idProcesso` is a mismatch; a page opened by a built URL without evidence is inconclusive; in both cases
+  nothing is written. A resumed draft must also show, in its "Dados iniciais" tab (`form`), the reviewed area,
+  jurisdiction and class before anything is written.
 - **Resume.** A full run re-reads a draft it resumes, reopens each recorded phase the draft no longer satisfies (a
   subject removed by hand, say), stops before any write on a conflict, and always ends with `verify`.
 - **Identity.** Each party row is read field by field (`NAME - [OAB UF000 -] CPF|CNPJ: number (ROLE)`): the author
@@ -48,23 +50,33 @@ Rules the steps keep:
   attorney by CPF, whole name, OAB and the ADVOGADO role; a public body by CNPJ and role. An address is reused only
   with the same CEP *and* number; a priority counts only in the priority grid. `verify` compares whole sets: an extra
   subject, party or priority is `needs_review`.
-- **Partial lists.** A data row that cannot be read, a paged grid or a count that does not match the rows read makes
-  the list inconclusive (subjects, parties, priorities, documents, Não Protocolados): the run stops resumably
-  (`portal_unavailable`) and nothing is called verified.
+- **Partial lists.** A grid is read from its own rows only (PJe nests modal tables inside the action cells): a data
+  row that cannot be read, a visible datascroller (a hidden one, `display: none`, means one page) or a count that does
+  not match the rows read makes the list inconclusive (subjects, parties, priorities, documents, Não Protocolados): the
+  run stops resumably (`portal_unavailable`) and nothing is called verified. Party rows are read from their data cell;
+  the text after the role (the party's representation) is not part of its identity.
 - **Documents.** They come from `ArtifactRef`s resolved in the filing's tenant (`core.artifacts`); the bytes checked
   are the bytes uploaded. Each is uploaded under its reviewed name (folded to ASCII, as before): that is the name in
   the case. The final names must be unique once normalized, checked before login. A listed row is an item's only by
   that name, its type and description, one row per item and one item per row, in the manifest's order; a PDF on the
   draft that the manifest lacks, a wrong type, a duplicate, a row two items claim or another order is `needs_human`.
   A round stops at the first row that fails, including a save PJe answers with HTTP 200 and a validation message, and
-  reads the list again before sending anything else. PJe shows neither the bytes, nor the pages, nor a stable document
-  ID: the name is limited evidence and `verify` records `hash_unverifiable`.
-- **Deletion.** It needs the author's CPF (the search filter) and full name. The search must be complete (every page
-  read, the rows adding up to PJe's count, no unreadable row) and list the draft exactly once, its number column
-  showing exactly the ID and its active pole ending with the author's whole name. The run then goes back to that row's
-  page and takes the row, its Remover (with its `firstResult`/`page`) and the ViewState from that one answer. Only a
-  complete new search without the draft confirms it. A guard that fails raises `FilingRejected` (nothing was sent);
-  an unconfirmed deletion leaves it uncertain.
+  reads the list again before sending anything else. The Informativo grid shows each document's Id and, in its
+  download link, a 40-hex `numeroDocumento`; its meaning is not confirmed. Bytes count as proven only when that value
+  is the SHA-1 of the document's bytes; otherwise the name is limited evidence and `verify` records
+  `hash_unverifiable`. Answers are ISO-8859-1; the client decodes by the declared charset.
+- **Não Protocolados.** The GET lists the account's drafts, 20 per page, with no result count; the pages come from a
+  `rich:inputNumberSlider` in its own form after the grid (found by structure, not by its generated ids). Columns:
+  actions (open link with `ca`, Remover), checkbox, process (class, subject, then the poles in their own element as
+  `ACTIVE X PASSIVE`), situation. The ID is not shown as text: it is the `idProcesso` (and `id`) of the row's one
+  opening link. A search is complete only when every page of the slider was read, each answer is the page asked for
+  with the same number of pages, every page before the last holds as many rows as the first and no row was unreadable.
+- **Deletion.** It needs the author's CPF (the search filter) and full name. The search must be complete and list the
+  draft exactly once, its link naming exactly the ID and its active pole being the author's whole name. The run then
+  goes back to that row's page (the Remover is indexed by the row's position on the page shown and carries that page's
+  `firstResult`/`page`) and takes the row, its Remover and the ViewState from that one answer. Only a complete new
+  search without the draft confirms it. A guard that fails raises `FilingRejected` (nothing was sent); an unconfirmed
+  deletion leaves it uncertain.
 - **No personal data in logs or events.** Events carry codes, counts and references (`doc-01`, `party-active-01`);
   logs carry exception class names. `filing-steps.json` holds the same.
 

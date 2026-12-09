@@ -10,7 +10,7 @@ import pytest
 
 from jurisync.connectors.pje.filing import run_stage
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, ListedDocument, Listing, ManifestItem
-from jurisync.connectors.pje.filing.transport import DraftMismatch, DraftRef, PjeTransport
+from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core import file_lock
 from jurisync.core.errors import InputError, PortalError
 from jurisync.core.filing import FilingRejected
@@ -115,11 +115,13 @@ def test_3_a_url_built_from_the_id_alone_is_not_trusted_to_be_the_draft(server):
     first, second = server.new_draft(), server.new_draft()
     transport = PjeTransport(TRF5, server.session(), sleep=lambda seconds: None)
     transport.bind(first.id)
-    transport.open_draft(DraftRef(first.id, link(server, first)))
+    transport.open_draft(DraftRef(first.id, link(server, first), issued=True))
     guessed = f"{transport.update_url}?idProcesso={second.id}&id={second.id}"
     transport.bind(second.id)
-    with pytest.raises(DraftMismatch):
-        transport.open_draft(DraftRef(second.id, guessed))  # PJe shows the conversation's draft, not this one
+    with pytest.raises(Inconclusive):
+        # TRF5 answers a URL built from the ID with a draft page that never names its ID: nothing proves which it is
+        transport.open_draft(DraftRef(second.id, guessed))
+    assert transport.opened is None
 
 
 def test_3_a_local_run_bound_in_one_portal_is_refused_in_another(run_dir):
@@ -161,7 +163,9 @@ def test_4_the_inspection_reads_the_remote_classification(server, artifacts, sto
     plan = adapter.plan(spec)
     with adapter.transport() as transport:
         transport.bind(remote)
-        found = adapter.inspect(plan, transport, DraftRef(remote, link(server, server.drafts[remote])), None)
+        found = adapter.inspect(
+            plan, transport, DraftRef(remote, link(server, server.drafts[remote]), issued=True), None
+        )
     assert found.status != "verified"
     assert found.areas["classification"] == "needs_review"
 
@@ -228,7 +232,7 @@ def inspect_ready(server, artifacts, store, change, **spec_options):
     with adapter.transport() as transport:
         transport.bind(remote)
         return adapter.inspect(
-            plan, transport, DraftRef(remote, link(server, server.drafts[remote])), adapter.manifest(plan)
+            plan, transport, DraftRef(remote, link(server, server.drafts[remote]), issued=True), adapter.manifest(plan)
         )
 
 
@@ -278,7 +282,7 @@ def test_8_an_attorney_row_is_not_the_author(server, artifacts):
     transport = PjeTransport(TRF5, server.session(), sleep=lambda seconds: None)
     transport.bind(draft.id)
     result = AuthorStep(transport, PartiesStep(transport)).ensure(
-        DraftRef(draft.id, link(server, draft)), Author(AUTHOR, AUTHOR_CPF)
+        DraftRef(draft.id, link(server, draft), issued=True), Author(AUTHOR, AUTHOR_CPF)
     )
     assert result["added"] is True
 
@@ -435,3 +439,40 @@ def test_a_changed_payload_reruns_only_its_phase(run_dir):
     assert server.writes()[writes:] == ["act:w_char_save"]
     [draft] = server.drafts.values()
     assert draft.claim == "7.000,00"
+
+
+# -- facts of the TRF5 capture (12/2026) ----------------------------------------------------------------------------
+
+
+def test_a_slider_page_shorter_than_the_first_makes_the_search_partial(server, artifacts):
+    from jurisync.connectors.pje.filing.pending import PendingStep
+
+    server.pending_page_size = 2
+    drafts = drafts_of_the_author(server, 5)
+    server.pending_row_override = lambda listed, row: "" if listed.id == drafts[2].id else row  # page 2 loses a row
+    transport = PjeTransport(TRF5, server.session(), sleep=lambda seconds: None)
+    found = PendingStep(transport).search(cpf=AUTHOR_CPF)
+    assert not found.complete and found.total is None
+    with pytest.raises(FilingRejected):
+        adapter_for(server, artifacts).delete(drafts[4].id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert server.remove_posts == []
+
+
+def test_the_unfiled_listing_is_read_with_no_filter_from_the_get_itself(server):
+    from jurisync.connectors.pje.filing.pending import PendingStep
+
+    server.pending_page_size = 2
+    [orphan] = [server.new_draft()]  # no author yet: a party search cannot find it
+    drafts_of_the_author(server, 3)
+    transport = PjeTransport(TRF5, server.session(), sleep=lambda seconds: None)
+    found = PendingStep(transport).search()
+    assert found.complete and orphan.id in {row.draft_id for row in found.rows}
+    assert not [action for method, _, action in server.requests if action == "act:r_pending_search"]
+
+
+def test_document_bytes_count_as_proven_only_when_the_portal_digest_is_their_sha1(server, artifacts, store):
+    server.digest_is_sha1 = True
+    status = run_to_end(runner_for(store, adapter_for(server, artifacts)), make_spec(artifacts))
+    assert status.state == "ready"
+    codes = [event.code for event in status.events]
+    assert "hash_unverifiable" not in codes and "verified" in codes

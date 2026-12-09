@@ -53,6 +53,8 @@ class ListedDocument:
     name: str
     doc_type: str
     description: str
+    remote_id: str = ""  # the document's Id column
+    digest: str = ""  # the numeroDocumento of its download link (meaning not confirmed: compared, never required)
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,7 @@ class DocumentMatch:
     extras: tuple[int, ...]  # listing rows no item claims
     ordered: bool
     complete: bool
+    proven: tuple[int, ...] = ()  # items whose row's numeroDocumento is the SHA-1 of their bytes
 
     def of(self, state: ItemState) -> list[int]:
         return [index for index, found in self.states.items() if found == state]
@@ -161,4 +164,10 @@ class DocumentManifest:
                 states[item.index] = "verified" if same else "wrong_type"
         positions = [rows[item.index] for item in self.items if item.index in rows]
         extras = tuple(i for i in range(len(listing.rows)) if i not in claims)
-        return DocumentMatch(states, rows, extras, positions == sorted(positions), listing.complete)
+        proven = tuple(
+            item.index
+            for item in self.items
+            if states[item.index] == "verified"
+            and listing.rows[rows[item.index]].digest == hashlib.sha1(item.content, usedforsecurity=False).hexdigest()
+        )
+        return DocumentMatch(states, rows, extras, positions == sorted(positions), listing.complete, proven)

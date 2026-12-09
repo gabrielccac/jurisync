@@ -23,10 +23,14 @@ TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 EMPTY = re.compile(r"nenhum\s+(?:registro|resultado|processo)\s+encontrado", re.I)
 AUTHOR_ROLES = frozenset({"AUTOR", "AUTORA", "REQUERENTE", "EXEQUENTE", "IMPETRANTE", "RECLAMANTE"})
 ATTORNEY_ROLES = frozenset({"ADVOGADO", "ADVOGADA"})
+# "NAME - CPF: 000.000.000-00 (AUTOR)", "NAME - OAB PE12345 - CPF: ... (ADVOGADO)", "INSTITUTO ... - INSS - CNPJ: ...
+# (RÉU) Procuradoria ... (xxx/xxx)": the role is the first parenthesis after the number; what follows is the party's
+# representation, not part of its identity (TRF5 1G, captured 12/2026).
 PARTY_ROW = re.compile(
     r"^(?P<name>.+?)\s+-\s+(?:OAB\s*(?P<uf>[A-Z]{2})\s*(?P<oab>\d+)\s+-\s+)?(?P<kind>CPF|CNPJ):\s*(?P<doc>[\d./\-]+)"
-    r"\s*\((?P<role>[^()]+)\)$"
+    r"\s*\((?P<role>[^()]+)\)(?:\s+.*)?$"
 )
+PAGE_SIZE = 20  # rows per page of Não Protocolados (TRF5 1G)
 
 
 def normalized(value: str) -> str:
@@ -78,8 +82,31 @@ def action_in_form(html: str, form_id: str, action_suffix: str) -> Tag:
 
 
 def data_rows(table: Any) -> list[Any]:
-    """The rows of a grid that hold data (``<td>`` cells), header rows aside."""
-    return [row for row in table.find_all("tr") if row.find("td", recursive=False) is not None]
+    """The rows of a grid that hold data (``<td>`` cells): its own rows only, never those of a table nested in a cell
+    (PJe renders modals and toolbars inside the cells), and without its header and footer rows."""
+    rows = []
+    for row in table.find_all("tr"):
+        if row.find_parent("table") is not table or row.find("td", recursive=False) is None:
+            continue
+        if (
+            row.find_parent(["thead", "tfoot"]) is not None
+            and row.find_parent(["thead", "tfoot"]).find_parent("table") is table
+        ):
+            continue
+        classes = row.get("class") or []
+        if "rich-table-footer" in classes or "rich-table-subheader" in classes or "rich-table-header" in classes:
+            continue
+        rows.append(row)
+    return rows
+
+
+def last_text(row: Any) -> str:
+    """The text of the row's last cell that has any (the grids put actions first and the data after)."""
+    for cell in reversed(row.find_all("td", recursive=False)):
+        value = text(cell)
+        if value:
+            return value
+    return ""
 
 
 # -- paging ----------------------------------------------------------------------------------------------------
@@ -92,26 +119,59 @@ class Pager:
     empty: bool = False  # the page says, in so many words, that nothing was found
 
 
+def hidden(node: Any) -> bool:
+    return bool(re.search(r"display\s*:\s*none", str(node.get("style") or ""), re.I))
+
+
 def pager(html: str, near: str | None = None) -> Pager:
-    """The datascroller, the result count and the explicit "nothing found" of a page (near ``near`` when given)."""
+    """The visible datascroller, the result count and the explicit "nothing found" of a grid (the ``near`` table and
+    its own footer). A datascroller PJe renders hidden (``display: none``) is a grid that fits one page."""
     soup = BeautifulSoup(html, "html.parser")
     scope: Any = soup
     if near is not None:
         node = soup.find(id=near)
-        scope = (node.find_parent("form") or node.parent if node is not None else soup) or soup
+        scope = node if node is not None else soup
     scroller = None
     for element in scope.find_all(class_=re.compile(r"\brich-datascr\b")):
-        found = element.get("id")
-        if found:
-            scroller = str(found)
+        if element.get("id") and not hidden(element):
+            scroller = str(element["id"])
             break
-    if scroller is None:
-        script = next((s.get_text() for s in scope.find_all("script") if "Datascroller" in s.get_text()), "")
-        match = re.search(r"Datascroller\(\s*['\"]([^'\"]+)['\"]", script)
-        scroller = match.group(1) if match else None
     content = text(scope)
     count = TOTAL.search(content)
     return Pager(scroller, int(count.group(1)) if count else None, bool(EMPTY.search(content)))
+
+
+@dataclass(frozen=True)
+class Slider:
+    """The page slider of Não Protocolados: a ``rich:inputNumberSlider`` in its own form after the grid."""
+
+    form: str
+    field: str  # the input that holds the page number
+    action: str  # the A4J component its change submits
+    page: int
+    pages: int
+
+
+def page_slider(html: str, grid_id: str) -> Slider | None:
+    """The first page slider after the grid, found by structure (``rich-inslider``), not by its generated ids."""
+    soup = BeautifulSoup(html, "html.parser")
+    grid = soup.find(id=grid_id)
+    if grid is None:
+        return None
+    table = grid.find_next("table", class_=re.compile(r"\brich-inslider\b"))
+    if table is None:
+        return None
+    form = table.find_parent("form")
+    script = next((s.get_text() for s in table.find_all("script") if "Richfaces.Slider" in s.get_text()), "").replace(
+        "\\'", "'"
+    )
+    numbers = dict(re.findall(r"'(minValue|maxValue|sliderValue)':'(\d+)'", script))
+    action = re.search(r"'similarityGroupingId':'([^']+)'", script)
+    field = table.find("input", class_=re.compile(r"rich-inslider-field"))
+    if form is None or not form.get("id") or field is None or not action or "maxValue" not in numbers:
+        raise RuntimeError("PJe rendered a page slider this client cannot read")
+    page = int(numbers.get("sliderValue") or str(field.get("value") or "") or 1)
+    return Slider(str(form["id"]), str(field["name"]), action.group(1), page, int(numbers["maxValue"]))
 
 
 # -- the draft page --------------------------------------------------------------------------------------------
@@ -211,7 +271,7 @@ class PartyRow:
 @dataclass(frozen=True)
 class PartyGrid:
     rows: tuple[PartyRow, ...]
-    complete: bool  # no unreadable row and no pager
+    complete: bool  # no unreadable row and no visible pager
 
 
 def party_row(value: str) -> PartyRow | None:
@@ -222,21 +282,29 @@ def party_row(value: str) -> PartyRow | None:
     return PartyRow(match["name"].strip(), digits(match["doc"]), " ".join(match["role"].upper().split()), oab)
 
 
+def party_of(row: Any) -> PartyRow | None:
+    """A party grid row read from its data cell (the last one; the first holds its actions)."""
+    return party_row(last_text(row))
+
+
 def party_grid(html: str, panel_id: str) -> PartyGrid | None:
-    """The rows of one pole's panel, each read from its own fields; None if the panel is not rendered."""
+    """The rows of one pole's grid (``gridPartes…List`` in the panel), each read from its own fields; None if the
+    panel is not rendered."""
     soup = BeautifulSoup(html, "html.parser")
     panel = soup.find(id=panel_id)
     if panel is None:
         return None
+    grids = panel.find_all("table", id=re.compile(r"^gridPartes\w*List$"))
+    grid = grids[0] if len(grids) == 1 else panel
     rows, unreadable = [], 0
-    for row in data_rows(panel):
-        cells = row.find_all("td", recursive=False)
-        found = party_row(text(cells[0])) if cells else None
+    for row in data_rows(grid) if grid is not panel else panel.find_all("tr", class_="rich-table-row"):
+        found = party_of(row)
         if found is None:
             unreadable += 1
         else:
             rows.append(found)
-    return PartyGrid(tuple(rows), not unreadable and pager(str(panel)).scroller is None)
+    paged = pager(str(grid)).scroller is not None
+    return PartyGrid(tuple(rows), not unreadable and not paged and len(grids) <= 1)
 
 
 # -- characteristics -------------------------------------------------------------------------------------------
@@ -251,8 +319,7 @@ def priority_labels(html: str) -> tuple[list[str], bool] | None:
         return None if soup.find("form", id="formAddPrioridadeProcesso") is None else ([], True)
     labels, unreadable = [], 0
     for row in data_rows(grid):
-        cells = row.find_all("td", recursive=False)
-        label = text(cells[0]) if cells else ""
+        label = last_text(row)  # the first cell holds the remove action
         if label:
             labels.append(label)
         else:
@@ -277,7 +344,10 @@ def document_listing(html: str) -> Listing:
             unreadable += 1
             continue
         name = re.sub(r"\s*\([^)]*\)$", "", cast(str, link["title"])).strip()
-        rows.append(ListedDocument(name, text(cells[7]), text(cells[6])))
+        query = parse_qs(urlsplit(str(link.get("href") or "")).query)
+        remote_id = digits(text(cells[0]))
+        digest = (query.get("numeroDocumento") or [""])[0].lower()
+        rows.append(ListedDocument(name, text(cells[7]), text(cells[6]), remote_id, digest))
     paged = pager(html, "processoDocumentoGridList")
     complete = not unreadable and paged.scroller is None and (paged.total is None or paged.total == len(rows))
     return Listing(tuple(rows), complete)
@@ -302,8 +372,8 @@ def refused(html: str) -> bool:
 @dataclass(frozen=True)
 class PendingRow:
     draft_id: str
-    href: str  # the row's own opening link, as PJe wrote it (the caller checks it against the portal)
-    active: str  # the active pole as the row shows it
+    href: str  # the row's own opening link (with the portal's ``ca`` token), as PJe wrote it
+    active: str  # the active pole as the row shows it, in its own element
     passive: str
     summary: str
     row: Any  # the parsed <tr>, for its actions
@@ -312,15 +382,18 @@ class PendingRow:
 @dataclass(frozen=True)
 class PendingPage:
     rows: tuple[PendingRow, ...]
-    unreadable: int  # data rows whose ID, link or parties could not be told apart
-    pager: Pager
+    unreadable: int  # data rows whose link, ID or parties could not be told apart
+    slider: Slider | None  # None: the results fit one page
+    grid: bool  # the grid itself was rendered (with no rows: positive evidence of an empty page)
 
 
 def pending_page(html: str, update_path: str) -> PendingPage:
-    """Each row of the Não Protocolados grid, read column by column, and what could not be read.
+    """Each row of the Não Protocolados grid and what could not be read.
 
-    The ID is the one of the row's opening link, and the cell of that link must show it; the parties are the one cell
-    that separates the poles with `` X ``.
+    TRF5 1G (captured 12/2026): the columns are actions (open link and Remover), a checkbox, the process (class in
+    ``<b>``, subject in ``<h6>``, the poles in their own ``<div>`` as ``ACTIVE X PASSIVE``) and the situation. The draft
+    ID is not shown as text: it is the ``idProcesso`` (and ``id``) of the row's one opening link, which carries the
+    portal's ``ca`` token. There is no result count; pages come from the slider after the grid.
     """
     soup = BeautifulSoup(html, "html.parser")
     table = soup.find(id="consultaProcessoNaoProtocoladoGridList")
@@ -333,30 +406,27 @@ def pending_page(html: str, update_path: str) -> PendingPage:
             unreadable += 1
         else:
             found.append(parsed)
-    return PendingPage(tuple(found), unreadable, pager(html, "consultaProcessoNaoProtocoladoGridList"))
+    return PendingPage(tuple(found), unreadable, page_slider(html, "consultaProcessoNaoProtocoladoGridList"), True)
 
 
 def _pending_row(row: Any, update_path: str) -> PendingRow | None:
-    links = [
-        link
-        for link in row.find_all("a", href=True)
-        if urlsplit(cast(str, link["href"])).path == update_path
-        and parse_qs(urlsplit(cast(str, link["href"])).query).get("idProcesso")
+    links = [link for link in row.find_all("a", href=True) if urlsplit(cast(str, link["href"])).path == update_path]
+    if len(links) != 1:
+        return None
+    query = parse_qs(urlsplit(cast(str, links[0]["href"])).query)
+    ids, others, tokens = query.get("idProcesso", []), query.get("id", []), query.get("ca", [])
+    if len(ids) != 1 or not ids[0].isdigit() or others not in ([], ids) or len(tokens) != 1 or not tokens[0]:
+        return None
+    poles = [
+        node
+        for node in row.find_all(["div", "span", "td"])
+        if node.find(["div", "td"]) is None and len(re.findall(r"\sX\s", f" {text(node)} ")) == 1
     ]
-    ids = {tuple(parse_qs(urlsplit(cast(str, link["href"])).query).get("idProcesso", [])) for link in links}
-    if len(ids) != 1 or len(next(iter(ids))) != 1 or not next(iter(ids))[0].isdigit():
+    if len(poles) != 1:
         return None
-    draft_id = next(iter(ids))[0]
-    cells = row.find_all("td", recursive=False)
-    id_cells = [cell for cell in cells if any(link in cell.find_all("a") for link in links)]
-    if len(id_cells) != 1 or digits(text(id_cells[0])) != draft_id:
-        return None
-    party_cells = [cell for cell in cells if len(re.findall(r"\sX\s", f" {text(cell)} ")) == 1]
-    if len(party_cells) != 1:
-        return None
-    summary = text(party_cells[0])
+    summary = text(poles[0])
     active, passive = re.split(r"\sX\s", f" {summary} ", maxsplit=1)
-    return PendingRow(draft_id, cast(str, links[0]["href"]), active.strip(), passive.strip(), summary, row)
+    return PendingRow(ids[0], cast(str, links[0]["href"]), active.strip(), passive.strip(), text(row), row)
 
 
 def remover_action(row: Any) -> tuple[Any, str, dict[str, str]]:

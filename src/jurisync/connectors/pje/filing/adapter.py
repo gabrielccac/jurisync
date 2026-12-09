@@ -278,7 +278,7 @@ class PjeFilingAdapter:
 
     def _check_classification(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef) -> None:
         """A draft bound before this run must show the reviewed area, jurisdiction and class before any write."""
-        shown = remote_classification(t.open_draft(draft))
+        shown = remote_classification(t.open_tab(draft, "form"))  # the "Dados iniciais" tab
         if shown is None:
             raise Inconclusive("PJe did not show the draft's classification")
         if shown != _classification_labels(plan):
@@ -302,7 +302,7 @@ class PjeFilingAdapter:
             return draft, True
         known = getattr(context, "remote_draft_url", None)
         if isinstance(known, str) and known:
-            draft = t.draft_ref(known, remote)
+            draft = t.draft_ref(known, remote, issued=True)  # kept from Incluir: only portal links are stored
         else:
             pending = PendingStep(t)
             draft = None
@@ -445,7 +445,7 @@ class PjeFilingAdapter:
             listed = "inconclusive"
         except DraftMismatch:
             listed = "needs_review"
-        shown = remote_classification(t.open_draft(draft))
+        shown = remote_classification(t.open_tab(draft, "form"))
         classification: Status = (
             "inconclusive" if shown is None else "verified" if shown == _classification_labels(plan) else "needs_review"
         )
@@ -537,8 +537,9 @@ class PjeFilingAdapter:
         if found.status != "verified":
             context.emit_event("verify", "mismatch", status="failed", error_code="filing_needs_human")
             raise FilingNeedsHuman("O rascunho no PJe não confere com o protocolo revisado.")
-        if manifest is not None:
-            # Name, type, description, count and order were proven; the bytes and pages PJe holds were not.
+        if manifest is not None and (found.match is None or len(found.match.proven) < len(manifest.items)):
+            # Name, type, description, count and order were proven; the bytes and pages PJe holds were not (unless
+            # its numeroDocumento matched every document's SHA-1, a meaning not confirmed on the live portal).
             context.emit_event("verify", "hash_unverifiable", status="warning")
         context.emit_event("verify", "verified")
 

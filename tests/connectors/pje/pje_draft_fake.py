@@ -1,5 +1,10 @@
 """An offline PJe that speaks the draft pages' JSF/A4J protocol, for the filing adapter's tests.
 
+Its pages follow the TRF5 1G draft pages as captured (12/2026, read-only, anonymized): Não Protocolados lists the
+account's drafts on the GET, 20 per page, with no count and a page slider after the grid; each row's only link carries
+the ``ca`` token and the ID is not shown as text; the draft page never names its ``idProcesso``; party grids and the
+Informativo have their real columns; answers are ISO-8859-1.
+
 It is strict where the real portal may be lenient: every postback must carry the ViewState of the last answer (an older
 one gets HTTP 500 and is counted in ``stale``), a session can expire in the middle of a phase (the login page comes
 back), an answer can be lost after PJe acted on the request, and the Não Protocolados and document grids can be paged.
@@ -7,6 +12,7 @@ back), an answer can be lost after PJe acted on the request, and the Não Protoc
 Every person, CPF, CNPJ and file here is invented.
 """
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -96,7 +102,7 @@ class FakePortal:
         self.removed: list[str] = []
         self.requests: list[tuple[str, str, str | None]] = []  # (method, path, action)
         self.faults: list[dict] = []
-        self.pending_page_size = 10
+        self.pending_page_size = 20
         self.document_page_size = 0  # 0: never paged
         self.refuse_bytes: set[str] = set()
         self.sessions = []
@@ -110,6 +116,7 @@ class FakePortal:
         self.remove_posts: list[dict] = []  # firstResult/page/position of each Remover received
         self.document_extra_rows = ""  # raw <tr> rows added to the Informativo grid
         self.subject_extra_rows = ""  # raw <tr> rows added to the draft's subject grid
+        self.digest_is_sha1 = False  # numeroDocumento = SHA-1 of the bytes (a meaning not confirmed on TRF5)
         self.invalid_rows: list[str] = []  # a row save whose file name has one of these answers 200 with an error, once
 
     def session(self):
@@ -157,6 +164,7 @@ class FakeSession:
         self.pending_main = None
         self.search = None
         self.page, self.page_rows = 1, []
+        self.tab = None
         self.closed = False
 
     def close(self):
@@ -176,9 +184,9 @@ class FakeSession:
         return SimpleNamespace(
             status_code=status,
             url=url,
-            content=html.encode("utf-8"),
+            content=html.encode("iso-8859-1", errors="xmlcharrefreplace"),
             text=html,
-            headers={"Content-Type": "text/html; charset=UTF-8"},
+            headers={"Content-Type": "text/html; charset=ISO-8859-1"},
         )
 
     def _login_page(self, url):
@@ -193,7 +201,7 @@ class FakeSession:
         self.server.requests.append(("GET", path, None))
         if self.expired:
             return self._login_page(url)
-        self.modal, self.ctx, self.rows = None, {}, {}
+        self.modal, self.ctx, self.rows, self.tab = None, {}, {}, None
         if path == "Processo/cadastrar.seam":
             return self._reply(url, self._register_page())
         if path == "Processo/update.seam":
@@ -208,8 +216,8 @@ class FakeSession:
             self.draft_id = ids[0]
             return self._reply(url, self._draft_page())
         if path == "Processo/ConsultaProcessoNaoProtocolado/listView.seam":
-            self.search = None
-            return self._reply(url, self._pending_page())
+            self.search = list(self.server.drafts.values())  # the GET already lists every draft of the account
+            return self._render_search(url, 1)
         return self._reply(url, "", status=404)
 
     def post(self, url, data=None, headers=None, **kwargs):
@@ -271,9 +279,8 @@ class FakeSession:
         "processoTrfForm:incluiProcessoButton": "act:w_incluir",
         "jsonProcessoDocumento": "act:w_register_rows",
         "carregaProtocolarDocumentoBean": "act:w_main_meta",
-        "pagerForm:scroller": "act:r_pending_page",
     }
-    TABS = ("tabPartes", "novoAnexo", "informativo", "processoPrioridadeProcesso")
+    TABS = ("tabPartes", "novoAnexo", "informativo", "processoPrioridadeProcesso", "form")
 
     @classmethod
     def _action(cls, path, fields):
@@ -352,7 +359,9 @@ class FakeSession:
 
     def _identity_html(self):
         draft = self.draft
-        action = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;ca={draft.token}"
+        if self.tab != "form":
+            return ""  # the "Dados iniciais" tab; the page never names the draft's idProcesso
+        action = f"{self.server.root}Processo/update.seam"
         combos = (
             ("areaDireitoCombo", AREAS, "area"),
             ("jurisdicaoCombo", JURISDICTIONS, "jurisdiction"),
@@ -380,6 +389,7 @@ class FakeSession:
 
     def r_tab(self, url, fields, files, action):
         self.modal, self.ctx = None, {}
+        self.tab = next((tab for tab in (*self.TABS, "form") if tab in fields), None)
         return self._reply(url, self._draft_page())
 
     def _page(self, url):
@@ -389,7 +399,7 @@ class FakeSession:
 
     def _subjects_html(self):
         rows = "".join(
-            f"<tr><td></td><td>{code}</td><td>{self.server.subjects[code]}</td><td>Não</td></tr>"
+            f'<tr class="rich-table-row"><td></td><td>{code}</td><td></td><td>{self.server.subjects[code]}</td><td>Não</td></tr>'
             for code in self.draft.subjects
         )
         results = ""
@@ -430,41 +440,61 @@ class FakeSession:
 
     # parties
 
+    PARTY_TOOLBAR = (
+        '<table class="rich-table"><tr><td>Nome da parte</td></tr><tr><td>Número do processo</td></tr></table>'
+    )
+
+    def _party_grid(self, panel, grid, rows):
+        """A pole as PJe renders it: its toolbar form, then the grid, whose first cell holds actions and a nested
+        table, the second the party, and a footer with a datascroller hidden while it fits one page."""
+        body = "".join(
+            f'<tr class="rich-table-row"><td class="rich-table-cell table-toolbar">{self.PARTY_TOOLBAR}{actions}</td>'
+            f'<td class="rich-table-cell">{label}</td></tr>'
+            for label, actions in rows
+        )
+        return (
+            f'<table id="{grid}"><thead><tr class="rich-table-subheader"><th></th><th>Parte</th></tr></thead>'
+            f'<tfoot><tr class="rich-table-footer"><td colspan="2"><form id="{grid}:pg">'
+            f'<div class="rich-datascr" id="{grid}:pg:ds" style=" ; display: none"></div></form></td></tr></tfoot>'
+            f"<tbody>{body}</tbody></table>"
+        )
+
     def _parties_html(self):
         active = []
         for index, party in enumerate(self.draft.active):
             if party["kind"] == "author":
-                edit = f'<a id="fAtivo:{index}:gridPartesPoloAtivoEdit" onclick="{a4j("act:r_party_edit:" + party["cpf"], "fAtivo")}">e</a>'
-                active.append(
-                    f'<tr class="rich-table-row"><td>{party["name"]} - CPF: {cpf_text(party["cpf"])} (AUTOR)</td>'
-                    f"<td>{edit}</td></tr>"
+                edit = (
+                    f'<form id="fAtivo{index}"><input type="hidden" name="fAtivo{index}" value="fAtivo{index}"/>'
+                    f'<a id="gridPartesPoloAtivoList:{index}:x:gridPartesPoloAtivoEdit" '
+                    f'onclick="{a4j("act:r_party_edit:" + party["cpf"], f"fAtivo{index}")}">e</a></form>'
                 )
+                active.append((f"{party['name']} - CPF: {cpf_text(party['cpf'])} (AUTOR)", edit))
             else:
-                active.append(
-                    f'<tr class="rich-table-row"><td>{party["name"]} - {party["oab"]} - CPF: {cpf_text(party["cpf"])}'
-                    " (ADVOGADO)</td></tr>"
-                )
-        passive = "".join(
-            f'<tr class="rich-table-row"><td>{body["name"]} - CNPJ: {cnpj_text(body["cnpj"])} (RÉU)</td></tr>'
+                label = f"{party['name']} - {party['oab']} - CPF: {cpf_text(party['cpf'])} (ADVOGADO)"
+                active.append((label, ""))
+        passive = [
+            (f"{body['name']} - CNPJ: {cnpj_text(body['cnpj'])} (RÉU) Procuradoria Fictícia (PF/PE)", "")
             for body in self.draft.passive
-        )
-        others = "".join(
-            f'<tr class="rich-table-row"><td>{body["name"]} - CNPJ: {cnpj_text(body["cnpj"])} ({body["role"]})</td></tr>'
-            for body in self.draft.others
-        )
+        ]
+        others = [
+            (f"{body['name']} - CNPJ: {cnpj_text(body['cnpj'])} ({body['role']})", "") for body in self.draft.others
+        ]
         return (
-            f'<div id="poloAtivoDatalistDiv"><form id="fAtivo"><input type="hidden" name="fAtivo" value="fAtivo"/>'
-            f"<table>{''.join(active)}</table></form></div>"
-            f'<div id="poloPassivoDatalistDiv"><table>{passive}</table></div>'
-            f'<div id="outrosParticipantesDatalistDiv"><table>{others}</table></div>'
+            '<div id="poloAtivoDatalistDiv">'
             '<form id="formVincularPoloAtivo"><input type="hidden" name="formVincularPoloAtivo" value="formVincularPoloAtivo"/>'
-            f'<a onclick="{a4j("formVincularPoloAtivo:act:r_add_author", "formVincularPoloAtivo")}"><span id="addParteA">+</span></a>'
-            f'<a onclick="{a4j("formVincularPoloAtivo:supResetarVincRepPA", "formVincularPoloAtivo")}">r</a></form>'
+            f'<table><tr><td onclick="{a4j("formVincularPoloAtivo:act:r_add_author", "formVincularPoloAtivo")}">'
+            '<span id="addParteA">+</span></td>'
+            f'<td onclick="{a4j("formVincularPoloAtivo:supResetarVincRepPA", "formVincularPoloAtivo")}">r</td></tr></table></form>'
+            f"{self._party_grid('poloAtivoDatalistDiv', 'gridPartesPoloAtivoList', active)}</div>"
+            '<div id="poloPassivoDatalistDiv">'
             '<form id="formVincularPoloPassivo"><input type="hidden" name="formVincularPoloPassivo" value="formVincularPoloPassivo"/>'
             f'<a onclick="{a4j("formVincularPoloPassivo:supResetarVincPartePP", "formVincularPoloPassivo")}">p</a></form>'
+            f"{self._party_grid('poloPassivoDatalistDiv', 'gridPartesPoloPassivoList', passive)}</div>"
+            '<div id="outrosParticipantesDatalistDiv">'
             '<form id="formVincularOutrosParticipantes"><input type="hidden" name="formVincularOutrosParticipantes" '
             'value="formVincularOutrosParticipantes"/>'
             f'<a onclick="{a4j("formVincularOutrosParticipantes:supResetarVincParteOP", "formVincularOutrosParticipantes")}">o</a></form>'
+            f"{self._party_grid('outrosParticipantesDatalistDiv', 'gridPartesOutrosParticipantesList', others)}</div>"
         )
 
     def _modal_html(self):
@@ -740,7 +770,10 @@ class FakeSession:
                 for i, v in enumerate(("true", "false"))
             )
 
-        grid = "".join(f"<tr><td>{label}</td><td></td></tr>" for label in draft.priorities)
+        grid = '<tr class="rich-table-subheader"><th></th><th>Prioridade do Processo</th></tr>' + "".join(
+            f'<tr class="rich-table-row"><td><a title="Remover">x</a></td><td>{label}</td></tr>'
+            for label in draft.priorities
+        )
         return (
             '<form id="formAdicionarCaracteristicasProcesso">'
             + radio("justicaGratuitaSelectOneRadio", draft.legal_aid)
@@ -805,15 +838,30 @@ class FakeSession:
         documents = self.draft.documents
         size = self.server.document_page_size
         shown = documents[:size] if size else documents
-        rows = "".join(
-            "<tr>" + "<td></td>" * 5 + f'<td><a title="{d["name"]} ({len(d["content"]) // 1024 + 1} KB)">abrir</a></td>'
-            f"<td>{d['description']}</td><td>{d['type']}</td></tr>"
-            for d in shown
-        )
+        rows = ""
+        for number, d in enumerate(shown, 1):
+            digest = (
+                hashlib.sha1(d["content"], usedforsecurity=False).hexdigest()
+                if self.server.digest_is_sha1
+                else f"{(int(self.draft.id) * 977 + number):040x}"
+            )
+            link = (
+                f"{self.server.root}Processo/update.seam?idBin={700000 + number}&amp;numeroDocumento={digest}"
+                f"&amp;nomeArqProcDocBin={d['name']}"
+            )
+            rows += (
+                f'<tr class="rich-table-row"><td>{800000 + number}</td><td></td><td></td><td>1º Grau</td><td></td>'
+                f'<td><a href="{link}" title="{d["name"]} ({len(d["content"]) // 1024 + 1},00 KB)">abrir</a></td>'
+                f"<td>{d['description']}</td><td>{d['type']}</td><td></td><td></td><td></td></tr>"
+            )
         pager = '<div class="rich-datascr" id="dsDocs"></div>' if size and len(documents) > size else ""
-        header = "<thead><tr>" + "<th>c</th>" * 8 + "</tr></thead>"
+        header = '<thead><tr class="rich-table-subheader">' + "<th>c</th>" * 11 + "</tr></thead>"
         extra = self.server.document_extra_rows
-        return f'<form id="fDocs"><table id="processoDocumentoGridList">{header}<tbody>{rows}{extra}</tbody></table>{pager}</form>'
+        footer = f'<tfoot><tr class="rich-table-footer"><td colspan="11">{pager}</td></tr></tfoot>'
+        return (
+            f'<form id="fDocs"><table id="processoDocumentoGridList">{header}{footer}<tbody>{rows}{extra}</tbody>'
+            "</table></form>"
+        )
 
     def r_pdf_mode(self, url, fields, files, action):
         return self._page(url)
@@ -895,25 +943,42 @@ class FakeSession:
 
     # Não Protocolados
 
-    def _pending_page(self, rows_html="", count=None, paged=False):
+    def _pending_page(self, rows_html="", pages=1, page=1):
         form = "consultaProcessoNaoProtocoladoForm"
         search = (
-            f'<form id="{form}"><input name="{form}:nomeParteDecoration:nomeParte"/>'
-            f'<input name="{form}:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF"/>'
-            f'<input type="radio" name="{form}:numeroCPFCNPJRadioCPFCNPJ" value="true"/>'
-            f'<input type="radio" name="{form}:numeroCPFCNPJRadioCPFCNPJ" value="false"/>'
+            f'<form id="{form}"><input name="{form}:nomeParte:nomeParteDecoration:nomeParte"/>'
+            f'<input type="radio" name="{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:j_id217" value="false"/>'
+            f'<input type="radio" name="{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:j_id217" value="true"/>'
+            f'<input name="{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF"/>'
             f'<input type="button" name="{form}:consulta" onclick="{a4j("act:r_pending_search", form)}"/></form>'
         )
-        count_html = f"<span>{count} resultados encontrados</span>" if count is not None else ""
-        pager = (
-            '<form id="pagerForm"><input type="hidden" name="pagerForm" value="pagerForm"/>'
-            '<div class="rich-datascr" id="pagerForm:scroller"></div></form>'
-            if paged
-            else ""
+        # Another list's datascroller, hidden, as on the real page: it is not this grid's pager.
+        other = (
+            '<form id="j_id166"><div class="rich-datascr" id="j_id166:outraLista:idPaginador" style=" ; display: none">'
+            "</div></form>"
+        )
+        slider = ""
+        if pages > 1:
+            change = (
+                "'A4J.AJAX.Submit('pg',event,{'similarityGroupingId':'pg:act:r_pending_page',"
+                "'parameters':{'pg:act:r_pending_page':'pg:act:r_pending_page'}} )'"
+            )
+            numbers = f"'minValue':'1','maxValue':'{pages}','sliderValue':'{page}'"
+            script = 'new Richfaces.Slider("pg:slider",{' + numbers + ",'onchange':" + change + "} )"
+            slider = (
+                '<form id="pg"><table class="rich-inslider rich-slider" id="pg:slider"><tr>'
+                f'<td class="rich-inslider-left-num">1</td><td class="rich-inslider-right-num">{pages}</td>'
+                f'<td><input class="rich-inslider-field-right rich-inslider-field" name="pg:slider" value="{page}"/></td>'
+                f'<td><script type="text/javascript">{script}</script></td></tr></table>'
+                '<input type="hidden" name="pg" value="pg"/></form>'
+            )
+        header = (
+            '<thead><tr class="rich-table-subheader"><th></th><th>Todos</th><th>Processo</th><th>Situação</th></tr>'
+            '</thead><tfoot><tr class="rich-table-footer"><td colspan="4"></td></tr></tfoot>'
         )
         return (
-            f'{search}<div id="gridArea"><table id="consultaProcessoNaoProtocoladoGridList">{rows_html}</table>'
-            f"{count_html}{pager}</div>"
+            f'{search}{other}<table id="consultaProcessoNaoProtocoladoGridList">{header}<tbody>{rows_html}</tbody>'
+            f"</table>{slider}"
         )
 
     def _pending_row(self, position, page, draft):
@@ -922,13 +987,21 @@ class FakeSession:
         size = self.server.pending_page_size
         form = f"consultaProcessoNaoProtocoladoGridList:{position}:f"
         key = f"consultaProcessoNaoProtocoladoGridList:{position}:act:w_remove"
-        remover = a4j(key, form, f",'parameters':{{'{key}':'{key}','firstResult':{(page - 1) * size},'page':{page}}}")
-        link = f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;id={draft.id}&amp;ca={draft.token}"
+        remover = a4j(key, form, f",'parameters':{{'firstResult':{(page - 1) * size},'{key}':'{key}','page':{page}}}")
+        link = (
+            f"{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;id={draft.id}&amp;tab=form"
+            f"&amp;ca={draft.token}&amp;cid=1"
+        )
         row = (
-            f'<tr><td><a href="{link}">{draft.id}</a></td>'
-            f"<td>PROCEDIMENTO FICTÍCIO {author['name']} X {passive}</td>"
-            f'<td><form id="{form}"><input type="hidden" name="{form}" value="{form}"/>'
-            f'<a title="Remover" onclick="{remover}"></a></form></td></tr>'
+            f'<tr class="rich-table-row"><td class="rich-table-cell table-toolbar"><form id="{form}"><div>'
+            f'<a href="{link}" title="Abrir"><i class="fa fa-pencil"></i></a>'
+            f'<a href="#" title="Remover" onclick="if (!confirm(\'Deseja realmente excluir o processo?\')) return false;;'
+            f'{remover};return false;"><i class="fa fa-trash-o"></i></a></div>'
+            f'<input type="hidden" name="{form}" value="{form}"/></form></td>'
+            '<td class="rich-table-cell"><input type="checkbox"/></td>'
+            '<td class="rich-table-cell"><span><div class="col-sm-12"><div><b>PROCEDIMENTO FICTÍCIO (000)</b>'
+            f"<h6>Benefício Fictício</h6><h6></h6><div>{author['name']} X {passive}</div></div></div></span></td>"
+            '<td class="rich-table-cell"></td></tr>'
         )
         if self.server.pending_row_override is not None:
             row = self.server.pending_row_override(draft, row)
@@ -936,17 +1009,16 @@ class FakeSession:
 
     def _render_search(self, url, page):
         found, size = self.search, self.server.pending_page_size
+        pages = max(1, -(-len(found) // size))
         shown = found[(page - 1) * size : page * size]
         self.page, self.page_rows = page, shown  # the Remover acts on a row of the page on screen, by position
         rows = "".join(self._pending_row(i, page, draft) for i, draft in enumerate(shown))
-        count = len(found) if self.server.pending_count_shown else None
-        body = self._pending_page(rows + self.server.pending_extra_rows, count, paged=len(found) > size)
-        return self._reply(url, body)
+        return self._reply(url, self._pending_page(rows + self.server.pending_extra_rows, pages, page))
 
     def r_pending_search(self, url, fields, files, action):
         form = "consultaProcessoNaoProtocoladoForm"
-        name = fields.get(f"{form}:nomeParteDecoration:nomeParte", "").casefold()
-        cpf = digits(fields.get(f"{form}:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF", ""))
+        name = fields.get(f"{form}:nomeParte:nomeParteDecoration:nomeParte", "").casefold()
+        cpf = digits(fields.get(f"{form}:numeroCPFCNPJ:numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF", ""))
         found = []
         for draft in self.server.drafts.values():
             author = self.server.author_of(draft)
@@ -962,7 +1034,7 @@ class FakeSession:
         return self._render_search(url, 1)
 
     def r_pending_page(self, url, fields, files, action):
-        return self._render_search(url, int(fields["pagerForm:scroller"]))
+        return self._render_search(url, int(fields["pg:slider"]))
 
     def w_remove(self, url, fields, files, action):
         size = self.server.pending_page_size

@@ -78,7 +78,7 @@ def test_a_verification_cannot_write_and_a_write_needs_the_bound_draft_open(serv
 
     draft = server.new_draft()
     adapter, transport = bound_transport(server, artifacts, draft.id)
-    transport.open_draft(transport.draft_ref(draft_link(transport, draft), draft.id))
+    transport.open_draft(transport.draft_ref(draft_link(transport, draft), draft.id, issued=True))
     transport.read_only = True
     with pytest.raises(ReadOnlyViolation):
         transport.ajax(transport.update_url, {}, "_viewRoot", {"act:w_char_save": "act:w_char_save"}, read=False)
@@ -194,7 +194,7 @@ def test_a_homonym_with_another_cpf_is_not_the_author(server, artifacts):
     server.people[HOMONYM_CPF] = Person(AUTHOR, HOMONYM_CPF)
     draft.active.append({"kind": "author", "name": AUTHOR, "cpf": HOMONYM_CPF, "address": None})
     _, transport = bound_transport(server, artifacts, draft.id)
-    ref = transport.draft_ref(draft_link(transport, draft), draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
     result = AuthorStep(transport, PartiesStep(transport)).ensure(ref, Author(AUTHOR, AUTHOR_CPF))
     assert result["added"] is True
     assert [party["cpf"] for party in draft.active] == [HOMONYM_CPF, AUTHOR_CPF]
@@ -209,7 +209,7 @@ def test_an_address_with_the_right_cep_and_another_number_is_not_reused(server, 
     server.people[AUTHOR_CPF].addresses.append({"cep": "50000-000", "numero": "99"})
     draft.active.append({"kind": "author", "name": AUTHOR, "cpf": AUTHOR_CPF, "address": 0})
     _, transport = bound_transport(server, artifacts, draft.id)
-    ref = transport.draft_ref(draft_link(transport, draft), draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
     step = AuthorStep(transport, PartiesStep(transport))
     author = Author(AUTHOR, AUTHOR_CPF, Address("50000-000", "10"))
     assert step.address_selected(ref, author) is False
@@ -229,7 +229,7 @@ def test_a_priority_shown_only_in_the_selector_is_still_added(server, artifacts)
     draft = server.new_draft()
     draft.legal_aid, draft.claim = "true", "5.000,00"
     _, transport = bound_transport(server, artifacts, draft.id)
-    ref = transport.draft_ref(draft_link(transport, draft), draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
     wanted = Characteristics("5.000,00", True, False, ("Idoso(a)",))
     step = CharacteristicsStep(transport)
     assert step.read(ref).matches(wanted) is False  # "Idoso(a)" is an option of the selector, not a saved priority
@@ -299,7 +299,7 @@ def test_a_delete_is_refused_without_the_exact_id_and_the_author_in_the_active_p
         if listed.id != draft.id:
             return row
         if break_row == "wrong_id":
-            return row.replace(f">{draft.id}</a>", f">{draft.id}0</a>")
+            return row.replace(f"&amp;id={draft.id}&amp;", f"&amp;id={draft.id}0&amp;")
         return row.replace(f"{AUTHOR} X {INSS[0]}", f"{INSS[0]} X {AUTHOR}")
 
     server.pending_row_override = broken
@@ -377,7 +377,7 @@ def test_an_extra_pdf_on_the_draft_needs_review_and_is_never_verified(server, ar
     assert ("documents", "mismatch", None, "failed") in context.events
     with adapter.transport() as transport:
         transport.bind(remote)
-        draft = transport.draft_ref(draft_link(transport, server.drafts[remote]), remote)
+        draft = transport.draft_ref(draft_link(transport, server.drafts[remote]), remote, issued=True)
         writes = len(server.writes())
         found = adapter.inspect(plan, transport, draft, adapter.manifest(plan))
     assert found.documents == "needs_review" and found.status == "needs_review"
