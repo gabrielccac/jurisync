@@ -818,7 +818,14 @@ class LocalFilingStore:
             now = self._now(clock)
             row = self._row(db, tenant, job_id)
             if not self._holds(row, token, now, ("creating_remote",)):
-                if isinstance(token, str) and row["creation_token"] == token:
+                if isinstance(token, str) and (
+                    row["creation_token"] == token
+                    or db.execute(
+                        "select 1 from filing_audit where job_id = ? and event = 'creating_remote' and actor = ? limit 1",
+                        (job_id, token),
+                    ).fetchone()
+                    is not None
+                ):
                     self._candidate(db, row, "late_remote_draft", remote_draft_id, now)
                 late = True
             elif db.execute(

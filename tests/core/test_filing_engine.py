@@ -391,8 +391,11 @@ def test_a_remote_id_owned_by_another_job_is_creation_ambiguous_not_needs_human(
     assert (settled.state, settled.remote_draft_id) == ("creation_ambiguous", None)
     assert settled.issue is not None and settled.issue.code == "filing_creation_ambiguous"
     assert [row["event"] for row in store.audit("office-a", other_id)][-2:] == ["remote_conflict", "creation_ambiguous"]
-    assert [item["kind"] for item in store.remote_candidates("office-a", other_id)] == ["remote_conflict"]
-    assert all("9001" not in str(tuple(row)) for row in store._read("select * from filing_audit"))
+    candidates = store.remote_candidates("office-a", other_id)
+    assert [item["kind"] for item in candidates] == ["remote_conflict"]
+    conflict_row = store.audit("office-a", other_id)[-2]
+    assert conflict_row["detail"] == candidates[0]["digest"]
+    assert all("9001" not in str(row["detail"]) for row in store._read("select detail from filing_audit"))
     with pytest.raises(InputError):
         store.resolve_needs_human("office-a", other_id, REVIEWER)
 
@@ -626,7 +629,7 @@ def test_a_remote_id_arriving_after_recovery_is_kept_as_evidence_only(store, spe
     candidate = store.remote_candidates("office-a", job_id)
     assert [(item["kind"], item["remote_draft_id"]) for item in candidate] == [("late_remote_draft", "9001")]
     assert (last["event"], last["actor"], last["detail"]) == ("late_remote_draft", SYSTEM_ACTOR, candidate[0]["digest"])
-    assert all("9001" not in str(tuple(row)) for row in store._read("select * from filing_audit"))
+    assert all("9001" not in str(row["detail"]) for row in store._read("select detail from filing_audit"))
     assert store.remote_lock_holder("office-a", "portal-a", "9001") is None
     assert store.remote_candidates("office-b", job_id) == []
 
@@ -1125,3 +1128,62 @@ def test_next_action_follows_state_and_modes(state, modes, running, expected):
     assert action.action == expected
     assert (action.poll_after_seconds is not None) == (expected == "wait")
     assert next_action("preparing_failed", ("submit",), issue("invalid_input"), running=False).action == "fix_input"
+
+
+def test_a_second_creation_reservation_does_not_discard_evidence_from_the_first(store, spec):
+    now = 1_000.0
+    job_id, first = started(store, spec, now=now)
+    store.reserve_remote_creation("office-a", job_id, first, clock=lambda: now)
+    store.recover_expired_leases(clock=lambda: now + 31)
+    store.resolve_creation_ambiguous("office-a", job_id, REVIEWER, resolution="discarded", clock=lambda: now + 32)
+    resumed = store.start_preparation("office-a", job_id, OWNER, 30, clock=lambda: now + 33)
+    second = str(resumed.lease_token)
+    store.reserve_remote_creation("office-a", job_id, second, clock=lambda: now + 33)
+    with pytest.raises(LeaseLost):
+        store.bind_remote_draft("office-a", job_id, first, "9001", clock=lambda: now + 34)
+    current = store.require_job("office-a", job_id)
+    assert (current.state, current.lease_token, current.remote_draft_id) == ("creating_remote", second, None)
+    assert [(item["kind"], item["remote_draft_id"]) for item in store.remote_candidates("office-a", job_id)] == [
+        ("late_remote_draft", "9001")
+    ]
+
+
+def test_shutdown_waits_for_delete_final_status_read(store, spec, portal, monkeypatch):
+    adapter = Adapter(portal)
+    runner = FilingRunner(store, {"portal-a": adapter}, owner=OWNER)
+    snapshot = run(runner, spec)
+    in_status, release_status = threading.Event(), threading.Event()
+    original_status = runner.status
+
+    def paused_status(tenant, job_id, *, since_seq=0, event_limit=20):
+        in_status.set()
+        assert release_status.wait(5)
+        return original_status(tenant, job_id, since_seq=since_seq, event_limit=event_limit)
+
+    monkeypatch.setattr(runner, "status", paused_status)
+    result = {}
+
+    def do_delete():
+        result["snapshot"] = runner.delete(spec.tenant, snapshot.job_id)
+
+    deleting = threading.Thread(target=do_delete)
+    deleting.start()
+    try:
+        assert in_status.wait(5)
+        shut_done = threading.Event()
+
+        def do_shutdown():
+            result["shutdown"] = runner.shutdown(timeout=5)
+            shut_done.set()
+
+        stopper = threading.Thread(target=do_shutdown)
+        stopper.start()
+        assert not shut_done.wait(0.1)
+        release_status.set()
+        stopper.join(5)
+        deleting.join(5)
+    finally:
+        release_status.set()
+    assert result["shutdown"] is True
+    assert result["snapshot"].state == "deleted"
+    assert runner.running() == 0

@@ -832,3 +832,25 @@ def test_a_definitive_failure_is_never_overwritten_by_a_receipt(filing, draft):
             draft.tenant, draft_id, "submitted", actor=actor, receipt_ref="b" * 32, reconciliation="portal_receipt"
         )
     assert store.filing_job(draft.tenant, draft_id)["state"] == "failed"
+    with pytest.raises(InputError):
+        worker.check_receipt(draft_id, draft, subject=draft.user)
+
+
+def test_check_receipt_recovers_a_receipt_available_after_human_not_submitted(filing, draft):
+    store, _, adapter = filing
+    worker = service(filing)
+    draft_id, token = prepare_and_confirm(worker, draft)
+    adapter.submit_error = RuntimeError("timeout")
+    with pytest.raises(FilingAmbiguous):
+        worker.submit(draft_id, draft, subject=draft.user, confirmation_token=token)
+    adapter.receipt_missing = True
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == "not_submitted"
+    worker.resolve_ambiguous(draft_id, draft, subject=draft.user, confirmed_not_submitted=True)
+    assert store.filing_job(draft.tenant, draft_id)["state"] == "failed"
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == "not_submitted"
+    late = FilingReceipt(draft_id=draft_id, receipt_ref="c" * 32, protocol_number="P-LATE-00")
+    adapter.receipt_missing = False
+    adapter.receipts[draft_id] = late
+    assert worker.check_receipt(draft_id, draft, subject=draft.user) == late
+    job = store.filing_job(draft.tenant, draft_id)
+    assert (job["state"], job["receipt_ref"]) == ("submitted", late.receipt_ref)

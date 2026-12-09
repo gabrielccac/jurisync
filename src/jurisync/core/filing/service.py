@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Literal, Protocol
 
@@ -116,6 +116,8 @@ class _FilingStore(Protocol):
     ) -> Mapping[str, object] | None: ...
 
     def touch_sending(self, tenant: str, job_id: str) -> bool: ...
+
+    def filing_audit(self, tenant: str, job_id: str) -> Sequence[Mapping[str, object]]: ...
 
 
 class _FilingVault(Protocol):
@@ -425,23 +427,33 @@ class FilingService:
             )
             log.warning("late filing receipt recorded after the submit was declared stale")
 
+    def _released_as_not_submitted(self, tenant: str, draft_id: str) -> bool:
+        return any(
+            entry.get("event") == "failed" and entry.get("detail") == "human_not_submitted"
+            for entry in self._store.filing_audit(tenant, draft_id)
+        )
+
     def check_receipt(
         self, draft_id: str, draft: FilingDraft, *, subject: str
     ) -> FilingReceipt | Literal["not_submitted"] | None:
-        """Look up a receipt and persist positive evidence for a sending or ambiguous job."""
+        """Look up a receipt and persist positive evidence for a sending, ambiguous or human-released job."""
         actor = self._authorize(draft, subject)
         job = self._unstick_sending(self._job(draft_id, draft), draft, actor)
-        if job["state"] not in ("sending", "ambiguous", "submitted"):
+        state = job["state"]
+        if state == "failed":
+            if not self._released_as_not_submitted(draft.tenant, draft_id):
+                raise InputError("O envio deste rascunho não foi iniciado ou foi recusado.")
+        elif state not in ("sending", "ambiguous", "submitted"):
             raise InputError("O envio deste rascunho não foi iniciado ou foi recusado.")
         receipt = self._adapter(draft).check_receipt(draft_id, draft)
         if receipt == "not_submitted":
-            return receipt if job["state"] == "ambiguous" else None
+            return receipt if state in ("ambiguous", "failed") else None
         if receipt is None:
             return None
         receipt = FilingReceipt.model_validate(receipt)
-        if receipt.draft_id != draft_id or (job["state"] == "submitted" and receipt.receipt_ref != job["receipt_ref"]):
+        if receipt.draft_id != draft_id or (state == "submitted" and receipt.receipt_ref != job["receipt_ref"]):
             raise InputError("O recibo não corresponde ao protocolo registrado.")
-        if job["state"] != "submitted":
+        if state != "submitted":
             self._store.transition_filing_job(
                 draft.tenant,
                 draft_id,

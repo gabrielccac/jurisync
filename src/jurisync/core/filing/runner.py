@@ -400,15 +400,17 @@ class FilingRunner:
         lost, beat_stop = threading.Event(), threading.Event()
         beat = threading.Thread(target=_in_context(self._beat, tenant, job_id, token, beat_stop, lost), daemon=True)
         try:
-            beat.start()
-            self._remove_remote(adapter, spec, tenant, job_id, token, str(job.remote_draft_id))
+            try:
+                beat.start()
+                self._remove_remote(adapter, spec, tenant, job_id, token, str(job.remote_draft_id))
+            finally:
+                beat_stop.set()
+                if beat.is_alive():
+                    beat.join()
+            return self.status(tenant, job_id)
         finally:
-            beat_stop.set()
-            if beat.is_alive():
-                beat.join()
             self._forget(token)
             done.set()
-        return self.status(tenant, job_id)
 
     def _remove_remote(
         self, adapter: RemoteDraftDeleter, spec: FilingSpec, tenant: str, job_id: str, token: str, remote: str
