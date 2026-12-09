@@ -394,13 +394,15 @@ def _handoff_steps(open_first: str) -> list[str]:
 
 
 def _draft_handoff(draft_id: str, cpf: str, name: str | None, portal: str | None) -> dict[str, Any]:
-    """Every guard before the one dedicated login: the office's draft-write grant, a portal with a filing profile, an
-    exchange endpoint in this process and room for one more pending code. The login is not ended (the browser goes on
-    with it); its HTTP client is closed (``fresh_opener``). The answer carries the code's URL, never a cookie."""
+    """Every guard before the one dedicated login: the office's draft-write grant, the draft's number and the author's
+    CPF, a portal with a filing profile, an exchange endpoint in this process and room for one more pending code. The
+    login is not ended (the browser goes on with it); its HTTP client is closed (``fresh_opener``). The answer carries
+    the exchange URL and the code (in the snippet), never a cookie."""
     if not draft_writes_enabled():
         raise tool_error("PJe draft handoff", DRAFTS_DISABLED)
     tenant = credentials.tenant() or "local"
     with tool_errors("PJe draft handoff"):
+        filing.check_identity(draft_id, cpf)
         key = filing.handoff_portal(portal)
         exchange = handoff.active()
         if exchange is None:
@@ -418,14 +420,14 @@ def _draft_handoff(draft_id: str, cpf: str, name: str | None, portal: str | None
             cookies=found.cookies,
         )
     open_first = f"{found.origin}/robots.txt"
-    exchange_url = exchange.exchange_url(code)
+    exchange_url = exchange.exchange_url
     return {
         "success": True,
         "portal": key,
         "draftId": found.draft_id,
         "exchangeUrl": exchange_url,
         "openFirst": open_first,
-        "snippet": handoff.snippet(exchange_url, found.origin),
+        "snippet": handoff.snippet(exchange_url, code, found.origin),
         "expiresAt": expires_at,
         "expiresInSeconds": exchange.ttl,
         "steps": _handoff_steps(open_first),
@@ -891,7 +893,8 @@ def create_server():
             "person to review. Hands over the lawyer's authenticated PJe session, able to protocolar: never press "
             "Protocolar or edit the draft yourself. Needs PJE_ALLOW_DRAFT_WRITES=true and the hosted Jurisync.\n"
             "Cost: one dedicated PJe login and a search by CPF; up to 3 pending codes per office.\n"
-            "Answer: exchangeUrl (one use, expiresInSeconds), openFirst, snippet, steps, aviso; never a cookie."
+            "Answer: snippet (carries the one-use code in its POST body, valid expiresInSeconds), exchangeUrl, "
+            "openFirst, steps, aviso; never a cookie."
         ),
         annotations=WRITE,
     )

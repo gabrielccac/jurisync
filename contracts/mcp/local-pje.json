@@ -8,7 +8,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Open one Não Protocolados draft (draftId + authorCpf) logged in, in the user's own browser, for a person to review. Hands over the lawyer's authenticated PJe session, able to protocolar: never press Protocolar or edit the draft yourself. Needs PJE_ALLOW_DRAFT_WRITES=true and the hosted Jurisync.\nCost: one dedicated PJe login and a search by CPF; up to 3 pending codes per office.\nAnswer: exchangeUrl (one use, expiresInSeconds), openFirst, snippet, steps, aviso; never a cookie.",
+      "description": "Open one Não Protocolados draft (draftId + authorCpf) logged in, in the user's own browser, for a person to review. Hands over the lawyer's authenticated PJe session, able to protocolar: never press Protocolar or edit the draft yourself. Needs PJE_ALLOW_DRAFT_WRITES=true and the hosted Jurisync.\nCost: one dedicated PJe login and a search by CPF; up to 3 pending codes per office.\nAnswer: snippet (carries the one-use code in its POST body, valid expiresInSeconds), exchangeUrl, openFirst, steps, aviso; never a cookie.",
       "inputSchema": {
         "properties": {
           "authorCpf": {

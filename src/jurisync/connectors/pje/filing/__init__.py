@@ -6,7 +6,7 @@ Protocolados for the lawyer to review and file.
 """
 
 from jurisync.connectors.pje.filing.adapter import Inspection, PjeFilingAdapter, StoredArtifacts
-from jurisync.connectors.pje.filing.handoff import ReviewSession, handoff_portal, review_session
+from jurisync.connectors.pje.filing.handoff import ReviewSession, check_identity, handoff_portal, review_session
 from jurisync.connectors.pje.filing.names import same_name, upload_name
 from jurisync.connectors.pje.filing.payload import payload_portal, plan_from_payload, validate_fill_payload
 from jurisync.connectors.pje.filing.plan import PHASES, DraftPlan, from_spec
@@ -41,6 +41,7 @@ __all__ = [
     "ReviewSession",
     "StepTimeline",
     "StoredArtifacts",
+    "check_identity",
     "fresh_opener",
     "from_spec",
     "handoff_portal",

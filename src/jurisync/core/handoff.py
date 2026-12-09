@@ -2,14 +2,20 @@
 
 A connector logs in on its own, keeps only the court host's cookies and ``issue``s them here under a code: 256 bits
 from ``secrets``, valid for ``TTL`` seconds, bound to the office (tenant) and to the court's origin. The only way out is
-``take``, the hosted ``POST /handoff/{code}`` (``hosted.handoff``): the browser on the court's page trades the code for
-the cookies and the draft's link, once. Taking a code removes it whatever the outcome, so a second use, an expired code,
+``take``, the hosted ``POST /handoff`` (``hosted.handoff``): the browser on the court's page sends the code in the
+request's body (never in its URL, which proxies and access logs keep) and trades it for the cookies and the draft's
+link, once. Taking a code removes it whatever the outcome, so a second use, an expired code,
 a request from another origin or for an office no longer served all find nothing; the answer is the same in each case.
 
 The codes live only in this process's memory (nothing on disk; a restart drops them, which a 120-second code can
 afford), at most ``PER_OFFICE`` pending per office and ``TOTAL`` in all. The lookup compares the code's digest with every
 pending one, so its time does not depend on which code was sent. Values never leave here except in that one answer:
 the audit (``Audit``) gets the office, the portal, the draft, the time and the outcome, nothing else.
+
+The code is a bearer credential, like an OAuth authorization code: it is given only in the issuing office's
+authenticated MCP conversation, and whoever presents it first, from its court's origin and within ``TTL``, gets the
+session. The exchange does not authenticate the browser, so it cannot prove which office receives it
+(docs/connectors/pje-trf5-filing.md, "Quem recebe o código").
 
 Where no exchange endpoint runs (the local stdio server), ``active()`` is None and the tool says the handoff is not
 available there.
@@ -34,7 +40,7 @@ log = logging.getLogger(__name__)
 TTL = 120  # seconds a code stays valid
 PER_OFFICE = 3  # pending codes per office
 TOTAL = 256  # pending codes in the whole process
-PATH = "/handoff"  # the exchange route of the hosted app: PATH/{code}
+PATH = "/handoff"  # the exchange route of the hosted app; the code goes in the body, {"code": "..."}
 CODE_BYTES = 32  # 256 bits; token_urlsafe gives 43 characters
 
 # What the audit records as the outcome: no value, ever.
@@ -108,8 +114,10 @@ class Handoffs:
         self._lock = threading.Lock()
         self._pending: dict[bytes, Grant] = {}
 
-    def exchange_url(self, code: str) -> str:
-        return f"{self.base_url}{PATH}/{code}"
+    @property
+    def exchange_url(self) -> str:
+        """The exchange URL of this process; it never carries a code."""
+        return f"{self.base_url}{PATH}"
 
     def pending(self, tenant: str) -> int:
         with self._lock:
@@ -151,13 +159,6 @@ class Handoffs:
         self.audit(tenant, portal, subject, ISSUED)
         expires_at = datetime.fromtimestamp(self.wall() + self.ttl, UTC).replace(microsecond=0)
         return code, expires_at.isoformat().replace("+00:00", "Z")
-
-    def origin_of(self, code: str) -> str | None:
-        """The origin a pending code answers to (a CORS preflight); the code stays pending."""
-        with self._lock:
-            self._sweep()
-            grant = self._find(digest(code))
-            return None if grant is None else grant.origin
 
     def take(self, code: str, *, origin: str, accept: Callable[[Grant], bool] | None = None) -> Grant | None:
         """The grant of ``code``, removed from the pending ones, if it is still valid, ``origin`` is its court's and
@@ -225,14 +226,17 @@ def active() -> Handoffs | None:
     return _active
 
 
-def snippet(exchange_url: str, origin: str) -> str:
+def snippet(exchange_url: str, code: str, origin: str) -> str:
     """A short script for the court's neutral page: it trades the code for the cookies, writes them on that origin and
-    opens the draft. It names only the exchange URL and the court's origin; the values exist only in the browser."""
-    url, site = json.dumps(exchange_url), json.dumps(origin)
+    opens the draft. It names only the exchange URL and the court's origin; the values exist only in the browser.
+
+    The code goes in the POST's body, ``{"code": "..."}``, never in the URL. The body is a string, so ``fetch`` sends it
+    as ``text/plain``: a simple CORS request, with no preflight."""
+    url, site, body = json.dumps(exchange_url), json.dumps(origin), json.dumps(json.dumps({"code": code}))
     return (
         "(async()=>{"
         f"if(location.origin!=={site})throw new Error('Abra '+{site}+'/robots.txt antes de rodar este código.');"
-        f"const r=await fetch({url},{{method:'POST',credentials:'omit',cache:'no-store'}});"
+        f"const r=await fetch({url},{{method:'POST',body:{body},credentials:'omit',cache:'no-store'}});"
         "if(!r.ok)throw new Error('Código de revisão inválido, usado ou expirado ('+r.status+').');"
         "const d=await r.json();"
         f"if(typeof d.draftUrl!=='string'||!d.draftUrl.startsWith({site}+'/'))"
