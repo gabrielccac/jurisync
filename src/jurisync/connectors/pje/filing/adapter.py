@@ -82,27 +82,35 @@ BUSY_STEP = "todos os logins do servidor estão em uso; tente de novo em alguns 
 
 
 class ArtifactSource(Protocol):
-    def resolve(self, tenant: str, ref: ArtifactRef, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[str, bytes]:
-        """(stored name, bytes) of the tenant's artifact, checked against ``ref``; at most ``max_bytes`` + 1 bytes
-        are read, so a larger file shows as larger than the limit."""
+    def resolve(self, tenant: str, ref: ArtifactRef) -> tuple[str, bytes]:
+        """(stored name, bytes) of the tenant's artifact, checked against ``ref``. The manifest refuses bytes past the
+        portal's limit, so a source may read the whole file or stop one byte past a limit of its own."""
         ...
 
 
 class StoredArtifacts:
     """Artifacts of ``core.artifacts``, resolved in the filing's own tenant."""
 
-    def __init__(self, store: ArtifactStore) -> None:
+    def __init__(self, store: ArtifactStore, *, max_bytes: int | None = None) -> None:
+        """``max_bytes``: the portal's document limit; one byte past it is read, so the manifest refuses a larger file
+        instead of uploading a cut one. Left out, the adapter sets its profile's (``bounded``), and a direct caller
+        reads up to TRF5's."""
+        if max_bytes is not None and max_bytes < 1:
+            raise ValueError("A document limit is at least one byte")
         self.store = store
+        self.max_bytes = max_bytes
 
-    def resolve(self, tenant: str, ref: ArtifactRef, *, max_bytes: int = MAX_DOCUMENT_BYTES) -> tuple[str, bytes]:
-        """``max_bytes`` is the portal's limit (the adapter passes its profile's): one byte past it is read, so the
-        manifest refuses a larger file instead of uploading a cut one."""
+    def bounded(self, max_bytes: int) -> "StoredArtifacts":
+        """The same store under ``max_bytes``, unless this one was given a limit of its own."""
+        return self if self.max_bytes is not None else StoredArtifacts(self.store, max_bytes=max_bytes)
+
+    def resolve(self, tenant: str, ref: ArtifactRef) -> tuple[str, bytes]:
         try:
             artifact, handle = self.store.get(tenant, ref.artifact_id)
         except FileNotFoundError:
             raise NotFound("Um anexo do protocolo não foi encontrado ou expirou.") from None
         with handle:
-            content = handle.read(max_bytes + 1)
+            content = handle.read((self.max_bytes or MAX_DOCUMENT_BYTES) + 1)
         if (artifact.sha256, artifact.size, artifact.pages) != (ref.sha256, ref.size_bytes, ref.pages):
             raise InputError("Um anexo não confere com o conteúdo revisado.")
         return artifact.name, content
@@ -201,7 +209,10 @@ class PjeFilingAdapter:
         self.profile = profile or profile_for(self.portal.key)
         self._sessions = sessions
         self._fresh_sessions = fresh_sessions
-        self._artifacts = artifacts
+        # Any ``ArtifactSource`` keeps its two-argument ``resolve``; the store's own reader takes the profile's limit.
+        self._artifacts = (
+            artifacts.bounded(self.profile.max_document_bytes) if isinstance(artifacts, StoredArtifacts) else artifacts
+        )
         self._sleep = sleep
         self.capabilities = FilingCapabilities(
             filing_types=("peticao_inicial",),
@@ -256,11 +267,8 @@ class PjeFilingAdapter:
         artifacts = self._artifacts
         if artifacts is None:
             raise InputError("Este uso do adaptador não resolve anexos.")
-        limit = self.profile.max_document_bytes
         return DocumentManifest.build(
-            plan.documents or (),
-            lambda ref: artifacts.resolve(plan.tenant, ref, max_bytes=limit),
-            profile=self.profile,
+            plan.documents or (), lambda ref: artifacts.resolve(plan.tenant, ref), profile=self.profile
         )
 
     def run(
@@ -686,7 +694,8 @@ class PjeFilingAdapter:
     def delete(self, draft_id: str, *, name: str, cpf: str) -> None:
         """Delete the draft from Não Protocolados under the column guards; see ``PendingStep.delete``.
 
-        ``FilingRejected`` means nothing was posted; any other error means the outcome is uncertain.
+        ``FilingRejected`` means nothing was posted (a typed refusal before the Remover keeps its own code and next
+        step); any other error means the outcome is uncertain.
         """
         step: PendingStep | None = None
 
@@ -701,6 +710,19 @@ class PjeFilingAdapter:
                 step.delete(draft_id, name=name, cpf=cpf, gone=gone if self._fresh_sessions is not None else None)
         except FilingRejected:
             raise
+        except JurisyncError as error:
+            diagnostics.stopped(log, "PJe draft deletion stopped", error)
+            if step is None or not step.posted:
+                # Refused before the Remover (no login for the portal, a busy login slot...): still a refusal, with
+                # the cause's own code, text and next step.
+                raise FilingRejected(
+                    str(error),
+                    code=error.code,
+                    next_step=error.next_step,
+                    retryable=error.retryable,
+                    actor=error.actor,
+                ) from None
+            raise PortalError("O PJe não confirmou a exclusão do rascunho; confira em Não Protocolados.") from None
         except Exception as error:  # noqa: BLE001 - classified by whether the Remover was posted
             diagnostics.stopped(log, "PJe draft deletion stopped", error)
             if step is None or not step.posted:

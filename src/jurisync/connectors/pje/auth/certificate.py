@@ -13,6 +13,7 @@ import uuid
 from typing import cast
 
 from bs4 import BeautifulSoup
+from cryptography import x509
 from curl_cffi import requests
 
 from jurisync import portals
@@ -259,23 +260,63 @@ def _holder(loaded):
 
 
 def holder_of(cert):
-    """The CPF of the e-CPF that signed a login; None for an e-CNPJ (``a3.is_company``: its CNPJ name carries no
-    person) or any certificate whose CPF cannot be read. Only what that certificate proves: never guessed."""
+    """The CPF of the e-CPF that signed a login, from positive evidence only: the ICP-Brasil natural person's field
+    (``certificate.person_cpf``: the SAN otherName ``2.16.76.1.3.1``). None for an e-CNPJ (``a3.is_company``), a
+    certificate without that field (a self-signed one, whatever its common name says) or one that cannot be read:
+    the extra row is then left to a person. Never guessed from the common name."""
     try:
-        if cert is None or a3.is_company(cert):
+        if not isinstance(cert, x509.Certificate) or a3.is_company(cert):
             return None
-        return certificate.holder_cpf(cert)
+        return certificate.person_cpf(cert)
     except (AttributeError, IndexError, TypeError, ValueError):
         return None
 
 
-def _token_holder(token):
-    """The e-CPF holder of the A3 that just signed the login: the leaf of its chain (``A3Signer.chain[0]``,
-    ``RemoteIDSigner.chain[0]``). None when the token shows no chain, or the leaf is an e-CNPJ or has no CPF."""
+def _is_ca(cert):
+    try:
+        return cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    except x509.ExtensionNotFound:
+        return False
+
+
+def signing_leaf(token):
+    """The certificate whose key signed with ``token``, proven, or None.
+
+    The token's ``chain`` must start at that certificate and climb its issuers: ``chain[0]`` is not a CA and each
+    next certificate is a CA that issued the one before (a chain given root first, or in any other order, proves no
+    leaf). A token that also lists its certificates by key (``A3Signer``: ``certs`` and the chosen ``ident``) must
+    hold ``chain[0]`` under the key it signs with. ``RemoteIDSigner`` checks each signature against ``chain[0]``."""
     chain = getattr(token, "chain", None)
     if not isinstance(chain, (list, tuple)) or not chain:
         return None
-    return holder_of(chain[0])
+    if not all(isinstance(cert, x509.Certificate) for cert in chain):
+        return None
+    leaf = chain[0]
+    try:
+        if _is_ca(leaf):
+            return None
+        for child, parent in zip(chain, chain[1:], strict=False):
+            if child.issuer != parent.subject or not _is_ca(parent):
+                return None
+    except (ValueError, x509.DuplicateExtension):
+        return None
+    certs = getattr(token, "certs", None)
+    if certs is not None:
+        ident = getattr(token, "ident", None)
+        try:
+            keyed = [cert for found, cert in certs if found == ident]
+        except (TypeError, ValueError):
+            return None
+        if ident is None or keyed != [leaf]:
+            return None
+    return leaf
+
+
+def _token_holder(token):
+    """The e-CPF holder of the A3 that just signed the login: the proven leaf of its chain (``signing_leaf``). None
+    when the token shows no such leaf, or the leaf is an e-CNPJ or carries no ICP-Brasil person's CPF."""
+    leaf = signing_leaf(token)
+    return holder_of(leaf) if leaf is not None else None
 
 
 def a3_cert_login(portal, session=None, *, signer=None):

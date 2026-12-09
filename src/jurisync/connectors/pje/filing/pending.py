@@ -76,16 +76,18 @@ class PendingStep:
     def __init__(
         self, transport: PjeTransport, *, capacity: int | None = None, profile: PjeFilingProfile | None = None
     ) -> None:
-        """``capacity``: the rows of a full Não Protocolados page (a full page is the only evidence that a page before
-        the last lost no row). Without it, the profile's (``profile``, else the transport portal's own): a portal
-        without a profile is refused here, before any search or deletion, never given a guessed capacity."""
+        """The profile is ``profile``, else the transport portal's own, resolved before anything else: a portal
+        without one is refused here (``NotSupported``), before any search or deletion, and a profile of another portal
+        too (``ValueError``), whatever ``capacity`` says. ``capacity``: the rows of a full Não Protocolados page (a full
+        page is the only evidence that a page before the last lost no row), by default the profile's."""
+        profile = profile or profile_for(transport.portal.key)
+        if profile.portal != transport.portal.key:
+            raise ValueError("The filing profile is another portal's")
         if capacity is not None and capacity < 1:
             raise ValueError("A page holds at least one row")
         self.t = transport
         self.update_path = urlsplit(transport.update_url).path
-        self.capacity = (
-            capacity if capacity is not None else (profile or profile_for(transport.portal.key)).page_capacity
-        )
+        self.capacity = capacity if capacity is not None else profile.page_capacity
         self.posted = False  # whether a Remover was sent (from then on, a failure leaves the outcome uncertain)
         self._filter: tuple[str, str] = ("", "")
 

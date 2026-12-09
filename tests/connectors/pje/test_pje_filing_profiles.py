@@ -49,7 +49,7 @@ from jurisync.connectors.pje.filing.profiles import (
     supported_portals,
 )
 from jurisync.connectors.pje.filing.transport import PjeTransport
-from jurisync.core import a3
+from jurisync.core import a3, certificate
 from jurisync.core.errors import InputError, JurisyncError, NotSupported
 from jurisync.core.filing import ArtifactRef
 from jurisync.portals import offer_portals
@@ -65,6 +65,7 @@ from tests.connectors.pje.filing_support import (
     run_to_end,
     runner_for,
 )
+from tests.connectors.pje.pje_draft_fake import CLASSES
 
 UNPROFILED = "trf1-1g"  # a JSF PJe portal with the draft flow and no filing profile (no live capture yet)
 HOLDER = "Sicrano Inventado Titular"
@@ -113,6 +114,9 @@ def test_a_portal_without_a_profile_fails_closed(key):
         {"classification_combos": ()},
         {"classification_combos": (("area", "a", "area", "n"), ("area", "b", "area", "n"))},
         {"classification_combos": (("subject", "a", "s", "n"),)},
+        {"classification_combos": TRF5_COMBOS[:2]},  # the class omitted: never filled, never checked
+        {"classification_combos": TRF5_COMBOS[1:]},  # the area omitted
+        {"classification_combos": (*TRF5_COMBOS, ("subject", "a", "s", "n"))},
     ],
 )
 def test_a_profile_with_impossible_values_is_refused(change):
@@ -138,10 +142,28 @@ def test_pending_without_an_explicit_capacity_refuses_a_portal_without_a_profile
     with pytest.raises(NotSupported):
         PendingStep(transport)
     assert not session.get.called and not session.post.called and transport.requests == 0
-    assert PendingStep(transport, capacity=7).capacity == 7  # an explicit capacity is the caller's own
-    assert PendingStep(transport, profile=replace(TRF5_1G, portal=UNPROFILED, page_capacity=5)).capacity == 5
+    own = replace(TRF5_1G, portal=UNPROFILED, page_capacity=5)  # a profile injected for the fake portal itself
+    assert PendingStep(transport, profile=own).capacity == 5
+    assert PendingStep(transport, profile=own, capacity=7).capacity == 7  # the override, once the profile is its own
     with pytest.raises(ValueError):
-        PendingStep(transport, capacity=0)
+        PendingStep(transport, profile=own, capacity=0)
+    assert not session.get.called and not session.post.called and transport.requests == 0
+
+
+def test_a_direct_consumer_refuses_another_portals_parameters_before_any_request():
+    session = mock.MagicMock()
+    transport = no_profile_transport(session)
+    with pytest.raises(NotSupported):
+        PendingStep(transport, capacity=7)  # an explicit capacity does not stand in for the missing profile
+    with pytest.raises(ValueError, match="another portal"):
+        PendingStep(transport, profile=TRF5_1G)  # TRF5's capacity on another portal
+    with pytest.raises(ValueError, match="another portal"):
+        PendingStep(transport, profile=TRF5_1G, capacity=7)
+    with pytest.raises(ValueError, match="another portal"):
+        ClassificationStep(transport, profile=TRF5_1G)  # TRF5's combos on another portal
+    with pytest.raises(NotSupported):
+        ClassificationStep(transport, combos=TRF5_COMBOS)
+    assert not session.get.called and not session.post.called and transport.requests == 0
 
 
 def test_the_payload_and_the_plan_refuse_a_portal_without_a_profile(artifacts):
@@ -159,10 +181,40 @@ def test_the_payload_and_the_plan_refuse_a_portal_without_a_profile(artifacts):
 def test_the_classification_step_takes_its_combos_from_the_profile():
     with pytest.raises(NotSupported):
         ClassificationStep(no_profile_transport())
-    two = TRF5_COMBOS[:2]
-    custom = replace(TRF5_1G, portal=UNPROFILED, classification_combos=two)
-    assert ClassificationStep(no_profile_transport(), profile=custom).combos == two
-    assert ClassificationStep(no_profile_transport(), combos=two[:1]).combos == two[:1]
+    reordered = tuple(reversed(TRF5_COMBOS))  # the order (and the suffixes) may vary by portal
+    custom = replace(TRF5_1G, portal=UNPROFILED, classification_combos=reordered)
+    assert ClassificationStep(no_profile_transport(), profile=custom).combos == reordered
+    assert ClassificationStep(no_profile_transport(), profile=custom, combos=TRF5_COMBOS).combos == TRF5_COMBOS
+    # An override is held to the same rule as a profile: one combo per required attribute.
+    with pytest.raises(ValueError, match="judicial_class"):
+        ClassificationStep(no_profile_transport(), profile=custom, combos=TRF5_COMBOS[:2])
+    with pytest.raises(ValueError, match="judicial_class"):
+        ClassificationStep(no_profile_transport(), profile=custom, combos=())
+
+
+def test_the_runner_never_leaves_the_class_blank_nor_calls_a_changed_class_verified(artifacts, store):
+    # The profile the review used (area and jurisdiction only) cannot be built: no run reaches the portal with it.
+    other = replace(TRF5, key="trf9-1g", tribunal="TRF9", host="pje.trf9.example.invalid", root="/pje1g/")
+    with pytest.raises(ValueError, match="judicial_class"):
+        replace(TRF5_1G, portal="trf9-1g", classification_combos=TRF5_COMBOS[:2])
+    # With the whole profile the runner fills the class, and the re-read catches a class changed on the portal.
+    server = make_server(other)
+    profile = replace(TRF5_1G, portal="trf9-1g")
+    adapter = adapter_for(server, artifacts, other, profile=profile)
+    runner = runner_for(store, adapter, key="trf9-1g")
+    spec = make_spec(artifacts, portal="trf9-1g")
+    status = run_to_end(runner, spec)
+    assert status.state == "ready", status.issue
+    runner.shutdown()
+    draft = server.drafts[status.remote_draft_id]
+    assert draft.classification["judicialClass"] == CLASSES[0]
+    draft.classification["judicialClass"] = CLASSES[1]
+    plan = adapter.plan(spec)
+    with adapter.transport() as t:
+        found = adapter.inspect(
+            plan, t, PendingStep(t, profile=profile).draft(draft.id, cpf=AUTHOR_CPF, name=AUTHOR), None
+        )
+    assert found.classification == "needs_review" and found.status == "needs_review"
 
 
 # -- 3. a profile injected for another portal changes each value it holds -------------------------------------------
@@ -196,7 +248,41 @@ def test_stored_artifacts_read_one_byte_past_the_limit_they_are_given():
     store = FakeStore(64)
     source = StoredArtifacts(store)  # pyright: ignore[reportArgumentType] - a fake store
     assert len(source.resolve(TENANT, store.ref())[1]) == 64  # the default limit (TRF5's 10 MB)
-    assert len(source.resolve(TENANT, store.ref(), max_bytes=10)[1]) == 11  # cut one byte past: refused later
+    bounded = StoredArtifacts(store, max_bytes=10)  # pyright: ignore[reportArgumentType]
+    assert len(bounded.resolve(TENANT, store.ref())[1]) == 11  # cut one byte past: refused later
+    assert bounded.bounded(20) is bounded and source.bounded(20).max_bytes == 20  # a limit of its own is kept
+    with pytest.raises(ValueError):
+        StoredArtifacts(store, max_bytes=0)  # pyright: ignore[reportArgumentType]
+
+
+class TwoArgumentSource:
+    """An ``ArtifactSource`` written before the profiles: ``resolve(tenant, ref)`` and nothing more."""
+
+    def __init__(self, store):
+        self.store, self.calls = store, []
+
+    def resolve(self, tenant, ref):
+        self.calls.append((tenant, ref.artifact_id))
+        artifact, handle = self.store.get(tenant, ref.artifact_id)
+        with handle:
+            return artifact.name, handle.read()
+
+
+@pytest.mark.parametrize(("size", "accepted"), [(64, True), (TRF5_1G.max_document_bytes + 1, False)])
+def test_an_artifact_source_with_two_arguments_still_works(size, accepted):
+    store = FakeStore(size)
+    source = TwoArgumentSource(store)
+    adapter = PjeFilingAdapter(TRF5, mock.MagicMock(), source)
+    assert adapter._artifacts is source  # taken as given
+    plan = SimpleNamespace(
+        tenant=TENANT, documents=(DocumentSpec("main", "Petição inicial", "Petição inicial", "", store.ref()),)
+    )
+    if accepted:
+        assert adapter.manifest(plan).main.size == size  # pyright: ignore[reportArgumentType]
+    else:
+        with pytest.raises(InputError, match="10 MB"):  # the manifest still holds the portal's limit
+            adapter.manifest(plan)  # pyright: ignore[reportArgumentType]
+    assert source.calls == [(TENANT, "a1")]
 
 
 @pytest.mark.parametrize(
@@ -207,14 +293,8 @@ def test_stored_artifacts_read_one_byte_past_the_limit_they_are_given():
 def test_a_pdf_larger_than_10_mb_follows_the_profiles_limit_end_to_end(limit, accepted):
     store = FakeStore(10_000_050)
     profile = replace(TRF5_1G, max_document_bytes=limit)
-    seen = []
-
-    class Source(StoredArtifacts):
-        def resolve(self, tenant, ref, *, max_bytes=MAX_DOCUMENT_BYTES):
-            seen.append(max_bytes)
-            return super().resolve(tenant, ref, max_bytes=max_bytes)
-
-    adapter = PjeFilingAdapter(TRF5, mock.MagicMock(), Source(store), profile=profile)  # pyright: ignore[reportArgumentType]
+    adapter = PjeFilingAdapter(TRF5, mock.MagicMock(), StoredArtifacts(store), profile=profile)  # pyright: ignore[reportArgumentType]
+    assert isinstance(adapter._artifacts, StoredArtifacts) and adapter._artifacts.max_bytes == limit
     plan = SimpleNamespace(
         tenant=TENANT, documents=(DocumentSpec("main", "Petição inicial", "Petição inicial", "", store.ref()),)
     )
@@ -224,7 +304,6 @@ def test_a_pdf_larger_than_10_mb_follows_the_profiles_limit_end_to_end(limit, ac
     else:
         with pytest.raises(InputError, match="10 MB"):
             adapter.manifest(plan)  # pyright: ignore[reportArgumentType]
-    assert seen == [limit]
 
 
 def supporting(description, content):
@@ -281,30 +360,56 @@ def test_the_description_rule_is_the_profiles(tmp_path):
         validate_fill_payload(payload)
 
 
+@pytest.mark.parametrize("mode", ["free_text", "filename_stem"])
+@pytest.mark.parametrize("description", [123, 1.5, True, ["laudo"], {"a": 1}, "   "])
+def test_a_description_that_is_not_a_nonempty_text_is_an_input_error_before_the_plan(tmp_path, mode, description):
+    profiles.PROFILES["trf5-1g"] = replace(TRF5_1G, supporting_description_mode=mode)  # undone after the test
+    payload = {
+        "portal": "trf5-1g",
+        "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
+        "subject": {"search": "s", "code": "1", "name": "S"},
+        "authorCpf": AUTHOR_CPF,
+        "author": {"name": AUTHOR},
+        "documents": {
+            "main": {"path": "peticao.pdf"},
+            "supporting": [{"path": "123.pdf", "type": "Laudo", "description": description}],
+        },
+    }
+    with pytest.raises(InputError, match="descrição"):
+        validate_fill_payload(payload, files=False)
+    path = tmp_path / "payload.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(InputError, match="descrição"):
+        run.preflight("fill", str(path), None)  # the write's guard, before any login
+
+
 CLASSIFICATION_HTML = """
 <form><select name="f:areaDireitoCombo"><option value="0">Selecione</option><option value="1" selected>AREA X</option>
-</select><select name="f:varaCombo"><option value="2" selected>VARA Y</option></select></form>
+</select><select name="f:varaCombo"><option value="2" selected>VARA Y</option></select>
+<select name="f:classeCombo"><option value="3" selected>CLASSE Z</option></select></form>
 """
 
 
 def test_the_reread_uses_the_profiles_combos(artifacts):
-    combos = (("area", "areaDireitoCombo"), ("jurisdiction", "varaCombo"))
+    combos = (("area", "areaDireitoCombo"), ("jurisdiction", "varaCombo"), ("judicial_class", "classeCombo"))
+    shown = {"area": "AREA X", "jurisdiction": "VARA Y", "judicial_class": "CLASSE Z"}
     assert remote_classification(CLASSIFICATION_HTML) is None  # TRF5's three combos are not all there
-    assert remote_classification(CLASSIFICATION_HTML, combos) == {"area": "AREA X", "jurisdiction": "VARA Y"}
+    assert remote_classification(CLASSIFICATION_HTML, combos) == shown
 
     custom = replace(
         TRF5_1G,
         classification_combos=(
             ("area", "areaDireitoCombo", "area", "areaOptions"),
             ("jurisdiction", "varaCombo", "jurisdiction", "jurisdictionOptions"),
+            ("judicial_class", "classeCombo", "judicialClass", "classOptions"),
         ),
     )
     adapter = PjeFilingAdapter(TRF5, mock.MagicMock(), StoredArtifacts(artifacts), profile=custom)
     transport = mock.Mock()
     transport.open_tab.return_value = CLASSIFICATION_HTML
-    assert adapter._shown_classification(transport, mock.Mock()) == {"area": "AREA X", "jurisdiction": "VARA Y"}
+    assert adapter._shown_classification(transport, mock.Mock()) == shown
     plan = adapter.plan(make_spec(artifacts))
-    assert set(adapter._classification_labels(plan)) == {"area", "jurisdiction"}
+    assert set(adapter._classification_labels(plan)) == {"area", "jurisdiction", "judicial_class"}
 
 
 def test_a_profile_given_for_another_portal_runs_the_whole_flow_with_its_page_capacity(artifacts, store):
@@ -400,6 +505,45 @@ def test_delete_draft_runs_on_the_named_portal(monkeypatch, portal):
     assert answer == {"draftId": "7", "deleted": True}
     assert made.call_args.args[0] == "trf5-1g"
     made.return_value.delete.assert_called_once_with("7", name=AUTHOR, cpf=AUTHOR_CPF)
+
+
+@pytest.mark.parametrize(
+    ("pinned", "error"), [(UNPROFILED, NotSupported), ("trf5-legacy", InputError), ("nowhere", InputError)]
+)
+@pytest.mark.parametrize("stage", ["pending", "subject-options", "status-check"])
+def test_a_read_of_a_run_pinned_to_a_portal_without_a_profile_logs_in_nowhere(mcp_pool, tmp_path, pinned, error, stage):
+    pje_server, logins, stage_call = mcp_pool
+    run_dir = tmp_path / "run-pinned"
+    run_dir.mkdir()
+    (run_dir / "checkpoint.json").write_text(
+        json.dumps({"schema": 2, "draftId": "9001", "portal": pinned, "tenant": "local"}), encoding="utf-8"
+    )
+    checkpoint = str(run_dir / "checkpoint.json")
+    with pytest.raises(error):
+        run.preflight(stage, None, checkpoint)
+    with pytest.raises(error):
+        run.run_stage(stage, checkpoint_path=checkpoint, search="x", sessions=opener(make_server(), opened := []))
+    assert opened == []
+    with pytest.raises(Exception, match="not_supported|invalid_input"):
+        pje_server._draft_stage("PJe draft", stage, "run-pinned", search="x", page=1)
+    stage_call.assert_not_called()
+    assert logins == []  # the pool was never asked for a session
+
+
+def test_a_deletion_refused_before_the_remover_keeps_its_cause():
+    from jurisync.core.filing import FilingRejected
+    from jurisync.core.session_pool import PortalNotAllowed
+
+    @contextmanager
+    def no_login(_portal):
+        raise PortalNotAllowed("trf5-1g")
+        yield
+
+    adapter = PjeFilingAdapter(TRF5, no_login, None, fresh_sessions=no_login)
+    with pytest.raises(FilingRejected) as refused:
+        adapter.delete("12", name=AUTHOR, cpf=AUTHOR_CPF)
+    assert refused.value.code == "not_configured"  # not the generic portal_error: the office lacks the login
+    assert "login configurado" in str(refused.value)
 
 
 def test_portal_is_refused_for_a_stage_that_has_a_run():
@@ -499,67 +643,158 @@ def test_the_tools_refuse_a_portal_without_a_profile_before_any_login(mcp_pool, 
     assert logins == []
 
 
-def test_offering_an_office_without_trf5_never_widens_the_draft_portal():
+DRAFT_TOOLS = ("pje_search_pending_drafts", "pje_delete_draft")
+
+
+@pytest.mark.parametrize("keys", [["trf1-1g"], ["trf1-1g", "tjap-1g"]])
+def test_an_office_without_a_draft_portal_is_not_offered_the_draft_tools(keys):
     from jurisync.connectors.pje import server as pje_server
 
     srv = pje_server.create_server()
-    offer_portals(srv, ["trf1-1g", "tjap-1g"])
-    for name in ("pje_search_pending_drafts", "pje_delete_draft"):
+    offer_portals(srv, keys)
+    assert all(srv._tool_manager.get_tool(name) is None for name in DRAFT_TOOLS)  # no const nor default of trf5-1g
+    process_tool = srv._tool_manager.get_tool("pje_get_process")
+    assert process_tool is not None
+    assert process_tool.parameters["properties"]["portal"]["enum"] == keys
+
+
+def test_an_office_with_the_draft_portal_keeps_its_const_and_default():
+    from jurisync.connectors.pje import server as pje_server
+
+    srv = pje_server.create_server()
+    offer_portals(srv, ["trf1-1g", "trf5-1g"])
+    for name in DRAFT_TOOLS:
         tool = srv._tool_manager.get_tool(name)
         assert tool is not None
         field = tool.parameters["properties"]["portal"]
         assert field["const"] == field["default"] == "trf5-1g" and "enum" not in field
-    process_tool = srv._tool_manager.get_tool("pje_get_process")
-    assert process_tool is not None
-    assert process_tool.parameters["properties"]["portal"]["enum"] == ["trf1-1g", "tjap-1g"]
 
 
-def test_offering_a_narrower_enum_keeps_its_own_choices_and_drops_a_default_the_office_lacks():
-    def tool(enum, default):
+class FakeTools:
+    def __init__(self, *tools):
+        self.tools = {tool.name: tool for tool in tools}
+
+    def list_tools(self):
+        return list(self.tools.values())
+
+    def remove_tool(self, name):
+        del self.tools[name]
+
+
+def test_two_draft_portals_none_of_them_the_offices_leave_the_tool_out():
+    def tool(name, enum, default):
         portal = {"enum": enum, "default": default, "type": "string"}
-        return SimpleNamespace(parameters={"properties": {"portal": portal}, "required": []}, description="d")
+        return SimpleNamespace(
+            name=name, parameters={"properties": {"portal": portal}, "required": []}, description="d"
+        )
 
-    shared, none_of_them = tool(["trf5-1g", "tjap-1g"], "trf5-1g"), tool(["trf5-1g", "tjap-1g"], "trf5-1g")
-    for tools, keys in (([shared], ["tjap-1g", "trf1-1g"]), ([none_of_them], ["trf1-1g"])):
-        srv = SimpleNamespace(_tool_manager=SimpleNamespace(list_tools=lambda tools=tools: tools))
-        offer_portals(srv, keys)
-    assert shared.parameters["properties"]["portal"]["enum"] == ["tjap-1g"]
-    assert "default" not in shared.parameters["properties"]["portal"] and shared.parameters["required"] == ["portal"]
-    # None of its portals is the office's: its own choices stay (never every portal of the office).
-    assert none_of_them.parameters["properties"]["portal"]["enum"] == ["trf5-1g", "tjap-1g"]
+    none_of_them = tool("drafts", ["trf5-1g", "tjap-1g"], "trf5-1g")
+    srv = SimpleNamespace(_tool_manager=FakeTools(none_of_them))
+    offer_portals(srv, ["trf1-1g"])
+    assert srv._tool_manager.tools == {}  # never its whole enum, nor the office's portals
+
+
+def test_a_partial_offer_requires_the_portal_in_the_schema_and_in_the_call():
+    import asyncio
+    from typing import Literal
+
+    from mcp.client.client import Client
+
+    from jurisync.core.mcp import JurisyncServer
+
+    srv = JurisyncServer("test")
+
+    @srv.tool(name="drafts")
+    def drafts(portal: Literal["trf5-1g", "tjap-1g"] = "trf5-1g") -> dict:
+        return {"portal": portal}
+
+    offer_portals(srv, ["tjap-1g", "trf1-1g"])
+    tool = srv._tool_manager.get_tool("drafts")
+    assert tool is not None
+    field = tool.parameters["properties"]["portal"]
+    assert field["enum"] == ["tjap-1g"] and "default" not in field and tool.parameters["required"] == ["portal"]
+
+    async def calls():
+        async with Client(srv) as client:
+            return [
+                await client.call_tool("drafts", arguments)
+                for arguments in ({}, {"portal": "trf5-1g"}, {"portal": "tjap-1g"})
+            ]
+
+    omitted, other, named = asyncio.run(calls())
+    assert omitted.is_error and other.is_error  # no default the schema does not offer, no portal it does not list
+    assert not named.is_error and '"tjap-1g"' in named.content[0].text  # pyright: ignore[reportAttributeAccessIssue]
 
 
 # -- 6. the login holder, proven in memory -------------------------------------------------------------------------
 
 
-def cert(common_name, *, company=False):
+def person_name(cpf):
+    """The ICP-Brasil natural person's SAN field (2.16.76.1.3.1): birth date, CPF, NIS, RG and its issuer (DOC-ICP-04),
+    every value invented."""
+    text = f"01011990{cpf}{'0' * 11}{'0' * 15}{'SSP' + 'XX':<10}".encode("ascii")
+    return x509.OtherName(ObjectIdentifier(certificate.ICP_BRASIL_PERSON), b"\x04" + bytes([len(text)]) + text)
+
+
+FICTITIOUS_CNPJ = "11222333000100"  # sintético, DV inválido de propósito
+
+
+def cert(common_name, *, company=False, person=None, issuer=None, ca=False):
+    """A certificate for the tests: self-signed unless ``issuer`` is ``(name, key)``; ``person`` is the CPF of its
+    ICP-Brasil natural person's field, ``company`` adds the e-CNPJ field, ``ca`` makes it a CA."""
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    issuer_name, signing_key = issuer if issuer is not None else (name, key)
     now = datetime.datetime.now(datetime.UTC)
     builder = (
         x509.CertificateBuilder()
         .subject_name(name)
-        .issuer_name(name)
+        .issuer_name(issuer_name)
         .public_key(key.public_key())
-        .serial_number(1)
+        .serial_number(x509.random_serial_number())
         .not_valid_before(now)
         .not_valid_after(now + datetime.timedelta(days=1))
     )
+    others = []
     if company:
-        other = x509.OtherName(ObjectIdentifier(a3.ICP_BRASIL_CNPJ), b"\x04\x0e00000000000191")
-        builder = builder.add_extension(x509.SubjectAlternativeName([other]), critical=False)
-    return builder.sign(key, hashes.SHA256())
+        others.append(x509.OtherName(ObjectIdentifier(a3.ICP_BRASIL_CNPJ), b"\x04\x0e" + FICTITIOUS_CNPJ.encode()))
+    if person is not None:
+        others.append(person_name(person))
+    if others:
+        builder = builder.add_extension(x509.SubjectAlternativeName(others), critical=False)
+    if ca:
+        builder = builder.add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+    return builder.sign(signing_key, hashes.SHA256()), (name, key)
+
+
+def leaf_and_ca(cpf=HOLDER_CPF):
+    # A CA that even looks like an e-CPF (name and person's field): only the chain's order can tell it from the leaf.
+    ca, ca_issuer = cert(f"AC FICTICIA DE TESTE:{cpf}", ca=True, person=cpf)
+    leaf, _ = cert(f"{HOLDER.upper()}:{cpf}", person=cpf, issuer=ca_issuer)
+    return leaf, ca
 
 
 E_CPF = f"{HOLDER.upper()}:{HOLDER_CPF}"
 E_CNPJ = f"EMPRESA FICTICIA LTDA:{HOLDER_CPF}"  # even with a CPF-like name, an e-CNPJ proves no person
 
 
-@pytest.mark.parametrize(("common_name", "company", "expected"), [(E_CPF, False, HOLDER_CPF), (E_CNPJ, True, None)])
-def test_an_a1_login_records_its_e_cpf_holder_only(common_name, company, expected):
+@pytest.mark.parametrize(
+    ("common_name", "options", "expected"),
+    [
+        (E_CPF, {"person": HOLDER_CPF}, HOLDER_CPF),
+        (E_CPF, {}, None),  # a self-signed certificate without extensions: its common name proves nobody
+        ("FULANO SEM CPF NO NOME", {"person": HOLDER_CPF}, HOLDER_CPF),  # the field, never the name, is the proof
+        (E_CNPJ, {"company": True}, None),
+        (E_CNPJ, {"company": True, "person": HOLDER_CPF}, None),
+        (E_CPF, {"person": "00000000000"}, None),
+    ],
+    ids=["e-cpf", "self-signed-name-only", "field-not-name", "e-cnpj", "e-cnpj-with-person-field", "zero-cpf"],
+)
+def test_an_a1_login_records_its_e_cpf_holder_only(common_name, options, expected):
     session = SimpleNamespace()
+    certificate_, _ = cert(common_name, **options)
     with (
-        mock.patch.object(cert_login, "load_configured", return_value=("key", cert(common_name, company=company), [])),
+        mock.patch.object(cert_login, "load_configured", return_value=("key", certificate_, [])),
         mock.patch.object(cert_login, "_login", return_value=session),
     ):
         logged = cert_login.cert_login("trf5-1g", "JBSWY3DPEHPK3PXP")
@@ -567,16 +802,75 @@ def test_an_a1_login_records_its_e_cpf_holder_only(common_name, company, expecte
     assert login_record(logged).method == "certificate_totp"  # pyright: ignore[reportOptionalMemberAccess]
 
 
+def test_the_person_field_is_read_only_when_well_formed():
+    def with_value(value):
+        built, _ = cert("X")
+        other = x509.OtherName(ObjectIdentifier(certificate.ICP_BRASIL_PERSON), value)
+        key = ec.generate_private_key(ec.SECP256R1())
+        now = datetime.datetime.now(datetime.UTC)
+        return (
+            x509.CertificateBuilder()
+            .subject_name(built.subject)
+            .issuer_name(built.subject)
+            .public_key(key.public_key())
+            .serial_number(1)
+            .not_valid_before(now)
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([other]), critical=False)
+            .sign(key, hashes.SHA256())
+        )
+
+    text = f"01011990{HOLDER_CPF}".encode()
+    assert certificate.person_cpf(with_value(b"\x04" + bytes([len(text)]) + text)) == HOLDER_CPF
+    assert certificate.person_cpf(with_value(b"\x0c" + bytes([len(text)]) + text)) == HOLDER_CPF  # UTF8String
+    letters = b"01011990ABCDEFGHIJK"
+    assert certificate.person_cpf(with_value(b"\x04" + bytes([len(letters)]) + letters)) is None  # no CPF digits
+    assert certificate.person_cpf(with_value(b"\x04\x02" + bytes([0xC3, 0xA9]))) is None  # not ASCII
+    assert certificate.person_cpf(with_value(b"\x02\x01\x00")) is None  # not a string
+    assert certificate.person_cpf(with_value(b"\x04\x0801011990")) is None  # no CPF after the birth date
+
+
+def test_an_a3_signer_with_two_certificates_proves_the_one_it_signs_with():
+    leaf, ca = leaf_and_ca()
+    other, _ = cert(f"OUTRA PESSOA FICTICIA:{HOLDER_CPF}", person=HOLDER_CPF)
+    signer = SimpleNamespace(chain=[leaf, ca], certs=[(b"1", leaf), (b"2", other), (b"3", ca)], ident=b"1")
+    assert cert_login.signing_leaf(signer) is leaf
+    signer.ident = b"2"  # the key it signs with is the other certificate's: chain[0] is not its leaf
+    assert cert_login.signing_leaf(signer) is None
+    signer.ident = None
+    assert cert_login.signing_leaf(signer) is None
+
+
+E_CPF_CERT, _ = cert(E_CPF, person=HOLDER_CPF)
+LEAF, CA = leaf_and_ca()
+
+
 @pytest.mark.parametrize(
     ("token", "expected"),
     [
-        (SimpleNamespace(chain=[cert(E_CPF)]), HOLDER_CPF),
-        (SimpleNamespace(chain=[cert(E_CNPJ, company=True)]), None),
-        (SimpleNamespace(chain=[cert("FULANO SEM CPF")]), None),
+        (SimpleNamespace(chain=[E_CPF_CERT]), HOLDER_CPF),
+        (SimpleNamespace(chain=[LEAF, CA]), HOLDER_CPF),
+        (SimpleNamespace(chain=[CA, LEAF]), None),  # inverted: chain[0] is the CA, the leaf is not proven
+        (SimpleNamespace(chain=[LEAF, LEAF]), None),  # a "parent" that is no CA
+        (SimpleNamespace(chain=[cert(E_CPF)[0]]), None),  # self-signed, no person's field: the name proves nobody
+        (SimpleNamespace(chain=[cert(E_CNPJ, company=True)[0]]), None),
+        (SimpleNamespace(chain=[cert("FULANO SEM CPF")[0]]), None),
+        (SimpleNamespace(chain=["not a certificate"]), None),
         (SimpleNamespace(chain=[]), None),
         (mock.MagicMock(spec=[]), None),  # a token that shows no chain
     ],
-    ids=["e-cpf", "e-cnpj", "no-cpf-in-name", "empty-chain", "no-chain"],
+    ids=[
+        "e-cpf",
+        "leaf-then-ca",
+        "inverted-chain",
+        "parent-not-ca",
+        "name-only",
+        "e-cnpj",
+        "no-cpf-in-name",
+        "not-a-certificate",
+        "empty-chain",
+        "no-chain",
+    ],
 )
 def test_an_a3_login_records_the_e_cpf_of_the_token_that_signed_it(monkeypatch, token, expected):
     monkeypatch.setattr(a3, "require_local", lambda: None)
@@ -600,7 +894,7 @@ def test_an_a3_login_records_the_e_cpf_of_the_token_that_signed_it(monkeypatch, 
         ("2223334440", None),  # 10 digits
         ("222333444051", None),  # 12 digits
         ("222.333.44405", None),  # half punctuated
-        ("00.000.000/0001-91", None),  # a CNPJ
+        ("11.222.333/0001-00", None),  # a CNPJ (sintético, DV inválido)
     ],
 )
 def test_a_password_login_records_a_holder_only_for_a_cpf_username(monkeypatch, username, expected):

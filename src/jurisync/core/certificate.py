@@ -147,6 +147,54 @@ def holder_cpf(cert: Certificate) -> str | None:
     return match.group(1) if match else None
 
 
+# ICP-Brasil SAN otherName with a natural person's data (DOC-ICP-04): the holder's birth date (8 digits) then CPF (11).
+ICP_BRASIL_PERSON = "2.16.76.1.3.1"
+# The string types the otherName's value is encoded as (OCTET STRING, UTF8String, PrintableString, IA5String).
+_ICP_STRING_TAGS = frozenset({0x04, 0x0C, 0x13, 0x16})
+
+
+def _der_text(value: bytes) -> str | None:
+    """The text of one DER string TLV (short or long length); None for anything else."""
+    if len(value) < 2 or value[0] not in _ICP_STRING_TAGS:
+        return None
+    length, start = value[1], 2
+    if length & 0x80:
+        size = length & 0x7F
+        if not 1 <= size <= 2 or len(value) < 2 + size:
+            return None
+        length, start = int.from_bytes(value[2 : 2 + size], "big"), 2 + size
+    if len(value) != start + length:
+        return None
+    try:
+        return value[start:].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+
+
+def person_cpf(cert: Certificate) -> str | None:
+    """The CPF an ICP-Brasil certificate of a natural person carries in its own field: the otherName
+    ``2.16.76.1.3.1`` of its Subject Alternative Name (positions 9 to 19). None when the certificate has no such field
+    (an e-CNPJ, a self-signed or any other certificate), or it is malformed or carries no CPF: never read from the
+    common name."""
+    from cryptography import x509
+
+    try:
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except x509.ExtensionNotFound:
+        return None
+    found = {
+        text[8:19]
+        for name in names.get_values_for_type(x509.OtherName)
+        if name.type_id.dotted_string == ICP_BRASIL_PERSON
+        for text in [_der_text(name.value)]
+        if text is not None
+    }
+    if len(found) != 1:
+        return None
+    cpf = found.pop()
+    return cpf if re.fullmatch(r"\d{11}", cpf) and cpf != "0" * 11 else None
+
+
 def write_pem(
     directory: str | Path, key: PrivateKeyTypes, cert: Certificate, chain: Iterable[Certificate]
 ) -> tuple[str, str]:

@@ -23,7 +23,8 @@ DescriptionMode = Literal["filename_stem", "free_text"]
 # (plan attribute, combo suffix, key of the answer, key of its option count): the answer keeps the payload's own keys.
 Combo = tuple[str, str, str, str]
 
-# The attributes of ``plan.Classification`` a combo may fill (kept here: ``plan`` imports this module).
+# The attributes of ``plan.Classification``, each filled and re-read by its own combo (kept here: ``plan`` imports this
+# module).
 CLASSIFICATION_ATTRIBUTES = frozenset({"area", "jurisdiction", "judicial_class"})
 DESCRIPTION_MODES = frozenset({"filename_stem", "free_text"})
 
@@ -34,27 +35,38 @@ TRF5_COMBOS: tuple[Combo, ...] = (
 )
 
 
+def check_combos(combos: tuple[Combo, ...]) -> tuple[Combo, ...]:
+    """``combos`` if each attribute the plan requires (area, jurisdiction and class) has exactly one combo, with its
+    suffix and answer keys; the order and the suffixes vary by portal. A combo is both how the attribute is filled and
+    how the draft's re-read checks it, so a missing one would leave that attribute blank and still count as verified:
+    refused here (``ValueError``), before any request."""
+    attributes = [combo[0] for combo in combos]
+    if (
+        any(len(combo) != 4 or not all(combo) for combo in combos)
+        or len(set(attributes)) != len(attributes)
+        or set(attributes) != CLASSIFICATION_ATTRIBUTES
+    ):
+        raise ValueError(
+            "The classification needs exactly one combo (plan attribute, suffix, answer keys) for each of area, "
+            "jurisdiction and judicial_class"
+        )
+    return combos
+
+
 @dataclass(frozen=True)
 class PjeFilingProfile:
     portal: str
     max_document_bytes: int  # the largest PDF the portal takes
     page_capacity: int  # rows of a full Não Protocolados page: the only proof a page before the last lost none
     supporting_description_mode: DescriptionMode  # filename_stem: stored as the file name without .pdf
-    classification_combos: tuple[Combo, ...]  # in the order the form refreshes them
+    classification_combos: tuple[Combo, ...]  # one per required attribute, in the order the form refreshes them
 
     def __post_init__(self) -> None:
         if not self.portal or self.max_document_bytes <= 0 or self.page_capacity <= 0:
             raise ValueError("A PJe filing profile needs a portal, a document limit and a page capacity")
         if self.supporting_description_mode not in DESCRIPTION_MODES:
             raise ValueError("Unknown supporting description mode")
-        attributes = [combo[0] for combo in self.classification_combos]
-        if (
-            not attributes
-            or any(len(combo) != 4 or not all(combo) for combo in self.classification_combos)
-            or len(set(attributes)) != len(attributes)
-            or not set(attributes) <= CLASSIFICATION_ATTRIBUTES
-        ):
-            raise ValueError("Each classification combo needs a distinct plan attribute, a suffix and answer keys")
+        check_combos(self.classification_combos)
 
     @property
     def remote_combos(self) -> tuple[tuple[str, str], ...]:
@@ -103,6 +115,7 @@ __all__ = [
     "TRF5_1G",
     "TRF5_COMBOS",
     "PjeFilingProfile",
+    "check_combos",
     "has_profile",
     "profile_for",
     "supported_portals",

@@ -201,11 +201,12 @@ def test_live_4_two_rows_of_the_holder_need_a_person(server, artifacts, store):
     runner.shutdown()
 
 
-def self_signed(common_name):
+def self_signed(common_name, person=None):
+    """``person``: the CPF of the ICP-Brasil natural person's SAN field (2.16.76.1.3.1), invented."""
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.datetime.now(datetime.UTC)
-    return (
+    builder = (
         x509.CertificateBuilder()
         .subject_name(name)
         .issuer_name(name)
@@ -213,8 +214,14 @@ def self_signed(common_name):
         .serial_number(1)
         .not_valid_before(now)
         .not_valid_after(now + datetime.timedelta(days=1))
-        .sign(key, hashes.SHA256())
     )
+    if person is not None:
+        text = f"01011990{person}".encode("ascii")
+        field = x509.OtherName(
+            x509.ObjectIdentifier(certificate.ICP_BRASIL_PERSON), b"\x04" + bytes([len(text)]) + text
+        )
+        builder = builder.add_extension(x509.SubjectAlternativeName([field]), critical=False)
+    return builder.sign(key, hashes.SHA256())
 
 
 def test_live_4_the_holder_cpf_comes_from_the_e_cpf_in_the_core():
@@ -227,7 +234,7 @@ def test_live_4_the_a1_login_records_its_holder_on_the_session():
     from jurisync.connectors.pje.auth.record import certificate_holder
 
     session = mock.Mock()
-    cert = self_signed(f"{HOLDER.upper()}:{HOLDER_CPF}")
+    cert = self_signed(f"{HOLDER.upper()}:{HOLDER_CPF}", person=HOLDER_CPF)
     with (
         mock.patch.object(cert_login, "load_configured", return_value=("key", cert, [])),
         mock.patch.object(cert_login, "_login", return_value=session),

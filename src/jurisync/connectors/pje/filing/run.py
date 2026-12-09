@@ -194,13 +194,23 @@ def draft_portal(stage: str, portal: str | None) -> str:
     portal with a filing profile, and one of ``WRITE_PORTALS`` for a deletion; checked before any session is opened.
     A portal without a profile is ``NotSupported``, never searched with another portal's page capacity."""
     key = DEFAULT_PORTAL if portal is None else portal  # an empty key is refused below, never taken as the default
+    if stage == "delete-draft" and key not in WRITE_PORTALS:
+        _pje_portal(key)  # a key of no PJe portal is said to be so
+        raise InputError("A exclusão de rascunhos só atende os portais com perfil de protocolo (hoje, o TRF5 1º grau).")
+    return flow_portal(key)
+
+
+def _pje_portal(key: str) -> portals.Portal:
     try:
-        config = portals.pje(key)
+        return portals.pje(key)
     except (KeyError, ValueError):
         raise InputError("O portal informado não é um portal do PJe; nada foi enviado.") from None
-    if stage == "delete-draft" and key not in WRITE_PORTALS:
-        raise InputError("A exclusão de rascunhos só atende os portais com perfil de protocolo (hoje, o TRF5 1º grau).")
-    if not has_draft_flow(config):
+
+
+def flow_portal(key: str) -> str:
+    """``key`` if it is a JSF PJe portal with the draft flow and a filing profile; otherwise refused (``InputError``,
+    or ``NotSupported`` for a portal without a profile). Checked before any session is opened."""
+    if not has_draft_flow(_pje_portal(key)):
         raise InputError("Este portal do PJe não tem o fluxo de rascunho do Jurisync; nada foi enviado.")
     profile_for(key)
     return key
@@ -228,8 +238,10 @@ def preflight(
     if checkpoint is not None and checkpoint.get("tenant") not in (None, _tenant()):
         raise InputError("Esta execução pertence a outro escritório; prepare uma nova execução.")
     if stage not in WRITE_STAGES:
+        # The portal the read will log in to, checked as a write's is (draft flow, filing profile): a run pinned to a
+        # portal without a profile is refused here, before the pool is asked for a session of it.
         pinned = checkpoint.get("portal") if checkpoint else None
-        return str(pinned) if pinned else (payload_portal(payload) if payload else None)
+        return flow_portal(str(pinned)) if pinned else (payload_portal(payload) if payload else None)
     if payload is None:
         raise ValueError("A payload is required for this stage")
     portal = payload_portal(payload)
@@ -466,7 +478,7 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
         raise NotFound("This run has no draft yet; use stage create-fill")
     draft_id = str(checkpoint["draftId"])
     portal = str(checkpoint.get("portal") or (payload_portal(payload) if payload else DEFAULT_PORTAL))
-    profile_for(portal)  # a run of a portal without a profile is refused before any login
+    flow_portal(portal)  # a run of a portal without the draft flow or a profile is refused before any login
     plan = _read_plan(payload, checkpoint)
     if stage == "subject-options" and (not search or page < 1):
         raise ValueError("subject-options requires search text and a positive page")

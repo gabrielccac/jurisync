@@ -625,26 +625,46 @@ def with_portal_note(description, keys):
 def offer_portals(server, keys):
     """List only ``keys`` as the ``portal`` choices of the server's tools, and the portals once, in its first tool.
 
-    An agent shown every wired portal tries the ones the account has no login for. A tool's own choices are never
-    widened: one that takes fewer portals (a ``const``, or an enum such as the PJe draft tools' portals with a filing
-    profile) keeps them when the account has none of them (the call is then refused before any login), and a default
-    the account cannot use is dropped, so the caller names the portal.
+    An agent shown every wired portal tries the ones the account has no login for. A tool's own choices (a ``const``,
+    or an enum such as the PJe draft tools' portals with a filing profile) are never widened: it offers the ones the
+    account has, and a tool none of whose own choices the account has is left out of the server. A default the account
+    cannot use is dropped from the schema and from the call itself (``_require``), so the caller names the portal.
     """
     keys, noted = list(keys), False
     for tool in server._tool_manager.list_tools():
         field = tool.parameters.get("properties", {}).get("portal")
-        if field is None or "const" in field:
+        if field is None:
             continue
-        own = field.get("enum") or keys
-        field["enum"] = [key for key in own if key in keys] or own
-        if "default" in field and field["default"] not in field["enum"]:
+        own = [field["const"]] if "const" in field else field.get("enum")
+        choices = [key for key in own if key in keys] if own else keys
+        if not choices:
+            server._tool_manager.remove_tool(tool.name)
+            continue
+        if "default" in field and field["default"] not in choices:
             del field["default"]
             required = tool.parameters.setdefault("required", [])
             if "portal" not in required:
                 required.append("portal")
+            _require(tool, "portal", choices)
+        if "const" in field:
+            continue  # its one portal is the account's: kept as it is
+        field["enum"] = choices
         field["description"] = PORTAL_HELP
         if not noted:
             tool.description, noted = with_portal_note(tool.description, keys), True
+
+
+def _require(tool, name, choices):
+    """The tool's call validated as its schema now says: ``name`` required, one of ``choices`` (the SDK validates a
+    call with the function's own argument model, whose default would otherwise still fill an omitted argument)."""
+    from typing import Any, Literal
+
+    from pydantic import Field, create_model
+
+    model = tool.fn_metadata.arg_model
+    info = model.model_fields[name]
+    fields: dict[str, Any] = {name: (Literal[tuple(choices)], Field(description=info.description, alias=info.alias))}
+    tool.fn_metadata.arg_model = create_model(model.__name__, __base__=model, **fields)
 
 
 # The wait after a refused login belongs to the credentials that portal logs in with, not to all of the office's.

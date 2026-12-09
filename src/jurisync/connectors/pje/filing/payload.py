@@ -155,14 +155,17 @@ def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
     if "characteristics" in payload:
         validate_characteristics(payload["characteristics"])
     for item in local_documents(payload):
-        if item["role"] == "supporting":
-            description = str(item["description"])
-            if profile.supporting_description_mode == "filename_stem":
-                # TRF5 stores the file name without .pdf as the description, whatever the row sends (live run, 12/2026).
-                if not same_description(description, Path(str(item["path"])).name):
-                    raise ValueError("A supporting document's description must be its file name without .pdf")
-            elif not description.strip():
-                raise ValueError("Each supporting document needs a description")
+        description = item["description"]
+        if not isinstance(description, str) or not description.strip():
+            # Checked as given, never as ``str(...)``: a number would pass here and break the manifest later.
+            raise InputError("A descrição de cada documento precisa ser um texto não vazio.")
+        # TRF5 stores the file name without .pdf as the description, whatever the row sends (live run, 12/2026).
+        if (
+            item["role"] == "supporting"
+            and profile.supporting_description_mode == "filename_stem"
+            and not same_description(description, Path(str(item["path"])).name)
+        ):
+            raise ValueError("A supporting document's description must be its file name without .pdf")
         if not files:
             continue
         source = Path(item["path"]).expanduser()

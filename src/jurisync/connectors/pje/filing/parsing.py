@@ -30,7 +30,6 @@ PARTY_ROW = re.compile(
     r"^(?P<name>.+?)\s+-\s+(?:OAB\s*(?P<uf>[A-Z]{2})\s*(?P<oab>\d+)\s+-\s+)?(?P<kind>CPF|CNPJ):\s*(?P<doc>[\d./\-]+)"
     r"\s*\((?P<role>[^()]+)\)(?:\s+.*)?$"
 )
-PAGE_SIZE = 20  # rows per page of Não Protocolados (TRF5 1G)
 
 
 def normalized(value: str) -> str:

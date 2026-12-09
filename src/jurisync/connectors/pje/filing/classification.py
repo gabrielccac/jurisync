@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.plan import Classification
-from jurisync.connectors.pje.filing.profiles import TRF5_COMBOS, Combo, PjeFilingProfile, profile_for
+from jurisync.connectors.pje.filing.profiles import TRF5_COMBOS, Combo, PjeFilingProfile, check_combos, profile_for
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
 # The TRF5 combos, under their former name: (plan attribute, combo, key of the answer, key of its option count).
@@ -22,10 +22,15 @@ class ClassificationStep:
         profile: PjeFilingProfile | None = None,
         combos: tuple[Combo, ...] | None = None,
     ) -> None:
-        """The combos are ``combos`` when given, else the profile's (``profile``, else the transport portal's own:
-        a portal without a profile is refused before any request)."""
+        """The profile is ``profile``, else the transport portal's own: a portal without one is refused before any
+        request (``NotSupported``), and a profile of another portal too (``ValueError``), whatever ``combos`` says.
+        The combos are then ``combos`` when given, else the profile's; either way one per required attribute
+        (``profiles.check_combos``), so no attribute is left blank."""
+        profile = profile or profile_for(transport.portal.key)
+        if profile.portal != transport.portal.key:
+            raise ValueError("The filing profile is another portal's")
         self.t = transport
-        self.combos = combos or (profile or profile_for(transport.portal.key)).classification_combos
+        self.combos = check_combos(combos) if combos is not None else profile.classification_combos
 
     def _form(self, classification: Classification) -> tuple[dict[str, str], str, dict[str, Any]]:
         """Select area, jurisdiction and class in order; each choice refreshes the next list (reads, nothing saved)."""
