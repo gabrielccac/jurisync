@@ -32,7 +32,7 @@ from jurisync.connectors.eproc.certificate import (
     require_login_url,
 )
 from jurisync.core import a3, keycloak, mtls
-from jurisync.core.http import REDIRECTS, follow_redirects, require_url
+from jurisync.core.http import REDIRECTS, UnsafeUrlError, follow_redirects, require_url
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 
 MTLS_HOST = re.compile(r"document\.location\.host\s*=\s*'([a-z0-9.-]+)'", re.I)
@@ -163,8 +163,21 @@ def _classic_login(portal, signer):
     return http_login.login(None, None, portal_totp_account(portal), portal=portal, signer=signer, certificate=True)
 
 
-def login(portal, *, signer=None):
-    """Return ``(session, panel_html, panel_url)`` for an eproc portal via the A3 token + its TOTP."""
+def _classic_certificate_here(page, config):
+    """Whether the page's classic "Certificado Digital" button posts to the portal's own host (not TJTO's separate
+    mutual-TLS host, nor an address the login checks refuse)."""
+    try:
+        target = _classic_certificate_url(page, config)
+    except UnsafeUrlError:
+        return False
+    return bool(target) and urlsplit(target).hostname == config.host
+
+
+def login(portal, *, signer=None, classic=True):
+    """Return ``(session, panel_html, panel_url)`` for an eproc portal via the A3 token + its TOTP.
+
+    ``classic``: a classic login form is answered with its "Certificado Digital" button, without user or password
+    (the customer has none); False when the caller logs in with a password and only wants the Keycloak route."""
     config = portals.eproc(portal)
     session = requests.Session()
     try:
@@ -179,7 +192,7 @@ def login(portal, *, signer=None):
             page = _browser_login_page(session, config)
             host = MTLS_HOST.search(page.text)
         if not host:
-            if _classic_certificate_url(page, config):
+            if classic and _classic_certificate_here(page, config):
                 session.close()
                 return _classic_login(portal, signer)
             raise NoKeycloakCertificate(f"{config.key} login page offers no certificate login")

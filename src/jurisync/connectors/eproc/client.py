@@ -284,7 +284,7 @@ def authenticate(portal):
         from jurisync.connectors.eproc import a3
 
         try:
-            return a3.login(portal)
+            return a3.login(portal, classic=False)  # the password goes with the certificate: never without it
         except a3.NoKeycloakCertificate:
             pass  # classic form behind a bot challenge (TRF6): the browser posts the password, then the token
     return login(username, password, account, portal=portal, certificate=certificate)

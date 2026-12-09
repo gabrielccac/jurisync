@@ -314,6 +314,24 @@ class EntryChecks(unittest.TestCase):
         classic.assert_called_once_with(None, None, account, portal="tjmg-1g", signer=signer, certificate=True)
         session.post.assert_not_called()
 
+    def test_with_a_password_or_another_host_the_classic_button_is_not_taken(self):
+        from tests.connectors.eproc.test_eproc_http_login import CLASSIC_PAGE
+
+        elsewhere = CLASSIC_PAGE.replace(
+            "https://eproc1g.tjmg.jus.br/eproc/externo", "https://evil.example.com/externo"
+        )
+        for text, options in ((CLASSIC_PAGE, {"classic": False}), (elsewhere, {})):
+            session = Mock()
+            session.get.return_value = page("https://eproc1g.tjmg.jus.br/eproc/", text)
+            with (
+                patch.object(a3.requests, "Session", return_value=session),
+                patch("jurisync.connectors.eproc.http_login.login") as classic,
+            ):
+                with self.assertRaises(a3.NoKeycloakCertificate):
+                    a3.login("tjmg-1g", signer=Mock(), **options)
+            classic.assert_not_called()
+            session.post.assert_not_called()
+
     def test_a_bot_challenge_is_passed_in_the_browser_only_for_its_portals(self):
         challenge = page("https://eproc1g.trf6.jus.br/eproc/", "<script>bobcmn TSPD</script>")
         keycloak_page = page(
