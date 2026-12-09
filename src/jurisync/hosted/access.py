@@ -158,9 +158,16 @@ def without_portal(values: Mapping[str, str], config: portals.Portal) -> dict[st
 
 
 def fresh_pje_login(portal: str) -> "Session":
+    """A new login with the portal's own method, as a call logs in: the A1, the Certisign cloud A3 the server signs
+    for an office that opted in, or the password."""
     from jurisync.connectors.pje.auth.sessions import auth_method
 
-    if auth_method(portal) == "certificate_totp":
+    method = auth_method(portal)
+    if method == "a3_totp":
+        from jurisync.connectors.pje.process import authenticate
+
+        return authenticate(portal)[0]  # a3.require_ready first: without a session, a3_code_required
+    if method == "certificate_totp":
         from jurisync.connectors.pje.auth.certificate import cert_login
 
         return cert_login(portal)
