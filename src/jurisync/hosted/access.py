@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import importlib
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -328,17 +329,25 @@ def tenant_scope(
     return credentials.scope(tenant["id"], values, files, saver=saver, signature=signature)
 
 
-class StoredRefusals:
-    """``session_pool.refusals`` kept in the store: what follows a refused login survives a restart, so a deploy does
-    not send again what a portal has just refused, and the server and the operator's CLI see the same state.
+# Rows written before refusals stopped waiting for a time carry their ``next_at`` (now ignored) and wrong answers
+# counted within a 12 h window. Read back, only those of the last 12 h still count, as they did then: an old count
+# never suspends credentials after the deploy. A row written now has ``next_at`` 0.
+LEGACY_WINDOW = 12 * 3600
 
-    The store holds the credentials' signature only sealed with the vault key (``Vault.seal``): a copy of the store
-    gives nothing to search the credentials for.
+
+class StoredRefusals:
+    """``session_pool.refusals`` kept in the store: the wrong answers counted survive a restart, so a deploy does not
+    send again credentials that spent the portal's budget, and the server and the operator's CLI see the same state.
+
+    The store holds the credentials' signature, and an SSO account's key and refused secrets (digests of the user and
+    of what was sent), only sealed with the vault key (``Vault.seal``): a copy of the store gives nothing to search the
+    credentials for.
     """
 
-    def __init__(self, store: Store, vault: Vault) -> None:
+    def __init__(self, store: Store, vault: Vault, clock: Callable[[], float] = time.time) -> None:
         self.store = store
         self.vault = vault
+        self.clock = clock
 
     def get(self, tenant: str, portal: str, signature: str) -> Refusal | None:
         row = self.store.refusal(tenant, portal)
@@ -359,7 +368,7 @@ class StoredRefusals:
         return True
 
     def reseal_tenant(self, tenant: str) -> None:
-        """Keep the cooldown of each portal whose current credentials still match the stored seal."""
+        """Keep the state of each portal whose current credentials still match the stored seal."""
         rows = self.store.refusals(tenant)
         if not rows or (office := self.store.tenant(tenant)) is None:
             return
@@ -375,19 +384,67 @@ class StoredRefusals:
             refusal.reason,
             refusal.count,
             refusal.refused_at,
-            refusal.next_at,
             refusal.counted,
         )
 
     def clear(self, tenant: str, portal: str) -> None:
         self.store.clear_refusal(tenant, portal)
 
-    def all(self) -> list[tuple[str, str, Refusal]]:
-        return [(row["tenant"], row["portal"], self._refusal(row)) for row in self.store.refusals()]
+    def account(self, tenant: str, key: str) -> Refusal | None:
+        row = self._account_row(tenant, key)
+        if row is None:
+            return None
+        counted, secrets = tuple(row["counted"]), tuple(row["secrets"])
+        return Refusal(row["reason"], row["refusals"], row["refused_at"], counted, row["sso"], secrets)
 
-    @staticmethod
-    def _refusal(row):
-        return Refusal(row["reason"], row["refusals"], row["refused_at"], row["next_at"], tuple(row["counted"]))
+    def _account_row(self, tenant, key):
+        """The account's row, found by its seal; one sealed under a retiring key is sealed again with the active one."""
+        expected = self.vault.seal(key)
+        for row in self.store.refusal_accounts(tenant):
+            if hmac.compare_digest(row["account"], expected):
+                return row
+            if self.vault.matches_old_seal(key, row["account"]):
+                self.store.reseal_refusal_account(tenant, row["account"], expected)
+                return {**row, "account": expected}
+        return None
+
+    def put_account(self, tenant: str, key: str, refusal: Refusal, secret: str | None) -> None:
+        secrets = list(refusal.secrets)
+        if secret is not None and not self.refused_secret(refusal, secret):
+            secrets.append(self.vault.seal(secret))
+        self.store.save_refusal_account(
+            tenant,
+            self.vault.seal(key),
+            refusal.sso,
+            refusal.reason,
+            refusal.count,
+            refusal.refused_at,
+            refusal.counted,
+            secrets,
+        )
+
+    def refused_secret(self, refusal: Refusal, secret: str) -> bool:
+        return any(self.vault.matches_seal(secret, sealed) for sealed in refusal.secrets)
+
+    def clear_account(self, tenant: str, key: str) -> None:
+        if (row := self._account_row(tenant, key)) is not None:
+            self.store.clear_refusal_account(tenant, row["account"])
+
+    def all(self) -> list[tuple[str, str, Refusal]]:
+        return [(row["tenant"], row["portal"], self._refusal(row)) for row in self.store.refusals()] + [
+            (
+                row["tenant"],
+                row["sso"],
+                Refusal(row["reason"], row["refusals"], row["refused_at"], tuple(row["counted"]), row["sso"]),
+            )
+            for row in self.store.refusal_accounts()
+        ]
+
+    def _refusal(self, row):
+        counted = tuple(row["counted"])
+        if row["next_at"]:  # a legacy row: its window still applies to what it counted
+            counted = tuple(moment for moment in counted if self.clock() - moment < LEGACY_WINDOW)
+        return Refusal(row["reason"], row["refusals"], row["refused_at"], counted)
 
 
 @contextmanager

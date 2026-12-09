@@ -241,8 +241,9 @@ class Monitor:
     # Sessions
 
     def portal_sessions(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """``(open sessions, refused logins)``. A refused login says why, how many times in a row, when the next
-        attempt is allowed (``proxima_tentativa``) and how long until then (``libera_em_s``, 0 once it is)."""
+        """``(open sessions, refused logins)``. A refused login says why, how many times in a row, the wrong answers
+        counted against the portal's budget (``respostas_erradas`` of ``cota``) and whether the server stopped sending
+        those credentials (``suspenso``) until they change or a login gets in."""
         sessions = []
         for name in self.connectors:
             if name not in registry.CONNECTORS:
@@ -252,7 +253,7 @@ class Monitor:
                 sessions += [{"sistema": name, **row} for row in pool.snapshot()]
         refused = [
             {"sistema": portals.PORTALS[row["portal"]].system if row["portal"] in portals.PORTALS else "", **row}
-            for row in session_pool.waits(self._clock())
+            for row in session_pool.refused_logins()
         ]
         return sessions, refused
 
@@ -293,7 +294,7 @@ class Monitor:
             "usuarios_conectados": len({row["usuario"] for row in self.store.signed_in()}),
             "portais": {"total": len(served), **{state: states.count(state) for state in sorted(set(states))}},
             "sessoes_abertas": len(sessions),
-            "logins_em_espera": sum(row["libera_em_s"] > 0 for row in refused),
+            "logins_suspensos": sum(row["suspenso"] for row in refused),
             "chamadas_24h": recent[0] if recent else None,
             "sistemas": systems,
         }

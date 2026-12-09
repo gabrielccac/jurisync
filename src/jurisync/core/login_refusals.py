@@ -1,79 +1,70 @@
-"""What follows a login a portal refused: when the next attempt may go, for one office, portal and set of credentials.
+"""What follows a login a portal refused, for one office, portal and set of credentials.
 
-Nothing here blocks a portal for good and nothing waits for someone to tell the server: every refusal sets a moment
-after which the next attempt is allowed, and that attempt is a real login. The state ends by itself when
+No refusal makes a call wait for a time: every call tries the login for real again. The one thing kept back is the
+account at the court. A wrong password or authenticator code is a step towards the portal locking the account, so each
+one spends the portal's ``Budget`` (``SPENDS``), sized to stay below the lock limit that is known for it (``BUDGETS``)
+or, where nothing is known, a default that assumes the usual one. Once the budget is spent, the server sends those same
+credentials no more, with no time limit, until
 
-* the credentials that portal logs in with change (another ``signature(portal)``): the wait is over at once. A change
-  of another portal's password leaves it as it is;
-* a login gets in: the count starts again;
-* the time passes: the next call tries again.
+* the credentials that portal logs in with change (another ``signature(portal)``): at once. A change of another
+  portal's password leaves it as it is;
+* a login gets in (the operator's ``portal check --no-wait`` drops the state and tries): the count starts again.
 
-Each kind of refusal has its own ``Treatment``. The waits grow and stay short; a refusal the portal counts towards
-locking the account (a wrong password or authenticator code) also spends the portal's ``Budget``, sized to stay below
-the lock limit that is known for it (``BUDGETS``) or, where nothing is known, a default that assumes the usual one.
-Once the budget is spent, the next attempt waits for the oldest refusal to leave the window: hours, never for good.
+There is no time window. A window would send the same wrong password again on its own a few hours later, and no portal
+says when it forgets a wrong answer; a login that gets in is what resets the count at the portal too.
 
-A CAPTCHA that was not solved, a portal that did not answer, a code sent by e-mail and a login that is not configured
-are not refusals of the credentials: they leave no state and the next call simply tries again.
+The budget belongs to the account that counts the wrong answers, which is not always the portal: most PJe portals (and
+the JPe's PDPJ route) log in through the one national SSO of the PDPJ, where a CPF is one account however many courts
+redirect to it. For a portal like that (``account(portal)``, from ``jurisync.portals.login_account``) the state is the
+account's, keyed by the office, the SSO and the user, not by the portal: every wrong answer of any of its portals
+spends the one budget, and it remembers which secrets (a digest of the password, authenticator and certificate sent)
+were refused. Once the budget is spent no portal of the account sends a refused secret again; a portal holding another
+one (updated in the office's credentials) is sent at once, and a login that gets in ends the account's state.
+
+The other refusals (an expired password, a missing registration, a blocked account, a refused certificate, anything
+unexpected) spend nothing and hold nothing back: they are kept only so that the count of wrong answers survives them and
+the operator sees them. A CAPTCHA that was not solved, a portal that did not answer, a code sent by e-mail and a login
+that is not configured are not refusals of the credentials: they leave no state.
 """
 
-import math
+import dataclasses
 import threading
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from jurisync.core import credentials
 
-MINUTE, HOUR = 60, 3600
-
-
-@dataclass(frozen=True)
-class Treatment:
-    """``waits``: seconds before the next attempt after the first, second, ... refusal in a row for the same reason; the
-    last one repeats. ``spends``: how many wrong answers the portal counted towards locking the account."""
-
-    waits: tuple[int, ...]
-    spends: int = 0
-
-
-TREATMENTS = {
-    # The same password again fails the same way, and each try is one step towards a locked account.
-    "credentials_refused": Treatment((2 * MINUTE, 15 * MINUTE, HOUR), spends=1),
+# The refusals kept (``session_pool.REFUSALS`` and ``unexpected``) and the wrong answers each one spends.
+SPENDS = {
+    "credentials_refused": 1,
     # The login itself already answers with the current code and, when it comes back, with the next window's
-    # (``totp.answer_code``): a refusal here is two codes refused, so it is not the window any more. The clock of the
-    # server or the authenticator stored for the office is.
-    "otp_refused": Treatment((5 * MINUTE, 30 * MINUTE, HOUR), spends=2),
-    # The password was right and the portal wants a new one: no lock at stake, and only the lawyer ends it.
-    "password_expired": Treatment((15 * MINUTE, HOUR, 6 * HOUR)),
-    "certificate_refused": Treatment((5 * MINUTE, 30 * MINUTE, 2 * HOUR)),
-    # Ended at the court (a registration, an unblocked account), with no change here: tried again a few times a day.
-    "not_registered": Treatment((30 * MINUTE, 2 * HOUR, 6 * HOUR)),
-    "blocked": Treatment((30 * MINUTE, 2 * HOUR, 6 * HOUR)),
-    # The portal stopped the login for something else (a profile to choose, a code mailed to the lawyer).
-    "unexpected": Treatment((15 * MINUTE, HOUR, 6 * HOUR)),
+    # (``totp.answer_code``): a refusal here is two codes refused.
+    "otp_refused": 2,
+    "password_expired": 0,
+    "certificate_refused": 0,
+    "not_registered": 0,
+    "blocked": 0,
+    "unexpected": 0,
 }
-# A manually entered e-mail code posts once. The budget still limits consecutive wrong answers.
-EMAIL_CODE = Treatment((0,), spends=1)
+# A manually entered e-mail code posts once: one wrong answer.
+EMAIL_CODE = 1
 
 
 @dataclass(frozen=True)
 class Budget:
-    """Once ``answers`` wrong answers of the same credentials were counted within ``window`` seconds, the next attempt
-    waits for the oldest to leave the window."""
+    """Once ``answers`` wrong answers of the same credentials were counted, those credentials are not sent again."""
 
     answers: int
-    window: float
 
 
 # Known lock limits, by portal key. The budget stays two wrong answers below the limit (those are the lawyer's own
-# typing); a refused code spends two, so the worst case is one below it. The window is long because no portal says when
-# it forgets a wrong answer (Keycloak's default is 12 hours).
+# typing); a refused code spends two, so the worst case is one below it.
 BUDGETS = {
-    # Projudi TJRR (Keycloak): locked after 5 wrong passwords or 5 wrong codes, unlocked by itself 5 minutes later
-    # (docs/connectors/projudi-tjrr.md).
-    "tjrr-1g": Budget(3, 12 * HOUR),
+    # Projudi TJRR (Keycloak): locked after 5 wrong passwords or 5 wrong codes (docs/connectors/projudi-tjrr.md).
+    "tjrr-1g": Budget(3),
 }
 # No limit is known for the portal: the same as the one documented so far, which is also the usual one (5).
-DEFAULT_BUDGET = Budget(3, 12 * HOUR)
+DEFAULT_BUDGET = Budget(3)
 
 
 @dataclass(frozen=True)
@@ -81,51 +72,77 @@ class Refusal:
     reason: str
     count: int  # refusals in a row for this reason
     refused_at: float  # the last one (wall time, like the rest)
-    next_at: float  # the next attempt is allowed from here on
     counted: tuple[float, ...] = ()  # when each wrong answer that spends the budget was counted, oldest first
+    sso: str = ""  # an account's state: the SSO (host and realm) whose account it is
+    secrets: tuple[str, ...] = ()  # an account's state: the secrets refused in it, as the ledger keeps them
+
+
+class Account(NamedTuple):
+    """The account at a shared SSO a portal's login spends its wrong answers on: ``sso`` (host and realm, for the
+    operator), ``key`` (a digest of the SSO and the user) and ``secret`` (a digest of what the login sends besides the
+    user)."""
+
+    sso: str
+    key: str
+    secret: str
+
+
+def budget(portal: str) -> Budget:
+    return BUDGETS.get(portal, DEFAULT_BUDGET)
+
+
+def spent(counted: tuple[float, ...], portal: str) -> bool:
+    """Whether the wrong answers ``counted`` spent the budget of ``portal`` (a portal key, or an account's SSO): the
+    server does not send those credentials again."""
+    return len(counted) >= budget(portal).answers
+
+
+def login_spends(reason: str, override: int | None = None) -> int:
+    """The wrong answers a refusal for ``reason`` spends (``override`` when given)."""
+    return SPENDS.get(reason, 0) if override is None else override
 
 
 # Set by ``jurisync.portals`` (the core knows no portal): ``credential_names(portal)`` is a predicate on the credential
-# names that portal's login reads, or None for a key it does not know.
+# names that portal's login reads, or None for a key it does not know; ``account_of(portal)`` is the ``Account`` at a
+# shared SSO that portal's login spends its wrong answers on, or None when the portal counts on its own.
 credential_names = None
+account_of = None
+
+
+def account(portal: str) -> Account | None:
+    """The account at a shared SSO whose budget the portal's wrong answers spend; None: the portal's own."""
+    return account_of(portal) if account_of is not None else None
 
 
 def signature(portal: str) -> str:
-    """The signature of the credentials ``portal`` logs in with, so that changing another portal's leaves its wait as
+    """The signature of the credentials ``portal`` logs in with, so that changing another portal's leaves its state as
     it is. Every credential of the office when the portal's names are not known."""
     names = credential_names(portal) if credential_names is not None else None
     return credentials.signature() if names is None else credentials.signature_of(names)
 
 
-def after(
-    previous: Refusal | None, reason: str, portal: str, now: float, *, treatment: Treatment | None = None
-) -> Refusal | None:
+def after(previous: Refusal | None, reason: str, now: float, *, spends: int | None = None) -> Refusal | None:
     """The state after a refusal for ``reason`` at ``now``, given the ``previous`` one of the same credentials (or None);
-    None when this reason leaves no state."""
-    treatment = treatment or TREATMENTS.get(reason)
-    if treatment is None:
+    None when this reason leaves no state. ``spends`` overrides the wrong answers the reason spends."""
+    if reason not in SPENDS:
         return None
     count = previous.count + 1 if previous is not None and previous.reason == reason else 1
-    next_at = now + treatment.waits[min(count, len(treatment.waits)) - 1]
-    counted = previous.counted if previous is not None else ()
-    if treatment.spends:
-        budget = BUDGETS.get(portal, DEFAULT_BUDGET)
-        counted = (*(moment for moment in counted if now - moment < budget.window), *([now] * treatment.spends))
-        if len(counted) >= budget.answers:
-            # The budget is spent: the next attempt waits until fewer than that are left in the window.
-            next_at = max(next_at, counted[-budget.answers] + budget.window)
-    return Refusal(reason, count, now, next_at, counted)
+    added = (now,) * login_spends(reason, spends)
+    if previous is None:
+        return Refusal(reason, count, now, added)
+    return dataclasses.replace(previous, reason=reason, count=count, refused_at=now, counted=previous.counted + added)
 
 
 class Memory:
     """The refusals of a process (a local install, tests). The hosted server keeps them in its store instead, so a
-    restart does not send again what a portal has just refused (``hosted.access.StoredRefusals``).
+    restart does not forget the wrong answers already counted (``hosted.access.StoredRefusals``).
 
     A state belongs to the credentials it was made under: ``get`` with another signature forgets it.
     """
 
     def __init__(self) -> None:
         self._kept: dict[tuple[str, str], tuple[str, Refusal]] = {}
+        self._accounts: dict[tuple[str, str], Refusal] = {}
         self._lock = threading.Lock()
 
     def get(self, tenant: str, portal: str, signature: str) -> Refusal | None:
@@ -146,19 +163,27 @@ class Memory:
         with self._lock:
             self._kept.pop((tenant, portal), None)
 
-    def all(self) -> list[tuple[str, str, Refusal]]:
-        """``(tenant, portal, Refusal)`` of every state kept, for the operator."""
+    def account(self, tenant: str, key: str) -> Refusal | None:
         with self._lock:
-            return [(tenant, portal, refusal) for (tenant, portal), (_signature, refusal) in self._kept.items()]
+            return self._accounts.get((tenant, key))
 
+    def put_account(self, tenant: str, key: str, refusal: Refusal, secret: str | None) -> None:
+        """Keep an account's state; ``secret``: the one refused now, added to those it remembers."""
+        if secret is not None and secret not in refusal.secrets:
+            refusal = dataclasses.replace(refusal, secrets=(*refusal.secrets, secret))
+        with self._lock:
+            self._accounts[(tenant, key)] = refusal
 
-def duration(seconds: float) -> str:
-    """A wait in Portuguese: "20 s", "5 min", "1 h 30 min"."""
-    seconds = max(1, math.ceil(seconds))
-    if seconds < 90:
-        return f"{seconds} s"
-    minutes = math.ceil(seconds / 60)
-    if minutes < 90:
-        return f"{minutes} min"
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+    def refused_secret(self, refusal: Refusal, secret: str) -> bool:
+        return secret in refusal.secrets
+
+    def clear_account(self, tenant: str, key: str) -> None:
+        with self._lock:
+            self._accounts.pop((tenant, key), None)
+
+    def all(self) -> list[tuple[str, str, Refusal]]:
+        """``(tenant, portal, Refusal)`` of every state kept, for the operator; an account's under its SSO."""
+        with self._lock:
+            return [(tenant, portal, refusal) for (tenant, portal), (_signature, refusal) in self._kept.items()] + [
+                (tenant, refusal.sso, refusal) for (tenant, _key), refusal in self._accounts.items()
+            ]

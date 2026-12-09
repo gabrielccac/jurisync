@@ -82,12 +82,15 @@ Motivos de falha e o que fazer:
 | `portal_unavailable` | tribunal fora do ar: tentar mais tarde |
 | `login_missing` | falta credencial no cofre (a mensagem diz qual variável) |
 
-Depois de uma recusa, a próxima tentativa daquele portal com a mesma credencial espera um tempo curto e crescente,
-conforme o motivo (senha, código, certificado, senha expirada, sem cadastro, conta bloqueada) e o limite de bloqueio
-conhecido do portal; a resposta ao agente diz o motivo, quando a próxima tentativa é possível e o que resolve. Nada
-fica bloqueado de vez: passada a espera, o servidor tenta de novo sozinho. Trocar a credencial no cofre libera na hora,
-um login que entra zera a contagem, e a espera sobrevive a um restart. `jurisync-hosted portal check <escritório>
-<portal> --no-wait` testa na hora, mesmo durante a espera.
+Nenhuma recusa faz o servidor esperar: cada chamada tenta o login de novo, e a resposta ao agente diz o motivo e o
+que resolve (senha expirada, sem cadastro, conta bloqueada, certificado recusado). A única trava protege a conta no
+tribunal: senha errada e código do autenticador recusado gastam uma cota abaixo do limite de bloqueio conhecido do
+portal (3 respostas erradas; um código recusado conta 2). Esgotada a cota, o servidor não manda mais aquela credencial,
+sem prazo, e a resposta diz quantas vezes ela foi recusada e que atualizá-la no cofre libera na hora. Nos PJe que
+entram pelo SSO nacional do PDPJ, o mesmo CPF é uma conta só: a cota é da conta, somando os erros de todos esses
+portais, e nenhum deles reenvia uma senha já recusada nela. Um login que
+entra zera a contagem, que sobrevive a um restart. `jurisync-hosted portal check <escritório> <portal> --no-wait`
+zera a contagem e testa na hora.
 
 ### A5. Entregar o acesso
 

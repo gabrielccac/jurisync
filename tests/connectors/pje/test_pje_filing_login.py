@@ -42,18 +42,19 @@ def test_a_caller_session_is_used_as_given(portal):
     session.close.assert_not_called()
 
 
-def test_rejected_credentials_are_not_sent_again_before_the_wait_is_over(portal):
+def test_rejected_credentials_are_not_sent_again_once_the_budget_is_spent(portal):
     with credentials.scope("office-a", {}):
-        portal.side_effect = LoginRejected("PJe refused the certificate")
-        with pytest.raises(LoginRejected, match="refused"):
-            search()
+        portal.side_effect = LoginRejected("PJe refused the password")
+        for _ in range(3):  # no wait: each run logs in
+            with pytest.raises(LoginRejected, match="refused the password"):
+                search()
         with pytest.raises(LoginRejected, match="no new login was attempted"):
             search()
-        assert portal.call_count == 1
+        assert portal.call_count == 3
     portal.side_effect = lambda portal: Mock()
     with credentials.scope("office-b", {}):
-        search()  # another office's wait is its own
-    assert portal.call_count == 2
+        search()  # another office's count is its own
+    assert portal.call_count == 4
 
 
 def test_logins_wait_for_a_login_slot(portal, monkeypatch):

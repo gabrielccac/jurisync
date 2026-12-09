@@ -58,8 +58,8 @@ WRITE_STAGES = frozenset(
 )
 
 
-# A run without a caller's session logs in through a pool, so the login semaphore and the wait after a refused
-# login apply. Each run still gets a new login and closes it itself: the pooled entry is never reused.
+# A run without a caller's session logs in through a pool, so the login semaphore and the budget of refused
+# logins apply. Each run still gets a new login and closes it itself: the pooled entry is never reused.
 logins = SessionPool(
     login=lambda portal: cert_login(portal),
     refresh=lambda portal, session: None,

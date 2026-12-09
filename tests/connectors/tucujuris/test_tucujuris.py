@@ -565,7 +565,7 @@ class ServerTest(Base):
         self.assertEqual(result["total"], 2)
         self.assertEqual(len(http.calls(api("publico/login"))), 2)
 
-    def test_rejected_login_is_not_retried(self):
+    def test_rejected_login_is_sent_again_until_the_budget_is_spent(self):
         http = FakeHttp(routes({("POST", api("publico/login")): "login_refused"}))
         pool = SessionPool(
             login=lambda key: client.login(key, http_factory=lambda: http),
@@ -573,10 +573,10 @@ class ServerTest(Base):
             close=lambda s: s.close(),
         )
         with mock.patch.object(server, "sessions", pool):
-            for _ in range(2):
+            for _ in range(5):  # never repeated within a call, tried again by the next one: three wrong answers
                 with self.assertRaises(Exception):
                     server.call(lambda session: server.list_processes(session, False, None))
-        self.assertEqual(len(http.calls(api("publico/login"))), 1)
+        self.assertEqual(len(http.calls(api("publico/login"))), 3)
 
 
 class ToolTest(Base):

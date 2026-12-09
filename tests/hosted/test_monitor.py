@@ -136,15 +136,18 @@ class PoolTest(unittest.TestCase):
                 with self.assertRaises(LoginRejected):
                     pool.check("bad")
                 with self.assertRaises(LoginRejected):
-                    pool.check("bad")  # waiting: no login, no report
-        self.assertEqual(seen, [("office-a", "good", None), ("office-a", "bad", "otp_refused")])
-        (active,), (refused,) = pool.snapshot(), session_pool.waits()
+                    pool.check("bad")  # two refused logins spend four codes: the third is not sent
+                with self.assertRaises(LoginRejected):
+                    pool.check("bad")  # suspended: no login, no report
+        self.assertEqual(
+            seen, [("office-a", "good", None), ("office-a", "bad", "otp_refused"), ("office-a", "bad", "otp_refused")]
+        )
+        (active,), (refused,) = pool.snapshot(), session_pool.refused_logins()
         self.assertEqual((active["escritorio"], active["portal"], active["estado"]), ("office-a", "good", "ativa"))
         self.assertEqual(
             (refused["escritorio"], refused["portal"], refused["motivo"]), ("office-a", "bad", "otp_refused")
         )
-        self.assertEqual(refused["recusas"], 1)
-        self.assertTrue(290 <= refused["libera_em_s"] <= 300)  # the first wait after refused codes
+        self.assertEqual((refused["recusas"], refused["respostas_erradas"], refused["suspenso"]), (2, 4, True))
         self.assertNotIn("PIN", json.dumps([active, refused]))
 
     def test_a_failing_report_never_costs_a_login(self):

@@ -139,7 +139,7 @@ def public_call(portal, read, anonymous, *, render=None):
                     else:
                         if reason == "otp_refused":
                             detail = errors.login_step(
-                                reason, error.retry_at is None, error.retry_at, otp_via_email=True
+                                reason, not error.suspended, error.suspended, error.refusals, otp_via_email=True
                             )
                         else:
                             detail = sanitize_diagnostics(parsers.redact_text(error))[:200]

@@ -13,9 +13,11 @@ it instead of assuming ``/pje/``.
 """
 
 import functools
+import re
 from dataclasses import dataclass, field
 
 from jurisync.core import certificate, cnj, credentials, login_refusals
+from jurisync.core.keycloak import PDPJ_SSO_HOST
 
 # The variables of a portal are <PREFIX>_<FIELD>, with PREFIX the key in upper case and "-" as "_" (trf1-1g ->
 # TRF1_1G). Earlier prefixes stay in legacy_env_prefixes and are still read. Exceptions, each with its reason:
@@ -551,6 +553,51 @@ def logs_in_with_certificate(config):
     return method.startswith("certificate") or config.uses_certificate() or route in CERTIFICATE_ROUTES
 
 
+# The PJe portals that log in on a page of their own (PJe 1.x, PJeOffice signature), not through the PDPJ's SSO.
+OWN_LOGIN = frozenset({"trf6-pje-1g", "trf6-pje-2g"})
+# The realm of the PDPJ's national SSO: one account per CPF, whichever court redirects to it.
+PDPJ_SSO = f"{PDPJ_SSO_HOST}/realms/pje"
+CPF = re.compile(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}")
+
+
+def login_sso(config):
+    """The SSO (host and realm) where this portal's login spends its wrong answers when other portals share it, else
+    "": every PJe but its 1.x and own-page logins, and the JPe on its PDPJ route (``jpe.client.auth_route``)."""
+    if config.system == "pje":
+        return "" if config.pje1x or config.key in OWN_LOGIN else PDPJ_SSO
+    if config.system == "jpe":
+        route = config.env("AUTH").strip().lower()
+        if route:
+            return PDPJ_SSO if route in {"pdpj", "sso"} else ""
+        if logs_in_with_certificate(config) or config.env("LOGIN"):
+            return ""
+        return PDPJ_SSO if CPF.fullmatch(config.env("USERNAME").strip()) else ""
+    return ""
+
+
+def login_account(key):
+    """The ``login_refusals.Account`` whose budget of wrong answers portal ``key``'s login spends at a shared SSO, or
+    None when the portal counts on its own. The user is the CPF as its digits (``000.000.001-91`` and ``00000000191``
+    are one account), else the A1 certificate when the login takes it and no user is set; the secret is what the login
+    sends besides it (password, authenticator, certificate)."""
+    config = PORTALS.get(key)
+    sso = login_sso(config) if config is not None else ""
+    if config is None or not sso:
+        return None
+    user = config.env("USERNAME").strip()
+    user = re.sub(r"\D", "", user) if CPF.fullmatch(user) else user.lower()
+    # The A1 is sent only when it is configured: a PJe registered for the certificate also takes the password.
+    a1 = ""
+    if certificate.is_configured() and logs_in_with_certificate(config):
+        a1 = credentials.signature_of(lambda name: name in certificate.credential_names()) or "a1"
+    if not user and not a1:
+        return None
+    sent = {"password": config.env("PASSWORD"), "2fa": config.env("2FA_DATA"), "2fa-qr": config.env("2FA_QR"), "a1": a1}
+    return login_refusals.Account(
+        sso, credentials.digest({"sso": sso, "user": user or f"a1:{a1}"}, None), credentials.digest(sent, None)
+    )
+
+
 def keys(system):
     return tuple(key for key, portal in PORTALS.items() if portal.wired and portal.system == system)
 
@@ -638,5 +685,7 @@ def offer_portals(server, keys):
             tool.description, noted = with_portal_note(tool.description, keys), True
 
 
-# The wait after a refused login belongs to the credentials that portal logs in with, not to all of the office's.
+# The count of refused logins belongs to the credentials that portal logs in with, not to all of the office's, and its
+# budget to the account at the SSO when portals share one.
 login_refusals.credential_names = login_names
+login_refusals.account_of = login_account

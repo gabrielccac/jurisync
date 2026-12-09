@@ -245,15 +245,17 @@ def test_refused_portal_login_stays_blocked_after_the_old_key_is_retired(state, 
     office = store.tenant(TENANT)
     portal = Portal()
     with access.stored_refusals(store, previous), access.tenant_scope(office, VALUES, FILES):
-        with pytest.raises(LoginRejected) as refused:
-            portal.pool.check(PORTAL)
+        for _ in range(3):  # the budget of wrong answers is spent: the credentials are suspended
+            with pytest.raises(LoginRejected) as refused:
+                portal.pool.check(PORTAL)
+    assert refused.value.suspended
     original = store.refusal(TENANT, PORTAL)
     active = prepare(previous, monkeypatch)
     if called_during_rotation:
         with access.stored_refusals(store, active), access.tenant_scope(office, VALUES, FILES):
             with pytest.raises(LoginDeferred) as held:
                 portal.pool.check(PORTAL)
-            assert held.value.retry_at == refused.value.retry_at
+            assert held.value.refusals == refused.value.refusals
             assert store.refusal(TENANT, PORTAL)["signature"] != original["signature"]
     cli.main(["vault", "rotate"], say=lambda _: None)
     target = active.root.parent / "active.credential"
@@ -264,8 +266,8 @@ def test_refused_portal_login_stays_blocked_after_the_old_key_is_retired(state, 
     with access.stored_refusals(store, single), access.tenant_scope(office, VALUES, FILES):
         with pytest.raises(LoginDeferred) as held:
             portal.pool.check(PORTAL)
-    assert portal.sent == 1
-    assert held.value.retry_at == refused.value.retry_at
+    assert portal.sent == 3
+    assert held.value.refusals == refused.value.refusals
     resealed = store.refusal(TENANT, PORTAL)
     assert resealed.pop("signature") != original.pop("signature")
     assert resealed == original
