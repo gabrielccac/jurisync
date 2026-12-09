@@ -381,31 +381,54 @@ rascunho em Não Protocolados, com `ca` e `cid`. A aba **Protocolar inicial** mo
 1. **Tool** (`connectors/pje/server.py`, `filing/handoff.py`). Identifica o rascunho por `draftId` + `authorCpf`
    (e `authorName`, opcional, conferido no polo ativo), como `pje_delete_draft`. A identificação por execução
    (`runId`) não é oferecida: as pastas de execução são locais e a tool só funciona no hospedado. Antes de qualquer
-   login, verifica a concessão de escrita (`PJE_ALLOW_DRAFT_WRITES=true`), o portal (PJe JSF com
+   login, verifica a concessão de escrita (`PJE_ALLOW_DRAFT_WRITES=true`), o formato de `draftId` (só dígitos) e de
+   `authorCpf` (11 dígitos, com ou sem pontuação), o portal (PJe JSF com
    `PjeFilingProfile`, hoje só `trf5-1g`), a existência do endpoint de troca neste processo e a vaga do escritório
    (no máximo 3 códigos pendentes). Faz então **um login novo e dedicado** (`fresh_opener`, sob as regras do pool;
    nunca a sessão de leitura nem o cache de cookies), acha o rascunho por uma busca completa pelo CPF do autor
    (`PendingStep.find`) e exige que o link da linha traga o token `ca`. Guarda só os cookies cujo domínio é
    exatamente o host do portal: os de `sso.cloud.pje.jus.br` (que abririam qualquer PJe da conta) e os de domínio
    pai ficam de fora. O login não é encerrado (o navegador continua com ele); o cliente HTTP do servidor é fechado.
+   Um argumento fora do esquema da tool recebe `invalid_input` com o nome do campo, nunca o valor dado (o núcleo
+   troca o texto do Pydantic, que repetiria o CPF, em `core/mcp.py`).
 2. **Código** (`core/handoff.py`). 256 bits de `secrets`, válido por 120 s, preso ao escritório e à origem
    `https://<host do tribunal>`, guardado só na memória do processo. A resposta da tool traz `exchangeUrl`
-   (`https://<jurisync>/handoff/<código>`), `openFirst` (`https://<host>/robots.txt`), `snippet`, `steps`,
-   `expiresAt`/`expiresInSeconds` e `aviso`. O snippet confere que está na origem do tribunal, faz um `POST` simples
-   (sem corpo, `credentials: 'omit'`), confere que o link volta para a mesma origem, grava os cookies e navega.
-3. **Troca** (`hosted/handoff.py`, `POST /handoff/{code}`). Sem token: o código é a credencial. A busca compara o
-   digest do código com todos os pendentes (tempo constante). A primeira chamada gasta o código, qualquer que seja o
-   resultado; código usado, expirado, de outra origem ou de escritório que deixou de ser atendido recebem o mesmo 404
-   sem corpo. Uma chamada sem `Origin` recebe 404 e não gasta o código. Só o sucesso leva
-   `Access-Control-Allow-Origin`, com a origem do tribunal daquele código (nunca `*`, nunca credenciais), e
-   `Cache-Control: no-store`. A resposta é `{draftUrl, cookies: [{name, value, path, secure}]}` e o registro é
-   esvaziado logo depois. Um `OPTIONS` é atendido só para a mesma origem e não gasta o código.
+   (`https://<jurisync>/handoff`, sem o código), `openFirst` (`https://<host>/robots.txt`), `snippet` (que leva o
+   código), `steps`, `expiresAt`/`expiresInSeconds` e `aviso`. O snippet confere que está na origem do tribunal, faz um
+   `POST` com o corpo `{"code": "..."}` enviado como texto (`text/plain`, requisição CORS simples, sem preflight;
+   `credentials: 'omit'`), confere que o link volta para a mesma origem, grava os cookies e navega.
+3. **Troca** (`hosted/handoff.py`, `POST /handoff`). Sem token: o código é a credencial e vai só no corpo, nunca na
+   URL; o caminho que o Caddy e o uvicorn registram é só `/handoff`, e a rota não registra nada do corpo. Antes de
+   ler o código, a rota exige o esquema efetivo `https` (o `X-Forwarded-Proto` só vale vindo do proxy deste host,
+   `throttle.behind_local_proxy`); em HTTP, 404 sem consultar nem gastar o código. A busca compara o digest do código
+   com todos os pendentes (tempo constante). A primeira chamada que chega ao registro gasta o código, qualquer que
+   seja o resultado; código usado, expirado, de outra origem ou de escritório que deixou de ser atendido recebem o
+   mesmo 404 sem corpo. Uma chamada sem `Origin`, ou com um corpo que não traz um código bem formado, recebe 404 e não
+   gasta o código. Só o sucesso leva `Access-Control-Allow-Origin`, com a origem do tribunal daquele código (nunca
+   `*`, nunca credenciais), e `Cache-Control: no-store`. A resposta é `{draftUrl, cookies: [{name, value, path,
+   secure}]}` e o registro é esvaziado logo depois. Não há rota `OPTIONS`.
 4. **Auditoria**. Cada evento (`emitido`, `entregue`, `expirado`, `origem recusada`, `recusado`) vai para a
    auditoria do escritório (`jurisync-hosted history`) com o portal e o número do rascunho, sem valores.
 
 No MCP local (stdio) não há servidor HTTP que o navegador alcance: a tool responde `not_supported`, sem login, com o
 próximo passo (usar o conector hospedado ou abrir o rascunho no próprio PJe). O `jurisync-http` local também não monta
 a troca: de uma página `https` do tribunal, um `fetch` para `http://127.0.0.1` cairia no bloqueio de conteúdo misto.
+
+### Quem recebe o código
+
+A troca **não prova qual escritório recebe** a sessão, e isso é uma decisão de desenho. O navegador que roda o snippet
+não se autentica no Jurisync: pedir login ou token no navegador do cliente traria de volta o problema que o handoff
+resolve. O código segue o padrão de um código de autorização OAuth: é um portador de 256 bits, de uso único, válido por
+120 s, preso à origem do tribunal do rascunho, e só é entregue na resposta da tool, dentro da conversa MCP autenticada
+do escritório emissor (OAuth do hospedado). Quem apresentar o código primeiro, da origem certa e dentro do prazo,
+recebe a sessão; com A e B habilitados no mesmo servidor, o código de A só é aceito na origem do tribunal de A e uma
+única vez, e a auditoria registra a entrega no escritório A.
+
+Risco residual: se o código vazar da conversa de A (cópia para outra pessoa, transcrição compartilhada, log do
+cliente MCP) e alguém o usar antes de A, numa página da origem do tribunal e dentro de 120 s, essa pessoa recebe a
+sessão do advogado de A. A conferência de origem não impede isso, porque qualquer navegador pode abrir a página do
+tribunal. O que limita o dano é o prazo de 120 s, o uso único (A percebe a falha, porque seu código já foi gasto, e a
+auditoria mostra o `entregue`) e o limite de 3 códigos pendentes por escritório.
 
 ### Riscos e recomendações
 

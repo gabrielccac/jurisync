@@ -779,8 +779,9 @@
         "summary": "Iniciar autorização OAuth por formulário"
       }
     },
-    "/handoff/{code}": {
-      "options": {
+    "/handoff": {
+      "post": {
+        "description": "Sem token: o código é a credencial, vai só no corpo (nunca na URL, que proxies e logs de acesso guardam) e é gasto na primeira chamada que chega ao registro, qualquer que seja o resultado. Só HTTPS efetivo (X-Forwarded-Proto só do proxy local): em HTTP, 404 sem consultar nem gastar o código. CORS só para a origem do tribunal do código; o snippet envia o corpo como text/plain (requisição simples, sem preflight). Resposta no-store; a auditoria registra escritório, portal, rascunho, hora e resultado, sem valores.",
         "parameters": [
           {
             "description": "Origem da página do tribunal (https://<host do tribunal>); sem ela, 404 e o código não é gasto.",
@@ -792,48 +793,43 @@
             }
           }
         ],
-        "responses": {
-          "204": {
-            "description": "A origem é a do tribunal do código",
-            "headers": {
-              "Access-Control-Allow-Origin": {
-                "schema": {
-                  "type": "string"
-                }
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "description": "Código de uso único entregue por pje_create_draft_handoff (256 bits, 120 s).",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            },
+            "text/plain": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "description": "Código de uso único entregue por pje_create_draft_handoff (256 bits, 120 s).",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
               }
             }
           },
-          "404": {
-            "description": "Código inválido, já usado, expirado, de outra origem ou de escritório não atendido; sem corpo"
-          }
+          "required": true
         },
-        "summary": "Pré-verificação CORS do código, sem gastá-lo"
-      },
-      "parameters": [
-        {
-          "description": "Código de uso único entregue por pje_create_draft_handoff (256 bits, 120 s).",
-          "in": "path",
-          "name": "code",
-          "required": true,
-          "schema": {
-            "pattern": "^[A-Za-z0-9_-]{43}$",
-            "type": "string"
-          }
-        }
-      ],
-      "post": {
-        "description": "Sem token: o código é a credencial e é gasto na primeira chamada, qualquer que seja o resultado. CORS só para a origem do tribunal do código. Resposta no-store; a auditoria registra escritório, portal, rascunho, hora e resultado, sem valores.",
-        "parameters": [
-          {
-            "description": "Origem da página do tribunal (https://<host do tribunal>); sem ela, 404 e o código não é gasto.",
-            "in": "header",
-            "name": "Origin",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -890,7 +886,7 @@
             }
           },
           "404": {
-            "description": "Código inválido, já usado, expirado, de outra origem ou de escritório não atendido; sem corpo"
+            "description": "Código inválido, já usado, expirado, de outra origem ou de escritório não atendido; corpo malformado; requisição sem Origin ou fora de HTTPS; sem corpo"
           }
         },
         "summary": "Trocar o código de revisão pelos cookies do tribunal e o link do rascunho (uso único)"

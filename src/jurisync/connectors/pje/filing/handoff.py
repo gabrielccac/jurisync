@@ -53,6 +53,14 @@ def handoff_portal(portal: str | None) -> str:
     return flow_portal(key)
 
 
+def check_identity(draft_id: str, cpf: str) -> None:
+    """The draft's number and the author's CPF, checked before any login. The errors name the field, never its value."""
+    if not re.fullmatch(r"\d{1,12}", draft_id or ""):
+        raise InputError("draftId é o número do rascunho no PJe (só dígitos).")
+    if not re.fullmatch(r"\d{3}\.?\d{3}\.?\d{3}-?\d{2}", cpf or ""):
+        raise InputError("authorCpf deve ter os 11 dígitos do CPF do autor, com ou sem pontuação.")
+
+
 def host_cookies(session: Any, host: str) -> list[dict[str, Any]]:
     """The session's cookies of exactly ``host`` (host-only or ``Domain=host``) that ``document.cookie`` can write;
     a parent domain's, the SSO's or any other host's are left out."""
@@ -78,10 +86,7 @@ def review_session(portal_key: str, session: Any, draft_id: str, *, cpf: str, na
     The draft must be listed once in a complete search by the author's CPF (with the author's whole name in the active
     pole when ``name`` is given), its row's link naming exactly ``draft_id`` and carrying the portal's ``ca`` token.
     """
-    if not re.fullmatch(r"\d{1,12}", draft_id or ""):
-        raise InputError("draftId é o número do rascunho no PJe (só dígitos).")
-    if len(re.sub(r"\D", "", cpf or "")) != 11:
-        raise InputError("authorCpf deve ter os 11 dígitos do CPF do autor.")
+    check_identity(draft_id, cpf)
     portal = portals.pje(portal_key)
     transport = PjeTransport(portal, session)
     with translated():

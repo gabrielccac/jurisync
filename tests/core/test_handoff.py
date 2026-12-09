@@ -59,7 +59,7 @@ def test_a_code_has_256_bits_and_is_taken_once(store):
 def test_a_code_expires_on_the_injected_clock(store, clock, audit):
     code, _ = issue(store)
     clock.now += handoff.TTL - 1
-    assert store.origin_of(code) == ORIGIN
+    assert store.pending("office-a") == 1
     clock.now += 1
     assert store.take(code, origin=ORIGIN) is None
     assert [event[3] for event in audit] == [handoff.ISSUED, handoff.EXPIRED]
@@ -129,18 +129,29 @@ def test_only_https_endpoints_and_court_pages():
         )
 
 
-def test_the_snippet_names_only_the_exchange_url_and_the_court():
-    url = f"{BASE}{handoff.PATH}/{'A' * 43}"
-    script = handoff.snippet(url, ORIGIN)
+CODE = "A" * 43
+
+
+def test_the_exchange_url_carries_no_code(store):
+    code, _ = issue(store)
+    assert store.exchange_url == f"{BASE}{handoff.PATH}"
+    assert code not in store.exchange_url
+
+
+def test_the_snippet_names_only_the_exchange_url_and_the_court_and_sends_the_code_in_the_body():
+    url = f"{BASE}{handoff.PATH}"
+    script = handoff.snippet(url, CODE, ORIGIN)
     assert set(re.findall(r"https?://[^'\"\s]+", script)) == {url, ORIGIN}
     assert "credentials:'omit'" in script and "method:'POST'" in script
+    assert f'body:"{{\\"code\\": \\"{CODE}\\"}}"' in script  # a string body: text/plain, a simple CORS request
+    assert script.count(CODE) == 1 and f"/{CODE}" not in script and "headers" not in script
     assert "document.cookie" in script and "location.assign(d.draftUrl)" in script
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_snippet_is_valid_javascript(tmp_path):
     source = tmp_path / "snippet.js"
-    source.write_text(handoff.snippet(f"{BASE}{handoff.PATH}/{'A' * 43}", ORIGIN), encoding="utf-8")
+    source.write_text(handoff.snippet(f"{BASE}{handoff.PATH}", CODE, ORIGIN), encoding="utf-8")
     node = shutil.which("node")
     assert node is not None
     checked = subprocess.run([node, "--check", str(source)], capture_output=True, text=True, timeout=30, check=False)
