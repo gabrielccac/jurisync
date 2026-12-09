@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from jurisync.core import credentials
@@ -23,18 +23,6 @@ def base_url():
     return credentials.env("ADVBOX_BASE_URL").strip() or DEFAULT_BASE_URL
 
 
-_ENTITIES = (
-    (r"&nbsp;|&#160;", " "),
-    (r"&bull;|&#8226;", "•"),
-    (r"&ordm;", "º"),
-    (r"&amp;", "&"),
-    (r"&quot;|&#34;", '"'),
-    (r"&#39;|&apos;", "'"),
-    (r"&lt;", "<"),
-    (r"&gt;", ">"),
-)
-
-
 def _group(pattern, text, index=1, flags=0):
     match = re.search(pattern, str(text or ""), flags)
     return match.group(index) if match else None
@@ -44,8 +32,7 @@ def decode_cell(value):
     text = re.sub(r"<br\s*/?>", "\n", str(value if value is not None else ""), flags=re.I)
     text = re.sub(r"<i\b[^>]*material-icons[^>]*>[\s\S]*?</i>", " ", text, flags=re.I)  # icon names, not text
     text = re.sub(r"<[^>]*>", " ", text)
-    for pattern, replacement in _ENTITIES:
-        text = re.sub(pattern, replacement, text, flags=re.I)
+    text = unescape(text)  # once: "&amp;lt;" is the text "&lt;", not "<"
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -319,8 +306,19 @@ def parse_lawsuit_report(html):
     }
 
 
+def _linked_lawsuits(html):
+    """The lawsuits each file is linked to (the delete option's ``data-links``), by file id."""
+    links = {}
+    for tag in re.findall(r"<a\b[^>]*\bdata-links=[^>]*>", html):
+        file_id, count = _group(r'data-item="(\d+)"', tag), _group(r'data-links="(\d+)"', tag)
+        if file_id and count:
+            links[file_id] = int(count)
+    return links
+
+
 def parse_file_tree(html):
     folders, files = [], []
+    links = _linked_lawsuits(str(html))
     for chunk in re.split(r"<li\b", str(html))[1:]:
         folder = re.search(r'class="item folder open-folder([^"]*)"[^>]*data-path="([^"]*)"', chunk)
         meta = decode_cell(_group(r'<p class="datetime">([\s\S]*?)</p>', chunk) or "")
@@ -338,22 +336,31 @@ def parse_file_tree(html):
                 }
             )
             continue
-        file = re.search(r'<a[^>]*href="((?:files|posts-file)/[^"]+)"[^>]*class="item open-new-page"', chunk)
+        file = re.search(
+            r'<a[^>]*href="((?:files|posts-file)/[^"]+|/?document\?url=files/[^"]+)"[^>]*class="item open-new-page"',
+            chunk,
+        )
         if file:
             parts = [part.strip() for part in meta.split("•")]
-            url = urljoin(base_url() + "/", file[1])
+            href = unescape(file[1]).lstrip("/")
             file_id = _group(r'data-type="file"[^>]*data-item="(\d+)"', chunk)
+            if href.startswith("document?"):
+                # A document written in the editor (.advbox) opens the editor; its file is the one named in ``url``.
+                href = quote((parse_qs(urlsplit(href).query).get("url") or [""])[0], safe="/")
+                href = f"{href}?f={file_id}" if file_id else href
+            url = urljoin(base_url() + "/", href)
             if file_id is None:
                 file_id = (parse_qs(urlsplit(url).query).get("f") or [None])[0]
             files.append(
                 {
                     "name": decode_cell(name or ""),
                     "fileId": file_id,
-                    "sourcePostId": file[1].split("/")[1] if file[1].startswith("posts-file/") else None,
+                    "sourcePostId": href.split("/")[1] if href.startswith("posts-file/") else None,
                     "url": url,
                     "downloadUrl": f"{url}{'&' if '?' in url else '?'}download=true",
                     "uploadedAt": parts[0] if parts else "",
                     "size": parts[1] if len(parts) > 1 else "",
+                    **({"linkedLawsuits": links[file_id]} if file_id in links else {}),
                 }
             )
     return {"folders": folders, "files": files}
@@ -373,8 +380,7 @@ def decode_lines(html):
     text = re.sub(r"<br\s*/?>|</p>|</div>|</li>|</tr>", "\n", text, flags=re.I)
     text = re.sub(r"</t[dh]>", " ", text, flags=re.I)
     text = re.sub(r"<[^>]*>", "", text)
-    for pattern, replacement in _ENTITIES:
-        text = re.sub(pattern, replacement, text, flags=re.I)
+    text = unescape(text)  # once: "&amp;lt;" is the text "&lt;", not "<"
     lines = [re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in text.split("\n")]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
@@ -1492,11 +1498,15 @@ SETTINGS_TABLES = {
     "users": ("users_list", ["name", "role", "goal", "financial", "edit_tasks", "created_at"], ["name", "role", "goal", None, None, "createdAt"], "users"),
     "partners": ("partners", ["friend", "partners.created_at"], ["name", "createdAt"], "partners"),
     "workflows": ("workflow", ["name", "", "stage", "created_at"], ["name", None, "stage", "createdAt"], "workflows"),
+    "squads": ("squads", ["name", "users", "created_at"], ["name", None, "createdAt"], "squads"),
+    # Only the query is built here: its rows carry the id in ``data-id`` and are read by ``reports_parsers``.
+    "automations": ("automations", ["description", "trigger_type", "is_active", "event", "created_at", ""], [], None),
 }  # fmt: skip
 
 
-def settings_path(table, *, page=1, pageSize=100, search=""):
-    """The DataTables query of one configuration table, as the settings screens send it."""
+def settings_path(table, *, page=1, pageSize=100, search="", archived=False):
+    """The DataTables query of one configuration table, as the settings screens send it (the archived rows when
+    ``archived``)."""
     if table not in SETTINGS_TABLES:
         raise ValueError(f"table must be one of {', '.join(SETTINGS_TABLES)}")
     path, columns, _, _ = SETTINGS_TABLES[table]
@@ -1522,7 +1532,7 @@ def settings_path(table, *, page=1, pageSize=100, search=""):
         ("sSortDir_0", "asc"),
         ("iSortingCols", "1"),
         ("search", search),
-        ("report", "active"),
+        ("report", "inactive" if archived else "active"),
         ("report_url", f"report/{path}"),
     ]
     return f"/content/{path}?{urlencode(pairs)}"
@@ -1548,6 +1558,8 @@ def parse_settings_table(payload, table):
                     record[name] = value or None
         if "reward" in record:
             record["reward"] = _number(record["reward"]) if record["reward"] is not None else None
+        if table == "squads":
+            record["members"] = str(_cell(row, 1)).count("user-profile")
         if table == "users":
             # The toggles of the row: financial access has three states (none, medium, high), editing tasks two.
             level = next(

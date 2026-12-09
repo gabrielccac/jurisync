@@ -459,6 +459,43 @@ class SessionDeleteTest(unittest.TestCase):
             (method, url.endswith("/movements/42"), kwargs["headers"]["X-CSRF-TOKEN"]), ("DELETE", True, "tok")
         )
 
+    def test_an_archive_takes_one_of_two_fixed_actions_and_nothing_else(self):
+        session = AdvboxSession()
+        self.addCleanup(session.close)
+        sent = []
+        with (
+            mock.patch.dict(os.environ, WRITE_ENV),
+            mock.patch.object(AdvboxSession, "using", lambda self, handler: handler(self)),
+            mock.patch.object(AdvboxSession, "csrf_token", return_value="tok"),
+            mock.patch.object(
+                AdvboxSession,
+                "_send",
+                lambda self, method, url, **kwargs: (
+                    sent.append((method, url, kwargs)) or mock.Mock(status_code=200, text="{}", headers={})
+                ),
+            ),
+        ):
+            # Any other value restores the record in ADVBOX, so a value outside the two never leaves the connector.
+            for path, params in (
+                ("/customers/1", None),
+                ("/customers/1", {}),
+                ("/customers/1", {"action": ""}),
+                ("/customers/1", {"action": "excluir"}),
+                ("/customers/1", {"action": "ARQUIVAR"}),
+                ("/lawsuits/1", {"action": "arquivar", "x": "1"}),
+                ("/lawsuits/1/edit", {"action": "arquivar"}),
+                ("/transactions/1", {"action": "arquivar"}),
+                ("/movements/1", {"action": "arquivar"}),
+            ):
+                with self.subTest(path=path, params=params), self.assertRaises(ValueError):
+                    session.delete(path, params)
+            self.assertEqual(sent, [])
+            for path in ("/customers/1", "/lawsuits/2", "/workflows/3", "/documents/4"):
+                for action in ("arquivar", "desarquivar"):
+                    self.assertEqual(session.delete(path, {"action": action}), "{}")
+        self.assertEqual(len(sent), 8)
+        self.assertEqual({kwargs["data"] for _, _, kwargs in sent}, {"action=arquivar", "action=desarquivar"})
+
     def test_a_delete_needs_the_write_grant(self):
         session = AdvboxSession()
         self.addCleanup(session.close)

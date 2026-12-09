@@ -1,0 +1,31 @@
+{
+  "description": "A document template of the library; ``updatedAt`` is a date, or a date and time for a recent change.",
+  "properties": {
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "templateId": {
+      "title": "Templateid",
+      "type": "string"
+    },
+    "updatedAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Updatedat"
+    }
+  },
+  "required": [
+    "templateId",
+    "name",
+    "updatedAt"
+  ],
+  "title": "AdvboxTemplateRow",
+  "type": "object"
+}

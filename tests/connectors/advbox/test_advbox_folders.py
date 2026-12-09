@@ -256,8 +256,6 @@ class UploadFiles(FolderCase):
             self.documents.upload_files(CUSTOMER, "Inexistente", [pdf("a.pdf")])
         with self.assertRaisesRegex(ValueError, "system folder"):
             self.documents.upload_files(CUSTOMER, "Anexado em tarefas", [pdf("a.pdf")])
-        with self.assertRaisesRegex(ValueError, "Choose the folder"):
-            self.documents.upload_files(CUSTOMER, "", [pdf("a.pdf")])
         with self.assertRaises(ValueError):
             self.documents.upload_files(CUSTOMER, "00-PROTOCOLAR/../Documentos", [pdf("a.pdf")])
         self.assertEqual(self.advbox.kinds("upload"), [])

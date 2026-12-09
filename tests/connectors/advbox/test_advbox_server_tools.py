@@ -26,7 +26,7 @@ from jurisync.core.contracts import (
     Listing,
 )
 from tests.connectors.advbox import samples
-from tests.connectors.advbox.helpers import WRITE_ENV, fake_session, tool
+from tests.connectors.advbox.helpers import WRITE_ENV, fake_session, listed_tools, tool
 
 CID, LID = samples.CUSTOMER_ID, samples.LAWSUIT_ID
 LISTING = TypeAdapter(Listing[dict[str, object]])
@@ -360,3 +360,12 @@ class CutAnswersTest(ToolCase):
 
         schemas = {item.name: item.input_schema for item in asyncio.run(server.create_server().list_tools())}
         self.assertEqual(schemas["advbox_list_movements"]["properties"]["maxTextChars"]["minimum"], 1)
+
+
+class ToolSchemaTitles(unittest.TestCase):
+    def test_no_argument_carries_the_title_pydantic_derives_from_its_name(self):
+        for name, listed in listed_tools().items():
+            schema = listed.input_schema
+            with self.subTest(tool=name):
+                self.assertNotIn("title", schema)
+                self.assertFalse([key for key, field in schema.get("properties", {}).items() if "title" in field])

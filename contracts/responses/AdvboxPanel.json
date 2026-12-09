@@ -1,0 +1,24 @@
+{
+  "description": "The logged-in user's panel counters (``advbox_get_report`` my_panel).",
+  "properties": {
+    "completed": {
+      "title": "Completed",
+      "type": "integer"
+    },
+    "pending": {
+      "title": "Pending",
+      "type": "integer"
+    },
+    "points": {
+      "title": "Points",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "pending",
+    "completed",
+    "points"
+  ],
+  "title": "AdvboxPanel",
+  "type": "object"
+}

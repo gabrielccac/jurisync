@@ -1,0 +1,70 @@
+{
+  "properties": {
+    "actionType": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actiontype"
+    },
+    "folder": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Folder"
+    },
+    "kind": {
+      "const": "lawsuit",
+      "title": "Kind",
+      "type": "string"
+    },
+    "lawsuitId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Lawsuitid"
+    },
+    "parties": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Parties",
+      "type": "array"
+    },
+    "processNumber": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Processnumber"
+    }
+  },
+  "required": [
+    "kind",
+    "lawsuitId",
+    "processNumber",
+    "folder",
+    "actionType",
+    "parties"
+  ],
+  "title": "AdvboxFoundLawsuit",
+  "type": "object"
+}

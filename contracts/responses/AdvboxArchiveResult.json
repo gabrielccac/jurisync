@@ -1,0 +1,81 @@
+{
+  "description": "Archive or restore of a person, lawsuit, workflow or template; ``changed`` is false when it was already so.",
+  "properties": {
+    "action": {
+      "enum": [
+        "arquivar",
+        "desarquivar"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "archived": {
+      "title": "Archived",
+      "type": "boolean"
+    },
+    "changed": {
+      "title": "Changed",
+      "type": "boolean"
+    },
+    "confirmedBy": {
+      "title": "Confirmedby",
+      "type": "string"
+    },
+    "dryRun": {
+      "title": "Dryrun",
+      "type": "boolean"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "customer",
+        "lawsuit",
+        "workflow",
+        "template"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "label": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Label"
+    },
+    "note": {
+      "title": "Note",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "active",
+        "archived"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "success": {
+      "title": "Success",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "success",
+    "kind",
+    "id",
+    "archived",
+    "label",
+    "changed",
+    "state"
+  ],
+  "title": "AdvboxArchiveResult",
+  "type": "object"
+}

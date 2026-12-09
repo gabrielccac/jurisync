@@ -47,9 +47,11 @@ editado em item de teste, depois apagado ou arquivado; **offline** = só testes 
   acesso financeiro completo. Não provado, não implementado.
 - **Boleto e cobrança**: contas Asaas e cartões de crédito são recusados em `advbox_create_transaction`;
   `enable_ticket` nunca é enviado.
-- **Arquivar, restaurar ou "excluir" cliente, processo e lançamento**: o ADVBOX não tem exclusão definitiva. O botão
-  "excluir" do app manda `DELETE` com `action=arquivar` (lixeira), e **qualquer outra `action` restaura** o registro.
-  Nenhuma tool oferece isso. `AdvboxSession.delete` só aceita `/movements/<id>`.
+- **Exclusão definitiva** de cliente, processo, lançamento, modelo ou workflow: o ADVBOX não tem. O botão "excluir" do app
+  manda `DELETE` com `action=arquivar` (lixeira) e **qualquer outra `action` restaura** o registro. Arquivar e restaurar
+  existem em `advbox_update_archive`, que só recebe `archived: bool` (o código mapeia para `arquivar`/`desarquivar`) e
+  `AdvboxSession.delete` só aceita esses dois valores, nas rotas de cliente, processo, workflow e modelo, e a rota de
+  andamento manual. Lançamento continua sem arquivar.
 - **Datas de fechamento, trânsito em julgado e arquivamento** do processo (`closureDate`, `finalJudgmentDate`,
   `archivingDate` em `advbox_update_lawsuit`) existem na API pública e no formulário, mas não foi provado ao vivo se
   preenchê-las muda o estado do processo no ADVBOX. Use com a confirmação do usuário.
@@ -66,3 +68,103 @@ editado em item de teste, depois apagado ou arquivado; **offline** = só testes 
 - `advbox_list_publicacoes` valida a janela de 31 dias e responde `invalid_input` com o próximo passo, no lugar do 422.
 - `advbox_search_tasks` aceita `column` (`start`, `date_deadline`, `created_at`, `completed`).
 - Listas grandes respondem 413 do ADVBOX como `invalid_input` pedindo filtro mais estreito.
+
+## Fase 2: rotas internas do app (mapeadas e provadas em 09/12/2026)
+
+Mesma legenda. As rotas vêm dos mapas de exploração da fase 2 (tenant do Victor, só artefatos "TESTE JURISYNC - apagar").
+Todas as escritas têm `dryRun`, passam por `ADVBOX_ALLOW_WRITES` e confirmam por releitura. Prova **ao vivo** foi feita
+pela camada MCP (as próprias tools), exceto onde diz **offline**.
+
+### Arquivos da nuvem do cliente
+
+| Operação | Tool | Rota interna | Prova |
+| --- | --- | --- | --- |
+| Criar pasta | `advbox_create_folder` (já existia) | `POST /file/create-folder` | escrita |
+| Upload (agora também na **raiz**, `folder=""`; extensão validada antes: jpg jpeg png gif bmp pdf doc docx xls xlsx ods odt odp mp3 mp4 wma avi csv zip txt msg; nome gravado ganha o sufixo `_nnnn`) | `advbox_upload_files` | `POST /s3` (`path_filter` vazio = raiz) | escrita (raiz e pasta); `.exe` recusado antes de enviar |
+| Renomear arquivo ou pasta | `advbox_update_file` (`newName`) | `POST /file/rename` | escrita; o fileId não muda e a pasta leva os arquivos |
+| Mover arquivo (pasta ↔ raiz) | `advbox_update_file` (`moveTo`) | `POST /file/move` | escrita. `Compartilhados` (expõe a outro escritório) e pastas de sistema são recusados |
+| Apagar arquivo ou pasta **vazia** | `advbox_delete_file` | `POST /s3` com `_method=DELETE` | escrita. Apaga de verdade; a descrição avisa dos processos vinculados (`linkedLawsuits`) |
+| Listar (agora inclui os `.advbox` do editor e `linkedLawsuits`) | `advbox_list_files` | `POST /file/search` | leitura |
+| Anexo em tarefa | `advbox_create_task` / `advbox_update_task` (`attachments`) | `POST /s3` (`root=posts`) + `POST /posts` | fase 1 |
+
+Fora: vincular arquivo a processo (`/lawsuits/{id}/files/*`, 404 neste escritório: recurso não habilitado), foto do cliente,
+marca d'água, `document/mailer`, `document/{id}/public`, `document/rating`, `library/lawx-token`.
+
+### Modelos de documento e geração
+
+| Operação | Tool | Rota interna | Prova |
+| --- | --- | --- | --- |
+| Listar modelos (`own`, `public`, `archived`; catálogo de campos com `scope=fields`) | `advbox_list_templates` | `POST /library` | leitura |
+| Ler um modelo (texto com `[[Campos]]`, cortado pelo teto) | `advbox_list_templates` (`templateId`) | `GET /documents/{id}/edit` | leitura |
+| Criar modelo (`is_public=0` sempre; avisa campo desconhecido) | `advbox_create_template` | `POST /documents` | escrita |
+| Editar modelo | `advbox_update_template` | `POST /documents/{id}` (`_method=PUT`) | escrita |
+| Arquivar / restaurar modelo | `advbox_update_archive` (`kind=template`) | `DELETE /documents/{id}` | escrita |
+| **Gerar** documento de um modelo para cliente (e processo) | `advbox_create_document` (`outputs`: `advbox`, `pdf`, `pdf_cloud`) | `GET /document?documents[]=`, `POST /document/placeholders`, `POST /document/pdf`, `POST /document/files` | escrita |
+
+O ADVBOX **não mescla** os `[[Campos]]` no servidor (é o editor do navegador que faz): o conector faz o mesmo, com os dados
+de `placeholders` (cliente, processo, usuário, escritório), e depois chama `document/pdf`. `advbox` grava um `.advbox` na raiz
+da nuvem do cliente (nome com data e hora); `pdf` salva o PDF na pasta de documentos compartilhada; `pdf_cloud` envia o mesmo
+PDF à raiz da nuvem. A resposta traz só contagens e nomes de campos (`merged`, `blank`, `unknown`), nunca os valores. Campos
+sem valor ficam `____________`. Fora: `document/thumb` (500), e-mail, publicar na biblioteca.
+
+### Pessoas, processos e quadro CRM
+
+| Operação | Tool | Rota interna | Prova |
+| --- | --- | --- | --- |
+| Busca global (pessoas e processos; termo >= 3 caracteres) | `advbox_search_records` | `POST /search` | leitura |
+| CPF/CNPJ já cadastrado | `advbox_search_records` (`mode=tax_id`) | `POST /customers/exists/{valor}` | leitura |
+| Tribunal e ramo pelo CNJ | `advbox_search_records` (`mode=cnj`) | `POST /autocomplete-process` | leitura. Pede CNJ com DV válido (`00` nunca é) |
+| Quadro CRM por fase, com totais | `advbox_get_board` | `POST /board-crm`, `POST /crm-performance` | leitura |
+| Mover processo de etapa | `advbox_update_lawsuit_stage` (já existia) | `PUT /lawsuits/{id}` | fase 1. O `POST /kanban/toggle` do quadro não é usado: o `PUT` cobre fase e etapa e é confirmado por releitura |
+| Arquivar / restaurar cliente, processo, workflow, modelo | `advbox_update_archive` | `DELETE /customers\|lawsuits\|workflows\|documents/{id}` | escrita |
+| Partes do processo (clientes e contrárias) | `advbox_update_lawsuit` (`customerIds`, `contraryIds`) | `PUT /lawsuits/{id}` (`customer_list[]`, `contrary_list[]`) | escrita. `account_list[]` (compartilhar com parceiro) nunca é enviado |
+
+Fora: `POST /finder` (consulta dados de terceiros pelo CPF), parceiros e convites, `kanban/toggle-board`, desfazer fase.
+
+### Tarefas
+
+| Operação | Tool | Rota interna | Prova |
+| --- | --- | --- | --- |
+| Concluir | `advbox_complete_task` | `POST /posts/status/{id}` | fase 1 |
+| Reabrir | `advbox_complete_task` (`reopen=true`) | `POST /posts/done/{id}` (`done=0`) | escrita. A recusa de tarefa retroativa é **offline** |
+| Comentar / responder (responsável só o usuário logado, sem SMS nem e-mail) | `advbox_create_comment` | `POST /posts` (forma `answer`) | escrita. O tipo "COMENTÁRIO" é achado em `POST /tasks/autocomplete` |
+| Atividade e respostas do processo | `advbox_list_comments` | `POST /posts/answers` | leitura |
+| Busca de tarefas | `advbox_search_tasks` | `POST /content/posts` | fase 1 |
+
+Fora: `post-events` (e-mail e encaminhar), `ai_task`, Justin-e e Donna, `markasread`, atribuir a colega.
+
+### Workflows e automações
+
+| Operação | Tool | Rota interna | Prova |
+| --- | --- | --- | --- |
+| Listar workflows (ativos e arquivados, com nº de tarefas e etapa) | `advbox_list_workflows` | `GET /content/workflow` | leitura |
+| Ler os passos de um workflow | `advbox_list_workflow_tasks` | `POST /workflow/tasks` | fase 1 |
+| Criar e editar workflow (nome em maiúsculas, até 40 caracteres; 1 a 20 tarefas) | `advbox_create_workflow`, `advbox_update_workflow` | `POST /workflows`, `POST /workflows/{id}` | escrita |
+| Arquivar / restaurar workflow | `advbox_update_archive` (`kind=workflow`) | `DELETE /workflows/{id}` | escrita |
+| Automações (Flowter), **só leitura** | `advbox_list_automations` | `GET /content/automations`, `POST /automations/{id}` (abre o editor), `GET /automations/{eventId}/edit` | leitura. Eventos `http`/`sms` aparecem só pelo cartão |
+
+Fora: criar, editar, ligar ou desligar automação (já nasce ligada e pode disparar HTTP/SMS), termos monitorados (cobrança de
+R$ 35/mês acima do plano), vínculo de workflow com etapa.
+
+### Configuração e relatórios (só leitura)
+
+| Operação | Tool | Rota interna | Prova |
+| --- | --- | --- | --- |
+| Tabelas de configuração, com `archived` e a tabela `squads` (times) | `advbox_get_settings` | `GET /content/<tabela>` | leitura |
+| Painel do usuário (pendentes, concluídas, pontos) | `advbox_get_report` (`report=my_panel`) | `POST /user-performance` | leitura. Não aceita filtros: o ADVBOX devolve o mesmo |
+| Produtividade por usuário | `report=productivity` | `POST /management/productivity` | leitura |
+| Tarefas vencidas por tipo | `report=overdue` | `POST /management/overdue-tasks` | leitura |
+| Tempo de vida e honorários | `report=lifetime` | `POST /management/lifetime`, `lifetime-type` | leitura |
+| Despesas (período de até 2 anos; a consulta é pesada e usa um timeout maior só nela) | `report=expense` | `POST /management/expense` | leitura |
+
+Fora: exportações `report/*` (mandam e-mail), `management/productivity-overview` (404), metas, caixa de entrada e avisos do
+escritório (formulários de configuração), usuários, permissões, conta, assinatura, tokens, certificado e SSO.
+
+### Limites conhecidos
+
+- `GET /customers/<id>/edit` de um id que não existe **redireciona**; a sessão lê isso como "sessão expirada" e refaz o
+  login uma vez. Vale para `advbox_get_customer` e para `customerIds`/`contraryIds` de `advbox_update_lawsuit` com id errado.
+- Listagens em rajada (várias buscas seguidas de pessoas ou arquivos) recebem 413 do ADVBOX; o conector espera e tenta de novo
+  nas leituras de arquivos e responde `invalid_input` com o próximo passo nas demais.
+- O `tools/list` do ADVBOX passou de 39 para 54 tools; o teto de superfície foi de 55.104 para 66.305 caracteres (os
+  `title` que o pydantic deriva do nome de cada argumento saem do schema, o que já devolve cerca de 7 mil caracteres).

@@ -1,0 +1,97 @@
+{
+  "properties": {
+    "actionType": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actiontype"
+    },
+    "fees": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Fees"
+    },
+    "group": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Group"
+    },
+    "lawsuitId": {
+      "title": "Lawsuitid",
+      "type": "string"
+    },
+    "parties": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Parties"
+    },
+    "processNumber": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Processnumber"
+    },
+    "responsible": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Responsible"
+    },
+    "stagnantDays": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Stagnantdays"
+    }
+  },
+  "required": [
+    "lawsuitId",
+    "parties",
+    "group",
+    "actionType",
+    "processNumber",
+    "fees",
+    "stagnantDays",
+    "responsible"
+  ],
+  "title": "AdvboxBoardCard",
+  "type": "object"
+}
