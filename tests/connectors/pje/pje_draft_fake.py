@@ -94,6 +94,7 @@ class FakePortal:
         self.document_page_size = 0  # 0: never paged
         self.refuse_bytes: set[str] = set()
         self.sessions = []
+        self.urls: list[str] = []
         self.pending_row_override = None  # callable(draft, row_html) -> row_html, to break a row on purpose
 
     def session(self):
@@ -171,6 +172,7 @@ class FakeSession:
         return urlsplit(url).path.removeprefix(self.server.root)
 
     def get(self, url, **kwargs):
+        self.server.urls.append(url)
         path = self._path(url)
         self.server.requests.append(("GET", path, None))
         if self.expired:
@@ -190,6 +192,7 @@ class FakeSession:
         return self._reply(url, "", status=404)
 
     def post(self, url, data=None, headers=None, **kwargs):
+        self.server.urls.append(url)
         path = self._path(url)
         content_type = (headers or {}).get("Content-Type", "")
         if content_type.startswith("multipart/form-data"):
@@ -347,7 +350,9 @@ class FakeSession:
         results = ""
         if self.modal == "subject_results":
             term = self.ctx["term"].casefold()
-            found = [(c, p) for c, p in self.server.subjects.items() if term in p.casefold() and c not in self.draft.subjects]
+            found = [
+                (c, p) for c, p in self.server.subjects.items() if term in p.casefold() and c not in self.draft.subjects
+            ]
             results = (
                 '<form id="r_processoAssuntoListForm"><input type="hidden" name="r_processoAssuntoListForm" '
                 'value="r_processoAssuntoListForm"/><table id="r_processoAssuntoListList">'
@@ -472,7 +477,9 @@ class FakeSession:
                 f'onchange="{a4j("act:r_body_role")}">{option_list(ROLES)}</select></form>'
             )
         if modal in ("body_lookup", "body_results", "body_insert"):
-            form = "preCadastroPessoaFisicaForm" if ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+            form = (
+                "preCadastroPessoaFisicaForm" if ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+            )
             html = (
                 f'<form id="{form}"><input type="radio" name="{form}:tipoPessoa" value="F"/>'
                 f'<input type="radio" name="{form}:tipoPessoa" value="J"/>'
@@ -483,11 +490,15 @@ class FakeSession:
             )
             if modal == "body_results":
                 term = ctx["term"].casefold()
-                html += "<table>" + "".join(
-                    f'<tr><td>{name}</td><td>{cnpj_text(cnpj)}</td><td><a onclick="{a4j("act:r_body_pick:" + cnpj)}">s</a></td></tr>'
-                    for name, cnpj in self.server.bodies
-                    if term in name.casefold()
-                ) + "</table>"
+                html += (
+                    "<table>"
+                    + "".join(
+                        f'<tr><td>{name}</td><td>{cnpj_text(cnpj)}</td><td><a onclick="{a4j("act:r_body_pick:" + cnpj)}">s</a></td></tr>'
+                        for name, cnpj in self.server.bodies
+                        if term in name.casefold()
+                    )
+                    + "</table>"
+                )
             if modal == "body_insert":
                 html += f'<input type="button" name="{form}:btnInserirOrgPub" onclick="{a4j("act:w_body_insert")}"/>'
             return html + "</form>"
@@ -502,7 +513,10 @@ class FakeSession:
         return self._page(url)
 
     def r_person_search(self, url, fields, files, action):
-        self.modal, self.ctx = "pf_found", {"cpf": digits(fields["preCadastroPessoaFisicaForm:preCadastroPessoaFisica_nrCPF"])}
+        self.modal, self.ctx = (
+            "pf_found",
+            {"cpf": digits(fields["preCadastroPessoaFisicaForm:preCadastroPessoaFisica_nrCPF"])},
+        )
         return self._page(url)
 
     def w_person_confirm(self, url, fields, files, action):
@@ -587,7 +601,10 @@ class FakeSession:
     def w_address_save(self, url, fields, files, action):
         person = self.server.people[self.ctx["cpf"]]
         person.addresses.append(
-            {"cep": self.ctx["cep"], "numero": fields["formInserirParteProcesso:cadastroPartePessoaEndereconumeroEndereco"]}
+            {
+                "cep": self.ctx["cep"],
+                "numero": fields["formInserirParteProcesso:cadastroPartePessoaEndereconumeroEndereco"],
+            }
         )
         self.ctx["selection"] = len(person.addresses) - 1  # a new address comes marked "Usar no processo"
         self.ctx["cep"] = None
@@ -645,7 +662,9 @@ class FakeSession:
         return self._page(url)
 
     def r_body_search(self, url, fields, files, action):
-        form = "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+        form = (
+            "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+        )
         self.modal = "body_results"
         self.ctx["term"] = fields[f"{form}:_nomePJ"]
         return self._page(url)
@@ -743,7 +762,7 @@ class FakeSession:
         shown = documents[:size] if size else documents
         rows = "".join(
             "<tr>" + "<td></td>" * 5 + f'<td><a title="{d["name"]} ({len(d["content"]) // 1024 + 1} KB)">abrir</a></td>'
-            f'<td>{d["description"]}</td><td>{d["type"]}</td></tr>'
+            f"<td>{d['description']}</td><td>{d['type']}</td></tr>"
             for d in shown
         )
         pager = '<div class="rich-datascr" id="dsDocs"></div>' if size and len(documents) > size else ""
@@ -770,7 +789,13 @@ class FakeSession:
     def w_main_save(self, url, fields, files, action):
         main = self.pending_main
         self.draft.documents.insert(
-            0, {"name": main["name"], "type": main["type"], "description": main["description"], "content": main["content"]}
+            0,
+            {
+                "name": main["name"],
+                "type": main["type"],
+                "description": main["description"],
+                "content": main["content"],
+            },
         )
         self.draft.main_name = main["name"]
         return self._page(url)
@@ -791,11 +816,13 @@ class FakeSession:
     def w_upload_bytes(self, url, fields, files, action):
         name, content = files["file[]"]
         row = next(row for row in self.rows.values() if row["name"] == name)
-        ok = name not in self.server.refuse_bytes
+        ok = not any(part in name for part in self.server.refuse_bytes)
         if ok:
             row["content"] = content
         body = json.dumps({"requisicao": ok, "arquivos": [{"upload": ok, "nome": name, "tamanho": len(content)}]})
-        return SimpleNamespace(status_code=200, url=url, content=body.encode(), text=body, headers={}, json=lambda: json.loads(body))
+        return SimpleNamespace(
+            status_code=200, url=url, content=body.encode(), text=body, headers={}, json=lambda: json.loads(body)
+        )
 
     def w_row_update(self, url, fields, files, action):
         return self._page(url)
@@ -842,7 +869,11 @@ class FakeSession:
         author = self.server.author_of(draft) or {"name": "SEM AUTOR"}
         passive = draft.passive[0]["name"] if draft.passive else "ENTE PÚBLICO"
         form = f"consultaProcessoNaoProtocoladoGridList:{index}:f"
-        remover = a4j(f"act:w_remove:{draft.id}", form, f",'parameters':{{'act:w_remove:{draft.id}':'act:w_remove:{draft.id}','firstResult':{index},'page':1}}")
+        remover = a4j(
+            f"act:w_remove:{draft.id}",
+            form,
+            f",'parameters':{{'act:w_remove:{draft.id}':'act:w_remove:{draft.id}','firstResult':{index},'page':1}}",
+        )
         row = (
             f'<tr><td><a href="{self.server.root}Processo/update.seam?idProcesso={draft.id}&amp;id={draft.id}">{draft.id}</a></td>'
             f"<td>PROCEDIMENTO FICTÍCIO {author['name']} X {passive}</td>"

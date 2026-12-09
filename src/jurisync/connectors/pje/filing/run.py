@@ -19,7 +19,7 @@ from jurisync.connectors.pje.auth.certificate import cert_login
 from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtifacts, translated
 from jurisync.connectors.pje.filing.checkpoint import now, pid_alive, write_checkpoint
 from jurisync.connectors.pje.filing.classification import ClassificationStep
-from jurisync.connectors.pje.filing.local import CheckpointContext, LocalArtifacts
+from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbiguous, LocalArtifacts
 from jurisync.connectors.pje.filing.payload import plan_from_payload, validate_fill_payload
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import DraftPlan
@@ -151,6 +151,8 @@ def _context(checkpoint: dict, checkpoint_path: str, stage: str) -> CheckpointCo
 
 def _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, *, only=None, force=False):
     """Run the adapter on the checkpoint, recording running/complete/failed for the status."""
+    if checkpoint.get("creating") and not checkpoint.get("draftId"):
+        raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
     holder = checkpoint.get("pid")
     if checkpoint.get("status") == "running" and holder and holder != os.getpid() and pid_alive(holder):
         raise InputError("Another fill is already running for this draft")

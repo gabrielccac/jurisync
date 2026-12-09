@@ -103,7 +103,7 @@ class PendingStep:
             raise RuntimeError("PJe returned more than one row for one draft ID")
         if rows:
             if not name_matches(rows[0].active, name):
-                raise RuntimeError("The draft's active pole does not show the author")
+                raise DraftMismatch("The draft's active pole does not show the author")
             return rows[0]
         if not result.complete:
             raise Inconclusive("PJe showed only part of Não Protocolados")
