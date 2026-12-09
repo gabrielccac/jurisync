@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jurisync import customers, portals, registry
-from jurisync.core import credentials, login_refusals, session_pool
+from jurisync.core import credentials, login_refusals, remoteid, session_pool
 from jurisync.core.login_refusals import Refusal
 from jurisync.hosted.store import Store, Tenant
 from jurisync.hosted.vault import Vault
@@ -298,9 +298,14 @@ def tenant_values(tenant: Tenant, values: Mapping[str, str]) -> dict[str, str]:
     """What a call of this office reads: its vault ``values``, its customer and its profile's pinned values
     (``[env].set``). The profile wins over the vault: the configuration chosen at setup lives in portals.toml."""
     values = dict(values)
+    # Only the profile turns the server's cloud A3 on (settings.toml [hosted] a3), never a value in the vault.
+    values.pop(remoteid.HOSTED_SWITCH, None)
     if tenant["customer"]:
         values["JURISYNC_CUSTOMER"] = tenant["customer"]
         values.update(customers.fixed_variables(tenant["customer"]))
+        values.pop(remoteid.HOSTED_SWITCH, None)
+        if customers.hosted_cloud_a3(tenant["customer"]):
+            values[remoteid.HOSTED_SWITCH] = remoteid.HOSTED_VALUE
     return values
 
 

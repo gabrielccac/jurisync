@@ -16,6 +16,10 @@ at the first signature), so no PIN is read or sent here; a call not authorised w
 seconds (300) gives up and releases the token lock. One authorisation then serves every login of the process
 (``held_token``). The token carries the holder's certificate alone; the issuers come from the system's store.
 
+On Linux the same Certisign cloud A3 is signed through RemoteID-linux (``core.remoteid``): ``held_token`` hands that
+signer instead, with no PKCS#11 module. It is the only A3 the hosted server uses, for an office that opts in
+(``[hosted] a3 = "remoteid"``); any other A3 stays on the office's own computer (``require_local``).
+
 A token with several holder certificates (expired ones, an e-CNPJ beside the lawyer's e-CPF) is set up once:
 ``python -m jurisync.connectors.pje.auth.a3 choose`` stores the chosen certificate's serial in ``PJE_A3_CERT``, and
 every login uses that one until it is chosen again. Nothing is picked at login time.
@@ -183,13 +187,35 @@ def _shared_token():
 atexit.register(drop_shared_token)
 
 
+def available(*, md5: bool = False) -> bool:
+    """Whether an A3 login can run here: always locally; hosted, only for an office whose Certisign cloud A3 the server
+    signs through RemoteID-linux (``core.remoteid``, opted in by the office's settings.toml). ``md5``: the login signs
+    an MD5 digest (the PJe SSO challenge), which RemoteID-linux does not sign."""
+    from jurisync.core import remoteid
+
+    if not credentials.tenant():
+        return True
+    return remoteid.enabled() and (not md5 or remoteid.SIGNS_MD5)
+
+
 def require_local() -> None:
     """Refuse an A3 login inside a hosted office's call, before anything is sent. The token (or the cloud A3's app) is
-    on the office's computer; the module and PIN this process could read are the server's own, never an office's."""
-    if credentials.tenant():
+    on the office's computer; the module and PIN this process could read are the server's own, never an office's. The
+    one exception is an office that opted in to its Certisign cloud A3 through RemoteID-linux (``available``)."""
+    if not available():
         raise NotEnabled(
             "The A3 login only works on the office's own computer, where the token is; the server never logs in with it"
         )
+
+
+def require_ready() -> None:
+    """Before an A3 login contacts the portal: ``require_local``, and for the Certisign cloud A3 through RemoteID-linux
+    an open session (``core.remoteid.CodeRequired`` otherwise, so the agent asks the person for the app's code)."""
+    require_local()
+    from jurisync.core import remoteid
+
+    if remoteid.enabled():
+        remoteid.require_session()
 
 
 @contextmanager
@@ -204,6 +230,13 @@ def held_token(signer: "A3Signer | None" = None) -> Iterator["A3Signer"]:
     require_local()
     if signer is not None:
         yield signer
+        return
+    from jurisync.core import remoteid
+
+    if remoteid.enabled():
+        # Certisign's cloud A3 on Linux: RemoteID keeps the session; without one this asks for the app's code.
+        with token_lock(), remoteid.held() as cloud:
+            yield cast(A3Signer, cloud)
         return
     with token_lock():
         worker = _pending.get("worker")

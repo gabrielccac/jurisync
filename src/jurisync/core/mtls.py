@@ -110,11 +110,16 @@ class TokenRSAKey(RSAKey):
         raise NotImplementedError("The private key does not leave the token.")
 
 
-def tls_settings() -> HandshakeSettings:
+SIGNATURE_HASHES = ("sha256", "sha384", "sha512")
+
+
+def tls_settings(hashes: Iterable[str] = SIGNATURE_HASHES) -> HandshakeSettings:
+    """TLS 1.2 with RSA PKCS#1 v1.5; ``hashes`` are the digests the signer takes (the cloud A3 through RemoteID-linux
+    signs SHA-256 only)."""
     settings = HandshakeSettings()
     settings.minVersion = settings.maxVersion = (3, 3)  # pyright: ignore[reportAttributeAccessIssue]
     settings.rsaSchemes = ["pkcs1"]  # what the token does with CKM_RSA_PKCS
-    settings.rsaSigHashes = ["sha256", "sha384", "sha512"]
+    settings.rsaSigHashes = list(hashes)
     return settings
 
 
@@ -260,7 +265,8 @@ def fetch(
         lines.append("Cookie: " + "; ".join(f"{k}={v}" for k, v in cookies.items()))
     lines += [f"{name}: {value}" for name, value in (headers or {}).items()]
 
-    chain, key, settings = tlslite_chain(signer.chain), TokenRSAKey(signer), tls_settings()
+    hashes = getattr(signer, "digest_algorithms", SIGNATURE_HASHES)
+    chain, key, settings = tlslite_chain(signer.chain), TokenRSAKey(signer), tls_settings(hashes)
     connection = RenegotiatingTLSConnection(socket.create_connection((parts.hostname, port), timeout=timeout))
     try:
         connection.handshakeClientCert(chain, key, settings=settings, serverName=parts.hostname)

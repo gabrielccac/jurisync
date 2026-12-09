@@ -32,6 +32,7 @@ import pyotp
 from cryptography.exceptions import InvalidTag
 
 from jurisync import customers, portals, registry
+from jurisync.core import remoteid
 from jurisync.hosted import access
 from jurisync.hosted import provision as provisioning
 from jurisync.hosted.store import FILING_REFERENCE, Store, Tenant
@@ -143,7 +144,8 @@ SERVICE_NAMES = {
     for name in registry.SERVICES
 }
 # Never stored for an office: PJe draft writes stay off on the server, and an A3 token (its PIN, the switch that sends
-# a portal to it) only works on the machine where it is plugged in.
+# a portal to it) only works on the machine where it is plugged in. The one exception is an office whose Certisign cloud
+# A3 the server signs (settings.toml [hosted] a3 = "remoteid"): its certificate's PIN goes to its vault.
 NEVER_HOSTED = ("PJE_ALLOW_DRAFT_WRITES",)
 NEVER_HOSTED_SUFFIXES = ("_A3_PIN",)
 # PJE_AUTH, EPROC_AUTH and <PREFIX>_AUTH: "a3" is that switch; any other value picks a login the server can do
@@ -151,9 +153,12 @@ NEVER_HOSTED_SUFFIXES = ("_A3_PIN",)
 AUTH_SUFFIX = "_AUTH"
 
 
-def never_hosted(name: str, value: str = "") -> bool:
+def never_hosted(name: str, value: str = "", *, cloud_a3: bool = False) -> bool:
+    """Whether ``name`` stays out of the vault. ``cloud_a3``: the office opted in to the server's cloud A3."""
     if name.endswith(AUTH_SUFFIX):
         return value.strip().lower() == "a3"
+    if cloud_a3 and name == remoteid.PIN:
+        return False
     return name in NEVER_HOSTED or name.endswith(NEVER_HOSTED_SUFFIXES)
 
 
@@ -185,6 +190,9 @@ def wanted_names(portal_keys: Collection[str], customer: str) -> set[str]:
             # (core.certificate.credential_names), even when [env] or secrets omits PJE_A1_*.
             system = config.system.upper()
             names |= {f"{system}_A1_P12", f"{system}_A1_PIN", access.A1_FILE, access.A1_PIN}
+        if provisioning.is_a3(setup) and customers.hosted_cloud_a3(customer):
+            # The server signs this office's cloud A3: its certificate (serial) and PIN (core.remoteid).
+            names |= {remoteid.PIN, remoteid.CHOSEN_CERTIFICATE}
     if portal_keys:
         # The office-wide names of [env] (the A1 certificate, a CPF): a service's own names only with that service.
         required, optional = customers.extra_variables(customer)
@@ -267,12 +275,15 @@ def normalize(
     files: Mapping[str, bytes],
     wanted: Collection[str] | None = None,
     refused: Callable[[str], bool] | None = None,
+    *,
+    cloud_a3: bool = False,
 ) -> tuple[dict[str, str], dict[str, bytes]]:
     """Turn a local env (values + files) into vault content: QR images become TOTP text, file paths become bytes.
-    ``refused`` (a test on the name) drops a name before anything is read, the per-portal settings too."""
+    ``refused`` (a test on the name) drops a name before anything is read, the per-portal settings too. ``cloud_a3``:
+    the office opted in to the server's cloud A3, whose PIN is kept (``never_hosted``)."""
     out_values, out_files = {}, {}
     for name, value in values.items():
-        if never_hosted(name, value) or (refused is not None and refused(name)):
+        if never_hosted(name, value, cloud_a3=cloud_a3) or (refused is not None and refused(name)):
             continue
         if wanted is not None and name not in wanted and not name.endswith(SETTING_SUFFIXES):
             continue
@@ -328,7 +339,7 @@ def import_bundle(args: argparse.Namespace, say: Callable[[str], None]) -> None:
         merge(
             vault,
             tenant,
-            *normalize(values, files, wanted, public),
+            *normalize(values, files, wanted, public, cloud_a3=customers.hosted_cloud_a3(tenant["customer"])),
             say,
             dropped=public,
             portal_keys=args.portal,
@@ -582,6 +593,43 @@ def portal_check(args: argparse.Namespace, say: Callable[[str], None], ask: Call
             raise SystemExit(1)
 
 
+def cloud_a3(args: argparse.Namespace, say: Callable[[str], None], ask_secret: Callable[[str], str]) -> None:
+    """The office's Certisign cloud A3 on this server (``core.remoteid``): its session (``estado``), a new one with the
+    e-Token code typed here (``autorizar``, never echoed or recorded), or the end of the block a refusal left
+    (``liberar``, once the PIN in the vault was checked)."""
+    from jurisync.core import errors
+    from jurisync.core.mcp import sanitize_diagnostics
+
+    tenant = require_tenant_id(args.tenant)
+    if args.action == "liberar":
+        with open_store() as store:
+            require_existing(store, tenant)
+            released = remoteid.release(tenant)
+            if released:
+                store.log(tenant, "operador", "A3 em nuvem liberado após recusa")
+        say(
+            "Liberado: a próxima autorização volta a enviar o PIN." if released else "Nada a liberar: não havia recusa."
+        )
+        return
+    with open_store() as store:
+        vault = open_vault()
+        office = require_existing(store, tenant)
+        values, files = vault.get(tenant)
+        try:
+            with access.tenant_scope(office, values, files):
+                if args.action == "estado":
+                    result = remoteid.status()
+                else:
+                    result = remoteid.authorize(ask_secret("Código do e-Token (app da Certisign): "))
+                    store.log(tenant, "operador", "A3 em nuvem autorizado", f"sessão até {result['until']}")
+        except Exception as error:  # noqa: BLE001 - reported to the operator in the errors format, never raised
+            problem = errors.describe(error) or errors.UNEXPECTED
+            raise SystemExit(
+                f"[{problem.code}] {sanitize_diagnostics(problem.message)}\nPróximo passo: {problem.next_step}"
+            ) from None
+    say(json.dumps(result, ensure_ascii=False))
+
+
 def portal_remove(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         vault = open_vault()
@@ -758,6 +806,10 @@ def main(
     portal_remove_parser.add_argument("tenant")
     portal_remove_parser.add_argument("portal", choices=access.served_portals())
 
+    cloud = commands.add_parser("a3", help="A3 em nuvem da Certisign assinado no servidor (RemoteID-linux)")
+    cloud.add_argument("action", choices=("estado", "autorizar", "liberar"))
+    cloud.add_argument("tenant")
+
     log = commands.add_parser("history", help="histórico de alterações do escritório")
     log.add_argument("tenant")
     log.add_argument("--limit", type=int, default=30)
@@ -916,6 +968,8 @@ def main(
         portal_check(args, say, ask or (input if sys.stdin.isatty() else None))
     elif args.command == "portal" and args.action == "remove":
         portal_remove(args, say)
+    elif args.command == "a3":
+        cloud_a3(args, say, ask_secret)
     elif args.command == "history":
         history(args, say)
     elif args.command == "calls":

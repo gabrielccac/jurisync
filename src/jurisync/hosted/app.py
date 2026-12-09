@@ -55,7 +55,7 @@ from starlette.routing import BaseRoute, Mount, Route, request_response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from jurisync import customers, registry
-from jurisync.core import artifacts, calls, errors, file_lock, guide, names
+from jurisync.core import artifacts, calls, errors, file_lock, guide, names, remoteid
 from jurisync.core.filing import FilingAdapter
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
@@ -119,8 +119,11 @@ class Busy(ToolError):
 
 
 def granted(connector: str, tool: str) -> bool:
-    """Whether the current office's write policy allows listing and calling this tool."""
+    """Whether the current office's write policy allows listing and calling this tool; a cloud A3 tool only for an
+    office whose Certisign cloud A3 the server signs (``core.remoteid``)."""
     entry = registry.CONNECTORS.get(connector)
+    if entry is not None and tool in entry.cloud_a3_tools:
+        return remoteid.enabled()
     return entry is None or tool not in entry.write_tools or entry.writes_allowed()
 
 
@@ -320,6 +323,8 @@ class Office(MCPServer):
             if connector not in tenant["connectors"]:
                 raise NotEnabled(f"{name} is a {SYSTEMS.get(connector, connector)} tool, not enabled for this office")
             if not granted(connector, name):
+                if name in registry.CONNECTORS[connector].cloud_a3_tools:
+                    raise NotEnabled(f"{name}: the server does not sign a cloud A3 certificate for this office")
                 raise NotEnabled(
                     f"{name} changes {SYSTEMS.get(connector, connector)}: writes are not enabled for this office"
                 )

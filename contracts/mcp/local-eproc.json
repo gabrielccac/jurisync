@@ -974,6 +974,37 @@
         "type": "object"
       },
       "title": "Search Eproc court processes"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Open the session of the office's Certisign cloud A3 certificate on the server, with the 6-digit e-Token code the user reads in the Certisign app. Call it only after a read answered a3_code_required: ask the user for a fresh code, never guess or reuse one. One session (about 15 minutes) serves every A3 login of the office; then repeat the read. A refused code is not retried: it answers a3_refused and support has to release it. Answer: session, until (ISO), codeUsed (false when a session was already open).",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "description": "The 6-digit e-Token code shown now in the Certisign app.",
+            "pattern": "^\\s*\\d{6}\\s*$",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "eproc_verify_a3_codeArguments",
+        "type": "object"
+      },
+      "name": "eproc_verify_a3_code",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "eproc_verify_a3_codeDictOutput",
+        "type": "object"
+      },
+      "title": "Authorize the cloud A3 certificate"
     }
   ]
 }
