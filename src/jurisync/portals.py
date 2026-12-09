@@ -592,7 +592,9 @@ def login_account(key):
         a1 = credentials.signature_of(lambda name: name in certificate.credential_names()) or "a1"
     if not user and not a1:
         return None
-    sent = {"password": config.env("PASSWORD"), "2fa": config.env("2FA_DATA"), "2fa-qr": config.env("2FA_QR"), "a1": a1}
+    # What the login sends besides the user: the certificate or the password, and the authenticator.
+    sent = {"a1": a1} if a1 else {"password": config.env("PASSWORD")}
+    sent |= {"2fa": config.env("2FA_DATA"), "2fa-qr": config.env("2FA_QR")}
     return login_refusals.Account(
         sso, credentials.digest({"sso": sso, "user": user or f"a1:{a1}"}, None), credentials.digest(sent, None)
     )

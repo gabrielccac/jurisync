@@ -183,16 +183,63 @@ def _ledger(action, *args, failed=None):
         return failed
 
 
-def _suspend(portal: str, refusal: login_refusals.Refusal, shared: bool) -> LoginDeferred:
+def _suspend(portal: str, reason: str, counted: tuple[float, ...], shared: bool) -> LoginDeferred:
+    # The account's last refusal may be another portal's that spent nothing (an expired password): what holds these
+    # credentials back is a wrong answer.
+    reason = reason if login_refusals.SPENDS.get(reason) else "credentials_refused"
     where = " on the SSO account this portal shares with others" if shared else ""
     error = LoginDeferred(
-        f"{portal}: no new login was attempted: {len(refusal.counted)} wrong answers of these credentials were "
-        f"counted{where} (last: {refusal.reason}) and attempts with them are suspended so the court does not lock the "
-        "account; new credentials end it at once",
-        reason=refusal.reason,
+        f"{portal}: no new login was attempted: {len(counted)} wrong answers of these credentials were counted{where} "
+        f"(last: {reason}) and attempts with them are suspended so the court does not lock the account; new "
+        "credentials end it at once",
+        reason=reason,
     )
-    error.refusals, error.shared_account = len(refusal.counted), shared
+    error.refusals, error.shared_account = len(counted), shared
     return error
+
+
+def _legacy_rows(tenant: str, account: login_refusals.Account) -> list[tuple[str, login_refusals.Refusal, bool]]:
+    """``(portal, row, same secret)`` of the rows kept under a portal of this account before the account's budget
+    existed (the deploy): their wrong answers still count, while the portal's credentials are the same."""
+    rows = []
+    for owner, portal, refusal in _ledger("all") or ():
+        if owner != tenant or refusal.sso or (other := login_refusals.account(portal)) is None:
+            continue
+        if other.key == account.key and _ledger("get", tenant, portal, login_refusals.signature(portal)) is not None:
+            rows.append((portal, refusal, other.secret == account.secret))
+    return rows
+
+
+def _account_state(tenant: str, account: login_refusals.Account):
+    """``(the account's state, the legacy rows of its portals, every wrong answer counted)``."""
+    kept = _ledger("account", tenant, account.key)
+    legacy = _legacy_rows(tenant, account)
+    counted = (kept.counted if kept is not None else ()) + tuple(
+        moment for _portal, row, _same in legacy for moment in row.counted
+    )
+    return kept, legacy, counted
+
+
+_account_locks: dict[tuple[str, str], threading.Lock] = {}
+_account_locks_guard = threading.Lock()
+
+
+@contextmanager
+def account_turn(portal: str, timeout: float) -> Iterator[None]:
+    """One login at a time per SSO account of the office: two portals of one account checked at once would both find
+    budget left and both send the same wrong password. Nothing to wait for on a portal that counts on its own."""
+    account = login_refusals.account(portal)
+    if account is None:
+        yield
+        return
+    with _account_locks_guard:
+        lock = _account_locks.setdefault((credentials.tenant(), account.key), threading.Lock())
+    if not lock.acquire(timeout=timeout):
+        raise SessionBusy(f"{portal}: another login of the same SSO account is running; try again in a few minutes")
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def require_login_due(portal: str) -> bool:
@@ -200,17 +247,17 @@ def require_login_due(portal: str) -> bool:
     when they spent the budget."""
     tenant, account = credentials.tenant(), login_refusals.account(portal)
     if account is not None:
-        kept = _ledger("account", tenant, account.key)
-        if (
-            kept is not None
-            and login_refusals.spent(kept.counted, account.sso)
-            and _ledger("refused_secret", kept, account.secret, failed=False)
-        ):
-            raise _suspend(portal, kept, True)
-        return kept is not None
+        kept, legacy, counted = _account_state(tenant, account)
+        refused = any(same for _portal, _row, same in legacy) or (
+            kept is not None and _ledger("refused_secret", kept, account.secret, failed=False)
+        )
+        if refused and login_refusals.spent(counted, account.sso):
+            rows = [row for _portal, row, _same in legacy] + ([kept] if kept is not None else [])
+            raise _suspend(portal, max(rows, key=lambda row: row.refused_at).reason, counted, True)
+        return kept is not None or bool(legacy)
     kept = _ledger("get", tenant, portal, login_refusals.signature(portal))
     if kept is not None and login_refusals.spent(kept.counted, portal):
-        raise _suspend(portal, kept, False)
+        raise _suspend(portal, kept.reason, kept.counted, False)
     return kept is not None
 
 
@@ -225,7 +272,12 @@ def record_login_refusal(portal: str, error: LoginRejected, now: float, *, spend
                 return
             error.suspended = login_refusals.spent(refusal.counted, portal)
         else:
-            refusal = login_refusals.after(_ledger("account", tenant, account.key), error.reason, now, spends=spends)
+            kept, legacy, counted = _account_state(tenant, account)
+            if legacy:  # folded into the account's state
+                last = max((row for _portal, row, _same in legacy), key=lambda row: row.refused_at)
+                base = kept or login_refusals.Refusal(last.reason, last.count, last.refused_at)
+                kept = dataclasses.replace(base, counted=counted)
+            refusal = login_refusals.after(kept, error.reason, now, spends=spends)
             if refusal is None:
                 return
             refusal = dataclasses.replace(refusal, sso=account.sso)
@@ -236,6 +288,8 @@ def record_login_refusal(portal: str, error: LoginRejected, now: float, *, spend
                 is False
             ):
                 return
+            for other, _row, _same in legacy:
+                _ledger("clear", tenant, other)
             error.suspended = wrong and login_refusals.spent(refusal.counted, account.sso)
             error.shared_account = True
     error.refusals = len(refusal.counted) if error.suspended else refusal.count
@@ -245,9 +299,10 @@ def forget_refusals(portal: str) -> None:
     """Drop the current office's refusals of this portal, or of the SSO account its login uses: a login got in, or the
     operator decided to try now."""
     tenant, account = credentials.tenant(), login_refusals.account(portal)
-    if account is None:
-        _ledger("clear", tenant, portal)
-    else:
+    _ledger("clear", tenant, portal)
+    if account is not None:
+        for other, _row, _same in _legacy_rows(tenant, account):
+            _ledger("clear", tenant, other)
         _ledger("clear_account", tenant, account.key)
 
 
@@ -403,16 +458,17 @@ class SessionPool[S]:
 
     def _new_login(self, key: tuple[str, str], portal: str, login: Callable[[str], S] | None = None) -> S:
         self._require_login_allowed(key, portal)
-        kept = require_login_due(portal)
-        with self._login_attempt(portal):
-            try:
-                value = (login or self._login)(portal)
-            except LoginRejected as error:
-                record_login_refusal(portal, error, self._wall_clock())
-                raise
-            if kept:
-                forget_refusals(portal)
-            return value
+        with account_turn(portal, self._wait(self._login_wait, "JURISYNC_LOGIN_WAIT_SECONDS", DEFAULT_LOGIN_WAIT)):
+            kept = require_login_due(portal)
+            with self._login_attempt(portal):
+                try:
+                    value = (login or self._login)(portal)
+                except LoginRejected as error:
+                    record_login_refusal(portal, error, self._wall_clock())
+                    raise
+                if kept:
+                    forget_refusals(portal)
+                return value
 
     @contextmanager
     def _login_attempt(self, portal: str) -> Iterator[None]:

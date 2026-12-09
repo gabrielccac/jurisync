@@ -341,7 +341,8 @@ def test_wrong_answers_on_portals_of_one_pdpj_account_spend_one_budget():
         said = step(held)
         assert said.startswith(
             "a senha guardada para esta conta do SSO nacional do PDPJ, a mesma nos outros PJe que entram por ele, foi "
-            "recusada 3 vezes e novas tentativas com ela foram suspensas para o tribunal não travar a conta"
+            "recusada, e a conta já soma 3 respostas erradas; novas tentativas com ela foram suspensas para o tribunal "
+            "não travar a conta"
         )
         (row,) = session_pool.refused_logins()  # one account, one row, named by its SSO and not by the CPF
         assert (row["portal"], row["respostas_erradas"], row["suspenso"], row["conta_sso"]) == (
@@ -544,3 +545,51 @@ def test_a_login_error_the_pool_did_not_count_keeps_the_plain_step():
     assert errors.describe(LoginFailed("offline", reason="portal_unavailable")).next_step.startswith(
         "tente de novo em alguns minutos; "
     )
+
+
+def test_two_portals_of_one_account_checked_at_once_send_one_login_at_a_time():
+    import threading
+
+    inside, release, order = threading.Event(), threading.Event(), []
+
+    def login(portal):
+        order.append(("in", portal))
+        if portal == "trf1-1g":
+            inside.set()
+            release.wait(5)
+        order.append(("out", portal))
+        raise LoginRejected(f"{portal} said no", reason="credentials_refused")
+
+    pool = SessionPool(login, lambda portal, value: value, lambda value: None)
+
+    def check(portal):
+        with credentials.scope("office-a", PDPJ), pytest.raises(LoginRejected):
+            pool.check(portal)
+
+    first = threading.Thread(target=check, args=("trf1-1g",))
+    first.start()
+    assert inside.wait(5)
+    second = threading.Thread(target=check, args=("trf3-1g",))
+    second.start()
+    second.join(0.3)
+    assert order == [("in", "trf1-1g")]  # the other portal of the account waits for this login's answer
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert order == [("in", "trf1-1g"), ("out", "trf1-1g"), ("in", "trf3-1g"), ("out", "trf3-1g")]
+
+
+def test_a_portal_row_written_before_the_account_budget_still_counts():
+    """Before the deploy a PJe's wrong answers were kept under the portal; they count towards its account's budget,
+    and fold into it at the next refusal."""
+    portal = Portal()
+    portal.reason = "credentials_refused"
+    with credentials.scope("office-a", PDPJ):
+        old = Refusal("credentials_refused", 2, START, (START, START + 1))
+        session_pool.refusals.put("office-a", "trf1-1g", login_refusals.signature("trf1-1g"), old)
+        third = portal.refused("trf3-1g")  # the same account: 2 + 1
+        assert third.suspended
+        assert isinstance(portal.refused("trf1-1g"), LoginDeferred)
+        (row,) = session_pool.refused_logins()  # folded: the portal's row is gone, the account holds the three
+        assert (row["portal"], row["respostas_erradas"]) == ("sso.cloud.pje.jus.br/realms/pje", 3)
+    assert len(portal.sent) == 1

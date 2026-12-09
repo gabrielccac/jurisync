@@ -242,9 +242,13 @@ def login_step(
     if suspended and reason in SUSPENDED:
         refused, it, frees = SUSPENDED[reason]
         refused = refused.format(where=SHARED_ACCOUNT if shared_account else PORTAL_ACCOUNT)
+        if shared_account:  # the count is the account's, made of every portal's wrong answers
+            refused += f", e a conta já soma {max(refusals, 1)} respostas erradas;"
+        else:
+            refused += f" {times(max(refusals, 1))} e"
         return (
-            f"{refused} {times(max(refusals, 1))} e novas tentativas com {it} foram suspensas para o tribunal não "
-            f"travar a conta; {explained}. {frees}. {TEST_ENDS_IT}."
+            f"{refused} novas tentativas com {it} foram suspensas para o tribunal não travar a conta; {explained}. "
+            f"{frees}. {TEST_ENDS_IT}."
         )
     step = ("tente de novo em alguns minutos; " if retryable else "não repita agora; ") + explained + "."
     resolves = RESOLVES.get(reason)

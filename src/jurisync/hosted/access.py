@@ -370,11 +370,33 @@ class StoredRefusals:
     def reseal_tenant(self, tenant: str) -> None:
         """Keep the state of each portal whose current credentials still match the stored seal."""
         rows = self.store.refusals(tenant)
-        if not rows or (office := self.store.tenant(tenant)) is None:
+        if not (rows or self.store.refusal_accounts(tenant)) or (office := self.store.tenant(tenant)) is None:
             return
         with tenant_scope(office, *self.vault.get(tenant)):
             for row in rows:
                 self._reseal(row, login_refusals.signature(row["portal"]))
+            self._reseal_accounts(tenant)
+
+    def _reseal_accounts(self, tenant):
+        """Seal again with the active key the SSO accounts' rows (key and refused secrets) that the current credentials
+        of the office still name; a retired key would leave them unmatched and the account's count gone."""
+        rows = self.store.refusal_accounts(tenant)
+        if not rows:
+            return
+        accounts = {account for key in portals.PORTALS if (account := login_refusals.account(key)) is not None}
+        for row in rows:
+            account = next((found for found in accounts if self.vault.matches_seal(found.key, row["account"])), None)
+            if account is None:
+                continue
+            secrets = [
+                self.vault.seal(account.secret) if self.vault.matches_old_seal(account.secret, sealed) else sealed
+                for sealed in row["secrets"]
+            ]
+            refusal = Refusal(
+                row["reason"], row["refusals"], row["refused_at"], tuple(row["counted"]), row["sso"], tuple(secrets)
+            )
+            self.store.clear_refusal_account(tenant, row["account"])
+            self.put_account(tenant, account.key, refusal, None)
 
     def put(self, tenant: str, portal: str, signature: str, refusal: Refusal) -> None:
         self.store.save_refusal(
