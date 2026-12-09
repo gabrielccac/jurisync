@@ -248,10 +248,6 @@ class ClientRouting(unittest.TestCase):
         http.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 TJTO = "https://eproc1.tjto.jus.br/eprocV2_prod_1grau/"
 TJTO_CAPTCHA_URL = TJTO + "externo_controlador.php?acao=principal&acao_retorno=login"
 # Sanitized TJTO captcha screen: the picture is a placeholder data URI.
@@ -384,3 +380,95 @@ class InfraCaptchaFlow(unittest.TestCase):
             self.assertTrue(pattern.fullmatch(username), username)
         for username in ("TO1234", "0000000000", "000.000.000.00", "fulana"):
             self.assertFalse(pattern.fullmatch(username), username)
+
+
+CLASSIC_PAGE = (
+    f'<form id="frmLogin" action="{BASE}index.php" method="post">'
+    '<input name="txtUsuario" type="text"><input name="pwdSenha" type="password">'
+    '<input type="hidden" name="hdnAcao" value=""><input type="hidden" name="hdnDebug" value="">'
+    f'<input type="hidden" id="destino_v2_cert" name="destino_v2_cert" value="{BASE}externo_controlador.php?acao=login_cert">'
+    "</form>"
+)
+
+
+@patch("jurisync.core.totp.FRESH_CODE_SECONDS", 0)  # the first code is sent at once, never after a wait
+class CertificateOnlyFlow(unittest.TestCase):
+    """ "Certificado Digital" without a user or password (an A3 customer): the form goes as ``SubmitCert()`` sends it."""
+
+    def cert(self, location="../externo_controlador.php?acao=entrar_cert"):
+        return Response(BASE + "priv/login_cert.php?acao_origem=", 302, [("Location", location)], certificate_sent=True)
+
+    def test_the_form_goes_empty_to_the_certificate_address_then_the_token_and_the_code(self):
+        session = session_with(
+            gets=[
+                reply(BASE, text=CLASSIC_PAGE),
+                reply(BASE + "externo_controlador.php?acao=entrar_cert", text=OTP_FORM),
+                reply(BASE + "controlador.php?acao=principal", 302, location=PANEL),
+                reply(PANEL, text="Painel do Advogado"),
+            ],
+            posts=[
+                reply(
+                    BASE + "externo_controlador.php?acao=login_cert", 302, location="priv/login_cert.php?acao_origem="
+                ),
+                reply(BASE + "index.php", 302, location=BASE + "controlador.php?acao=principal"),
+            ],
+        )
+        with (
+            patch.object(http_login.requests, "Session", return_value=session),
+            patch.object(http_login.mtls, "fetch", return_value=self.cert()) as fetch,
+        ):
+            result = http_login.login(None, None, ACCOUNT, portal="tjmg-1g", signer=Mock(), certificate=True)
+        self.assertEqual(result[2], PANEL)
+        fetch.assert_called_once()
+        certificate_post, otp_post = session.post.call_args_list
+        self.assertEqual(certificate_post.args[0], BASE + "externo_controlador.php?acao=login_cert")
+        sent = certificate_post.kwargs["data"]
+        self.assertEqual((sent["txtUsuario"], sent["pwdSenha"]), ("", ""))
+        self.assertIn("destino_v2_cert", sent)  # the form's own fields, untouched
+        self.assertEqual(otp_post.kwargs["data"]["hdnAcao"], "2fa_validar")
+
+    def test_without_the_certificate_button_nothing_is_sent(self):
+        session = session_with([reply(BASE, text=LOGIN_FORM)], [])
+        with patch.object(http_login.requests, "Session", return_value=session):
+            with self.assertRaises(http_login.NotClassicLogin):
+                http_login.login(None, None, ACCOUNT, portal="tjmg-1g", signer=Mock(), certificate=True)
+        session.post.assert_not_called()
+
+    def test_a_certificate_address_on_another_host_sends_nothing(self):
+        page = CLASSIC_PAGE.replace(
+            f'value="{BASE}externo_controlador.php?acao=login_cert"',
+            'value="https://evil.example.com/externo_controlador.php?acao=login_cert"',
+        )
+        session = session_with([reply(BASE, text=page)], [])
+        with patch.object(http_login.requests, "Session", return_value=session):
+            with self.assertRaises(Exception):  # noqa: B017 - refused before anything is posted
+                http_login.login(None, None, ACCOUNT, portal="tjmg-1g", signer=Mock(), certificate=True)
+        session.post.assert_not_called()
+
+    def test_the_password_route_still_needs_both(self):
+        with self.assertRaises(ValueError):
+            http_login.login("u", None, ACCOUNT, portal="tjmg-1g", signer=Mock())
+
+    def test_a_refused_certificate_is_reported(self):
+        session = session_with(
+            gets=[reply(BASE, text=CLASSIC_PAGE)],
+            posts=[
+                reply(
+                    BASE + "externo_controlador.php?acao=login_cert", 302, location="priv/login_cert.php?acao_origem="
+                )
+            ],
+        )
+        with (
+            patch.object(http_login.requests, "Session", return_value=session),
+            patch.object(
+                http_login.mtls,
+                "fetch",
+                return_value=self.cert("../externo_controlador.php?acao=principal&erro=erro_certificado"),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "erro_certificado"):
+                http_login.login(None, None, ACCOUNT, portal="tjmg-1g", signer=Mock(), certificate=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

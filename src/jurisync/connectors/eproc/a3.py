@@ -1,9 +1,15 @@
 """eproc login with the A3 token, over HTTP (no browser), then the portal's TOTP.
 
-Supported: Keycloak X.509 (TJRS, TJSC). The "certificate" button reloads the same Keycloak URL on a sibling mTLS
-host (``keycloak-httpd-mtls.tjrs.jus.br``, ``cert-sso.tjsc.jus.br``), which asks for the certificate in the handshake
-and shows the X.509 confirmation form; the OTP form follows. The TLS exchange goes through ``jurisync.core.mtls``
-with the key kept inside the token.
+Supported: Keycloak X.509 (TJRS, TJSC, TRF4, TRF6). The "certificate" button reloads the same Keycloak URL on a
+sibling mTLS host (``keycloak-httpd-mtls.tjrs.jus.br``, ``cert-sso.tjsc.jus.br``), which asks for the certificate in
+the handshake and shows the X.509 confirmation form; the OTP form follows. The TLS exchange goes through
+``jurisync.core.mtls`` with the key kept inside the token. A portal whose entry may answer with a bot challenge
+(TRF6, ``certificate.BROWSER_ENTRY``) is opened in a headless browser only to reach that login page, as the A1 login
+does; the browser types and clicks nothing.
+
+Classic login form (TJMG, TRF2): its "Certificado Digital" button (``SubmitCert()``) posts the form, without user or
+password, to the certificate address (``destino_v2_cert``); that login goes through ``http_login`` (the token answers
+at ``priv/login_cert.php``, then eproc's own code screen).
 
 Not supported yet: portals whose certificate login goes only through the Certisign authenticator
 (``autenticador.certisign.com.br``).
@@ -17,7 +23,14 @@ from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.eproc.auth import PANEL_MARKER, password_change, password_expired, portal_totp_account
-from jurisync.connectors.eproc.certificate import _choose_profile, _landing, require_login_url
+from jurisync.connectors.eproc.certificate import (
+    BROWSER_ENTRY,
+    _browser_login_page,
+    _choose_profile,
+    _classic_certificate_url,
+    _landing,
+    require_login_url,
+)
 from jurisync.core import a3, keycloak, mtls
 from jurisync.core.http import REDIRECTS, follow_redirects, require_url
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
@@ -26,7 +39,7 @@ MTLS_HOST = re.compile(r"document\.location\.host\s*=\s*'([a-z0-9.-]+)'", re.I)
 
 
 class NoKeycloakCertificate(RuntimeError):
-    """The login page has no Keycloak X.509 button (classic eproc form): nothing was sent."""
+    """The login page has neither a Keycloak X.509 button nor a classic certificate button: nothing was sent."""
 
 
 def _parent_domain(host):
@@ -143,6 +156,13 @@ def _logged_in(response, config):
     )
 
 
+def _classic_login(portal, signer):
+    """The classic form's "Certificado Digital" button: no user or password, the token and the portal's code."""
+    from jurisync.connectors.eproc import http_login
+
+    return http_login.login(None, None, portal_totp_account(portal), portal=portal, signer=signer, certificate=True)
+
+
 def login(portal, *, signer=None):
     """Return ``(session, panel_html, panel_url)`` for an eproc portal via the A3 token + its TOTP."""
     config = portals.eproc(portal)
@@ -154,8 +174,15 @@ def login(portal, *, signer=None):
                 f"{config.tribunal} eproc is unavailable (HTTP {page.status_code})", reason="portal_unavailable"
             )
         host = MTLS_HOST.search(page.text)
+        if not host and config.key in BROWSER_ENTRY:
+            # A bot challenge instead of the login page (TRF6): the browser only opens the entry and hands its cookies.
+            page = _browser_login_page(session, config)
+            host = MTLS_HOST.search(page.text)
         if not host:
-            raise NoKeycloakCertificate(f"{config.key} login page offers no Keycloak X.509 certificate login")
+            if _classic_certificate_url(page, config):
+                session.close()
+                return _classic_login(portal, signer)
+            raise NoKeycloakCertificate(f"{config.key} login page offers no certificate login")
 
         with a3.held_token(signer) as token:
             response = _keycloak_x509(session, page, host.group(1), token)

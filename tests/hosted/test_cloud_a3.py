@@ -1,5 +1,5 @@
-"""An office opts in to the server signing its Certisign cloud A3 (settings.toml ``[hosted] a3 = "remoteid"``): only
-its Eproc A3 portals become hosted, its PIN and certificate reach its vault, and the authorize tool is offered to it
+"""An office opts in to the server signing its Certisign cloud A3 (settings.toml ``[hosted] a3 = "remoteid"``): its
+Eproc and PJe A3 portals become hosted, its PIN and certificate reach its vault, and the authorize tool is offered to it
 alone. Without the opt-in every A3 portal stays local, as before. Fictitious profiles and values."""
 
 import pytest
@@ -59,18 +59,19 @@ def test_the_opt_in_is_one_value_of_the_profile(office):
     assert any('needs [env].set PJE_A3_MODULE = "certisign"' in problem for problem in customers.validate(mismatch))
 
 
-def test_with_the_opt_in_the_eproc_a3_portal_is_planned_and_pje_stays_out(office):
+def test_with_the_opt_in_the_eproc_and_pje_a3_portals_are_planned(office):
     plan = provision.plan_office(office(), VALUES)
-    assert plan.portals == ["tjsc-1g"]
+    assert plan.portals == ["tjsc-1g", "trf1-1g"]  # the PJe SSO's MD5 challenge goes as a DigestInfo too
+    assert plan.skipped == {}
     assert plan.checks == []  # each login needs the app's code: not an unattended check
-    assert "MD5" in plan.skipped["trf1-1g"]
-    assert any("eproc_verify_a3_code" in note and "tjsc-1g" in note for note in plan.notes)
+    assert any("eproc_verify_a3_code" in note and "trf1-1g" in note for note in plan.notes)
     values, _ = provision.vault_content(plan, VALUES)
     assert values["PJE_A3_PIN"] == "246810" and values["PJE_A3_CERT"] == "0123456789abcdef"
     assert "PJE_AUTH" not in values
 
     missing = provision.plan_office("nuvem", {"TJSC_1G_2FA_DATA": SECRET, "PJE_A3_PIN": "246810"})
     assert missing.portals == [] and "PJE_A3_CERT" in missing.skipped["tjsc-1g"]
+    assert "PJE_1G_2FA_DATA" in missing.skipped["trf1-1g"]
 
 
 def test_without_the_opt_in_nothing_changes(office):
@@ -99,7 +100,7 @@ def test_the_authorize_tool_and_the_a3_portals_are_offered_to_the_opted_in_offic
             assert app.granted("eproc", "eproc_verify_a3_code") is served
             assert app.granted("pje", "pje_verify_a3_code") is served
             assert ("tjsc-1g" in eproc_server.configured_portals()) is served
-            assert "trf1-1g" not in pje_server.configured_portals()  # the SSO challenge is MD5
+            assert ("trf1-1g" in pje_server.configured_portals()) is served
             assert app.granted("eproc", "eproc_list_processes")
     with credentials.scope("c", VALUES):
         assert not app.granted("eproc", "eproc_verify_a3_code")

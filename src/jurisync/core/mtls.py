@@ -114,8 +114,8 @@ SIGNATURE_HASHES = ("sha256", "sha384", "sha512")
 
 
 def tls_settings(hashes: Iterable[str] = SIGNATURE_HASHES) -> HandshakeSettings:
-    """TLS 1.2 with RSA PKCS#1 v1.5; ``hashes`` are the digests the signer takes (the cloud A3 through RemoteID-linux
-    signs SHA-256 only)."""
+    """TLS 1.2 with RSA PKCS#1 v1.5; ``hashes`` are the digests the signer offers (the cloud A3 through RemoteID-linux
+    offers SHA-256, the digest its Eproc logins were proven with)."""
     settings = HandshakeSettings()
     settings.minVersion = settings.maxVersion = (3, 3)  # pyright: ignore[reportAttributeAccessIssue]
     settings.rsaSchemes = ["pkcs1"]  # what the token does with CKM_RSA_PKCS

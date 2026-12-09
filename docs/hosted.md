@@ -291,8 +291,11 @@ with `PJE_A3_MODULE = "certisign"` in `portals.toml` `[env].set`, and `PJE_A3_PI
 `PJE_A3_CERT` (its serial, as `remoteid estado` lists it) in its `.env`. The server, never the vault, turns it on for
 that office (`PJE_A3_HOSTED`); `JURISYNC_REMOTEID_BIN` names the executable when `remoteid` is not on the PATH.
 
-- Only Eproc A3 portals are hosted: RemoteID-linux signs SHA-256 only, and the PJe SSO challenge is MD5. `provision
-  export` lists the PJe ones as skipped with that reason.
+- Eproc and PJe A3 portals are hosted. A login signs a ready DigestInfo (`remoteid servir`, `formato: "cru"`,
+  `digest_info`), which RemoteID-linux sends to Certisign with an empty `algorithm` (PKCS#1 v1.5 padding only): SHA-256
+  for the Eproc TLS client authentication and MD5 for the PJe SSO challenge (MD5withRSA, as PJeOffice signs it). Each
+  signature is checked against the certificate before it is used. Eproc's classic login form (TJMG, TRF2) takes its
+  "Certificado Digital" button without user or password, as the A1 login does.
 - A login needs a RemoteID session (about 15 minutes), opened with the PIN and the 6-digit e-Token code of the
   Certisign app. Without one a read answers `a3_code_required` before contacting the portal; the user reads the code
   to the agent, which calls `eproc_verify_a3_code` (offered to opted-in offices only), then repeats the read. The
