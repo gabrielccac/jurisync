@@ -138,18 +138,6 @@ def holder_cpf(cert: Certificate) -> str | None:
     return match.group(1) if match else None
 
 
-def configured_holder_cpf(prefix: str = "") -> str | None:
-    """The CPF of the holder of the account's A1 (``load_configured(prefix)``), or None when there is no A1, it
-    cannot be opened, or it is not an e-CPF. Opening it costs no login."""
-    if not is_configured(prefix):
-        return None
-    try:
-        _, cert, _ = load_configured(prefix)
-    except (MissingLogin, OSError, ValueError):
-        return None
-    return holder_cpf(cert)
-
-
 def write_pem(
     directory: str | Path, key: PrivateKeyTypes, cert: Certificate, chain: Iterable[Certificate]
 ) -> tuple[str, str]:
