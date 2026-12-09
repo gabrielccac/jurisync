@@ -287,7 +287,7 @@ WriteDryRun = Annotated[bool, Field(description="Validate and show what would be
 Ids = Annotated[list[Annotated[int, Field(gt=0)]], Field(max_length=20)]
 Offset = Annotated[int, Field(ge=0, description="Items to skip; pass the offset of `next` to read more.")]
 Money = Annotated[str, Field(pattern=r"^\d{1,12}([.,]\d{1,2})?$", description="Plain number, e.g. '250.50'.")]
-MaxText = Annotated[int, Field(ge=0, le=20000, description="Max chars of each text; 0 = no cut.")]
+MaxText = Annotated[int, Field(ge=1, le=20000, description="Max chars of each text.")]
 
 
 def _slim(schema):
@@ -417,6 +417,16 @@ def _sliced(items, *, key, offset, limit, **extra):
     return {"success": True, **responses.listing(shown, key=key, total=len(items), more=more, **extra)}
 
 
+def _cut_note(shown, rows):
+    """What a list says when the answer budget cut it short (``next`` cannot resume a cut page)."""
+    if len(shown) == len(rows):
+        return {}
+    return {
+        "truncated": {"shown": len(shown), "total": len(rows)},
+        "note": f"The answer was cut to fit: {len(shown)} of {len(rows)} rows; ask for a smaller pageSize.",
+    }
+
+
 def _task_status(item):
     """``pending`` or ``completed`` for a task of the history; the edited and deleted versions the tab also lists are
     neither (they are the trail of a task that was replaced or removed)."""
@@ -484,7 +494,7 @@ def create_server():
     def list_customers(
         page: Page = 1,
         pageSize: PageSize = 50,
-        search: Annotated[str, Field(max_length=40, description="Name or CPF/CNPJ; empty = no filter.")] = "",
+        search: Annotated[str, Field(max_length=255, description="Name or CPF/CNPJ; empty = no filter.")] = "",
         kind: Literal["customers", "opposite", "active_processes", "inactive_processes", "birthdays", "birthdays_month"]
         | None = None,
         state: Annotated[str, Field(max_length=2, description="UF, e.g. 'SP'.")] = "",
@@ -520,7 +530,12 @@ def create_server():
         annotations=READ_ONLY,
     )
     def get_customer(customerId: Id, includeLawsuits: bool = True) -> dict[str, Any]:
-        return {"success": True, **call(lambda: client.get_customer(customerId, with_lawsuits=includeLawsuits))}
+        answer = call(lambda: client.get_customer(customerId, with_lawsuits=includeLawsuits))
+        lawsuits = answer["lawsuits"]
+        if lawsuits is not None:
+            shown = responses.slice_budget(lawsuits, reserve=len(responses.compact(answer["customer"])))
+            answer = {**answer, "lawsuits": shown, **_cut_note(shown, lawsuits)}
+        return {"success": True, **answer}
 
     @server.tool(
         name="advbox_list_lawsuits",
@@ -639,7 +654,7 @@ def create_server():
         records = [{**item, "text": _cut(item["text"], maxTextChars)} for item in result["records"]]
         shown = responses.slice_budget(records)
         more = {"page": page + 1} if len(shown) == len(records) and page * pageSize < result["total"] else None
-        extra = {"scanned": result["scanned"], "page": page, "pageSize": pageSize}
+        extra = {"scanned": result["scanned"], "page": page, "pageSize": pageSize, **_cut_note(shown, records)}
         return {"success": True, **responses.listing(shown, key="records", total=result["total"], more=more, **extra)}
 
     @server.tool(
@@ -661,7 +676,7 @@ def create_server():
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
         maxTextChars: MaxText = 1500,
     ) -> dict[str, Any]:
-        timeline = call(lambda: client.lawsuit_history(lawsuitId, full=full))
+        timeline, more_tasks = call(lambda: client.lawsuit_history(lawsuitId, full=full))
         wanted = [
             item
             for item in timeline
@@ -669,7 +684,12 @@ def create_server():
             and (status == "all" or item["kind"] != "task" or _task_status(item) == status)
         ]
         items = [{**item, "text": _cut(item["text"], maxTextChars)} for item in wanted]
-        return _sliced(items, key="items", offset=offset, limit=limit, lawsuitId=lawsuitId)
+        extra = (
+            {"moreTasks": True, "note": "ADVBOX showed only the first tasks; pass full=true to read all."}
+            if more_tasks
+            else {}
+        )
+        return _sliced(items, key="items", offset=offset, limit=limit, lawsuitId=lawsuitId, **extra)
 
     @server.tool(
         name="advbox_list_agenda",
@@ -737,10 +757,11 @@ def create_server():
         more = (
             {"page": page + 1} if len(shown) == len(result["records"]) and page * pageSize < result["total"] else None
         )
+        cut = _cut_note(shown, result["records"])
         return {
             "success": True,
             **responses.listing(
-                shown, key="records", total=result["total"], more=more, table=table, page=page, pageSize=pageSize
+                shown, key="records", total=result["total"], more=more, table=table, page=page, pageSize=pageSize, **cut
             ),
         }
 

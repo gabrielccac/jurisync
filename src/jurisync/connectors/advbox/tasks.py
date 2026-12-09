@@ -218,7 +218,7 @@ class TasksMixin:
             if str(event.get("id")) != str(post_id):
                 continue
             users = [user.get("pivot") or {} for user in event.get("users") or []]
-            own = [pivot for pivot in users if account and pivot.get("user_id") == account] or users
+            own = [pivot for pivot in users if account and str(pivot.get("user_id")) == str(account)] or users
             return {
                 "important": any(pivot.get("important") for pivot in own),
                 "urgent": any(pivot.get("urgent") for pivot in own),

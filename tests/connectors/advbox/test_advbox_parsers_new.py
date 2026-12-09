@@ -236,6 +236,22 @@ class MovementsAndHistoryTest(unittest.TestCase):
         )
         self.assertEqual(parse_movements(""), [])
 
+    def test_the_placeholder_of_a_lawsuit_without_movements_is_not_a_movement(self):
+        html = '<li class="no_rows movement hidden"><div class="warning-content"><p class="warning">Nenhum andamento</p></div></li>'
+        self.assertEqual(parse_movements(html), [])
+
+    def test_the_last_movement_link_is_read_whatever_the_order_of_its_attributes(self):
+        row = [
+            "[P] Ana",
+            "tipo",
+            "0000001-00.2026.8.17.0001",
+            "01/01/2026",
+            '<a title="29/01/2025 - Texto" class="x" href="lawsuits/800001/edit?tab=movements">x</a>',
+            "",
+        ]
+        record = parse_last_movement_rows({"data": [row], "iTotalDisplayRecords": 1})["records"][0]
+        self.assertEqual((record["lawsuitId"], record["date"], record["text"]), ("800001", "2025-01-29", "Texto"))
+
     def test_history_lists_tasks_stage_changes_publications_entries_and_the_registration(self):
         items = parse_lawsuit_history(samples.HISTORY_HTML)
         self.assertEqual(

@@ -259,11 +259,12 @@ def parse_last_movement_rows(payload):
     movement column (``DD/MM/YYYY - text``); a lawsuit with no movement ("N/A") has none and is left out."""
     records = []
     for row in _rows(payload, "lawsuits"):
-        link = re.search(r'<a[^>]*href="lawsuits/(\d+)/edit\?tab=movements"[^>]*\btitle="([^"]*)"', str(_cell(row, 4)))
-        if not link:
-            continue
-        movement = re.match(r"\s*(\d{2}/\d{2}/\d{4})\s*-\s*([\s\S]*)", unescape(link[2]))
-        if not movement:
+        tag = next(
+            (found[0] for found in re.finditer(r"<a\b[^>]*>", str(_cell(row, 4))) if "tab=movements" in found[0]), ""
+        )
+        link = re.search(r"lawsuits/(\d+)/edit", _attribute(tag, "href"))
+        movement = re.match(r"\s*(\d{2}/\d{2}/\d{4})\s*-\s*([\s\S]*)", _attribute(tag, "title"))
+        if not (link and movement):
             continue
         records.append(
             {
@@ -1418,8 +1419,10 @@ def parse_movements(html):
     """The movements of a lawsuit (``POST /filter-movements``): ``[{"movementId", "date", "text", "origin"}]``,
     ``origin`` ``manual`` (typed in ADVBOX, deletable, has an id) or ``court``."""
     movements = []
-    for item in re.finditer(r'<li\b[^>]*class="[^"]*\bmovement\b[^"]*"[^>]*>([\s\S]*?)</li>', str(html)):
-        block = item[1]
+    for item in re.finditer(r'<li\b[^>]*class="([^"]*\bmovement\b[^"]*)"[^>]*>([\s\S]*?)</li>', str(html)):
+        if "no_rows" in item[1].split():  # the placeholder of a lawsuit without movements
+            continue
+        block = item[2]
         paragraph = re.search(r"<p[^>]*>([\s\S]*?)</p>", block)
         body = paragraph[1] if paragraph else block
         when = re.search(r'<span class="time">([\s\S]*?)</span>', body)
@@ -1574,11 +1577,12 @@ def parse_financial_options(html):
     accounts = [
         {
             "id": found[1],
-            "name": decode_cell(found[3]),
-            "creditCard": 'data-creditcard="true"' in found[2],
-            "asaas": 'data-asaas="true"' in found[2],
+            "name": decode_cell(found[2]),
+            # An account whose flags the page does not state counts as one that charges: the tool then refuses it.
+            "creditCard": _attribute(found[0], "data-creditcard") != "false",
+            "asaas": _attribute(found[0], "data-asaas") != "false",
         }
-        for found in re.finditer(r'<option\b[^>]*\bvalue="(\d+)"([^>]*)>([^<]*)</option>', select[1] if select else "")
+        for found in re.finditer(r'<option\b[^>]*\bvalue="(\d+)"[^>]*>([^<]*)</option>', select[1] if select else "")
     ]
     return {
         "accounts": accounts,
@@ -1696,6 +1700,8 @@ def build_transaction_body(
         "competence": due.strftime("%m/%Y"),
         "date_payment": iso_to_br(date_payment or "", "datePayment"),
     }
+    if date_payment and date.fromisoformat(date_payment) > datetime.now(OFFICE_TIMEZONE).date():
+        raise ValueError("datePayment cannot be in the future")
     if overrides["amount"] == "0,00":
         raise ValueError("amount must be greater than zero")
     return build_form_body(form["pairs"], overrides, drop={"enable_ticket", "billing_type", "is_internal"})

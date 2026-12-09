@@ -972,9 +972,9 @@
         "properties": {
           "maxTextChars": {
             "default": 20000,
-            "description": "Max chars of each text; 0 = no cut.",
+            "description": "Max chars of each text.",
             "maximum": 20000,
-            "minimum": 0,
+            "minimum": 1,
             "title": "Maxtextchars",
             "type": "integer"
           },
@@ -1099,9 +1099,9 @@
           },
           "maxTextChars": {
             "default": 1500,
-            "description": "Max chars of each text; 0 = no cut.",
+            "description": "Max chars of each text.",
             "maximum": 20000,
-            "minimum": 0,
+            "minimum": 1,
             "title": "Maxtextchars",
             "type": "integer"
           },
@@ -1459,7 +1459,7 @@
           "search": {
             "default": "",
             "description": "Name or CPF/CNPJ; empty = no filter.",
-            "maxLength": 40,
+            "maxLength": 255,
             "title": "Search",
             "type": "string"
           },
@@ -1557,9 +1557,9 @@
           },
           "maxTextChars": {
             "default": 600,
-            "description": "Max chars of each text; 0 = no cut.",
+            "description": "Max chars of each text.",
             "maximum": 20000,
-            "minimum": 0,
+            "minimum": 1,
             "title": "Maxtextchars",
             "type": "integer"
           },
@@ -1834,9 +1834,9 @@
           },
           "maxTextChars": {
             "default": 1500,
-            "description": "Max chars of each text; 0 = no cut.",
+            "description": "Max chars of each text.",
             "maximum": 20000,
-            "minimum": 0,
+            "minimum": 1,
             "title": "Maxtextchars",
             "type": "integer"
           },

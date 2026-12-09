@@ -50,6 +50,9 @@ editado em item de teste, depois apagado ou arquivado; **offline** = só testes 
 - **Arquivar, restaurar ou "excluir" cliente, processo e lançamento**: o ADVBOX não tem exclusão definitiva. O botão
   "excluir" do app manda `DELETE` com `action=arquivar` (lixeira), e **qualquer outra `action` restaura** o registro.
   Nenhuma tool oferece isso. `AdvboxSession.delete` só aceita `/movements/<id>`.
+- **Datas de fechamento, trânsito em julgado e arquivamento** do processo (`closureDate`, `finalJudgmentDate`,
+  `archivingDate` em `advbox_update_lawsuit`) existem na API pública e no formulário, mas não foi provado ao vivo se
+  preenchê-las muda o estado do processo no ADVBOX. Use com a confirmação do usuário.
 - **Ciência**: o ADVBOX não registra ciência de tribunal; ler o texto de uma intimação (`advbox_get_activity`, com
   `autoread=0`) não a marca como lida. As tools ficam como `READ_ONLY` e não devolvem o bloco `ciencia`.
 

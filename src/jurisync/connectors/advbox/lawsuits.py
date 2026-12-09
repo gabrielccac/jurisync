@@ -97,11 +97,12 @@ class LawsuitsMixin:
 
     def lawsuit_history(self, lawsuit_id, *, full=False):
         """The history tab: tasks, stage changes, intimações, entries and registration. ``full`` asks for all of it
-        (the screen first shows about 50 tasks)."""
+        (the screen first shows about 50 tasks). Returns ``(items, more)``: ``more`` is True when the screen offers
+        "mostrar todas" (the page was cut and ``full`` would read the rest)."""
         html = self.session.post(
             f"/lawsuits/history/{quote(str(lawsuit_id), safe='')}", {"limit": "unlimit" if full else "limit"}
         )
-        return parse_lawsuit_history(html)
+        return parse_lawsuit_history(html), bool(re.search(r'<li\b[^>]*class="[^"]*\bmore\b', html))
 
     def last_movements(self, *, captured="all", dateFrom="", dateTo="", page=1, pageSize=50, search="", filters=None):
         """The latest movement of each lawsuit, most recent first (the listing's own sort). ``captured`` is the
@@ -139,7 +140,9 @@ class LawsuitsMixin:
             raise ValueError("date is required")
         with self._exclusive():
             before = [item for item in self.list_movements(lawsuit_id) if item["origin"] == "manual"]
-            same = next((item for item in before if item["date"] == date and item["text"] == text), None)
+            # ADVBOX's listing collapses white space, so the text is compared the same way.
+            listed = " ".join(text.split())
+            same = next((item for item in before if item["date"] == date and item["text"] == listed), None)
             if same:
                 return {"lawsuitId": str(lawsuit_id), "created": False, "duplicate": True, "movement": same}
             if dry_run:
@@ -157,7 +160,7 @@ class LawsuitsMixin:
             fresh = [
                 item
                 for item in self.list_movements(lawsuit_id, origin="manual")
-                if item["movementId"] not in known and item["date"] == date and item["text"] == text
+                if item["movementId"] not in known and item["date"] == date and item["text"] == listed
             ]
         if len(fresh) != 1:
             raise UnconfirmedWriteError(

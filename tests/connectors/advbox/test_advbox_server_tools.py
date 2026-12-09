@@ -329,3 +329,34 @@ class WriteToolsTest(ToolCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CutAnswersTest(ToolCase):
+    def test_the_history_says_when_the_screen_cut_its_tasks(self):
+        self.answers[f"/lawsuits/history/{LID}"] = samples.HISTORY_HTML
+        answer = tool("advbox_get_lawsuit_history")(lawsuitId=LID)
+        self.assertTrue(answer["moreTasks"])
+        self.assertIn("full=true", answer["note"])
+        complete = samples.HISTORY_HTML.replace(
+            '<li class="progress more hidden"><a href="x">Mostrar todas</a></li>', ""
+        )
+        self.answers[f"/lawsuits/history/{LID}"] = complete
+        self.assertNotIn("moreTasks", tool("advbox_get_lawsuit_history")(lawsuitId=LID, full=True))
+
+    def test_a_customer_with_a_huge_lawsuit_list_is_cut_and_says_so(self):
+        self.pages[f"/customers/{CID}/edit"] = samples.customer_form()
+        rows = tuple(
+            (str(800000 + n), "Tipo " + "x" * 200, "Parte", f"{n:07d}-00.2026.8.17.0001", "9 dez 2026")
+            for n in range(400)
+        )
+        self.pages[f"/search/lawsuits/{CID}"] = samples.customer_lawsuits(rows)
+        answer = tool("advbox_get_customer")(customerId=CID)
+        self.assertLessEqual(len(responses.compact(answer)), responses.BUDGET)
+        self.assertLess(len(answer["lawsuits"]), 400)
+        self.assertEqual(answer["truncated"]["total"], 400)
+
+    def test_a_text_limit_of_zero_is_not_in_the_schema(self):
+        import asyncio
+
+        schemas = {item.name: item.input_schema for item in asyncio.run(server.create_server().list_tools())}
+        self.assertEqual(schemas["advbox_list_movements"]["properties"]["maxTextChars"]["minimum"], 1)

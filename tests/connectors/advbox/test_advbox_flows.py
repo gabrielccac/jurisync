@@ -367,6 +367,30 @@ class MovementTest(FlowCase):
         self.assertEqual((result["created"], result["duplicate"]), (False, True))
         self.assertEqual(self.writes(), [])
 
+    def test_a_text_with_line_breaks_is_recognised_in_the_listing_that_collapses_white_space(self):
+        """The movement is sent as typed; ADVBOX lists it with its white space collapsed: it must still be found."""
+
+        def post(path, params=None):
+            self.posted.append((path, params))
+            self.manual.append(
+                {
+                    "movementId": "42",
+                    "date": "2026-12-30",
+                    "text": " ".join(params["movement"].split()),
+                    "origin": "manual",
+                }
+            )
+            return "{}"
+
+        self.session.post.side_effect = post
+        text = "Primeira linha do andamento" + chr(10) * 2 + "segunda  linha"
+        result = self.client.create_movement(LID, "2026-12-30", text)
+        self.assertEqual(self.writes()[0][1]["movement"], text)
+        self.assertEqual(result["movement"]["movementId"], "42")
+        again = self.client.create_movement(LID, "2026-12-30", text)  # the same text again is a duplicate
+        self.assertTrue(again["duplicate"])
+        self.assertEqual(len(self.writes()), 1)
+
     def test_a_movement_that_never_shows_up_is_unconfirmed_and_never_replayed(self):
         self.answers["/movements"] = Timeout("no answer")
         with self.assertRaisesRegex(UnconfirmedWriteError, "did not confirm"):
@@ -474,6 +498,17 @@ class TransactionFlowTest(FlowCase):
     def test_a_dry_run_sends_nothing(self):
         self.assertEqual(self.client.create_transaction(**self.ARGS, dry_run=True)["amount"], "0,01")
         self.assertEqual(self.writes(), [])
+
+    def test_a_payment_in_the_future_and_an_account_without_flags_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "future"):
+            self.client.create_transaction(**self.ARGS, date_payment="2999-01-01", dry_run=True)
+        self.pages["/transactions/create"] = samples.CREATE_TRANSACTION_FORM.replace(
+            ' data-creditcard="false" data-cycle="" data-due="" data-asaas="false">DINHEIRO', ">DINHEIRO"
+        )
+        with self.assertRaisesRegex(
+            ValueError, "issues charges"
+        ):  # flags not stated: treated as an account that charges
+            self.client.create_transaction(**self.ARGS, dry_run=True)
 
     def test_a_charging_account_is_refused_before_anything_is_sent(self):
         with self.assertRaisesRegex(ValueError, "issues charges"):
