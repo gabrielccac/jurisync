@@ -57,6 +57,49 @@ def party_type_step(transport: PjeTransport, html: str, role: str) -> str:
     return transport.submit(transport.update_url, fields, select, read=True)
 
 
+REPRESENTATIVE_FORM = "formInserirRepresentanteProcesso"
+ADDRESS_REQUIRED = normalized("Selecione ao menos um endereço para utilizar no processo")
+RADIO = re.compile(r"radio-button(-uncheck)?_16x16\.png$")
+
+
+def representative_addresses(html: str) -> list[tuple[Tag, bool]]:
+    """(selection link, selected) of each registered address in the representative's address tab."""
+    table = BeautifulSoup(html, "html.parser").find(
+        "table", id=re.compile(rf"{REPRESENTATIVE_FORM}:.*enderecoGridTabList$")
+    )
+    if not isinstance(table, Tag):
+        raise RuntimeError("PJe did not render the attorney's address list")
+    rows = []
+    for row in table.find_all("tr", class_="rich-table-row"):
+        links = [link for link in row.find_all("a", onclick=True) if link.find("img", src=RADIO)]
+        if len(links) != 1:
+            raise RuntimeError("PJe did not render the address selection action")
+        image = links[0].find("img", src=RADIO)
+        rows.append((links[0], image is not None and "uncheck" not in str(image.get("src", ""))))
+    return rows
+
+
+def attorney_listed(soup: BeautifulSoup, attorney: Attorney) -> bool:
+    """Whether the attorney lookup's table (TRF1 1G) lists exactly this attorney: one row, with its name, CPF and OAB
+    number."""
+    table = soup.find("table", id=re.compile(r"preCadastroAdvogadoForm:table$"))
+    if not isinstance(table, Tag):
+        return False
+    rows = table.find_all("tr", class_="rich-table-row")
+    if len(rows) != 1:
+        return False
+    cells = [cell.get_text(" ", strip=True) for cell in rows[0].find_all("td", recursive=False)]
+    if len(cells) < 3:
+        return False
+    digits = re.sub(r"\D", "", cells[1])
+    oab = re.sub(r"\D", "", cells[2]).lstrip("0")
+    return (
+        same_name(cells[0], attorney.name)
+        and digits == re.sub(r"\D", "", attorney.cpf)
+        and oab == re.sub(r"\D", "", attorney.oab_number).lstrip("0")
+    )
+
+
 def masked_cpf(value: str) -> str:
     digits = re.sub(r"\D", "", value)
     if len(digits) != 11:
@@ -346,17 +389,58 @@ class PartiesStep:
         fields[str(jsf.field(soup, "preCadastroAdvogado_nrCPF")["name"])] = masked_cpf(attorney.cpf)
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnPesquisarAdvogado"), read=True)
         soup = BeautifulSoup(html, "html.parser")
-        name = jsf.field(soup, "dsNomeAdvogadoCivil")
-        if not same_name(str(name.get("value", "")), attorney.name):
-            raise RuntimeError("PJe attorney lookup did not match the expected name")
-        fields[str(name["name"])] = str(name["value"])
+        if not soup.select('[name$="dsNomeAdvogadoCivil"]'):
+            # TRF1 1G (live run, 12/2026) lists the attorney found in a table (name, CPF, OAB) to be confirmed,
+            # instead of filling the name field: that list must hold this attorney alone.
+            if not attorney_listed(soup, attorney):
+                raise RuntimeError("PJe attorney lookup did not list exactly the expected attorney")
+        else:
+            name = jsf.field(soup, "dsNomeAdvogadoCivil")
+            if not same_name(str(name.get("value", "")), attorney.name):
+                raise RuntimeError("PJe attorney lookup did not match the expected name")
+            fields[str(name["name"])] = str(name["value"])
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, "formInserirRepresentanteProcesso")
-        t.submit(t.update_url, fields, jsf.field(soup, "btnInserirRepresentante"), read=False)
+        insert = jsf.field(soup, "btnInserirRepresentante")
+        answer = t.submit(t.update_url, fields, insert, read=False)
+        if ADDRESS_REQUIRED in normalized(BeautifulSoup(answer, "html.parser").get_text(" ", strip=True)):
+            # TRF1 1G (live run, 12/2026) refuses Vincular until one of the attorney's registered addresses is chosen
+            # to be used in the case; TRF5 does not ask. Only an attorney with exactly one registered address has it
+            # chosen here: with none or several, which one to use is a person's call.
+            _, fields = self._only_address(html, fields)
+            t.submit(t.update_url, fields, insert, read=False)
         if not attorney_present(self.grid(self.panel(draft), ACTIVE), attorney):
             raise RuntimeError("PJe did not associate the attorney with the author")
         return True
+
+    def _only_address(self, html: str, fields: dict[str, str]) -> tuple[str, dict[str, str]]:
+        """Open the representative's address tab and choose its only registered address for the case."""
+        t = self.t
+        tab = jsf.field(BeautifulSoup(html, "html.parser"), "enderecoUsuario_shifted", tag="table")
+        html = t.submit(t.update_url, fields, tab, read=True)
+        rows = representative_addresses(html)
+        if len(rows) != 1:
+            raise RuntimeError("PJe asks an address for the attorney, who has none or several registered")
+        link, selected = rows[0]
+        if not selected:
+            form = link.find_parent("form")
+            if not isinstance(form, Tag) or not form.get("id"):
+                raise RuntimeError("PJe did not render the address selection action")
+            container, action = jsf.ajax_event(link)
+            html = t.ajax(t.update_url, jsf.form_fields(html, str(form["id"])), container, action, read=False)
+            rows = representative_addresses(html)
+            if len(rows) != 1 or not rows[0][1]:
+                raise RuntimeError("PJe did not select the attorney's address")
+        fields = dict(fields)
+        fields.update(
+            {
+                key: value
+                for key, value in jsf_data(html)[1].items()
+                if key.startswith(f"{REPRESENTATIVE_FORM}:") and "enderecoGridTabList" not in key and "btn" not in key
+            }
+        )
+        return html, fields
 
     @staticmethod
     def author_present(html: str, cpf: str, name: str, role: str) -> tuple[bool, bool]:

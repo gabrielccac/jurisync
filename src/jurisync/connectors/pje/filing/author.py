@@ -130,7 +130,7 @@ class AuthorStep:
         # TRF5 shows and requires the mother's name and the birth date; TRF1 1G (live run, 12/2026) renders no
         # mother's name field. A detail the portal renders must be filled; one it does not render is not asked.
         for suffix in ("nomeGenitoraDecoration:nomeGenitora", "dataNascimentoDecoration:dataNascimentoInputDate"):
-            shown = details.find_all(attrs={"name": re.compile(re.escape(suffix) + "$")})
+            shown = details.select(f'[name$="{suffix}"]')
             if len(shown) > 1 or (shown and not shown[0].get("value")):
                 raise RuntimeError("PJe returned the author without a required detail")
         insert = jsf.field(details, "btnInserirParteProcesso")

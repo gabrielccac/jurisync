@@ -348,24 +348,41 @@ def priority_labels(html: str) -> tuple[list[str], bool] | None:
 # -- documents -------------------------------------------------------------------------------------------------
 
 
+def document_columns(table: Any) -> tuple[int, int, int]:
+    """(Id, Documento, Tipo) column positions of the document grid, by header; TRF5's (0, 6, 7) without headers."""
+    header = table.find("thead")
+    names = [normalized(text(cell)) for cell in header.find_all("th")] if header is not None else []
+    wanted = [normalized(label) for label in ("Id", "Documento", "Tipo")]
+    if all(names.count(label) == 1 for label in wanted):
+        return names.index(wanted[0]), names.index(wanted[1]), names.index(wanted[2])
+    return 0, 6, 7
+
+
 def document_listing(html: str) -> Listing:
     """The rows of the Informativo document grid: stored name, type and description."""
     soup = BeautifulSoup(html, "html.parser")
     table = soup.find(id="processoDocumentoGridList")
     if table is None:
         raise RuntimeError("PJe did not render the draft document list")
+    # TRF5 1G: Id, Id na origem, Número, Origem, Juntado em, Juntado por, Documento, Tipo... TRF1 1G (live run,
+    # 12/2026) has other columns before them: the columns are found by their headers, TRF5's positions otherwise.
+    columns = document_columns(table)
     rows, unreadable = [], 0
     for row in data_rows(table):
         cells = row.find_all("td", recursive=False)
         link = row.find("a", title=re.compile(r"\.pdf\s*\(", re.I))
-        if len(cells) < 8 or link is None:
+        if len(cells) <= max(columns) or link is None:
             unreadable += 1
             continue
         name = re.sub(r"\s*\([^)]*\)$", "", cast(str, link["title"])).strip()
         query = parse_qs(urlsplit(str(link.get("href") or "")).query)
-        remote_id = digits(text(cells[0]))
+        remote_id = digits(text(cells[columns[0]]))
         digest = (query.get("numeroDocumento") or [""])[0].lower()
-        rows.append(ListedDocument(name, text(cells[7]), text(cells[6]), remote_id, digest))
+        rows.append(ListedDocument(name, text(cells[columns[2]]), text(cells[columns[1]]), remote_id, digest))
+    # TRF1 1G lists the newest document first, TRF5 the oldest (live runs, 12/2026): the reviewed order is compared
+    # with the order the documents were added, which their numeric IDs keep.
+    if rows and all(row.remote_id.isdigit() for row in rows):
+        rows.sort(key=lambda row: int(row.remote_id))
     paged = pager(html, "processoDocumentoGridList")
     complete = not unreadable and paged.scroller is None and (paged.total is None or paged.total == len(rows))
     return Listing(tuple(rows), complete)
