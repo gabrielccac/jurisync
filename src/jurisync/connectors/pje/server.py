@@ -30,9 +30,9 @@ from jurisync.connectors.pje.process import (
     require_own_number,
 )
 from jurisync.connectors.pje.push import read_push
-from jurisync.core import a3, calls, certificate, ciencia, credentials, errors, intimacao, remoteid
+from jurisync.core import a3, calls, certificate, ciencia, credentials, errors, handoff, intimacao, remoteid
 from jurisync.core.documents import validate_document_ids
-from jurisync.core.errors import InputError, JurisyncError, NotFound, WritesDisabled
+from jurisync.core.errors import InputError, JurisyncError, NotFound, NotSupported, WritesDisabled
 from jurisync.core.mcp import (
     DESTRUCTIVE,
     MAY_GIVE_CIENCIA,
@@ -365,6 +365,72 @@ def _draft_stage(label, stage, run_id=None, **options):
                 lambda session: filing.run_stage(stage, session=session, fresh_sessions=fresh, **options),
             )
     return {**({"runId": run_id} if run_id is not None else {}), "success": True, "stage": stage, "result": result}
+
+
+HANDOFF_UNAVAILABLE = NotSupported(
+    "Abrir o rascunho logado no navegador precisa do endpoint de troca do Jurisync hospedado; este servidor local "
+    "não tem um.",
+    next_step=(
+        "não repita aqui; use o conector hospedado do Jurisync para esta tool, ou peça ao usuário para abrir o rascunho "
+        "em Não Protocolados no próprio PJe (pje_search_pending_drafts acha o número)."
+    ),
+)
+HANDOFF_WARNING = (
+    "Este código entrega uma sessão autenticada do PJe do advogado, equivalente ao certificado dele: quem a tiver pode "
+    "protocolar em nome dele enquanto ela durar. Não compartilhe o link nem o código, e nada é protocolado sem o "
+    "advogado."
+)
+
+
+def _handoff_steps(open_first: str) -> list[str]:
+    return [
+        "Abra uma janela anônima ou um perfil limpo do navegador (ou o navegador embutido), sem sessão do PJe aberta.",
+        f"Nessa janela, abra {open_first}.",
+        "Rode o snippet no console dessa página, uma vez: o código vale só para essa origem e por 2 minutos.",
+        "O rascunho abre logado: mostre-o ao usuário para revisão (a aba Protocolar inicial traz o resumo).",
+        "Nunca clique em Protocolar nem altere o rascunho por conta própria: só o advogado decide o protocolo.",
+        "Terminada a revisão, feche a janela anônima.",
+    ]
+
+
+def _draft_handoff(draft_id: str, cpf: str, name: str | None, portal: str | None) -> dict[str, Any]:
+    """Every guard before the one dedicated login: the office's draft-write grant, a portal with a filing profile, an
+    exchange endpoint in this process and room for one more pending code. The login is not ended (the browser goes on
+    with it); its HTTP client is closed (``fresh_opener``). The answer carries the code's URL, never a cookie."""
+    if not draft_writes_enabled():
+        raise tool_error("PJe draft handoff", DRAFTS_DISABLED)
+    tenant = credentials.tenant() or "local"
+    with tool_errors("PJe draft handoff"):
+        key = filing.handoff_portal(portal)
+        exchange = handoff.active()
+        if exchange is None:
+            raise HANDOFF_UNAVAILABLE
+        exchange.require_room(tenant)
+        name = (name or "").strip() or None
+        with filing.fresh_opener(sessions)(portals.pje(key)) as live:
+            found = filing.review_session(key, live, draft_id, cpf=cpf, name=name)
+        code, expires_at = exchange.issue(
+            tenant=tenant,
+            portal=key,
+            origin=found.origin,
+            subject=found.draft_id,
+            target=found.url,
+            cookies=found.cookies,
+        )
+    open_first = f"{found.origin}/robots.txt"
+    exchange_url = exchange.exchange_url(code)
+    return {
+        "success": True,
+        "portal": key,
+        "draftId": found.draft_id,
+        "exchangeUrl": exchange_url,
+        "openFirst": open_first,
+        "snippet": handoff.snippet(exchange_url, found.origin),
+        "expiresAt": expires_at,
+        "expiresInSeconds": exchange.ttl,
+        "steps": _handoff_steps(open_first),
+        "aviso": HANDOFF_WARNING,
+    }
 
 
 def create_server():
@@ -816,6 +882,29 @@ def create_server():
         return _draft_stage(
             "PJe draft delete", "delete-draft", name=authorName, cpf=authorCpf, draft_id=draftId, portal=portal
         )
+
+    @server.tool(
+        name="pje_create_draft_handoff",
+        title="Open a PJe draft logged in, in the user's browser",
+        description=(
+            "Open one Não Protocolados draft (draftId + authorCpf) logged in, in the user's own browser, for a "
+            "person to review. Hands over the lawyer's authenticated PJe session, able to protocolar: never press "
+            "Protocolar or edit the draft yourself. Needs PJE_ALLOW_DRAFT_WRITES=true and the hosted Jurisync.\n"
+            "Cost: one dedicated PJe login and a search by CPF; up to 3 pending codes per office.\n"
+            "Answer: exchangeUrl (one use, expiresInSeconds), openFirst, snippet, steps, aviso; never a cookie."
+        ),
+        annotations=WRITE,
+    )
+    def draft_handoff(
+        draftId: Annotated[str, StringConstraints(pattern=r"^\d{1,12}$")],
+        authorCpf: Annotated[str, Field(min_length=11, max_length=14, description="The author's CPF.")],
+        authorName: Annotated[
+            str | None,
+            Field(max_length=200, description="The author's full name, checked in the active pole."),
+        ] = None,
+        portal: DraftPortal = filing.DEFAULT_PORTAL,
+    ) -> dict[str, Any]:
+        return _draft_handoff(draftId, authorCpf, authorName, portal)
 
     @server.tool(
         name="pje_get_draft_status",

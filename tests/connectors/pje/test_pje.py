@@ -630,7 +630,10 @@ def test_a_local_server_offers_and_logs_in_only_where_the_account_has_a_login(mo
             if "portal" in t.parameters.get("properties", {})
         }
         # The draft tools take only the portals with a filing profile (one today: a const, left as it is).
-        drafts = {name: schema.pop(name) for name in ("pje_search_pending_drafts", "pje_delete_draft")}
+        drafts = {
+            name: schema.pop(name)
+            for name in ("pje_search_pending_drafts", "pje_delete_draft", "pje_create_draft_handoff")
+        }
         assert all(field["const"] == field["default"] == "trf5-1g" for field in drafts.values())
         assert all(field["enum"] == list(keys) for field in schema.values())
         assert all(field["description"] == PORTAL_HELP for field in schema.values())

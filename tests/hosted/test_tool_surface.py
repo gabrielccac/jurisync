@@ -27,7 +27,7 @@ from .test_signin_security import BASE, PASSWORD
 
 # Characters of compact JSON (about four per token).
 CONNECTOR_CEILINGS = {
-    "pje": 14582,
+    "pje": 15913,  # + pje_create_draft_handoff, listed only with PJE_ALLOW_DRAFT_WRITES
     "eproc": 16991,
     "esaj": 14730,
     "projudi": 13311,

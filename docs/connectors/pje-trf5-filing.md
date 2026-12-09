@@ -361,6 +361,89 @@ draft `4167920`, including the documents. A full `create-fill` run from an
 empty new draft through documents has not yet been exercised in one invocation.
 The final protocol request and its signing or result flow have not been mapped.
 
+## Abrir o rascunho logado no navegador do cliente (revisão humana)
+
+`pje_create_draft_handoff` deixa o advogado revisar um rascunho de **Não Protocolados** no próprio navegador, já
+logado, sem extensão. Quem executa os passos é o agente do cliente, com qualquer navegador que ele controle. O valor
+dos cookies nunca passa pelo modelo nem pela resposta da tool.
+
+### O que foi provado ao vivo (TRF5 1G, 12/2026)
+
+Um login feito no servidor deixa cookies de `pje1g.trf5.jus.br` (`JSESSIONID` e `KEYCLOAK_IDENTITY` em `/pje`,
+`PJE-TRF5-1G-StickySessionRule`, `ROUTER_ID` e os do balanceador F5 `trf50...` em `/` e `/pje`,
+`OAuth_Token_Request_State` em `/`) e de `sso.cloud.pje.jus.br` (o Keycloak central). Num navegador limpo, mesmo de
+outro IP, o rascunho abriu logado com três passos: abrir `https://pje1g.trf5.jus.br/robots.txt` (não seta cookie),
+gravar só os cookies do host do tribunal por `document.cookie` (com `path` e `secure`) e navegar até o link do
+rascunho em Não Protocolados, com `ca` e `cid`. A aba **Protocolar inicial** mostra o resumo completo.
+
+### Fluxo
+
+1. **Tool** (`connectors/pje/server.py`, `filing/handoff.py`). Identifica o rascunho por `draftId` + `authorCpf`
+   (e `authorName`, opcional, conferido no polo ativo), como `pje_delete_draft`. A identificação por execução
+   (`runId`) não é oferecida: as pastas de execução são locais e a tool só funciona no hospedado. Antes de qualquer
+   login, verifica a concessão de escrita (`PJE_ALLOW_DRAFT_WRITES=true`), o portal (PJe JSF com
+   `PjeFilingProfile`, hoje só `trf5-1g`), a existência do endpoint de troca neste processo e a vaga do escritório
+   (no máximo 3 códigos pendentes). Faz então **um login novo e dedicado** (`fresh_opener`, sob as regras do pool;
+   nunca a sessão de leitura nem o cache de cookies), acha o rascunho por uma busca completa pelo CPF do autor
+   (`PendingStep.find`) e exige que o link da linha traga o token `ca`. Guarda só os cookies cujo domínio é
+   exatamente o host do portal: os de `sso.cloud.pje.jus.br` (que abririam qualquer PJe da conta) e os de domínio
+   pai ficam de fora. O login não é encerrado (o navegador continua com ele); o cliente HTTP do servidor é fechado.
+2. **Código** (`core/handoff.py`). 256 bits de `secrets`, válido por 120 s, preso ao escritório e à origem
+   `https://<host do tribunal>`, guardado só na memória do processo. A resposta da tool traz `exchangeUrl`
+   (`https://<jurisync>/handoff/<código>`), `openFirst` (`https://<host>/robots.txt`), `snippet`, `steps`,
+   `expiresAt`/`expiresInSeconds` e `aviso`. O snippet confere que está na origem do tribunal, faz um `POST` simples
+   (sem corpo, `credentials: 'omit'`), confere que o link volta para a mesma origem, grava os cookies e navega.
+3. **Troca** (`hosted/handoff.py`, `POST /handoff/{code}`). Sem token: o código é a credencial. A busca compara o
+   digest do código com todos os pendentes (tempo constante). A primeira chamada gasta o código, qualquer que seja o
+   resultado; código usado, expirado, de outra origem ou de escritório que deixou de ser atendido recebem o mesmo 404
+   sem corpo. Uma chamada sem `Origin` recebe 404 e não gasta o código. Só o sucesso leva
+   `Access-Control-Allow-Origin`, com a origem do tribunal daquele código (nunca `*`, nunca credenciais), e
+   `Cache-Control: no-store`. A resposta é `{draftUrl, cookies: [{name, value, path, secure}]}` e o registro é
+   esvaziado logo depois. Um `OPTIONS` é atendido só para a mesma origem e não gasta o código.
+4. **Auditoria**. Cada evento (`emitido`, `entregue`, `expirado`, `origem recusada`, `recusado`) vai para a
+   auditoria do escritório (`jurisync-hosted history`) com o portal e o número do rascunho, sem valores.
+
+No MCP local (stdio) não há servidor HTTP que o navegador alcance: a tool responde `not_supported`, sem login, com o
+próximo passo (usar o conector hospedado ou abrir o rascunho no próprio PJe). O `jurisync-http` local também não monta
+a troca: de uma página `https` do tribunal, um `fetch` para `http://127.0.0.1` cairia no bloqueio de conteúdo misto.
+
+### Riscos e recomendações
+
+- **O cookie equivale ao certificado do advogado.** Quem tiver a sessão pode protocolar em nome dele até ela expirar.
+  Por isso a tool fica atrás da mesma concessão de escrita dos rascunhos, os cookies nunca aparecem na resposta, o
+  código vale uma vez e por 2 minutos, e só os cookies do host do tribunal saem (nunca os do SSO central).
+- **Perfil limpo.** Abra numa janela anônima, num perfil novo ou no navegador embutido, sem outra sessão do PJe.
+  Feche a janela ao terminar.
+- **Nada de Protocolar pelo agente.** A descrição e os `steps` mandam o agente mostrar o rascunho ao usuário e nunca
+  clicar em Protocolar nem alterar o rascunho por conta própria.
+- **Cookies acessíveis à página.** `document.cookie` não cria cookie `HttpOnly`: enquanto a janela estiver aberta, um
+  script da própria página do tribunal consegue ler a sessão.
+- **Memória do processo.** O Python não apaga strings da memória; o registro deixa de referenciar os valores ao
+  responder ou expirar. Um reinício do servidor perde os códigos pendentes (basta pedir outro).
+
+### Habilitação no hospedado
+
+A tool é uma escrita concedida (`registry.py`: `write_grant="PJE_ALLOW_DRAFT_WRITES"`): fica fora do `tools/list` e
+recusa a chamada do escritório sem a concessão. Hoje `hosted/cli.py` (`NEVER_HOSTED`) não guarda
+`PJE_ALLOW_DRAFT_WRITES` no cofre, então nenhum escritório hospedado vê a tool até que essa decisão mude. A troca só é
+montada quando o endereço público do hospedado é `https`. Os códigos ficam na memória de um processo: o hospedado roda
+um processo só (o pool de sessões também é em memória); com vários processos, a emissão e a troca precisariam de um
+armazenamento comum.
+
+### Limitações que ainda pedem teste ao vivo
+
+- **CSP da página neutra.** Se `robots.txt` (ou a página escolhida) vier com `Content-Security-Policy` que restrinja
+  `connect-src`, o `fetch` para o domínio do Jurisync é bloqueado. O teste ao vivo foi feito gravando os cookies sem
+  esse `fetch`.
+- **Cookie `HttpOnly` pré-existente.** Se o navegador já tiver um cookie `HttpOnly` do tribunal com o mesmo nome e
+  caminho (uma sessão anterior), `document.cookie` não o sobrescreve e o rascunho abre na sessão antiga (ou deslogado).
+  Daí a recomendação de perfil limpo.
+- **Aba Protocolar inicial.** O link de Não Protocolados abre "Dados iniciais" (`tab=form`); a URL que abre direto na
+  aba **Protocolar inicial** ainda não foi mapeada, então o usuário clica nela.
+- **Cookies de domínio pai.** Só saem cookies do host exato; se o TRF5 depender de algum cookie de `.trf5.jus.br`, o
+  teste ao vivo mostra.
+- **Duração da sessão.** O tempo até a sessão entregue expirar no PJe não foi medido.
+
 ## When PJe is slow or a run stops halfway
 
 PJe times out, answers a postback with a partial page, or drops the login. The draft client is built so a stopped run

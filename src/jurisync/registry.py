@@ -82,6 +82,10 @@ CONNECTORS = {
                 }
             ),
             cloud_a3_tools=frozenset({"pje_verify_a3_code"}),
+            # Hands a logged-in PJe session to the user's browser (core.handoff): the same grant as the draft writes.
+            # Its exchange endpoint runs only in the hosted app; locally the tool answers not_supported.
+            write_grant="PJE_ALLOW_DRAFT_WRITES",
+            write_tools=frozenset({"pje_create_draft_handoff"}),
         ),
         Connector("eproc", "Eproc", group=COURTS, cloud_a3_tools=frozenset({"eproc_verify_a3_code"})),
         Connector("esaj", "e-SAJ", group=COURTS),
