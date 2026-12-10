@@ -95,6 +95,23 @@ def test_a_verification_cannot_write_and_a_write_needs_the_bound_draft_open(serv
     assert server.writes() == []
 
 
+def test_a_reused_viewstate_that_expired_is_reopened_before_reading_the_tab(server, artifacts):
+    draft = server.new_draft()
+    _, transport = bound_transport(server, artifacts, draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
+    transport.open_draft(ref)
+    transport.reuse_draft_view = True
+    transport.state = "expired-view"
+
+    assert "r_processoAssunto" in transport.open_tab(ref, "assunto")
+    assert [(method, action) for method, _, action in server.requests[-3:]] == [
+        ("POST", "stale"),
+        ("GET", None),
+        ("POST", "act:r_tab"),
+    ]
+    assert transport.opened == draft.id and server.writes() == []
+
+
 # -- creation ------------------------------------------------------------------------------------------------------
 
 
@@ -288,9 +305,11 @@ def test_a_priority_shown_only_in_the_selector_is_still_added(server, artifacts)
     wanted = Characteristics("5.000,00", True, False, ("Idoso(a)",))
     step = CharacteristicsStep(transport)
     assert step.read(ref).matches(wanted) is False  # "Idoso(a)" is an option of the selector, not a saved priority
-    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": True, "flagsSaved": False}
-    assert draft.priorities == ["Idoso(a)"]
-    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": False, "flagsSaved": False}
+    changes, html = step.ensure(ref, wanted)
+    assert changes == {"fieldsSaved": False, "priorityAdded": True, "flagsSaved": False}
+    assert draft.priorities == ["Idoso(a)"] and step.read(ref, html).matches(wanted)
+    changes, _ = step.ensure(ref, wanted)
+    assert changes == {"fieldsSaved": False, "priorityAdded": False, "flagsSaved": False}
 
 
 # -- Não Protocolados ----------------------------------------------------------------------------------------------
@@ -519,6 +538,8 @@ def test_segredo_de_justica_is_filled_and_read_back_by_the_generic_simple_field_
     step = CharacteristicsStep(transport)
     flags = wanted.flags
     assert step.read(ref, flags=flags).matches(wanted) is False
-    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": False, "flagsSaved": True}
-    assert draft.secret == "true" and step.read(ref, flags=flags).matches(wanted)
-    assert step.ensure(ref, wanted)["flagsSaved"] is False  # already shown: nothing is sent again
+    changes, html = step.ensure(ref, wanted)
+    assert changes == {"fieldsSaved": False, "priorityAdded": False, "flagsSaved": True}
+    assert draft.secret == "true" and step.read(ref, html, flags=flags).matches(wanted)
+    changes, _ = step.ensure(ref, wanted)
+    assert changes["flagsSaved"] is False

@@ -5,8 +5,8 @@ It implements ``AsyncPreparationAdapter`` and ``RemoteDraftDeleter`` and only pr
 or receipt here.
 
 Phases (``plan.PHASES``): ``create_draft`` (Incluir, reserved before and bound right after), ``subjects``, ``parties``,
-``characteristics``, ``documents`` and ``verify``, which re-reads everything with the transport in read-only mode and
-is the only way to ``ready``. A phase recorded with the same fingerprint is skipped on a resume.
+``characteristics``, ``documents`` and ``verify``, which checks each area's persisted values and is the only way
+to ``ready``. A phase recorded with the same fingerprint is skipped on a resume.
 
 What reaches events, issues and logs is codes, counts, opaque item references (``doc-01``, ``party-active-01``) and
 exception class names: never a party's name, a CPF, a file name or a draft URL. Errors leave as the core's typed
@@ -154,6 +154,15 @@ class Inspection:
             if status in found:
                 return status  # type: ignore[return-value]
         return "verified"
+
+
+@dataclass
+class PhaseReads:
+    """Checks from this run's own reads after the last write to each tab."""
+
+    parties: Status | None = None
+    characteristics: Status | None = None
+    documents: DocumentMatch | None = None
 
 
 @contextmanager
@@ -311,7 +320,7 @@ class PjeFilingAdapter:
         """Run the plan's phases.
 
         A complete run (``only`` None) re-reads a draft it resumes, reopens every recorded phase the draft no longer
-        satisfies and always ends with the read-only verification. ``only`` runs some phases (``force``: even when
+        satisfies and always ends with verification. ``only`` runs some phases (``force``: even when
         recorded); ``parts`` limits them further (``author``, ``attorneys``, ``bodies``, ``main``, ``supporting``)
         and ``record=False`` records nothing, for a single local stage.
         """
@@ -336,6 +345,7 @@ class PjeFilingAdapter:
                 t = self._fresh_transport(
                     stack, "Criar o rascunho exige uma sessão nova do portal; nada foi criado.", context=context
                 )
+                t.reuse_draft_view = only is None and self.profile.reuse_draft_view
                 draft, selected = self._create(plan, t, context)
             else:
                 t = stack.enter_context(self.transport(context=context))
@@ -349,6 +359,9 @@ class PjeFilingAdapter:
             if only is None and not created and any(context.completed(p) for p in phases):
                 with _phase(context, "verify_resume", t):
                     pending = self._reopened(plan, t, draft, manifest, phases, pending, selected)
+            reads = PhaseReads()
+            # Only this creation can prove which edits preceded these reads. The remaining writes use other tabs.
+            reuse_reads = t.reuse_draft_view
             for phase in phases:
                 if phase not in pending:
                     continue
@@ -357,16 +370,18 @@ class PjeFilingAdapter:
                     if phase == "subjects":
                         self._subjects(plan, t, draft, context)
                     elif phase == "parties":
-                        self._parties(plan, t, draft, context, parts)
+                        reads.parties = self._parties(plan, t, draft, context, parts, check=reuse_reads)
                     elif phase == "characteristics":
-                        self._characteristics(plan, t, draft, context)
+                        reads.characteristics = self._characteristics(plan, t, draft, context, check=reuse_reads)
                     else:
-                        self._documents(manifest, t, draft, context, parts)
+                        match = self._documents(manifest, t, draft, context, parts)
+                        if reuse_reads:
+                            reads.documents = match
                     if record:
                         context.record_phase_done(phase, plan.fingerprint(phase))
             if only is None or "verify" in only:
                 with _phase(context, "verify", t):
-                    self._verify(plan, manifest, t, draft, context, selected=selected)
+                    self._verify(plan, manifest, t, draft, context, selected=selected, reads=reads)
                     if record:
                         context.record_phase_done("verify", plan.fingerprint("verify"))
 
@@ -537,7 +552,9 @@ class PjeFilingAdapter:
         draft: DraftRef,
         context: PreparationContext,
         parts: frozenset[str] | None = None,
-    ) -> None:
+        *,
+        check: bool = False,
+    ) -> Status | None:
         parts = parts or frozenset({"author", "attorneys", "bodies"})
         parties = PartiesStep(t)
         attorneys = plan.attorneys if "attorneys" in parts else ()
@@ -553,32 +570,39 @@ class PjeFilingAdapter:
             )
             context.update_items("parties", done=done, total=total)
 
-        panel: str | None = parties.panel(draft)
+        panel = parties.panel(draft)
         if "author" in parts:
             result = AuthorStep(t, parties).ensure(draft, plan.author, panel)
             report(result["added"], "party-active-01")
             if result["added"] or result["addressChanged"]:
                 context.emit_event("parties", "field_set", item_ref="party-active-01")
-                panel = None
+            if (attorneys or bodies or check) and (result["added"] or plan.author.address is not None):
+                panel = parties.panel(draft)
         for index, attorney in enumerate(attorneys, 1):
-            added = parties.ensure_attorney(draft, attorney, panel)
+            added, panel = parties.ensure_attorney(draft, attorney, panel)
             report(added, f"rep-{index:02d}")
-            panel = None if added else panel
         counters = {"passive": 0, "other": 0}
         for body in bodies:
             pole = "passive" if body.role is None else "other"
             counters[pole] += 1
-            added = parties.ensure_body(draft, body, panel)
+            added, panel = parties.ensure_body(draft, body, panel)
             report(added, f"party-{pole}-{counters[pole]:02d}")
-            panel = None if added else panel
+        if check:
+            with t.reading():
+                return self._parties_status(plan, t, draft, panel)
+        return None
 
-    def _characteristics(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext) -> None:
+    def _characteristics(
+        self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext, *, check: bool
+    ) -> Status | None:
         assert plan.characteristics is not None  # the phase only exists with them
-        saved = CharacteristicsStep(t).ensure(draft, plan.characteristics)
+        step = CharacteristicsStep(t)
+        saved, html = step.ensure(draft, plan.characteristics)
         changed = saved["fieldsSaved"] or saved["priorityAdded"]
         context.emit_event(
             "characteristics", "field_set" if changed else "item_skipped", status="ok" if changed else "skipped"
         )
+        return self._characteristics_status(plan, step, draft, html) if check else None
 
     def _documents(
         self,
@@ -587,7 +611,7 @@ class PjeFilingAdapter:
         draft: DraftRef,
         context: PreparationContext,
         parts: frozenset[str] | None = None,
-    ) -> None:
+    ) -> DocumentMatch:
         assert manifest is not None  # the phase only exists with documents
         first: dict[int, str] = {}
 
@@ -604,7 +628,7 @@ class PjeFilingAdapter:
 
         try:
             roles = frozenset({"main", "supporting"}) & (parts or frozenset({"main", "supporting"}))
-            DocumentsStep(t).ensure(draft, manifest, on_round=on_round, sleep=self._sleep, roles=roles)
+            match = DocumentsStep(t).ensure(draft, manifest, on_round=on_round, sleep=self._sleep, roles=roles)
         except DocumentsNeedReview as error:
             if error.match is not None:
                 for item in manifest.items:
@@ -622,6 +646,7 @@ class PjeFilingAdapter:
                 context.emit_event("documents", "already_attached", item_ref=item.ref, status="skipped")
             else:
                 context.emit_event("documents", "document_attached", item_ref=item.ref)
+        return match
 
     # -- read-only verification ----------------------------------------------------------------------------------
 
@@ -660,11 +685,8 @@ class PjeFilingAdapter:
         selected: dict[str, str] | None = None,
     ) -> Inspection:
         """Read the whole draft without changing it (the transport refuses any write meanwhile)."""
-        t.read_only = True
-        try:
-            return self._inspect(plan, t, draft, manifest, selected)
-        finally:
-            t.read_only = False
+        with t.reading():
+            return self._inspect(plan, t, draft, manifest, selected, PhaseReads())
 
     def _inspect(
         self,
@@ -673,15 +695,9 @@ class PjeFilingAdapter:
         draft: DraftRef,
         manifest: DocumentManifest | None,
         selected: dict[str, str] | None,
+        reads: PhaseReads,
     ) -> Inspection:
         """Every area compared whole: what the spec asks for, nothing else, from grids read entirely."""
-        try:
-            found_row = PendingStep(t, profile=self.profile).find(draft.id, cpf=plan.author.cpf, name=plan.author.name)
-            listed: Status = "verified" if found_row else "missing"
-        except Inconclusive:
-            listed = "inconclusive"
-        except DraftMismatch:
-            listed = "needs_review"
         shown = self._shown_classification(t, draft)
         classification: Status = (
             "inconclusive"
@@ -701,31 +717,12 @@ class PjeFilingAdapter:
             if wanted <= set(codes)
             else "missing"
         )
-        parties = self._parties_status(plan, t, draft)
-        characteristics: Status = "verified"
-        if plan.characteristics is not None:
-            step = CharacteristicsStep(t)
-            html = step.panel(draft)
-            saved = step.read(draft, html, flags=plan.characteristics.flags)
-            wanted_characteristics = (
-                step.resolve(html, plan.characteristics, saved.priorities)
-                if saved.priorities is not None
-                else plan.characteristics
-            )
-            wanted_priorities = set(wanted_characteristics.priorities)
-            characteristics = (
-                "inconclusive"
-                if saved.priorities is None
-                else "verified"
-                if saved.matches(wanted_characteristics)
-                else "needs_review"
-                if set(saved.priorities) - wanted_priorities
-                else "missing"
-            )
+        parties = reads.parties or self._parties_status(plan, t, draft)
+        characteristics = reads.characteristics or self._characteristics_status(plan, CharacteristicsStep(t), draft)
         documents: Status = "verified"
         match = None
         if manifest is not None:
-            match = DocumentsStep(t).match(draft, manifest)
+            match = reads.documents if reads.documents is not None else DocumentsStep(t).match(draft, manifest)
             documents = (
                 "inconclusive"
                 if not match.complete
@@ -735,12 +732,35 @@ class PjeFilingAdapter:
                 if match.verified
                 else "missing"
             )
+        # The search leaves the draft editor and replaces its ViewState.
+        try:
+            found_row = PendingStep(t, profile=self.profile).find(draft.id, cpf=plan.author.cpf, name=plan.author.name)
+            listed: Status = "verified" if found_row else "missing"
+        except Inconclusive:
+            listed = "inconclusive"
+        except DraftMismatch:
+            listed = "needs_review"
         return Inspection(listed, classification, subjects, parties, characteristics, documents, match)
 
-    def _parties_status(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef) -> Status:
+    @staticmethod
+    def _characteristics_status(
+        plan: DraftPlan, step: CharacteristicsStep, draft: DraftRef, html: str | None = None
+    ) -> Status:
+        if plan.characteristics is None:
+            return "verified"
+        html = step.panel(draft) if html is None else html
+        saved = step.read(draft, html, flags=plan.characteristics.flags)
+        if saved.priorities is None:
+            return "inconclusive"
+        wanted = step.resolve(html, plan.characteristics, saved.priorities)
+        if saved.matches(wanted):
+            return "verified"
+        return "needs_review" if set(saved.priorities) - set(wanted.priorities) else "missing"
+
+    def _parties_status(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, panel: str | None = None) -> Status:
         """Each pole holds exactly the reviewed parties, each one row matched by its own fields."""
         step = PartiesStep(t)
-        panel = step.panel(draft)
+        panel = step.panel(draft) if panel is None else panel
         active, passive, others = (step.grid(panel, panel_id) for panel_id in (ACTIVE, PASSIVE, OTHERS))
         if not (active.complete and passive.complete and others.complete):
             return "inconclusive"
@@ -783,7 +803,7 @@ class PjeFilingAdapter:
             return "needs_review"
         if "missing" in found:
             return "missing"
-        if plan.author.address is not None and not AuthorStep(t, step).address_selected(draft, plan.author):
+        if plan.author.address is not None and not AuthorStep(t, step).address_selected(draft, plan.author, panel):
             return "missing"
         return "verified"
 
@@ -796,8 +816,10 @@ class PjeFilingAdapter:
         context: PreparationContext,
         *,
         selected: dict[str, str] | None = None,
+        reads: PhaseReads,
     ) -> None:
-        found = self.inspect(plan, t, draft, manifest, selected=selected)
+        with t.reading():
+            found = self._inspect(plan, t, draft, manifest, selected, reads)
         for area, status in found.areas.items():
             if status != "verified":
                 log.info("PJe draft check: %s is %s", area, status)

@@ -12,7 +12,9 @@ from curl_cffi.requests import Session
 from jurisync.connectors.pje.auth import sso
 from jurisync.connectors.pje.filing import run, run_stage, timeline
 from jurisync.connectors.pje.filing.local import CreationAmbiguous
+from jurisync.core.filing import FilingNeedsHuman
 from tests.connectors.pje.filing_support import AUTHOR, AUTHOR_CPF, LAWYER, make_server
+from tests.connectors.pje.pje_draft_fake import FakeSession
 
 
 def test_a_local_run_creates_fills_checks_and_deletes_through_the_adapter(run_dir, monkeypatch):
@@ -107,3 +109,51 @@ def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
     status = run_stage("status", payload_path=payload, checkpoint_path=checkpoint)
     assert status["creationAmbiguous"] is True and status["next"].startswith("needsHuman")
     assert server.created == 1
+
+
+def test_creation_reuses_tabs_only_after_reading_the_last_save(run_dir, server, monkeypatch):
+    payload = run_dir / "payload.json"
+    data = json.loads(payload.read_text(encoding="utf-8"))
+    data["characteristics"]["flags"] = {"processo.segredo_justica": True}
+    payload.write_text(json.dumps(data), encoding="utf-8")
+    reads = {}
+    original = FakeSession.r_tab
+
+    def track_tab(self, url, fields, files, action):
+        tab = next(tab for tab in self.TABS if tab in fields)
+        reads.setdefault(tab, []).append(len(server.requests) - 1)
+        return original(self, url, fields, files, action)
+
+    monkeypatch.setattr(FakeSession, "r_tab", track_tab)
+    paths = {"payload_path": str(payload), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    run_stage("create-fill", **paths, session=server.session())
+
+    def indices(prefix):
+        return [i for i, (_, _, action) in enumerate(server.requests) if action and action.startswith(prefix)]
+
+    assert reads["form"][-1] > indices("act:w_incluir")[-1]
+    assert reads["assunto"][-1] > indices("act:w_subject_add")[-1]
+    party_writes = indices("act:w_party_insert") + indices("act:w_rep_insert") + indices("act:w_body_insert")
+    assert max(party_writes) < reads["tabPartes"][-1] < indices("act:r_party_edit")[-1]
+    assert reads["processoPrioridadeProcesso"][-1] > indices("act:w_secret_save")[-1]
+    before, after_main, after_supporting = reads["informativo"]
+    assert before < indices("act:w_main_save")[-1] < after_main < indices("act:w_row_save")[-1] < after_supporting
+
+    previous = {tab: len(pages) for tab, pages in reads.items()}
+    assert run_stage("status-check", **paths, session=server.session())["conclusion"] == "verified"
+    assert all(len(reads[tab]) == count + 1 for tab, count in previous.items() if tab != "novoAnexo")
+
+
+def test_creation_rechecks_author_address_after_the_last_party_write(run_dir, server, monkeypatch):
+    original = FakeSession.w_body_insert
+
+    def clears_address(self, url, fields, files, action):
+        answer = original(self, url, fields, files, action)
+        self.draft.active[0]["address"] = None
+        return answer
+
+    monkeypatch.setattr(FakeSession, "w_body_insert", clears_address)
+    paths = {"payload_path": str(run_dir / "payload.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    with pytest.raises(FilingNeedsHuman, match="não confere"):
+        run_stage("create-fill", **paths, session=server.session())
+    assert run_stage("status", **paths)["phases"]["verify"] != "done"

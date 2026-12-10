@@ -59,12 +59,12 @@ class DocumentsStep:
     def __init__(self, transport: PjeTransport) -> None:
         self.t = transport
 
-    def listing(self, draft: DraftRef) -> Listing:
+    def listing(self, draft: DraftRef, *, fresh_view: bool = False) -> Listing:
         """The Informativo grid. A read."""
-        return document_listing(self.t.open_tab(draft, "informativo"))
+        return document_listing(self.t.open_tab(draft, "informativo", fresh_view=fresh_view))
 
-    def match(self, draft: DraftRef, manifest: DocumentManifest) -> DocumentMatch:
-        listing = self.listing(draft)
+    def match(self, draft: DraftRef, manifest: DocumentManifest, listing: Listing | None = None) -> DocumentMatch:
+        listing = self.listing(draft) if listing is None else listing
         match = manifest.match(listing)
         if not match.of("wrong_type"):
             return match
@@ -94,7 +94,7 @@ class DocumentsStep:
     def panel(self, draft: DraftRef) -> str:
         """The upload tab in PDF mode (switching the mode is a read: nothing is saved)."""
         t = self.t
-        html = t.open_tab(draft, "novoAnexo")
+        html = t.open_tab(draft, "novoAnexo", fresh_view=True)
         soup = BeautifulSoup(html, "html.parser")
         pdf = soup.find("input", attrs={"name": "raTipoDocPrincipal", "value": "PDF"})
         if pdf is None:
@@ -134,8 +134,10 @@ class DocumentsStep:
         """
         wanted = [item for item in manifest.items if item.role in roles]
         attempts: dict[int, int] = {}
+        retry = False
         while True:
-            match = self.match(draft, manifest)
+            listing = self.listing(draft, fresh_view=retry)
+            match = self.match(draft, manifest, listing)
             on_round(match, attempts)
             if match.needs_review or not match.prefix:
                 raise DocumentsNeedReview(match)
@@ -148,14 +150,16 @@ class DocumentsStep:
             if attempts.get(item.index, 0) >= MAX_ROUNDS:
                 raise RuntimeError("PJe did not retain every document on the draft")
             attempts[item.index] = attempts.get(item.index, 0) + 1
+            retry = False
             try:
                 if item.role == "main":
                     self._main(draft, item)
                 else:
-                    self._batch(draft, [item])
+                    self._batch(draft, [item], listing)
             except (DocumentsNeedReview, InputError):
                 raise
             except Exception as error:  # noqa: BLE001 - one attempt: the next read of the list decides what is there
+                retry = True
                 diagnostics.stopped(log, f"PJe document attempt {attempts[item.index]} stopped", error, logging.WARNING)
                 sleep(DELAYS[min(attempts[item.index] - 1, len(DELAYS) - 1)])
 
@@ -272,7 +276,7 @@ class DocumentsStep:
             if re.match(r".+:\d+:(ordem|tipoDoc|descDoc|numeroDoc)$", name)
         }
 
-    def _batch(self, draft: DraftRef, items: list[ManifestItem]) -> None:
+    def _batch(self, draft: DraftRef, items: list[ManifestItem], listing: Listing) -> None:
         """Register the missing supporting files in one postback, then type, upload and save each row in order.
 
         Rows registered here exist only in this page session. The rows and their type lists come from the
@@ -284,9 +288,6 @@ class DocumentsStep:
         # 12/2026). So the upload area's rows must be, one for one, the supporting rows of the complete document list
         # (the main petition aside): a row the list lacks is an unfinished upload, a listed one with no row (or two) is
         # a state this client does not know. Either stops the batch before anything is sent.
-        listing = self.listing(draft)
-        if not listing.complete:
-            raise Inconclusive("PJe showed only part of the draft's documents")
         html = self.panel(draft)
         soup = BeautifulSoup(html, "html.parser")
         form = soup.find("form", id="formularioUpload")

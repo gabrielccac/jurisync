@@ -145,7 +145,7 @@ class AuthorStep:
                 diagnostics.stopped(
                     log, "Inline author address failed; using the separate address step", error, logging.WARNING
                 )
-                return self.ensure(draft, author, inline=False)
+                return self.ensure(draft, author, self.parties.panel(draft, fresh_view=True), inline=False)
         fields = chosen if chosen is not None else author_form_fields(html, detail_fields)
         t.submit(t.update_url, fields, insert, read=False)
         panel = self.parties.panel(draft)
@@ -217,11 +217,11 @@ class AuthorStep:
         html = t.submit(t.update_url, fields, jsf.field(soup, "enderecoUsuario_shifted", tag="table"), read=True)
         return html, author_form_fields(html, fields, strict=False, include_selection=False), update_action
 
-    def address_selected(self, draft: DraftRef, author: Author) -> bool:
+    def address_selected(self, draft: DraftRef, author: Author, panel: str | None = None) -> bool:
         """Whether the requested address is the author's selected one. A read: it never saves."""
         if author.address is None:
             return True
-        html, _, _ = self._editor(draft, author)
+        html, _, _ = self._editor(draft, author, panel)
         rows = address_rows(html, author.address)
         return len(rows) == 1 and rows[0][1]
 
@@ -233,7 +233,7 @@ class AuthorStep:
         except RuntimeError:
             if panel is None:
                 raise
-            html, fields, update_action = self._editor(draft, author)
+            html, fields, update_action = self._editor(draft, author, self.parties.panel(draft, fresh_view=True))
         rows = address_rows(html, address)
         if len(rows) == 1 and rows[0][1]:
             return False

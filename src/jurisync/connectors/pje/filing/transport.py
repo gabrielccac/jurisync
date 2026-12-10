@@ -15,7 +15,8 @@ Reads (a GET, the opening of a tab) are repeated after a transient failure; a wr
 import logging
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
@@ -27,7 +28,7 @@ from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.auth.record import login_record
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.parsing import draft_identity
-from jurisync.connectors.pje.filing.retry import retrying
+from jurisync.connectors.pje.filing.retry import is_transient, retrying
 from jurisync.core.http import UnsafeUrlError, require_url
 from jurisync.core.jsf import response_html
 from jurisync.core.session_pool import SessionExpired
@@ -119,6 +120,7 @@ class PjeTransport:
         self.read_only = False
         self.bound: str | None = None  # the draft the job owns; writes on update.seam need it opened
         self.opened: str | None = None  # the draft whose page was opened last
+        self.reuse_draft_view = False
         self.fresh = fresh
         self.touched_draft = False  # a draft page or Não Protocolados was requested in this conversation
         self.born_of: str | None = None  # the draft Incluir created in this conversation, if it did
@@ -151,6 +153,14 @@ class PjeTransport:
 
     def bind(self, draft_id: str | None) -> None:
         self.bound = draft_id
+
+    @contextmanager
+    def reading(self) -> Iterator[None]:
+        before, self.read_only = self.read_only, True
+        try:
+            yield
+        finally:
+            self.read_only = before
 
     # -- requests ------------------------------------------------------------------------------------------------
 
@@ -333,6 +343,7 @@ class PjeTransport:
         self._touch(url)
         if self.state is None:
             raise RuntimeError("No current JSF ViewState to post back")
+        opened, self.opened = self.opened, None
         self.requests += 1
         response = self.session.post(
             url,
@@ -349,7 +360,9 @@ class PjeTransport:
             allow_redirects=False,
             timeout=READ_TIMEOUT,
         )
-        return self._page(response, url, redirect=redirect)
+        html = self._page(response, url, redirect=redirect)
+        self.opened = opened
+        return html
 
     def ajax(
         self,
@@ -371,12 +384,34 @@ class PjeTransport:
         container, action = jsf.ajax_event(element)
         return self.ajax(url, fields, container, action, read=read)
 
-    def open_tab(self, draft: DraftRef, tab: str) -> str:
-        """Open the draft and switch to one of its tabs (tabPartes, novoAnexo, informativo...). A read."""
+    def open_tab(self, draft: DraftRef, tab: str, *, fresh_view: bool = False) -> str:
+        """Read a tab; a verified open editor may switch tabs with its current ViewState."""
+
+        def read_tab() -> str:
+            return self.ajax(self.update_url, {}, "_viewRoot", {tab: tab, "ajaxSingle": tab}, read=True)
+
+        if (
+            self.reuse_draft_view
+            and not fresh_view
+            and self.opened == self.bound == draft.id
+            and self.referer == draft.url
+            and self.state is not None
+        ):
+            try:
+                html = read_tab()
+            except Exception as error:  # noqa: BLE001 - only a transient read failure may reopen the editor
+                if not is_transient(error):
+                    raise
+            else:
+                shown = draft_identity(html, urlsplit(self.update_url).path)
+                if shown and shown != {draft.id}:
+                    self.opened = None
+                    raise DraftMismatch("The tab PJe rendered shows another draft")
+                return html
 
         def once() -> str:
             self.open_draft(draft)
-            return self.ajax(self.update_url, {}, "_viewRoot", {tab: tab, "ajaxSingle": tab}, read=True)
+            return read_tab()
 
         return self._repeat(once)
 

@@ -96,8 +96,8 @@ class CharacteristicsStep:
             tuple((field_id, shows(html, flat_of(field_id), value)) for field_id, value in flags),
         )
 
-    def ensure(self, draft: DraftRef, wanted: Characteristics) -> dict[str, bool]:
-        """Save the three fields if they differ, then add each priority the grid lacks. Says what was saved."""
+    def ensure(self, draft: DraftRef, wanted: Characteristics) -> tuple[dict[str, bool], str]:
+        """Save the requested changes and return what changed with the tab that shows the saved values."""
         t = self.t
         html = self.panel(draft)
         current = self.read(draft, html)
@@ -162,5 +162,6 @@ class CharacteristicsStep:
                 for child, child_value in wanted.flags
                 if field_id in FIELD_BY_ID[child].depends_on
             )
-            flags_saved = set_flat(t, draft, flat_of(field_id), value, dependents) or flags_saved
-        return {"fieldsSaved": saved_fields, "priorityAdded": added, "flagsSaved": flags_saved}
+            saved, html = set_flat(t, draft, html, flat_of(field_id), value, dependents)
+            flags_saved = saved or flags_saved
+        return {"fieldsSaved": saved_fields, "priorityAdded": added, "flagsSaved": flags_saved}, html

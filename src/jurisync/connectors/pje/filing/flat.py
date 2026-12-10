@@ -118,19 +118,19 @@ def shows(html: str, flat: Flat, value: bool | str) -> bool:
 def set_flat(
     t: PjeTransport,
     draft: DraftRef,
+    html: str,
     flat: Flat,
     value: bool | str,
     dependents: tuple[tuple[Flat, bool | str], ...] = (),
-) -> bool:
+) -> tuple[bool, str]:
     """Set the field (and the fields it reveals, ``dependents``) and save its form, unless the draft already shows
-    them all. True if it was saved.
+    them all. Returns whether it was saved and the tab read after the save.
 
     The control's own event (a radio's A4J submit) runs first, as the screen does, so a field it reveals is seen: a
     revealed field the request does not fill stops here, naming it (the portal would refuse it, or save something
     unreviewed). TRF5 (live run, 12/2026) reveals a required "Motivo" when segredo de justiça is set to Sim."""
-    html = t.open_tab(draft, flat.tab)
     if shows(html, flat, value) and all(shows(html, dep, dep_value) for dep, dep_value in dependents):
-        return False
+        return False, html
     soup = BeautifulSoup(html, "html.parser")
     nodes = _controls(soup, flat)
     if not nodes:
@@ -166,7 +166,7 @@ def set_flat(
     after = t.open_tab(draft, flat.tab)
     if not shows(after, flat, value) or not all(shows(after, dep, dep_value) for dep, dep_value in dependents):
         raise RuntimeError("PJe did not retain the field")
-    return True
+    return True, after
 
 
 __all__ = ["encoded", "flat_of", "posted", "read_flat", "set_flat", "shows"]

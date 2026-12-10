@@ -210,8 +210,8 @@ class PartiesStep:
         self.t = transport
         self._lookup_page: dict[str, str] = {}  # the lookup slider's field on the selected row's page
 
-    def panel(self, draft: DraftRef) -> str:
-        return self.t.open_tab(draft, "tabPartes")
+    def panel(self, draft: DraftRef, *, fresh_view: bool = False) -> str:
+        return self.t.open_tab(draft, "tabPartes", fresh_view=fresh_view)
 
     @staticmethod
     def grid(html: str, panel_id: str) -> PartyGrid:
@@ -240,13 +240,12 @@ class PartiesStep:
         select = self.other_role_select(html)
         return [jsf.choose_option(select, label)[0] for label in labels]
 
-    def ensure_body(self, draft: DraftRef, body: PublicBody, html: str | None = None) -> bool:
-        """Associate the body unless present. True if it was added."""
+    def ensure_body(self, draft: DraftRef, body: PublicBody, html: str) -> tuple[bool, str]:
+        """Associate the body unless present. Returns whether it was added and the panel that shows it."""
         t = self.t
-        html = html if html is not None else self.panel(draft)
         present, conclusive = self.body_present(html, body)
         if present:
-            return False
+            return False, html
         if not conclusive:
             raise Inconclusive("PJe showed only part of a party panel")
         panel = html
@@ -258,7 +257,7 @@ class PartiesStep:
             selector, role_value, shown = jsf.select_option(soup, "comboParticipacao", body.role)
             body = replace(body, role=shown)
             if self.body_present(panel, body)[0]:
-                return False
+                return False, self.panel(draft)
             fields = jsf.form_fields(html, "formPasso1AssociarParticipante")
             fields[str(selector["name"])] = role_value
             html = t.submit(t.update_url, fields, selector, read=True)
@@ -296,9 +295,10 @@ class PartiesStep:
             raise RuntimeError("PJe did not show the selected public body's CNPJ before Inserir")
         insert = jsf.field(region(html, lookup), "btnInserirOrgPub")
         t.submit(t.update_url, posted, insert, read=False)
-        if not self.body_present(self.panel(draft), body)[0]:
+        panel = self.panel(draft)
+        if not self.body_present(panel, body)[0]:
             raise RuntimeError("PJe did not associate the public body with the draft")
-        return True
+        return True, panel
 
     def _results(self, html: str, lookup: str) -> tuple[str, list[tuple[str, int]], int, LookupSlider | None]:
         """(the result grid's id, rows as (CNPJ, index), unreadable rows, the page slider) of one answer of the
@@ -376,15 +376,14 @@ class PartiesStep:
         container, action = jsf.ajax_event({"onchange": slider.onchange})
         return t.ajax(t.update_url, posted, container, action, read=True)
 
-    def ensure_attorney(self, draft: DraftRef, attorney: Attorney, html: str | None = None) -> bool:
-        """Associate the attorney (CPF, name and OAB on one row) unless present. True if it was added."""
+    def ensure_attorney(self, draft: DraftRef, attorney: Attorney, html: str) -> tuple[bool, str]:
+        """Associate the attorney unless present. Returns whether it was added and the panel that shows it."""
         t = self.t
         if not all((attorney.cpf, attorney.name, attorney.oab_number, attorney.oab_state)):
             raise ValueError("Attorney CPF, name, OAB number and state are required")
-        html = html if html is not None else self.panel(draft)
         grid = self.grid(html, ACTIVE)
         if attorney_present(grid, attorney):
-            return False
+            return False, html
         if not grid.complete:
             raise Inconclusive("PJe showed only part of a party panel")
         if any(row.tax_id == attorney.cpf for row in grid.rows):
@@ -427,9 +426,10 @@ class PartiesStep:
             # chosen here: with none or several, which one to use is a person's call.
             _, fields = self._only_address(html, fields)
             t.submit(t.update_url, fields, insert, read=False)
-        if not attorney_present(self.grid(self.panel(draft), ACTIVE), attorney):
+        panel = self.panel(draft)
+        if not attorney_present(self.grid(panel, ACTIVE), attorney):
             raise RuntimeError("PJe did not associate the attorney with the author")
-        return True
+        return True, panel
 
     def _only_address(self, html: str, fields: dict[str, str]) -> tuple[str, dict[str, str]]:
         """Open the representative's address tab and choose its only registered address for the case."""

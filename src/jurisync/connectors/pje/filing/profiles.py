@@ -68,6 +68,7 @@ class PjeFilingProfile:
     supporting_description_mode: DescriptionMode  # filename_stem: stored as the file name without .pdf
     classification_combos: tuple[Combo, ...]  # one per required attribute, in the order the form refreshes them
     allow_delete_confirmation_by_second_search: bool = False
+    reuse_draft_view: bool = False
 
     def __post_init__(self) -> None:
         if not self.portal or self.max_document_bytes <= 0 or self.page_capacity <= 0:
@@ -93,6 +94,7 @@ TRF5_1G = PjeFilingProfile(
     page_capacity=20,
     supporting_description_mode="filename_stem",
     classification_combos=TRF5_COMBOS,
+    reuse_draft_view=True,
 )
 
 # TRF1 1G (read-only capture, 12/2026): the same classification combos as TRF5 (area, jurisdiction and class, each
