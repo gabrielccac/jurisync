@@ -38,6 +38,7 @@ from jurisync.connectors.pje.filing.plan import (
     normalized_role,
 )
 from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
+from jurisync.connectors.pje.filing.projection import entry_identity
 from jurisync.connectors.pje.filing.transport import has_draft_flow
 from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing import ArtifactRef
@@ -271,7 +272,7 @@ def _person(item: dict, portal: str) -> Author:
         ):
             raise InputError('parte.autoridade: informe o nome da lista e a ocorrência a partir de "1".')
         entry = {**entry, "parte.autoridade": authority["nome"]}
-    tax_id = _entry_identity(person_kind, entry, cpf, cnpj)
+    tax_id = entry_identity(person_kind, entry, cpf, cnpj)
     name = item.get("name")
     pole = item.get("pole", "ativo")
     role = item.get("role", "AUTOR")
@@ -344,54 +345,6 @@ def _person(item: dict, portal: str) -> Author:
         person_kind if entry else "",
         identification,
     )
-
-
-def _entry_identity(kind: str, entry: dict[str, Any], cpf: Any, cnpj: Any) -> str:
-    unassigned = entry.get("parte.nao_individualizada") is True
-    foreign = entry.get("parte.brasileiro") is False
-    if kind == "A" or unassigned or foreign:
-        if cpf or cnpj:
-            raise InputError("parte.tipo_pessoa: não informe CPF ou CNPJ neste fluxo de identificação.")
-        if kind == "A":
-            allowed = {"parte.autoridade"}
-            required = allowed
-        elif unassigned:
-            alternate = entry.get("parte.tem_documento_alternativo")
-            required = {"parte.nao_individualizada", "parte.tem_documento_alternativo"}
-            if alternate is True:
-                required |= {
-                    "parte.tipo_documento_alternativo",
-                    "parte.numero_documento_alternativo",
-                    "parte.nome_documento_alternativo",
-                }
-                allowed = set(PERSON_ENTRY) - {
-                    "parte.brasileiro",
-                    "parte.passaporte",
-                    "parte.pais_passaporte",
-                    "parte.alcunha",
-                    "parte.autoridade",
-                }
-            else:
-                required.add("parte.alcunha")
-                allowed = required
-        elif kind == "F":
-            required = {"parte.brasileiro", "parte.passaporte", "parte.pais_passaporte"}
-            allowed = required | {"parte.nao_individualizada"}
-        else:
-            raise InputError("parte.brasileiro: identificação por passaporte exige pessoa física.")
-        for field_id in sorted(required - entry.keys()):
-            raise InputError(f"{field_id}: obrigatório neste fluxo de identificação.")
-        for field_id in sorted(entry.keys() - allowed):
-            raise InputError(f"{field_id}: incompatível com o fluxo de identificação.")
-        if kind == "A" and not isinstance(entry["parte.autoridade"], str):
-            raise InputError("parte.autoridade: informe o nome completo exibido na busca.")
-        return str(entry.get("parte.passaporte") or entry.get("parte.numero_documento_alternativo") or "")
-    if entry.keys() - {"parte.nao_individualizada", *(("parte.brasileiro",) if kind == "F" else ())}:
-        raise InputError("parte.tipo_pessoa: controles incompatíveis com a identificação por CPF ou CNPJ.")
-    tax_id = cpf if kind == "F" else cnpj
-    if (cpf and cnpj) or not isinstance(tax_id, str) or len(digits(tax_id)) != (11 if kind == "F" else 14):
-        raise ValueError("CPF deve ter 11 dígitos e CNPJ deve ter 14 dígitos")
-    return digits(tax_id)
 
 
 def _attorneys(payload: dict) -> tuple[Attorney, ...]:
