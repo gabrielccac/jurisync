@@ -122,10 +122,16 @@ class SubjectsStep:
             previous = signature
         # The agent picks one of the selectable rows from the case and resumes the same draft: nothing was written.
         shown = "; ".join(f"{code} {name!r}" for code, name in list(offered.items())[:10]) or "nenhuma"
+        more = (
+            f" Há {len(offered) - 10} outras: veja todas, com o caminho na árvore, na consulta de opções --assunto "
+            "deste rascunho, ou refine o texto da busca."
+            if len(offered) > 10
+            else ""
+        )
         raise InputError(
             f"A busca de assuntos {subject.search!r} no PJe não tem uma linha selecionável com o código "
-            f"{subject.code} e o nome informados. Linhas selecionáveis: {shown}. Escolha a que corresponde ao caso, "
-            "corrija codigo e nome do assunto no pedido e retome o mesmo rascunho."
+            f"{subject.code} e o nome informados. Linhas selecionáveis: {shown}.{more} Escolha a que corresponde ao "
+            "caso, corrija codigo e nome do assunto no pedido e retome o mesmo rascunho."
         )
 
     def read(self, draft: DraftRef) -> tuple[list[str], bool]:
