@@ -104,7 +104,8 @@ FIELDS: tuple[FieldDef, ...] = (
         repeated=True,
         required=True,
         depends_on=("processo.classe",),
-        options_from="a busca de assuntos do portal, por código CNJ ou texto",
+        options_from="`generic options --run DIR --assunto` para obter `codigo` e `nome` da linha selecionável",
+        notes="Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ.",
     ),
     FieldDef(
         "processo.justica_gratuita",
@@ -863,9 +864,14 @@ def build_catalog(portal: str) -> PortalCatalog:
             "Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades, os tipos da petição",
             "principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.",
             "",
-            "A validação offline confere a estrutura de cada assunto. Na busca de assuntos do PJe, confirme",
-            "que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido. Use o código da",
-            "linha selecionável. Alguns códigos aparecem apenas na hierarquia de um assunto mais específico.",
+            "Para consultar assuntos, use um rascunho já vinculado da mesma classificação. A consulta só lê o PJe.",
+            "",
+            "```sh",
+            f'python -m jurisync.connectors.pje.filing.generic options --portal {portal} --run DIR --assunto "<texto>"',
+            "```",
+            "",
+            "Confira o `caminho` e use `--page 2` para consultar a página seguinte do PJe. O portal omite os assuntos",
+            "já associados ao rascunho consultado.",
         ),
     )
 

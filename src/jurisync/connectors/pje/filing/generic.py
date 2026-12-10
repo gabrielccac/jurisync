@@ -11,6 +11,7 @@ Command line (nothing is filed: the draft stops in Não Protocolados for the law
 
     python -m jurisync.connectors.pje.filing.generic validate --request pedido.json
     python -m jurisync.connectors.pje.filing.generic options --portal trf5-1g --materia "DIREITO PREVIDENCIÁRIO"
+    python -m jurisync.connectors.pje.filing.generic options --portal trf5-1g --run DIR --assunto "benefício"
     python -m jurisync.connectors.pje.filing.generic create-fill --request pedido.json --run DIR
     python -m jurisync.connectors.pje.filing.generic verify --request pedido.json --run DIR
 
@@ -318,6 +319,18 @@ def _print_options(options: dict[str, list[str]], offset: int) -> None:
         sys.stderr.write(f"Há mais rótulos. Repita a consulta com --offset {offset + len(shown)}.\n")
 
 
+def _print_subjects(result: dict[str, Any], offset: int) -> None:
+    rows = [{"codigo": row["code"], "nome": row["name"], "caminho": row["path"]} for row in result["results"]]
+    page = {"busca": result["search"], "pagina": result["page"], "total": result["total"], "resultados": []}
+    shown = slice_budget(rows, offset=offset, reserve=len(compact(page)))
+    output = compact({**page, "resultados": shown})
+    if len(output) + 1 > BUDGET:
+        raise InputError("O PJe retornou um assunto que excede o limite de saída.")
+    sys.stdout.write(output + "\n")
+    if offset + len(shown) < len(rows):
+        sys.stderr.write(f"Há mais assuntos nesta página. Repita a consulta com --offset {offset + len(shown)}.\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Pedido genérico de protocolo do PJe: valida, ou prepara o rascunho (nunca protocola)"
@@ -325,11 +338,14 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     validate = commands.add_parser("validate", help="Confere o pedido contra o catálogo do portal (sem login)")
     validate.add_argument("--request", required=True)
-    options = commands.add_parser("options", help="Consulta as opções de classificação no PJe")
+    options = commands.add_parser("options", help="Consulta opções de classificação e assuntos no PJe")
     options.add_argument("--portal", required=True)
-    options.add_argument("--materia", required=True)
+    query = options.add_mutually_exclusive_group(required=True)
+    query.add_argument("--materia")
+    query.add_argument("--assunto", help="Busca por texto as linhas de assunto selecionáveis no rascunho indicado")
     options.add_argument("--jurisdicao", help="Inclui as classes disponíveis nessa jurisdição")
-    options.add_argument("--run", type=Path, help="Inclui tipos de documento e prioridades de um rascunho vinculado")
+    options.add_argument("--run", type=Path, help="Rascunho vinculado para consultar opções das abas ou assuntos")
+    options.add_argument("--page", type=int, help="Página de resultados de --assunto (padrão: 1)")
     options.add_argument("--offset", type=int, default=0, help="Continua uma lista cortada")
     for name in COMMANDS:
         command = commands.add_parser(name, help=f"Grava DIR/payload.json e roda a etapa {COMMANDS[name]}")
@@ -339,9 +355,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "options":
         if args.offset < 0:
             options.error("--offset deve ser maior ou igual a zero")
+        if args.assunto is not None:
+            if args.run is None:
+                options.error("--assunto exige --run de um rascunho vinculado")
+            if args.jurisdicao is not None:
+                options.error("--jurisdicao exige --materia")
+        elif args.page is not None:
+            options.error("--page exige --assunto")
         try:
             catalog = catalog_of(args.portal)
             run.prepare_cli()
+            if args.assunto is not None:
+                result = run.filing_subject_options(
+                    args.portal, args.run, args.assunto, args.page if args.page is not None else 1
+                )
+                _print_subjects(result, args.offset)
+                return 0
             labels = run.filing_options(args.portal, args.materia, args.jurisdicao, args.run)
             priorities = catalog.field("processo.prioridades")
             if args.run is None and priorities is not None and priorities.options:

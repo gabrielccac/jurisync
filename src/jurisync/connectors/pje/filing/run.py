@@ -328,7 +328,7 @@ def _owned_session(portal_key: str, session: Any, sessions: Callable[[str], Abst
 
 
 @contextmanager
-def _run_lock(checkpoint_path: str):
+def _run_lock(checkpoint_path: Path | str):
     """One process per run, held from the first read of the checkpoint to the last write."""
     try:
         with file_lock.locked(checkpoint_path, wait=0):
@@ -424,6 +424,37 @@ def _read_plan(payload: dict | None, checkpoint: dict | None) -> DraftPlan | Non
         return None
 
 
+def _bound_options_plan(checkpoint: dict, payload: dict | None, portal: str) -> DraftPlan:
+    if run_portal(checkpoint, payload) != portal or checkpoint.get("tenant") != _tenant():
+        raise InputError("A execução indicada pertence a outro portal ou escritório.")
+    plan = _read_plan(payload, checkpoint)
+    if plan is None or plan.portal != portal:
+        raise InputError("A execução indicada precisa ter um payload válido do mesmo portal.")
+    check_pins(checkpoint, plan, _tenant())
+    return plan
+
+
+def filing_subject_options(portal: str, run_dir: Path, search: str, page: int) -> dict[str, Any]:
+    """Read subject choices in a local run bound to this portal and tenant."""
+    key = flow_portal(portal)
+    run_dir = run_dir.expanduser().resolve()
+    checkpoint_path = run_dir / "checkpoint.json"
+    if not checkpoint_path.is_file():
+        raise NotFound("A execução indicada precisa ter um rascunho vinculado.")
+    with _run_lock(checkpoint_path):
+        return _read_stage(
+            "subject-options",
+            _load(str(run_dir / "payload.json")),
+            str(checkpoint_path),
+            search,
+            page,
+            None,
+            None,
+            None,
+            required_portal=key,
+        )
+
+
 def filing_options(
     portal: str, area: str, jurisdiction: str | None, run_dir: Path | None = None
 ) -> dict[str, list[str]]:
@@ -437,12 +468,7 @@ def filing_options(
         if checkpoint is None or not checkpoint.get("draftId"):
             raise NotFound("A execução indicada precisa ter um rascunho vinculado.")
         payload = _load(str(run_dir / "payload.json"))
-        if run_portal(checkpoint, payload) != key or checkpoint.get("tenant") != _tenant():
-            raise InputError("A execução indicada pertence a outro portal ou escritório.")
-        plan = _read_plan(payload, checkpoint)
-        if plan is None or plan.portal != key:
-            raise InputError("A execução indicada precisa ter um payload válido do mesmo portal.")
-        check_pins(checkpoint, plan, _tenant())
+        plan = _bound_options_plan(checkpoint, payload, key)
 
     with _owned_session(key, None) as live, translated():
         t = PjeTransport(portals.pje(key), live)
@@ -535,17 +561,34 @@ def _run_sessions(portal_key: str, session: Any, sessions: Callable[[str], Abstr
     return lambda _: _owned_session(portal_key, session, sessions)
 
 
-def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, page, session, sessions, fresh) -> Any:
+def _read_stage(
+    stage: str,
+    payload: dict | None,
+    checkpoint_path: str,
+    search,
+    page,
+    session,
+    sessions,
+    fresh,
+    *,
+    required_portal: str | None = None,
+) -> Any:
     checkpoint = _read_checkpoint(checkpoint_path)
     if checkpoint is None or not checkpoint.get("draftId"):
+        if required_portal:
+            raise NotFound("A execução indicada precisa ter um rascunho vinculado.")
         raise NotFound("This run has no draft yet; use stage create-fill")
     draft_id = str(checkpoint["draftId"])
     # The same resolution as ``preflight``: a run of a portal without the draft flow or a profile, or pinned to an
     # invalid value, is refused before any login.
     portal = flow_portal(run_portal(checkpoint, payload) or DEFAULT_PORTAL)
-    plan = _read_plan(payload, checkpoint)
-    if stage == "subject-options" and (not search or page < 1):
-        raise ValueError("subject-options requires search text and a positive page")
+    plan = (
+        _bound_options_plan(checkpoint, payload, required_portal)
+        if required_portal
+        else _read_plan(payload, checkpoint)
+    )
+    if stage == "subject-options" and (not search or not str(search).strip() or page < 1):
+        raise InputError("Informe um texto de busca e uma página maior ou igual a 1.")
     known = checkpoint.get("draftUrl")
     shape = PjeTransport(portals.pje(portal), None)  # URL checks only: no request
     tokened = bool(known) and locator_shape(shape, str(known), draft_id) and carries_token(shape, str(known))
@@ -567,6 +610,7 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
             if stage == "subject-options":
                 # Only lists the portal's subject choices (nothing of the draft is read or written).
+                t.read_only = True
                 if tokened:
                     draft = t.draft_ref(str(known), draft_id, issued=True)
                 else:

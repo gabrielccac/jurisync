@@ -24,9 +24,14 @@ ignora acentos, maiúsculas e espaços repetidos, e dá preferência ao rótulo 
 Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades, os tipos da petição
 principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.
 
-A validação offline confere a estrutura de cada assunto. Na busca de assuntos do PJe, confirme
-que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido. Use o código da
-linha selecionável. Alguns códigos aparecem apenas na hierarquia de um assunto mais específico.
+Para consultar assuntos, use um rascunho já vinculado da mesma classificação. A consulta só lê o PJe.
+
+```sh
+python -m jurisync.connectors.pje.filing.generic options --portal trf5-1g --run DIR --assunto "<texto>"
+```
+
+Confira o `caminho` e use `--page 2` para consultar a página seguinte do PJe. O portal omite os assuntos
+já associados ao rascunho consultado.
 
 ## Formato do pedido
 
@@ -34,6 +39,8 @@ O pedido é um JSON com `portal`, `processo` (objeto), `partes` (lista) e `docum
 o id da tabela sem o prefixo:
 
 - `processo.k` é a chave `k` de `processo`;
+- Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`
+  da linha selecionável. Copie o texto consultado em `busca`. Nunca presuma o código CNJ.
 - `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`
   em cada item de `representantes` (lista) da parte;
 - `documento.k` é a chave `k` de cada item de `documentos`.
@@ -126,7 +133,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | `processo.materia` | Matéria (área do direito) | choice | sim |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO; DIREITO AMBIENTAL; DIREITO ASSISTENCIAL; DIREITO CIVIL > COISAS; DIREITO CIVIL > EMPRESAS; DIREITO CIVIL > FAMíLIA; DIREITO CIVIL > FATOS JURíDICOS; DIREITO CIVIL > OBRIGAçõES; DIREITO CIVIL > PESSOAS JURíDICAS; DIREITO CIVIL > PESSOAS NATURAIS; DIREITO CIVIL > RESPONSABILIDADE CIVIL; DIREITO CIVIL > SUCESSõES; DIREITO DA CRIANÇA E DO ADOLESCENTE; DIREITO DA SAÚDE; DIREITO DO CONSUMIDOR; DIREITO DO TRABALHO; DIREITO ELEITORAL; DIREITO INTERNACIONAL; DIREITO MARÍTIMO; DIREITO PENAL; DIREITO PREVIDENCIÁRIO; DIREITO PROCESSUAL CIVIL E DO TRABALHO; DIREITO PROCESSUAL PENAL; DIREITO TRIBUTÁRIO; DIREITO À EDUCAÇÃO; QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO; REGISTROS PÚBLICOS | preenche e confere |
 | `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | 44 opções, consulte `generic options` com `--materia` | preenche e confere |
 | `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 62 opções, consulte `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
-| `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte a busca de assuntos do portal, por código CNJ ou texto | preenche e confere |
+| `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte `generic options --run DIR --assunto` para obter `codigo` e `nome` da linha selecionável | preenche e confere: Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |

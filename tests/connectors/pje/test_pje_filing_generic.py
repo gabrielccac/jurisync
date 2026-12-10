@@ -330,6 +330,59 @@ def test_cli_options_caps_json_and_reports_the_next_offset(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["processo.classe"][0] == labels[len(first_page)]
 
 
+def test_cli_subject_options_lists_only_selectable_rows_and_uses_the_portal_page(server, run_dir, monkeypatch, capsys):
+    monkeypatch.setattr(run, "prepare_cli", lambda: None)
+    paths = {"payload_path": str(run_dir / "payload.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    run.run_stage("create-fill", **paths)
+    server.subjects.update(
+        {
+            "90000": "Tema Fictício (90000)",
+            "90001": "Tema Fictício (90000) | Primeiro (90001)",
+            "90002": "Tema Fictício (90000) | Segundo (90002)",
+        }
+    )
+    server.subject_nodes.add("90000")
+    server.subject_page_size = 2
+    writes = server.writes()
+    args = ["options", "--portal", "trf5-1g", "--run", str(run_dir), "--assunto", "Tema Fictício"]
+    assert generic.main(args) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first == {
+        "busca": "Tema Fictício",
+        "pagina": 1,
+        "total": 3,
+        "resultados": [{"codigo": "90001", "nome": "Primeiro", "caminho": server.subjects["90001"]}],
+    }
+    assert generic.main([*args, "--page", "2"]) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert second == {
+        "busca": "Tema Fictício",
+        "pagina": 2,
+        "total": 3,
+        "resultados": [{"codigo": "90002", "nome": "Segundo", "caminho": server.subjects["90002"]}],
+    }
+    assert server.writes() == writes
+
+    payload_path = run_dir / "payload.json"
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    payload["subjects"].append({"search": second["busca"], "code": "90002", "name": "Segundo"})
+    payload_path.write_text(json.dumps(payload), encoding="utf-8")
+    run.run_stage("subject", **paths)
+    assert server.drafts["9001"].subjects == ["11946", "90002"]
+
+
+def test_cli_subject_options_requires_a_bound_run_of_the_portal(server, run_dir, monkeypatch, capsys):
+    monkeypatch.setattr(run, "prepare_cli", lambda: None)
+    args = ["options", "--portal", "trf5-1g", "--assunto", "Tema Fictício"]
+    with pytest.raises(SystemExit):
+        generic.main(args)
+    assert "--assunto exige --run" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        generic.main([*args, "--run", str(run_dir)])
+    assert "precisa ter um rascunho vinculado" in capsys.readouterr().err
+    assert server.requests == []
+
+
 @pytest.mark.parametrize(("command", "stage"), [("create-fill", "create-fill"), ("verify", "status-check")])
 def test_cli_writes_the_payload_and_runs_the_stage_of_the_run(pdfs, monkeypatch, capsys, command, stage):
     calls = []

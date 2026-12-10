@@ -126,6 +126,8 @@ class FakePortal:
         self.remove_posts: list[dict] = []  # firstResult/page/position of each Remover received
         self.document_extra_rows = ""  # raw <tr> rows added to the Informativo grid
         self.subject_extra_rows = ""  # raw <tr> rows added to the draft's subject grid
+        self.subject_nodes: set[str] = set()
+        self.subject_page_size = 50
         self.digest_is_sha1 = False  # numeroDocumento = SHA-1 of the bytes (a meaning not confirmed on TRF5)
         self.invalid_rows: list[str] = []  # a row save whose file name has one of these answers 200 with an error, once
         # (name, cpf, "OAB UF123"): the lawyer whose A1 logged in, whom PJe adds to the active pole with the author
@@ -481,13 +483,14 @@ class FakeSession:
             found = [
                 (c, p) for c, p in self.server.subjects.items() if term in p.casefold() and c not in self.draft.subjects
             ]
+            size = self.server.subject_page_size
+            offset = (self.ctx["page"] - 1) * size
             results = (
                 '<form id="r_processoAssuntoListForm"><input type="hidden" name="r_processoAssuntoListForm" '
                 'value="r_processoAssuntoListForm"/><table id="r_processoAssuntoListList">'
                 + "".join(
-                    f'<tr><td><a onclick="{a4j("act:w_subject_add:" + code, "r_processoAssuntoListForm")}">+</a></td>'
-                    f"<td>{code}</td><td>{path}</td><td>Não</td></tr>"
-                    for code, path in found
+                    f"<tr><td>{self._subject_action(code)}</td><td>{code}</td><td>{path}</td><td>Não</td></tr>"
+                    for code, path in found[offset : offset + size]
                 )
                 + f"</table><span>{len(found)} resultados encontrados</span></form>"
             )
@@ -500,8 +503,19 @@ class FakeSession:
             f"</form>{results}"
         )
 
+    def _subject_action(self, code):
+        if code in self.server.subject_nodes:
+            return ""
+        return f'<a onclick="{a4j("act:w_subject_add:" + code, "r_processoAssuntoListForm")}">+</a>'
+
     def r_subject_search(self, url, fields, files, action):
-        self.modal, self.ctx = "subject_results", {"term": fields["r_processoAssuntoListSearchForm:assuntoCompleto"]}
+        self.modal, self.ctx = (
+            "subject_results",
+            {
+                "term": fields["r_processoAssuntoListSearchForm:assuntoCompleto"],
+                "page": int(fields["r_processoAssuntoListSearchForm:page"]),
+            },
+        )
         return self._page(url)
 
     def w_subject_add(self, url, fields, files, action):

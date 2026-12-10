@@ -50,7 +50,8 @@ def test_trf5_guide_points_to_the_complete_labels_for_dependent_classification()
 
 def test_trf5_guide_explains_how_to_confirm_subjects_and_the_attorney_limit():
     guide = render_guide(catalog.build_catalog("trf5-1g"))
-    assert "que `busca` retorna uma linha com o `codigo` CNJ e o `nome`" in guide
+    assert "Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`" in guide
+    assert "Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ." in guide
     assert "um ADVOGADO do autor por pedido" in guide
     assert "confere o CNPJ e o papel associados no polo correspondente" in guide
 

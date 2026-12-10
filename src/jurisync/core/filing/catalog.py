@@ -277,6 +277,14 @@ def _request_format(catalog: PortalCatalog) -> list[str]:
         "o id da tabela sem o prefixo:",
         "",
         "- `processo.k` é a chave `k` de `processo`;",
+        *(
+            [
+                "- Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`",
+                "  da linha selecionável. Copie o texto consultado em `busca`. Nunca presuma o código CNJ.",
+            ]
+            if catalog.field("processo.assuntos")
+            else []
+        ),
         "- `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`",
         "  em cada item de `representantes` (lista) da parte;",
         "- `documento.k` é a chave `k` de cada item de `documentos`.",
