@@ -7,7 +7,7 @@ projeção. As tools operam no sistema de gestão do escritório e não registra
 ## Leituras
 
 Em `juridiq_read_records` e `juridiq_read_finance`, escolha o `resource` e passe `id` para o detalhe ou para indicar
-o registro pai de uma coleção. `juridiq_record_fields` lista os filtros aceitos e os campos obrigatórios de cada recurso.
+o registro pai de uma coleção. `juridiq_get_record_fields` lista os filtros aceitos e os campos obrigatórios de cada recurso.
 Reutilize os argumentos originais e aplique as substituições em `next` para ler mais. `textOffset` percorre o JSON serializado
 de um registro ou página grande. Concatene os trechos de `text` na ordem em que foram devolvidos.
 
@@ -22,9 +22,9 @@ de um registro ou página grande. Concatene os trechos de `text` na ordem em que
 | `monitoring_queue`, `monitoring_issues` | `GET /lawSuit/v2/monitoring/queue`, `/lawSuit/v2/monitoring/issues` | Filtrar por número ou status. A fila inclui todos os processos monitorados. A paginação por `offset` é local. |
 | `subtasks`, `task_fields` | `GET /task/{id}`, `/task-custom-fields/` | Ler subtarefas pelo ID da tarefa e encontrar IDs de campos. |
 | `board_tree`, `archived_board_tree`, `board_folders`, `task_board` | `GET /task-board/show-folder-board-column`, `/show-archived-folder-board-column`, `/list-folders` sob o mesmo prefixo, `POST /task-board/list-column-with-tasks-by-board` | Consultar estrutura, arquivados e tarefas por quadro. O POST de consulta funciona com escritas desativadas. |
-| `timesheets`, `juridiq_download` com `timesheet_report` | `GET /time-sheet/`, `/time-sheet/{id}`, `/time-sheet/report` | Ler apontamentos e gerar Excel ou PDF como artefato. |
+| `timesheets`, `juridiq_download_artifact` com `timesheet_report` | `GET /time-sheet/`, `/time-sheet/{id}`, `/time-sheet/report` | Ler apontamentos e gerar Excel ou PDF como artefato. |
 | `workflows`, `workflow_catalog`, `workflow_states`, `workflow_state_options`, `workflow_instances`, `workflow_pending` | `GET /workflow/`, `/{id}`, `/catalog`, `/states`, `/states/options`, `/instances`, `/instances/{id}`, `/pending` sob o mesmo prefixo | Consultar definições, passos, instâncias e pendências. Sem filtro de status, a lista de instâncias mostra as ativas. |
-| `signatures`, `signature_count`, `signature_history`, `signature_batches`, `juridiq_download` com `signed_document` | `GET /signature/`, `/{id}`, `/count`, `/history/{id}`, `/batch`, `/download/{documentKey}` sob o mesmo prefixo | Consultar status, histórico e PDF assinado como artefato. O conector resolve a chave do documento a partir do ID. |
+| `signatures`, `signature_count`, `signature_history`, `signature_batches`, `juridiq_download_artifact` com `signed_document` | `GET /signature/`, `/{id}`, `/count`, `/history/{id}`, `/batch`, `/download/{documentKey}` sob o mesmo prefixo | Consultar status, histórico e PDF assinado como artefato. O conector resolve a chave do documento a partir do ID. |
 | `consulting`, `funnels`, `consulting_columns`, `consulting_fields` | `GET /consulting/`, `/funnels/`, `/consulting-columns/` e seus detalhes, `/consulting-custom-fields/` | Consultar atendimentos, etapas e campos. A lista de colunas devolve a configuração leve. |
 | `transactions`, `accounts_payable`, `balance`, `installments`, `payments` | `GET /financial/transactions`, `/{id}`, `/balance`, `/{id}/installments`, `/{id}/payments` sob o mesmo prefixo | `accounts_payable` seleciona despesas pendentes. Na listagem use `transactionId`. |
 | `bills`, `categories`, `cost_centers`, `partners`, `bank_accounts` | `GET /financial/bills`, `/categories`, `/cost-centers`, `/partners`, `/bank-accounts` sob o mesmo prefixo, com detalhe em carteiras, categorias e parceiros | Consultar carteiras financeiras, centros de custo e contas bancárias. |

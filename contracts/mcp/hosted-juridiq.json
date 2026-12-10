@@ -173,7 +173,8 @@
         ],
         "type": "object"
       },
-      "name": "juridiq_create_file_folder"
+      "name": "juridiq_create_file_folder",
+      "title": "Create Juridiq file folder"
     },
     {
       "annotations": {
@@ -813,7 +814,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create one record. See juridiq_record_fields. Parent for comments, subtasks, movements, payments and consulting notes. Wiki comments may notify participants. A task timesheet starts its timer. Workflows are paused.",
+      "description": "Create one record. See juridiq_get_record_fields. Parent for comments, subtasks, movements, payments and consulting notes. Wiki comments may notify participants. A task timesheet starts its timer. Workflows are paused.",
       "inputSchema": {
         "properties": {
           "parentId": {
@@ -872,7 +873,8 @@
         ],
         "type": "object"
       },
-      "name": "juridiq_create_record"
+      "name": "juridiq_create_record",
+      "title": "Create Juridiq record"
     },
     {
       "annotations": {
@@ -1636,7 +1638,8 @@
         ],
         "type": "object"
       },
-      "name": "juridiq_delete_file"
+      "name": "juridiq_delete_file",
+      "title": "Delete Juridiq file"
     },
     {
       "annotations": {
@@ -1767,7 +1770,8 @@
         ],
         "type": "object"
       },
-      "name": "juridiq_delete_record"
+      "name": "juridiq_delete_record",
+      "title": "Delete Juridiq record"
     },
     {
       "annotations": {
@@ -1933,7 +1937,7 @@
         ],
         "type": "object"
       },
-      "name": "juridiq_download",
+      "name": "juridiq_download_artifact",
       "outputSchema": {
         "properties": {
           "expiresAt": {
@@ -1978,7 +1982,8 @@
         ],
         "title": "JuridiqArtifact",
         "type": "object"
-      }
+      },
+      "title": "Download Juridiq artifact"
     },
     {
       "annotations": {
@@ -2048,6 +2053,28 @@
       },
       "name": "juridiq_get_publicacao",
       "title": "Get Juridiq publication"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "List supported filters and write fields for a resource. Use the resource name from the tool schema.",
+      "inputSchema": {
+        "properties": {
+          "resource": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource"
+        ],
+        "type": "object"
+      },
+      "name": "juridiq_get_record_fields",
+      "title": "Get Juridiq record fields"
     },
     {
       "annotations": {
@@ -2525,7 +2552,8 @@
         },
         "title": "JuridiqRead",
         "type": "object"
-      }
+      },
+      "title": "List Juridiq files"
     },
     {
       "annotations": {
@@ -3697,7 +3725,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Read finance. accounts_payable lists unpaid expenses; bills are wallets. Use id for detail, payments, installments and statements. Use juridiq_record_fields for filters. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
+      "description": "Read finance. accounts_payable lists unpaid expenses; bills are wallets. Use id for detail, payments, installments and statements. Use juridiq_get_record_fields for filters. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
       "inputSchema": {
         "$defs": {
           "Filters": {
@@ -3886,7 +3914,8 @@
         },
         "title": "JuridiqRead",
         "type": "object"
-      }
+      },
+      "title": "Read Juridiq finance"
     },
     {
       "annotations": {
@@ -3895,7 +3924,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Read people, wiki, hearings, movements, monitoring, catalogs, tasks, workflows, signatures or consulting. Give id for detail or the parent of comments, subtasks and boards. Use juridiq_record_fields for filters. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
+      "description": "Read people, wiki, hearings, movements, monitoring, catalogs, tasks, workflows, signatures or consulting. Give id for detail or the parent of comments, subtasks and boards. Use juridiq_get_record_fields for filters. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
       "inputSchema": {
         "$defs": {
           "Filters": {
@@ -4103,28 +4132,8 @@
         },
         "title": "JuridiqRead",
         "type": "object"
-      }
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true,
-        "readOnlyHint": true
       },
-      "description": "List supported filters and write fields for a resource. Use the resource name from the tool schema.",
-      "inputSchema": {
-        "properties": {
-          "resource": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "resource"
-        ],
-        "type": "object"
-      },
-      "name": "juridiq_record_fields"
+      "title": "Read Juridiq records"
     },
     {
       "annotations": {
@@ -4801,7 +4810,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Update one record, move a task_card, or post/reverse a transaction_settlement. See juridiq_record_fields. Wiki requires the version read with the note. For manual_movement use its movementUid and the lawsuit as parentId.",
+      "description": "Update one record, move a task_card, or post/reverse a transaction_settlement. See juridiq_get_record_fields. Wiki requires the version read with the note. For manual_movement use its movementUid and the lawsuit as parentId.",
       "inputSchema": {
         "properties": {
           "id": {
@@ -4867,7 +4876,8 @@
         ],
         "type": "object"
       },
-      "name": "juridiq_update_record"
+      "name": "juridiq_update_record",
+      "title": "Update Juridiq record"
     },
     {
       "annotations": {
@@ -5693,7 +5703,8 @@
         ],
         "type": "object"
       },
-      "name": "juridiq_upload_person_file"
+      "name": "juridiq_upload_person_file",
+      "title": "Upload Juridiq person file"
     }
   ]
 }

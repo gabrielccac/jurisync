@@ -216,7 +216,7 @@ FINANCE_READS = {
 def validate_fields(value: dict[str, Any], fields: str, required: str = "") -> None:
     unknown = sorted(set(value) - set(fields.split()))
     if unknown:
-        raise ValueError(f"Unsupported fields: {', '.join(unknown)}. Check juridiq_record_fields.")
+        raise ValueError(f"Unsupported fields: {', '.join(unknown)}. Check juridiq_get_record_fields.")
     missing = [name for name in required.split() if value.get(name) in (None, "", [])]
     if missing:
         raise ValueError(f"Required fields: {', '.join(missing)}.")

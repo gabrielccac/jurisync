@@ -35,8 +35,8 @@ def register(
 ) -> None:
     store = ArtifactStore()
 
-    @server.tool(annotations=READ_ONLY)
-    def juridiq_record_fields(resource: str) -> dict[str, Any]:
+    @server.tool(title="Get Juridiq record fields", annotations=READ_ONLY)
+    def juridiq_get_record_fields(resource: str) -> dict[str, Any]:
         """List supported filters and write fields for a resource. Use the resource name from the tool schema."""
 
         def describe() -> dict[str, Any]:
@@ -71,11 +71,12 @@ def register(
         return call(describe)
 
     @server.tool(
+        title="Read Juridiq records",
         annotations=READ_ONLY,
         description=(
             "Read people, wiki, hearings, movements, monitoring, catalogs, tasks, workflows, signatures or consulting. "
             "Give id for detail or the parent of comments, subtasks and boards. "
-            "Use juridiq_record_fields for filters. " + CONTINUE
+            "Use juridiq_get_record_fields for filters. " + CONTINUE
         ),
     )
     def juridiq_read_records(
@@ -103,10 +104,11 @@ def register(
             )
 
     @server.tool(
+        title="Read Juridiq finance",
         annotations=READ_ONLY,
         description=(
             "Read finance. accounts_payable lists unpaid expenses; bills are wallets. Use id for detail, "
-            "payments, installments and statements. Use juridiq_record_fields for filters. " + CONTINUE
+            "payments, installments and statements. Use juridiq_get_record_fields for filters. " + CONTINUE
         ),
     )
     def juridiq_read_finance(
@@ -134,6 +136,7 @@ def register(
             )
 
     @server.tool(
+        title="List Juridiq files",
         annotations=READ_ONLY,
         description=(
             "List files or folders for a person or lawsuit. For deletion or a parent node use nodes=true, "
@@ -169,8 +172,8 @@ def register(
                 text_offset=textOffset,
             )
 
-    @server.tool(annotations=READ_ONLY)
-    def juridiq_download(
+    @server.tool(title="Download Juridiq artifact", annotations=READ_ONLY)
+    def juridiq_download_artifact(
         resource: Literal["timesheet_report", "signed_document"],
         format: Literal["excel", "pdf"] = "excel",
         id: UUID | None = None,
@@ -183,28 +186,28 @@ def register(
     if not allow_writes:
         return
 
-    @server.tool(annotations=WRITE)
+    @server.tool(title="Create Juridiq record", annotations=WRITE)
     def juridiq_create_record(
         resource: CreateResource,
         payload: dict[str, Any],
         parentId: UUID | None = None,
     ) -> dict[str, Any]:
-        """Create one record. See juridiq_record_fields. Parent for comments, subtasks, movements, payments and consulting notes. Wiki comments may notify participants. A task timesheet starts its timer. Workflows are paused."""
+        """Create one record. See juridiq_get_record_fields. Parent for comments, subtasks, movements, payments and consulting notes. Wiki comments may notify participants. A task timesheet starts its timer. Workflows are paused."""
         return call(lambda: writes.mutate(api, "create", resource, None, str(parentId) if parentId else None, payload))
 
-    @server.tool(annotations=DESTRUCTIVE)
+    @server.tool(title="Update Juridiq record", annotations=DESTRUCTIVE)
     def juridiq_update_record(
         resource: UpdateResource,
         id: UUID,
         payload: dict[str, Any],
         parentId: UUID | None = None,
     ) -> dict[str, Any]:
-        """Update one record, move a task_card, or post/reverse a transaction_settlement. See juridiq_record_fields. Wiki requires the version read with the note. For manual_movement use its movementUid and the lawsuit as parentId."""
+        """Update one record, move a task_card, or post/reverse a transaction_settlement. See juridiq_get_record_fields. Wiki requires the version read with the note. For manual_movement use its movementUid and the lawsuit as parentId."""
         return call(
             lambda: writes.mutate(api, "update", resource, str(id), str(parentId) if parentId else None, payload)
         )
 
-    @server.tool(annotations=DESTRUCTIVE)
+    @server.tool(title="Delete Juridiq record", annotations=DESTRUCTIVE)
     def juridiq_delete_record(
         resource: DeleteResource,
         id: UUID,
@@ -229,12 +232,12 @@ def register(
 
         return call(run)
 
-    @server.tool(annotations=WRITE)
+    @server.tool(title="Upload Juridiq person file", annotations=WRITE)
     def juridiq_upload_person_file(personId: UUID, artifactId: str, folderId: UUID | None = None) -> dict[str, Any]:
         """Upload an existing tenant artifact (up to 10 MB) to a person's files. Pass folderId to upload into a folder."""
         return call(lambda: files.upload(api, str(personId), artifactId, str(folderId) if folderId else None, store))
 
-    @server.tool(annotations=WRITE)
+    @server.tool(title="Create Juridiq file folder", annotations=WRITE)
     def juridiq_create_file_folder(
         entity: files.Entity,
         id: UUID,
@@ -246,7 +249,7 @@ def register(
             lambda: files.create_folder(api, entity, str(id), name, str(parentNodeId) if parentNodeId else None)
         )
 
-    @server.tool(annotations=DESTRUCTIVE)
+    @server.tool(title="Delete Juridiq file", annotations=DESTRUCTIVE)
     def juridiq_delete_file(
         entity: files.Entity,
         id: UUID,
