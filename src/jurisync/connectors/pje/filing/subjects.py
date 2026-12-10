@@ -90,11 +90,12 @@ class SubjectsStep:
         if not term.strip() or page < 1:
             raise InputError("Informe um texto de busca e uma página maior ou igual a 1.")
         html = self._query(self.t.open_tab(draft, TAB), term.strip(), page)
-        choices, _, total = _choices(html)
+        choices, row_count, total = _choices(html)
         return {
             "search": term.strip(),
             "page": page,
             "total": total,
+            "rows": row_count,
             "results": [
                 {"code": choice.code, "name": choice.name, "path": choice.path, "complementary": choice.complementary}
                 for choice in choices

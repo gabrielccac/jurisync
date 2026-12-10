@@ -47,6 +47,33 @@ class Truncated(TypedDict):
     nextOffset: NotRequired[int]
 
 
+class FilingGuide(TypedDict):
+    portal: str
+    text: str
+    truncated: NotRequired[Truncated]
+
+
+class FilingOption(TypedDict):
+    campo: str
+    rotulo: str
+
+
+class FilingOptionsPage(Listing[FilingOption]):
+    """One page of filing option labels."""
+
+
+class FilingSubject(TypedDict):
+    codigo: str
+    nome: str
+    caminho: str
+    complementar: bool
+
+
+class FilingSubjectPage(Listing[FilingSubject]):
+    busca: str
+    pagina: int
+
+
 class Party(TypedDict):
     pole: Literal["active", "passive", "other"]
     role: str | None

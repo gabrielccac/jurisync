@@ -1,0 +1,28 @@
+{
+  "properties": {
+    "caminho": {
+      "title": "Caminho",
+      "type": "string"
+    },
+    "codigo": {
+      "title": "Codigo",
+      "type": "string"
+    },
+    "complementar": {
+      "title": "Complementar",
+      "type": "boolean"
+    },
+    "nome": {
+      "title": "Nome",
+      "type": "string"
+    }
+  },
+  "required": [
+    "codigo",
+    "nome",
+    "caminho",
+    "complementar"
+  ],
+  "title": "FilingSubject",
+  "type": "object"
+}

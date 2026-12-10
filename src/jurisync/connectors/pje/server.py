@@ -19,6 +19,8 @@ from jurisync.connectors.pje.acervo import read_acervo
 from jurisync.connectors.pje.audiencias import read_pauta
 from jurisync.connectors.pje.auth.sessions import auth_method, is_authenticated
 from jurisync.connectors.pje.filing import diagnostics as filing_diagnostics
+from jurisync.connectors.pje.filing import run as filing_run
+from jurisync.connectors.pje.filing.generic import catalog_of
 from jurisync.connectors.pje.filing.local import CreationAmbiguous
 from jurisync.connectors.pje.inbox import bucket_situation, read_counters, read_inbox
 from jurisync.connectors.pje.parsers import iso_pt, parties_of_sides, party_entries
@@ -31,8 +33,10 @@ from jurisync.connectors.pje.process import (
 )
 from jurisync.connectors.pje.push import read_push
 from jurisync.core import a3, calls, certificate, ciencia, credentials, errors, handoff, intimacao, remoteid
+from jurisync.core.contracts import FilingGuide, FilingOption, FilingOptionsPage, FilingSubject, FilingSubjectPage
 from jurisync.core.documents import validate_document_ids
-from jurisync.core.errors import InputError, JurisyncError, NotFound, NotSupported, WritesDisabled
+from jurisync.core.errors import InputError, JurisyncError, NotFound, NotSupported, PortalError, WritesDisabled
+from jurisync.core.filing.catalog import render_guide
 from jurisync.core.mcp import (
     DESTRUCTIVE,
     MAY_GIVE_CIENCIA,
@@ -49,6 +53,7 @@ from jurisync.core.redaction import mask_email
 from jurisync.core.responses import (
     BUDGET,
     ENVELOPE,
+    MARGIN,
     TEXT_BUDGET,
     camel,
     compact,
@@ -812,6 +817,100 @@ def create_server():
         for item in result.get("items") or []:
             item["parties"] = parties_of_sides(item.get("partes"))
         return _pauta_envelope(result, maxPages, offset)
+
+    @server.tool(
+        name="pje_get_filing_guide",
+        title="Get the PJe initial filing guide",
+        description="Read the portal's generated initial filing guide as Markdown. Use truncated.nextOffset to continue.",
+        annotations=READ_ONLY,
+    )
+    def get_filing_guide(
+        portal: DraftPortal,
+        offset: Annotated[int, Field(ge=0, description="Characters to skip, from truncated.nextOffset.")] = 0,
+    ) -> FilingGuide:
+        with tool_errors("PJe"):
+            answer: dict[str, Any] = {"portal": portal, "text": render_guide(catalog_of(portal))}
+            fit_texts([answer], offset=offset, budget=BUDGET // 2 - MARGIN)
+            return FilingGuide(**answer)
+
+    @server.tool(
+        name="pje_list_filing_options",
+        title="List PJe initial filing options",
+        description=(
+            "Read the portal's current jurisdictions for a matéria and classes for a selected jurisdiction. "
+            "A linked local run also gives priorities, document types of the main petition, and other party roles "
+            "from its draft. Copy the rotulo for each campo. " + ENVELOPE
+        ),
+        annotations=READ_ONLY,
+    )
+    def list_filing_options(
+        portal: DraftPortal,
+        materia: Annotated[str, Field(min_length=1, max_length=200, description="Matéria (area of law).")],
+        jurisdicao: Annotated[
+            str | None, Field(min_length=1, max_length=200, description="Jurisdiction for listing its classes.")
+        ] = None,
+        runId: RunId | None = None,
+        offset: Annotated[int, Field(ge=0, description="Items to skip, from next.offset.")] = 0,
+    ) -> FilingOptionsPage:
+        with tool_errors("PJe"):
+            directory = run_directory(runId) if runId is not None else None
+            options = filing_run.filing_options(portal, materia, jurisdicao, directory, sessions=sessions.session)
+            items = [FilingOption(campo=field, rotulo=label) for field, labels in options.items() for label in labels]
+            shown = slice_budget(items, offset=offset)
+            end = offset + len(shown)
+            answer = FilingOptionsPage(
+                items=shown, returned=len(shown), total=len(items), next={"offset": end} if end < len(items) else None
+            )
+            if len(compact(answer)) > BUDGET:
+                raise PortalError("O PJe retornou um rótulo acima do limite da resposta.")
+            return answer
+
+    @server.tool(
+        name="pje_search_filing_subjects",
+        title="Search selectable PJe filing assuntos",
+        description=(
+            "Search selectable assuntos in a linked draft of this portal and office using its local runId. "
+            "Copy codigo and nome from the same row. PJe omits assuntos already associated with this draft. "
+            "The total is PJe's count before filtering selectable rows. Refine searches that span more than 50 pages. "
+            + ENVELOPE
+        ),
+        annotations=READ_ONLY,
+    )
+    def search_filing_subjects(
+        portal: DraftPortal,
+        runId: RunId,
+        search: Annotated[str, Field(min_length=1, max_length=200, description="Assunto text to search in PJe.")],
+        page: Annotated[int, Field(ge=1, le=MAX_LIST_PAGES, description="PJe results page, from next.page.")] = 1,
+        offset: Annotated[int, Field(ge=0, description="Items to skip on this page, from next.offset.")] = 0,
+        rowsBeforePage: Annotated[
+            int, Field(ge=0, description="Portal rows on earlier pages, from next.rowsBeforePage.")
+        ] = 0,
+    ) -> FilingSubjectPage:
+        with tool_errors("PJe"):
+            result = filing_run.filing_subject_options(
+                portal, run_directory(runId), search, page, sessions=sessions.session
+            )
+            items = [
+                FilingSubject(
+                    codigo=row["code"], nome=row["name"], caminho=row["path"], complementar=row["complementary"]
+                )
+                for row in result["results"]
+            ]
+            shown = slice_budget(items, offset=offset, reserve=len(compact(result["search"])))
+            end = offset + len(shown)
+            total, rows = result["total"], result["rows"]
+            seen = rowsBeforePage + rows
+            more: dict[str, object] | None = None
+            if end < len(items):
+                more = {"offset": end}
+            elif page < MAX_LIST_PAGES and rows and (total is None or seen < total):
+                more = {"page": page + 1, "offset": 0, "rowsBeforePage": seen}
+            answer = FilingSubjectPage(
+                items=shown, returned=len(shown), total=total, next=more, busca=result["search"], pagina=page
+            )
+            if len(compact(answer)) > BUDGET:
+                raise PortalError("O PJe retornou um assunto acima do limite da resposta.")
+            return answer
 
     @server.tool(
         name="pje_get_draft",

@@ -632,7 +632,14 @@ def test_a_local_server_offers_and_logs_in_only_where_the_account_has_a_login(mo
         # The draft tools take only the portals with a filing profile that the office has (TRF1 and TRF5 1G here).
         drafts = {
             name: schema.pop(name)
-            for name in ("pje_search_pending_drafts", "pje_delete_draft", "pje_create_draft_handoff")
+            for name in (
+                "pje_search_pending_drafts",
+                "pje_delete_draft",
+                "pje_create_draft_handoff",
+                "pje_get_filing_guide",
+                "pje_list_filing_options",
+                "pje_search_filing_subjects",
+            )
         }
         assert all(
             set(field.get("enum") or [field.get("const")]) == {"trf1-1g", "trf5-1g"} for field in drafts.values()
