@@ -361,6 +361,12 @@ class KzFilingApi:
     def remove(self, drafts: list[int]) -> None:
         self.call("PATCH", "/processos/naoprotocolados/remover", body=drafts, label="PJe remover rascunho")
 
+    def remove_attachments(self, draft: str, documents: list[int]) -> None:
+        self.call("PATCH", f"/processos/id/{draft}/documentos", body=documents, label="PJe remover anexos da minuta")
+
+    def remove_main_document(self, draft: str, document: int) -> None:
+        self.call("DELETE", f"/processos/id/{draft}/documentos/id/{document}", label="PJe remover minuta")
+
 
 def _claims(token: str) -> dict[str, Any]:
     try:

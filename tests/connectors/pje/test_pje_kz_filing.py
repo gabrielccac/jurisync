@@ -192,6 +192,22 @@ def test_delete_removes_the_runs_draft_and_confirms(files):
     assert checkpoint["status"] == "deleted"
 
 
+@pytest.mark.parametrize("signed", [False, True])
+def test_delete_cleans_draft_documents_only_when_unsigned(files, signed):
+    portal = FakeKz(draft_requires_document_cleanup=True)
+    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    portal.drafts[DRAFT_ID]["documents"][0]["assinado"] = signed
+    start = len(portal.writes())
+    if signed:
+        with pytest.raises(InputError, match="sem assinatura"):
+            kz_run.delete(str(files / "run"), None, None, login=login_of(portal))
+        assert DRAFT_ID in portal.drafts and len(portal.writes()) == start + 1
+    else:
+        assert kz_run.delete(str(files / "run"), None, None, login=login_of(portal))["deleted"]
+        assert DRAFT_ID not in portal.drafts
+        assert [method for method, _ in portal.writes()[start:]] == ["PATCH", "PATCH", "DELETE", "PATCH"]
+
+
 def test_delete_refuses_another_portal_and_a_foreign_draft_id(files):
     portal = FakeKz()
     kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))

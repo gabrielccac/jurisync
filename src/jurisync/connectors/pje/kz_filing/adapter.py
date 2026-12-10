@@ -21,7 +21,7 @@ from typing import Any, Protocol
 from jurisync.connectors.pje.filing.local import CheckpointContext
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
 from jurisync.connectors.pje.kz_filing.plan import PHASES, Document, KzPlan, Person, digits, plan_from_spec
-from jurisync.core.errors import InputError, PortalError
+from jurisync.core.errors import InputError, PortalError, PortalUnavailable
 from jurisync.core.filing import (
     ArtifactRef,
     FilingCapabilities,
@@ -605,6 +605,27 @@ class KzFilingAdapter:
 
     # -- deletion ------------------------------------------------------------------------------------------------
 
+    def _remove_unsigned_minute(self, draft: str) -> None:
+        process = self.api.process(draft)
+        if str(process.get("id")) != draft or process.get("numero") or process.get("numeroProcesso"):
+            raise InputError("A remoção de documentos exige um rascunho em Não Protocolados.")
+        main = self.api.main_draft_document(draft)
+        if not main or not isinstance(main.get("id"), int) or main.get("assinado") is not False:
+            raise InputError("O PJe recusou a exclusão e não há uma minuta sem assinatura para remover.")
+        documents = self.api.documents(draft) + (main.get("anexos") or [])
+        attachments = [row for row in documents if row.get("id") != main["id"] and row.get("ativo", True) is not False]
+        if any(
+            row.get("idDocumentoPrincipal") != main["id"]
+            or not isinstance(row.get("id"), int)
+            or row.get("assinado") is not False
+            for row in attachments
+        ):
+            raise InputError("O rascunho tem documentos além dos anexos sem assinatura da minuta.")
+        ids = sorted({row["id"] for row in attachments})
+        if ids:
+            self.api.remove_attachments(draft, ids)
+        self.api.remove_main_document(draft, main["id"])
+
     def delete(self, draft: str) -> dict[str, Any]:
         """Remove a draft from Não Protocolados and confirm it is no longer listed. A process with a number (filed) is
         refused before anything is sent."""
@@ -615,7 +636,13 @@ class KzFilingAdapter:
             process = self.api.process(draft)  # NotFound when there is no such draft
             if not isinstance(process, dict) or process.get("numero") or process.get("numeroProcesso"):
                 raise InputError("Este processo não é um rascunho não protocolado; nada foi removido.")
-        self.api.remove([int(draft)])
+        try:
+            self.api.remove([int(draft)])
+        except PortalUnavailable as error:
+            if "ARQ-028" not in str(error) or not listed or not self.api.pending(draft):
+                raise
+            self._remove_unsigned_minute(draft)
+            self.api.remove([int(draft)])
         if self.api.pending(draft):
             raise PortalError(
                 "O PJe aceitou a remoção, mas o rascunho continua em Não Protocolados.",

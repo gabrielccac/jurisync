@@ -58,6 +58,7 @@ class FakeKz:
 
     author_registered: bool = True
     auto_lawyer: bool = False  # PJe adds the logged-in lawyer by itself when the reclamante is included
+    draft_requires_document_cleanup: bool = False
     fail: dict[str, int] = field(default_factory=dict)  # "METHOD path-regex" -> status, once
     drafts: dict[int, dict] = field(default_factory=dict)
     calls: list[tuple[str, str, Any, dict]] = field(default_factory=list)
@@ -133,8 +134,24 @@ class FakeKz:
         if method == "PATCH" and path == "/processos/naoprotocolados/remover":
             assert isinstance(body, list)
             for draft in body:
+                if self.draft_requires_document_cleanup and self.drafts.get(draft, {}).get("main"):
+                    return Response(500, {"codigoErro": "ARQ-028", "mensagem": "O PJe recusou excluir a minuta."})
                 self.drafts.pop(draft, None)
             return Response(200, text="")
+        match = re.fullmatch(r"/processos/id/(\d+)/documentos", path)
+        if method == "PATCH" and match:
+            draft = self.drafts[int(match[1])]
+            for doc in draft["documents"]:
+                if doc["id"] in body:
+                    doc["ativo"] = False
+            return Response(200, {})
+        match = re.fullmatch(r"/processos/id/(\d+)/documentos/id/(\d+)", path)
+        if method == "DELETE" and match:
+            draft = self.drafts[int(match[1])]
+            assert draft["main"]["id"] == int(match[2])
+            assert not any(doc["ativo"] for doc in draft["documents"])
+            draft["main"] = None
+            return Response(200, {})
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
 
     def get(self, path: str, params: dict) -> Response:
@@ -263,6 +280,7 @@ class FakeKz:
                 "idTipoDocumento": body["idTipo"],
                 "titulo": body["titulo"],
                 "tamanho": len(content),
+                "assinado": False,
             }
             return Response(200, draft["main"])
         if rest == "documentos/":
@@ -276,6 +294,7 @@ class FakeKz:
                 "titulo": body["titulo"],
                 "tamanho": len(content),
                 "ativo": True,
+                "assinado": False,
             }
             draft["documents"].append(row)
             return Response(200, row)
@@ -314,6 +333,9 @@ class FakeSession:
 
     def patch(self, url: str, **options: Any) -> Response:
         return self._call("PATCH", url, **options)
+
+    def delete(self, url: str, **options: Any) -> Response:
+        return self._call("DELETE", url, **options)
 
     def close(self) -> None:
         self.closed = True
