@@ -6,13 +6,17 @@ a new field of a known kind needs only its map entry. The value is set, the form
 button pressed; the field then counts only if a new read of the tab shows the value (``read_flat``).
 """
 
+import re
 import unicodedata
+from datetime import date
 
 from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.catalog import FIELD_BY_ID, Flat
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
+from jurisync.core.errors import InputError
+from jurisync.core.filing.request import label_matches
 
 
 def flat_of(field_id: str) -> Flat:
@@ -28,6 +32,7 @@ def _controls(soup: BeautifulSoup | Tag, flat: Flat) -> list[Tag]:
         node
         for node in soup.find_all(["input", "select", "textarea"])
         if str(node.get("name") or "").startswith(f"{flat.form}:")
+        and str(node.get("type") or "") != "hidden"
         and (
             str(node.get("name")) == f"{flat.form}:{flat.control}" or str(node.get("name")).endswith(f":{flat.control}")
         )
@@ -66,8 +71,12 @@ def _choices(soup: BeautifulSoup | Tag, nodes: list[Tag]) -> list[tuple[str, str
     """(value, label) of each option of a radio group or a select."""
     first = nodes[0]
     if first.name == "select":
-        return [(str(o.get("value")), o.get_text(" ", strip=True)) for o in first.find_all("option")]
-    return [(str(node.get("value")), _label(soup, node)) for node in nodes]
+        return [
+            (str(o.get("value")), o.get_text(" ", strip=True))
+            for o in first.find_all("option")
+            if o.get("value") not in (None, "", jsf.NO_SELECTION) and not o.has_attr("disabled")
+        ]
+    return [(str(node.get("value")), _label(soup, node)) for node in nodes if not node.has_attr("disabled")]
 
 
 def posted(soup: BeautifulSoup | Tag, nodes: list[Tag], value: bool | str) -> str:
@@ -75,17 +84,19 @@ def posted(soup: BeautifulSoup | Tag, nodes: list[Tag], value: bool | str) -> st
     is it (accents and case aside; a label that starts with it, when only one does). Free text is posted as given."""
     wanted = encoded(value)
     first = nodes[0]
+    if first.get("type") == "checkbox" and isinstance(value, bool):
+        return str(first.get("value") or "on") if value else "false"
     if first.name != "select" and str(first.get("type")) not in ("radio", "checkbox"):
         return wanted
     choices = _choices(soup, nodes)
     if any(option == wanted for option, _ in choices):
         return wanted
-    exact = [option for option, label in choices if _folded(label) == _folded(wanted)]
-    prefix = [option for option, label in choices if _folded(label).startswith(_folded(wanted))]
-    found = exact or (prefix if len(prefix) == 1 else [])
+    if isinstance(value, bool):
+        wanted = "Sim" if value else "Não"
+    found = label_matches([label for _, label in choices], wanted)
     if len(found) != 1:
         raise ValueError("The value is not one of the field's options in PJe")
-    return found[0]
+    return choices[found[0]][0]
 
 
 def read_flat(html: str, flat: Flat) -> tuple[str, str] | None:
@@ -96,11 +107,14 @@ def read_flat(html: str, flat: Flat) -> tuple[str, str] | None:
     if not nodes:
         return None
     first = nodes[0]
+    if first.get("type") == "checkbox":
+        checked = str(first.has_attr("checked")).lower()
+        return checked, checked
     if first.name == "input" and str(first.get("type")) == "radio":
         checked = [node for node in nodes if node.has_attr("checked")]
         return (str(checked[0].get("value")), _label(soup, checked[0])) if len(checked) == 1 else ("", "")
     if first.name == "select":
-        chosen = first.find("option", selected=True)
+        chosen = first.find("option", selected=True) or first.find("option")
         return (str(chosen.get("value")), chosen.get_text(" ", strip=True)) if isinstance(chosen, Tag) else ("", "")
     text = str(first.get("value") or first.get_text() or "")
     return text, text
@@ -113,6 +127,112 @@ def shows(html: str, flat: Flat, value: bool | str) -> bool:
         return False
     wanted = encoded(value)
     return found[0] == wanted or (bool(found[1]) and _folded(found[1]) == _folded(wanted))
+
+
+def matches_value(kind: str, actual: str, value: bool | str) -> bool:
+    wanted = encoded(value)
+    if kind in ("cpf", "cnpj", "cep"):
+        return re.sub(r"\D", "", actual) == re.sub(r"\D", "", wanted)
+    if kind == "date" and "/" in actual:
+        actual = "-".join(reversed(actual.split("/")))
+    if kind in ("choice", "boolean"):
+        if kind == "boolean" and isinstance(value, bool):
+            return _folded(actual) in (("true", "sim", "s") if value else ("false", "nao", "n"))
+        return _folded(actual) == _folded(wanted)
+    return " ".join(actual.split()) == " ".join(wanted.split())
+
+
+def bound_value(html: str, form: str, controls: tuple[str, ...]) -> tuple[str, str] | None:
+    for control in controls:
+        found = read_flat(html, Flat("", form, control, ""))
+        if found is not None:
+            return found
+    return None
+
+
+def bound_matches(html: str, form: str, controls: tuple[str, ...], kind: str, value: bool | str) -> bool:
+    shown = bound_value(html, form, controls)
+    return shown is not None and any(matches_value(kind, part, value) for part in shown)
+
+
+def ajax_form(element: Tag) -> str:
+    script = str(element.get("onchange") or element.get("onclick") or "")
+    form = re.search(r"A4J\.AJAX\.Submit\('([\w:]+)'", script)
+    if form is None:
+        raise RuntimeError("PJe did not identify the form for this Ajax action")
+    return form[1]
+
+
+def bound_input(
+    html: str, form: str, controls: tuple[str, ...], kind: str, value: bool | str, field_id: str
+) -> tuple[str, str, Tag]:
+    soup = BeautifulSoup(html, "html.parser")
+    for control in controls:
+        nodes = _controls(soup, Flat("", form, control, ""))
+        if not nodes:
+            continue
+        if kind == "date" and isinstance(value, str):
+            value = date.fromisoformat(value).strftime("%d/%m/%Y")
+        choice = posted(soup, nodes, value)
+        target = next((node for node in nodes if str(node.get("value")) == choice), nodes[0])
+        if target.has_attr("disabled") or target.has_attr("readonly"):
+            evidence = "disabled" if target.has_attr("disabled") else "readonly"
+            raise InputError(f"{field_id}: bloqueado no formulário do PJe ({evidence})")
+        return str(target["name"]), choice, target
+    raise InputError(f"{field_id}: o PJe não exibiu o controle na aba e no perfil atuais")
+
+
+def suggested(
+    t: PjeTransport,
+    html: str,
+    node: Tag,
+    fields: dict[str, str],
+    query: str,
+    field_id: str,
+    *,
+    by_label: bool = True,
+) -> str | None:
+    """Use the RichFaces suggestion attached to this control, when it has one."""
+    ident = re.escape(str(node.get("id") or ""))
+    pattern = re.compile(rf"new RichFaces\.Suggestion\('([\w:]+)','{ident}','([\w:]+)'")
+    for script in BeautifulSoup(html, "html.parser").find_all("script"):
+        source = script.get_text()
+        match = pattern.search(source)
+        if match is not None:
+            break
+    else:
+        return None
+    form, suggestion_id = match.groups()
+    source = source[match.end() :]
+    container = re.search(r"'containerId':'([\w:]+)'", source)
+    select = re.search(r"'onselect':function.*?'similarityGroupingId':'([\w:]+)'", source, re.S)
+    if container is None or select is None:
+        raise InputError(f"{field_id}: o PJe não expôs a ação de seleção da busca")
+    posted = {form: form, "autoScroll": "", **fields}
+    answer = t.ajax(
+        t.update_url,
+        posted,
+        container[1],
+        {suggestion_id: suggestion_id, "ajaxSingle": suggestion_id, "inputvalue": query},
+        read=True,
+    )
+    entries = BeautifulSoup(answer, "html.parser").find_all("tr", class_="richfaces_suggestionEntry")
+    indexes = (
+        label_matches([entry.get_text(" ", strip=True) for entry in entries], query)
+        if by_label
+        else list(range(len(entries)))
+    )
+    if len(indexes) != 1:
+        raise InputError(f"{field_id}: a busca do PJe precisa identificar uma única opção")
+    fields[f"{suggestion_id}_selection"] = str(indexes[0])
+    posted.update(fields)
+    return t.ajax(
+        t.update_url,
+        posted,
+        container[1],
+        {select[1]: select[1], "ajaxSingle": suggestion_id},
+        read=True,
+    )
 
 
 def set_flat(

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from jurisync import portals
-from jurisync.connectors.pje.filing.catalog import FIELDS
+from jurisync.connectors.pje.filing.catalog import FIELDS, PARTY_LISTS, PARTY_SCALARS, build_catalog
 from jurisync.connectors.pje.filing.names import same_description
 from jurisync.connectors.pje.filing.plan import (
     Address,
@@ -30,6 +30,7 @@ from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, has_profil
 from jurisync.connectors.pje.filing.transport import has_draft_flow
 from jurisync.core.errors import InputError
 from jurisync.core.filing import ArtifactRef
+from jurisync.core.filing.request import value_problem
 
 # The characteristics tab's simple fields a payload may set (``characteristics.flags``).
 FLAG_FIELDS = frozenset(
@@ -81,6 +82,14 @@ def validate_characteristics(characteristics: Any) -> str:
         and (not isinstance(priority, str) or not priority.strip() or re.fullmatch(r"N[ÃA]O", priority.strip(), re.I))
     ):
         raise ValueError("priority must be a PJe option label or false to omit it")
+    if "priorities" in characteristics:
+        priorities = characteristics["priorities"]
+        if (
+            priority
+            or not isinstance(priorities, list)
+            or not all(isinstance(label, str) and label.strip() for label in priorities)
+        ):
+            raise ValueError("Use priorities for a list of PJe option labels, without priority")
     flags = characteristics.get("flags", {})
     if not isinstance(flags, dict) or not all(
         isinstance(value, bool) or (isinstance(value, str) and value.strip()) for value in flags.values()
@@ -159,14 +168,8 @@ def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
     profile = payload_profile(payload)
     payload_subjects(payload)
     author = payload.get("author") or {}
-    required = (("authorCpf", payload.get("authorCpf")), ("author.name", author.get("name")))
-    missing = [name for name, value in required if not value]
-    if missing:
-        raise ValueError(f"Missing draft payload fields: {', '.join(missing)}")
-    if not isinstance(payload["authorCpf"], str) or len(digits(payload["authorCpf"])) != 11:
-        raise ValueError("authorCpf must be a CPF string with 11 digits")
-    if author.get("address") is not None:
-        address_cep(author["address"])
+    _people(payload, author)
+    _attorneys(payload)
     if "characteristics" in payload:
         validate_characteristics(payload["characteristics"])
     for item in local_documents(payload):
@@ -201,6 +204,100 @@ def _classification(payload: dict) -> Classification:
     )
 
 
+def _people(payload: dict, author: dict) -> tuple[Author, ...]:
+    portal = payload["portal"]
+    return (
+        _person({**author, "cpf": payload.get("authorCpf"), "cnpj": payload.get("authorCnpj")}, portal),
+        *(_person(item, portal) for item in payload.get("people", ())),
+    )
+
+
+def _person(item: dict, portal: str) -> Author:
+    cpf, cnpj = item.get("cpf"), item.get("cnpj")
+    if bool(cpf) == bool(cnpj):
+        raise ValueError("Informe um CPF ou um CNPJ para a parte")
+    tax_id = cpf or cnpj
+    if not isinstance(tax_id, str) or len(digits(tax_id)) != (11 if cpf else 14):
+        raise ValueError("CPF deve ter 11 dígitos e CNPJ deve ter 14 dígitos")
+    name = item.get("name")
+    pole = item.get("pole", "ativo")
+    role = item.get("role", "AUTOR")
+    if not isinstance(name, str) or not name.strip() or not isinstance(role, str) or not role.strip():
+        raise ValueError("Informe o nome e o papel da parte")
+    if pole not in ("ativo", "passivo", "outros"):
+        raise ValueError("Informe um polo válido para a parte")
+    address = item.get("address")
+    plan_address = None
+    if address is not None:
+        cep = address_cep(address)
+        numero, complemento = address.get("numero", ""), address.get("complemento")
+        if not isinstance(numero, str) or (complemento is not None and not isinstance(complemento, str)):
+            raise ValueError("O número e o complemento do endereço devem ser textos")
+        bairro, logradouro, correspondencia = (address.get(key) for key in ("bairro", "logradouro", "correspondencia"))
+        uf, cidade = address.get("uf"), address.get("cidade")
+        if any(value is not None and not isinstance(value, str) for value in (bairro, logradouro, uf, cidade)) or (
+            correspondencia is not None and type(correspondencia) is not bool
+        ):
+            raise ValueError("O bairro e o logradouro devem ser textos e correspondencia deve ser booleano")
+        plan_address = Address(cep, numero.strip(), complemento, bairro, logradouro, correspondencia, uf, cidade)
+    fields = item.get("fields", {})
+    lists = item.get("lists", {})
+    catalog = build_catalog(portal)
+    if not isinstance(fields, dict) or not isinstance(lists, dict):
+        raise ValueError("Campos e listas da parte devem ser objetos")
+    for field_id, value in fields.items():
+        binding = PARTY_SCALARS.get(field_id)
+        if binding is None or binding[0].person_type not in ("", "PF" if cpf else "PJ"):
+            raise ValueError(f"{field_id}: campo incompatível com a parte")
+        found = catalog.field(field_id)
+        if found is None or found.status != "preenche" or value_problem(found, value):
+            raise ValueError(f"{field_id}: valor ou campo incompatível com o catálogo")
+    for key, rows in lists.items():
+        group = PARTY_LISTS.get(key)
+        if group is None or (not cpf and group[1] is None) or not isinstance(rows, list):
+            raise ValueError(f"parte.{key}: lista incompatível com a parte")
+        required = set(group[0].columns) - {"", "ativo"}
+        for row in rows:
+            if not isinstance(row, dict) or not required <= set(row) or not set(row) <= set(group[2]):
+                raise ValueError(f"parte.{key}: informe os campos que identificam cada item na grade")
+            for field, value in row.items():
+                found = catalog.field(f"parte.{key}.{field}")
+                if found is None or found.status != "preenche" or value_problem(found, value):
+                    raise ValueError(f"parte.{key}.{field}: valor ou campo incompatível com o catálogo")
+    return Author(
+        name,
+        digits(tax_id),
+        plan_address,
+        role,
+        pole,
+        tuple(sorted(fields.items())),
+        tuple((key, tuple(rows)) for key, rows in sorted(lists.items())),
+    )
+
+
+def _attorneys(payload: dict) -> tuple[Attorney, ...]:
+    if "attorney" in payload and "attorneys" in payload:
+        raise ValueError("Use attorney or attorneys, not both")
+    attorneys = []
+    seen = set()
+    for item in payload.get("attorneys", [payload["attorney"]] if payload.get("attorney") else []):
+        name, cpf, oab, state = (item.get(key) for key in ("name", "cpf", "oabNumber", "oabState"))
+        pole = item.get("pole", "ativo")
+        if (
+            not all(isinstance(value, str) and value.strip() for value in (name, cpf, oab, state))
+            or len(digits(cpf)) != 11
+            or not digits(oab)
+            or pole not in ("ativo", "passivo", "outros")
+        ):
+            raise ValueError("Informe o nome, o CPF, o número e a UF da OAB e o polo do advogado")
+        link = (pole, digits(cpf))
+        if link in seen:
+            raise ValueError("O CPF do advogado aparece duas vezes no mesmo polo")
+        seen.add(link)
+        attorneys.append(Attorney(name, digits(cpf), digits(oab), state, pole))
+    return tuple(attorneys)
+
+
 def plan_from_payload(
     payload: dict,
     *,
@@ -211,27 +308,21 @@ def plan_from_payload(
     """The plan of a local payload. ``store`` keeps each document once and returns its reference; ``pinned`` gives
     the references a run already pinned instead (no file is opened)."""
     validate_fill_payload(payload, files=pinned is None)
-    author = payload["author"]
-    address = author.get("address")
-    plan_address = None
-    if address is not None:
-        numero = address.get("numero")
-        if str(address.get("complemento") or "").strip():
-            raise ValueError("author.address.complemento cannot be checked in PJe yet; leave it out")
-        plan_address = Address(address_cep(address), numero.strip() if isinstance(numero, str) else "")
-    attorney = payload.get("attorney")
-    attorneys = ()
-    if attorney is not None:
-        if not all(attorney.get(key) for key in ("cpf", "name", "oabNumber", "oabState")):
-            raise ValueError("Attorney CPF, name, OAB number and state are required")
-        attorneys = (
-            Attorney(attorney["name"], digits(attorney["cpf"]), digits(attorney["oabNumber"]), attorney["oabState"]),
-        )
+    author, *people = _people(payload, payload["author"])
     bodies = []
     for body, role in [(payload["passive"], None)] if payload.get("passive") else []:
-        bodies.append(PublicBody(body["name"], digits(body["cnpj"]), body["search"], role))
+        bodies.append(PublicBody(body["name"], digits(body["cnpj"]), body["search"], role, body.get("role", "RÉU")))
     for body in payload.get("otherParticipants") or []:
-        bodies.append(PublicBody(body["name"], digits(body["cnpj"]), body["search"], body["role"]))
+        pole = body.get("pole", "outros")
+        bodies.append(
+            PublicBody(
+                body["name"],
+                digits(body["cnpj"]),
+                body["search"],
+                body["role"] if pole == "outros" else None,
+                body.get("role", "RÉU"),
+            )
+        )
     characteristics = None
     if "characteristics" in payload:
         found = payload["characteristics"]
@@ -240,7 +331,8 @@ def plan_from_payload(
             validate_characteristics(found),
             found["legalAid"],
             found["injunction"],
-            (priority.strip(),) if isinstance(priority, str) else (),
+            tuple(dict.fromkeys(label.strip() for label in found.get("priorities", [])))
+            or ((priority.strip(),) if isinstance(priority, str) else ()),
             tuple(sorted((found.get("flags") or {}).items())),
         )
     documents = None
@@ -270,10 +362,11 @@ def plan_from_payload(
             Subject.model_validate({key: subject[key] for key in ("search", "code", "name")}, strict=False)
             for subject in payload_subjects(payload)
         ),
-        author=Author(author["name"], digits(payload["authorCpf"]), plan_address),
-        attorneys=attorneys,
+        author=author,
+        attorneys=_attorneys(payload),
         bodies=tuple(bodies),
         characteristics=characteristics,
         documents=documents,
         tenant=tenant,
+        people=tuple(people),
     )

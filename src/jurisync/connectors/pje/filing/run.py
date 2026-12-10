@@ -487,7 +487,7 @@ def filing_options(
         t.read_only = True
         options = ClassificationStep(t).available(area, jurisdiction)
         if checkpoint is not None and plan is not None:
-            draft = PendingStep(t).draft(str(checkpoint["draftId"]), cpf=plan.author.cpf, name=plan.author.name)
+            draft = PendingStep(t).draft(str(checkpoint["draftId"]), cpf=plan.author.cpf or None, name=plan.author.name)
             if draft is None:
                 raise NotFound("O rascunho indicado não foi encontrado em Não Protocolados.")
             for field, html, suffix in (
@@ -618,7 +618,7 @@ def _read_stage(
             if stage == "pending":
                 if plan is None:
                     raise ValueError("pending requires the run's payload: Não Protocolados is searched by its author")
-                found = pending.find(draft_id, cpf=plan.author.cpf, name=plan.author.name)
+                found = pending.find(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
             if stage == "subject-options":
                 # Only lists the portal's subject choices (nothing of the draft is read or written).
@@ -627,14 +627,14 @@ def _read_stage(
                     draft = t.draft_ref(str(known), draft_id, issued=True)
                 else:
                     assert plan is not None  # refused above otherwise
-                    draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
+                    draft = pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
                 if draft is None:
                     raise NotFound("The draft was not found in Não Protocolados")
                 return SubjectsStep(t).search(draft, str(search), page)
             if plan is None:
                 raise ValueError("status-check requires the run's payload")
             # The check reports on the draft: it is opened only by its row in a complete search by its author.
-            draft = pending.draft(draft_id, cpf=plan.author.cpf, name=plan.author.name)
+            draft = pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
             if draft is None:
                 raise NotFound("The draft is not listed by its author in Não Protocolados; check it in PJe")
             manifest = adapter.manifest(plan) if plan.documents else None

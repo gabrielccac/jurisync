@@ -81,15 +81,27 @@ class Routing(_Strict):
 class Address:
     cep: str  # 00000-000
     numero: str
-    complemento: str = ""
+    complemento: str | None = None
+    bairro: str | None = None
+    logradouro: str | None = None
+    correspondencia: bool | None = None
+    uf: str | None = None
+    cidade: str | None = None
 
 
 @dataclass(frozen=True)
 class Author:
     name: str
-    cpf: str  # 11 digits
+    tax_id: str
     address: Address | None = None
-    role: str = "AUTOR"  # the reviewed role; the active-pole row must show this one, no other author role
+    role: str = "AUTOR"
+    pole: str = "ativo"
+    fields: tuple[tuple[str, bool | str], ...] = ()
+    lists: tuple[tuple[str, tuple[dict[str, bool | str], ...]], ...] = ()
+
+    @property
+    def cpf(self) -> str:
+        return self.tax_id if len(self.tax_id) == 11 else ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +110,7 @@ class Attorney:
     cpf: str
     oab_number: str
     oab_state: str
+    pole: str = "ativo"
 
 
 @dataclass(frozen=True)
@@ -107,6 +120,11 @@ class PublicBody:
     search: str
     role: str | None = None  # None: the passive pole; otherwise the participation of another participant
     passive_role: str = "RÉU"  # in the passive pole, the reviewed role its row must show
+    pole: str = ""
+
+    @property
+    def shown_pole(self) -> str:
+        return self.pole or ("passivo" if self.role is None else "outros")
 
     @property
     def shown_role(self) -> str:
@@ -145,6 +163,7 @@ class DraftPlan:
     documents: tuple[DocumentSpec, ...] | None = None  # main first, then the supporting ones in order
     tenant: str = ""
     seal: str = ""  # the reviewed snapshot's hash: the verification's fingerprint
+    people: tuple[Author, ...] = ()
 
     @property
     def phases(self) -> tuple[str, ...]:
@@ -162,6 +181,7 @@ class DraftPlan:
                 repr(self.author),
                 [repr(item) for item in self.attorneys],
                 [repr(b) for b in self.bodies],
+                *([repr(item) for item in self.people] if self.people else []),
             ],
             "characteristics": lambda: repr(self.characteristics),
             "documents": lambda: [
@@ -248,12 +268,10 @@ def from_spec(spec: FilingSpec, *, profile: PjeFilingProfile | None = None) -> D
     if normalized_role(first.role) not in AUTHOR_ROLES:
         raise NotSupported("O rascunho do PJe só prepara o autor no papel de autor (ou requerente) por enquanto.")
     address = first.address
-    if address is not None and (address.complemento or "").strip():
-        raise NotSupported("O complemento do endereço ainda não pode ser conferido no PJe; envie o protocolo sem ele.")
     author = Author(
         name=first.name,
-        cpf=_cpf(first.tax_id),
-        address=Address(cep_text(address.cep), address.numero.strip(), (address.complemento or "").strip())
+        tax_id=_cpf(first.tax_id),
+        address=Address(cep_text(address.cep), address.numero.strip(), address.complemento)
         if address is not None
         else None,
         role=first.role.strip().upper(),

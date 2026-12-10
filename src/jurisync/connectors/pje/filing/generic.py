@@ -27,12 +27,14 @@ from pathlib import Path
 from typing import Any
 
 from jurisync.connectors.pje.filing import run
-from jurisync.connectors.pje.filing.catalog import build_catalog
+from jurisync.connectors.pje.filing.catalog import PARTY_LISTS, PARTY_SCALARS, build_catalog
 from jurisync.connectors.pje.filing.payload import FLAG_FIELDS, validate_fill_payload
+from jurisync.connectors.pje.filing.plan import digits
 from jurisync.core.errors import InputError, JurisyncError
 from jurisync.core.filing.catalog import PortalCatalog
 from jurisync.core.filing.request import (
     DEFAULT_OPTION_AGE_DAYS,
+    ROLE_FIELDS,
     FilingRequest,
     Party,
     check_request,
@@ -157,11 +159,13 @@ def _processo(catalog: PortalCatalog, processo: dict[str, Any]) -> dict[str, Any
         "injunction": bool(_take(fields, "tutela_liminar")),
     }
     priorities = fields.pop("prioridades", None) or []
-    if len(priorities) > 1:
-        raise _refuse("processo.prioridades", "o motor atual marca uma prioridade por pedido; informe só uma")
     if priorities:
         field = catalog.field("processo.prioridades")
-        characteristics["priority"] = (option_of(field, priorities[0]) if field else None) or priorities[0]
+        labels = list(dict.fromkeys((option_of(field, label) if field else None) or label for label in priorities))
+        if len(labels) == 1:
+            characteristics["priority"] = labels[0]
+        else:
+            characteristics["priorities"] = labels
     flags = {}
     for key in list(fields):
         field_id = f"processo.{key}"
@@ -175,111 +179,141 @@ def _processo(catalog: PortalCatalog, processo: dict[str, Any]) -> dict[str, Any
     return {"classification": classification, "subjects": subjects, "characteristics": characteristics}
 
 
-def _person_type(party: Party, fields: dict[str, Any], expected: str, where: str) -> None:
-    value = _take(fields, "tipo_pessoa")
-    if value is not None and folded(value) != folded(expected):
-        raise _refuse("parte.tipo_pessoa", f"o motor atual só prepara pessoa {expected.lower()} no polo {party.polo}")
-
-
-def _attorney(representantes: list[dict[str, Any]], where: str) -> dict[str, str] | None:
-    if not representantes:
-        return None
-    if len(representantes) > 1:
-        raise _refuse(
-            "representante.tipo",
-            f"informe até um advogado por pedido ({where}). "
-            "O Jurisync ainda não preenche os demais: deixe para o advogado na revisão.",
-        )
-    fields = dict(representantes[0])
-    rep_where = f"{where}.representantes[0]"
+def _attorney(representative: dict[str, Any], where: str, pole: str) -> dict[str, str]:
+    fields = dict(representative)
     kind = _take(fields, "tipo")
     if kind is not None and folded(kind) != "advogado":
-        raise _refuse("representante.tipo", f"o motor atual só associa ADVOGADO ({rep_where})")
+        raise _refuse("representante.tipo", f"o motor atual s? associa ADVOGADO ({where})")
     attorney = {
-        "cpf": _required_text(fields, "cpf", "representante.cpf", rep_where),
-        "name": _required_text(fields, "nome", "representante.nome", rep_where),
-        "oabNumber": _required_text(fields, "oab_numero", "representante.oab_numero", rep_where),
-        "oabState": _required_text(fields, "oab_uf", "representante.oab_uf", rep_where).upper(),
+        "cpf": _required_text(fields, "cpf", "representante.cpf", where),
+        "name": _required_text(fields, "nome", "representante.nome", where),
+        "oabNumber": _required_text(fields, "oab_numero", "representante.oab_numero", where),
+        "oabState": _required_text(fields, "oab_uf", "representante.oab_uf", where).upper(),
     }
-    _leftovers(fields, "representante.", rep_where)
+    _leftovers(fields, "representante.", where)
+    if pole != "ativo":
+        attorney["pole"] = pole
     return attorney
 
 
-def _author(catalog: PortalCatalog, party: Party, where: str) -> dict[str, Any]:
-    fields = party.fields()
-    _person_type(party, fields, "Física", where)
-    if _take(fields, "orgao_publico"):
-        raise _refuse("parte.orgao_publico", f"o polo ativo só aceita o autor pessoa física ({where})")
-    role = _take(fields, "papel")
-    if role is not None and folded(_role(catalog, "parte.papel_polo_ativo", role)).upper() not in AUTHOR_ROLES:
-        raise _refuse("parte.papel_polo_ativo", f"o motor atual só prepara o autor no papel AUTOR ({where})")
-    cpf = _required_text(fields, "cpf", "parte.cpf", where)
-    author: dict[str, Any] = {"name": _required_text(fields, "nome", "parte.nome", where)}
-    _leftovers(fields, "parte.", where)
-    if party.endereco is not None:
-        address = dict(party.endereco)
-        address_where = f"{where}.endereco"
-        if _take(address, "complemento") is not None:
-            raise _refuse("parte.endereco.complemento", f"o complemento ainda não é conferido no PJe ({address_where})")
-        author["address"] = {
-            "cep": _required_text(address, "cep", "parte.endereco.cep", address_where),
-            "numero": str(_take(address, "numero") or ""),
-        }
-        _leftovers(address, "parte.endereco.", address_where)
-    result: dict[str, Any] = {"authorCpf": cpf, "author": author}
-    attorney = _attorney(party.representantes, where)
-    if attorney is not None:
-        result["attorney"] = attorney
+def _address(data: dict[str, Any], where: str) -> dict[str, Any]:
+    address = dict(data)
+    result = {
+        "cep": _required_text(address, "cep", "parte.endereco.cep", where),
+        "numero": str(_take(address, "numero") or ""),
+    }
+    for key in ("complemento", "bairro", "logradouro", "correspondencia", "uf", "cidade"):
+        value = _take(address, key)
+        if value is not None:
+            result[key] = value
+    _leftovers(address, "parte.endereco.", where)
     return result
 
 
-def _public_body(catalog: PortalCatalog, party: Party, where: str) -> dict[str, Any]:
+def _party(catalog: PortalCatalog, party: Party, where: str) -> tuple[dict[str, Any], bool]:
     fields = party.fields()
-    _person_type(party, fields, "Jurídica", where)
-    if _take(fields, "orgao_publico") is not True:
-        raise _refuse(
-            "parte.orgao_publico", f"o polo {party.polo} só aceita órgão público (orgao_publico: true) ({where})"
-        )
-    if party.endereco or party.representantes:
-        raise _refuse(
-            "parte.endereco", f"o motor atual não associa endereço nem representante de órgão público ({where})"
-        )
-    body = {
-        "search": _required_text(fields, "orgao_publico_nome", "parte.orgao_publico_nome", where),
-        "cnpj": _required_text(fields, "cnpj", "parte.cnpj", where),
-        "name": _required_text(fields, "nome", "parte.nome", where),
-    }
+    approved_name = _required_text(fields, "nome", "parte.nome", where)
+    type_label = folded(_take(fields, "tipo_pessoa") or ("Jurídica" if fields.get("cnpj") else "Física"))
+    public = _take(fields, "orgao_publico") is True
     role = _take(fields, "papel")
-    if party.polo == "passivo":
-        if role is not None and folded(role).upper() not in PASSIVE_ROLES:
-            raise _refuse("parte.papel_polo_passivo", f"o motor atual só associa órgão público como RÉU ({where})")
-    else:
-        if role is None:
-            raise _refuse("parte.papel_outros", f"informe a participação do órgão ({where})")
-        body = {"role": _role(catalog, "parte.papel_outros", role), **body}
+    field_id = ROLE_FIELDS[party.polo]
+    if role is None:
+        role = {"ativo": "AUTOR", "passivo": "RÉU"}.get(party.polo)
+    if role is None:
+        raise _refuse(field_id, f"obrigatório ({where})")
+    role = _role(catalog, field_id, role)
+    if public:
+        if type_label != "juridica" or party.polo == "ativo" or party.endereco:
+            raise _refuse(
+                "parte.orgao_publico", f"a associação direta do órgão requer polo passivo ou outros ({where})"
+            )
+        body = {
+            "search": _required_text(fields, "orgao_publico_nome", "parte.orgao_publico_nome", where),
+            "cnpj": _required_text(fields, "cnpj", "parte.cnpj", where),
+            "name": approved_name,
+        }
+        if party.polo == "outros" or folded(role) != "reu":
+            body["role"] = role
+        _leftovers(fields, "parte.", where)
+        return body, True
+    identity = {"fisica": "cpf", "juridica": "cnpj"}.get(type_label)
+    if identity is None:
+        raise _refuse("parte.tipo_pessoa", f"informe Física ou Jurídica ({where})")
+    item: dict[str, Any] = {
+        identity: _required_text(fields, identity, f"parte.{identity}", where),
+        "name": approved_name,
+        "role": role,
+        "pole": party.polo,
+    }
+    if party.endereco is not None:
+        item["address"] = _address(party.endereco, f"{where}.endereco")
+    scalars = {}
+    for field_id, (form, _) in PARTY_SCALARS.items():
+        value = _take(fields, field_id.removeprefix("parte."))
+        if value is not None:
+            person_type = "PF" if identity == "cpf" else "PJ"
+            if form.person_type and form.person_type != person_type:
+                raise _refuse(field_id, f"não se aplica a este tipo de pessoa ({where})")
+            scalars[field_id] = value
+    lists = {}
+    for key in PARTY_LISTS:
+        rows = fields.pop(key, None)
+        if rows:
+            lists[key] = rows if isinstance(rows, list) else [rows]
+    if scalars:
+        item["fields"] = scalars
+    if lists:
+        item["lists"] = lists
     _leftovers(fields, "parte.", where)
-    return body
+    return item, False
 
 
 def _parties(catalog: PortalCatalog, parties: list[Party]) -> dict[str, Any]:
-    active = [(index, party) for index, party in enumerate(parties) if party.polo == "ativo"]
-    if len(active) != 1:
-        raise _refuse("parte.polo", f"o motor atual prepara exatamente um autor no polo ativo (há {len(active)})")
-    passive = [(index, party) for index, party in enumerate(parties) if party.polo == "passivo"]
-    if len(passive) > 1:
-        raise _refuse("parte.polo", f"o motor atual associa um órgão público no polo passivo (há {len(passive)})")
-    index, author = active[0]
-    result = _author(catalog, author, f"partes[{index}]")
-    if passive:
-        index, party = passive[0]
-        result["passive"] = _public_body(catalog, party, f"partes[{index}]")
-    others = [
-        _public_body(catalog, party, f"partes[{index}]")
-        for index, party in enumerate(parties)
-        if party.polo == "outros"
-    ]
-    if others:
-        result["otherParticipants"] = others
+    result: dict[str, Any] = {}
+    extra_people = []
+    bodies = []
+    attorneys = []
+    seen = set()
+    for index, party in enumerate(parties):
+        where = f"partes[{index}]"
+        item, public = _party(catalog, party, where)
+        tax_id = item.get("cpf") or item["cnpj"]
+        identity = (party.polo, digits(tax_id), folded(item.get("role", "RÉU")))
+        if identity in seen:
+            raise _refuse("parte.polo", f"parte repetida no mesmo polo e papel ({where})")
+        seen.add(identity)
+        if public:
+            if party.polo == "passivo" and not result.get("passive"):
+                result["passive"] = item
+            else:
+                bodies.append({**item, "pole": party.polo})
+        elif party.polo == "ativo" and "author" not in result:
+            if "cpf" in item:
+                result["authorCpf"] = item.pop("cpf")
+            else:
+                result["authorCnpj"] = item.pop("cnpj")
+            item.pop("pole")
+            if folded(item["role"]) == "autor":
+                item.pop("role")
+            result["author"] = item
+        else:
+            extra_people.append(item)
+        attorneys.extend(
+            _attorney(rep, f"{where}.representantes[{rep_index}]", party.polo)
+            for rep_index, rep in enumerate(party.representantes)
+        )
+    if "author" not in result:
+        raise _refuse("parte.polo", "informe uma parte no polo ativo")
+    if extra_people:
+        result["people"] = extra_people
+    if bodies:
+        result["otherParticipants"] = [
+            {k: v for k, v in body.items() if k != "pole" or v != "outros"} for body in bodies
+        ]
+    if len(attorneys) == 1:
+        result["attorney"] = attorneys[0]
+    elif attorneys:
+        result["attorneys"] = attorneys
     return result
 
 

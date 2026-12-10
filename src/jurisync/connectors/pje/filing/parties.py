@@ -21,15 +21,18 @@ from jurisync.connectors.pje.filing.parsing import (
 )
 from jurisync.connectors.pje.filing.plan import Attorney, PublicBody
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
+from jurisync.core.errors import InputError
 from jurisync.core.jsf import jsf_data
 
 ACTIVE = "poloAtivoDatalistDiv"
 PASSIVE = "poloPassivoDatalistDiv"
 OTHERS = "outrosParticipantesDatalistDiv"
+POLES = {
+    "ativo": (ACTIVE, "formVincularPoloAtivo", "A", "PA", "gridPartesPoloAtivoEdit"),
+    "passivo": (PASSIVE, "formVincularPoloPassivo", "P", "PP", "gridPartesPoloPassivoEdit"),
+    "outros": (OTHERS, "formVincularOutrosParticipantes", "T", "OP", "gridPartesOutrosParticipantesEdit"),
+}
 MAX_RESULT_PAGES = 20
-
-
-PASSIVE_ROLE = "RÉU"  # the passive pole's type where the portal asks for it (TRF1 1G)
 
 
 def party_type_step(transport: PjeTransport, html: str, role: str) -> str:
@@ -40,8 +43,7 @@ def party_type_step(transport: PjeTransport, html: str, role: str) -> str:
     When the step is shown, the option whose label is ``role`` (accents and case aside) is chosen; none, or two, is
     refused: another type would put the party in the wrong role."""
     soup = BeautifulSoup(html, "html.parser")
-    if soup.find("input", attrs={"name": re.compile(r":tipoPessoa$")}) is not None:
-        return html
+    person_rendered = soup.find("input", attrs={"name": re.compile(r":tipoPessoa$")}) is not None
     container = soup.find(id="regionAssociarParte") or soup.find(id="mpAssociarParteProcessoContainer")
     select = container.find("select") if isinstance(container, Tag) else None
     if not isinstance(select, Tag):
@@ -50,8 +52,12 @@ def party_type_step(transport: PjeTransport, html: str, role: str) -> str:
     wanted = normalized(role)
     options = [o for o in select.find_all("option") if normalized(o.get_text(" ", strip=True)) == wanted]
     if not isinstance(form, Tag) or not form.get("id") or len(options) != 1:
-        labels = [o.get_text(" ", strip=True) for o in select.find_all("option")]
-        raise RuntimeError(f"PJe party type step has no single {role} option (offered: {labels})")
+        raise InputError("parte.papel: o seletor do PJe não oferece esse papel para a classe e o polo")
+    options = [option for option in options if not option.has_attr("disabled")]
+    if not options or select.has_attr("disabled"):
+        raise InputError("parte.papel: o seletor do PJe mostra a opção desabilitada")
+    if person_rendered and (options[0].has_attr("selected") or not select.get("onchange")):
+        return html
     fields = jsf.form_fields(html, str(form["id"]))
     fields[str(select["name"])] = str(options[0].get("value", ""))
     return transport.submit(transport.update_url, fields, select, read=True)
@@ -232,6 +238,24 @@ class PartiesStep:
             self.t.update_url, jsf.form_fields(html, toolbar), action_in_form(html, toolbar, reset), read=True
         )
 
+    def open_person(self, html: str, pole: str, role: str) -> str:
+        if pole != "ativo":
+            html = self._body_modal(html, passive=pole == "passivo")
+        else:
+            _, toolbar, suffix, _, _ = POLES[pole]
+            form = BeautifulSoup(html, "html.parser").find("form", id=toolbar)
+            marker = form.find(id=f"addParte{suffix}") if form is not None else None
+            opener = marker.find_parent(attrs={"onclick": True}) if marker is not None else None
+            if opener is None:
+                raise RuntimeError("PJe party action was not rendered")
+            html = self.t.submit(self.t.update_url, jsf.form_fields(html, toolbar), opener, read=True)
+        if pole != "outros":
+            return party_type_step(self.t, html, role)
+        selector, value, _ = jsf.select_option(BeautifulSoup(html, "html.parser"), "comboParticipacao", role)
+        fields = jsf.form_fields(html, "formPasso1AssociarParticipante")
+        fields[str(selector["name"])] = value
+        return self.t.submit(self.t.update_url, fields, selector, read=True)
+
     def other_role_select(self, html: str) -> Tag:
         modal = self._body_modal(html, passive=False)
         return jsf.select_field(BeautifulSoup(modal, "html.parser"), "comboParticipacao")
@@ -251,7 +275,7 @@ class PartiesStep:
         panel = html
         html = self._body_modal(html, passive=body.role is None)
         if body.role is None:
-            html = party_type_step(t, html, PASSIVE_ROLE)
+            html = party_type_step(t, html, body.shown_role)
         if body.role is not None:
             soup = BeautifulSoup(html, "html.parser")
             selector, role_value, shown = jsf.select_option(soup, "comboParticipacao", body.role)
@@ -381,18 +405,26 @@ class PartiesStep:
         t = self.t
         if not all((attorney.cpf, attorney.name, attorney.oab_number, attorney.oab_state)):
             raise ValueError("Attorney CPF, name, OAB number and state are required")
-        grid = self.grid(html, ACTIVE)
+        panel_id, toolbar, suffix, reset, _ = POLES[attorney.pole]
+        grid = self.grid(html, panel_id)
         if attorney_present(grid, attorney):
             return False, html
         if not grid.complete:
             raise Inconclusive("PJe showed only part of a party panel")
         if any(row.tax_id == attorney.cpf for row in grid.rows):
             raise RuntimeError("Draft attorney CPF is present with a different name or OAB")
-        toolbar = "formVincularPoloAtivo"
+        if attorney.pole == "ativo":
+            opener = action_in_form(html, toolbar, "supResetarVincRepPA")
+        else:
+            form = BeautifulSoup(html, "html.parser").find("form", id=toolbar)
+            marker = form.find(id=f"addRepresentante{suffix}") if form is not None else None
+            opener = marker.find_parent(attrs={"onclick": True}) if marker is not None else None
+            if opener is None:
+                opener = action_in_form(html, toolbar, f"supResetarVincRep{reset}")
         html = t.submit(
             t.update_url,
             jsf.form_fields(html, toolbar),
-            action_in_form(html, toolbar, "supResetarVincRepPA"),
+            opener,
             read=True,
         )
         soup = BeautifulSoup(html, "html.parser")
@@ -427,8 +459,8 @@ class PartiesStep:
             _, fields = self._only_address(html, fields)
             t.submit(t.update_url, fields, insert, read=False)
         panel = self.panel(draft)
-        if not attorney_present(self.grid(panel, ACTIVE), attorney):
-            raise RuntimeError("PJe did not associate the attorney with the author")
+        if not attorney_present(self.grid(panel, panel_id), attorney):
+            raise RuntimeError("PJe did not associate the attorney in the requested pole")
         return True, panel
 
     def _only_address(self, html: str, fields: dict[str, str]) -> tuple[str, dict[str, str]]:

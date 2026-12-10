@@ -34,7 +34,8 @@ from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, Docume
 from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbiguous
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch
 from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, remote_classification
-from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, PartiesStep
+from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, POLES, PartiesStep
+from jurisync.connectors.pje.filing.party_fields import PartyFields
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, from_spec
 from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
@@ -485,7 +486,9 @@ class PjeFilingAdapter:
         assert remote is not None  # only a bound run resumes
         with _phase(context, "reopen_draft", t):
             t.bind(remote)
-            draft = PendingStep(t, profile=self.profile).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
+            draft = PendingStep(t, profile=self.profile).draft(
+                remote, cpf=plan.author.cpf or None, name=plan.author.name
+            )
             if draft is not None:
                 t.open_draft(draft)
                 return draft, t
@@ -557,9 +560,10 @@ class PjeFilingAdapter:
     ) -> Status | None:
         parts = parts or frozenset({"author", "attorneys", "bodies"})
         parties = PartiesStep(t)
+        people = (plan.author, *plan.people) if "author" in parts else ()
         attorneys = plan.attorneys if "attorneys" in parts else ()
         bodies = plan.bodies if "bodies" in parts else ()
-        total = ("author" in parts) + len(attorneys) + len(bodies)
+        total = len(people) + len(attorneys) + len(bodies)
         done = 0
 
         def report(added: bool, ref: str) -> None:
@@ -571,22 +575,32 @@ class PjeFilingAdapter:
             context.update_items("parties", done=done, total=total)
 
         panel = parties.panel(draft)
-        if "author" in parts:
-            result = AuthorStep(t, parties).ensure(draft, plan.author, panel)
-            report(result["added"], "party-active-01")
+
+        def changed(field_id: str) -> None:
+            if isinstance(context, CheckpointContext):
+                context.emit_event("parties", "field_set", item_ref=field_id)
+
+        step = AuthorStep(t, parties, changed)
+        pole_labels = {"ativo": "active", "passivo": "passive", "outros": "other"}
+        for index, person in enumerate(people, 1):
+            result = step.ensure(draft, person, panel)
+            ref = f"party-{pole_labels[person.pole]}-{index:02d}"
+            report(result["added"], ref)
             if result["added"] or result["addressChanged"]:
-                context.emit_event("parties", "field_set", item_ref="party-active-01")
-            if (attorneys or bodies or check) and (result["added"] or plan.author.address is not None):
+                context.emit_event("parties", "field_set", item_ref=ref)
                 panel = parties.panel(draft)
+            if person.fields or person.lists:
+                PartyFields(t, lambda person=person: step.editor(draft, person), person).apply(
+                    write=True,
+                    on_change=changed,
+                )
+                panel = parties.panel(draft)
+        for index, body in enumerate(bodies, 1):
+            added, panel = parties.ensure_body(draft, body, panel)
+            report(added, f"party-{pole_labels[body.shown_pole]}-{index:02d}")
         for index, attorney in enumerate(attorneys, 1):
             added, panel = parties.ensure_attorney(draft, attorney, panel)
             report(added, f"rep-{index:02d}")
-        counters = {"passive": 0, "other": 0}
-        for body in bodies:
-            pole = "passive" if body.role is None else "other"
-            counters[pole] += 1
-            added, panel = parties.ensure_body(draft, body, panel)
-            report(added, f"party-{pole}-{counters[pole]:02d}")
         if check:
             with t.reading():
                 return self._parties_status(plan, t, draft, panel)
@@ -734,7 +748,9 @@ class PjeFilingAdapter:
             )
         # The search leaves the draft editor and replaces its ViewState.
         try:
-            found_row = PendingStep(t, profile=self.profile).find(draft.id, cpf=plan.author.cpf, name=plan.author.name)
+            found_row = PendingStep(t, profile=self.profile).find(
+                draft.id, cpf=plan.author.cpf or None, name=plan.author.name
+            )
             listed: Status = "verified" if found_row else "missing"
         except Inconclusive:
             listed = "inconclusive"
@@ -764,28 +780,31 @@ class PjeFilingAdapter:
         active, passive, others = (step.grid(panel, panel_id) for panel_id in (ACTIVE, PASSIVE, OTHERS))
         if not (active.complete and passive.complete and others.complete):
             return "inconclusive"
-        author_roles = frozenset({plan.author.role})
-        expected_active = [lambda row: row.is_author(plan.author.cpf, plan.author.name, author_roles)] + [
-            lambda row, a=a: row.is_attorney(a.cpf, a.name, a.oab_state, a.oab_number) for a in plan.attorneys
-        ]
-        expected_passive = [lambda row, b=b: row.is_body(b.cnpj, b.shown_role) for b in plan.bodies if b.role is None]
-        other_roles = [(b.cnpj, b.role) for b in plan.bodies if b.role is not None]
-        unresolved = [
-            (index, role)
-            for index, (cnpj, role) in enumerate(other_roles)
-            if any(row.is_body(cnpj, None) for row in others.rows)
-            and not any(row.is_body(cnpj, role) for row in others.rows)
-        ]
-        if unresolved:
-            try:
-                resolved = step.resolve_other_roles(panel, [role for _, role in unresolved])
-            except InputError:
-                return "needs_review"
-            for (index, _), shown in zip(unresolved, resolved, strict=True):
-                other_roles[index] = (other_roles[index][0], shown)
-        expected_others = [lambda row, cnpj=cnpj, role=role: row.is_body(cnpj, role) for cnpj, role in other_roles]
+        people = (plan.author, *plan.people)
+        expected_by_pole: dict[str, list[Callable[[PartyRow], bool]]] = {pole: [] for pole in POLES}
+        for person in people:
+            expected_by_pole[person.pole].append(lambda row, person=person: AuthorStep.matches(row, person))
+        for attorney in plan.attorneys:
+            expected_by_pole[attorney.pole].append(
+                lambda row, attorney=attorney: row.is_attorney(
+                    attorney.cpf, attorney.name, attorney.oab_state, attorney.oab_number
+                )
+            )
+        for body in plan.bodies:
+            role = body.shown_role
+            if (
+                body.shown_pole == "outros"
+                and any(row.is_body(body.cnpj, None) for row in others.rows)
+                and not any(row.is_body(body.cnpj, role) for row in others.rows)
+            ):
+                try:
+                    [role] = step.resolve_other_roles(panel, [role])
+                except InputError:
+                    return "needs_review"
+            expected_by_pole[body.shown_pole].append(lambda row, cnpj=body.cnpj, role=role: row.is_body(cnpj, role))
         found: list[Status] = []
-        for grid, expected in ((active, expected_active), (passive, expected_passive), (others, expected_others)):
+        for pole, grid in zip(POLES, (active, passive, others), strict=True):
+            expected = expected_by_pole[pole]
             claimed = [sum(test(row) for row in grid.rows) for test in expected]
             extra = [row for row in grid.rows if not any(test(row) for test in expected)]
             if grid is active:
@@ -803,8 +822,16 @@ class PjeFilingAdapter:
             return "needs_review"
         if "missing" in found:
             return "missing"
-        if plan.author.address is not None and not AuthorStep(t, step).address_selected(draft, plan.author, panel):
-            return "missing"
+        author_step = AuthorStep(t, step)
+        for index, person in enumerate(people):
+            if person.address is not None and not author_step.address_selected(
+                draft, person, panel if index == 0 else None
+            ):
+                return "missing"
+            if (person.fields or person.lists) and not PartyFields(
+                t, lambda person=person: author_step.editor(draft, person), person
+            ).apply(write=False, on_change=lambda _: None):
+                return "missing"
         return "verified"
 
     def _verify(

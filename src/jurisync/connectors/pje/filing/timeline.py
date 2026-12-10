@@ -18,6 +18,7 @@ from pathlib import Path
 from time import perf_counter_ns
 from typing import Any
 
+from jurisync.connectors.pje.filing.catalog import FIELD_BY_ID
 from jurisync.connectors.pje.filing.checkpoint import now
 
 log = logging.getLogger(__name__)
@@ -48,7 +49,9 @@ def clean(entry: Any) -> dict[str, Any] | None:
         else None,
         "phase": kept("phase", SLUG, "legacy"),
         "code": kept("code", SLUG, "legacy_step"),
-        "item": kept("item", ITEM),
+        "item": entry["item"]
+        if entry.get("code") == "field_set" and isinstance(entry.get("item"), str) and entry["item"] in FIELD_BY_ID
+        else kept("item", ITEM),
         "status": status if status in STATUSES else None,
         "at": kept("at", re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:+.Z-]+$"))
         or kept("startedAt", re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:+.Z-]+$")),
