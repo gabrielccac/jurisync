@@ -266,6 +266,18 @@ def test_exact_normalized_label_precedes_excerpts_and_ambiguous_errors_list_at_m
     assert labels[9] in str(error.value) and labels[10] not in str(error.value)
 
 
+def test_an_unmatched_subject_is_reported_without_selecting_another(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["subjects"][0]["code"] = "99999999"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(InputError, match="linha selecionável com o código 99999999"):
+        run.run_stage("create-fill", payload_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
+
+    assert server.writes() == ["act:w_incluir"]
+
+
 def test_unique_labels_are_written_and_checked_and_options_reads_the_bound_draft(server, run_dir, monkeypatch, capsys):
     monkeypatch.setattr(run, "prepare_cli", lambda: None)
     path = run_dir / "payload.json"

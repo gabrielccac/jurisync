@@ -25,7 +25,8 @@ Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades,
 principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.
 
 A validação offline confere a estrutura de cada assunto. Na busca de assuntos do PJe, confirme
-que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido.
+que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido. Use o código da
+linha selecionável. Alguns códigos aparecem apenas na hierarquia de um assunto mais específico.
 
 ## Formato do pedido
 
@@ -40,9 +41,9 @@ o id da tabela sem o prefixo:
 Chaves estruturais, sem id próprio na tabela:
 
 - `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo (`ativo`: `parte.papel_polo_ativo`, `passivo`: `parte.papel_polo_passivo`, `outros`: `parte.papel_outros`).
-- `nome` da parte e do representante: o nome que o portal deve mostrar (vem do cadastro do portal; o
-  Jurisync confere, não digita).
-- `cnpj` de um órgão público (`orgao_publico: true`): o CNPJ da linha que a busca do órgão deve achar.
+- Informe em `nome` a grafia do cadastro do portal. O Jurisync confere o nome do autor e do representante.
+- Para um órgão público (`orgao_publico: true`), informe o `cnpj` da linha da busca. O Jurisync
+  confere o CNPJ e o papel associados no polo correspondente.
 - `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.
 
 Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:

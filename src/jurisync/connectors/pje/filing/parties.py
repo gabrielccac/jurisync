@@ -1,7 +1,7 @@
 """Parties other than the author: public bodies (passive pole and other participants) and the attorney.
 
-A party counts as present only when one row of its own panel, read field by field (``parsing.party_grid``), shows its
-CPF/CNPJ, its whole name and its role: a homonym, a body with another number or an attorney never stands in for it.
+The party grid identifies a public body by its CNPJ and role in the correct pole. The attorney's row is checked by
+CPF, name, role and OAB.
 """
 
 import re

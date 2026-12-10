@@ -52,6 +52,7 @@ def test_trf5_guide_explains_how_to_confirm_subjects_and_the_attorney_limit():
     guide = render_guide(catalog.build_catalog("trf5-1g"))
     assert "que `busca` retorna uma linha com o `codigo` CNJ e o `nome`" in guide
     assert "um ADVOGADO do autor por pedido" in guide
+    assert "confere o CNPJ e o papel associados no polo correspondente" in guide
 
 
 @pytest.mark.parametrize("portal", PORTALS)

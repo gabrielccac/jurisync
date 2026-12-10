@@ -15,6 +15,7 @@ from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.parsing import associated_codes, subject_rows
 from jurisync.connectors.pje.filing.plan import Subject
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
+from jurisync.core.errors import InputError
 
 SEARCH_FORM = "r_processoAssuntoListSearchForm"
 TAB = "assunto"
@@ -79,11 +80,16 @@ class SubjectsStep:
                 raise Inconclusive("PJe showed only part of the draft's subjects")
             html = self._query(html, subject.search, 1)
             table = BeautifulSoup(html, "html.parser").find(id="r_processoAssuntoListList")
+            if table is None:
+                raise RuntimeError("PJe did not render the subject search results")
             matches = [
                 row for row, code, path, _ in subject_rows(table) if code == subject.code and subject.name in path
             ]
             if len(matches) != 1:
-                raise RuntimeError("Subject lookup did not return exactly one matching row")
+                raise InputError(
+                    f"A busca de assuntos no PJe não retornou uma única linha selecionável com o código "
+                    f"{subject.code} e o nome informados. Confira os resultados da busca no portal."
+                )
             link = matches[0].find("a", onclick=True)
             if link is None:
                 raise RuntimeError("PJe did not render the subject selection action")

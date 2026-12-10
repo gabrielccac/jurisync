@@ -285,9 +285,9 @@ def _request_format(catalog: PortalCatalog) -> list[str]:
         "",
         "- `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo"
         + (f" ({roles})." if roles else "."),
-        "- `nome` da parte e do representante: o nome que o portal deve mostrar (vem do cadastro do portal; o",
-        "  Jurisync confere, não digita).",
-        "- `cnpj` de um órgão público (`orgao_publico: true`): o CNPJ da linha que a busca do órgão deve achar.",
+        "- Informe em `nome` a grafia do cadastro do portal. O Jurisync confere o nome do autor e do representante.",
+        "- Para um órgão público (`orgao_publico: true`), informe o `cnpj` da linha da busca. O Jurisync",
+        "  confere o CNPJ e o papel associados no polo correspondente.",
         "- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.",
         "",
         'Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:',

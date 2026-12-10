@@ -864,7 +864,8 @@ def build_catalog(portal: str) -> PortalCatalog:
             "principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.",
             "",
             "A validação offline confere a estrutura de cada assunto. Na busca de assuntos do PJe, confirme",
-            "que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido.",
+            "que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido. Use o código da",
+            "linha selecionável. Alguns códigos aparecem apenas na hierarquia de um assunto mais específico.",
         ),
     )
 
