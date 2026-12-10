@@ -28,7 +28,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from jurisync.core.filing.catalog import MAX_GUIDE_OPTIONS, ROLE_FIELDS, CatalogField, PortalCatalog
+from jurisync.core.filing.catalog import MAX_GUIDE_OPTIONS, READ_ONLY, ROLE_FIELDS, CatalogField, PortalCatalog
 
 PENDING_TEXT = (
     "este portal tem o campo, mas o Jurisync ainda não o preenche: deixe para o advogado completar na revisão"
@@ -58,7 +58,7 @@ class Document(BaseModel):
 
     model_config = ConfigDict(extra="allow", strict=True, frozen=True)
 
-    arquivo: str = Field(min_length=1)
+    arquivo: str = Field(default="", min_length=1)
     principal: bool = False
 
     def fields(self) -> dict[str, Any]:
@@ -200,9 +200,12 @@ def value_problem(field: CatalogField, value: Any) -> str | None:
 
 
 def _check_field(catalog: PortalCatalog, field_id: str, where: str, value: Any, problems: list[str]) -> None:
+    field = catalog.field(field_id)
+    if field is not None and field.status in READ_ONLY:
+        problems.append(f"{field_id} ({where}): {field.status}. {field.notes}")
+        return
     if empty(value):
         return
-    field = catalog.field(field_id)
     if field is None:
         problems.append(f"{field_id} ({where}): campo desconhecido no portal {catalog.portal}")
         return
@@ -224,6 +227,11 @@ def _check_party(catalog: PortalCatalog, index: int, party: Party, problems: lis
     _check_field(catalog, "parte.polo", where, party.polo, problems)
     public = _is_public_body(fields)
     for key, value in fields.items():
+        scope = f"parte.{key}"
+        if isinstance(value, dict) and any(field.scope == scope for field in catalog.fields):
+            for nested_key, nested_value in value.items():
+                _check_field(catalog, f"{scope}.{nested_key}", f"{where}.{key}.{nested_key}", nested_value, problems)
+            continue
         if key == "nome":
             if not isinstance(value, str) or not value.strip():
                 problems.append(f"parte.nome ({where}): deve ser o nome que o portal mostra, como texto")
@@ -255,7 +263,9 @@ def _check_documents(catalog: PortalCatalog, documents: list[Document], problems
     if catalog.field("documento.arquivo") is None and documents:
         problems.append(f"documento.arquivo (documentos): campo desconhecido no portal {catalog.portal}")
     for index, document in enumerate(documents):
-        if not document.arquivo.lower().endswith(".pdf"):
+        editor = catalog.field("documento.texto_editor")
+        inline = editor is not None and editor.status == "preenche" and document.fields().get("texto_editor")
+        if not inline and not document.arquivo.lower().endswith(".pdf"):
             problems.append(f"documento.arquivo (documentos[{index}].arquivo): deve ser um arquivo .pdf")
         for key, value in document.fields().items():
             _check_field(catalog, f"documento.{key}", f"documentos[{index}].{key}", value, problems)
@@ -282,7 +292,12 @@ def check_request(catalog: PortalCatalog, request: Any) -> list[str]:
     for key, value in parsed.processo.items():
         _check_field(catalog, f"processo.{key}", f"processo.{key}", value, problems)
     for field in catalog.fields:
-        if field.scope != "processo" or not field.required or not empty(parsed.processo.get(field.id.split(".", 1)[1])):
+        if (
+            field.scope != "processo"
+            or field.status in READ_ONLY
+            or not field.required
+            or not empty(parsed.processo.get(field.id.split(".", 1)[1]))
+        ):
             continue
         # A field another one reveals (the segredo's motivo) is required only when that one is set.
         parents = [parent for parent in field.depends_on if parent.startswith("processo.")]

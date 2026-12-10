@@ -47,7 +47,8 @@ Scope = Literal[
 ]
 # preenche: the Jurisync fills and verifies it; parcial: only some values or cases (``notes`` says which);
 # pendente: the portal offers it and the Jurisync does not fill it yet (a request with it is refused, never dropped).
-Status = Literal["preenche", "parcial", "pendente"]
+Status = Literal["preenche", "parcial", "pendente", "do portal", "bloqueado"]
+READ_ONLY = frozenset({"do portal", "bloqueado"})
 
 SCOPE_TITLES: dict[str, str] = {
     "processo": "Processo",
@@ -64,7 +65,13 @@ SCOPE_TITLES: dict[str, str] = {
 }
 # The field of a party's ``papel`` in the request, by its pole.
 ROLE_FIELDS = {"ativo": "parte.papel_polo_ativo", "passivo": "parte.papel_polo_passivo", "outros": "parte.papel_outros"}
-STATUS_TEXT = {"preenche": "preenche e confere", "parcial": "parcial", "pendente": "ainda não"}
+STATUS_TEXT = {
+    "preenche": "preenche e confere",
+    "parcial": "parcial",
+    "pendente": "ainda não",
+    "do portal": "do portal, somente leitura",
+    "bloqueado": "bloqueado",
+}
 MAX_GUIDE_OPTIONS = 40
 
 
@@ -91,8 +98,8 @@ class CatalogField(_Strict):
     def _check(self) -> "CatalogField":
         if self.kind in ("choice", "multi_choice") and not (self.options or self.options_from or self.option_count):
             raise ValueError(f"{self.id}: a choice needs its options, their count or where they are read")
-        if self.status == "parcial" and not self.notes:
-            raise ValueError(f"{self.id}: a partial field must say what it covers")
+        if self.status in (READ_ONLY | {"parcial"}) and not self.notes:
+            raise ValueError(f"{self.id}: o status exige uma justificativa")
         return self
 
 
@@ -116,7 +123,7 @@ class PortalCatalog(_Strict):
     def coverage(self) -> dict[str, int]:
         counts = {"preenche": 0, "parcial": 0, "pendente": 0}
         for field in self.fields:
-            counts[field.status] += 1
+            counts[field.status] = counts.get(field.status, 0) + 1
         return counts
 
 
@@ -221,7 +228,7 @@ def _example_value(field: CatalogField) -> Any:
 
 def _usable(catalog: PortalCatalog, field_id: str) -> CatalogField | None:
     field = catalog.field(field_id)
-    return field if field is not None and field.status != "pendente" else None
+    return field if field is not None and field.status not in (READ_ONLY | {"pendente"}) else None
 
 
 def _example_fields(catalog: PortalCatalog, prefix: str, keys: Iterable[str]) -> dict[str, Any]:
@@ -238,7 +245,7 @@ def example_request(catalog: PortalCatalog) -> dict[str, Any]:
     processo = {
         field.id.split(".", 1)[1]: _example_value(field)
         for field in catalog.fields
-        if field.scope == "processo" and field.status != "pendente"
+        if field.scope == "processo" and _usable(catalog, field.id)
     }
     for field in catalog.fields:
         if field.scope == "processo" and any(
@@ -326,6 +333,12 @@ def render_guide(
 ) -> str:
     """The agent's guide of one portal: every field by scope, with what the Jurisync fills today."""
     counts = catalog.coverage()
+    classified = any(counts.get(status, 0) for status in READ_ONLY)
+    summary = (
+        ", ".join(f"{counts[status]} {label}" for status, label in STATUS_TEXT.items() if counts.get(status, 0))
+        if classified
+        else f"{counts['preenche']} preenche e confere, {counts['parcial']} parcial, {counts['pendente']} ainda não"
+    )
     lines = [
         f"# Protocolo inicial: {catalog.portal}",
         "",
@@ -333,14 +346,20 @@ def render_guide(
         f"próprio portal ({catalog.source}). A padronização do escritório (advogados, marcações usuais) fica na skill",
         "do escritório; o pedido usa os ids desta tabela.",
         "",
-        (
-            f"Família: `{catalog.family}`. Campos: {len(catalog.fields)} "
-            f"({counts['preenche']} preenche e confere, {counts['parcial']} parcial, {counts['pendente']} ainda não)."
-        ),
+        f"Família: `{catalog.family}`. Campos: {len(catalog.fields)} ({summary}).",
         "",
-        'Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de',
-        "qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado",
-        "revisa e protocola.",
+        *(
+            [
+                'Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados',
+                "antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.",
+            ]
+            if classified
+            else [
+                'Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de',
+                "qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado",
+                "revisa e protocola.",
+            ]
+        ),
         *catalog.options_help,
         *_request_format(
             catalog, example if example is not None else example_request(catalog), subject_options_command
