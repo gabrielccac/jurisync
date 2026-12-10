@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.plan import Classification
@@ -16,6 +16,7 @@ from jurisync.connectors.pje.filing.profiles import (
     profile_for,
 )
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
+from jurisync.core.errors import InputError
 
 # The TRF5 combos, under their former name: (plan attribute, combo, key of the answer, key of its option count).
 COMBOS = TRF5_COMBOS
@@ -42,10 +43,16 @@ class ClassificationStep:
                 raise ValueError("The filing profile is another portal's")
             readonly = profile.classification_combos
         self.combos = check_combos(combos) if combos is not None else readonly
+        self.reference_control = profile.reference_control if profile is not None else None
         self.selected: dict[str, str] = {}
 
     def _form(
-        self, labels: dict[str, str], *, available: dict[str, list[str]] | None = None
+        self,
+        labels: dict[str, str],
+        *,
+        available: dict[str, list[str]] | None = None,
+        reference: str | None = None,
+        creating: bool = False,
     ) -> tuple[dict[str, str], str, dict[str, Any]]:
         """Select area, jurisdiction and class in order; each choice refreshes the next list (reads, nothing saved)."""
         t = self.t
@@ -71,10 +78,33 @@ class ClassificationStep:
             soup = BeautifulSoup(html, "html.parser")
             self.selected[attribute] = shown
             options.update({key: shown, count_key: len(jsf.option_labels(selector))})
+        self._reference(soup, fields, reference, creating=creating)
         return fields, include, options
 
+    def _reference(self, soup: BeautifulSoup, fields: dict[str, str], reference: str | None, *, creating: bool) -> None:
+        controls = soup.select(f'input[name$=":{self.reference_control}"]') if self.reference_control else []
+        if len(controls) > 1:
+            raise InputError("processo.processo_referencia: o PJe mostrou mais de um campo de referência.")
+        control = controls[0] if controls else None
+        if reference is None:
+            label = soup.find("label", attrs={"for": str(control.get("id") or "")}) if control is not None else None
+            if (
+                creating
+                and control is not None
+                and (control.has_attr("required") or isinstance(label, Tag) and "*" in label.get_text())
+            ):
+                raise InputError("processo.processo_referencia: esta classe exige o CNJ do processo de referência.")
+            return
+        if control is None or control.has_attr("disabled") or control.has_attr("readonly"):
+            raise InputError("processo.processo_referencia: o PJe não mostrou um campo editável para esta classe.")
+        fields[str(control["name"])] = reference
+        self.selected["reference_process"] = reference
+
     def options(self, classification: Classification) -> dict[str, Any]:
-        return self._form({attribute: getattr(classification, attribute) for attribute, *_ in self.combos})[2]
+        return self._form(
+            {attribute: getattr(classification, attribute) for attribute, *_ in self.combos},
+            reference=getattr(classification, "reference_process", None),
+        )[2]
 
     def available(self, area: str, jurisdiction: str | None) -> dict[str, list[str]]:
         """List the unselected combos after applying only the supplied dependencies."""
@@ -101,7 +131,9 @@ class ClassificationStep:
         if not t.fresh or t.touched_draft or t.born_of is not None:
             raise RuntimeError("Incluir needs a new session in which no draft was selected")
         fields, include, _ = self._form(
-            {attribute: getattr(classification, attribute) for attribute, *_ in self.combos}
+            {attribute: getattr(classification, attribute) for attribute, *_ in self.combos},
+            reference=classification.reference_process,
+            creating=True,
         )
         fields[include] = include
         if classified is not None:

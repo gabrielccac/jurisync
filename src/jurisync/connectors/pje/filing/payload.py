@@ -226,9 +226,12 @@ def _classification(payload: dict) -> Classification:
     found = payload.get("classification")
     if not isinstance(found, dict):
         raise ValueError("classification is required")
-    return Classification.model_validate(
-        {key: found.get(key) for key in ("area", "jurisdiction", "judicialClass")}, strict=False
-    )
+    fields = {key: found.get(key) for key in ("area", "jurisdiction", "judicialClass")}
+    if (reference := found.get("referenceProcess")) is not None:
+        if payload_profile(payload).reference_control is None:
+            raise InputError("processo.processo_referencia: este portal não atende o campo.")
+        fields["referenceProcess"] = reference
+    return Classification.model_validate(fields, strict=False)
 
 
 def _people(payload: dict, author: dict) -> tuple[Author, ...]:

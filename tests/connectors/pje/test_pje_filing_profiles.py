@@ -35,12 +35,13 @@ from jurisync.connectors.pje.auth.record import (
     username_cpf,
 )
 from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, profiles
+from jurisync.connectors.pje.filing.adapter import is_certificate_holder
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.manifest import DocumentManifest
-from jurisync.connectors.pje.filing.parsing import PendingRow, remote_classification
+from jurisync.connectors.pje.filing.parsing import PartyRow, PendingRow, remote_classification
 from jurisync.connectors.pje.filing.payload import payload_portal, validate_fill_payload
 from jurisync.connectors.pje.filing.pending import GRID, FoundRow, PendingSearch, PendingStep
-from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DocumentSpec, from_spec
+from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, Classification, DocumentSpec, from_spec
 from jurisync.connectors.pje.filing.profiles import (
     TRF5_1G,
     TRF5_COMBOS,
@@ -80,7 +81,7 @@ def no_profile_transport(session=None):
 
 
 def test_profile_registry_contains_the_portals_validated_live():
-    assert supported_portals() == frozenset({"tjba-1g", "trf1-1g", "trf5-1g"}) == run.WRITE_PORTALS
+    assert supported_portals() == frozenset({"tjba-1g", "tjba-2g", "trf1-1g", "trf5-1g"}) == run.WRITE_PORTALS
     tjba = profile_for("tjba-1g")
     assert tjba.supporting_description_mode == "filename_stem"
     assert tjba.pending_grid_only_pagination
@@ -448,6 +449,54 @@ def test_the_reread_uses_the_profiles_combos(artifacts):
     assert adapter._shown_classification(transport, mock.Mock()) == shown
     plan = adapter.plan(make_spec(artifacts))
     assert set(adapter._classification_labels(plan)) == {"area", "jurisdiction", "judicial_class"}
+
+
+def test_reference_is_posted_only_with_incluir_and_checked_in_dados_iniciais():
+    reference = "0000001-00.2026.8.05.0001"
+    input_name = "processoTrfForm:processoReferenciaInput"
+    reference_html = f'<label for="ref">Processo referência *</label><input id="ref" name="{input_name}">'
+    initial = """<form id="processoTrfForm">
+      <select name="processoTrfForm:areaDireitoCombo"><option value="1">Área</option></select>
+      <select name="processoTrfForm:jurisdicaoCombo"><option value="2">Tribunal</option></select>
+      <select name="processoTrfForm:classeJudicialCombo"><option value="3">Agravo</option></select>
+      <input name="processoTrfForm:incluiProcessoButton"></form>"""
+    transport = mock.Mock(fresh=True, touched_draft=False, born_of=None, read_only=False, portal=TRF5)
+    transport.get.return_value = initial
+    responses = iter([initial, initial, reference_html] * 2)
+    posts = []
+
+    def submit(_url, fields, _selector, *, read):
+        posts.append((dict(fields), read))
+        return next(responses)
+
+    transport.submit.side_effect = submit
+    profile = replace(TRF5_1G, reference_control="processoReferenciaInput")
+    step = ClassificationStep(transport, profile=profile)
+    classification = Classification(area="Área", jurisdiction="Tribunal", judicial_class="Agravo")
+    reserve, bind = mock.Mock(), mock.Mock()
+    with pytest.raises(InputError, match="exige o CNJ"):
+        step.create(classification, reserve=reserve, bind=bind)
+    reserve.assert_not_called()
+    transport.incluir.assert_not_called()
+
+    classification = classification.model_copy(update={"reference_process": reference})
+    step.create(classification, reserve=reserve, bind=bind)
+    assert all(read and input_name not in fields for fields, read in posts)
+    assert transport.incluir.call_args.args[0][input_name] == reference
+    assert step.selected["reference_process"] == reference
+
+    saved = initial.replace("<option value=", "<option selected value=")
+    saved_ref = f'<input name="formProcessoTrf:{profile.reference_control}" value="00000010020268050001">'
+    assert remote_classification(saved + saved_ref, reference_control=profile.reference_control) == step.selected
+    assert remote_classification(saved + saved_ref * 2, reference_control=profile.reference_control) is None
+
+
+def test_portal_can_omit_oab_for_the_proven_login_holder_only():
+    row = PartyRow(HOLDER, HOLDER_CPF, "ADVOGADO", None)
+    assert not is_certificate_holder(row, HOLDER_CPF)
+    assert is_certificate_holder(row, HOLDER_CPF, omits_oab=True)
+    assert not is_certificate_holder(row, AUTHOR_CPF, omits_oab=True)
+    assert not is_certificate_holder(row, None, omits_oab=True)
 
 
 def test_a_profile_given_for_another_portal_runs_the_whole_flow_with_its_page_capacity(artifacts, store):

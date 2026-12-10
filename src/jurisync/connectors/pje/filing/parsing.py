@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.manifest import ListedDocument, Listing
+from jurisync.core import cnj
 
 TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 EMPTY = re.compile(r"nenhum\s+(?:registro|resultado|processo)\s+encontrado", re.I)
@@ -206,7 +207,7 @@ CLASSIFICATION_COMBOS: tuple[tuple[str, str], ...] = (
 
 
 def remote_classification(
-    html: str, combos: tuple[tuple[str, str], ...] = CLASSIFICATION_COMBOS
+    html: str, combos: tuple[tuple[str, str], ...] = CLASSIFICATION_COMBOS, *, reference_control: str | None = None
 ) -> dict[str, str] | None:
     """The option each of ``combos`` shows selected on the draft, keyed by its plan attribute; None if not shown, or
     if two attributes resolve to the same control (one control cannot prove two attributes)."""
@@ -222,6 +223,14 @@ def remote_classification(
         if option is None or option.get("value") in (None, "", jsf.NO_SELECTION):
             return None
         found[key] = text(option)
+    if reference_control:
+        controls = soup.select(f'input[name$=":{reference_control}"]')
+        if len(controls) > 1:
+            return None
+        if controls and (value := str(controls[0].get("value") or "").strip()):
+            if not cnj.NUMBER.fullmatch(value) and not re.fullmatch(r"\d{20}", value):
+                return None
+            found["reference_process"] = cnj.mask(value) or value
     return found
 
 

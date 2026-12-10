@@ -42,6 +42,7 @@
             "description": "Portal key; see the enum.",
             "enum": [
               "tjba-1g",
+              "tjba-2g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -98,6 +99,7 @@
             "description": "Portal key; see the enum.",
             "enum": [
               "tjba-1g",
+              "tjba-2g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -418,6 +420,7 @@
             "description": "Portal key; see the enum.",
             "enum": [
               "tjba-1g",
+              "tjba-2g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -811,6 +814,7 @@
             "description": "Portal key; see the enum.",
             "enum": [
               "tjba-1g",
+              "tjba-2g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -1678,6 +1682,7 @@
             "description": "Portal key; see the enum.",
             "enum": [
               "tjba-1g",
+              "tjba-2g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -1819,6 +1824,7 @@
             "description": "Portal key; see the enum.",
             "enum": [
               "tjba-1g",
+              "tjba-2g",
               "trf1-1g",
               "trf5-1g"
             ],

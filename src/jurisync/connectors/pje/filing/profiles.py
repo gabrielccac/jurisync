@@ -1,9 +1,8 @@
 """What differs between the PJe portals whose drafts the Jurisync prepares, declared once per portal.
 
-A portal gets a ``PjeFilingProfile`` only after its draft was written *and* read back on the live portal: the profile
-holds what that capture showed (the largest PDF it takes, the rows a full Não Protocolados page holds, how it stores a
-supporting document's description, the combos of the classification form). Every consumer of the draft flow reads
-these values from the profile, never from a constant of its own.
+``profile_for`` enables the draft flow after creation and independent verification on the live portal. Profiles hold
+the PDF limit, the capacity of Não Protocolados, how supporting descriptions are stored and the controls in
+Dados iniciais. An observed catalog can describe a portal while preparation remains disabled.
 
 A portal without a profile is refused before any request (``profile_for`` raises ``NotSupported``): there is no
 default profile and no fallback to TRF5's values. The rules on parties, roles and areas (``plan.from_spec``) stay the
@@ -34,7 +33,7 @@ TRF5_COMBOS: tuple[Combo, ...] = (
     ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
     ("judicial_class", "classeJudicialCombo", "judicialClass", "classOptions"),
 )
-READ_CLASSIFICATION = {"tjba-1g": TRF5_COMBOS}
+READ_CLASSIFICATION = {"tjba-1g": TRF5_COMBOS, "tjba-2g": TRF5_COMBOS, "trf1-2g": TRF5_COMBOS}
 
 
 def check_combos(combos: tuple[Combo, ...]) -> tuple[Combo, ...]:
@@ -73,6 +72,10 @@ class PjeFilingProfile:
     reuse_draft_view: bool = False
     pending_grid_only_pagination: bool = False
     unassigned_active_label: str | None = None
+    reference_control: str | None = None
+    automatic_attorney_omits_oab: bool = False
+    additional_active_roles: frozenset[str] = frozenset()
+    additional_passive_roles: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.portal or self.max_document_bytes <= 0 or self.page_capacity <= 0:
@@ -126,8 +129,34 @@ TJBA_1G = PjeFilingProfile(
     unassigned_active_label="Não encontrado",
 )
 
-# Only portals captured live; never a guessed one.
-PROFILES: dict[str, PjeFilingProfile] = {profile.portal: profile for profile in (TRF5_1G, TRF1_1G, TJBA_1G)}
+TJBA_2G = PjeFilingProfile(
+    portal="tjba-2g",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=READ_CLASSIFICATION["tjba-2g"],
+    pending_grid_only_pagination=True,
+    unassigned_active_label="Não encontrado",
+    reference_control="processoReferenciaInput",
+    automatic_attorney_omits_oab=True,
+    additional_active_roles=frozenset({"agravante"}),
+    additional_passive_roles=frozenset({"agravado"}),
+)
+
+TRF1_2G = PjeFilingProfile(
+    portal="trf1-2g",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=READ_CLASSIFICATION["trf1-2g"],
+    reference_control="processoReferenciaInput",
+    automatic_attorney_omits_oab=True,
+    additional_active_roles=frozenset({"agravante"}),
+    additional_passive_roles=frozenset({"agravado"}),
+)
+
+# Access still requires the catalog's evidence of live writing.
+PROFILES: dict[str, PjeFilingProfile] = {p.portal: p for p in (TRF5_1G, TRF1_1G, TJBA_1G, TJBA_2G, TRF1_2G)}
 
 NO_PROFILE = "O preparo de rascunhos ainda não atende este portal do PJe; nada foi enviado."
 

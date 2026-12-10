@@ -1,0 +1,1386 @@
+{
+ "source": "Leitura autenticada da autuação de 2º grau, das seis abas e da ficha da pessoa física em 2026-12-10",
+ "controls": [
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecoCEP",
+   "kind": "text",
+   "label": "CEP (99999-999) *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecocomplemento",
+   "kind": "text",
+   "label": "Complemento",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecoinCorrespondencia",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeBairro",
+   "kind": "text",
+   "label": "Bairro *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeCidade",
+   "kind": "text",
+   "label": "Cidade",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeEstado",
+   "kind": "text",
+   "label": "Estado",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeLogradouro",
+   "kind": "text",
+   "label": "Logradouro *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconumeroEndereco",
+   "kind": "text",
+   "label": "Número",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "dataObitoInputDate",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "escolaridade",
+   "kind": "select",
+   "label": "Escolaridade",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "Analfabeto",
+    "Ensino Básico",
+    "Ensino Básico Incompleto",
+    "Ensino Médio",
+    "Ensino Médio Incompleto",
+    "Ensino Superior",
+    "Ensino Superior Incompleto"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "estado",
+   "kind": "select",
+   "label": "Estado *",
+   "required": false,
+   "optionCount": 27
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "estadoCivil",
+   "kind": "select",
+   "label": "Estado civil",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "Casado",
+    "Divorciado",
+    "Separado",
+    "Solteiro",
+    "União Estável",
+    "Viúvo"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "etnia",
+   "kind": "select",
+   "label": "Raça",
+   "required": false,
+   "optionCount": 8,
+   "options": [
+    "AMARELO",
+    "BRANCO",
+    "INDÍGENA",
+    "MULATO",
+    "NEGRO-PARDO",
+    "NEGRO-PRETO",
+    "NÃO DECLARADA",
+    "ÍNDIO"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "etniaIndigena",
+   "kind": "text",
+   "label": "Etnia Indígena *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "informarNomeSocial",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "municipio",
+   "kind": "text",
+   "label": "Município *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome civil *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeGenitor",
+   "kind": "text",
+   "label": "Nome do genitor",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Nome da parte no processo",
+   "required": false,
+   "optionCount": 0
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeSocial",
+   "kind": "text",
+   "label": "Informar nome social",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "profissao",
+   "kind": "text",
+   "label": "Profissão",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "selectPaisNacionalidade",
+   "kind": "select",
+   "label": "País de nascimento *",
+   "required": false,
+   "optionCount": 251
+  },
+  {
+   "screen": "parte:ativo:meioContato",
+   "control": "identificacaoMeioContatoText",
+   "kind": "text",
+   "label": "Identificação *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:meioContato",
+   "control": "tipoContato",
+   "kind": "select",
+   "label": "Tipo *",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "E-mail",
+    "Telefone",
+    "Whatsapp"
+   ]
+  },
+  {
+   "screen": "parte:ativo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "Tipo da parte",
+   "required": false,
+   "options": [
+    "ASSISTENTE",
+    "ASSISTENTE TÉCNICO",
+    "LITISCONSORTE",
+    "TERCEIRO INTERESSADO",
+    "AGRAVANTE"
+   ],
+   "optionCount": 5
+  },
+  {
+   "screen": "parte:ativo:outrasFiliacoes",
+   "control": "idTipoFiliacao",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:outrasFiliacoes",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "CPF *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:ativo:tipoJ",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoJ",
+   "control": "preCadastroPessoaFisica_nrCPJ",
+   "kind": "text",
+   "label": "CNPJ *",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoJ",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "comboMoradorRua",
+   "kind": "select",
+   "label": "Parte em situação de rua? Resolução 425 do CNJ de 08.10.2021 - Art. 1 inc. IV - propor medidas concretas e normativas para o aperfeiçoamento de procedimentos e o reforço à efetividade dos processos judiciais, por meio da implantação e modernização de rotinas, a organização, especialização e estruturação dos órgãos competentes de atuação do Poder Judiciário para o adequado enfrentamento e solução de demandas envolvendo as pessoas em situação de rua;",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "comboParteSigilosa",
+   "kind": "select",
+   "label": "Parte sigilosa",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "comboRepresentante",
+   "kind": "select",
+   "label": "Procuradoria/Defensoria",
+   "required": false,
+   "optionCount": 28
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "dataObitoInputDate",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "escolaridade",
+   "kind": "select",
+   "label": "Escolaridade",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "Analfabeto",
+    "Ensino Básico",
+    "Ensino Básico Incompleto",
+    "Ensino Médio",
+    "Ensino Médio Incompleto",
+    "Ensino Superior",
+    "Ensino Superior Incompleto"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "estado",
+   "kind": "select",
+   "label": "Estado *",
+   "required": false,
+   "optionCount": 27
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "estadoCivil",
+   "kind": "select",
+   "label": "Estado civil",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "Casado",
+    "Divorciado",
+    "Separado",
+    "Solteiro",
+    "União Estável",
+    "Viúvo"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "etnia",
+   "kind": "select",
+   "label": "Raça",
+   "required": false,
+   "optionCount": 8,
+   "options": [
+    "AMARELO",
+    "BRANCO",
+    "INDÍGENA",
+    "MULATO",
+    "NEGRO-PARDO",
+    "NEGRO-PRETO",
+    "NÃO DECLARADA",
+    "ÍNDIO"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "etniaIndigena",
+   "kind": "text",
+   "label": "Etnia Indígena *",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "informarNomeSocial",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "municipio",
+   "kind": "text",
+   "label": "Município *",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome civil *",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeGenitor",
+   "kind": "text",
+   "label": "Nome do genitor",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Nome da parte no processo",
+   "required": false,
+   "optionCount": 0
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeSocial",
+   "kind": "text",
+   "label": "Informar nome social",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "profissaoAdv",
+   "kind": "text",
+   "label": "Profissão",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "selectPaisNacionalidade",
+   "kind": "select",
+   "label": "País de nascimento *",
+   "required": false,
+   "optionCount": 251
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "tpParteAlteracao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 5,
+   "options": [
+    "ASSISTENTE",
+    "ASSISTENTE TÉCNICO",
+    "LITISCONSORTE",
+    "TERCEIRO INTERESSADO",
+    "AGRAVANTE"
+   ]
+  },
+  {
+   "screen": "parte:outros:open",
+   "control": "comboParticipacao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "INTÉRPRETE",
+    "AMICUS CURIAE",
+    "ASSISTENTE",
+    "ASSISTENTE TÉCNICO",
+    "LITISCONSORTE",
+    "TERCEIRO INTERESSADO",
+    "FISCAL DA LEI"
+   ]
+  },
+  {
+   "screen": "parte:outros:tipoF",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:tipoF",
+   "control": "preCadastroParticipantePessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "CPF *",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:tipoF",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "options": [
+    "Física"
+   ]
+  },
+  {
+   "screen": "parte:passivo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "Tipo da parte",
+   "required": false,
+   "options": [
+    "ASSISTENTE",
+    "ASSISTENTE TÉCNICO",
+    "LITISCONSORTE",
+    "TERCEIRO INTERESSADO",
+    "AGRAVADO"
+   ],
+   "optionCount": 5
+  },
+  {
+   "screen": "parte:passivo:tipoF",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoF",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoF",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "CPF *",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoF",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:passivo:tipoJ",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoJ",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoJ",
+   "control": "preCadastroPessoaFisica_nrCPJ",
+   "kind": "text",
+   "label": "CNPJ *",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoJ",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "assuntoCompleto",
+   "kind": "text",
+   "label": "Assunto",
+   "required": false
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "codAssuntoTrf",
+   "kind": "text",
+   "label": "Código",
+   "required": false
+  },
+  {
+   "screen": "tab:form",
+   "control": "areaDireitoCombo",
+   "kind": "select",
+   "label": "Matéria *",
+   "required": true,
+   "optionCount": 28,
+   "options": [
+    "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO",
+    "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO > MEIO AMBIENTE",
+    "DIREITO AMBIENTAL",
+    "DIREITO ASSISTENCIAL",
+    "DIREITO CIVIL > COISAS",
+    "DIREITO CIVIL > EMPRESAS",
+    "DIREITO CIVIL > FAMíLIA",
+    "DIREITO CIVIL > FATOS JURíDICOS",
+    "DIREITO CIVIL > OBRIGAçõES",
+    "DIREITO CIVIL > PESSOAS JURíDICAS",
+    "DIREITO CIVIL > PESSOAS NATURAIS",
+    "DIREITO CIVIL > RESPONSABILIDADE CIVIL",
+    "DIREITO CIVIL > SUCESSõES",
+    "DIREITO DA CRIANÇA E DO ADOLESCENTE",
+    "DIREITO DA SAÚDE",
+    "DIREITO DO CONSUMIDOR",
+    "DIREITO DO TRABALHO",
+    "DIREITO ELEITORAL",
+    "DIREITO INTERNACIONAL",
+    "DIREITO MARÍTIMO",
+    "DIREITO PENAL",
+    "DIREITO PREVIDENCIÁRIO",
+    "DIREITO PROCESSUAL CIVIL E DO TRABALHO",
+    "DIREITO PROCESSUAL PENAL",
+    "DIREITO TRIBUTÁRIO",
+    "DIREITO À EDUCAÇÃO",
+    "QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO",
+    "REGISTROS PÚBLICOS"
+   ]
+  },
+  {
+   "screen": "tab:form",
+   "control": "classeJudicialCombo",
+   "kind": "select",
+   "label": "Classe judicial *",
+   "required": true,
+   "optionCount": 43,
+   "options": []
+  },
+  {
+   "screen": "tab:form",
+   "control": "jurisdicaoCombo",
+   "kind": "select",
+   "label": "Jurisdição *",
+   "required": true,
+   "optionCount": 14,
+   "options": []
+  },
+  {
+   "screen": "tab:form",
+   "control": "processoReferenciaInput",
+   "kind": "text",
+   "label": "Processo referência",
+   "required": false
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "comboConflitoCompetencia",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 4
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescrMotivoExclu",
+   "kind": "textarea",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescricaoMotivoDoc",
+   "kind": "textarea",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "cbTD",
+   "kind": "select",
+   "label": "Tipo de documento *",
+   "required": true,
+   "optionCount": 87
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "file",
+   "kind": "file",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipDesc",
+   "kind": "text",
+   "label": "Descrição",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipNro",
+   "kind": "text",
+   "label": "Número (opcional)",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "raTipoDocPrincipal",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "options": [
+    "Arquivo PDF",
+    "Editor de texto"
+   ]
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "sigDPCB",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "justicaGratuitaSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "prioridadeProcesso",
+   "kind": "select",
+   "label": "Prioridade de processo",
+   "required": false,
+   "optionCount": 14
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "selectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "tutelaLiminarSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "valorCausa",
+   "kind": "text",
+   "label": "Valor da causa (R$)",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "nomeInput",
+   "kind": "text",
+   "label": "Nome da parte",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "pesquisarNomeParteSelect",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  }
+ ],
+ "opcoes": {
+  "capturadas_em": "2026-12-10",
+  "jurisdicoes_por_materia": {
+   "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO > MEIO AMBIENTE": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO AMBIENTAL": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO ASSISTENCIAL": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > COISAS": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > EMPRESAS": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > FAMíLIA": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > FATOS JURíDICOS": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > OBRIGAçõES": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > PESSOAS JURíDICAS": {
+    "Tribunal Regional Federal da 1ª Região": 1
+   },
+   "DIREITO CIVIL > PESSOAS NATURAIS": {
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > RESPONSABILIDADE CIVIL": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO CIVIL > SUCESSõES": {
+    "Tribunal Regional Federal da 1ª Região": 1
+   },
+   "DIREITO DA CRIANÇA E DO ADOLESCENTE": {
+    "Tribunal Regional Federal da 1ª Região": 1
+   },
+   "DIREITO DA SAÚDE": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO DO CONSUMIDOR": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO DO TRABALHO": {
+    "Tribunal Regional Federal da 1ª Região": 1
+   },
+   "DIREITO ELEITORAL": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO INTERNACIONAL": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO MARÍTIMO": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO PENAL": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO PREVIDENCIÁRIO": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO PROCESSUAL CIVIL E DO TRABALHO": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO PROCESSUAL PENAL": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO TRIBUTÁRIO": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "DIREITO À EDUCAÇÃO": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   },
+   "REGISTROS PÚBLICOS": {
+    "Núcleos de Justiça 4.0": 0,
+    "Tribunal Regional Federal da 1ª Região": 1,
+    "Turma Recursal dos Juizados Especiais Federais da SJAC": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJAM e da SJRR": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJMT": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJRO": 2,
+    "Turma Recursal dos Juizados Especiais Federais da SJTO": 2,
+    "Turma Regional de Uniformização": 3,
+    "Turmas Recursais dos Juizados Especiais Federais da SJAP e da SJPA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJBA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJDF": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJGO": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJMA": 2,
+    "Turmas Recursais dos Juizados Especiais Federais da SJPI": 2
+   }
+  },
+  "listas_de_classes": [
+   [],
+   [
+    "ACORDO DE NÃO PERSECUÇÃO CÍVEL (15167)",
+    "AGRAVO DE INSTRUMENTO (202)",
+    "ARRESTO / HIPOTECA LEGAL (330)",
+    "AUTO DE PRISÃO EM FLAGRANTE (280)",
+    "AVOCATÓRIA (238)",
+    "AÇÃO PENAL - PROCEDIMENTO ORDINÁRIO (283)",
+    "AÇÃO PENAL - PROCEDIMENTO SUMÁRIO (10943)",
+    "AÇÃO RESCISÓRIA (47)",
+    "CAUTELAR INOMINADA CRIMINAL (11955)",
+    "CONFLITO DE COMPETÊNCIA CÍVEL (221)",
+    "DESAFORAMENTO DE JULGAMENTO (432)",
+    "HABEAS CORPUS CRIMINAL (307)",
+    "HABEAS CORPUS CÍVEL (1269)",
+    "HABEAS DATA (110)",
+    "HOMOLOGAÇÃO EM ACORDO DE COLABORAÇÃO PREMIADA (12077)",
+    "INCIDENTE DE RESOLUÇÃO DE DEMANDAS REPETITIVAS (12085)",
+    "INQUÉRITO POLICIAL (279)",
+    "INVESTIGAÇÃO CONTRA MAGISTRADO (1731)",
+    "LIBERDADE PROVISÓRIA COM OU SEM FIANÇA (305)",
+    "MANDADO DE SEGURANÇA COLETIVO (119)",
+    "MANDADO DE SEGURANÇA CRIMINAL (1710)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "NOTIFICAÇÃO PARA EXPLICAÇÕES (275)",
+    "NOTIFICAÇÃO PARA EXPLICAÇÕES (LEI DE IMPRENSA) (276)",
+    "PEDIDO DE BUSCA E APREENSÃO CRIMINAL (309)",
+    "PEDIDO DE EFEITO SUSPENSIVO À APELAÇÃO (12357)",
+    "PEDIDO DE PRISÃO PREVENTIVA (313)",
+    "PEDIDO DE PRISÃO TEMPORÁRIA (314)",
+    "PEDIDO DE QUEBRA DE SIGILO DE DADOS E/OU TELEFÔNICO (310)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "PETIÇÃO CÍVEL (241)",
+    "PROCEDIMENTO INVESTIGATÓRIO CRIMINAL (PIC-MP) (1733)",
+    "PRODUÇÃO ANTECIPADA DA PROVA (193)",
+    "PRODUÇÃO ANTECIPADA DE PROVAS CRIMINAL (11793)",
+    "RECLAMAÇÃO (12375)",
+    "RECLAMAÇÃO CRIMINAL (12122)",
+    "REPRESENTAÇÃO CRIMINAL/NOTÍCIA DE CRIME (272)",
+    "REVISÃO CRIMINAL (12394)",
+    "SEQÜESTRO (329)",
+    "SUSPENSÃO DE LIMINAR E DE SENTENÇA (11555)",
+    "SUSPENSÃO DE SEGURANÇA CÍVEL (11556)",
+    "TUTELA ANTECIPADA ANTECEDENTE (12135)",
+    "TUTELA CAUTELAR ANTECEDENTE (12134)"
+   ],
+   [
+    "AGRAVO DE INSTRUMENTO (202)",
+    "CONFLITO DE COMPETÊNCIA CÍVEL (221)",
+    "HABEAS CORPUS CRIMINAL (307)",
+    "MANDADO DE SEGURANÇA CRIMINAL (1710)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "PETIÇÃO CÍVEL (241)",
+    "RECLAMAÇÃO (12375)",
+    "RECURSO DE MEDIDA CAUTELAR CRIMINAL (424)",
+    "RECURSO DE MEDIDA CAUTELAR CÍVEL (1271)"
+   ],
+   [
+    "CONFLITO DE COMPETÊNCIA CÍVEL (221)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "PETIÇÃO CÍVEL (241)",
+    "RECLAMAÇÃO (12375)"
+   ]
+  ],
+  "tipos_de_documento": [
+   "Aditamento à inicial",
+   "Agravo Inominado ou Legal",
+   "Agravo Interno",
+   "Agravo contra decisão denegatória em Recurso Especial",
+   "Agravo contra decisão denegatória em Recurso Extraordinário",
+   "Agravo de Instrumento",
+   "Agravo em Pedido de Uniformização de Interpretação de Lei Federal",
+   "Agravo em Recurso Especial",
+   "Alegações Finais",
+   "Apresentação de quesitos",
+   "Apresentação de rol de testemunhas",
+   "Arquivo de vídeo",
+   "Carta arbitral",
+   "Carta de Adjudicação",
+   "Carta de Arrematação",
+   "Carta de Concessão",
+   "Certidão de Dívida Ativa",
+   "Certidão de antecedentes criminais",
+   "Ciência",
+   "Comprovante (Outros)",
+   "Comprovante de Implantação de Benefício",
+   "Comprovante de depósito judicial",
+   "Comprovante de recolhimento de custas",
+   "Comprovante de recolhimento de preparo",
+   "Comprovante de situação cadastral no CNPJ",
+   "Contestação",
+   "Contestação (Outros)",
+   "Contestação - Ausência de Requisitos",
+   "Contestação - Complementação de Prova Técnica",
+   "Contestação - Inexistência da Qualidade de Segurado Especial",
+   "Contestação - Proposta de Acordo",
+   "Contestação - Remessa à Conciliação",
+   "Contestação Previdenciária",
+   "Contrarrazões",
+   "Cumprimento de sentença",
+   "Declaração",
+   "Declaração de hipossuficiência/pobreza",
+   "Defesa Prévia",
+   "Embargos de declaração",
+   "Embargos infringentes e de nulidade",
+   "Emenda à inicial",
+   "Esclarecimento de fato",
+   "Exame médico",
+   "Extrato bancário",
+   "Formulário",
+   "Guia de Recolhimento da União - GRU",
+   "Impugnação",
+   "Impugnação ao Cumprimento de Sentença",
+   "Informações Geográficas",
+   "Inicial",
+   "Manifestação",
+   "Nota de ciência das garantias constitucionais",
+   "Nota de culpa",
+   "Outras peças",
+   "Outros Documentos",
+   "Pedido de Desbloqueio Penhora Online/Sisbajud",
+   "Pedido de Designação/Redesignação de Audiência",
+   "Pedido de Destaque",
+   "Pedido de Dilação de Prazo",
+   "Pedido de Extinção do Processo",
+   "Pedido de Sustentação Oral",
+   "Pedido de Uniformização de Interpretação de Lei",
+   "Pedido de desarquivamento",
+   "Pedido de desistência da ação",
+   "Pedido de desistência de recurso",
+   "Pedido de homologação de acordo",
+   "Pedido de liberdade provisória",
+   "Pedido de suspensão do processo",
+   "Petição - Emissão de Certidão de Objeto e Pé",
+   "Petição inicial",
+   "Petição intercorrente",
+   "Planilha",
+   "Processo administrativo",
+   "Procuração",
+   "Procuração/Habilitação",
+   "Questão de ordem",
+   "Reconvenção",
+   "Recurso adesivo",
+   "Recurso especial",
+   "Recurso extraordinário",
+   "Recurso ordinário",
+   "Renúncia ao direito sobre o qual se funda a ação",
+   "Renúncia de mandato",
+   "Resposta",
+   "Resposta preliminar",
+   "Resposta à acusação",
+   "Substabelecimento"
+  ],
+  "prioridades": [
+   "Art. 1048, II, do CPC (ECA)",
+   "Art. 1048, III, do CPC (Lei Maria da Penha)",
+   "Art. 1048, IV, do CPC (Licitação)",
+   "Art. 13 - Portaria Conjunta CNJ Nº 7 de 23/10/2023",
+   "Art. 189-A, da Lei n. 11.101/2005",
+   "Art. 19, da Lei n. 9.507/1997",
+   "Art. 7o, parágrafo 4o, da Lei n. 12.016/2009",
+   "Idoso(a)",
+   "Idoso(a) maior de 80 anos",
+   "Pessoa com deficiência",
+   "Pessoa com transtorno do espectro autista",
+   "Pessoa em situação de rua",
+   "Portador(a) de doença grave",
+   "Réu Preso"
+  ]
+ },
+ "portal": "trf1-2g",
+ "estado_da_escrita": "não validada",
+ "exemplo_classificacao": [
+  "DIREITO DO CONSUMIDOR",
+  "Tribunal Regional Federal da 1ª Região"
+ ],
+ "observacoes": [
+  "A jurisdição Tribunal Regional Federal da 1ª Região oferece Agravo de Instrumento (202), Mandado de Segurança Cível (120) e Ação Rescisória (47).",
+  "Dados iniciais exige Processo referência no agravo. As outras duas classes consultadas deixam o campo opcional. No agravo, o PJe guardou o número sem copiar as partes do processo de origem.",
+  "O agravo mostrou AGRAVANTE e AGRAVADO nos seletores de tipo de parte. Incluiu automaticamente o advogado da sessão com CPF e sem OAB na grade.",
+  "Características oferece Pedido de tutela ou liminar. O agravo consultado não exibiu campo dedicado de efeito suspensivo, custas ou preparo. A lista de documentos oferece comprovantes de recolhimento de custas e de preparo.",
+  "A jurisdição é escolhida antes da classe. O Informativo mostrou Conflito de competência. A autuação consultada não trouxe seletor geral de órgão julgador."
+ ],
+ "somente_evidenciados": true,
+ "notas_dos_campos": {
+  "processo.processo_referencia": "A inclusão e a releitura do CNJ foram confirmadas num agravo. O controle não apresentou ação de consulta ou de cópia das partes de origem."
+ },
+ "campos_bloqueados": {
+  "processo.conflito_competencia": "O seletor apareceu no Informativo. A gravação e a releitura do conflito não foram validadas.",
+  "parte.autoridade": "O formulário de partes oferece Ente ou autoridade. O papel de autoridade coatora e sua releitura ainda não foram validados para mandado de segurança."
+ }
+}

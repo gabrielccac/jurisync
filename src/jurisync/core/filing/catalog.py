@@ -120,6 +120,7 @@ class PortalCatalog(_Strict):
     write_status: Literal["validada", "não validada"] = "validada"
     options_help: tuple[str, ...] = ()
     subject_help: tuple[str, ...] = ()
+    observations: tuple[str, ...] = ()
     validate_command: str = ""
     checks_tpu_subjects: bool = False
     max_representatives: int | None = None
@@ -215,6 +216,7 @@ EXAMPLE_FIELDS = {
     "documento": ("tipo", "descricao"),
 }
 EXAMPLE_TEXT = {
+    "processo.processo_referencia": "0000001-00.2026.8.05.0001",
     "parte.endereco.numero": "100",
     "representante.oab_numero": "00000",
     "documento.descricao": "Petição inicial",
@@ -430,6 +432,8 @@ def render_guide(
 
 
 def _guide_fields(catalog: PortalCatalog, lines: list[str]) -> str:
+    if catalog.observations:
+        lines += ["", "## Observações da autuação", "", *(f"- {note}" for note in catalog.observations)]
     for scope, title in SCOPE_TITLES.items():
         fields = [field for field in catalog.fields if field.scope == scope]
         if fields:

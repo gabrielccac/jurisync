@@ -6,7 +6,6 @@ CPF, name, role and OAB.
 
 import re
 from dataclasses import dataclass, replace
-from typing import cast
 
 from bs4 import BeautifulSoup, Tag
 
@@ -319,19 +318,26 @@ class PartiesStep:
         lookup = "preCadastroPessoaFisicaForm" if body.role is None else "preCadastroParticipantePessoaFisicaForm"
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, lookup)
-        form = soup.find("form", id=lookup)
-        assert form is not None  # form_fields already checked that the form was rendered
-        inputs = form.find_all("input")
-        person = [e for e in inputs if cast(str, e.get("name") or "").endswith(":tipoPessoa") and e.get("value") == "J"]
-        public = [
-            e
-            for e in inputs
-            if cast(str, e.get("name") or "").endswith("isOrgaoPublico1SelectOneRadio") and e.get("value") == "true"
-        ]
-        if len(person) != 1 or len(public) != 1:
+        people = soup.select(f'input[name^="{lookup}:"][name$=":tipoPessoa"][value="J"]')
+        if len(people) != 1:
             raise RuntimeError("PJe did not render the public-body person options")
-        fields[str(person[0]["name"])] = "J"
-        fields[str(public[0]["name"])] = "true"
+        person = people[0]
+        fields[str(person["name"])] = "J"
+        public_selector = f'input[name^="{lookup}:"][name$=":isOrgaoPublico1SelectOneRadio"][value="true"]'
+        options = soup.select(public_selector)
+        if not options:
+            html = t.submit(t.update_url, fields, person, read=True)
+            soup = BeautifulSoup(html, "html.parser")
+            fields = merged(fields, html, lookup)
+            options = soup.select(public_selector)
+        if len(options) != 1:
+            raise RuntimeError("PJe did not render the public-body person options")
+        public = options[0]
+        fields[str(public["name"])] = "true"
+        if soup.select_one(f'input[name^="{lookup}:"][name$="_nomePJ"]') is None:
+            html = t.submit(t.update_url, fields, public, read=True)
+            soup = BeautifulSoup(html, "html.parser")
+            fields = merged(fields, html, lookup)
         fields[str(jsf.field(soup, "_nomePJ")["name"])] = body.search
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnPesquisarOrgaoPublico"), read=True)
         # TRF5 answers the lookup, its pages and the selection with a partial A4J region and no <form> (live run,

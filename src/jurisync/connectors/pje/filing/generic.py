@@ -28,6 +28,7 @@ from jurisync.connectors.pje.filing import run
 from jurisync.connectors.pje.filing.catalog import PARTY_LISTS, PARTY_SCALARS, PERSON_ENTRY, PERSON_TYPES, build_catalog
 from jurisync.connectors.pje.filing.payload import EDITOR_FORMAT, FLAG_FIELDS, validate_fill_payload
 from jurisync.connectors.pje.filing.plan import digits
+from jurisync.core import cnj
 from jurisync.core.errors import InputError, JurisyncError
 from jurisync.core.filing.catalog import PortalCatalog
 from jurisync.core.filing.request import (
@@ -142,6 +143,11 @@ def _processo(catalog: PortalCatalog, processo: dict[str, Any]) -> dict[str, Any
         "jurisdiction": _required_text(fields, "jurisdicao", "processo.jurisdicao", "processo"),
         "judicialClass": _required_text(fields, "classe", "processo.classe", "processo"),
     }
+    reference = _take(fields, "processo_referencia")
+    if reference is not None:
+        if not isinstance(reference, str) or not cnj.NUMBER.fullmatch(reference):
+            raise _refuse("processo.processo_referencia", "informe o número CNJ no formato NNNNNNN-DD.AAAA.J.TR.OOOO")
+        classification["referenceProcess"] = reference
     subjects = []
     for index, subject in enumerate(fields.pop("assuntos", None) or []):
         if not isinstance(subject, dict) or set(subject) != {"codigo", "busca", "nome"}:

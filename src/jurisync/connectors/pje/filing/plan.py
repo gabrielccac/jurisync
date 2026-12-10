@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from jurisync import portals
 from jurisync.connectors.pje.filing.profiles import TRF5_1G, PjeFilingProfile, profile_for
+from jurisync.core import cnj
 from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing import ArtifactRef, FilingSpec, InitialFilingDraft
 from jurisync.core.filing.models import thaw_json
@@ -46,6 +47,9 @@ class Classification(_Strict):
     area: Text
     jurisdiction: Text
     judicial_class: Text = Field(alias="judicialClass")
+    reference_process: Annotated[str, StringConstraints(pattern=rf"^{cnj.TEXT}$")] | None = Field(
+        default=None, alias="referenceProcess"
+    )
 
     model_config = ConfigDict(
         strict=True, extra="forbid", frozen=True, hide_input_in_errors=True, populate_by_name=True
@@ -212,8 +216,11 @@ class DraftPlan:
     def fingerprint(self, phase: str) -> str:
         """A digest of the slice of the plan ``phase`` works from."""
         slices: dict[str, Callable[[], Any]] = {
-            "create_draft": lambda: self.classification.model_dump(mode="json"),
-            "subjects": lambda: [self.classification.model_dump(mode="json"), [s.model_dump() for s in self.subjects]],
+            "create_draft": lambda: self.classification.model_dump(mode="json", exclude_none=True),
+            "subjects": lambda: [
+                self.classification.model_dump(mode="json", exclude_none=True),
+                [s.model_dump() for s in self.subjects],
+            ],
             "parties": lambda: [
                 repr(self.author),
                 [repr(item) for item in self.attorneys],
@@ -298,12 +305,14 @@ def from_spec(spec: FilingSpec, *, profile: PjeFilingProfile | None = None) -> D
         raise NotSupported("No PJe o Jurisync só prepara rascunhos de petição inicial.")
     profile = _profile(spec.portal, profile)
     routing = _routing(spec)
+    if routing.classification.reference_process is not None and profile.reference_control is None:
+        raise InputError("processo.processo_referencia: este portal não atende o campo.")
     active = [party for party in spec.parties if party.pole == "active"]
     if len(active) != 1 or active[0].person_type != "PF":
         raise NotSupported("O rascunho do PJe aceita um único autor pessoa física por enquanto.")
     first = active[0]
-    if normalized_role(first.role) not in AUTHOR_ROLES:
-        raise NotSupported("O rascunho do PJe só prepara o autor no papel de autor (ou requerente) por enquanto.")
+    if normalized_role(first.role) not in AUTHOR_ROLES | profile.additional_active_roles:
+        raise NotSupported("O papel da parte ativa não é atendido pelo perfil de rascunho do PJe.")
     address = first.address
     author = Author(
         name=first.name,
@@ -326,8 +335,13 @@ def from_spec(spec: FilingSpec, *, profile: PjeFilingProfile | None = None) -> D
             raise NotSupported("O rascunho do PJe só associa órgãos públicos aos outros polos por enquanto.")
         if party.representatives or party.address is not None:
             raise NotSupported("O rascunho do PJe ainda não associa representantes nem endereço de órgão público.")
-        if party.pole == "passive" and normalized_role(party.role) not in PASSIVE_ROLES:
-            raise NotSupported("O rascunho do PJe só associa órgão público ao polo passivo como réu por enquanto.")
+        if (
+            party.pole == "passive"
+            and normalized_role(party.role) not in PASSIVE_ROLES | profile.additional_passive_roles
+        ):
+            raise NotSupported(
+                "O papel do órgão público no polo passivo não é atendido pelo perfil de rascunho do PJe."
+            )
         search = routing.public_body_search.get(cnpj)
         if search is None:
             raise InputError("Informe em routing.publicBodySearch o texto de busca de cada órgão público.")

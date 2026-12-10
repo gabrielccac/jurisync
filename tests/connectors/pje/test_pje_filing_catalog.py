@@ -20,7 +20,7 @@ PORTALS = catalog.catalog_portals()
 
 
 def test_trf5_trf1_and_tjba_have_catalogs():
-    assert {"trf5-1g", "trf1-1g", "tjba-1g"} <= set(PORTALS)
+    assert {"trf5-1g", "trf1-1g", "tjba-1g", "tjba-2g", "trf1-2g"} <= set(PORTALS)
 
 
 @pytest.mark.parametrize("portal", PORTALS)
@@ -84,7 +84,22 @@ def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
         assert all(0 <= index < len(snapshot["listas_de_classes"]) for index in choices.values() if index is not None)
         if portal != "tjba-1g":
             assert None not in choices.values()
-    assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
+    if model.write_problem() is None:
+        assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
+
+
+@pytest.mark.parametrize("portal", ["tjba-2g", "trf1-2g"])
+def test_second_degree_classification_has_the_reference_and_typical_classes(portal):
+    model = catalog.build_catalog(portal)
+    assert all(field.status in ("preenche", "do portal", "bloqueado") for field in model.fields)
+    reference = model.field("processo.processo_referencia")
+    assert reference is not None and reference.status == "preenche" and not reference.required
+    classes = model.field("processo.classe")
+    assert classes is not None and classes.observed_options is not None
+    matter, jurisdiction = catalog.observed(portal)["exemplo_classificacao"]
+    offered = classes.observed_options.by_dependency[(matter, jurisdiction)]
+    assert {"AGRAVO DE INSTRUMENTO (202)", "MANDADO DE SEGURANÇA CÍVEL (120)", "AÇÃO RESCISÓRIA (47)"} <= set(offered)
+    assert has_profile(portal) == (model.write_status == "validada")
 
 
 def test_what_differs_between_portals_comes_from_the_portal():

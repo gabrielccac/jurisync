@@ -263,6 +263,17 @@ FIELDS: tuple[FieldDef, ...] = (
         notes="Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ.",
     ),
     FieldDef(
+        "processo.processo_referencia",
+        "processo",
+        "Processo referência (CNJ)",
+        "text",
+        "preenche",
+        ("tab:form#processoReferenciaInput",),
+        depends_on=("processo.classe",),
+        notes="Informe o número no formato NNNNNNN-DD.AAAA.J.TR.OOOO quando a classe exibir o campo. "
+        "O Jurisync envia o número com Incluir e confere em Dados iniciais.",
+    ),
+    FieldDef(
         "processo.justica_gratuita",
         "processo",
         "Justiça gratuita",
@@ -277,6 +288,20 @@ FIELDS: tuple[FieldDef, ...] = (
         "boolean",
         "preenche",
         ("tab:processoPrioridadeProcesso#tutelaLiminarSelectOneRadio",),
+    ),
+    FieldDef(
+        "processo.recurso_interno_processo_principal",
+        "processo",
+        "Recurso interno no processo principal",
+        "boolean",
+        "preenche",
+        ("tab:processoPrioridadeProcesso#recursoInternoProcessoPrincipalSelectOneRadio",),
+        flat=Flat(
+            "processoPrioridadeProcesso",
+            "formAdicionarCaracteristicasProcesso",
+            "recursoInternoProcessoPrincipalSelectOneRadio",
+            "salvaCaracteristicaProcessoButton",
+        ),
     ),
     FieldDef(
         "processo.valor_causa",
@@ -1043,7 +1068,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "Tipo de documento",
         "choice",
         "preenche",
-        ("tab:novoAnexo#cbTD",),
+        ("tab:novoAnexo#cbTD", "tab:novoAnexo#tipoDoc"),
         repeated=True,
         options_from="`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal)",
     ),
@@ -1053,7 +1078,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "Descrição",
         "text",
         "preenche",
-        ("tab:novoAnexo#ipDesc",),
+        ("tab:novoAnexo#ipDesc", "tab:novoAnexo#descDoc"),
         repeated=True,
         notes="no TRF5 e no TRF1, use o nome do arquivo sem `.pdf` na descrição de cada anexo. O PJe guarda assim.",
     ),
@@ -1063,7 +1088,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "Número (opcional)",
         "text",
         "preenche",
-        ("tab:novoAnexo#ipNro",),
+        ("tab:novoAnexo#ipNro", "tab:novoAnexo#numeroDoc"),
         repeated=True,
     ),
     FieldDef(
@@ -1072,7 +1097,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "Documento sigiloso",
         "boolean",
         "preenche",
-        ("tab:novoAnexo#sigDPCB",),
+        ("tab:novoAnexo#sigDPCB", "tab:novoAnexo#sigCB"),
         repeated=True,
     ),
     FieldDef(
@@ -1109,6 +1134,10 @@ IGNORED: dict[str, str] = {
     "representante:*#dsNomeAdvogadoCivil": "resultado da busca do advogado (somente leitura)",
     "tab:informativo#idDescrMotivoExclu": "motivo de exclusão de um documento já juntado",
     "tab:informativo#idDescricaoMotivoDoc": "motivo de exclusão de um documento já juntado",
+    "tab:novoAnexo#tipoDocLote*": "atalho para aplicar a todos os anexos o tipo preenchido em cada linha",
+    "tab:novoAnexo#marcarDesmarcarTodosCB": "atalho de seleção de todos os anexos",
+    "tab:novoAnexo#ordem": "posição definida pela ordem dos documentos no pedido",
+    "tab:novoAnexo#tipoArquivoLoteCB": "seleção da linha para aplicar o tipo em lote",
 }
 
 
@@ -1160,9 +1189,10 @@ def _snapshots(data: dict[str, Any]) -> dict[str, ObservedOptions]:
     return {key: ObservedOptions(captured_on=captured_on, by_dependency=lists) for key, lists in by_field.items()}
 
 
-def _options_help(portal: str) -> tuple[str, ...]:
+def _options_help(portal: str, example: tuple[str, str] | None) -> tuple[str, ...]:
     jurisdiction = "PE / Recife/Jaboatão dos Guararapes" if portal == "trf5-1g" else "Seção Judiciária da Bahia"
-    command = f'{OPTIONS_COMMAND} options --portal {portal} --materia "DIREITO PREVIDENCIÁRIO"'
+    matter, jurisdiction = example or ("DIREITO PREVIDENCIÁRIO", jurisdiction)
+    command = f'{OPTIONS_COMMAND} options --portal {portal} --materia "{matter}"'
     return (
         "   No MCP, use `pje_list_filing_options` com `portal` e `materia`. Passe `jurisdicao` para listar suas",
         "   classes e `runId` de um rascunho vinculado para ler também as prioridades, os tipos da petição principal",
@@ -1190,12 +1220,16 @@ def build_catalog(portal: str) -> PortalCatalog:
             f"or with two {sorted(set(ambiguous))[:10]}"
         )
     snapshots = _snapshots(data)
+    blocked = TRF1_BLOCKED if portal == "trf1-1g" else data.get("campos_bloqueados", {})
+    field_notes = data.get("notas_dos_campos", {})
     fields = []
     for item in FIELDS:
         controls = found.get(item.id, [])
         if not controls and not item.always:
             continue
-        evidence = TRF1_BLOCKED.get(item.id) if portal == "trf1-1g" else None
+        evidence = blocked.get(item.id)
+        if not controls and item.patterns and data.get("somente_evidenciados"):
+            evidence = evidence or "O controle não apareceu nas telas consultadas deste portal."
         # A field seen on several screens (the pole's form, the edit form) offers every option any of them showed.
         options = item.options or tuple(dict.fromkeys(option for c in controls for option in c.get("options") or ()))
         counts = [c["optionCount"] for c in controls if c.get("optionCount")]
@@ -1205,9 +1239,11 @@ def build_catalog(portal: str) -> PortalCatalog:
         options_from = item.options_from
         if not options_from and counts and max(counts) > MAX_GUIDE_OPTIONS:
             options_from = "o seletor correspondente na autuação do PJe"
+        if not options_from and not options and not counts and item.kind in ("choice", "multi_choice"):
+            options_from = "o seletor correspondente na autuação do PJe"
         if item.id == "parte.papel_outros" and options_from is not None:
             options_from = "`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR`"
-        notes = evidence or item.notes
+        notes = evidence or field_notes.get(item.id, item.notes)
         if portal == "tjba-1g" and item.id == "documento.descricao":
             notes = "O TJBA mantém a descrição da petição principal e guarda o nome do arquivo sem `.pdf` no anexo."
         fields.append(
@@ -1239,6 +1275,7 @@ def build_catalog(portal: str) -> PortalCatalog:
         source=data["source"],
         fields=tuple(fields),
         write_status=data.get("estado_da_escrita", "validada"),
+        observations=tuple(data.get("observacoes", ())),
         options_help=(
             (
                 "",
@@ -1250,7 +1287,7 @@ def build_catalog(portal: str) -> PortalCatalog:
                 "   ```",
             )
             if portal == "tjba-1g"
-            else _options_help(portal)
+            else _options_help(portal, data.get("exemplo_classificacao"))
         ),
         subject_help=(
             "   Use um rascunho já vinculado da mesma classificação. No MCP, chame `pje_search_filing_subjects` com",

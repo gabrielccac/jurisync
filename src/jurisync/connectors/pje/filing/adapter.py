@@ -230,8 +230,8 @@ class PjeFilingAdapter:
         ``profile`` is the portal's filing profile (``profiles``), by default its registered one: a portal without
         one is refused here (``NotSupported``), before any session is opened.
 
-        PJe adds to the active pole, by itself, the lawyer who logged in (TRF5, live run 12/2026): one ADVOGADO row
-        with that CPF and an OAB is expected there only when the session records a login that proves that holder's CPF
+        PJe adds the lawyer who logged in to the active pole. One ADVOGADO row with that CPF and the OAB evidence
+        required by the profile is expected only when the session records a login that proves the holder's CPF
         (``auth.record.logged_in_holder``: an e-CPF A1 or A3, or a password login whose username is a CPF). Otherwise
         (an e-CNPJ, another username, a session restored from the cache) it needs a person."""
         self.portal = portals.pje(portal) if isinstance(portal, str) else portal
@@ -465,6 +465,8 @@ class PjeFilingAdapter:
                 ) from None
             context.emit_event("create_draft", "item_done", item_ref="draft-01")
             t.open_draft(draft)
+            if self.profile.reference_control:
+                self._check_classification(plan, t, draft, step.selected)
         return draft, step.selected
 
     def _resume(
@@ -669,11 +671,16 @@ class PjeFilingAdapter:
 
     def _shown_classification(self, t: PjeTransport, draft: DraftRef) -> dict[str, str] | None:
         """What the draft's "Dados iniciais" tab shows in the profile's combos."""
-        return remote_classification(t.open_tab(draft, "form"), self.profile.remote_combos)
+        return remote_classification(
+            t.open_tab(draft, "form"), self.profile.remote_combos, reference_control=self.profile.reference_control
+        )
 
     def _classification_labels(self, plan: DraftPlan) -> dict[str, str]:
         """The reviewed choice of each of the profile's combos, keyed as ``remote_classification`` keys them."""
-        return {attribute: getattr(plan.classification, attribute) for attribute, _ in self.profile.remote_combos}
+        labels = {attribute: getattr(plan.classification, attribute) for attribute, _ in self.profile.remote_combos}
+        if plan.classification.reference_process is not None:
+            labels["reference_process"] = plan.classification.reference_process
+        return labels
 
     def _classification_matches(
         self, plan: DraftPlan, t: PjeTransport, shown: dict[str, str], selected: dict[str, str] | None
@@ -683,7 +690,9 @@ class PjeFilingAdapter:
         expected = self._classification_labels(plan)
         if shown == expected:
             return True
-        if any(not label_matches([shown[key]], label) for key, label in expected.items()):
+        if shown.keys() != expected.keys() or any(
+            not label_matches([shown[key]], label) for key, label in expected.items()
+        ):
             return False
         step = ClassificationStep(t, profile=self.profile)
         try:
@@ -808,7 +817,13 @@ class PjeFilingAdapter:
             extra = [row for row in grid.rows if not any(test(row) for test in expected)]
             if grid is active:
                 # The lawyer PJe added by itself: one row at most, and only when the login proved the holder's CPF.
-                holder = [row for row in extra if is_certificate_holder(row, logged_in_holder(t.session))]
+                holder = [
+                    row
+                    for row in extra
+                    if is_certificate_holder(
+                        row, logged_in_holder(t.session), omits_oab=self.profile.automatic_attorney_omits_oab
+                    )
+                ]
                 extra = [row for row in extra if row not in holder] + holder[1:]
             found.append(
                 "needs_review"
@@ -963,10 +978,10 @@ def _opened(stack: ExitStack, opener: SessionOpener, portal: Portal) -> Any:
         ) from None
 
 
-def is_certificate_holder(row: PartyRow, holder: str | None) -> bool:
-    """The active-pole row PJe adds for the lawyer who logged in: an attorney's role, that lawyer's CPF and an OAB.
+def is_certificate_holder(row: PartyRow, holder: str | None, *, omits_oab: bool = False) -> bool:
+    """The active-pole lawyer the PJe itself adds: the login holder's CPF, with OAB where the portal renders it.
     Without a proven holder (``auth.record.logged_in_holder``) no row is."""
-    return holder is not None and row.role in ATTORNEY_ROLES and row.tax_id == holder and bool(row.oab)
+    return holder is not None and row.role in ATTORNEY_ROLES and row.tax_id == holder and (bool(row.oab) or omits_oab)
 
 
 def locator_shape(t: PjeTransport, url: str, draft_id: str) -> bool:
