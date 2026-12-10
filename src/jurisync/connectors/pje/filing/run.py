@@ -18,7 +18,10 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
+from bs4 import BeautifulSoup
+
 from jurisync import portals
+from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.adapter import (
     PjeFilingAdapter,
@@ -28,8 +31,10 @@ from jurisync.connectors.pje.filing.adapter import (
     locator_shape,
     translated,
 )
+from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
 from jurisync.connectors.pje.filing.checkpoint import now, pid_alive, write_checkpoint
 from jurisync.connectors.pje.filing.classification import ClassificationStep
+from jurisync.connectors.pje.filing.documents import DocumentsStep
 from jurisync.connectors.pje.filing.local import (
     SCHEMA,
     CheckpointContext,
@@ -40,6 +45,7 @@ from jurisync.connectors.pje.filing.local import (
     pin,
     pinned_refs,
 )
+from jurisync.connectors.pje.filing.parties import PartiesStep
 from jurisync.connectors.pje.filing.payload import (
     classification_of,
     payload_portal,
@@ -418,6 +424,44 @@ def _read_plan(payload: dict | None, checkpoint: dict | None) -> DraftPlan | Non
         return None
 
 
+def filing_options(
+    portal: str, area: str, jurisdiction: str | None, run_dir: Path | None = None
+) -> dict[str, list[str]]:
+    """Read the registration combos and, for a bound local run, the attachment and priority selectors."""
+    key = flow_portal(portal)
+    if not area.strip() or (jurisdiction is not None and not jurisdiction.strip()):
+        raise InputError("Informe a matéria e, se indicada, uma jurisdição não vazia.")
+    checkpoint, plan = None, None
+    if run_dir is not None:
+        checkpoint = _read_checkpoint(str(run_dir / "checkpoint.json"))
+        if checkpoint is None or not checkpoint.get("draftId"):
+            raise NotFound("A execução indicada precisa ter um rascunho vinculado.")
+        payload = _load(str(run_dir / "payload.json"))
+        if run_portal(checkpoint, payload) != key or checkpoint.get("tenant") != _tenant():
+            raise InputError("A execução indicada pertence a outro portal ou escritório.")
+        plan = _read_plan(payload, checkpoint)
+        if plan is None or plan.portal != key:
+            raise InputError("A execução indicada precisa ter um payload válido do mesmo portal.")
+        check_pins(checkpoint, plan, _tenant())
+
+    with _owned_session(key, None) as live, translated():
+        t = PjeTransport(portals.pje(key), live)
+        t.read_only = True
+        options = ClassificationStep(t).available(area, jurisdiction)
+        if checkpoint is not None and plan is not None:
+            draft = PendingStep(t).draft(str(checkpoint["draftId"]), cpf=plan.author.cpf, name=plan.author.name)
+            if draft is None:
+                raise NotFound("O rascunho indicado não foi encontrado em Não Protocolados.")
+            for field, html, suffix in (
+                ("documento.tipo", DocumentsStep(t).panel(draft), DocumentsStep.TYPE_CONTROL),
+                ("processo.prioridades", CharacteristicsStep(t).panel(draft), CharacteristicsStep.PRIORITY_CONTROL),
+            ):
+                options[field] = jsf.option_labels(jsf.select_field(BeautifulSoup(html, "html.parser"), suffix))
+            parties = PartiesStep(t)
+            options["parte.papel_outros"] = jsf.option_labels(parties.other_role_select(parties.panel(draft)))
+    return options
+
+
 def run_stage(
     stage: str,
     *,
@@ -476,6 +520,7 @@ def run_stage(
         portal = payload_portal(payload)
         adapter = _adapter(portal, _run_sessions(portal, session, sessions), None, fresh_sessions)
         with adapter.transport() as t, translated():
+            t.read_only = True
             return ClassificationStep(t).options(classification_of(payload))
     if not checkpoint_path:
         raise ValueError("--checkpoint is required for this stage")
@@ -538,7 +583,12 @@ def _read_stage(stage: str, payload: dict | None, checkpoint_path: str, search, 
             if draft is None:
                 raise NotFound("The draft is not listed by its author in Não Protocolados; check it in PJe")
             manifest = adapter.manifest(plan) if plan.documents else None
-            found = adapter.inspect(plan, t, draft, manifest)
+            selected = (
+                checkpoint.get("selectedClassification")
+                if checkpoint.get("classificationFingerprint") == plan.fingerprint("create_draft")
+                else None
+            )
+            found = adapter.inspect(plan, t, draft, manifest, selected=selected)
             documents_expected = bool((payload or {}).get("documents"))
             return run_status(checkpoint_path, plan, pje_check(found, manifest, documents_expected))
 

@@ -10,6 +10,20 @@ Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial c
 qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
 revisa e protocola.
 
+Para consultar as listas de classificação no PJe, rode:
+
+```sh
+python -m jurisync.connectors.pje.filing.generic options --portal trf5-1g --materia "<matéria>"
+```
+
+Acrescente `--jurisdicao` para receber as classes dessa jurisdição. Use os rótulos completos que o
+comando devolve. Nos seletores de classificação, tipos de documento, prioridades e participação,
+o Jurisync aceita um trecho delimitado quando ele identifica uma única opção. A escolha
+ignora acentos, maiúsculas e espaços repetidos, e dá preferência ao rótulo completo.
+
+Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades, os tipos da petição
+principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.
+
 ## Formato do pedido
 
 O pedido é um JSON com `portal`, `processo` (objeto), `partes` (lista) e `documentos` (lista). Cada chave usa
@@ -107,8 +121,8 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `processo.materia` | Matéria (área do direito) | choice | sim |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO; DIREITO AMBIENTAL; DIREITO ASSISTENCIAL; DIREITO CIVIL > COISAS; DIREITO CIVIL > EMPRESAS; DIREITO CIVIL > FAMíLIA; DIREITO CIVIL > FATOS JURíDICOS; DIREITO CIVIL > OBRIGAçõES; DIREITO CIVIL > PESSOAS JURíDICAS; DIREITO CIVIL > PESSOAS NATURAIS; DIREITO CIVIL > RESPONSABILIDADE CIVIL; DIREITO CIVIL > SUCESSõES; DIREITO DA CRIANÇA E DO ADOLESCENTE; DIREITO DA SAÚDE; DIREITO DO CONSUMIDOR; DIREITO DO TRABALHO; DIREITO ELEITORAL; DIREITO INTERNACIONAL; DIREITO MARÍTIMO; DIREITO PENAL; DIREITO PREVIDENCIÁRIO; DIREITO PROCESSUAL CIVIL E DO TRABALHO; DIREITO PROCESSUAL PENAL; DIREITO TRIBUTÁRIO; DIREITO À EDUCAÇÃO; QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO; REGISTROS PÚBLICOS | preenche e confere |
-| `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | 44 opções, consulte Jurisdição em Dados iniciais, após selecionar a matéria (inclua o prefixo, se exibido) | preenche e confere |
-| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 62 opções, consulte Classe judicial em Dados iniciais, após selecionar a jurisdição (inclua o código, se exibido) | preenche e confere |
+| `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | 44 opções, consulte `generic options` com `--materia` | preenche e confere |
+| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 62 opções, consulte `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte a busca de assuntos do portal, por código CNJ ou texto | preenche e confere |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
@@ -229,7 +243,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `documento.arquivo` | Arquivo PDF | file (lista) | sim |  |  | preenche e confere |
-| `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 146 opções, consulte os tipos de documento do portal | preenche e confere |
+| `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 146 opções, consulte `generic options` com `--run` de um rascunho vinculado (lista da petição principal) | preenche e confere |
 | `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere |
 | `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |
 | `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | ainda não |

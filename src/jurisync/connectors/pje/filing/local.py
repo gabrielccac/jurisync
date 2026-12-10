@@ -9,7 +9,8 @@ job's state lives changes. The same rules hold, plus what a file needs:
   nothing creates a second draft until a person checks Não Protocolados and starts a new run;
 - the checkpoint pins the portal, the tenant and the documents (sha256, size, pages) of the run; a payload that
   changes any of them is refused before login;
-- only an allowlist of fields with opaque references is kept: a checkpoint written by an older version loses its free
+- the checkpoint keeps the chosen public classification labels with the draft ID for subsequent verification;
+- only allowlisted fields are kept: a checkpoint written by an older version loses its free
   text (errors, file names) the first time it is read.
 """
 
@@ -44,6 +45,7 @@ FIELDS = frozenset(
     {
         "schema", "runId", "portal", "tenant", "draftId", "draftUrl", "creating", "completed", "stage", "status",
         "pid", "createdAt", "startedAt", "updatedAt", "error", "items", "documentStates", "currentPhase", "manifest",
+        "classificationFingerprint", "selectedClassification",
     }
 )  # fmt: skip
 
@@ -152,8 +154,16 @@ class CheckpointContext:
         self.checkpoint["creating"] = True
         self.save()
 
-    def bind_remote_draft(self, remote_draft_id: str, locator: str | None = None) -> None:
+    def bind_remote_draft(
+        self,
+        remote_draft_id: str,
+        locator: str | None = None,
+        *,
+        classification: tuple[str, dict[str, str]] | None = None,
+    ) -> None:
         self.checkpoint.update(draftId=remote_draft_id, draftUrl=locator, creating=False, stage="created")
+        if classification is not None:
+            self.checkpoint["classificationFingerprint"], self.checkpoint["selectedClassification"] = classification
         self.save()
         self.timeline.record("create_draft", "remote_bound", item="draft-01")
 

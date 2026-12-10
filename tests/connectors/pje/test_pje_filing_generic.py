@@ -7,12 +7,16 @@ import copy
 import json
 
 import pytest
+from bs4 import BeautifulSoup
 
+from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import generic, run
 from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.connectors.pje.filing.payload import validate_fill_payload
 from jurisync.core.errors import InputError
 from jurisync.core.filing.request import PENDING_TEXT, check_request
+from tests.connectors.pje import pje_draft_fake
+from tests.connectors.pje.pje_draft_fake import CLASSES, JURISDICTIONS, PRIORITIES, ROLES, TYPES
 
 REQUEST = {
     "portal": "trf5-1g",
@@ -222,6 +226,96 @@ def test_cli_validate_prints_ok_and_problems(tmp_path, capsys):
     assert generic.main(["validate", "--request", str(path)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["ok"] is False and result["problems"][0].startswith("parte.cpf")
+
+
+@pytest.mark.parametrize("jurisdiction", [None, "ficticia"])
+def test_cli_options_reads_classification_without_a_draft(server, monkeypatch, capsys, jurisdiction):
+    monkeypatch.setattr(run, "prepare_cli", lambda: None)
+    args = ["options", "--portal", "trf5-1g", "--materia", "direito   previdenciario"]
+    if jurisdiction:
+        args += ["--jurisdicao", jurisdiction]
+    assert generic.main(args) == 0
+    labels = json.loads(capsys.readouterr().out)
+    assert labels["processo.jurisdicao"] == list(JURISDICTIONS)
+    assert labels.get("processo.classe") == (list(CLASSES) if jurisdiction else None)
+    assert "Pessoa com deficiência" in labels["processo.prioridades"]
+    assert server.writes() == [] and not server.drafts
+
+
+@pytest.mark.parametrize(
+    ("label", "message"),
+    [("Cidade", "ambígua"), ("Fict", "inexistente"), ("Vila Inventada", "inexistente")],
+)
+def test_unresolved_classification_lists_candidates_before_any_write(server, run_dir, label, message):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["classification"]["jurisdiction"] = label
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(InputError, match=message) as error:
+        run.run_stage("create", payload_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
+    assert all(candidate in str(error.value) for candidate in JURISDICTIONS)
+    assert server.writes() == [] and not server.drafts
+
+
+def test_exact_normalized_label_precedes_excerpts_and_ambiguous_errors_list_at_most_ten():
+    labels = ["Vila Fictícia"] + [f"Vila Fictícia ({index})" for index in range(1, 12)]
+    soup = BeautifulSoup(f"<select>{pje_draft_fake.option_list(labels)}</select>", "html.parser")
+    assert jsf.choose_option(soup.select_one("select"), "  vila   ficticia ") == (labels[0], "v0")
+    with pytest.raises(InputError, match="ambígua") as error:
+        jsf.choose_option(soup.select_one("select"), "Vila")
+    assert labels[9] in str(error.value) and labels[10] not in str(error.value)
+
+
+def test_unique_labels_are_written_and_checked_and_options_reads_the_bound_draft(server, run_dir, monkeypatch, capsys):
+    monkeypatch.setattr(run, "prepare_cli", lambda: None)
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["classification"].update(jurisdiction="ficticia", judicialClass="procedimento do juizado especial civel")
+    payload["characteristics"]["priority"] = "pessoa com deficiencia"
+    payload["otherParticipants"][0]["role"] = "Fiscal"
+    payload["documents"]["main"]["type"] = "Petição"
+    payload["documents"]["supporting"][0]["type"] = "Comprobatório"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    result = run.run_stage("create-fill", **paths)
+    draft = server.drafts[result["draftId"]]
+    assert draft.classification["jurisdiction"] == JURISDICTIONS[0]
+    assert draft.classification["judicialClass"] == CLASSES[0]
+    assert draft.priorities == ["Pessoa com deficiência"]
+    assert draft.others[0]["role"] == "FISCAL DA LEI"
+    assert [doc["type"] for doc in draft.documents] == list(TYPES[:2])
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+
+    writes = server.writes()
+    args = ["options", "--portal", "trf5-1g", "--materia", "DIREITO PREVIDENCIÁRIO", "--run", str(run_dir)]
+    assert generic.main(args) == 0
+    labels = json.loads(capsys.readouterr().out)
+    assert labels["processo.prioridades"] == list(PRIORITIES)
+    assert labels["documento.tipo"] == list(TYPES)
+    assert labels["parte.papel_outros"] == list(ROLES)
+
+    # Even when the portal later offers a different unique completion, the run checks the label it picked.
+    replacement = CLASSES[0].replace("(436)", "(999)")
+    monkeypatch.setattr(pje_draft_fake, "CLASSES", (replacement, CLASSES[1]))
+    draft.classification["judicialClass"] = replacement
+    status = run.run_stage("status-check", **paths)
+    assert status["pje"]["areas"]["classification"] == "needs_review"
+    assert server.writes() == writes
+
+
+def test_cli_options_caps_json_and_reports_the_next_offset(monkeypatch, capsys):
+    labels = [f"Opção fictícia {index:04d} " + "x" * 100 for index in range(1000)]
+    monkeypatch.setattr(run, "prepare_cli", lambda: None)
+    monkeypatch.setattr(run, "filing_options", lambda *args: {"processo.classe": labels})
+    args = ["options", "--portal", "trf5-1g", "--materia", "DIREITO PREVIDENCIÁRIO"]
+    assert generic.main(args) == 0
+    result = capsys.readouterr()
+    first_page = json.loads(result.out)["processo.classe"]
+    assert len(result.out) <= 60_000
+    assert first_page == labels[: len(first_page)]
+    assert f"--offset {len(first_page)}" in result.err
+    assert generic.main([*args, "--offset", str(len(first_page))]) == 0
+    assert json.loads(capsys.readouterr().out)["processo.classe"][0] == labels[len(first_page)]
 
 
 @pytest.mark.parametrize(("command", "stage"), [("create-fill", "create-fill"), ("verify", "status-check")])

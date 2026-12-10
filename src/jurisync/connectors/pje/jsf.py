@@ -12,7 +12,8 @@ from urllib.parse import urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
-from jurisync.core.errors import PortalError
+from jurisync.core.errors import InputError, PortalError
+from jurisync.core.filing.request import label_matches
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request, same_endpoint
 from jurisync.core.jsf import a4j_submit, jsf_data, response_html  # noqa: F401 - a4j_submit: PJe modules import it here
 from jurisync.core.session_pool import SessionExpired
@@ -118,16 +119,43 @@ def field(soup, suffix, tag="input"):
     return found[0]
 
 
-def select_option(soup, suffix, label):
-    """Return (select, option value, option count) for an exact visible label."""
+def select_field(soup, suffix):
     selects = [select for select in soup.find_all("select") if (select.get("name") or "").endswith(suffix)]
     if len(selects) != 1:
         raise RuntimeError(f"Expected one PJe select for {suffix}, got {len(selects)}")
-    select = selects[0]
-    options = [option for option in select.find_all("option") if option.get_text(" ", strip=True) == label]
-    if len(options) != 1 or options[0].get("value") in (None, "", NO_SELECTION):
-        raise RuntimeError(f"PJe option {label!r} is missing or ambiguous")
-    return select, options[0]["value"], len(select.find_all("option")) - 1
+    return selects[0]
+
+
+def _select_options(select) -> list[tuple[str, str]]:
+    return [
+        (node_text(option), str(option["value"]))
+        for option in select.find_all("option")
+        if option.get("value") not in (None, "", NO_SELECTION) and not option.has_attr("disabled")
+    ]
+
+
+def option_labels(select) -> list[str]:
+    return [label for label, _ in _select_options(select)]
+
+
+def choose_option(select, label: str) -> tuple[str, str]:
+    """Return the visible label and value of one exact or uniquely delimited match."""
+    options = _select_options(select)
+    matches = [options[index] for index in label_matches([shown for shown, _ in options], label)]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        candidates = ", ".join(repr(shown) for shown, _ in matches[:10])
+        raise InputError(f"Opção {label!r} ambígua no PJe. Candidatas: {candidates}.")
+    shown = ", ".join(repr(option) for option, _ in options[:10]) or "nenhuma"
+    raise InputError(f"Opção {label!r} inexistente no PJe. Opções disponíveis: {shown}.")
+
+
+def select_option(soup, suffix, label: str):
+    """Return the select, the chosen value and its canonical visible label."""
+    select = select_field(soup, suffix)
+    shown, value = choose_option(select, label)
+    return select, value, shown
 
 
 # -- A4J actions ---------------------------------------------------------------

@@ -5,7 +5,7 @@ CPF/CNPJ, its whole name and its role: a homonym, a body with another number or 
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from bs4 import BeautifulSoup, Tag
@@ -225,6 +225,21 @@ class PartiesStep:
         present = any(row.is_body(body.cnpj, body.shown_role) for row in grid.rows)
         return present, present or grid.complete
 
+    def _body_modal(self, html: str, *, passive: bool) -> str:
+        toolbar = "formVincularPoloPassivo" if passive else "formVincularOutrosParticipantes"
+        reset = "supResetarVincPartePP" if passive else "supResetarVincParteOP"
+        return self.t.submit(
+            self.t.update_url, jsf.form_fields(html, toolbar), action_in_form(html, toolbar, reset), read=True
+        )
+
+    def other_role_select(self, html: str) -> Tag:
+        modal = self._body_modal(html, passive=False)
+        return jsf.select_field(BeautifulSoup(modal, "html.parser"), "comboParticipacao")
+
+    def resolve_other_roles(self, html: str, labels: list[str]) -> list[str]:
+        select = self.other_role_select(html)
+        return [jsf.choose_option(select, label)[0] for label in labels]
+
     def ensure_body(self, draft: DraftRef, body: PublicBody, html: str | None = None) -> bool:
         """Associate the body unless present. True if it was added."""
         t = self.t
@@ -234,14 +249,16 @@ class PartiesStep:
             return False
         if not conclusive:
             raise Inconclusive("PJe showed only part of a party panel")
-        toolbar = "formVincularPoloPassivo" if body.role is None else "formVincularOutrosParticipantes"
-        reset = "supResetarVincPartePP" if body.role is None else "supResetarVincParteOP"
-        html = t.submit(t.update_url, jsf.form_fields(html, toolbar), action_in_form(html, toolbar, reset), read=True)
+        panel = html
+        html = self._body_modal(html, passive=body.role is None)
         if body.role is None:
             html = party_type_step(t, html, PASSIVE_ROLE)
         if body.role is not None:
             soup = BeautifulSoup(html, "html.parser")
-            selector, role_value, _ = jsf.select_option(soup, "comboParticipacao", body.role)
+            selector, role_value, shown = jsf.select_option(soup, "comboParticipacao", body.role)
+            body = replace(body, role=shown)
+            if self.body_present(panel, body)[0]:
+                return False
             fields = jsf.form_fields(html, "formPasso1AssociarParticipante")
             fields[str(selector["name"])] = role_value
             html = t.submit(t.update_url, fields, selector, read=True)

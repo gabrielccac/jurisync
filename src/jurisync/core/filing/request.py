@@ -22,6 +22,7 @@ refuses, with the reason, what a partial field does not cover.
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from datetime import date
 from typing import Any, Literal
 
@@ -89,6 +90,24 @@ def folded(text: str) -> str:
     return " ".join(plain.casefold().split())
 
 
+def _fold_label(label: str) -> str:
+    plain = "".join(char for char in unicodedata.normalize("NFD", label) if not unicodedata.combining(char))
+    return " ".join(plain.casefold().split())
+
+
+def label_matches(options: Sequence[str], label: str) -> list[int]:
+    """Indexes of exact matches, or of delimited excerpts when no exact match exists."""
+    target = _fold_label(label)
+    if not target:
+        return []
+    normalized = [_fold_label(option) for option in options]
+    exact = [index for index, option in enumerate(normalized) if option == target]
+    if exact:
+        return exact
+    pattern = re.compile(rf"(?<!\w){re.escape(target)}(?!\w)")
+    return [index for index, option in enumerate(normalized) if pattern.search(option)]
+
+
 def option_of(field: CatalogField, value: str) -> str | None:
     """The catalog's spelling of ``value`` among the field's options, or None."""
     target = folded(value)
@@ -144,8 +163,17 @@ def _scalar_problem(field: CatalogField, value: Any) -> str | None:
     if kind in ("choice", "multi_choice"):
         if not isinstance(value, str) or not value.strip():
             return "deve ser um texto com uma das opções do portal"
-        if checks_options(field) and option_of(field, value) is None:
-            return f'"{value}" não é uma opção deste portal (opções: {"; ".join(field.options)})'
+        if checks_options(field):
+            if field.accepts_unique_excerpt:
+                matches = label_matches(field.options, value)
+                if len(matches) == 1:
+                    return None
+                if matches:
+                    candidates = "; ".join(field.options[index] for index in matches[:10])
+                    return f'"{value}" é ambígua neste portal (candidatas: {candidates})'
+                return f'"{value}" não é uma opção deste portal (opções: {"; ".join(field.options[:10])})'
+            if option_of(field, value) is None:
+                return f'"{value}" não é uma opção deste portal (opções: {"; ".join(field.options)})'
         return None
     if kind == "lookup":
         if isinstance(value, str) and value.strip():

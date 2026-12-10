@@ -30,7 +30,7 @@ from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
-from jurisync.connectors.pje.filing.local import CreationAmbiguous
+from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbiguous
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch
 from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, remote_classification
 from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, PartiesStep
@@ -68,6 +68,7 @@ from jurisync.core.filing import (
     FilingSpec,
     PreparationContext,
 )
+from jurisync.core.filing.request import label_matches
 from jurisync.core.session_pool import LoginFailed, PortalNotAllowed, SessionBusy, SessionExpired
 from jurisync.portals import Portal
 
@@ -295,7 +296,12 @@ class PjeFilingAdapter:
         and ``record=False`` records nothing, for a single local stage.
         """
         recorded = context.completed("create_draft")
-        if context.remote_draft_id is not None and recorded not in (None, plan.fingerprint("create_draft")):
+        checkpoint = context.checkpoint if isinstance(context, CheckpointContext) else {}
+        fingerprint = plan.fingerprint("create_draft")
+        if context.remote_draft_id is not None and (
+            recorded not in (None, fingerprint)
+            or checkpoint.get("classificationFingerprint") not in (None, fingerprint)
+        ):
             raise InputError(
                 "A classificação mudou depois de criado o rascunho; confira o rascunho no PJe ou prepare uma nova "
                 "execução."
@@ -305,18 +311,19 @@ class PjeFilingAdapter:
             # The branch is chosen before any session is opened: a creation runs whole on one new login (the only
             # session it opens), a resume on the run's own session.
             created = context.remote_draft_id is None
+            selected = checkpoint.get("selectedClassification")
             if created:
                 t = self._fresh_transport(stack, "Criar o rascunho exige uma sessão nova do portal; nada foi criado.")
-                draft = self._create(plan, t, context)
+                draft, selected = self._create(plan, t, context)
             else:
-                draft, t = self._resume(plan, stack.enter_context(self.transport()), context, stack)
-                self._check_classification(plan, t, draft)
+                draft, t = self._resume(plan, stack.enter_context(self.transport()), context, stack, selected)
+                self._check_classification(plan, t, draft, selected)
             if record and recorded is None:
-                context.record_phase_done("create_draft", plan.fingerprint("create_draft"))
+                context.record_phase_done("create_draft", fingerprint)
             phases = [phase for phase in plan.phases[1:-1] if only is None or phase in only]
             pending = [p for p in phases if force or context.completed(p) != plan.fingerprint(p)]
             if only is None and not created and any(context.completed(p) for p in phases):
-                pending = self._reopened(plan, t, draft, manifest, phases, pending)
+                pending = self._reopened(plan, t, draft, manifest, phases, pending, selected)
             for phase in phases:
                 if phase not in pending:
                     continue
@@ -332,7 +339,7 @@ class PjeFilingAdapter:
                 if record:
                     context.record_phase_done(phase, plan.fingerprint(phase))
             if only is None or "verify" in only:
-                self._verify(plan, manifest, t, draft, context)  # never skipped: the draft may have changed by hand
+                self._verify(plan, manifest, t, draft, context, selected=selected)
                 if record:
                     context.record_phase_done("verify", plan.fingerprint("verify"))
 
@@ -344,26 +351,29 @@ class PjeFilingAdapter:
         manifest: DocumentManifest | None,
         phases: list[str],
         pending: list[str],
+        selected: dict[str, str] | None,
     ) -> list[str]:
         """The phases to run on a resumed draft: the pending ones, plus each recorded one the draft no longer shows.
 
         A conflict a run cannot settle (another subject, an extra party or PDF) stops before any write.
         """
-        found = self.inspect(plan, t, draft, manifest)
+        found = self.inspect(plan, t, draft, manifest, selected=selected)
         if "needs_review" in found.areas.values():
             raise FilingNeedsHuman("O rascunho no PJe diverge do protocolo revisado em algo que só uma pessoa resolve.")
         missing = {area for area, status in found.areas.items() if status == "missing"}
         return [phase for phase in phases if phase in pending or phase in missing]
 
-    def _check_classification(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef) -> None:
+    def _check_classification(
+        self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, selected: dict[str, str] | None
+    ) -> None:
         """A draft bound before this run must show the reviewed area, jurisdiction and class before any write."""
         shown = self._shown_classification(t, draft)  # the "Dados iniciais" tab
         if shown is None:
             raise Inconclusive("PJe did not show the draft's classification")
-        if shown != self._classification_labels(plan):
+        if not self._classification_matches(plan, t, shown, selected):
             raise FilingNeedsHuman("A classificação do rascunho no PJe não é a do protocolo revisado.")
 
-    def _create(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> DraftRef:
+    def _create(self, plan: DraftPlan, t: PjeTransport, context: PreparationContext) -> tuple[DraftRef, dict[str, str]]:
         """Create the draft on ``t``, a new login where no draft was selected (``_fresh_transport``).
 
         The conversation Incluir starts there shows only the draft it created, so its page is taken as that draft until
@@ -383,14 +393,19 @@ class PjeFilingAdapter:
             reserved = True
 
         context.emit_event("create_draft", "creating")
+        step = ClassificationStep(t, profile=self.profile)
+
+        def bind(draft_id: str, url: str) -> None:
+            locator = url if locator_shape(t, url, draft_id) else None
+            if isinstance(context, CheckpointContext):
+                context.bind_remote_draft(
+                    draft_id, locator, classification=(plan.fingerprint("create_draft"), step.selected)
+                )
+            else:
+                context.bind_remote_draft(draft_id, locator)
+
         try:
-            draft = ClassificationStep(t, profile=self.profile).create(
-                plan.classification,
-                reserve=reserve,
-                bind=lambda draft_id, url: context.bind_remote_draft(
-                    draft_id, locator=url if locator_shape(t, url, draft_id) else None
-                ),
-            )
+            draft = step.create(plan.classification, reserve=reserve, bind=bind)
         except Exception as error:
             if not reserved or context.remote_draft_id is not None or isinstance(error, CreationAmbiguous):
                 raise
@@ -398,10 +413,15 @@ class PjeFilingAdapter:
             raise CreationAmbiguous("O PJe não respondeu à criação do rascunho; ele pode ter sido criado.") from None
         context.emit_event("create_draft", "item_done", item_ref="draft-01")
         t.open_draft(draft)
-        return draft
+        return draft, step.selected
 
     def _resume(
-        self, plan: DraftPlan, t: PjeTransport, context: PreparationContext, stack: ExitStack
+        self,
+        plan: DraftPlan,
+        t: PjeTransport,
+        context: PreparationContext,
+        stack: ExitStack,
+        selected: dict[str, str] | None = None,
     ) -> tuple[DraftRef, PjeTransport]:
         """(the bound draft, the transport the run goes on with) for a draft an earlier run created.
 
@@ -417,10 +437,15 @@ class PjeFilingAdapter:
         if draft is not None:
             t.open_draft(draft)
             return draft, t
-        return self._reopen_by_locator(plan, remote, context.remote_draft_locator, stack)
+        return self._reopen_by_locator(plan, remote, context.remote_draft_locator, stack, selected)
 
     def _reopen_by_locator(
-        self, plan: DraftPlan, remote: str, locator: str | None, stack: ExitStack
+        self,
+        plan: DraftPlan,
+        remote: str,
+        locator: str | None,
+        stack: ExitStack,
+        selected: dict[str, str] | None = None,
     ) -> tuple[DraftRef, PjeTransport]:
         """Reopen, in a fresh session, a draft the author search cannot find, by the link Incluir gave.
 
@@ -442,7 +467,8 @@ class PjeFilingAdapter:
         try:
             draft = t.draft_ref(locator, remote, issued=carries_token(t, locator))
             t.open_draft(draft)
-            if self._shown_classification(t, draft) != self._classification_labels(plan):
+            shown = self._shown_classification(t, draft)
+            if shown is None or not self._classification_matches(plan, t, shown, selected):
                 raise DraftMismatch("The page the locator opened does not show the draft's classification")
         except (DraftMismatch, Inconclusive):
             raise FilingNeedsHuman(refused) from None
@@ -567,18 +593,46 @@ class PjeFilingAdapter:
         """The reviewed choice of each of the profile's combos, keyed as ``remote_classification`` keys them."""
         return {attribute: getattr(plan.classification, attribute) for attribute, _ in self.profile.remote_combos}
 
+    def _classification_matches(
+        self, plan: DraftPlan, t: PjeTransport, shown: dict[str, str], selected: dict[str, str] | None
+    ) -> bool:
+        if selected is not None:
+            return shown == selected
+        expected = self._classification_labels(plan)
+        if shown == expected:
+            return True
+        if any(not label_matches([shown[key]], label) for key, label in expected.items()):
+            return False
+        step = ClassificationStep(t, profile=self.profile)
+        try:
+            step.options(plan.classification)
+        except InputError:
+            return False
+        return shown == step.selected
+
     def inspect(
-        self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, manifest: DocumentManifest | None
+        self,
+        plan: DraftPlan,
+        t: PjeTransport,
+        draft: DraftRef,
+        manifest: DocumentManifest | None,
+        *,
+        selected: dict[str, str] | None = None,
     ) -> Inspection:
         """Read the whole draft without changing it (the transport refuses any write meanwhile)."""
         t.read_only = True
         try:
-            return self._inspect(plan, t, draft, manifest)
+            return self._inspect(plan, t, draft, manifest, selected)
         finally:
             t.read_only = False
 
     def _inspect(
-        self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, manifest: DocumentManifest | None
+        self,
+        plan: DraftPlan,
+        t: PjeTransport,
+        draft: DraftRef,
+        manifest: DocumentManifest | None,
+        selected: dict[str, str] | None,
     ) -> Inspection:
         """Every area compared whole: what the spec asks for, nothing else, from grids read entirely."""
         try:
@@ -593,7 +647,7 @@ class PjeFilingAdapter:
             "inconclusive"
             if shown is None
             else "verified"
-            if shown == self._classification_labels(plan)
+            if self._classification_matches(plan, t, shown, selected)
             else "needs_review"
         )
         codes, complete = SubjectsStep(t).read(draft)
@@ -610,13 +664,16 @@ class PjeFilingAdapter:
         parties = self._parties_status(plan, t, draft)
         characteristics: Status = "verified"
         if plan.characteristics is not None:
-            saved = CharacteristicsStep(t).read(draft, flags=plan.characteristics.flags)
-            wanted_priorities = set(plan.characteristics.priorities)
+            step = CharacteristicsStep(t)
+            html = step.panel(draft)
+            saved = step.read(draft, html, flags=plan.characteristics.flags)
+            wanted_characteristics = step.resolve(html, plan.characteristics)
+            wanted_priorities = set(wanted_characteristics.priorities)
             characteristics = (
                 "inconclusive"
                 if saved.priorities is None
                 else "verified"
-                if saved.matches(plan.characteristics)
+                if saved.matches(wanted_characteristics)
                 else "needs_review"
                 if set(saved.priorities) - wanted_priorities
                 else "missing"
@@ -624,7 +681,7 @@ class PjeFilingAdapter:
         documents: Status = "verified"
         match = None
         if manifest is not None:
-            match = manifest.match(DocumentsStep(t).listing(draft))
+            match = DocumentsStep(t).match(draft, manifest)
             documents = (
                 "inconclusive"
                 if not match.complete
@@ -648,7 +705,21 @@ class PjeFilingAdapter:
             lambda row, a=a: row.is_attorney(a.cpf, a.name, a.oab_state, a.oab_number) for a in plan.attorneys
         ]
         expected_passive = [lambda row, b=b: row.is_body(b.cnpj, b.shown_role) for b in plan.bodies if b.role is None]
-        expected_others = [lambda row, b=b: row.is_body(b.cnpj, b.role) for b in plan.bodies if b.role is not None]
+        other_roles = [(b.cnpj, b.role) for b in plan.bodies if b.role is not None]
+        unresolved = [
+            (index, role)
+            for index, (cnpj, role) in enumerate(other_roles)
+            if any(row.is_body(cnpj, None) for row in others.rows)
+            and not any(row.is_body(cnpj, role) for row in others.rows)
+        ]
+        if unresolved:
+            try:
+                resolved = step.resolve_other_roles(panel, [role for _, role in unresolved])
+            except InputError:
+                return "needs_review"
+            for (index, _), shown in zip(unresolved, resolved, strict=True):
+                other_roles[index] = (other_roles[index][0], shown)
+        expected_others = [lambda row, cnpj=cnpj, role=role: row.is_body(cnpj, role) for cnpj, role in other_roles]
         found: list[Status] = []
         for grid, expected in ((active, expected_active), (passive, expected_passive), (others, expected_others)):
             claimed = [sum(test(row) for row in grid.rows) for test in expected]
@@ -679,8 +750,10 @@ class PjeFilingAdapter:
         t: PjeTransport,
         draft: DraftRef,
         context: PreparationContext,
+        *,
+        selected: dict[str, str] | None = None,
     ) -> None:
-        found = self.inspect(plan, t, draft, manifest)
+        found = self.inspect(plan, t, draft, manifest, selected=selected)
         for area, status in found.areas.items():
             if status != "verified":
                 log.info("PJe draft check: %s is %s", area, status)

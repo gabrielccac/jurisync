@@ -5,7 +5,7 @@ anywhere else in the page proves nothing.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from bs4 import BeautifulSoup
 
@@ -53,11 +53,20 @@ class SavedCharacteristics:
 
 
 class CharacteristicsStep:
+    PRIORITY_CONTROL = "prioridadeProcessoDecoration:prioridadeProcesso"
+
     def __init__(self, transport: PjeTransport) -> None:
         self.t = transport
 
     def panel(self, draft: DraftRef) -> str:
         return self.t.open_tab(draft, "processoPrioridadeProcesso")
+
+    @classmethod
+    def resolve(cls, html: str, wanted: Characteristics) -> Characteristics:
+        if not wanted.priorities:
+            return wanted
+        select = jsf.select_field(BeautifulSoup(html, "html.parser"), cls.PRIORITY_CONTROL)
+        return replace(wanted, priorities=tuple(jsf.choose_option(select, label)[0] for label in wanted.priorities))
 
     @staticmethod
     def _names(html: str) -> tuple[str, str, str]:
@@ -89,6 +98,7 @@ class CharacteristicsStep:
         t = self.t
         html = self.panel(draft)
         current = self.read(draft, html)
+        priorities = self.resolve(html, wanted).priorities
         legal_aid, injunction, claim = self._names(html)
         saved_fields = False
         if (current.legal_aid, current.injunction, current.claim_value) != (
@@ -116,13 +126,15 @@ class CharacteristicsStep:
             ):
                 raise RuntimeError("PJe did not retain the draft characteristics")
         added = False
-        for label in wanted.priorities:
+        for label in priorities:
             if current.priorities is None:
                 raise Inconclusive("PJe did not show the draft's whole priority list")
             if label in current.priorities:
                 continue
             soup = BeautifulSoup(html, "html.parser")
-            selector, value, _ = jsf.select_option(soup, "prioridadeProcessoDecoration:prioridadeProcesso", label)
+            selector, value, shown = jsf.select_option(soup, self.PRIORITY_CONTROL, label)
+            if shown != label:
+                raise Inconclusive("PJe changed the priority options during preparation")
             fields = jsf.form_fields(html, "formAddPrioridadeProcesso")
             fields[str(selector["name"])] = value
             save_priority = jsf.field(soup, "formAddPrioridadeProcesso:save")

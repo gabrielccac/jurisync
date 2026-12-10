@@ -12,6 +12,7 @@ from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
 # The TRF5 combos, under their former name: (plan attribute, combo, key of the answer, key of its option count).
 COMBOS = TRF5_COMBOS
+FIELD_IDS = {"area": "processo.materia", "jurisdiction": "processo.jurisdicao", "judicial_class": "processo.classe"}
 
 
 class ClassificationStep:
@@ -31,8 +32,11 @@ class ClassificationStep:
             raise ValueError("The filing profile is another portal's")
         self.t = transport
         self.combos = check_combos(combos) if combos is not None else profile.classification_combos
+        self.selected: dict[str, str] = {}
 
-    def _form(self, classification: Classification) -> tuple[dict[str, str], str, dict[str, Any]]:
+    def _form(
+        self, labels: dict[str, str], *, available: dict[str, list[str]] | None = None
+    ) -> tuple[dict[str, str], str, dict[str, Any]]:
         """Select area, jurisdiction and class in order; each choice refreshes the next list (reads, nothing saved)."""
         t = self.t
         html = t.get(t.register_url)
@@ -41,20 +45,35 @@ class ClassificationStep:
         include = str(jsf.field(soup, "incluiProcessoButton")["name"])
         options: dict[str, Any] = {}
         used: set[str] = set()
+        self.selected = {}
         for attribute, combo, key, count_key in self.combos:
-            label = getattr(classification, attribute)
-            selector, value, count = jsf.select_option(soup, combo, label)
+            selector = jsf.select_field(soup, combo)
+            if available is not None and attribute != "area":
+                available[FIELD_IDS[attribute]] = jsf.option_labels(selector)
+            if attribute not in labels:
+                break
             if str(selector["name"]) in used:  # two attributes on one control: one of them would go unfilled
                 raise RuntimeError("Two classification attributes resolved to the same PJe control")
             used.add(str(selector["name"]))
+            shown, value = jsf.choose_option(selector, labels[attribute])
             fields[str(selector["name"])] = value
             html = t.submit(t.register_url, fields, selector, read=True)
             soup = BeautifulSoup(html, "html.parser")
-            options.update({key: label, count_key: count})
+            self.selected[attribute] = shown
+            options.update({key: shown, count_key: len(jsf.option_labels(selector))})
         return fields, include, options
 
     def options(self, classification: Classification) -> dict[str, Any]:
-        return self._form(classification)[2]
+        return self._form({attribute: getattr(classification, attribute) for attribute, *_ in self.combos})[2]
+
+    def available(self, area: str, jurisdiction: str | None) -> dict[str, list[str]]:
+        """List the unselected combos after applying only the supplied dependencies."""
+        options: dict[str, list[str]] = {}
+        labels = {"area": area}
+        if jurisdiction is not None:
+            labels["jurisdiction"] = jurisdiction
+        self._form(labels, available=options)
+        return options
 
     def create(
         self, classification: Classification, *, reserve: Callable[[], None], bind: Callable[[str, str], None]
@@ -66,7 +85,9 @@ class ClassificationStep:
         t = self.t
         if not t.fresh or t.touched_draft or t.born_of is not None:
             raise RuntimeError("Incluir needs a new session in which no draft was selected")
-        fields, include, _ = self._form(classification)
+        fields, include, _ = self._form(
+            {attribute: getattr(classification, attribute) for attribute, *_ in self.combos}
+        )
         fields[include] = include
         reserve()
         draft = t.incluir(fields)

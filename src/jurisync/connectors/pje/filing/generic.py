@@ -10,6 +10,7 @@ or refused.
 Command line (nothing is filed: the draft stops in Não Protocolados for the lawyer)::
 
     python -m jurisync.connectors.pje.filing.generic validate --request pedido.json
+    python -m jurisync.connectors.pje.filing.generic options --portal trf5-1g --materia "DIREITO PREVIDENCIÁRIO"
     python -m jurisync.connectors.pje.filing.generic create-fill --request pedido.json --run DIR
     python -m jurisync.connectors.pje.filing.generic verify --request pedido.json --run DIR
 
@@ -29,6 +30,7 @@ from jurisync.connectors.pje.filing.payload import FLAG_FIELDS, validate_fill_pa
 from jurisync.core.errors import InputError, JurisyncError
 from jurisync.core.filing.catalog import PortalCatalog
 from jurisync.core.filing.request import FilingRequest, Party, check_request, folded, option_of, parse_request
+from jurisync.core.responses import BUDGET, compact, slice_budget
 
 AUTHOR_ROLES = frozenset({"AUTOR"})
 PASSIVE_ROLES = frozenset({"REU"})  # folded: RÉU
@@ -302,6 +304,20 @@ def convert(request: FilingRequest, catalog: PortalCatalog, base_dir: Path) -> d
     return payload
 
 
+def _print_options(options: dict[str, list[str]], offset: int) -> None:
+    pairs = [(field, label) for field, labels in options.items() for label in labels]
+    page: dict[str, list[str]] = {field: [] for field in options}
+    shown = slice_budget(pairs, offset=offset, reserve=len(compact(page)))
+    for field, label in shown:
+        page[field].append(label)
+    output = compact(page)
+    if len(output) + 1 > BUDGET:
+        raise InputError("O PJe retornou um rótulo que excede o limite de saída.")
+    sys.stdout.write(output + "\n")
+    if offset + len(shown) < len(pairs):
+        sys.stderr.write(f"Há mais rótulos. Repita a consulta com --offset {offset + len(shown)}.\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Pedido genérico de protocolo do PJe: valida, ou prepara o rascunho (nunca protocola)"
@@ -309,11 +325,31 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     validate = commands.add_parser("validate", help="Confere o pedido contra o catálogo do portal (sem login)")
     validate.add_argument("--request", required=True)
+    options = commands.add_parser("options", help="Consulta as opções de classificação no PJe")
+    options.add_argument("--portal", required=True)
+    options.add_argument("--materia", required=True)
+    options.add_argument("--jurisdicao", help="Inclui as classes disponíveis nessa jurisdição")
+    options.add_argument("--run", type=Path, help="Inclui tipos de documento e prioridades de um rascunho vinculado")
+    options.add_argument("--offset", type=int, default=0, help="Continua uma lista cortada")
     for name in COMMANDS:
         command = commands.add_parser(name, help=f"Grava DIR/payload.json e roda a etapa {COMMANDS[name]}")
         command.add_argument("--request", required=True)
         command.add_argument("--run", required=True, help="Pasta do run (payload.json e checkpoint.json)")
     args = parser.parse_args(argv)
+    if args.command == "options":
+        if args.offset < 0:
+            options.error("--offset deve ser maior ou igual a zero")
+        try:
+            catalog = catalog_of(args.portal)
+            run.prepare_cli()
+            labels = run.filing_options(args.portal, args.materia, args.jurisdicao, args.run)
+            priorities = catalog.field("processo.prioridades")
+            if args.run is None and priorities is not None and priorities.options:
+                labels[priorities.id] = list(priorities.options)
+            _print_options(labels, args.offset)
+        except (ValueError, JurisyncError) as error:
+            run.cli_error(options, error)
+        return 0
     request_path = Path(args.request).expanduser().resolve()
     try:
         data = json.loads(request_path.read_text(encoding="utf-8"))

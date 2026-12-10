@@ -82,7 +82,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("tab:form#jurisdicaoCombo",),
         depends_on=("processo.materia",),
-        options_from="Jurisdição em Dados iniciais, após selecionar a matéria (inclua o prefixo, se exibido)",
+        options_from="`generic options` com `--materia`",
     ),
     FieldDef(
         "processo.classe",
@@ -92,7 +92,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("tab:form#classeJudicialCombo",),
         depends_on=("processo.jurisdicao",),
-        options_from="Classe judicial em Dados iniciais, após selecionar a jurisdição (inclua o código, se exibido)",
+        options_from="`generic options` com `--materia` e `--jurisdicao`",
     ),
     FieldDef(
         "processo.assuntos",
@@ -717,7 +717,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("tab:novoAnexo#cbTD",),
         repeated=True,
-        options_from="os tipos de documento do portal",
+        options_from="`generic options` com `--run` de um rascunho vinculado (lista da petição principal)",
     ),
     FieldDef(
         "documento.descricao", "documento", "Descrição", "text", "preenche", ("tab:novoAnexo#ipDesc",), repeated=True
@@ -830,11 +830,33 @@ def build_catalog(portal: str) -> PortalCatalog:
                 options=() if item.kind in ("boolean", "lookup") else options,
                 option_count=max(counts) if counts and item.kind not in ("boolean", "lookup") else None,
                 options_from=item.options_from,
+                accepts_unique_excerpt=item.id in {"processo.materia", "processo.prioridades"},
                 status=item.status,
                 notes=item.notes,
             )
         )
-    return PortalCatalog(portal=portal, family=FAMILY, source=data["source"], fields=tuple(fields))
+    return PortalCatalog(
+        portal=portal,
+        family=FAMILY,
+        source=data["source"],
+        fields=tuple(fields),
+        options_help=(
+            "",
+            "Para consultar as listas de classificação no PJe, rode:",
+            "",
+            "```sh",
+            f'python -m jurisync.connectors.pje.filing.generic options --portal {portal} --materia "<matéria>"',
+            "```",
+            "",
+            "Acrescente `--jurisdicao` para receber as classes dessa jurisdição. Use os rótulos completos que o",
+            "comando devolve. Nos seletores de classificação, tipos de documento, prioridades e participação,",
+            "o Jurisync aceita um trecho delimitado quando ele identifica uma única opção. A escolha",
+            "ignora acentos, maiúsculas e espaços repetidos, e dá preferência ao rótulo completo.",
+            "",
+            "Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades, os tipos da petição",
+            "principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.",
+        ),
+    )
 
 
 def catalog_portals() -> tuple[str, ...]:

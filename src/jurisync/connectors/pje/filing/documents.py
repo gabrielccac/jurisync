@@ -11,6 +11,7 @@ import logging
 import re
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 
 from bs4 import BeautifulSoup
 
@@ -21,6 +22,7 @@ from jurisync.connectors.pje.filing.names import same_stored_name
 from jurisync.connectors.pje.filing.parsing import document_listing, refused
 from jurisync.connectors.pje.filing.retry import DELAYS
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
+from jurisync.core.errors import InputError
 from jurisync.core.jsf import jsf_data
 
 log = logging.getLogger(__name__)
@@ -52,12 +54,42 @@ def one_to_one(uploads: list[str], listed: list[str]) -> bool:
 
 
 class DocumentsStep:
+    TYPE_CONTROL = "cbTDDecoration:cbTD"
+
     def __init__(self, transport: PjeTransport) -> None:
         self.t = transport
 
     def listing(self, draft: DraftRef) -> Listing:
         """The Informativo grid. A read."""
         return document_listing(self.t.open_tab(draft, "informativo"))
+
+    def match(self, draft: DraftRef, manifest: DocumentManifest) -> DocumentMatch:
+        listing = self.listing(draft)
+        match = manifest.match(listing)
+        if not match.of("wrong_type"):
+            return match
+        soup = BeautifulSoup(self.panel(draft), "html.parser")
+        items = []
+        for item in manifest.items:
+            if match.states[item.index] == "wrong_type":
+                if item.role == "main":
+                    controls = [jsf.select_field(soup, self.TYPE_CONTROL)]
+                else:
+                    controls = [
+                        select
+                        for select in soup.find_all("select")
+                        if str(select.get("name") or "").endswith(":tipoDoc")
+                        and same_stored_name(self._row_name(select) or "", item.upload_name)
+                    ]
+                if len(controls) == 1:
+                    try:
+                        shown, _ = jsf.choose_option(controls[0], item.doc_type)
+                    except InputError:
+                        pass  # the existing row does not prove the requested type
+                    else:
+                        item = replace(item, doc_type=shown)
+            items.append(item)
+        return DocumentManifest(tuple(items)).match(listing)
 
     def panel(self, draft: DraftRef) -> str:
         """The upload tab in PDF mode (switching the mode is a read: nothing is saved)."""
@@ -103,7 +135,7 @@ class DocumentsStep:
         wanted = [item for item in manifest.items if item.role in roles]
         attempts: dict[int, int] = {}
         while True:
-            match = manifest.match(self.listing(draft))
+            match = self.match(draft, manifest)
             on_round(match, attempts)
             if match.needs_review or not match.prefix:
                 raise DocumentsNeedReview(match)
@@ -121,7 +153,7 @@ class DocumentsStep:
                     self._main(draft, item)
                 else:
                     self._batch(draft, [item])
-            except DocumentsNeedReview:
+            except (DocumentsNeedReview, InputError):
                 raise
             except Exception as error:  # noqa: BLE001 - one attempt: the next read of the list decides what is there
                 diagnostics.stopped(log, f"PJe document attempt {attempts[item.index]} stopped", error, logging.WARNING)
@@ -150,7 +182,7 @@ class DocumentsStep:
         if not completion or not save:
             raise RuntimeError("PJe did not render the main-document completion actions")
         fields = jsf.form_fields(html, "formularioUpload")
-        selector, kind, _ = jsf.select_option(soup, "cbTDDecoration:cbTD", item.doc_type)
+        selector, kind, _ = jsf.select_option(soup, self.TYPE_CONTROL, item.doc_type)
         type_name, kind = str(selector["name"]), str(kind)
         description = str(jsf.field(soup, "ipDescDecoration:ipDesc")["name"])
         number = str(jsf.field(soup, "ipNroDecoration:ipNro")["name"])
@@ -314,14 +346,16 @@ class DocumentsStep:
         if set(rows) != set(by_name):
             raise RuntimeError("PJe did not register one row for each missing supporting document")
         cid_value = str(cid["value"])
+        kinds = {item.upload_name: jsf.choose_option(rows[item.upload_name], item.doc_type)[1] for item in items}
         for item in items:
-            self._save_row(base, registered, registered_fields, cid_value, rows[item.upload_name], item)
+            self._save_row(
+                base, registered, registered_fields, cid_value, rows[item.upload_name], item, kinds[item.upload_name]
+            )
 
-    def _save_row(self, base, registered, registered_fields, cid: str, select, item: ManifestItem) -> None:
+    def _save_row(self, base, registered, registered_fields, cid: str, select, item: ManifestItem, kind: str) -> None:
         """Set one row's type, send its bytes, refresh its type and save it, each with the last answer's state."""
         t = self.t
         prefix = str(select["name"]).removesuffix(":tipoDoc")
-        _, kind, _ = jsf.select_option(registered, str(select["name"]), item.doc_type)
         fields = {**base, **registered_fields}
         fields[str(select["name"])] = kind
         fields[prefix + ":descDoc"] = item.description

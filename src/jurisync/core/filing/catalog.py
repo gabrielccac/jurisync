@@ -83,6 +83,7 @@ class CatalogField(_Strict):
     options: tuple[str, ...] = ()  # the portal's options, when the list is short and fixed
     option_count: int | None = None  # how many options the portal showed (also for long lists)
     options_from: str | None = None  # where a long or dependent list is read (a tool or the portal's lookup)
+    accepts_unique_excerpt: bool = False
     status: Status
     notes: str = ""
 
@@ -100,6 +101,7 @@ class PortalCatalog(_Strict):
     family: str = Field(min_length=1)
     source: str = Field(min_length=1)
     fields: tuple[CatalogField, ...]
+    options_help: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _unique(self) -> "PortalCatalog":
@@ -315,6 +317,7 @@ def render_guide(catalog: PortalCatalog) -> str:
         'Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de',
         "qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado",
         "revisa e protocola.",
+        *catalog.options_help,
         *_request_format(catalog),
     ]
     for scope, title in SCOPE_TITLES.items():
