@@ -10,108 +10,10 @@
       },
       "description": "Create a calendar event. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "EventCreate": {
-            "additionalProperties": false,
-            "properties": {
-              "date": {
-                "format": "date",
-                "type": "string"
-              },
-              "description": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "finalHour": {
-                "pattern": "^\\d{2}:\\d{2}$",
-                "type": "string"
-              },
-              "initialHour": {
-                "pattern": "^\\d{2}:\\d{2}$",
-                "type": "string"
-              },
-              "lawSuitId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "location": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "personId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsibleIds": {
-                "items": {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "title": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "title",
-              "date",
-              "initialHour",
-              "finalHour",
-              "responsibleIds"
-            ],
-            "type": "object"
-          }
-        },
         "properties": {
           "payload": {
-            "$ref": "#/$defs/EventCreate"
+            "description": "See juridiq_get_record_fields for event.",
+            "type": "object"
           }
         },
         "required": [
@@ -195,618 +97,10 @@
       },
       "description": "Create a lawsuit. Required: serviceStep, responsibleIds (UUIDs), persons (name, personOrigin Cliente|Requerida). If Juridiq doesn't confirm (timeout, connection error, 5xx) the lawsuit MAY have been created: check juridiq_search_lawsuits before retrying. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "CustomField": {
-            "additionalProperties": false,
-            "properties": {
-              "fieldId": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "value": {
-                "anyOf": [
-                  {
-                    "maxLength": 10000,
-                    "type": "string"
-                  },
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "items": {
-                      "maxLength": 100,
-                      "type": "string"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "fieldId",
-              "value"
-            ],
-            "type": "object"
-          },
-          "LawSuitAction": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name"
-            ],
-            "type": "object"
-          },
-          "LawSuitCreate": {
-            "additionalProperties": false,
-            "properties": {
-              "actionGroup": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/LawSuitAction"
-                  },
-                  {
-                    "const": "",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "annotations": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "author": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "code": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "condemnationAmount": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "consultingId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "corretor": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "court": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "courtBranch": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "createdByAutomation": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "currentInstance": {
-                "anyOf": [
-                  {
-                    "maximum": 3,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "customFields": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "$ref": "#/$defs/CustomField"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "defendant": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "degreeOfRisk": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "const": "",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "instance": {
-                "anyOf": [
-                  {
-                    "maximum": 3,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isPrivate": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isProcessAdministrative": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isSecret": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "linkedLawSuitId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "officeId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "originatingProcess": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "percentageOfFees": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaExpertHonoraries": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaExpertName": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaExpertType": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaResult": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "persons": {
-                "items": {
-                  "$ref": "#/$defs/LawSuitPerson"
-                },
-                "type": "array"
-              },
-              "petition": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "precatoryNumbers": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "processNumber": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "processUrl": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "protocolNumber": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "publicationId": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "requerimentDate": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsibleIds": {
-                "items": {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "serviceStep": {
-                "type": "string"
-              },
-              "status": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "typeAction": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/LawSuitAction"
-                  },
-                  {
-                    "const": "",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valueHonorariesSuccession": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valueOfCause": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valueOfFees": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valuePetition": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "required": [
-              "serviceStep",
-              "responsibleIds",
-              "persons"
-            ],
-            "type": "object"
-          },
-          "LawSuitPerson": {
-            "additionalProperties": false,
-            "properties": {
-              "document": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "id": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "name": {
-                "type": "string"
-              },
-              "personOrigin": {
-                "enum": [
-                  "Cliente",
-                  "Requerida"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "personOrigin"
-            ],
-            "type": "object"
-          }
-        },
         "properties": {
           "payload": {
-            "$ref": "#/$defs/LawSuitCreate"
+            "description": "See juridiq_get_record_fields for lawsuit.",
+            "type": "object"
           }
         },
         "required": [
@@ -829,9 +123,26 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create one record. See juridiq_get_record_fields. Parent for comments, subtasks, movements, payments and consulting notes. Wiki comments may notify participants. A task timesheet starts its timer. Workflows are paused.",
+      "description": "Create a record. See juridiq_get_record_fields. Wiki note comments may notify. Task timesheets start a timer.",
       "inputSchema": {
         "properties": {
+          "dryRun": {
+            "default": false,
+            "type": "boolean"
+          },
+          "expect": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "parentId": {
             "anyOf": [
               {
@@ -877,7 +188,14 @@
               "category",
               "cost_center",
               "partner",
-              "bill"
+              "bill",
+              "person_document",
+              "wiki_page",
+              "wiki_favorite",
+              "calendar_block",
+              "drive_file",
+              "wiki_attachment",
+              "transaction_import"
             ],
             "type": "string"
           }
@@ -905,48 +223,10 @@
       },
       "description": "Create a tag (etiqueta); modules sets where it shows. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "TagCreate": {
-            "additionalProperties": false,
-            "properties": {
-              "color": {
-                "default": "#0296F9",
-                "pattern": "^#[0-9A-Fa-f]{6}$",
-                "type": "string"
-              },
-              "modules": {
-                "default": [
-                  "tarefas"
-                ],
-                "items": {
-                  "enum": [
-                    "processos",
-                    "tarefas",
-                    "andamentos",
-                    "pessoas",
-                    "atendimentos",
-                    "automacoes",
-                    "eventos"
-                  ],
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array"
-              },
-              "name": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "name"
-            ],
-            "type": "object"
-          }
-        },
         "properties": {
           "payload": {
-            "$ref": "#/$defs/TagCreate"
+            "description": "See juridiq_get_record_fields for tag.",
+            "type": "object"
           }
         },
         "required": [
@@ -971,298 +251,10 @@
       },
       "description": "Create a task. Required: title, priority, columnId (UUID from juridiq_list_task_columns), initialDate. Use responsiblesId, not responsibleIds. Pass lawSuitId (juridiq_search_lawsuits) so the task shows in its process; else it is standalone. If Juridiq doesn't confirm (timeout, connection error, 5xx) the task MAY have been created: check juridiq_list_tasks before retrying. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "CustomField": {
-            "additionalProperties": false,
-            "properties": {
-              "fieldId": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "value": {
-                "anyOf": [
-                  {
-                    "maxLength": 10000,
-                    "type": "string"
-                  },
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "items": {
-                      "maxLength": 100,
-                      "type": "string"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "fieldId",
-              "value"
-            ],
-            "type": "object"
-          },
-          "TaskCreate": {
-            "additionalProperties": false,
-            "properties": {
-              "columnId": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "consultingId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "createSheet": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "customFields": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "$ref": "#/$defs/CustomField"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "description": {
-                "default": null
-              },
-              "estimatedTimeMinutes": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "finalDate": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "finalHour": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "initialDate": {
-                "type": "string"
-              },
-              "initialHour": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isPrivate": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isValidated": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "lawSuitId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "needValidation": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "officeId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "personIds": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "points": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "priority": {
-                "enum": [
-                  "Baixa",
-                  "Média",
-                  "Alta"
-                ],
-                "type": "string"
-              },
-              "responsiblesId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "title": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "validatorsId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "required": [
-              "title",
-              "priority",
-              "columnId",
-              "initialDate"
-            ],
-            "type": "object"
-          }
-        },
         "properties": {
           "payload": {
-            "$ref": "#/$defs/TaskCreate"
+            "description": "See juridiq_get_record_fields for task.",
+            "type": "object"
           }
         },
         "required": [
@@ -1287,314 +279,10 @@
       },
       "description": "Create a task template (modelo de tarefa). UUIDs: tags from juridiq_list_tags, responsiblesId from juridiq_list_users, columnId from juridiq_list_task_columns. Omitted: points 0, priority Baixa, daysForDue 1, daysForStart 0. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "TaskSubtask": {
-            "additionalProperties": false,
-            "properties": {
-              "daysForDue": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "daysForStart": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "description": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isBusinessDay": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "points": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "priority": {
-                "anyOf": [
-                  {
-                    "enum": [
-                      "Baixa",
-                      "Média",
-                      "Alta"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsiblesId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "status": {
-                "anyOf": [
-                  {
-                    "enum": [
-                      "Pendente",
-                      "Em progresso",
-                      "Concluída"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "title": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "title"
-            ],
-            "type": "object"
-          },
-          "TaskTemplateCreate": {
-            "additionalProperties": false,
-            "properties": {
-              "columnId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "createSheet": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "daysForDue": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "daysForStart": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "description": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "estimatedTimeMinutes": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isBusinessDay": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "points": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "priority": {
-                "anyOf": [
-                  {
-                    "enum": [
-                      "Baixa",
-                      "Média",
-                      "Alta"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsiblesId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "subtasks": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "$ref": "#/$defs/TaskSubtask"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "title": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "title"
-            ],
-            "type": "object"
-          }
-        },
         "properties": {
           "payload": {
-            "$ref": "#/$defs/TaskTemplateCreate"
+            "description": "See juridiq_get_record_fields for task_template.",
+            "type": "object"
           }
         },
         "required": [
@@ -1792,7 +480,10 @@
               "category",
               "cost_center",
               "partner",
-              "bill"
+              "bill",
+              "wiki_page",
+              "wiki_favorite",
+              "calendar_block"
             ],
             "type": "string"
           },
@@ -1925,9 +616,20 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Save a timesheet report or a signed PDF as a tenant artifact. Use id for the signature.",
+      "description": "Save a file as a tenant artifact. See juridiq_get_record_fields.",
       "inputSchema": {
         "$defs": {
+          "Download": {
+            "enum": [
+              "timesheet_report",
+              "signed_document",
+              "drive_zip",
+              "wiki_attachment",
+              "letterhead_pdf",
+              "report"
+            ],
+            "type": "string"
+          },
           "Filters": {
             "additionalProperties": {
               "anyOf": [
@@ -1990,11 +692,7 @@
             "default": null
           },
           "resource": {
-            "enum": [
-              "timesheet_report",
-              "signed_document"
-            ],
-            "type": "string"
+            "$ref": "#/$defs/Download"
           }
         },
         "required": [
@@ -3880,7 +2578,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Read finance. accounts_payable lists unpaid expenses; bills are wallets. Use id for detail, payments, installments and statements. Use juridiq_get_record_fields for filters. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
+      "description": "Read finance and interest calculations. See juridiq_get_record_fields. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
       "inputSchema": {
         "$defs": {
           "Filters": {
@@ -3981,7 +2679,18 @@
               "cash_flow_statement",
               "cash_flow_entries",
               "dre",
-              "aging"
+              "aging",
+              "transaction_import_preview",
+              "dre_layout",
+              "dre_template",
+              "partner_options",
+              "partner_metrics",
+              "credits_summary",
+              "fiscal_status",
+              "interest_compound",
+              "interest_simple",
+              "interest_fixed_installment",
+              "interest_loan"
             ],
             "type": "string"
           },
@@ -4079,7 +2788,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Read people, wiki, hearings, movements, monitoring, catalogs, tasks, workflows, signatures or consulting. Give id for detail or the parent of comments, subtasks and boards. Use juridiq_get_record_fields for filters. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
+      "description": "Read cases, people, tasks, wiki, workflows, dashboards and reports. See juridiq_get_record_fields. Repeat with next merged into the same arguments. textOffset resumes oversized JSON.",
       "inputSchema": {
         "$defs": {
           "Filters": {
@@ -4199,7 +2908,66 @@
               "signature_count",
               "consulting",
               "funnels",
-              "consulting_columns"
+              "consulting_columns",
+              "retrospective",
+              "office_retrospective",
+              "report_export",
+              "report_status",
+              "person_field_usage",
+              "person_history",
+              "person_documents",
+              "person_document",
+              "file_roots",
+              "drive_folder",
+              "recent_files",
+              "wiki_pages",
+              "wiki_page_search",
+              "wiki_page_comments",
+              "wiki_favorites",
+              "wiki_trash",
+              "lawsuit_field_usage",
+              "linked_lawsuits",
+              "lawsuit_registration_preview",
+              "publication_lawsuit_prefill",
+              "publication_count",
+              "publication_monitors",
+              "publication_tribunal_scopes",
+              "publication_linked_records",
+              "calendar_blocks",
+              "overdue_task_counts",
+              "legal_deadline_options",
+              "legal_deadline",
+              "consulting_field_usage",
+              "task_workflow_releases",
+              "task_board_templates",
+              "workflow_templates",
+              "workflow_step_placement_rules",
+              "workflow_requests",
+              "workflow_start_items",
+              "workflow_start_responsibles",
+              "workflow_jurichat_status",
+              "dashboard_home",
+              "dashboard_chart",
+              "dashboard_schedule",
+              "general_search",
+              "generic_table",
+              "generic_table_templates",
+              "productivity_metrics",
+              "report_presets",
+              "audit_log",
+              "notification_summary",
+              "notifications",
+              "integration_status",
+              "athena_status",
+              "athena_learning_status",
+              "athena_usage_summary",
+              "office_preferences",
+              "office_oabs",
+              "alert_settings",
+              "calculation_indices",
+              "calculation_tables",
+              "calculation_table_composition",
+              "calculation_history"
             ],
             "type": "string"
           },
@@ -4327,631 +3095,14 @@
       },
       "description": "Update a lawsuit; only supplied fields are sent. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "CustomField": {
-            "additionalProperties": false,
-            "properties": {
-              "fieldId": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "value": {
-                "anyOf": [
-                  {
-                    "maxLength": 10000,
-                    "type": "string"
-                  },
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "items": {
-                      "maxLength": 100,
-                      "type": "string"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "fieldId",
-              "value"
-            ],
-            "type": "object"
-          },
-          "LawSuitAction": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name"
-            ],
-            "type": "object"
-          },
-          "LawSuitPerson": {
-            "additionalProperties": false,
-            "properties": {
-              "document": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "id": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "name": {
-                "type": "string"
-              },
-              "personOrigin": {
-                "enum": [
-                  "Cliente",
-                  "Requerida"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "personOrigin"
-            ],
-            "type": "object"
-          },
-          "LawSuitUpdate": {
-            "additionalProperties": false,
-            "properties": {
-              "actionGroup": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/LawSuitAction"
-                  },
-                  {
-                    "const": "",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "annotations": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "author": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "code": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "condemnationAmount": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "consultingColumnId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "consultingId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "corretor": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "court": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "courtBranch": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "courtLawSuitDate": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "currentInstance": {
-                "anyOf": [
-                  {
-                    "maximum": 3,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "customFields": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "$ref": "#/$defs/CustomField"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "defendant": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "degreeOfRiskId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "const": "",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "instance": {
-                "anyOf": [
-                  {
-                    "maximum": 3,
-                    "minimum": 1,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isPrivate": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isSecret": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "linkedLawSuitId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "officeId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "originatingProcess": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "percentageOfFees": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaExpertHonoraries": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaExpertName": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaExpertType": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "periciaResult": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "persons": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "$ref": "#/$defs/LawSuitPerson"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "petition": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "precatoryNumbers": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "processNumber": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "processUrl": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "protocolNumber": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "requerimentDate": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsibleIds": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "serviceStep": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "status": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "typeAction": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/LawSuitAction"
-                  },
-                  {
-                    "const": "",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valueHonorariesSuccession": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valueOfCause": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valueOfFees": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "valuePetition": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "type": "object"
-          }
-        },
         "properties": {
           "lawSuitId": {
             "format": "uuid",
             "type": "string"
           },
           "patch": {
-            "$ref": "#/$defs/LawSuitUpdate"
+            "description": "See juridiq_get_record_fields for lawsuit.",
+            "type": "object"
           }
         },
         "required": [
@@ -4975,12 +3126,37 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Update one record, move a task_card, or post/reverse a transaction_settlement. See juridiq_get_record_fields. Wiki requires the version read with the note. For manual_movement use its movementUid and the lawsuit as parentId.",
+      "description": "Update records. See juridiq_get_record_fields. For confirmed operations use dryRun, then pass its expect.",
       "inputSchema": {
         "properties": {
+          "dryRun": {
+            "default": false,
+            "type": "boolean"
+          },
+          "expect": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "id": {
-            "format": "uuid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "parentId": {
             "anyOf": [
@@ -5029,14 +3205,33 @@
               "category",
               "cost_center",
               "partner",
-              "bill"
+              "bill",
+              "person_batch_tags",
+              "person_unify",
+              "lawsuit_batch_archive",
+              "lawsuit_unlink",
+              "movement_handled",
+              "movements_handled",
+              "task_batch_archive",
+              "task_reorder_subtasks",
+              "timesheet_cancel",
+              "wiki_page_move",
+              "wiki_page_duplicate",
+              "wiki_page_trash",
+              "wiki_page_restore",
+              "transaction_split",
+              "transaction_redistribute",
+              "wiki_page",
+              "wiki_favorite",
+              "drive_rename",
+              "drive_move",
+              "drive_reorder"
             ],
             "type": "string"
           }
         },
         "required": [
           "resource",
-          "id",
           "payload"
         ],
         "type": "object"
@@ -5058,65 +3253,10 @@
       },
       "description": "Rename, recolor or change the modules of a tag. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "TagUpdate": {
-            "additionalProperties": false,
-            "properties": {
-              "color": {
-                "anyOf": [
-                  {
-                    "pattern": "^#[0-9A-Fa-f]{6}$",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "modules": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "enum": [
-                        "processos",
-                        "tarefas",
-                        "andamentos",
-                        "pessoas",
-                        "atendimentos",
-                        "automacoes",
-                        "eventos"
-                      ],
-                      "type": "string"
-                    },
-                    "minItems": 1,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "name": {
-                "anyOf": [
-                  {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "type": "object"
-          }
-        },
         "properties": {
           "patch": {
-            "$ref": "#/$defs/TagUpdate"
+            "description": "See juridiq_get_record_fields for tag.",
+            "type": "object"
           },
           "tagId": {
             "format": "uuid",
@@ -5146,350 +3286,10 @@
       },
       "description": "Update a task; only supplied fields are sent. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "CustomField": {
-            "additionalProperties": false,
-            "properties": {
-              "fieldId": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "value": {
-                "anyOf": [
-                  {
-                    "maxLength": 10000,
-                    "type": "string"
-                  },
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "items": {
-                      "maxLength": 100,
-                      "type": "string"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "fieldId",
-              "value"
-            ],
-            "type": "object"
-          },
-          "TaskUpdate": {
-            "additionalProperties": false,
-            "properties": {
-              "columnId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "consultingId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "currentIndex": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "customFields": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "$ref": "#/$defs/CustomField"
-                    },
-                    "maxItems": 100,
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "description": {
-                "default": null
-              },
-              "estimatedTimeMinutes": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "finalDate": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "finalHour": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "initialDate": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "initialHour": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isArchived": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isPrivate": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isValidated": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "lawSuitId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "needValidation": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "officeId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "personIds": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "points": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "priority": {
-                "anyOf": [
-                  {
-                    "enum": [
-                      "Baixa",
-                      "Média",
-                      "Alta"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsiblesId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "status": {
-                "anyOf": [
-                  {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "title": {
-                "anyOf": [
-                  {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "validatorsId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "type": "object"
-          }
-        },
         "properties": {
           "patch": {
-            "$ref": "#/$defs/TaskUpdate"
+            "description": "See juridiq_get_record_fields for task.",
+            "type": "object"
           },
           "taskId": {
             "format": "uuid",
@@ -5519,319 +3319,10 @@
       },
       "description": "Update a task template; send only changed fields. subtasks replaces the whole list. Writes are enabled by default and disabled by JURIDIQ_ALLOW_WRITES=false.",
       "inputSchema": {
-        "$defs": {
-          "TaskSubtask": {
-            "additionalProperties": false,
-            "properties": {
-              "daysForDue": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "daysForStart": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "description": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isBusinessDay": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "points": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "priority": {
-                "anyOf": [
-                  {
-                    "enum": [
-                      "Baixa",
-                      "Média",
-                      "Alta"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsiblesId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "status": {
-                "anyOf": [
-                  {
-                    "enum": [
-                      "Pendente",
-                      "Em progresso",
-                      "Concluída"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "title": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "title"
-            ],
-            "type": "object"
-          },
-          "TaskTemplateUpdate": {
-            "additionalProperties": false,
-            "properties": {
-              "columnId": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "createSheet": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "daysForDue": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "daysForStart": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "description": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "estimatedTimeMinutes": {
-                "anyOf": [
-                  {
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "isBusinessDay": {
-                "anyOf": [
-                  {
-                    "type": "boolean"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "points": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "priority": {
-                "anyOf": [
-                  {
-                    "enum": [
-                      "Baixa",
-                      "Média",
-                      "Alta"
-                    ],
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "responsiblesId": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "subtasks": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "$ref": "#/$defs/TaskSubtask"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "tags": {
-                "anyOf": [
-                  {
-                    "items": {
-                      "format": "uuid",
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              },
-              "title": {
-                "anyOf": [
-                  {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null
-              }
-            },
-            "type": "object"
-          }
-        },
         "properties": {
           "patch": {
-            "$ref": "#/$defs/TaskTemplateUpdate"
+            "description": "See juridiq_get_record_fields for task_template.",
+            "type": "object"
           },
           "templateId": {
             "format": "uuid",

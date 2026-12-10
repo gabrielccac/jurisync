@@ -272,12 +272,45 @@ def _without_titles(value: Any) -> Any:
     return value
 
 
+LEGACY_MODELS = {
+    "lawsuit": {"create": LawSuitCreate, "update": LawSuitUpdate},
+    "task": {"create": TaskCreate, "update": TaskUpdate},
+    "tag": {"create": TagCreate, "update": TagUpdate},
+    "task_template": {"create": TaskTemplateCreate, "update": TaskTemplateUpdate},
+    "event": {"create": EventCreate},
+}
+
+
+def _legacy_fields(resource: str) -> dict[str, Any]:
+    return {
+        action: {
+            "tool": f"juridiq_{action}_{resource}",
+            "fields": list(model.model_fields),
+            "required": [name for name, item in model.model_fields.items() if item.is_required()],
+            "schema": _without_titles(model.model_json_schema()),
+        }
+        for action, model in LEGACY_MODELS.get(resource, {}).items()
+    }
+
+
+def _listed_schema(tool: Tool) -> dict[str, Any]:
+    schema = _without_titles(tool.input_schema)
+    for resource, actions in LEGACY_MODELS.items():
+        for action in actions:
+            if tool.name == f"juridiq_{action}_{resource}":
+                argument = "payload" if action == "create" else "patch"
+                schema.pop("$defs", None)
+                schema["properties"][argument] = {
+                    "type": "object",
+                    "description": f"See juridiq_get_record_fields for {resource}.",
+                }
+                return schema
+    return schema
+
+
 class JuridiqServer(JurisyncServer):
     async def list_tools(self) -> list[Tool]:
-        return [
-            tool.model_copy(update={"input_schema": _without_titles(tool.input_schema)})
-            for tool in await super().list_tools()
-        ]
+        return [tool.model_copy(update={"input_schema": _listed_schema(tool)}) for tool in await super().list_tools()]
 
 
 def _arguments():
@@ -702,7 +735,7 @@ def create_server(allow_writes=None, api=None):
     ) -> dict[str, Any]:
         return call(lambda: api.mark_publications_read(publicationIds))
 
-    tools_records.register(server, api, allow_writes, call)
+    tools_records.register(server, api, allow_writes, call, _legacy_fields)
     return server
 
 
