@@ -26,6 +26,17 @@ FAMILY = "pje-jsf"
 
 
 @dataclass(frozen=True)
+class Flat:
+    """Where a simple field is: its tab, its form, its control (the name after the form's) and the form's save
+    button; ``flat.set_flat`` fills and reads any field so placed."""
+
+    tab: str
+    form: str
+    control: str
+    save: str
+
+
+@dataclass(frozen=True)
 class FieldDef:
     id: str
     scope: Scope
@@ -40,6 +51,7 @@ class FieldDef:
     options: tuple[str, ...] = ()  # fixed options of a structural field
     required: bool = False  # required even when the portal does not mark it
     always: bool = False  # structural: in every portal of the family, with no control of its own
+    flat: Flat | None = None  # a simple field the generic engine fills (``flat.set_flat``)
 
 
 PF = ("parte:*:informacoesPessoais", "parte:editar:ativo")
@@ -122,8 +134,9 @@ FIELDS: tuple[FieldDef, ...] = (
         "processo",
         "Segredo de justiça (gravado à parte)",
         "boolean",
-        "pendente",
+        "preenche",
         ("tab:processoPrioridadeProcesso#selectOneRadio",),
+        flat=Flat("processoPrioridadeProcesso", "frmSegredoSig", "selectOneRadio", "grvSegredo"),
     ),
     FieldDef(
         "processo.prioridades",
@@ -139,8 +152,14 @@ FIELDS: tuple[FieldDef, ...] = (
         "processo",
         "Juízo 100% Digital",
         "boolean",
-        "pendente",
+        "preenche",
         ("tab:processoPrioridadeProcesso#solicitadoJuizo100PorCentoDigitalSelectOneRadio",),
+        flat=Flat(
+            "processoPrioridadeProcesso",
+            "formAdicionarCaracteristicasProcesso",
+            "solicitadoJuizo100PorCentoDigitalSelectOneRadio",
+            "salvaCaracteristicaProcessoButton",
+        ),
     ),
     # -- parte ---------------------------------------------------------------------------------------------------
     FieldDef(
@@ -694,7 +713,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "documento",
         "Número (opcional)",
         "text",
-        "pendente",
+        "preenche",
         ("tab:novoAnexo#ipNro",),
         repeated=True,
     ),
@@ -726,6 +745,8 @@ FIELDS: tuple[FieldDef, ...] = (
         depends_on=("documento.formato_principal",),
     ),
 )
+
+FIELD_BY_ID: dict[str, FieldDef] = {item.id: item for item in FIELDS}
 
 # Controls the autuação shows that are not a field of the filing.
 IGNORED: dict[str, str] = {
@@ -806,4 +827,14 @@ def catalog_portals() -> tuple[str, ...]:
     return tuple(sorted(path.stem for path in OBSERVED.glob("*.json")))
 
 
-__all__ = ["FIELDS", "IGNORED", "build_catalog", "catalog_portals", "classify", "observed"]
+__all__ = [
+    "FIELDS",
+    "FIELD_BY_ID",
+    "Flat",
+    "FieldDef",
+    "IGNORED",
+    "build_catalog",
+    "catalog_portals",
+    "classify",
+    "observed",
+]

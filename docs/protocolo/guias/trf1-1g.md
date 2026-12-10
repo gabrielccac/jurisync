@@ -4,7 +4,7 @@ Guia gerado do catálogo do portal; não edite à mão. Cada campo abaixo foi vi
 próprio portal (inventory of a test draft, read-only (12/2026)). A padronização do escritório (advogados, marcações usuais) fica na skill
 do escritório; o pedido usa os ids desta tabela.
 
-Família: `pje-jsf`. Campos: 63 (14 preenche e confere, 15 parcial, 34 ainda não).
+Família: `pje-jsf`. Campos: 63 (17 preenche e confere, 15 parcial, 31 ainda não).
 
 Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de
 qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
@@ -21,9 +21,9 @@ revisa e protocola.
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
-| `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | ainda não |
+| `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | preenche e confere |
 | `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | Art. 1048, II, do CPC (ECA); Art. 1048, III, do CPC (Lei Maria da Penha); Art. 1048, IV, do CPC (Licitação); Art. 13 - Portaria Conjunta CNJ Nº 7 de 23/10/2023; Art. 189-A, da Lei n. 11.101/2005; Art. 19, da Lei n. 9.507/1997; Art. 7o, parágrafo 4o, da Lei n. 12.016/2009; Idoso(a); Idoso(a) maior de 80 anos; Pessoa com deficiência; Pessoa com transtorno do espectro autista; Pessoa em situação de rua; Portador(a) de doença grave; Réu Preso | preenche e confere |
-| `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | ainda não |
+| `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere |
 
 ## Partes
 
@@ -113,7 +113,7 @@ revisa e protocola.
 | `documento.arquivo` | Arquivo PDF | file (lista) | sim |  |  | preenche e confere |
 | `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 82 opções, consulte os tipos de documento do portal | preenche e confere |
 | `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere |
-| `documento.numero` | Número (opcional) | text (lista) |  |  |  | ainda não |
+| `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |
 | `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | ainda não |
 | `documento.formato_principal` | Petição como arquivo PDF ou pelo editor | choice |  |  | Arquivo PDF; Editor de texto | parcial: arquivo PDF |
 | `documento.texto_editor` | Texto da petição no editor | long_text |  | `documento.formato_principal` |  | ainda não |

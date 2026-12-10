@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from jurisync import portals
+from jurisync.connectors.pje.filing.catalog import FIELDS
 from jurisync.connectors.pje.filing.names import same_description
 from jurisync.connectors.pje.filing.plan import (
     Address,
@@ -29,6 +30,11 @@ from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, has_profil
 from jurisync.connectors.pje.filing.transport import has_draft_flow
 from jurisync.core.errors import InputError
 from jurisync.core.filing import ArtifactRef
+
+# The characteristics tab's simple fields a payload may set (``characteristics.flags``).
+FLAG_FIELDS = frozenset(
+    item.id for item in FIELDS if item.flat is not None and item.flat.tab == "processoPrioridadeProcesso"
+)
 
 
 def address_cep(address: Any) -> str:
@@ -75,6 +81,12 @@ def validate_characteristics(characteristics: Any) -> str:
         and (not isinstance(priority, str) or not priority.strip() or re.fullmatch(r"N[ÃA]O", priority.strip(), re.I))
     ):
         raise ValueError("priority must be a PJe option label or false to omit it")
+    flags = characteristics.get("flags", {})
+    if not isinstance(flags, dict) or not all(isinstance(value, bool) for value in flags.values()):
+        raise ValueError("characteristics.flags must map simple field ids to booleans")
+    for field_id in flags:
+        if field_id not in FLAG_FIELDS:
+            raise ValueError(f"characteristics.flags: {field_id} is not a simple field of the characteristics tab")
     return claim_value
 
 
@@ -227,6 +239,7 @@ def plan_from_payload(
             found["legalAid"],
             found["injunction"],
             (priority.strip(),) if isinstance(priority, str) else (),
+            tuple(sorted((found.get("flags") or {}).items())),
         )
     documents = None
     items = local_documents(payload)

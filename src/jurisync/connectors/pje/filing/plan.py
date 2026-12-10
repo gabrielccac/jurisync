@@ -120,6 +120,8 @@ class Characteristics:
     legal_aid: bool
     injunction: bool
     priorities: tuple[str, ...] = ()
+    # Simple fields of the characteristics tab, by catalog id (``catalog.FIELDS``' ``flat``), e.g. segredo de justiça.
+    flags: tuple[tuple[str, bool], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -279,8 +281,6 @@ def from_spec(spec: FilingSpec, *, profile: PjeFilingProfile | None = None) -> D
         else:
             bodies.append(PublicBody(party.name, cnpj, search, party.role))
     attributes = spec.attributes
-    if attributes.secrecy_level:
-        raise NotSupported("O rascunho do PJe ainda não marca sigilo.")
     if attributes.claim_value_cents is None:
         raise InputError("O valor da causa é obrigatório no rascunho do PJe.")
     characteristics = Characteristics(
@@ -288,6 +288,7 @@ def from_spec(spec: FilingSpec, *, profile: PjeFilingProfile | None = None) -> D
         attributes.legal_aid,
         attributes.injunction,
         tuple(dict.fromkeys(attributes.priorities)),
+        (("processo.segredo_justica", True),) if attributes.secrecy_level else (),
     )
     ordered = sorted(spec.documents, key=lambda item: item.role != "main")
     documents = []

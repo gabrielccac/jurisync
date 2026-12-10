@@ -288,9 +288,9 @@ def test_a_priority_shown_only_in_the_selector_is_still_added(server, artifacts)
     wanted = Characteristics("5.000,00", True, False, ("Idoso(a)",))
     step = CharacteristicsStep(transport)
     assert step.read(ref).matches(wanted) is False  # "Idoso(a)" is an option of the selector, not a saved priority
-    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": True}
+    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": True, "flagsSaved": False}
     assert draft.priorities == ["Idoso(a)"]
-    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": False}
+    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": False, "flagsSaved": False}
 
 
 # -- Não Protocolados ----------------------------------------------------------------------------------------------
@@ -505,3 +505,20 @@ def test_another_portal_with_another_root_runs_the_same_flow(artifacts, store):
     adapter.delete(status.remote_draft_id, name=AUTHOR, cpf=AUTHOR_CPF)
     assert server.removed == [status.remote_draft_id]
     runner.shutdown()
+
+
+def test_segredo_de_justica_is_filled_and_read_back_by_the_generic_simple_field_engine(server, artifacts):
+    from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
+    from jurisync.connectors.pje.filing.plan import Characteristics
+
+    draft = server.new_draft()
+    draft.legal_aid, draft.claim = "true", "5.000,00"
+    _, transport = bound_transport(server, artifacts, draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
+    wanted = Characteristics("5.000,00", True, False, (), (("processo.segredo_justica", True),))
+    step = CharacteristicsStep(transport)
+    flags = ("processo.segredo_justica",)
+    assert step.read(ref, flags=flags).matches(wanted) is False
+    assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": False, "flagsSaved": True}
+    assert draft.secret == "true" and step.read(ref, flags=flags).matches(wanted)
+    assert step.ensure(ref, wanted)["flagsSaved"] is False  # already shown: nothing is sent again

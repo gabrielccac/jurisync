@@ -74,6 +74,7 @@ class Draft:
     injunction: str = "false"
     claim: str = ""
     priorities: list = field(default_factory=list)
+    secret: str = "false"  # segredo de justiça, saved by its own form (frmSegredoSig)
     documents: list = field(default_factory=list)  # {"name", "type", "description", "content"}
     main_name: str = ""
     classification: dict = field(default_factory=dict)  # labels chosen at Incluir
@@ -910,7 +911,22 @@ class FakeSession:
             + f'onchange="{a4j("act:r_priority_pick")}">{option_list(PRIORITIES)}</select>'
             + f'<input type="button" name="formAddPrioridadeProcesso:save" onclick="{a4j("act:w_priority_save")}"/></form>'
             + f'<table id="processoPrioridadeProcessoAbaList">{grid}</table>'
+            + '<form id="frmSegredoSig">'
+            + "".join(
+                f'<input type="radio" id="frmSegredoSig:selectOneRadio:{i}" name="frmSegredoSig:selectOneRadio" '
+                f'value="{v}"{" checked" if v == draft.secret else ""} onclick="{a4j("act:r_secret_pick", "frmSegredoSig")}"/>'
+                for i, v in enumerate(("true", "false"))
+            )
+            + f'<input type="button" name="frmSegredoSig:grvSegredo" onclick="{a4j("act:w_secret_save", "frmSegredoSig")}"/>'
+            + "</form>"
         )
+
+    def r_secret_pick(self, url, fields, files, action):
+        return self._page(url)
+
+    def w_secret_save(self, url, fields, files, action):
+        self.draft.secret = fields["frmSegredoSig:selectOneRadio"]
+        return self._page(url)
 
     def w_char_save(self, url, fields, files, action):
         prefix = "formAdicionarCaracteristicasProcesso:"

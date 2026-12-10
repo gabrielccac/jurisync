@@ -610,7 +610,9 @@ class PjeFilingAdapter:
         parties = self._parties_status(plan, t, draft)
         characteristics: Status = "verified"
         if plan.characteristics is not None:
-            saved = CharacteristicsStep(t).read(draft)
+            saved = CharacteristicsStep(t).read(
+                draft, flags=tuple(field_id for field_id, _ in plan.characteristics.flags)
+            )
             wanted_priorities = set(plan.characteristics.priorities)
             characteristics = (
                 "inconclusive"
