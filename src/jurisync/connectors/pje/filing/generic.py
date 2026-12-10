@@ -15,7 +15,8 @@ Command line (nothing is filed: the draft stops in Não Protocolados for the law
     python -m jurisync.connectors.pje.filing.generic create-fill --request pedido.json --run DIR
     python -m jurisync.connectors.pje.filing.generic verify --request pedido.json --run DIR
 
-``validate`` prints ``{"ok": ..., "problems": [...]}`` and opens no session. ``create-fill`` and ``verify`` write
+``validate`` prints ``{"ok": ..., "problems": [...]}`` plus ``warnings`` when applicable and opens no session.
+``create-fill`` and ``verify`` write
 ``DIR/payload.json`` and run the stage of the same run (``create-fill``, ``status-check``) with ``DIR/checkpoint.json``.
 """
 
@@ -30,7 +31,15 @@ from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.connectors.pje.filing.payload import FLAG_FIELDS, validate_fill_payload
 from jurisync.core.errors import InputError, JurisyncError
 from jurisync.core.filing.catalog import PortalCatalog
-from jurisync.core.filing.request import FilingRequest, Party, check_request, folded, option_of, parse_request
+from jurisync.core.filing.request import (
+    DEFAULT_OPTION_AGE_DAYS,
+    FilingRequest,
+    Party,
+    check_request,
+    folded,
+    option_of,
+    parse_request,
+)
 from jurisync.core.responses import BUDGET, compact, slice_budget
 
 AUTHOR_ROLES = frozenset({"AUTOR"})
@@ -46,7 +55,13 @@ def catalog_of(portal: str) -> PortalCatalog:
         raise InputError(f"O portal {portal} não tem catálogo de protocolo no PJe.") from None
 
 
-def request_problems(data: Any, base_dir: Path | str = ".") -> list[str]:
+def request_problems(
+    data: Any,
+    base_dir: Path | str = ".",
+    *,
+    warnings: list[str] | None = None,
+    max_option_age_days: int = DEFAULT_OPTION_AGE_DAYS,
+) -> list[str]:
     """Every problem of the request: its shape and its fields against the portal's catalog, then what the engine does
     not cover (empty when ``to_payload`` accepts it). Opens no file and no session."""
     portal = data.get("portal") if isinstance(data, dict) else getattr(data, "portal", None)
@@ -56,27 +71,33 @@ def request_problems(data: Any, base_dir: Path | str = ".") -> list[str]:
         catalog = catalog_of(portal)
     except InputError as error:
         return [f"portal: {error}"]
-    problems = check_request(catalog, data)
+    problems = check_request(catalog, data, warnings=warnings, max_option_age_days=max_option_age_days)
     if problems:
         return problems
     try:
-        to_payload(data, base_dir)
+        _engine_payload(parse_request(data), catalog, Path(base_dir))
     except InputError as error:
         return [str(error)]
     return []
 
 
-def to_payload(request: Any, base_dir: Path | str) -> dict[str, Any]:
+def to_payload(
+    request: Any, base_dir: Path | str, *, max_option_age_days: int = DEFAULT_OPTION_AGE_DAYS
+) -> dict[str, Any]:
     """The engine's payload of a generic request; ``InputError`` with every problem when the request does not fit
     the portal's catalog or what the engine covers. Document paths are resolved against ``base_dir``."""
     portal = request.get("portal") if isinstance(request, dict) else getattr(request, "portal", None)
     if not isinstance(portal, str) or not portal:
         raise InputError("Informe o portal do pedido (por exemplo, trf5-1g).")
     catalog = catalog_of(portal)
-    problems = check_request(catalog, request)
+    problems = check_request(catalog, request, max_option_age_days=max_option_age_days)
     if problems:
         raise InputError("O pedido tem problemas: " + " | ".join(problems))
-    payload = convert(parse_request(request), catalog, Path(base_dir))
+    return _engine_payload(parse_request(request), catalog, Path(base_dir))
+
+
+def _engine_payload(request: FilingRequest, catalog: PortalCatalog, base_dir: Path) -> dict[str, Any]:
+    payload = convert(request, catalog, base_dir)
     try:
         validate_fill_payload(payload, files=False)
     except ValueError as error:  # the engine's own rules (an InputError keeps its own message)
@@ -164,7 +185,11 @@ def _attorney(representantes: list[dict[str, Any]], where: str) -> dict[str, str
     if not representantes:
         return None
     if len(representantes) > 1:
-        raise _refuse("representante.tipo", f"o motor atual associa um advogado por pedido ({where})")
+        raise _refuse(
+            "representante.tipo",
+            f"informe até um advogado por pedido ({where}). "
+            "O Jurisync ainda não preenche os demais: deixe para o advogado na revisão.",
+        )
     fields = dict(representantes[0])
     rep_where = f"{where}.representantes[0]"
     kind = _take(fields, "tipo")
@@ -336,7 +361,16 @@ def main(argv: list[str] | None = None) -> int:
         description="Pedido genérico de protocolo do PJe: valida, ou prepara o rascunho (nunca protocola)"
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    validate = commands.add_parser("validate", help="Confere o pedido contra o catálogo do portal (sem login)")
+    age_policy = argparse.ArgumentParser(add_help=False)
+    age_policy.add_argument(
+        "--max-option-age-days",
+        type=int,
+        default=DEFAULT_OPTION_AGE_DAYS,
+        help="Dias até a cópia das opções passar a gerar avisos em vez de recusar valores (padrão: %(default)s).",
+    )
+    validate = commands.add_parser(
+        "validate", parents=[age_policy], help="Confere o pedido contra o catálogo do portal (sem login)"
+    )
     validate.add_argument("--request", required=True)
     options = commands.add_parser("options", help="Consulta opções de classificação e assuntos no PJe")
     options.add_argument("--portal", required=True)
@@ -348,7 +382,9 @@ def main(argv: list[str] | None = None) -> int:
     options.add_argument("--page", type=int, help="Página de resultados de --assunto (padrão: 1)")
     options.add_argument("--offset", type=int, default=0, help="Continua uma lista cortada")
     for name in COMMANDS:
-        command = commands.add_parser(name, help=f"Grava DIR/payload.json e roda a etapa {COMMANDS[name]}")
+        command = commands.add_parser(
+            name, parents=[age_policy], help=f"Grava DIR/payload.json e roda a etapa {COMMANDS[name]}"
+        )
         command.add_argument("--request", required=True)
         command.add_argument("--run", required=True, help="Pasta do run (payload.json e checkpoint.json)")
     args = parser.parse_args(argv)
@@ -384,13 +420,20 @@ def main(argv: list[str] | None = None) -> int:
         data = json.loads(request_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         parser.error(f"não foi possível ler o pedido: {error}")
-    problems = request_problems(data, request_path.parent)
+    max_age = args.max_option_age_days
+    if max_age < 0:
+        parser.error("--max-option-age-days deve ser maior ou igual a zero")
+    warnings: list[str] = []
+    problems = request_problems(data, request_path.parent, warnings=warnings, max_option_age_days=max_age)
     if args.command == "validate" or problems:
-        print(json.dumps({"ok": not problems, "problems": problems}, ensure_ascii=False, indent=2))  # noqa: T201
+        result: dict[str, Any] = {"ok": not problems, "problems": problems}
+        if warnings:
+            result["warnings"] = warnings
+        print(json.dumps(result, ensure_ascii=False, indent=2))  # noqa: T201 - command-line output
         return 0 if not problems else 1
     run_dir = Path(args.run).expanduser().resolve()
     try:
-        payload = to_payload(data, request_path.parent)
+        payload = to_payload(data, request_path.parent, max_option_age_days=max_age)
         run_dir.mkdir(parents=True, exist_ok=True)
         payload_path = run_dir / "payload.json"
         text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"

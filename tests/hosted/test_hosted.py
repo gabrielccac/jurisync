@@ -305,7 +305,16 @@ class RealServerTest(unittest.TestCase):
             build_app(BASE, store, vault, ["pje"], load=capture)  # a second app in the same process must not fail
             for server in built:
                 after = {tool.name for tool in server._tool_manager.list_tools()}
-                self.assertFalse({"pje_fill_draft", "pje_delete_draft"} & after)
+                self.assertFalse(
+                    {
+                        "pje_fill_draft",
+                        "pje_delete_draft",
+                        "pje_get_filing_guide",
+                        "pje_list_filing_options",
+                        "pje_search_filing_subjects",
+                    }
+                    & after
+                )
                 self.assertIn("pje_get_process", after)
 
 

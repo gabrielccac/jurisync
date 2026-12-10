@@ -1,13 +1,9 @@
 # Protocolo inicial: trt5-1g
 
-Guia gerado do catálogo do portal; não edite à mão. Cada campo abaixo foi visto na tela de autuação do
-próprio portal (API do TRT5 1º grau e módulo de autuação do pjekz (10/12/2026), com releituras de rascunho de teste). A padronização do escritório (advogados, marcações usuais) fica na skill
-do escritório; o pedido usa os ids desta tabela.
+## Como montar o pedido
 
-Família: `pje-jt-kz`. Campos: 99 (84 preenche e confere, 6 do portal, somente leitura, 9 bloqueado).
-
-Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
-antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
+1. Consulte ao vivo cada campo de lista longa do pedido e copie o rótulo completo da opção aplicável.
+   Use a fonte indicada na coluna Opções de cada campo.
 
 Execute `python -m jurisync.connectors.pje.kz_filing` com os comandos abaixo.
 Use `validate --request PEDIDO` para validar sem sessão,
@@ -26,6 +22,21 @@ Para Editor HTML, informe `texto_editor` na petição principal no lugar de `arq
 As linhas de texto viram parágrafos no editor.
 Alterações de pessoa, contato, endereço, identificação e outros nomes afetam o cadastro global.
 Envie apenas os valores a gravar ou conferir. O motor compara os existentes e dispensa gravações iguais.
+2. Para cada assunto, consulte a busca de assuntos do portal. Copie `codigo` e `nome` da linha selecionável
+   e registre em `busca` o texto consultado. Nunca presuma o código.
+3. Monte o JSON conforme o formato abaixo, com todos os campos que o caso pede.
+4. Valide o pedido offline. Corrija os problemas, confira os avisos e repita até obter `ok: true`.
+
+## Campos do portal
+
+O catálogo gera este guia com os campos observados na tela de autuação do portal.
+O catálogo usa esta fonte do portal (API do TRT5 1º grau e módulo de autuação do pjekz (10/12/2026), com releituras de rascunho de teste). A skill do escritório orienta sobre advogados e marcações usuais.
+Use os ids das tabelas para montar o pedido.
+
+Família: `pje-jt-kz`. Campos: 99 (84 preenche e confere, 6 do portal, somente leitura, 9 bloqueado).
+
+Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
+antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
 
 ## Formato do pedido
 
@@ -62,7 +73,7 @@ Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:
 | lookup | texto da busca no portal; numa lista (assuntos), objetos com `codigo`, `busca` e `nome` |
 | file | caminho do PDF, relativo à pasta do pedido |
 
-Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais têm o limite dito na tabela):
+Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opções confirmadas no portal.
 
 ```json
 {
@@ -114,9 +125,9 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `processo.jurisdicao` | Jurisdição | choice | sim |  | 31 opções, consulte `kz_filing options --portal trt5-1g` | preenche e confere: GET /dominio/jurisdicoes e POST de autuação. Confira jurisdicao.id na releitura do processo. |
-| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 39 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J` | preenche e confere: GET de classes por jurisdição e POST de autuação. Confira classeJudicial.id na releitura. |
+| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | até 39 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J` | preenche e confere: GET de classes por jurisdição e POST de autuação. Confira classeJudicial.id na releitura. |
 | `processo.processo_referencia` | Número do processo de referência | text |  | `processo.classe` |  | preenche e confere: `POST /processos/dadosiniciaisautuacao/`, releitura em `GET /processos/id/{draft}`, caminho `numeroProcessoReferencia`. |
-| `processo.assuntos` | Assuntos | lookup (lista) | sim | `processo.jurisdicao`, `processo.classe` | 848 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C --assunto BUSCA` | preenche e confere: POST e GET de assuntos do rascunho. O primeiro assunto da lista é o principal. |
+| `processo.assuntos` | Assuntos | lookup (lista) | sim | `processo.jurisdicao`, `processo.classe` | até 848 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C --assunto BUSCA` | preenche e confere: POST e GET de assuntos do rascunho. O primeiro assunto da lista é o principal. |
 | `processo.competencia` | Competência | choice |  |  | consulte formulário do PJe-JT | bloqueado: O seletor de competência no módulo de autuação envia a escolha no protocolo. O bundle não persiste a escolha no rascunho. |
 | `processo.distribuir_plantao` | Distribuir no plantão | boolean |  |  |  | bloqueado: O diálogo de plantão devolve o valor à chamada salvarAlteracoesEProtocolarProcesso. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `justicaGratuita`. |
@@ -125,7 +136,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere: `POST /processos/dadosiniciaisautuacao/`, releitura em `GET /processos/id/{draft}`, caminho `juizoDigital`. |
 | `processo.perspectiva_de_genero` | Perspectiva de gênero | boolean |  |  |  | bloqueado: O componente condiciona o seletor ao estado distribuído ou aguardando distribuição. |
 | `processo.valor_causa` | Valor da causa | money |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `valorDaCausa`. |
-| `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho | preenche e confere: POST e GET de prioridades do rascunho. O padrão é a parte ativa. |
+| `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho, consulte `kz_filing options --portal trt5-1g` | preenche e confere: POST e GET de prioridades do rascunho. O padrão é a parte ativa. |
 | `processo.prioridade_parte` | Pessoa beneficiária da prioridade | lookup |  | `processo.prioridades` |  | preenche e confere: `POST /processos/id/{draft}/prioridades/`, releitura em `GET /processos/id/{draft}/prioridades`, caminho `idPessoa`. Informe o nome da parte beneficiária ou use ativo/passivo para a primeira parte do polo. |
 | `processo.prioridade_deficiencias` | Deficiências para a prioridade | multi_choice |  | `processo.prioridades` | F; V; O; L; I; A; B; C; D | preenche e confere: Códigos do enum do bundle, gravados e relidos em /pessoas/fisicas/{person}/deficiencias/codigos. |
 
@@ -134,8 +145,8 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `parte.polo` | Polo | choice | sim |  | ativo; passivo; outros | preenche e confere: POST e GET de partes do rascunho. Informe ao menos uma parte ativa e uma passiva. |
-| `parte.papel_polo_ativo` | Papel do polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR; CONSIGNANTE; EMBARGANTE; EXEQUENTE; IMPETRANTE; OPOENTE; PACIENTE; RECLAMANTE; REQUERENTE; REQUERENTES | preenche e confere: Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo ativo. |
-| `parte.papel_polo_passivo` | Papel do polo passivo | choice |  | `processo.classe`, `parte.polo` | COATOR; CONSIGNATÁRIO; EMBARGADO; EXECUTADO; IMPETRADO; INTERESSADO; OPOSTO; RECLAMADO; REQUERENTES; REQUERIDO; RÉU | preenche e confere: Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo passivo. |
+| `parte.papel_polo_ativo` | Papel do polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR; CONSIGNANTE; EMBARGANTE; EXEQUENTE; IMPETRANTE; OPOENTE; PACIENTE; RECLAMANTE; REQUERENTE; REQUERENTES, consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C` | preenche e confere: Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo ativo. |
+| `parte.papel_polo_passivo` | Papel do polo passivo | choice |  | `processo.classe`, `parte.polo` | COATOR; CONSIGNATÁRIO; EMBARGADO; EXECUTADO; IMPETRADO; INTERESSADO; OPOSTO; RECLAMADO; REQUERENTES; REQUERIDO; RÉU, consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C` | preenche e confere: Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo passivo. |
 | `parte.papel_outros` | Papel de terceiro | choice |  | `parte.polo` | consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C` | preenche e confere: Domínio GET /dominio/tiposparte?apenasTerceiros=true. Conferido em GET de partes. |
 | `parte.tipo_pessoa` | Tipo de pessoa | choice | sim |  | Física; Jurídica | preenche e confere: GET de partes e cadastro. Use CPF para PF e CNPJ para PJ. |
 | `parte.nome` | Nome do cadastro | text | sim |  |  | preenche e confere: A seleção confere a grafia no cadastro e na parte retornada por GET de partes. |
@@ -171,7 +182,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | `parte.uf_nascimento` | UF de nascimento | choice |  |  | consulte `kz_filing options --field parte.uf_nascimento` (`GET /estados`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `ufNascimento`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 | `parte.municipio_nascimento` | Naturalidade | lookup |  | `parte.uf_nascimento` | consulte `kz_filing options --field parte.municipio_nascimento` (`GET /estados/{ufNascimento.id}/municipios`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `naturalidade`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 | `parte.passaporte` | Passaporte | text |  | `parte.brasileiro` |  | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
-| `parte.pais_passaporte` | País emissor do passaporte | choice |  | `parte.passaporte` | 246 opções, consulte `kz_filing options --field parte.pais_passaporte` (`GET /paises`) | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
+| `parte.pais_passaporte` | País emissor do passaporte | choice |  | `parte.passaporte` | até 246 opções, consulte `kz_filing options --field parte.pais_passaporte` (`GET /paises`) | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
 
 ## Parte: pessoa jurídica
 
@@ -195,7 +206,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 |---|---|---|---|---|---|---|
 | `parte.endereco.pais` | País | choice |  |  | 246 opções, consulte `kz_filing options --field parte.endereco.pais` (`GET /paises`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `pais`. |
 | `parte.endereco.cep` | CEP | cep |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `nroCep`. |
-| `parte.endereco.uf` | Estado | choice |  | `parte.endereco.pais` | 28 opções, consulte `kz_filing options --field parte.endereco.uf` (`GET /estados`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `estado`. |
+| `parte.endereco.uf` | Estado | choice |  | `parte.endereco.pais` | até 28 opções, consulte `kz_filing options --field parte.endereco.uf` (`GET /estados`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `estado`. |
 | `parte.endereco.cidade` | Município | lookup |  | `parte.endereco.uf` | consulte `kz_filing options --field parte.endereco.cidade` (`GET /estados/{estado.id}/municipios`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `municipio`. |
 | `parte.endereco.bairro` | Bairro | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `bairro`. |
 | `parte.endereco.logradouro` | Logradouro | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `logradouro`. |

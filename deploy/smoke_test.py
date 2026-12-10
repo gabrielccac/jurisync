@@ -124,6 +124,9 @@ LOCAL_ONLY = {
     "pje_get_draft_status",
     "pje_get_draft",
     "pje_search_pending_drafts",
+    "pje_get_filing_guide",
+    "pje_list_filing_options",
+    "pje_search_filing_subjects",
 }
 
 

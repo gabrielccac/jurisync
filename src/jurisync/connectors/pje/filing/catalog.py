@@ -3,7 +3,9 @@
 ``observed/<portal>.json`` lists every control the autuação of that portal showed (an inventory of a test draft,
 read-only: each tab, each party form for every pole and person type, the person's sub-tabs, the representative
 form), without any value: screen, control, kind, label, whether it is marked required and, for a short fixed list,
-its options. ``FIELDS`` says which catalog field each observed control belongs to; ``IGNORED`` names the controls that
+its options. ``opcoes`` is a dated copy of selector labels, organized by matéria and jurisdição where applicable.
+``nos_de_assunto`` records TPU branch codes seen in paths of selectable results, with examples of those results.
+``FIELDS`` says which catalog field each observed control belongs to; ``IGNORED`` names the controls that
 are not a field of the filing (a lookup's read-only result, a document exclusion's reason).
 
 ``build_catalog`` refuses an observed control that matches no field and is not ignored, or that matches two: a new
@@ -14,15 +16,25 @@ offers. ``status`` says what the Jurisync fills today (see ``core.filing.catalog
 
 import json
 from dataclasses import dataclass
+from datetime import date
 from fnmatch import fnmatchcase
 from functools import cache
 from pathlib import Path
 from typing import Any
 
-from jurisync.core.filing.catalog import CatalogField, FieldKind, PortalCatalog, Scope, Status
+from jurisync.core.filing.catalog import (
+    MAX_GUIDE_OPTIONS,
+    CatalogField,
+    FieldKind,
+    ObservedOptions,
+    PortalCatalog,
+    Scope,
+    Status,
+)
 
 OBSERVED = Path(__file__).with_name("observed")
 FAMILY = "pje-jsf"
+OPTIONS_COMMAND = "python -m jurisync.connectors.pje.filing.generic"
 
 
 @dataclass(frozen=True)
@@ -82,7 +94,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("tab:form#jurisdicaoCombo",),
         depends_on=("processo.materia",),
-        options_from="`generic options` com `--materia`",
+        options_from="`pje_list_filing_options` ou `generic options` com `--materia`",
     ),
     FieldDef(
         "processo.classe",
@@ -91,8 +103,8 @@ FIELDS: tuple[FieldDef, ...] = (
         "choice",
         "preenche",
         ("tab:form#classeJudicialCombo",),
-        depends_on=("processo.jurisdicao",),
-        options_from="`generic options` com `--materia` e `--jurisdicao`",
+        depends_on=("processo.materia", "processo.jurisdicao"),
+        options_from="`pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao`",
     ),
     FieldDef(
         "processo.assuntos",
@@ -104,7 +116,7 @@ FIELDS: tuple[FieldDef, ...] = (
         repeated=True,
         required=True,
         depends_on=("processo.classe",),
-        options_from="`generic options --run DIR --assunto` para obter `codigo` e `nome` da linha selecionável",
+        options_from="`pje_search_filing_subjects` ou `generic options --run DIR --assunto`",
         notes="Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ.",
     ),
     FieldDef(
@@ -158,9 +170,11 @@ FIELDS: tuple[FieldDef, ...] = (
         "processo",
         "Prioridades de tramitação",
         "multi_choice",
-        "preenche",
+        "parcial",
         ("tab:processoPrioridadeProcesso#prioridadeProcesso",),
         repeated=True,
+        options_from="`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR`",
+        notes="Uma prioridade por pedido.",
     ),
     FieldDef(
         "processo.juizo_100_digital",
@@ -186,7 +200,7 @@ FIELDS: tuple[FieldDef, ...] = (
         always=True,
         required=True,
         options=("ativo", "passivo", "outros"),
-        notes="ativo: um autor pessoa física; passivo e outros: órgãos públicos",
+        notes="Um autor pessoa física. Um órgão público no passivo e órgãos públicos em outros.",
     ),
     FieldDef(
         "parte.papel_polo_ativo",
@@ -652,7 +666,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "parcial",
         ("representante:rep_open#comboRepresentacao",),
         repeated=True,
-        notes="um ADVOGADO do autor por pedido",
+        notes="Um ADVOGADO do autor por pedido.",
     ),
     FieldDef(
         "representante.cpf",
@@ -718,7 +732,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("tab:novoAnexo#cbTD",),
         repeated=True,
-        options_from="`generic options` com `--run` de um rascunho vinculado (lista da petição principal)",
+        options_from="`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal)",
     ),
     FieldDef(
         "documento.descricao",
@@ -808,6 +822,46 @@ def classify(controls: list[dict[str, Any]]) -> tuple[dict[str, list[dict[str, A
     return found, unclassified, ambiguous
 
 
+def _snapshots(data: dict[str, Any]) -> dict[str, ObservedOptions]:
+    snapshot = data.get("opcoes")
+    if not snapshot:
+        return {}
+    captured_on = date.fromisoformat(snapshot["capturadas_em"])
+    classification = snapshot["jurisdicoes_por_materia"]
+    groups = snapshot["listas_de_classes"]
+    by_field = {
+        "processo.jurisdicao": {(matter,): tuple(jurisdictions) for matter, jurisdictions in classification.items()},
+        "processo.classe": {
+            (matter, jurisdiction): tuple(groups[index])
+            for matter, jurisdictions in classification.items()
+            for jurisdiction, index in jurisdictions.items()
+            if index is not None
+        },
+        "documento.tipo": {(): tuple(snapshot["tipos_de_documento"])},
+        "processo.prioridades": {(): tuple(snapshot["prioridades"])},
+    }
+    return {key: ObservedOptions(captured_on=captured_on, by_dependency=lists) for key, lists in by_field.items()}
+
+
+def _options_help(portal: str) -> tuple[str, ...]:
+    jurisdiction = "PE / Recife/Jaboatão dos Guararapes" if portal == "trf5-1g" else "Seção Judiciária da Bahia"
+    command = f'{OPTIONS_COMMAND} options --portal {portal} --materia "DIREITO PREVIDENCIÁRIO"'
+    return (
+        "   No MCP, use `pje_list_filing_options` com `portal` e `materia`. Passe `jurisdicao` para listar suas",
+        "   classes e `runId` de um rascunho vinculado para ler também as prioridades, os tipos da petição principal",
+        "   e as opções de participação. No terminal, execute o comando correspondente.",
+        "",
+        "   ```sh",
+        f"   {command}",
+        f'   {command} --jurisdicao "{jurisdiction}"',
+        f'   {command} --jurisdicao "{jurisdiction}" --run DIR',
+        "   ```",
+        "",
+        "   Nos seletores, o Jurisync aceita um trecho delimitado quando ele identifica uma única opção. A escolha",
+        "   ignora acentos, maiúsculas e espaços repetidos e dá preferência ao rótulo completo.",
+    )
+
+
 @cache
 def build_catalog(portal: str) -> PortalCatalog:
     """The portal's catalog from its observed controls; ``ValueError`` when one is unclassified or ambiguous."""
@@ -818,6 +872,7 @@ def build_catalog(portal: str) -> PortalCatalog:
             f"{portal}: observed controls without a catalog field {sorted(set(unclassified))[:10]} "
             f"or with two {sorted(set(ambiguous))[:10]}"
         )
+    snapshots = _snapshots(data)
     fields = []
     for item in FIELDS:
         controls = found.get(item.id, [])
@@ -826,6 +881,14 @@ def build_catalog(portal: str) -> PortalCatalog:
         # A field seen on several screens (the pole's form, the edit form) offers every option any of them showed.
         options = item.options or tuple(dict.fromkeys(option for c in controls for option in c.get("options") or ()))
         counts = [c["optionCount"] for c in controls if c.get("optionCount")]
+        snapshot = snapshots.get(item.id)
+        if snapshot is not None:
+            counts = [len(labels) for labels in snapshot.by_dependency.values()] or counts
+        options_from = item.options_from
+        if not options_from and counts and max(counts) > MAX_GUIDE_OPTIONS:
+            options_from = "o seletor correspondente na autuação do PJe"
+        if item.id == "parte.papel_outros" and options_from is not None:
+            options_from = "`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR`"
         fields.append(
             CatalogField(
                 id=item.id,
@@ -837,8 +900,14 @@ def build_catalog(portal: str) -> PortalCatalog:
                 depends_on=item.depends_on,
                 options=() if item.kind in ("boolean", "lookup") else options,
                 option_count=max(counts) if counts and item.kind not in ("boolean", "lookup") else None,
-                options_from=item.options_from,
+                options_from=options_from,
                 accepts_unique_excerpt=item.id in {"processo.materia", "processo.prioridades"},
+                observed_options=snapshot,
+                suggestions=(
+                    {"secao judiciaria de pernambuco": ("PE / Recife/Jaboatão dos Guararapes",)}
+                    if portal == "trf5-1g" and item.id == "processo.jurisdicao"
+                    else {}
+                ),
                 status=item.status,
                 notes=item.notes,
             )
@@ -848,31 +917,22 @@ def build_catalog(portal: str) -> PortalCatalog:
         family=FAMILY,
         source=data["source"],
         fields=tuple(fields),
-        options_help=(
+        options_help=_options_help(portal),
+        subject_help=(
+            "   Use um rascunho já vinculado da mesma classificação. No MCP, chame `pje_search_filing_subjects` com",
+            f'   `portal: "{portal}"`, `runId` e `search: "Aposentadoria por Idade"`. O terminal oferece a mesma consulta.',
             "",
-            "Para consultar as listas de classificação no PJe, rode:",
+            "   ```sh",
+            f'   {OPTIONS_COMMAND} options --portal {portal} --run DIR --assunto "Aposentadoria por Idade"',
+            "   ```",
             "",
-            "```sh",
-            f'python -m jurisync.connectors.pje.filing.generic options --portal {portal} --materia "<matéria>"',
-            "```",
-            "",
-            "Acrescente `--jurisdicao` para receber as classes dessa jurisdição. Use os rótulos completos que o",
-            "comando devolve. Nos seletores de classificação, tipos de documento, prioridades e participação,",
-            "o Jurisync aceita um trecho delimitado quando ele identifica uma única opção. A escolha",
-            "ignora acentos, maiúsculas e espaços repetidos, e dá preferência ao rótulo completo.",
-            "",
-            "Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades, os tipos da petição",
-            "principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.",
-            "",
-            "Para consultar assuntos, use um rascunho já vinculado da mesma classificação. A consulta só lê o PJe.",
-            "",
-            "```sh",
-            f'python -m jurisync.connectors.pje.filing.generic options --portal {portal} --run DIR --assunto "<texto>"',
-            "```",
-            "",
-            "Confira o `caminho` e use `--page 2` para consultar a página seguinte do PJe. O portal omite os assuntos",
-            "já associados ao rascunho consultado.",
+            "   Confira o `caminho` e siga `next` no MCP ou avance com `--page 2` no terminal. O portal omite os",
+            "   assuntos já associados ao rascunho consultado.",
         ),
+        validate_command=f"{OPTIONS_COMMAND} validate --request pedido.json",
+        checks_tpu_subjects=True,
+        max_representatives=1,
+        subject_tree_nodes={code: tuple(children) for code, children in data.get("nos_de_assunto", {}).items()},
     )
 
 

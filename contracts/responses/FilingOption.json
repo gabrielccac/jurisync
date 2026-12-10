@@ -1,0 +1,18 @@
+{
+  "properties": {
+    "campo": {
+      "title": "Campo",
+      "type": "string"
+    },
+    "rotulo": {
+      "title": "Rotulo",
+      "type": "string"
+    }
+  },
+  "required": [
+    "campo",
+    "rotulo"
+  ],
+  "title": "FilingOption",
+  "type": "object"
+}

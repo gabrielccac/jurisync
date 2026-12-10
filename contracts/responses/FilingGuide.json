@@ -1,0 +1,45 @@
+{
+  "$defs": {
+    "Truncated": {
+      "properties": {
+        "nextOffset": {
+          "title": "Nextoffset",
+          "type": "integer"
+        },
+        "shown": {
+          "title": "Shown",
+          "type": "integer"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "shown",
+        "total"
+      ],
+      "title": "Truncated",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "portal": {
+      "title": "Portal",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "truncated": {
+      "$ref": "#/$defs/Truncated"
+    }
+  },
+  "required": [
+    "portal",
+    "text"
+  ],
+  "title": "FilingGuide",
+  "type": "object"
+}

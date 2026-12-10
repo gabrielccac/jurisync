@@ -402,6 +402,87 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
+      "description": "Read the portal's generated initial filing guide as Markdown. Use truncated.nextOffset to continue.",
+      "inputSchema": {
+        "properties": {
+          "offset": {
+            "default": 0,
+            "description": "Characters to skip, from truncated.nextOffset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "trf1-1g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal"
+        ],
+        "title": "get_filing_guideArguments",
+        "type": "object"
+      },
+      "name": "pje_get_filing_guide",
+      "outputSchema": {
+        "$defs": {
+          "Truncated": {
+            "properties": {
+              "nextOffset": {
+                "title": "Nextoffset",
+                "type": "integer"
+              },
+              "shown": {
+                "title": "Shown",
+                "type": "integer"
+              },
+              "total": {
+                "title": "Total",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "shown",
+              "total"
+            ],
+            "title": "Truncated",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "$ref": "#/$defs/Truncated"
+          }
+        },
+        "required": [
+          "portal",
+          "text"
+        ],
+        "title": "FilingGuide",
+        "type": "object"
+      },
+      "title": "Get the PJe initial filing guide"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
       "description": "Read one PJe process: metadata, parties, timeline and document inventory (ids and titles; the texts come from pje_read_documents). Opens no document and gives no ciência. Read-only.\nCost: scope 'page' reads the first timeline page, 'latest' the newest date, 'all' every page (slow); maxPages caps the inventory.\nAnswer: parties [{pole, role, name, taxId}] (CPF masked); expedientes, each communication per recipient with cienciaDada {por, em}, days, PJe's deadline (limite) and the open ones (abertos: not answered, not closed, ciência pending or deadline running), complete=false when not read in full; pericias and audiencias where the portal has those tabs (the lawyer's hearings across processes: pje_list_audiencias); pagination.complete. The timeline is movements, not confirmed publications.\nPortals: trf1-1g (pje1g.trf1.jus.br), trf1-2g (pje2g.trf1.jus.br), trf5-1g (pje1g.trf5.jus.br), trf5-2g (pje2g.trf5.jus.br), trf3-1g (pje1g.trf3.jus.br), trf3-2g (pje2g.trf3.jus.br), trf6-pje-1g (pje1g.trf6.jus.br), trf6-pje-2g (pje2g.trf6.jus.br), trf5-tru (pjett.trf5.jus.br), trf5-legacy (pje.trf5.jus.br), tjap-1g (pje.tjap.jus.br), tjap-2g (pje.tjap.jus.br), tjpe-1g (pje.cloud.tjpe.jus.br), tjpe-2g (pje.cloud.tjpe.jus.br), tjce-1g (pje.tjce.jus.br), tjce-2g (pje.tjce.jus.br), trt7-1g (pje.trt7.jus.br), trt7-2g (pje.trt7.jus.br), trt4-1g (pje.trt4.jus.br), trt4-2g (pje.trt4.jus.br), trt9-1g (pje.trt9.jus.br), trt9-2g (pje.trt9.jus.br), trt2-1g (pje.trt2.jus.br), trt2-2g (pje.trt2.jus.br), trt18-1g (pje.trt18.jus.br), trt18-2g (pje.trt18.jus.br), trt12-1g (pje.trt12.jus.br), trt12-2g (pje.trt12.jus.br), trt15-1g (pje.trt15.jus.br), trt15-2g (pje.trt15.jus.br), trt1-1g (pje.trt1.jus.br), trt1-2g (pje.trt1.jus.br), trt5-1g (pje.trt5.jus.br), trt5-2g (pje.trt5.jus.br), trt20-1g (pje.trt20.jus.br), trt20-2g (pje.trt20.jus.br), trt6-1g (pje.trt6.jus.br), trt6-2g (pje.trt6.jus.br), trt10-1g (pje.trt10.jus.br), trt10-2g (pje.trt10.jus.br), trt17-1g (pje.trt17.jus.br), trt17-2g (pje.trt17.jus.br), trt19-1g (pje.trt19.jus.br), trt19-2g (pje.trt19.jus.br), trt23-1g (pje.trt23.jus.br), trt23-2g (pje.trt23.jus.br), trt24-1g (pje.trt24.jus.br), trt24-2g (pje.trt24.jus.br), trt3-1g (pje.trt3.jus.br), trt3-2g (pje.trt3.jus.br), trt11-1g (pje.trt11.jus.br), trt11-2g (pje.trt11.jus.br), trt14-1g (pje.trt14.jus.br), trt14-2g (pje.trt14.jus.br), trt21-1g (pje.trt21.jus.br), trt21-2g (pje.trt21.jus.br), tst (pje.tst.jus.br), tjrj-1g (tjrj.pje.jus.br), tjrj-2g (tjrj.pje.jus.br), tjmt-1g (pje.tjmt.jus.br), tjmt-2g (pje2.tjmt.jus.br), tjdft-1g (pje.tjdft.jus.br), tjdft-2g (pje2i.tjdft.jus.br), tjpa-1g (pje.tjpa.jus.br), tjmg-pje-1g (pje.tjmg.jus.br), tjmg-pje-tr (pjerecursal.tjmg.jus.br), tjma-1g (pje.tjma.jus.br), tjes-1g (pje.tjes.jus.br), tjes-2g (pje.tjes.jus.br), tjba-1g (pje.tjba.jus.br), tjba-2g (pje2g.tjba.jus.br), tjpb-1g (pje.tjpb.jus.br), tjpi-1g (pje.tjpi.jus.br), tjpi-2g (pje.tjpi.jus.br), tjrn-1g (pje1g.tjrn.jus.br), tjrn-2g (pje2g.tjrn.jus.br), tjro-1g (pjepg.tjro.jus.br), tjro-2g (pjesg.tjro.jus.br).",
       "inputSchema": {
         "properties": {
@@ -683,6 +764,123 @@
         "type": "object"
       },
       "title": "List the lawyer's PJe hearings (Pauta de audiência)"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read the portal's current jurisdictions for a matéria and classes for a selected jurisdiction. A linked local run also gives priorities, document types of the main petition, and other party roles from its draft. Copy the rotulo for each campo. Paged: returned, total, next (the arguments that read more; null at the end).",
+      "inputSchema": {
+        "properties": {
+          "jurisdicao": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Jurisdiction for listing its classes.",
+            "title": "Jurisdicao"
+          },
+          "materia": {
+            "description": "Matéria (area of law).",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Materia",
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Items to skip, from next.offset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "trf1-1g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runid"
+          }
+        },
+        "required": [
+          "portal",
+          "materia"
+        ],
+        "title": "list_filing_optionsArguments",
+        "type": "object"
+      },
+      "name": "pje_list_filing_options",
+      "outputSchema": {
+        "description": "One page of filing option labels.",
+        "properties": {
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "returned",
+          "total",
+          "next",
+          "items"
+        ],
+        "title": "FilingOptionsPage",
+        "type": "object"
+      },
+      "title": "List PJe initial filing options"
     },
     {
       "annotations": {
@@ -1446,6 +1644,125 @@
         "type": "object"
       },
       "title": "Read the act behind a PJe expediente"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Search selectable assuntos in a linked draft of this portal and office using its local runId. Copy codigo and nome from the same row. PJe omits assuntos already associated with this draft. The total is PJe's count before filtering selectable rows. Refine searches that span more than 50 pages. Paged: returned, total, next (the arguments that read more; null at the end).",
+      "inputSchema": {
+        "properties": {
+          "offset": {
+            "default": 0,
+            "description": "Items to skip on this page, from next.offset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "page": {
+            "default": 1,
+            "description": "PJe results page, from next.page.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "portal": {
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "trf1-1g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
+          },
+          "rowsBeforePage": {
+            "default": 0,
+            "description": "Portal rows on earlier pages, from next.rowsBeforePage.",
+            "minimum": 0,
+            "title": "Rowsbeforepage",
+            "type": "integer"
+          },
+          "runId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "title": "Runid",
+            "type": "string"
+          },
+          "search": {
+            "description": "Assunto text to search in PJe.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Search",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal",
+          "runId",
+          "search"
+        ],
+        "title": "search_filing_subjectsArguments",
+        "type": "object"
+      },
+      "name": "pje_search_filing_subjects",
+      "outputSchema": {
+        "properties": {
+          "busca": {
+            "title": "Busca",
+            "type": "string"
+          },
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "pagina": {
+            "title": "Pagina",
+            "type": "integer"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "returned",
+          "total",
+          "next",
+          "items",
+          "busca",
+          "pagina"
+        ],
+        "title": "FilingSubjectPage",
+        "type": "object"
+      },
+      "title": "Search selectable PJe filing assuntos"
     },
     {
       "annotations": {

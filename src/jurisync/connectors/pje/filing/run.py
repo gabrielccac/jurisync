@@ -434,7 +434,14 @@ def _bound_options_plan(checkpoint: dict, payload: dict | None, portal: str) -> 
     return plan
 
 
-def filing_subject_options(portal: str, run_dir: Path, search: str, page: int) -> dict[str, Any]:
+def filing_subject_options(
+    portal: str,
+    run_dir: Path,
+    search: str,
+    page: int,
+    *,
+    sessions: Callable[[str], AbstractContextManager[Any]] | None = None,
+) -> dict[str, Any]:
     """Read subject choices in a local run bound to this portal and tenant."""
     key = flow_portal(portal)
     run_dir = run_dir.expanduser().resolve()
@@ -449,14 +456,19 @@ def filing_subject_options(portal: str, run_dir: Path, search: str, page: int) -
             search,
             page,
             None,
-            None,
+            sessions,
             None,
             required_portal=key,
         )
 
 
 def filing_options(
-    portal: str, area: str, jurisdiction: str | None, run_dir: Path | None = None
+    portal: str,
+    area: str,
+    jurisdiction: str | None,
+    run_dir: Path | None = None,
+    *,
+    sessions: Callable[[str], AbstractContextManager[Any]] | None = None,
 ) -> dict[str, list[str]]:
     """Read the registration combos and, for a bound local run, the attachment and priority selectors."""
     key = flow_portal(portal)
@@ -470,7 +482,7 @@ def filing_options(
         payload = _load(str(run_dir / "payload.json"))
         plan = _bound_options_plan(checkpoint, payload, key)
 
-    with _owned_session(key, None) as live, translated():
+    with _owned_session(key, None, sessions) as live, translated():
         t = PjeTransport(portals.pje(key), live)
         t.read_only = True
         options = ClassificationStep(t).available(area, jurisdiction)
