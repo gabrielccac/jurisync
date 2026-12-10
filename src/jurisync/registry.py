@@ -106,6 +106,7 @@ CONNECTORS = {
                 {
                     "advbox_create_folder",
                     "advbox_upload_files",
+                    "advbox_upload_link",
                     "advbox_create_task",
                     "advbox_update_task",
                     "advbox_complete_task",

@@ -3435,7 +3435,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Upload files from the shared documents folder (savedAs names from court tools or advbox_download_file) into an existing customer folder, or the cloud's root (folder ''). Stored as <name>_<number>.<ext> (storedName). On a clear refusal, files already uploaded are deleted again. If ADVBOX does not answer, the error says which files MAY be uploaded: list the folder and send only what is missing. Not idempotent: repeating uploads copies. Types: pdf, doc, docx, xls, xlsx, odt, ods, odp, txt, csv, msg, zip, jpg, jpeg, png, gif, bmp, mp3, mp4, wma, avi (others refused before sending); max 25 MB each. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+      "description": "Upload shared-document savedAs names into an existing customer folder ('' = root), up to 25 MB each. Returns storedName (<name>_<number>.<ext>). On clear refusal, attempts to roll back uploaded files. If the outcome is uncertain, list the folder before retrying to avoid copies. Writes are disabled by ADVBOX_ALLOW_WRITES=false. File on the user's computer → advbox_upload_link → user opens the link and chooses the file → advbox_upload_files with savedAs.",
       "inputSchema": {
         "properties": {
           "customerId": {
@@ -3474,6 +3474,51 @@
       },
       "name": "advbox_upload_files",
       "title": "Upload files into an ADVBOX customer folder"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Give the user this one-use link (30 min) to choose files on their computer. Then pass the savedAs names to advbox_upload_files.",
+      "inputSchema": {
+        "properties": {
+          "maxFiles": {
+            "default": 10,
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "advbox_upload_link",
+      "outputSchema": {
+        "properties": {
+          "expiresInSeconds": {
+            "title": "Expiresinseconds",
+            "type": "integer"
+          },
+          "maxFiles": {
+            "title": "Maxfiles",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expiresInSeconds",
+          "maxFiles"
+        ],
+        "title": "UploadLink",
+        "type": "object"
+      },
+      "title": "Create a link to upload local files"
     },
     {
       "annotations": {

@@ -95,6 +95,15 @@ create table if not exists oauth_pending (
     credential_digest text
 );
 create index if not exists oauth_pending_by_expiry on oauth_pending (expires);
+create table if not exists document_upload_links (
+    digest text primary key,
+    tenant text not null references tenants(id) on delete cascade,
+    connector text not null,
+    extensions text not null,
+    max_files integer not null,
+    expires real not null
+);
+create index if not exists document_upload_links_by_expiry on document_upload_links (expires);
 drop table if exists web_sessions;
 create table if not exists audit (
     id integer primary key autoincrement,
@@ -326,6 +335,13 @@ class Tenant(TypedDict):
     require_mfa: int
 
 
+@dataclass(frozen=True)
+class DocumentUploadLink:
+    tenant: str
+    extensions: tuple[str, ...]
+    max_files: int
+
+
 class Store:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -441,6 +457,40 @@ class Store:
         """A list or a count for the operator, on the connection that never holds up a request's lookups."""
         with self._report_lock:
             return self._reports.execute(sql, args).fetchall()
+
+    def save_document_upload_link(
+        self, token: str, tenant: str, connector: str, extensions: Iterable[str], max_files: int, expires: float
+    ) -> None:
+        self._run(
+            "insert into document_upload_links (digest, tenant, connector, extensions, max_files, expires) "
+            "values (?, ?, ?, ?, ?, ?)",
+            digest(token),
+            tenant,
+            connector,
+            json.dumps(sorted(extensions)),
+            max_files,
+            expires,
+        )
+
+    def document_upload_link(self, token: str) -> DocumentUploadLink | None:
+        rows = self._read(
+            "select l.tenant, l.extensions, l.max_files from document_upload_links l join tenants t on t.id = l.tenant "
+            "where l.digest = ? and l.expires > ? and t.mode = 'hosted' "
+            "and instr(',' || t.connectors || ',', ',' || l.connector || ',') > 0",
+            digest(token),
+            time.time(),
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        return DocumentUploadLink(row["tenant"], tuple(json.loads(row["extensions"])), row["max_files"])
+
+    def consume_document_upload_link(self, token: str) -> bool:
+        with self.transaction():
+            if self.document_upload_link(token) is None:
+                return False
+            self._run("delete from document_upload_links where digest = ?", digest(token))
+            return True
 
     # Court filing jobs and their append-only history
 
@@ -1799,6 +1849,7 @@ class Store:
     def purge(self) -> None:
         now = time.time()
         self._run("delete from oauth_pending where expires < ?", now)
+        self._run("delete from document_upload_links where expires <= ?", now)
         self._run("delete from mfa_failures where until <= ?", now)
         self._run("delete from codes where expires < ?", now)
         self._run("delete from tokens where expires < ?", int(now))
