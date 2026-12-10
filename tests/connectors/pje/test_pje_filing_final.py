@@ -6,6 +6,7 @@ What the portal did not prove stays closed. Every person, CPF, CNPJ, file and dr
 import json
 import logging
 from contextlib import nullcontext
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock
 
@@ -18,6 +19,7 @@ from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.parsing import party_grid, priority_labels
 from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep, masked_cpf
 from jurisync.connectors.pje.filing.pending import PendingStep
+from jurisync.connectors.pje.filing.profiles import profile_for
 from jurisync.connectors.pje.filing.status import pje_check
 from jurisync.connectors.pje.filing.transport import PjeTransport
 from jurisync.core.errors import JurisyncError, PortalError
@@ -129,6 +131,44 @@ def test_trf5_still_requires_an_error_page_after_a_complete_search(server, artif
     with caplog.at_level(logging.INFO), pytest.raises(PortalError, match="não confirmou"):
         adapter_for(server, artifacts).delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
     assert "DeleteUnconfirmed" in caplog.text
+    assert server.removed == [draft.id]
+
+
+@pytest.mark.parametrize("keeps_subjects", [False, True])
+def test_a_deleted_shell_with_subjects_needs_an_explicit_profile_rule(artifacts, keeps_subjects):
+    portal = portals.pje("trf1-1g")
+    server = make_server(portal)
+    [draft] = listed_drafts(server, 1)
+
+    def fresh(_):
+        proof = server.session()
+        original_get = proof.get
+        shell = (
+            '<div id="assunto_shifted"><table id="l_processoAssuntoListList">'
+            "<tr><td></td><td>12345</td><td>Assunto fictício</td></tr></table></div>"
+        )
+
+        def get(url, **kwargs):
+            if url.startswith(portal.url("Processo/update.seam")):
+                return proof._reply(url, shell)
+            return original_get(url, **kwargs)
+
+        proof.get = get
+        return nullcontext(proof)
+
+    adapter = PjeFilingAdapter(
+        portal,
+        lambda _: nullcontext(server.session()),
+        StoredArtifacts(artifacts),
+        fresh_sessions=fresh,
+        profile=replace(profile_for(portal.key), deletion_shell_keeps_subjects=keeps_subjects),
+    )
+    if keeps_subjects:
+        adapter.delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
+        assert server.sessions[-1].filter == ("", masked_cpf(AUTHOR_CPF))
+    else:
+        with pytest.raises(PortalError, match="não confirmou"):
+            adapter.delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
     assert server.removed == [draft.id]
 
 

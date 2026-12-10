@@ -1,11 +1,9 @@
-# Catálogo de protocolo inicial do trf1-2g
+# Protocolo inicial: trf1-2g
 
-**Escrita não validada para trf1-2g. O preparo exige gravar e reler um rascunho de teste.**
-Os estados dos campos descrevem a implementação da família do portal.
+## Como montar o pedido
 
-Leitura autenticada da autuação de 2º grau, das seis abas e da ficha da pessoa física em 2026-12-10.
-
-Família `pje-jsf`. 70 campos (54 preenche e confere, 1 do portal, somente leitura, 15 bloqueado).
+1. Consulte ao vivo cada campo de lista longa do pedido e copie o rótulo completo da opção aplicável.
+   Use a fonte indicada na coluna Opções de cada campo.
    No MCP, use `pje_list_filing_options` com `portal` e `materia`. Passe `jurisdicao` para listar suas
    classes e `runId` de um rascunho vinculado para ler também as prioridades, os tipos da petição principal
    e as opções de participação. No terminal, execute o comando correspondente.
@@ -18,6 +16,115 @@ Família `pje-jsf`. 70 campos (54 preenche e confere, 1 do portal, somente leitu
 
    Nos seletores, o Jurisync aceita um trecho delimitado quando ele identifica uma única opção. A escolha
    ignora acentos, maiúsculas e espaços repetidos e dá preferência ao rótulo completo.
+2. Para cada assunto, consulte a busca de assuntos do portal. Copie `codigo` e `nome` da linha selecionável
+   e registre em `busca` o texto consultado. Nunca presuma o código.
+   Use um rascunho já vinculado da mesma classificação. No MCP, chame `pje_search_filing_subjects` com
+   `portal: "trf1-2g"`, `runId` e `search: "Aposentadoria por Idade"`. O terminal oferece a mesma consulta.
+
+   ```sh
+   python -m jurisync.connectors.pje.filing.generic options --portal trf1-2g --run DIR --assunto "Aposentadoria por Idade"
+   ```
+
+   Confira o `caminho` e siga `next` no MCP ou avance com `--page 2` no terminal. O portal omite os
+   assuntos já associados ao rascunho consultado.
+3. Monte o JSON conforme o formato abaixo, com todos os campos que o caso pede.
+4. Valide o pedido offline. Corrija os problemas, confira os avisos e repita até obter `ok: true`.
+
+   `python -m jurisync.connectors.pje.filing.generic validate --request pedido.json`
+
+
+## Campos do portal
+
+O catálogo gera este guia com os campos observados na tela de autuação do portal.
+O catálogo usa esta fonte do portal (Leitura autenticada da autuação de 2º grau, das seis abas e da ficha da pessoa física em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
+Use os ids das tabelas para montar o pedido.
+
+Família: `pje-jsf`. Campos: 70 (54 preenche e confere, 1 do portal, somente leitura, 15 bloqueado).
+
+Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
+antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
+
+## Formato do pedido
+
+O pedido é um JSON com `portal`, `processo` (objeto), `partes` (lista) e `documentos` (lista). Cada chave usa
+o id da tabela sem o prefixo:
+
+- `processo.k` é a chave `k` de `processo`;
+- Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`
+  da linha selecionável. Copie o texto consultado em `busca`. Nunca presuma o código CNJ.
+- `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`
+  em cada item de `representantes` (lista) da parte;
+- Use listas de objetos para `contato`, `filiacao`. Cada objeto é um item da grade de cadastro da parte.
+- `documento.k` é a chave `k` de cada item de `documentos`.
+
+Chaves estruturais, sem id próprio na tabela:
+
+- `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo (`ativo`: `parte.papel_polo_ativo`, `passivo`: `parte.papel_polo_passivo`, `outros`: `parte.papel_outros`).
+- Informe em `nome` a grafia do cadastro do portal. O Jurisync confere o nome do autor e do representante.
+- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.
+
+Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:
+
+| Tipo | Valor |
+|---|---|
+| choice | texto com o rótulo completo de uma das opções, tal como aparece no portal |
+| multi_choice | lista de textos, cada um uma das opções do portal |
+| boolean | `true` ou `false` |
+| text | texto |
+| date | texto `"AAAA-MM-DD"` |
+| money | texto em reais, `"1.234,56"` |
+| cpf | texto com 11 dígitos, pontuação opcional (`"123.456.789-09"`) |
+| cnpj | texto com 14 dígitos, pontuação opcional (`"11.222.333/0001-00"`) |
+| cep | texto com 8 dígitos, hífen opcional (`"00000-000"`) |
+| lookup | texto da busca no portal; numa lista (assuntos), objetos com `codigo`, `busca` e `nome` |
+| file | caminho do PDF, relativo à pasta do pedido |
+
+Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opções confirmadas no portal.
+
+```json
+{
+  "portal": "trf1-2g",
+  "processo": {
+    "materia": "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO",
+    "jurisdicao": "<uma das opções do portal>",
+    "classe": "<uma das opções do portal>",
+    "assuntos": [
+      {
+        "codigo": "00000",
+        "busca": "texto da busca",
+        "nome": "NOME QUE O PORTAL MOSTRA"
+      }
+    ],
+    "processo_referencia": "0000001-00.2026.8.05.0001",
+    "justica_gratuita": false,
+    "tutela_liminar": false,
+    "valor_causa": "1.000,00",
+    "segredo_justica": false,
+    "prioridades": []
+  },
+  "partes": [
+    {
+      "polo": "ativo",
+      "papel": "ASSISTENTE",
+      "tipo_pessoa": "Física",
+      "cpf": "123.456.789-09",
+      "nome": "NOME FICTÍCIO DA PARTE",
+      "endereco": {
+        "cep": "00000-000",
+        "numero": "100"
+      }
+    }
+  ],
+  "documentos": [
+    {
+      "arquivo": "peticao.pdf",
+      "principal": true,
+      "tipo": "<uma das opções do portal>",
+      "descricao": "Petição inicial"
+    }
+  ]
+}
+```
 
 ## Observações da autuação
 
@@ -26,6 +133,7 @@ Família `pje-jsf`. 70 campos (54 preenche e confere, 1 do portal, somente leitu
 - O agravo mostrou AGRAVANTE e AGRAVADO nos seletores de tipo de parte. Incluiu automaticamente o advogado da sessão com CPF e sem OAB na grade.
 - Características oferece Pedido de tutela ou liminar. O agravo consultado não exibiu campo dedicado de efeito suspensivo, custas ou preparo. A lista de documentos oferece comprovantes de recolhimento de custas e de preparo.
 - A jurisdição é escolhida antes da classe. O Informativo mostrou Conflito de competência. A autuação consultada não trouxe seletor geral de órgão julgador.
+- A conferência independente do agravo confirmou referência, assunto, polos, características e os dois PDFs. Após Remover, o link respondeu com a grade residual de assuntos sem o identificador ou o formulário de classificação. A ausência foi confirmada em buscas completas em sessões distintas.
 
 ## Processo
 

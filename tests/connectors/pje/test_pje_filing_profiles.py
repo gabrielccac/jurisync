@@ -81,7 +81,9 @@ def no_profile_transport(session=None):
 
 
 def test_profile_registry_contains_the_portals_validated_live():
-    assert supported_portals() == frozenset({"tjba-1g", "tjba-2g", "trf1-1g", "trf5-1g"}) == run.WRITE_PORTALS
+    assert (
+        supported_portals() == frozenset({"tjba-1g", "tjba-2g", "trf1-1g", "trf1-2g", "trf5-1g"}) == run.WRITE_PORTALS
+    )
     tjba = profile_for("tjba-1g")
     assert tjba.supporting_description_mode == "filename_stem"
     assert tjba.pending_grid_only_pagination

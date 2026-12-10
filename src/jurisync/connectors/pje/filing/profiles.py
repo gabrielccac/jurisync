@@ -69,6 +69,7 @@ class PjeFilingProfile:
     supporting_description_mode: DescriptionMode  # filename_stem: stored as the file name without .pdf
     classification_combos: tuple[Combo, ...]  # one per required attribute, in the order the form refreshes them
     allow_delete_confirmation_by_second_search: bool = False
+    deletion_shell_keeps_subjects: bool = False
     reuse_draft_view: bool = False
     pending_grid_only_pagination: bool = False
     unassigned_active_label: str | None = None
@@ -149,6 +150,8 @@ TRF1_2G = PjeFilingProfile(
     page_capacity=20,
     supporting_description_mode="filename_stem",
     classification_combos=READ_CLASSIFICATION["trf1-2g"],
+    allow_delete_confirmation_by_second_search=True,
+    deletion_shell_keeps_subjects=True,
     reference_control="processoReferenciaInput",
     automatic_attorney_omits_oab=True,
     additional_active_roles=frozenset({"agravante"}),

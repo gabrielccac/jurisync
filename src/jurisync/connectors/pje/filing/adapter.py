@@ -898,7 +898,9 @@ class PjeFilingAdapter:
         def gone(link: str) -> bool:
             with ExitStack() as stack:
                 fresh = self._fresh_transport(stack, "Confirmar a exclusão exige uma sessão nova do portal.")
-                status = fresh.deletion_link_status(link)
+                status = fresh.deletion_link_status(
+                    link, shell_keeps_subjects=self.profile.deletion_shell_keeps_subjects
+                )
                 if status == "error_page":
                     return True
                 if status != "missing_editor" or not self.profile.allow_delete_confirmation_by_second_search:

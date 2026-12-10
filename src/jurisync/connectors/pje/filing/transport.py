@@ -248,10 +248,13 @@ class PjeTransport:
 
         return self._repeat(once)
 
-    def deletion_link_status(self, url: str) -> Literal["error_page", "missing_editor", "unconfirmed"]:
+    def deletion_link_status(
+        self, url: str, *, shell_keeps_subjects: bool = False
+    ) -> Literal["error_page", "missing_editor", "unconfirmed"]:
         """Read the draft's own link once. A live page that shows no trace of the draft (``missing_editor``) needs
         separate confirmation. TRF1 1G (live runs, 12/2026) answers a removed draft's link with an empty editor
-        shell: its tabs render, but no form, link, input or visible text carries the draft's number."""
+        shell: its tabs render, but no form, link, input or visible text carries the draft's number. In TRF1 2G,
+        that shell can still render the subject grid while the classification form is gone."""
         draft = self.draft_ref(url)
         self._touch(url)
         self.requests += 1
@@ -279,13 +282,6 @@ class PjeTransport:
             rf"(?<!\d){re.escape(draft.id)}(?!\d)", soup.get_text(" ")
         ):
             return "unconfirmed"
-        if editor is not None:
-            # An editor that shows a classification or a subject is a draft's, named or not.
-            if remote_classification(html) is not None or _subject_codes(html):
-                return "unconfirmed"
-            # An empty editor without the draft's number: only a portal whose profile allows it (TRF1) goes on to a
-            # second complete search in this new session; anywhere else it proves nothing.
-            return "missing_editor"
         meta = soup.find("meta", attrs={"name": "Location"})
         if meta is not None and self._error_target(urljoin(url, str(meta.get("content", "")))):
             return "error_page"
@@ -298,6 +294,12 @@ class PjeTransport:
             or soup.body is None
         ):
             return "unconfirmed"
+        if editor is not None:
+            if remote_classification(html) is not None:
+                return "unconfirmed"
+            if _subject_codes(html) and (not shell_keeps_subjects or soup.find("form", id="formProcessoTrf")):
+                return "unconfirmed"
+            # The profile still requires a complete author search in this separate session.
         return "missing_editor"
 
     def open_draft(self, draft: DraftRef) -> str:

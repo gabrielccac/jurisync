@@ -1363,7 +1363,7 @@
   ]
  },
  "portal": "trf1-2g",
- "estado_da_escrita": "não validada",
+ "estado_da_escrita": "validada",
  "exemplo_classificacao": [
   "DIREITO DO CONSUMIDOR",
   "Tribunal Regional Federal da 1ª Região"
@@ -1373,7 +1373,8 @@
   "Dados iniciais exige Processo referência no agravo. As outras duas classes consultadas deixam o campo opcional. No agravo, o PJe guardou o número sem copiar as partes do processo de origem.",
   "O agravo mostrou AGRAVANTE e AGRAVADO nos seletores de tipo de parte. Incluiu automaticamente o advogado da sessão com CPF e sem OAB na grade.",
   "Características oferece Pedido de tutela ou liminar. O agravo consultado não exibiu campo dedicado de efeito suspensivo, custas ou preparo. A lista de documentos oferece comprovantes de recolhimento de custas e de preparo.",
-  "A jurisdição é escolhida antes da classe. O Informativo mostrou Conflito de competência. A autuação consultada não trouxe seletor geral de órgão julgador."
+  "A jurisdição é escolhida antes da classe. O Informativo mostrou Conflito de competência. A autuação consultada não trouxe seletor geral de órgão julgador.",
+  "A conferência independente do agravo confirmou referência, assunto, polos, características e os dois PDFs. Após Remover, o link respondeu com a grade residual de assuntos sem o identificador ou o formulário de classificação. A ausência foi confirmada em buscas completas em sessões distintas."
  ],
  "somente_evidenciados": true,
  "notas_dos_campos": {
