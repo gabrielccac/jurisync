@@ -114,8 +114,20 @@ TRF1_1G = PjeFilingProfile(
     reuse_draft_view=True,
 )
 
+# TJBA 1G (10/12/2026): PDFs anunciados até 10 MB, descrição do anexo pelo nome do arquivo,
+# 20 linhas e paginação que só redesenha a grade, e página de erro no link após a exclusão.
+TJBA_1G = PjeFilingProfile(
+    portal="tjba-1g",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=READ_CLASSIFICATION["tjba-1g"],
+    pending_grid_only_pagination=True,
+    unassigned_active_label="Não encontrado",
+)
+
 # Only portals captured live; never a guessed one.
-PROFILES: dict[str, PjeFilingProfile] = {profile.portal: profile for profile in (TRF5_1G, TRF1_1G)}
+PROFILES: dict[str, PjeFilingProfile] = {profile.portal: profile for profile in (TRF5_1G, TRF1_1G, TJBA_1G)}
 
 NO_PROFILE = "O preparo de rascunhos ainda não atende este portal do PJe; nada foi enviado."
 
@@ -149,6 +161,7 @@ def supported_portals() -> frozenset[str]:
 __all__ = [
     "NO_PROFILE",
     "PROFILES",
+    "TJBA_1G",
     "TRF5_1G",
     "TRF5_COMBOS",
     "PjeFilingProfile",

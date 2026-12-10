@@ -79,8 +79,12 @@ def no_profile_transport(session=None):
 # -- 1. the profile registry -----------------------------------------------------------------------------------------
 
 
-def test_only_trf1_and_trf5_first_instance_have_a_profile_with_their_captured_values():
-    assert supported_portals() == frozenset({"trf1-1g", "trf5-1g"}) == run.WRITE_PORTALS
+def test_profile_registry_contains_the_portals_validated_live():
+    assert supported_portals() == frozenset({"tjba-1g", "trf1-1g", "trf5-1g"}) == run.WRITE_PORTALS
+    tjba = profile_for("tjba-1g")
+    assert tjba.supporting_description_mode == "filename_stem"
+    assert tjba.pending_grid_only_pagination
+    assert not tjba.allow_delete_confirmation_by_second_search
     assert profile_for("trf1-1g").classification_combos == TRF5_COMBOS
     assert has_profile("trf5-1g") and not has_profile(UNPROFILED)
     profile = profile_for("trf5-1g")
@@ -480,8 +484,10 @@ def opener(server, opened):
     return sessions
 
 
-def test_the_tjba_classification_options_work_before_write_validation():
+def test_the_tjba_classification_options_work_before_write_validation(monkeypatch):
     server = make_server(portals.pje("tjba-1g"))
+    catalog = profiles.build_catalog("tjba-1g").model_copy(update={"write_status": "não validada"})
+    monkeypatch.setattr(profiles, "build_catalog", lambda _portal: catalog)
     opened = []
     options = run.filing_options("tjba-1g", AREAS[0], JURISDICTIONS[0], sessions=opener(server, opened))
     assert options["processo.classe"] == list(CLASSES)

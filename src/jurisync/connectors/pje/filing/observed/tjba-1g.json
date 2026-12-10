@@ -1,7 +1,233 @@
 {
  "portal": "tjba-1g",
- "source": "Leitura da tela Cadastro de processo e das seis abas de um rascunho existente em 2026-12-10. Foram capturadas classes em 229 das 5.088 combinações, com todas as matérias de Salvador e todas as jurisdições de Direito do Consumidor",
+ "source": "Leitura da tela Cadastro de processo, das seis abas do rascunho e das subabas de edição de pessoa física e jurídica em 2026-12-10",
  "controls": [
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecoCEP",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecocomplemento",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecoinCorrespondencia",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeBairro",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeCidade",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeEstado",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeLogradouro",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconumeroEndereco",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "dataObitoInputDate",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "escolaridade",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "Analfabeto",
+    "Ensino Básico",
+    "Ensino Básico Incompleto",
+    "Ensino Médio",
+    "Ensino Médio Incompleto",
+    "Ensino Superior",
+    "Ensino Superior Incompleto"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "estado",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "estadoCivil",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "Casado",
+    "Divorciado",
+    "Separado",
+    "Solteiro",
+    "União Estável",
+    "Viúvo"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "etnia",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 11,
+   "options": [
+    "AMARELO",
+    "BRANCO",
+    "INDÍGENA",
+    "MULATO",
+    "NÃO DECLARADA",
+    "QUILOMBOLA"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "informarNomeSocial",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "municipio",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nome",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeGenitor",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeSocial",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "profissao",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "selectPaisNacionalidade",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 250
+  },
+  {
+   "screen": "parte:ativo:meioContato",
+   "control": "identificacaoMeioContatoText",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:meioContato",
+   "control": "tipoContato",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 5,
+   "options": [
+    "E-mail",
+    "Whatsapp"
+   ]
+  },
   {
    "screen": "parte:ativo:open",
    "control": "j_id",
@@ -19,6 +245,133 @@
     "REPRESENTANTE",
     "REQUERENTE"
    ]
+  },
+  {
+   "screen": "parte:ativo:outrasFiliacoes",
+   "control": "idTipoFiliacao",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Mãe",
+    "Pai"
+   ]
+  },
+  {
+   "screen": "parte:ativo:outrasFiliacoes",
+   "control": "nome",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "ativoSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Ativo",
+    "Inativo"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "documentoPrincipal",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "nome",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumento",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "PASSAPORTE",
+    "RG"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentoestado",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentonumeroDocumento",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "usadoFalsamente",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:pessoaNomesAlternativos",
+   "control": "idTipoNome",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Outros nomes",
+    "Alcunha"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaNomesAlternativos",
+   "control": "nome",
+   "kind": "text",
+   "label": "",
+   "required": false
   },
   {
    "screen": "parte:ativo:step",
@@ -194,7 +547,11 @@
    "kind": "select",
    "label": "",
    "required": false,
-   "optionCount": 2
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
   },
   {
    "screen": "parte:editar:ativo",
@@ -202,7 +559,11 @@
    "kind": "select",
    "label": "",
    "required": false,
-   "optionCount": 2
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
   },
   {
    "screen": "parte:editar:ativo",
@@ -211,6 +572,165 @@
    "label": "",
    "required": false,
    "optionCount": 3
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "comboRepresentante",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 4
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "dataObitoInputDate",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "escolaridade",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "Analfabeto",
+    "Ensino Básico",
+    "Ensino Básico Incompleto",
+    "Ensino Médio",
+    "Ensino Médio Incompleto",
+    "Ensino Superior",
+    "Ensino Superior Incompleto"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "estado",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "estadoCivil",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "Casado",
+    "Divorciado",
+    "Separado",
+    "Solteiro",
+    "União Estável",
+    "Viúvo"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "etnia",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 11,
+   "options": [
+    "AMARELO",
+    "BRANCO",
+    "INDÍGENA",
+    "MULATO",
+    "NÃO DECLARADA",
+    "QUILOMBOLA"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "informarNomeSocial",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "municipio",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nome",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeGenitor",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeSocial",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "profissao",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "selectPaisNacionalidade",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 250
   },
   {
    "screen": "parte:editar:ativo",
@@ -228,6 +748,44 @@
     "FALECIDO",
     "REPRESENTANTE",
     "REQUERENTE"
+   ]
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "comboParteSigilosa",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "idCadastroPPJnomeFantasia",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 58
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "tpParteAlteracao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "REU"
    ]
   },
   {
@@ -368,6 +926,96 @@
    ]
   },
   {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJCEP",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJcomplemento",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJinCorrespondencia",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeBairro",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeCidade",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeEstado",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeLogradouro",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnumeroEndereco",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "idCadastroPPJnomeFantasia",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 58
+  },
+  {
+   "screen": "parte:passivo:meioContato",
+   "control": "identificacaoMeioContatoText",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:meioContato",
+   "control": "tipoContato",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 5,
+   "options": [
+    "E-mail",
+    "Whatsapp"
+   ]
+  },
+  {
    "screen": "parte:passivo:open",
    "control": "j_id",
    "kind": "select",
@@ -382,6 +1030,113 @@
     "REPRESENTADO",
     "REQUERIDO"
    ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "ativoSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Ativo",
+    "Inativo"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "documentoPrincipal",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "nome",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumento",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "INSCRIÇÃO EMPRESARIAL"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentoestado",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentonumeroDocumento",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "usadoFalsamente",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:pessoaNomeAlternativo",
+   "control": "idTipoNome",
+   "kind": "radio",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Outros nomes",
+    "Alcunha"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaNomeAlternativo",
+   "control": "nome",
+   "kind": "text",
+   "label": "",
+   "required": false
   },
   {
    "screen": "parte:passivo:step",
@@ -7600,7 +8355,7 @@
    ]
   ]
  },
- "estado_da_escrita": "não validada",
+ "estado_da_escrita": "validada",
  "nao_protocolados": {
   "linhas_primeira_pagina": 20,
   "paginador": "rich:inputNumberSlider"

@@ -41,6 +41,7 @@
             "default": "trf5-1g",
             "description": "Portal key; see the enum.",
             "enum": [
+              "tjba-1g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -96,6 +97,7 @@
             "default": "trf5-1g",
             "description": "Portal key; see the enum.",
             "enum": [
+              "tjba-1g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -415,6 +417,7 @@
           "portal": {
             "description": "Portal key; see the enum.",
             "enum": [
+              "tjba-1g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -807,6 +810,7 @@
           "portal": {
             "description": "Portal key; see the enum.",
             "enum": [
+              "tjba-1g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -1673,6 +1677,7 @@
           "portal": {
             "description": "Portal key; see the enum.",
             "enum": [
+              "tjba-1g",
               "trf1-1g",
               "trf5-1g"
             ],
@@ -1813,6 +1818,7 @@
             "default": "trf5-1g",
             "description": "Portal key; see the enum.",
             "enum": [
+              "tjba-1g",
               "trf1-1g",
               "trf5-1g"
             ],

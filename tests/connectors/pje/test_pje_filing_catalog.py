@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from jurisync.connectors.pje.filing import catalog, run
+from jurisync.connectors.pje.filing import catalog, generic, profiles, run
 from jurisync.connectors.pje.filing.generic import request_problems
 from jurisync.connectors.pje.filing.profiles import has_profile
 from jurisync.core.errors import InputError, NotSupported
@@ -97,24 +97,28 @@ def test_what_differs_between_portals_comes_from_the_portal():
     )
 
 
-def test_tjba_observations_do_not_enable_unverified_writes():
+def test_tjba_observations_classify_the_fields_without_overriding_the_portal_guard(monkeypatch):
     portal = "tjba-1g"
     model = catalog.build_catalog(portal)
     conflict = model.field("processo.conflito_competencia")
     assert conflict is not None and conflict.status == "pendente"
     assert "Relações de Consumo" in conflict.options
-    assert model.write_status == "não validada"
+    assert model.write_status == "validada"
     assert model.coverage()["preenche"] > 0
     assert not model.coverage().get("bloqueado")
+    assert has_profile(portal)
+    unvalidated = model.model_copy(update={"write_status": "não validada"})
+    monkeypatch.setattr(generic, "build_catalog", lambda _portal: unvalidated)
+    monkeypatch.setattr(profiles, "build_catalog", lambda _portal: unvalidated)
     assert not has_profile(portal)
-    guide = render_guide(model)
+    guide = render_guide(unvalidated)
     assert "Escrita não validada para tjba-1g" in guide.splitlines()[2]
     assert 'options --portal tjba-1g --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"' in guide
     assert "Como montar o pedido" not in guide
     problems = request_problems(
         {"portal": portal, "processo": {"justica_gratuita": True}, "partes": [{"polo": "ativo"}]}
     )
-    assert problems == [f"portal: {model.write_problem()}"]
+    assert problems == [f"portal: {unvalidated.write_problem()}"]
     with pytest.raises(InputError, match="Escrita não validada"):
         run.payload_portal({"portal": portal})
     with pytest.raises(NotSupported, match="Escrita não validada"):

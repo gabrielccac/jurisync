@@ -1207,6 +1207,9 @@ def build_catalog(portal: str) -> PortalCatalog:
             options_from = "o seletor correspondente na autuação do PJe"
         if item.id == "parte.papel_outros" and options_from is not None:
             options_from = "`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR`"
+        notes = evidence or item.notes
+        if portal == "tjba-1g" and item.id == "documento.descricao":
+            notes = "O TJBA mantém a descrição da petição principal e guarda o nome do arquivo sem `.pdf` no anexo."
         fields.append(
             CatalogField(
                 id=item.id,
@@ -1227,7 +1230,7 @@ def build_catalog(portal: str) -> PortalCatalog:
                     else {}
                 ),
                 status="bloqueado" if evidence else item.status,
-                notes=evidence or item.notes,
+                notes=notes,
             )
         )
     return PortalCatalog(
@@ -1239,12 +1242,12 @@ def build_catalog(portal: str) -> PortalCatalog:
         options_help=(
             (
                 "",
-                "Consulte as classes ao vivo pelo comando abaixo. A cópia local cobre 229 de 5.088 combinações.",
-                "A captura completa exigiria milhares de consultas sequenciais ao PJe.",
+                "   A cópia local de classes cobre 229 de 5.088 combinações. A captura completa exigiria",
+                "   milhares de consultas sequenciais. Use a consulta ao vivo com a matéria e a jurisdição do pedido.",
                 "",
-                "```sh",
+                "   ```sh",
                 f'{OPTIONS_COMMAND} options --portal {portal} --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"',
-                "```",
+                "   ```",
             )
             if portal == "tjba-1g"
             else _options_help(portal)
