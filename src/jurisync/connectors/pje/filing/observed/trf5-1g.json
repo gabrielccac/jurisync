@@ -2098,6 +2098,90 @@
    "kind": "text",
    "label": "CPF",
    "required": false
+  },
+  {
+   "screen": "parte:ativo:estrangeiro",
+   "control": "nrPAS",
+   "kind": "text",
+   "label": "Passaporte",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:estrangeiro",
+   "control": "comboPaises",
+   "kind": "select",
+   "label": "País do passaporte",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "hasDocumentoAlternativo",
+   "kind": "select",
+   "label": "Possui documento alternativo?",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "dsNomeAlcunha",
+   "kind": "text",
+   "label": "Alcunha",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "comboTipoDocumentoAlternativo",
+   "kind": "select",
+   "label": "Tipo do documento alternativo",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "nrDocumentoAlternativo",
+   "kind": "text",
+   "label": "Número do documento alternativo",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "dsNomeDocAlternativo",
+   "kind": "text",
+   "label": "Nome no documento alternativo",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "preCadastroPessoaFisica_estado",
+   "kind": "select",
+   "label": "UF do documento alternativo",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "dtNascimentoDocAlternativoInputDate",
+   "kind": "text",
+   "label": "Nascimento",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "dtExpedicaoDocAlternativoInputDate",
+   "kind": "text",
+   "label": "Expedição",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "dsOrgaoExpedidorDocAlternativo",
+   "kind": "text",
+   "label": "Órgão expedidor",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:naoIndividualizada",
+   "control": "inUsadoFalsamenteDocAlternativo",
+   "kind": "select",
+   "label": "Usado falsamente",
+   "required": false
   }
  ],
  "opcoes": {

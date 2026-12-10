@@ -828,6 +828,8 @@ class PjeFilingAdapter:
                     return "needs_review"
         author_step = AuthorStep(t, step)
         for index, person in enumerate(people):
+            if not author_step.entry_selected(draft, person):
+                return "inconclusive"
             if person.address is not None and not author_step.address_selected(
                 draft, person, panel if index == 0 and not any(rep.targets for rep in plan.attorneys) else None
             ):

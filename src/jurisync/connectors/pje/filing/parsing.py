@@ -30,6 +30,12 @@ PARTY_ROW = re.compile(
     r"^(?P<name>.+?)\s+-\s+(?:OAB\s*(?P<uf>[A-Z]{2})\s*(?P<oab>\d+)\s+-\s+)?(?P<kind>CPF|CNPJ):\s*(?P<doc>[\d./\-]+)"
     r"\s*\((?P<role>[^()]+)\)(?:\s+.*)?$"
 )
+PARTY_OTHER_DOCUMENT = re.compile(
+    r"^(?P<name>.+?)\s+-\s+(?P<kind>PASSAPORTE|RG|DOCUMENTO(?: ALTERNATIVO)?):\s*(?P<doc>[\w./-]+)"
+    r"\s*\((?P<role>[^()]+)\)$",
+    re.I,
+)
+PARTY_NO_DOCUMENT = re.compile(r"^(?P<name>[^:()]+?)\s*\((?P<role>[^()]+)\)$")
 
 
 def normalized(value: str) -> str:
@@ -257,6 +263,7 @@ class PartyRow:
     tax_id: str  # digits
     role: str  # upper case, as PJe shows it
     oab: str | None  # "PE12345"
+    document_kind: str = ""
 
     def is_author(self, cpf: str, name: str, roles: frozenset[str] = AUTHOR_ROLES) -> bool:
         """The author's row: its CPF, its whole name and one of ``roles`` (the plan's own role, when it gives it)."""
@@ -284,7 +291,17 @@ class PartyGrid:
 def party_row(value: str) -> PartyRow | None:
     match = PARTY_ROW.match(value)
     if match is None:
-        return None
+        other = PARTY_OTHER_DOCUMENT.match(value)
+        if other:
+            return PartyRow(
+                other["name"].strip(),
+                other["doc"],
+                " ".join(other["role"].upper().split()),
+                None,
+                other["kind"].upper(),
+            )
+        bare = PARTY_NO_DOCUMENT.match(value)
+        return PartyRow(bare["name"].strip(), "", " ".join(bare["role"].upper().split()), None) if bare else None
     oab = f"{match['uf']}{int(match['oab'])}" if match["oab"] else None
     return PartyRow(match["name"].strip(), digits(match["doc"]), " ".join(match["role"].upper().split()), oab)
 

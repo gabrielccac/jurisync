@@ -87,6 +87,9 @@ def test_what_differs_between_portals_comes_from_the_portal():
     assert trf1.field("processo.juizo_100_digital") is not None and trf5.field("processo.juizo_100_digital") is None
     assert "Ente ou autoridade" in trf5.field("parte.tipo_pessoa").options  # type: ignore[union-attr]
     assert "PERITO" in trf1.field("parte.papel_outros").options  # type: ignore[union-attr]
+    assert all(
+        field.status in ("preenche", "do portal", "bloqueado") for model in (trf1, trf5) for field in model.fields
+    )
 
 
 def test_a_choice_needs_its_options_and_a_partial_field_says_what_it_covers():

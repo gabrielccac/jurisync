@@ -78,6 +78,24 @@ class PartyForm:
 
 
 PARTY_FORM = "formInserirParteProcesso"
+PERSON_TYPES = {"fisica": "F", "juridica": "J", "ente ou autoridade": "A"}
+PERSON_ENTRY: dict[str, tuple[str, FieldKind]] = {
+    "parte.brasileiro": ("isBrasileiroSelectOneRadio", "boolean"),
+    "parte.passaporte": ("nrPAS", "text"),
+    "parte.pais_passaporte": ("comboPaises", "choice"),
+    "parte.nao_individualizada": ("isPessoaNaoIndividualizada", "boolean"),
+    "parte.tem_documento_alternativo": ("hasDocumentoAlternativo", "boolean"),
+    "parte.alcunha": ("dsNomeAlcunha", "text"),
+    "parte.tipo_documento_alternativo": ("comboTipoDocumentoAlternativo", "choice"),
+    "parte.numero_documento_alternativo": ("nrDocumentoAlternativo", "text"),
+    "parte.nome_documento_alternativo": ("dsNomeDocAlternativo", "text"),
+    "parte.uf_documento_alternativo": ("preCadastroPessoaFisica_estado", "choice"),
+    "parte.nascimento_documento_alternativo": ("dtNascimentoDocAlternativoInputDate", "date"),
+    "parte.expedicao_documento_alternativo": ("dtExpedicaoDocAlternativoInputDate", "date"),
+    "parte.orgao_documento_alternativo": ("dsOrgaoExpedidorDocAlternativo", "text"),
+    "parte.documento_alternativo_usado_falsamente": ("inUsadoFalsamenteDocAlternativo", "boolean"),
+    "parte.autoridade": ("pessoaAutoridadeSuggest", "lookup"),
+}
 PF_FORM = PartyForm("informacoesPessoaisRichTab", "btnComplementarDadosParte", person_type="PF")
 PJ_FORM = PartyForm(
     "idCadastroPPJinformacoesPessoaisPJRichTab", "idCadastroPPJbtnComplementarDadosPJ", person_type="PJ"
@@ -366,10 +384,10 @@ FIELDS: tuple[FieldDef, ...] = (
         "parte",
         "Tipo de pessoa",
         "choice",
-        "parcial",
+        "preenche",
         ("parte:*#tipoPessoa",),
         depends_on=("parte.polo",),
-        notes="Pessoa física por CPF, pessoa jurídica por CNPJ e órgão público por busca. O portal define as opções por papel.",
+        notes="O papel define as opções do seletor. Os campos de identificação são revelados após escolher o tipo.",
     ),
     FieldDef(
         "parte.cpf",
@@ -386,18 +404,75 @@ FIELDS: tuple[FieldDef, ...] = (
         "parte",
         "Brasileiro? (não: estrangeiro, sem CPF)",
         "boolean",
-        "pendente",
+        "preenche",
         ("parte:*#isBrasileiroSelectOneRadio",),
         depends_on=("parte.tipo_pessoa",),
+    ),
+    FieldDef(
+        "parte.passaporte",
+        "parte",
+        "Número do passaporte",
+        "text",
+        "preenche",
+        ("parte:*#nrPAS",),
+        depends_on=("parte.brasileiro",),
+        always=True,
+    ),
+    FieldDef(
+        "parte.pais_passaporte",
+        "parte",
+        "País do passaporte",
+        "choice",
+        "preenche",
+        ("parte:*#comboPaises",),
+        depends_on=("parte.brasileiro",),
+        options_from="o seletor de países após marcar Brasileiro? como Não",
+        always=True,
     ),
     FieldDef(
         "parte.nao_individualizada",
         "parte",
         "Pessoa não individualizada",
         "boolean",
-        "pendente",
+        "preenche",
         ("parte:*#isPessoaNaoIndividualizada",),
         depends_on=("parte.tipo_pessoa",),
+    ),
+    FieldDef(
+        "parte.tem_documento_alternativo",
+        "parte",
+        "Pessoa não individualizada tem documento alternativo?",
+        "boolean",
+        "preenche",
+        ("parte:*#hasDocumentoAlternativo",),
+        depends_on=("parte.nao_individualizada",),
+        always=True,
+    ),
+    *(
+        FieldDef(
+            field_id,
+            "parte",
+            label,
+            PERSON_ENTRY[field_id][1],
+            "preenche",
+            (f"parte:*#{PERSON_ENTRY[field_id][0]}",),
+            depends_on=("parte.nao_individualizada", "parte.tem_documento_alternativo"),
+            options_from="o seletor revelado na identificação da pessoa não individualizada"
+            if PERSON_ENTRY[field_id][1] == "choice"
+            else None,
+            always=True,
+        )
+        for field_id, label in (
+            ("parte.alcunha", "Alcunha da pessoa sem documento"),
+            ("parte.tipo_documento_alternativo", "Tipo de documento alternativo"),
+            ("parte.numero_documento_alternativo", "Número de documento alternativo"),
+            ("parte.nome_documento_alternativo", "Nome no documento alternativo"),
+            ("parte.uf_documento_alternativo", "UF do documento alternativo"),
+            ("parte.nascimento_documento_alternativo", "Nascimento no documento alternativo"),
+            ("parte.expedicao_documento_alternativo", "Expedição do documento alternativo"),
+            ("parte.orgao_documento_alternativo", "Órgão expedidor do documento alternativo"),
+            ("parte.documento_alternativo_usado_falsamente", "Documento alternativo usado falsamente?"),
+        )
     ),
     FieldDef(
         "parte.orgao_publico",
@@ -435,10 +510,11 @@ FIELDS: tuple[FieldDef, ...] = (
         "parte",
         "Ente ou autoridade (busca)",
         "lookup",
-        "pendente",
+        "preenche",
         ("parte:*#pessoaAutoridadeSuggest",),
         depends_on=("parte.tipo_pessoa",),
         options_from="a busca de entes e autoridades do portal",
+        always=True,
     ),
     FieldDef(
         "parte.nome_no_processo",
@@ -738,10 +814,10 @@ FIELDS: tuple[FieldDef, ...] = (
         "parte.endereco",
         "Endereço de correspondência",
         "boolean",
-        "parcial",
+        "preenche",
         _on((ADDRESS,), "cadastroPartePessoaEnderecoinCorrespondencia", "idCadastroPPJinCorrespondencia"),
         repeated=True,
-        notes="Novos endereços aceitam a indicação. A edição do item na grade mostra o valor cadastrado.",
+        notes="Grava no endereço novo ou atualiza a marca na ficha do endereço existente. Confere ao reabrir a ficha.",
     ),
     # -- parte: contatos, documentos de identificação, outros nomes, filiação ----------------------------------
     FieldDef(
@@ -1011,8 +1087,8 @@ FIELDS: tuple[FieldDef, ...] = (
 )
 
 FIELD_BY_ID: dict[str, FieldDef] = {item.id: item for item in FIELDS}
-
 TRF1_BLOCKED = {
+    "parte.autoridade": "No TRF1 as opções capturadas de tipoPessoa são Física e Jurídica. Ente ou autoridade não aparece no seletor.",
     "representante.nome_social": "No TRF1 a busca do advogado por CPF devolve a tabela preCadastroAdvogadoForm:table, sem o controle verificarNomeSocialAdvogado.",
 }
 

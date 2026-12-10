@@ -298,6 +298,82 @@ def test_social_name_and_reused_lawyer_are_read_again(server, run_dir):
     assert server.writes() == writes
 
 
+def test_existing_address_correspondence_is_updated_and_read_again(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    address = {"cep": "50000-000", "numero": "10", "correspondencia": False}
+    server.people[AUTHOR_CPF].addresses.append(address)
+    payload["author"]["address"]["correspondencia"] = True
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    run.run_stage("create-fill", **paths)
+    assert address["correspondencia"] is True
+    assert "act:w_address_update" in server.writes()
+    assert "act:w_address_save" not in server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+
+
+def test_alternative_party_identifications_follow_the_revealed_controls(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    server.people["PASS-FICTICIO"] = pje_draft_fake.Person("ESTRANGEIRA FICTÍCIA", "PASS-FICTICIO")
+    payload.pop("passive")
+    payload["people"] = [
+        {
+            "pole": "passivo",
+            "role": "RÉU",
+            "personKind": "F",
+            "name": "ESTRANGEIRA FICTÍCIA",
+            "entry": {
+                "parte.brasileiro": False,
+                "parte.passaporte": "PASS-FICTICIO",
+                "parte.pais_passaporte": "Argentina",
+            },
+        },
+        {
+            "pole": "passivo",
+            "role": "RÉU",
+            "personKind": "F",
+            "name": "ALCUNHA INVENTADA",
+            "entry": {
+                "parte.nao_individualizada": True,
+                "parte.tem_documento_alternativo": False,
+                "parte.alcunha": "ALCUNHA INVENTADA",
+            },
+        },
+        {
+            "pole": "passivo",
+            "role": "RÉU",
+            "personKind": "F",
+            "name": "PARTE FICTÍCIA COM RG",
+            "entry": {
+                "parte.nao_individualizada": True,
+                "parte.tem_documento_alternativo": True,
+                "parte.tipo_documento_alternativo": "RG",
+                "parte.numero_documento_alternativo": "RG-FICTICIO",
+                "parte.nome_documento_alternativo": "PARTE FICTÍCIA COM RG",
+            },
+        },
+        {
+            "pole": "passivo",
+            "role": "RÉU",
+            "personKind": "A",
+            "name": "AUTORIDADE FICTÍCIA",
+            "entry": {"parte.autoridade": "AUTORIDADE FICTÍCIA"},
+        },
+    ]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    prepared = run.run_stage("create-fill", **paths)
+    rows = server.drafts[prepared["draftId"]].passive
+    assert [row["name"] for row in rows] == [item["name"] for item in payload["people"]]
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    rows[0]["entry"]["comboPaises"] = "outro"
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "inconclusive"
+    assert server.writes() == writes
+
+
 def test_persists_private_company_other_participant_two_lawyers_and_complement(server, run_dir):
     path = run_dir / "payload.json"
     payload = json.loads(path.read_text(encoding="utf-8"))

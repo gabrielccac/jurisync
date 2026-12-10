@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from jurisync import portals
-from jurisync.connectors.pje.filing.catalog import FIELDS, PARTY_LISTS, PARTY_SCALARS, build_catalog
+from jurisync.connectors.pje.filing.catalog import FIELDS, PARTY_LISTS, PARTY_SCALARS, PERSON_ENTRY, build_catalog
 from jurisync.connectors.pje.filing.names import same_description
 from jurisync.connectors.pje.filing.plan import (
     Address,
@@ -241,16 +241,28 @@ def _people(payload: dict, author: dict) -> tuple[Author, ...]:
 
 def _person(item: dict, portal: str) -> Author:
     cpf, cnpj = item.get("cpf"), item.get("cnpj")
-    if bool(cpf) == bool(cnpj):
-        raise ValueError("Informe um CPF ou um CNPJ para a parte")
-    tax_id = cpf or cnpj
-    if not isinstance(tax_id, str) or len(digits(tax_id)) != (11 if cpf else 14):
-        raise ValueError("CPF deve ter 11 dígitos e CNPJ deve ter 14 dígitos")
+    catalog = build_catalog(portal)
+    entry = item.get("entry", {})
+    if not isinstance(entry, dict) or set(entry) - PERSON_ENTRY.keys():
+        raise ValueError("parte.tipo_pessoa: controles de identificação inválidos")
+    for field_id, value in entry.items():
+        field = catalog.field(field_id)
+        if field is None or field.status != "preenche" or value_problem(field, value):
+            raise InputError(f"{field_id}: valor ou campo incompatível com o catálogo.")
+    person_kind = item.get("personKind", "F" if cpf else "J")
+    if person_kind not in ("F", "J", "A"):
+        raise InputError("parte.tipo_pessoa: tipo inválido.")
+    tax_id = _entry_identity(person_kind, entry, cpf, cnpj)
     name = item.get("name")
     pole = item.get("pole", "ativo")
     role = item.get("role", "AUTOR")
     if not isinstance(name, str) or not name.strip() or not isinstance(role, str) or not role.strip():
         raise ValueError("Informe o nome e o papel da parte")
+    displayed_name = (
+        entry.get("parte.autoridade") or entry.get("parte.alcunha") or entry.get("parte.nome_documento_alternativo")
+    )
+    if displayed_name and normalized_role(displayed_name) != normalized_role(name):
+        raise InputError("parte.nome: informe o mesmo nome do campo de identificação.")
     if pole not in ("ativo", "passivo", "outros"):
         raise ValueError("Informe um polo válido para a parte")
     address = item.get("address")
@@ -269,19 +281,23 @@ def _person(item: dict, portal: str) -> Author:
         plan_address = Address(cep, numero.strip(), complemento, bairro, logradouro, correspondencia, uf, cidade)
     fields = item.get("fields", {})
     lists = item.get("lists", {})
-    catalog = build_catalog(portal)
     if not isinstance(fields, dict) or not isinstance(lists, dict):
         raise ValueError("Campos e listas da parte devem ser objetos")
     for field_id, value in fields.items():
         binding = PARTY_SCALARS.get(field_id)
-        if binding is None or binding[0].person_type not in ("", "PF" if cpf else "PJ"):
+        if binding is None or binding[0].person_type not in ("", {"F": "PF", "J": "PJ"}.get(person_kind)):
             raise ValueError(f"{field_id}: campo incompatível com a parte")
         found = catalog.field(field_id)
         if found is None or found.status != "preenche" or value_problem(found, value):
             raise ValueError(f"{field_id}: valor ou campo incompatível com o catálogo")
     for key, rows in lists.items():
         group = PARTY_LISTS.get(key)
-        if group is None or (not cpf and group[1] is None) or not isinstance(rows, list):
+        if (
+            group is None
+            or person_kind == "A"
+            or (person_kind == "J" and group[1] is None)
+            or not isinstance(rows, list)
+        ):
             raise ValueError(f"parte.{key}: lista incompatível com a parte")
         required = set(group[0].columns) - {"", "ativo"}
         for row in rows:
@@ -293,13 +309,63 @@ def _person(item: dict, portal: str) -> Author:
                     raise ValueError(f"parte.{key}.{field}: valor ou campo incompatível com o catálogo")
     return Author(
         name,
-        digits(tax_id),
+        tax_id,
         plan_address,
         role,
         pole,
         tuple(sorted(fields.items())),
         tuple((key, tuple(rows)) for key, rows in sorted(lists.items())),
+        person_kind if entry else "",
+        tuple((key, entry[key]) for key in PERSON_ENTRY if key in entry),
     )
+
+
+def _entry_identity(kind: str, entry: dict[str, Any], cpf: Any, cnpj: Any) -> str:
+    unassigned = entry.get("parte.nao_individualizada") is True
+    foreign = entry.get("parte.brasileiro") is False
+    if kind == "A" or unassigned or foreign:
+        if cpf or cnpj:
+            raise InputError("parte.tipo_pessoa: não informe CPF ou CNPJ neste fluxo de identificação.")
+        if kind == "A":
+            allowed = {"parte.autoridade"}
+            required = allowed
+        elif unassigned:
+            alternate = entry.get("parte.tem_documento_alternativo")
+            required = {"parte.nao_individualizada", "parte.tem_documento_alternativo"}
+            if alternate is True:
+                required |= {
+                    "parte.tipo_documento_alternativo",
+                    "parte.numero_documento_alternativo",
+                    "parte.nome_documento_alternativo",
+                }
+                allowed = set(PERSON_ENTRY) - {
+                    "parte.brasileiro",
+                    "parte.passaporte",
+                    "parte.pais_passaporte",
+                    "parte.alcunha",
+                    "parte.autoridade",
+                }
+            else:
+                required.add("parte.alcunha")
+                allowed = required
+        elif kind == "F":
+            required = {"parte.brasileiro", "parte.passaporte", "parte.pais_passaporte"}
+            allowed = required | {"parte.nao_individualizada"}
+        else:
+            raise InputError("parte.brasileiro: identificação por passaporte exige pessoa física.")
+        for field_id in sorted(required - entry.keys()):
+            raise InputError(f"{field_id}: obrigatório neste fluxo de identificação.")
+        for field_id in sorted(entry.keys() - allowed):
+            raise InputError(f"{field_id}: incompatível com o fluxo de identificação.")
+        if kind == "A" and not isinstance(entry["parte.autoridade"], str):
+            raise InputError("parte.autoridade: informe o nome completo exibido na busca.")
+        return str(entry.get("parte.passaporte") or entry.get("parte.numero_documento_alternativo") or "")
+    if entry.keys() - {"parte.nao_individualizada", *(("parte.brasileiro",) if kind == "F" else ())}:
+        raise InputError("parte.tipo_pessoa: controles incompatíveis com a identificação por CPF ou CNPJ.")
+    tax_id = cpf if kind == "F" else cnpj
+    if (cpf and cnpj) or not isinstance(tax_id, str) or len(digits(tax_id)) != (11 if kind == "F" else 14):
+        raise ValueError("CPF deve ter 11 dígitos e CNPJ deve ter 14 dígitos")
+    return digits(tax_id)
 
 
 def _attorneys(payload: dict) -> tuple[Attorney, ...]:

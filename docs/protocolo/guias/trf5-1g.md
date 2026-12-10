@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (inventory of a test draft, read-only (12/2026)). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 79 (72 preenche e confere, 2 parcial, 3 ainda não, 2 do portal, somente leitura).
+Família: `pje-jsf`. Campos: 91 (89 preenche e confere, 2 do portal, somente leitura).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -160,14 +160,26 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
 | `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | REU | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
 | `parte.papel_outros` | Participação (outros participantes) | choice |  | `processo.classe`, `parte.polo` | FISCAL DA LEI; ÓRGÃO DE CUMPRIMENTO | preenche e confere: Escolha a participação oferecida para a classe. Ela define os tipos de pessoa disponíveis. |
-| `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica; Ente ou autoridade | parcial: Pessoa física por CPF, pessoa jurídica por CNPJ e órgão público por busca. O portal define as opções por papel. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica; Ente ou autoridade | preenche e confere: O papel define as opções do seletor. Os campos de identificação são revelados após escolher o tipo. |
 | `parte.cpf` | CPF | cpf | sim | `parte.tipo_pessoa` |  | preenche e confere: CPF consultado e conferido na grade do polo escolhido. |
-| `parte.brasileiro` | Brasileiro? (não: estrangeiro, sem CPF) | boolean |  | `parte.tipo_pessoa` |  | ainda não |
-| `parte.nao_individualizada` | Pessoa não individualizada | boolean |  | `parte.tipo_pessoa` |  | ainda não |
+| `parte.brasileiro` | Brasileiro? (não: estrangeiro, sem CPF) | boolean |  | `parte.tipo_pessoa` |  | preenche e confere |
+| `parte.passaporte` | Número do passaporte | text |  | `parte.brasileiro` |  | preenche e confere |
+| `parte.pais_passaporte` | País do passaporte | choice |  | `parte.brasileiro` | consulte o seletor de países após marcar Brasileiro? como Não | preenche e confere |
+| `parte.nao_individualizada` | Pessoa não individualizada | boolean |  | `parte.tipo_pessoa` |  | preenche e confere |
+| `parte.tem_documento_alternativo` | Pessoa não individualizada tem documento alternativo? | boolean |  | `parte.nao_individualizada` |  | preenche e confere |
+| `parte.alcunha` | Alcunha da pessoa sem documento | text |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
+| `parte.tipo_documento_alternativo` | Tipo de documento alternativo | choice |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` | consulte o seletor revelado na identificação da pessoa não individualizada | preenche e confere |
+| `parte.numero_documento_alternativo` | Número de documento alternativo | text |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
+| `parte.nome_documento_alternativo` | Nome no documento alternativo | text |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
+| `parte.uf_documento_alternativo` | UF do documento alternativo | choice |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` | consulte o seletor revelado na identificação da pessoa não individualizada | preenche e confere |
+| `parte.nascimento_documento_alternativo` | Nascimento no documento alternativo | date |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
+| `parte.expedicao_documento_alternativo` | Expedição do documento alternativo | date |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
+| `parte.orgao_documento_alternativo` | Órgão expedidor do documento alternativo | text |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
+| `parte.documento_alternativo_usado_falsamente` | Documento alternativo usado falsamente? | boolean |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
 | `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | preenche e confere: True busca um órgão público no passivo ou em outros. False usa o formulário de CNPJ. |
 | `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | preenche e confere: O CNPJ identifica uma linha da busca. O polo e o papel são conferidos na grade. |
 | `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj | sim | `parte.orgao_publico` |  | preenche e confere: Busca pelo documento principal e conferência de CNPJ, nome e papel na grade. |
-| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | ainda não |
+| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | preenche e confere |
 | `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | 66 opções, consulte os nomes cadastrados da pessoa no portal | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
@@ -213,7 +225,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.endereco.logradouro` | Logradouro | text (lista) | sim |  |  | preenche e confere: O PJe preenche pelo CEP. Quando o formulário permitir, grave o valor pedido e confira a grade. |
 | `parte.endereco.numero` | Número | text (lista) |  |  |  | preenche e confere: Conferido na coluna Número da grade de endereços. |
 | `parte.endereco.complemento` | Complemento | text (lista) |  |  |  | preenche e confere: Conferido na coluna Complemento da grade de endereços. |
-| `parte.endereco.correspondencia` | Endereço de correspondência | boolean (lista) |  |  |  | parcial: Novos endereços aceitam a indicação. A edição do item na grade mostra o valor cadastrado. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `parte.endereco.correspondencia` | Endereço de correspondência | boolean (lista) |  |  |  | preenche e confere: Grava no endereço novo ou atualiza a marca na ficha do endereço existente. Confere ao reabrir a ficha. |
 
 ## Parte: meios de contato
 

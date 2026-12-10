@@ -14,9 +14,9 @@ from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import diagnostics
-from jurisync.connectors.pje.filing.catalog import PARTY_FORM
+from jurisync.connectors.pje.filing.catalog import PARTY_FORM, PERSON_ENTRY
 from jurisync.connectors.pje.filing.flat import bound_input, bound_matches, suggested
-from jurisync.connectors.pje.filing.parsing import PartyRow, party_of, same_name
+from jurisync.connectors.pje.filing.parsing import PartyRow, normalized, party_of, same_name
 from jurisync.connectors.pje.filing.parties import POLES, PartiesStep, masked_cpf, merged
 from jurisync.connectors.pje.filing.plan import Address, Author
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
@@ -113,13 +113,27 @@ class AuthorStep:
         html = self.parties.open_person(html, author.pole, author.role)
         form = "preCadastroParticipantePessoaFisicaForm" if author.pole == "outros" else "preCadastroPessoaFisicaForm"
         soup = BeautifulSoup(html, "html.parser")
-        person = self._radio(soup, "tipoPessoa", "F" if author.cpf else "J")
+        person = self._radio(soup, "tipoPessoa", author.kind)
         fields = jsf.form_fields(html, form)
         fields[str(person["name"])] = str(person["value"])
         html = t.submit(t.update_url, fields, person, read=True)
         soup = BeautifulSoup(html, "html.parser")
         fields = {key: value for key, value in fields.items() if "isOrgaoPublico1" not in key}
         fields = merged(fields, html, form)
+        entry = dict(author.entry)
+        if (
+            author.kind == "A"
+            or entry.get("parte.brasileiro") is False
+            or entry.get("parte.nao_individualizada") is True
+        ):
+            return self._ensure_entry(draft, author, html, fields, form)
+        if entry.get("parte.nao_individualizada") is False:
+            control = PERSON_ENTRY["parte.nao_individualizada"][0]
+            if checkbox := soup.select_one(f'[name$=":{control}"][checked]'):
+                fields.pop(str(checkbox["name"]), None)
+                html = t.submit(t.update_url, fields, checkbox, read=True)
+                fields = merged(fields, html, form)
+                soup = BeautifulSoup(html, "html.parser")
         if author.cpf:
             brazilian = self._radio(soup, "isBrasileiroSelectOneRadio", "true")
             fields[str(brazilian["name"])] = "true"
@@ -186,6 +200,67 @@ class AuthorStep:
         changed = author.address is not None and self.ensure_address(draft, author, panel)
         return {"added": True, "addressChanged": changed}
 
+    def _ensure_entry(
+        self, draft: DraftRef, author: Author, html: str, fields: dict[str, str], form: str
+    ) -> dict[str, bool]:
+        t = self.t
+        entry = dict(author.entry)
+        requested: dict[str, str] = {}
+        if author.kind == "J":
+            private = self._radio(BeautifulSoup(html, "html.parser"), "isOrgaoPublico1SelectOneRadio", "false")
+            fields[str(private["name"])] = "false"
+            html = t.submit(t.update_url, fields, private, read=True)
+            fields = merged(fields, html, form)
+        for field_id, (suffix, kind) in PERSON_ENTRY.items():
+            if field_id not in entry:
+                continue
+            value = entry[field_id]
+            name, raw, control = bound_input(html, form, (suffix,), kind, value, field_id)
+            if control.get("type") == "checkbox" and value is False:
+                fields.pop(name, None)
+                if not control.has_attr("checked"):
+                    continue
+            else:
+                fields[name] = raw
+                requested[name] = raw
+            if kind == "lookup":
+                result = suggested(t, html, control, fields, raw, field_id)
+                if result is None:
+                    raise Inconclusive("O PJe não mostrou a seleção da autoridade consultada.")
+                html = result
+            elif "similarityGroupingId" in str(control.get("onchange") or control.get("onclick") or ""):
+                html = t.submit(t.update_url, fields, control, read=True)
+            else:
+                continue
+            fields = {**merged(fields, html, form), **requested}
+        soup = BeautifulSoup(html, "html.parser")
+        if entry.get("parte.brasileiro") is False:
+            html = t.submit(t.update_url, fields, jsf.field(soup, "pesquisarDocumentoPrincipal"), read=True)
+            soup = BeautifulSoup(html, "html.parser")
+            fields = {**merged(fields, html, form), **requested}
+        name_controls = soup.select('[name$=":dsNomeCivil"],[name$=":dsNomeDocAlternativo"],[name$=":dsNomeAlcunha"]')
+        for control in name_controls:
+            shown = str(control.get("value") or "")
+            if shown and control.has_attr("readonly") and not same_name(shown, author.name):
+                raise Inconclusive("A identidade encontrada pelo PJe diverge da parte pedida.")
+            if not shown and not control.has_attr("readonly"):
+                fields.setdefault(str(control["name"]), author.name)
+        confirm = jsf.field(soup, "btnConfirmarCadastro")
+        html = t.submit(t.update_url, fields, confirm, read=False)
+        details = BeautifulSoup(html, "html.parser").find("form", id=INSERT_FORM)
+        if isinstance(details, Tag):
+            t.submit(
+                t.update_url,
+                jsf.form_fields(html, INSERT_FORM),
+                jsf.field(details, "btnInserirParteProcesso"),
+                read=False,
+            )
+        panel = self.parties.panel(draft)
+        if not self.present(panel, author):
+            raise Inconclusive("O PJe não mostrou a parte identificada na grade do polo.")
+        changed = author.address is not None and self.ensure_address(draft, author, panel)
+        return {"added": True, "addressChanged": changed}
+
     def _address_before_insert(
         self, html: str, detail_fields: dict[str, str], address: Address
     ) -> tuple[str, dict[str, str]]:
@@ -227,10 +302,45 @@ class AuthorStep:
 
     @staticmethod
     def matches(row: PartyRow, author: Author) -> bool:
-        return row.oab is None and row.is_author(author.tax_id, author.name, frozenset({author.role}))
+        if row.oab is not None:
+            return False
+        entry = dict(author.entry)
+        if (
+            entry.get("parte.brasileiro") is False
+            or entry.get("parte.nao_individualizada") is True
+            or author.kind == "A"
+        ):
+            return (
+                normalized(row.role) == normalized(author.role)
+                and same_name(row.name, author.name)
+                and normalized(row.tax_id) == normalized(author.tax_id)
+                and (entry.get("parte.brasileiro") is not False or row.document_kind == "PASSAPORTE")
+            )
+        return row.is_author(author.tax_id, author.name, frozenset({author.role}))
 
     def present(self, panel: str, author: Author) -> bool:
         return any(self.matches(row, author) for row in self.parties.grid(panel, POLES[author.pole][0]).rows)
+
+    def entry_selected(self, draft: DraftRef, author: Author) -> bool:
+        """The grid proves the identity; the edit form must retain the additional identification fields."""
+        checked_in_grid = {
+            "parte.brasileiro",
+            "parte.nao_individualizada",
+            "parte.passaporte",
+            "parte.alcunha",
+            "parte.autoridade",
+            "parte.numero_documento_alternativo",
+            "parte.nome_documento_alternativo",
+        }
+        expected = {key: value for key, value in author.entry if key not in checked_in_grid}
+        if not expected:
+            return True
+        html = self.editor(draft, author)
+        for field_id, value in expected.items():
+            control, kind = PERSON_ENTRY[field_id]
+            if not bound_matches(html, INSERT_FORM, (control,), kind, value):
+                return False
+        return True
 
     def editor(self, draft: DraftRef, author: Author, html: str | None = None) -> str:
         """Open the matching person's editor without persisting any fields."""
@@ -281,19 +391,47 @@ class AuthorStep:
         )
         if all(value is None for _, _, value in expected):
             return True
+        detail = self._address_details(html, link)
+        return all(
+            value is None or bound_matches(detail, PARTY_FORM, self._address_controls(suffix), kind, value)
+            for suffix, kind, value in expected
+        )
+
+    @staticmethod
+    def _address_controls(suffix: str) -> tuple[str, ...]:
+        return f"cadastroPartePessoaEndereco{suffix}", f"idCadastroPPJ{suffix}"
+
+    def _address_details(self, html: str, link: Tag) -> str:
         row = link.find_parent("tr")
         edit = row.find("a", title="Editar", onclick=True) if row is not None else None
         form = edit.find_parent("form") if isinstance(edit, Tag) else None
         if not isinstance(edit, Tag) or not isinstance(form, Tag) or not form.get("id"):
             raise Inconclusive("O PJe não mostrou a edição para conferir os dados adicionais do endereço")
-        detail = self.t.submit(self.t.update_url, jsf.form_fields(html, str(form["id"])), edit, read=True)
-        return all(
-            value is None
-            or bound_matches(
-                detail, PARTY_FORM, (f"cadastroPartePessoaEndereco{suffix}", f"idCadastroPPJ{suffix}"), kind, value
-            )
-            for suffix, kind, value in expected
-        )
+        return self.t.submit(self.t.update_url, jsf.form_fields(html, str(form["id"])), edit, read=True)
+
+    def _update_correspondence(self, html: str, link: Tag, address: Address) -> bool:
+        detail = self._address_details(html, link)
+        if any(
+            value is not None and not bound_matches(detail, PARTY_FORM, self._address_controls(suffix), "text", value)
+            for suffix, value in (("nomeEstado", address.uf), ("nomeCidade", address.cidade))
+        ):
+            raise InputError("parte.endereco: UF ou cidade do endereço cadastrado diverge do pedido.")
+        value = address.correspondencia
+        controls = self._address_controls("inCorrespondencia")
+        if value is None or bound_matches(detail, PARTY_FORM, controls, "boolean", value):
+            return False
+        field_id = "parte.endereco.correspondencia"
+        name, posted, _ = bound_input(detail, PARTY_FORM, controls, "boolean", value, field_id)
+        fields = jsf.form_fields(detail, PARTY_FORM)
+        if value:
+            fields[name] = posted
+        else:
+            fields.pop(name, None)
+        save = jsf.field(BeautifulSoup(detail, "html.parser"), "btnAtualizarEndereco")
+        self.t.submit(self.t.update_url, fields, save, read=False)
+        if self.on_change is not None:
+            self.on_change(field_id)
+        return True
 
     def ensure_address(self, draft: DraftRef, author: Author, panel: str | None = None) -> bool:
         """Make the requested address the selected one; True if anything was saved."""
@@ -306,9 +444,16 @@ class AuthorStep:
             html, fields, update_action = self._editor(draft, author, self.parties.panel(draft, fresh_view=True))
         rows = address_rows(html, address)
         if len(rows) == 1 and rows[0][1]:
-            if not self._address_details_match(html, rows[0][0], address):
-                raise InputError("parte.endereco: a edição do endereço associado mostra dados diferentes do pedido")
-            return False
+            if all(value is None for value in (address.uf, address.cidade, address.correspondencia)):
+                return False
+            changed = self._update_correspondence(html, rows[0][0], address)
+            if changed and not self.address_selected(draft, author):
+                raise Inconclusive("O PJe não reteve a marca de correspondência do endereço.")
+            return changed
+        if len(rows) == 1 and address.correspondencia is not None:
+            self._update_correspondence(html, rows[0][0], address)
+            html, fields, update_action = self._editor(draft, author)
+            rows = address_rows(html, address)
         if not rows:
             html, rows = self._register_address(html, fields, address)
         html = self._select(html, rows, address)

@@ -1,11 +1,9 @@
 """The generic request of a PJe (JSF) portal as the local run's ``payload.json``, and its command line.
 
 ``to_payload`` checks the request against the portal's catalog (``core.filing.request.check_request``) and turns it
-into the payload the current engine runs (``payload.py``). The engine covers part of what some fields allow (the
-catalog's ``parcial``): one author, a natural person, as AUTOR; public bodies in the passive pole (as RÉU) and among
-the other participants; one attorney (ADVOGADO) of the author; the author's CEP and number. Anything outside that is
-refused with the reason (``InputError``), never dropped: every key of the request is either carried into the payload
-or refused.
+into the payload the engine runs (``payload.py``). It carries the party's identification, the representatives'
+individual links and the main petition's chosen mode alongside the other fields. An incompatible combination raises
+``InputError`` before login.
 
 Command line (nothing is filed: the draft stops in Não Protocolados for the lawyer)::
 
@@ -27,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from jurisync.connectors.pje.filing import run
-from jurisync.connectors.pje.filing.catalog import PARTY_LISTS, PARTY_SCALARS, build_catalog
+from jurisync.connectors.pje.filing.catalog import PARTY_LISTS, PARTY_SCALARS, PERSON_ENTRY, PERSON_TYPES, build_catalog
 from jurisync.connectors.pje.filing.payload import EDITOR_FORMAT, FLAG_FIELDS, validate_fill_payload
 from jurisync.connectors.pje.filing.plan import digits
 from jurisync.core.errors import InputError, JurisyncError
@@ -245,22 +243,30 @@ def _party(catalog: PortalCatalog, party: Party, where: str) -> tuple[dict[str, 
             body["role"] = role
         _leftovers(fields, "parte.", where)
         return body, True
-    identity = {"fisica": "cpf", "juridica": "cnpj"}.get(type_label)
-    if identity is None:
-        raise _refuse("parte.tipo_pessoa", f"informe Física ou Jurídica ({where})")
+    person_kind = PERSON_TYPES.get(type_label)
+    if person_kind is None:
+        raise _refuse("parte.tipo_pessoa", f"informe um tipo oferecido pelo portal ({where})")
     item: dict[str, Any] = {
-        identity: _required_text(fields, identity, f"parte.{identity}", where),
         "name": approved_name,
         "role": role,
         "pole": party.polo,
     }
+    entry = {field_id: value for field_id in PERSON_ENTRY if (value := _take(fields, field_id[6:])) is not None}
+    if entry:
+        item.update({"entry": entry, "personKind": person_kind})
+    special = (
+        person_kind == "A" or entry.get("parte.nao_individualizada") is True or entry.get("parte.brasileiro") is False
+    )
+    if not special:
+        identity = "cpf" if person_kind == "F" else "cnpj"
+        item[identity] = _required_text(fields, identity, f"parte.{identity}", where)
     if party.endereco is not None:
         item["address"] = _address(party.endereco, f"{where}.endereco")
     scalars = {}
     for field_id, (form, _) in PARTY_SCALARS.items():
         value = _take(fields, field_id.removeprefix("parte."))
         if value is not None:
-            person_type = "PF" if identity == "cpf" else "PJ"
+            person_type = {"F": "PF", "J": "PJ"}.get(person_kind)
             if form.person_type and form.person_type != person_type:
                 raise _refuse(field_id, f"não se aplica a este tipo de pessoa ({where})")
             scalars[field_id] = value

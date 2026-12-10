@@ -151,7 +151,7 @@ class PartyFields:
         grouped: dict[PartyForm, dict[str, Value]] = {}
         for field_id, value in self.person.fields:
             form, _ = PARTY_SCALARS[field_id]
-            if form.person_type and form.person_type != ("PF" if self.person.cpf else "PJ"):
+            if form.person_type and form.person_type != {"F": "PF", "J": "PJ"}.get(self.person.kind):
                 raise ValueError(f"{field_id}: não se aplica a este tipo de pessoa")
             grouped.setdefault(form, {})[field_id] = value
         for form, values in grouped.items():
@@ -172,7 +172,7 @@ class PartyFields:
                     on_change(field_id)
         for key, items in self.person.lists:
             pf, pj, bindings = PARTY_LISTS[key]
-            form = pf if self.person.cpf else pj
+            form = pf if self.person.kind == "F" else pj
             if form is None:
                 raise ValueError(f"parte.{key}: não se aplica a este tipo de pessoa")
             for item in items:

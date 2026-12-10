@@ -624,10 +624,13 @@ class FakeSession:
                 f'<form id="{form}">'
                 f'<input type="radio" name="{form}:tipoPessoa" value="F" onclick="{a4j("act:r_person_f", form)}"/>'
                 f'<input type="radio" name="{form}:tipoPessoa" value="J" onclick="{a4j("act:r_person_j", form)}"/>'
+                f'<input type="radio" name="{form}:tipoPessoa" value="A" onclick="{a4j("act:r_person_a", form)}"/>'
             )
             if modal == "pf_cpf":
                 html += (
                     f'<input type="radio" name="{form}:isBrasileiroSelectOneRadio" value="true"/>'
+                    f'<input type="radio" name="{form}:isBrasileiroSelectOneRadio" value="false" onclick="{a4j("act:r_foreign", form)}"/>'
+                    f'<input type="checkbox" name="{form}:isPessoaNaoIndividualizada" onclick="{a4j("act:r_unassigned", form)}"/>'
                     f'<input name="{form}:{form.removesuffix("Form")}_nrCPF"/>'
                 )
             if modal in ("body_lookup", "pj_cnpj"):
@@ -649,6 +652,38 @@ class FakeSession:
                     f'<input name="{form}:{control}" value="{name}" readonly/>'
                     f'<input type="button" name="{form}:btnConfirmarCadastro" onclick="{a4j("act:w_person_confirm")}"/>'
                 )
+            return html + "</form>"
+        if modal in ("foreign", "foreign_found", "unassigned", "authority"):
+            form = self._lookup_form()
+            html = f'<form id="{form}">'
+            if modal.startswith("foreign"):
+                html += (
+                    f'<input name="{form}:nrPAS"/>'
+                    f'<select name="{form}:comboPaises">{option_list(("Argentina",))}</select>'
+                    f'<input type="button" name="{form}:pesquisarDocumentoPrincipal" onclick="{a4j("act:r_person_search")}"/>'
+                )
+                if modal == "foreign_found":
+                    html += f'<input name="{form}:dsNomeCivil" value="{ctx["entry_name"]}" readonly/>'
+            elif modal == "unassigned":
+                html += (
+                    f'<select name="{form}:hasDocumentoAlternativo" onchange="{a4j("act:r_alternate", form)}">'
+                    '<option value="">Selecione</option><option value="false">Não</option><option value="true">Sim</option></select>'
+                )
+                if ctx.get("alternate") == "false":
+                    html += f'<input name="{form}:dsNomeAlcunha"/>'
+                elif ctx.get("alternate") == "true":
+                    html += (
+                        f'<select name="{form}:comboTipoDocumentoAlternativo">{option_list(("RG",))}</select>'
+                        f'<input name="{form}:nrDocumentoAlternativo"/><input name="{form}:dsNomeDocAlternativo"/>'
+                    )
+            else:
+                html += (
+                    f'<input id="{form}:pessoaAutoridadeSuggest" name="{form}:pessoaAutoridadeSuggest"/>'
+                    f"<script>new RichFaces.Suggestion('{form}','{form}:pessoaAutoridadeSuggest','act:r_authority_search',"
+                    "{'containerId':'_viewRoot','onselect':function(){"
+                    f"{a4j('act:r_authority_pick', form)}}}}});</script>"
+                )
+            html += f'<input type="button" name="{form}:btnConfirmarCadastro" onclick="{a4j("act:w_person_confirm")}"/>'
             return html + "</form>"
         if modal in ("insert_party", "edit_party"):
             return self._party_form()
@@ -802,11 +837,40 @@ class FakeSession:
         self.modal = "body_lookup"
         return self._page(url)
 
+    def r_person_a(self, url, fields, files, action):
+        self.modal = "authority"
+        return self._page(url)
+
+    def r_foreign(self, url, fields, files, action):
+        self.modal = "foreign"
+        return self._page(url)
+
+    def r_unassigned(self, url, fields, files, action):
+        self.modal = "unassigned"
+        return self._page(url)
+
+    def r_alternate(self, url, fields, files, action):
+        self.ctx["alternate"] = fields[f"{self._lookup_form()}:hasDocumentoAlternativo"]
+        return self._page(url)
+
+    def r_authority_search(self, url, fields, files, action):
+        return self._reply(
+            url, '<table><tr class="richfaces_suggestionEntry"><td>AUTORIDADE FICTÍCIA</td></tr></table>'
+        )
+
+    def r_authority_pick(self, url, fields, files, action):
+        return self._page(url)
+
     def r_person_private(self, url, fields, files, action):
         self.modal = "pj_cnpj"
         return self._page(url)
 
     def r_person_search(self, url, fields, files, action):
+        if self.modal == "foreign":
+            self.modal = "foreign_found"
+            form = self._lookup_form()
+            self.ctx["entry_name"] = self.server.people[fields[f"{form}:nrPAS"]].name
+            return self._page(url)
         kind = "CPF" if self.modal == "pf_cpf" else "CPJ"
         form = self._lookup_form()
         self.ctx["cpf"] = digits(fields[f"{form}:{form.removesuffix('Form')}_nr{kind}"])
@@ -814,6 +878,23 @@ class FakeSession:
         return self._page(url)
 
     def w_person_confirm(self, url, fields, files, action):
+        if self.modal in ("foreign_found", "unassigned", "authority"):
+            form = self._lookup_form()
+            entry = {key.split(":")[-1]: value for key, value in fields.items() if key.startswith(form + ":")}
+            tax_id = entry.get("nrPAS") or entry.get("nrDocumentoAlternativo")
+            name = (
+                self.ctx.get("entry_name")
+                or entry.get("dsNomeDocAlternativo")
+                or entry.get("dsNomeAlcunha")
+                or entry.get("pessoaAutoridadeSuggest")
+            )
+            key = tax_id or f"entry-{len(self.server.people)}"
+            self.server.people.setdefault(key, Person(name, key))
+            self.ctx.update(
+                cpf=key,
+                entry=entry,
+                entry_doc="PASSAPORTE" if entry.get("nrPAS") else "RG" if tax_id else "",
+            )
         self.modal = "insert_party"
         self.ctx.update(address_tab=False, selection=None, cep=None, suggestions=False)
         return self._page(url)
@@ -836,6 +917,22 @@ class FakeSession:
             f'<table id="formInserirParteProcesso:enderecoUsuario_shifted" onclick="{a4j("act:r_address_tab", "formInserirParteProcesso")}"></table>'
         )
         if edit:
+            party = next(
+                (
+                    part
+                    for pole in (self.draft.active, self.draft.passive, self.draft.others)
+                    for part in pole
+                    if part.get("entry_key") == ctx["cpf"]
+                ),
+                {},
+            )
+            for control, value in party.get("entry", {}).items():
+                name = f"formInserirParteProcesso:{control}"
+                if control in ("comboPaises", "comboTipoDocumentoAlternativo"):
+                    label = "Argentina" if control == "comboPaises" else "RG"
+                    html += f'<select name="{name}">{option_list((label,), selected=label if value == "v0" else None)}</select>'
+                else:
+                    html += f'<input name="{name}" value="{escape(value)}"/>'
             for tab, at in (
                 ("informacoesPessoaisRichTab", "profile"),
                 ("meioContatoRichTab", "contact"),
@@ -869,7 +966,10 @@ class FakeSession:
                 '<input name="formInserirParteProcesso:cadastroPartePessoaEndereconumeroEndereco" value=""/>'
                 '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecocomplemento" value=""/>'
                 '<input type="hidden" name="formInserirParteProcesso:sugCEP_selection" value=""/>'
+                f'<input type="checkbox" name="formInserirParteProcesso:cadastroPartePessoaEnderecoinCorrespondencia"'
+                f"{' checked' if existing.get('correspondencia') else ''}/>"
                 f'<input type="button" name="formInserirParteProcesso:cadastroPartePessoaEnderecobtnGravarEndereco" onclick="{a4j("act:w_address_save", "formInserirParteProcesso")}"/>'
+                f'<input type="button" name="formInserirParteProcesso:cadastroPartePessoaEnderecobtnAtualizarEndereco" onclick="{a4j("act:w_address_update", "formInserirParteProcesso")}"/>'
                 "<script>new RichFaces.Suggestion('formInserirParteProcesso','formInserirParteProcesso:cadastroPartePessoaEnderecoCEP',"
                 "'formInserirParteProcesso:act:r_cep',{'containerId':'cepRegion','onselect':function(suggestion,event)"
                 "{A4J.AJAX.Submit('formInserirParteProcesso',event,{'similarityGroupingId':'act:r_cep_pick'})}})</script>"
@@ -1000,7 +1100,16 @@ class FakeSession:
             if control in fields:
                 person.addresses[-1][key] = fields[control]
         self.ctx["selection"] = len(person.addresses) - 1  # a new address comes marked "Usar no processo"
+        if "formInserirParteProcesso:cadastroPartePessoaEnderecoinCorrespondencia" in fields:
+            person.addresses[-1]["correspondencia"] = True
         self.ctx["cep"] = None
+        return self._page(url)
+
+    def w_address_update(self, url, fields, files, action):
+        person = self.server.people[self.ctx["cpf"]]
+        person.addresses[self.ctx["address_edit"]]["correspondencia"] = (
+            "formInserirParteProcesso:cadastroPartePessoaEnderecoinCorrespondencia" in fields
+        )
         return self._page(url)
 
     def w_address_pick(self, url, fields, files, action):
@@ -1020,6 +1129,10 @@ class FakeSession:
         }
         if pole != "ativo":
             item["role"] = role
+        if "entry" in self.ctx:
+            item.pop("cpf", None)
+            item.pop("cnpj", None)
+            item.update(entry=self.ctx["entry"], entry_key=person.cpf, entry_doc=self.ctx["entry_doc"])
         rows.append(item)
         holder = self.server.certificate_holder
         if holder is not None and pole == "ativo" and not any(p.get("cpf") == holder[1] for p in self.draft.active):

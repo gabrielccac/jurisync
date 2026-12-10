@@ -98,10 +98,23 @@ class Author:
     pole: str = "ativo"
     fields: tuple[tuple[str, bool | str], ...] = ()
     lists: tuple[tuple[str, tuple[dict[str, bool | str], ...]], ...] = ()
+    person_kind: str = ""
+    entry: tuple[tuple[str, bool | str], ...] = ()
+
+    @property
+    def kind(self) -> str:
+        return self.person_kind or ("F" if len(self.tax_id) == 11 else "J")
 
     @property
     def cpf(self) -> str:
-        return self.tax_id if len(self.tax_id) == 11 else ""
+        flags = dict(self.entry)
+        return (
+            self.tax_id
+            if self.kind == "F"
+            and flags.get("parte.brasileiro") is not False
+            and flags.get("parte.nao_individualizada") is not True
+            else ""
+        )
 
 
 @dataclass(frozen=True)
