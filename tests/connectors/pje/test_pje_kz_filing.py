@@ -75,7 +75,7 @@ def test_create_fill_prepares_the_whole_draft_and_never_files(files):
     assert [row["assunto"]["codigo"] for row in draft["subjects"]] == ["14010", "13875"]
     assert [row["principal"] for row in draft["subjects"]] == [True, False]
     author = draft["parties"]["ATIVO"][0]
-    assert author["idTipoParte"] == 2 and author["representantes"] == [{"idPessoa": LAWYER_ID, "status": "A"}]
+    assert author["idTipoParte"] == 2 and author["representantes"] == [portal.lawyer(LAWYER_ID)]
     assert draft["parties"]["PASSIVO"][0]["idPessoa"] == DEFENDANT["id"]
     assert draft["main"]["idTipoDocumento"] == 12
     assert [row["idDocumentoPrincipal"] for row in draft["documents"]] == [7001]
@@ -264,15 +264,17 @@ def test_the_created_id_is_read_from_any_answer_shape(response, expected):
 @pytest.mark.parametrize(
     "change",
     [
-        {"attributes": {"injunction": True}},
-        {"attributes": {"priorities": ("IDOSO",)}},
-        {"attributes": {"secrecy_level": 1}},
-        {"party": {"address": FilingAddress(cep="40020-000", numero="1")}},
+        {"attributes": {"priorities": ("IDOSO", "Idoso")}},
+        {"attributes": {"secrecy_level": 2}},
+        {"party": {"address": FilingAddress(cep="40020", numero="1")}},
         {
             "party": {
                 "representatives": (
                     FilingRepresentative(
                         name="Advogada Fictícia", cpf="111.444.777-35", oab_number="12345", oab_state="BA"
+                    ),
+                    FilingRepresentative(
+                        name="Advogado Fictício", cpf="123.456.789-09", oab_number="4321", oab_state="BA"
                     ),
                 )
             }

@@ -89,6 +89,7 @@ class KzFilingApi:
         self.origin = f"https://{self.config.host}"
         self.timeout = timeout
         self._user: int | None = None
+        self.requests = 0
 
     # -- transport -----------------------------------------------------------------------------------------------
 
@@ -108,6 +109,7 @@ class KzFilingApi:
 
     def _send(self, method: str, url: str, params: dict | None, data: str | None, timeout: float) -> Any:
         call: Callable[..., Any] = getattr(self.session, method.lower())
+        self.requests += 1
         response = call(
             url,
             params=params,
@@ -244,6 +246,13 @@ class KzFilingApi:
             found = found.get("resultado")
         return found if isinstance(found, list) else []
 
+    def lawyer(self, person: int) -> dict:
+        return self.json(f"/pessoas/fisicas/advogados/{person}", label="PJe cadastro OAB") or {}
+
+    def priorities(self, draft: str | None = None) -> list[dict]:
+        params = {"idProcesso": draft} if draft is not None else None
+        return self.json("/dominio/prioridadesprocessuais", params=params, label="PJe prioridades disponíveis") or []
+
     # -- the draft's reads ---------------------------------------------------------------------------------------
 
     def process(self, draft: str) -> dict:
@@ -254,6 +263,12 @@ class KzFilingApi:
 
     def draft_subjects(self, draft: str) -> list[dict]:
         return self.json(f"/processos/id/{draft}/assuntos", label="PJe assuntos do rascunho") or []
+
+    def party_address(self, draft: str, party: int) -> int | None:
+        return self.json(f"/processos/id/{draft}/partes/{party}/enderecos", label="PJe endereço do processo")
+
+    def draft_priorities(self, draft: str) -> list[dict]:
+        return self.json(f"/processos/id/{draft}/prioridades", label="PJe prioridades do rascunho") or []
 
     def documents(self, draft: str) -> list[dict]:
         found = self.json(f"/processos/id/{draft}/documentos", label="PJe documentos", allow=(404,))
@@ -309,6 +324,10 @@ class KzFilingApi:
     def add_lawyers(self, draft: str, parties: list[int], lawyers: list[int]) -> None:
         body = {"idParteProcessuals": parties, "idAdvogados": lawyers}
         self.call("POST", f"/processos/id/{draft}/partes/porParteAdvogados", body=body, label="PJe incluir advogado")
+
+    def add_priority(self, draft: str, priority: dict) -> None:
+        body = {"idProcesso": int(draft), "prioridadeProcessual": priority}
+        self.call("POST", f"/processos/id/{draft}/prioridades/", body=body, label="PJe incluir prioridade")
 
     def save_process(self, process: dict) -> None:
         self.call(

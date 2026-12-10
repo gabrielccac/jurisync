@@ -29,7 +29,8 @@ from jurisync.core.filing import (
     FilingSpec,
     InitialFilingDraft,
 )
-from jurisync.core.filing.models import thaw_json
+from jurisync.core.filing.models import FilingAddress, FilingRepresentative, thaw_json
+from jurisync.core.filing.request import folded, tax_id_problem
 
 PORTALS = frozenset({"trt5-1g"})  # the PJe-JT portals whose drafts this flow writes
 PHASES = ("create_draft", "subjects", "parties", "characteristics", "documents", "verify")
@@ -45,13 +46,14 @@ def digits(value: Any) -> str:
 class Person:
     name: str
     tax_id: str  # digits only
+    address: FilingAddress | None = None
 
 
 @dataclass(frozen=True)
 class Document:
     ref: str  # doc-01 (main), doc-02...
     title: str
-    type_id: int | None  # None for the petition: the portal's own type (PARAMETRO_ID_TIPO_PETICAO_INICIAL)
+    kind: int | str | None  # None for the petition: the portal's own type
     artifact: ArtifactRef
 
 
@@ -70,6 +72,14 @@ class KzPlan:
     main: Document
     attachments: tuple[Document, ...]
     fingerprint: str
+    subject_names: dict[str, str]
+    subject_searches: dict[str, str]
+    roles: dict[str, str]
+    injunction: bool
+    secrecy: bool
+    priorities: tuple[str, ...]
+    lawyer: FilingRepresentative | None
+    register_author: bool
 
 
 def _route_key(value: Any, what: str) -> int | str:
@@ -91,7 +101,11 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
         raise InputError("O preparo de rascunho do PJe-JT só atende o TRT5 1º grau por enquanto.")
     routing = thaw_json(spec.routing)
     subjects = routing.get("assuntos")
-    if not isinstance(subjects, list) or not subjects or not all(digits(code) == str(code) for code in subjects):
+    if (
+        not isinstance(subjects, list)
+        or not subjects
+        or not all(str(code).isascii() and str(code).isdigit() for code in subjects)
+    ):
         raise InputError("routing.assuntos deve ser uma lista de códigos de assunto (só dígitos).")
     if len(set(subjects)) != len(subjects):
         raise InputError("routing.assuntos não pode repetir códigos.")
@@ -103,14 +117,21 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
         raise InputError("O fluxo do PJe-JT espera um reclamado pessoa jurídica, com CNPJ de 14 dígitos.")
     if len(spec.parties) != 2:
         raise InputError("O fluxo do PJe-JT ainda não inclui terceiros nem mais de uma parte por polo.")
-    # Never prepare a draft without something the protocol asked for: what this flow does not fill is refused.
-    if any(party.address is not None or party.representatives for party in spec.parties):
-        raise InputError(
-            "O fluxo do PJe-JT ainda não preenche endereço nem representantes da parte (o advogado é o usuário logado)."
-        )
+    author, defendant = actives[0], passives[0]
+    if defendant.address is not None or defendant.representatives:
+        raise InputError("O fluxo do PJe-JT ainda não seleciona endereço nem representante do polo passivo.")
+    if author.address and tax_id_problem("cep", author.address.cep):
+        raise InputError("parte.endereco.cep: informe um CEP de 8 dígitos.")
+    if len(author.representatives) > 1:
+        raise InputError("representante.tipo: informe até um advogado do reclamante.")
+    lawyer = next(iter(author.representatives), None)
+    if lawyer and tax_id_problem("cpf", lawyer.cpf):
+        raise InputError("representante.cpf: informe um CPF de 11 dígitos.")
     attributes = spec.attributes
-    if attributes.injunction or attributes.priorities or attributes.secrecy_level:
-        raise InputError("O fluxo do PJe-JT ainda não marca tutela/liminar, prioridade nem sigilo.")
+    if attributes.secrecy_level not in (0, 1):
+        raise InputError("processo.segredo_justica: o TRT5 aceita apenas público ou segredo de justiça.")
+    if len(set(map(folded, attributes.priorities))) != len(attributes.priorities):
+        raise InputError("processo.prioridades: não repita prioridades.")
     if spec.attributes.claim_value_cents is None or spec.attributes.claim_value_cents <= 0:
         raise InputError("O valor da causa é obrigatório no PJe-JT.")
     documents = list(spec.documents)
@@ -118,9 +139,13 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
     if main.doc_type != MAIN_TYPE:
         raise InputError("O documento principal do PJe-JT é a petição inicial (doc_type peticao_inicial).")
     supporting = [item for item in documents if item.role == "supporting"]
-    for item in supporting:
-        if not item.doc_type.isdigit():
-            raise InputError("Cada anexo do PJe-JT precisa do tipo de documento numérico do portal.")
+    roles = {key: routing[key] for key in ("papelAtivo", "papelPassivo") if key in routing}
+    names, searches = routing.get("assuntoNomes", {}), routing.get("assuntoBuscas", {})
+    for values in (names, searches):
+        if not isinstance(values, dict) or any(
+            code not in subjects or not isinstance(value, str) or not value.strip() for code, value in values.items()
+        ):
+            raise InputError("processo.assuntos: nome, busca ou código de assunto inválido.")
     return KzPlan(
         portal=spec.portal,
         tenant=spec.tenant,
@@ -128,16 +153,29 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
         judicial_class=_route_key(routing.get("classe"), "classe"),
         subjects=tuple(str(code) for code in subjects),
         digital=bool(routing.get("juizoDigital", False)),
-        author=Person(actives[0].name, digits(actives[0].tax_id)),
-        defendant=Person(passives[0].name, digits(passives[0].tax_id)),
+        author=Person(author.name, digits(author.tax_id), author.address),
+        defendant=Person(defendant.name, digits(defendant.tax_id)),
         claim_value_cents=spec.attributes.claim_value_cents,
         legal_aid=spec.attributes.legal_aid,
         main=Document("doc-01", main.description, None, main.artifact),
         attachments=tuple(
-            Document(f"doc-{index:02d}", item.description, int(item.doc_type), item.artifact)
+            Document(
+                f"doc-{index:02d}",
+                item.description,
+                int(item.doc_type) if item.doc_type.isascii() and item.doc_type.isdigit() else item.doc_type,
+                item.artifact,
+            )
             for index, item in enumerate(supporting, 2)
         ),
         fingerprint=f"kz1:{spec.draft_hash[:24]}",
+        subject_names=names,
+        subject_searches=searches,
+        roles=roles,
+        injunction=attributes.injunction,
+        secrecy=bool(attributes.secrecy_level),
+        priorities=attributes.priorities,
+        lawyer=lawyer,
+        register_author=routing.get("autorJaCadastrado") is not True,
     )
 
 
@@ -171,7 +209,7 @@ def check_payload(payload: Any) -> None:
     _text(author.get("nome"), "autor.nome")
     _text(defendant.get("nome"), "reu.nome")
     claim_cents(payload.get("valorCausa"))
-    for key in ("justicaGratuita", "juizoDigital"):
+    for key in ("justicaGratuita", "juizoDigital", "tutelaLiminar", "segredoJustica"):
         if key in payload and not isinstance(payload[key], bool):
             raise InputError(f"{key} deve ser true ou false.")
     documents = payload.get("documentos")
@@ -186,8 +224,9 @@ def check_payload(payload: Any) -> None:
             raise InputError(f"documentos.anexos[{index}] deve ser um objeto.")
         _text(item.get("arquivo"), f"documentos.anexos[{index}].arquivo")
         _text(item.get("titulo"), f"documentos.anexos[{index}].titulo")
-        if isinstance(item.get("tipo"), bool) or not digits(item.get("tipo")):
-            raise InputError(f"documentos.anexos[{index}].tipo deve ser o ID numérico do tipo de documento.")
+        kind = item.get("tipo")
+        if type(kind) is not int and (not isinstance(kind, str) or not kind.strip()):
+            raise InputError(f"documentos.anexos[{index}].tipo deve ser o nome ou o ID do tipo de documento.")
 
 
 def spec_from_payload(
@@ -214,7 +253,10 @@ def spec_from_payload(
     ]
     items += [
         FilingDocument(
-            role="supporting", doc_type=digits(item["tipo"]), description=item["titulo"].strip(), artifact=stored(item)
+            role="supporting",
+            doc_type=str(item["tipo"]).strip(),
+            description=item["titulo"].strip(),
+            artifact=stored(item),
         )
         for item in documents.get("anexos", [])
     ]
@@ -223,6 +265,11 @@ def spec_from_payload(
         "classe": payload.get("classe"),
         "assuntos": [digits(code) for code in payload.get("assuntos") or []],
         "juizoDigital": bool(payload.get("juizoDigital", False)),
+        **{
+            key: payload[key]
+            for key in ("assuntoNomes", "assuntoBuscas", "papelAtivo", "papelPassivo", "autorJaCadastrado")
+            if key in payload
+        },
     }
     try:
         return InitialFilingDraft(
@@ -237,6 +284,12 @@ def spec_from_payload(
                     person_type="PF",
                     name=payload["autor"]["nome"].strip(),
                     tax_id=digits(payload["autor"]["cpf"]),
+                    address=FilingAddress.model_validate(payload["autor"]["endereco"])
+                    if payload["autor"].get("endereco") is not None
+                    else None,
+                    representatives=tuple(
+                        FilingRepresentative.model_validate(item) for item in payload["autor"].get("representantes", ())
+                    ),
                 ),
                 FilingParty(
                     pole="passive",
@@ -249,6 +302,9 @@ def spec_from_payload(
             attributes=FilingAttributes(
                 claim_value_cents=claim_cents(payload["valorCausa"]),
                 legal_aid=bool(payload.get("justicaGratuita", False)),
+                injunction=payload.get("tutelaLiminar", False),
+                secrecy_level=int(payload.get("segredoJustica", False)),
+                priorities=tuple(payload.get("prioridades", ())),
             ),
             documents=tuple(items),
             routing=routing,

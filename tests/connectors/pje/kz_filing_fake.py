@@ -14,6 +14,15 @@ from urllib.parse import urlsplit
 AUTHOR = {"id": 501, "nome": "Fulana Fictícia de Teste", "cpf": "12345678909"}
 DEFENDANT = {"id": 601, "nome": "EMPRESA FICTÍCIA LTDA", "cnpj": "11222333000100"}
 LAWYER_ID = 777
+LAWYER = {
+    "id": LAWYER_ID,
+    "nome": "Advogada Fictícia",
+    "cpf": "11144477735",
+    "numeroOab": "12345",
+    "ufOab": {"sigla": "BA"},
+}
+PRIORITIES = [{"id": 10, "descricao": "Idoso", "ativo": True}]
+ADDRESS = {"id": 12, "nroCep": "40020-000", "numero": "1", "complemento": "Sala inventada"}
 JURISDICTIONS = [{"id": 43, "descricao": "Salvador"}, {"id": 44, "descricao": "Alagoinhas"}]
 CLASSES = [
     {"id": 535, "codigo": "985", "sigla": "ATOrd", "descricao": "Ação Trabalhista - Rito Ordinário"},
@@ -93,9 +102,13 @@ class FakeKz:
                     "classeJudicial": body["classeJudicial"],
                     "valorDaCausa": None,
                     "justicaGratuita": False,
+                    "tutelaOuLiminar": False,
+                    "segredoDeJustica": False,
+                    "juizoDigital": body["juizoDigital"],
                     # TRT5's read leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
                 },
                 "subjects": [],
+                "priorities": [],
                 "parties": {"ATIVO": [], "PASSIVO": []},
                 "main": None,
                 "documents": [],
@@ -130,9 +143,19 @@ class FakeKz:
         if re.fullmatch(r"/dominio/classesjudiciais/jurisdicao/\d+", path):
             return Response(200, CLASSES)
         if re.fullmatch(r"/dominio/classesjudiciais/\d+/tipospartedospolos", path):
-            return Response(200, {"idTipoPartePoloAtivo": 2, "idTipoPartePoloPassivo": 3})
+            return Response(
+                200,
+                {
+                    "idTipoPartePoloAtivo": 2,
+                    "idTipoPartePoloPassivo": 3,
+                    "descricaoTipoPartePoloAtivo": "RECLAMANTE",
+                    "descricaoTipoPartePoloPassivo": "RECLAMADO",
+                },
+            )
         if path == "/dominio/assuntos":
             return Response(200, SUBJECTS)
+        if path == "/dominio/prioridadesprocessuais":
+            return Response(200, PRIORITIES)
         if path == "/parametros/PARAMETRO_ID_TIPO_PETICAO_INICIAL":
             return Response(200, {"valorVariavel": "12", "ativo": True})
         if path == f"/pessoas/fisicas/cpf/{AUTHOR['cpf']}" and self.author_registered:
@@ -143,8 +166,10 @@ class FakeKz:
             return Response(404, {"codigoErro": "ARQ-013", "mensagem": "API solicitada não existe"})
         if path == "/pessoas/juridicas":
             return Response(200, [DEFENDANT] if params.get("cnpj") == DEFENDANT["cnpj"] else [])
+        if path == f"/pessoas/fisicas/advogados/{LAWYER_ID}":
+            return Response(200, LAWYER)
         if re.fullmatch(r"/pessoas/\d+/enderecos", path):
-            return Response(200, [{"id": 10}, {"id": 12}])
+            return Response(200, [{"id": 10}, ADDRESS])
         if path == "/processos/naoprotocolados":
             wanted = int(params.get("idProcesso", 0))
             rows = [{"id": wanted}] if wanted in self.drafts else []
@@ -159,6 +184,12 @@ class FakeKz:
                 return Response(200, draft["parties"])
             if rest == "/assuntos":
                 return Response(200, draft["subjects"])
+            if rest == "/prioridades":
+                return Response(200, draft["priorities"])
+            address = re.fullmatch(r"/partes/(\d+)/enderecos", rest)
+            if address:
+                party = next(row for rows in draft["parties"].values() for row in rows if row["id"] == int(address[1]))
+                return Response(200, party["idEndereco"])
             if rest == "/documentos":
                 return Response(200, {"resultado": draft["documents"]})
             if rest == "/documentos/minuta/U/metadados":
@@ -201,19 +232,24 @@ class FakeKz:
                 "polo": body["polo"],
                 "idPessoa": body["idPessoa"],
                 "idTipoParte": body["idTipoParte"],
+                "idEndereco": body.get("idEndereco"),
+                "nome": person["nome"],
                 "documento": person.get("cpf") or person.get("cnpj"),
                 "status": "A",
                 "representantes": [],
             }
             if pole == "ATIVO" and self.auto_lawyer:
-                row["representantes"] = [{"idPessoa": LAWYER_ID, "status": "A"}]
+                row["representantes"] = [self.lawyer(LAWYER_ID)]
             draft["parties"][pole].append(row)
             return Response(200, {})
         if rest == "partes/porParteAdvogados":
             for row in draft["parties"]["ATIVO"]:
                 if row["id"] in body["idParteProcessuals"]:
-                    row["representantes"] += [{"idPessoa": item, "status": "A"} for item in body["idAdvogados"]]
+                    row["representantes"] += [self.lawyer(item) for item in body["idAdvogados"]]
             return Response(200, {})
+        if rest == "prioridades/":
+            draft["priorities"].append(body)
+            return Response(200, body)
         if rest == "documentos/minuta/U/metadados":
             assert body["persistirPDF"] is True and body["tipoArquivo"] == "PDF"
             if "idTipo" not in body or not isinstance(body.get("tipo"), str) or not body.get("estruturaDocumento"):
@@ -241,6 +277,10 @@ class FakeKz:
             draft["documents"].append(row)
             return Response(200, row)
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
+
+    @staticmethod
+    def lawyer(person: int) -> dict:
+        return {"idPessoa": person, "status": "A", "tipo": "ADVOGADO", "cpf": LAWYER["cpf"], "nome": LAWYER["nome"]}
 
 
 class FakeCookies(dict):
