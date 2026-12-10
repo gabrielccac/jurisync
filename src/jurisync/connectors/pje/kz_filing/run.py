@@ -33,9 +33,10 @@ from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbi
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES, KzFilingAdapter, folded
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
+from jurisync.connectors.pje.kz_filing.catalog import DEFAULT_PORTAL, PORTALS
 from jurisync.connectors.pje.kz_filing.generic import load_request
 from jurisync.connectors.pje.kz_filing.paths import BINDINGS, PathFields
-from jurisync.connectors.pje.kz_filing.plan import PORTALS, check_payload, plan_from_spec, spec_from_payload
+from jurisync.connectors.pje.kz_filing.plan import check_payload, plan_from_spec, spec_from_payload
 from jurisync.core import credentials, errors, file_lock
 from jurisync.core.errors import InputError, JurisyncError, NotFound
 from jurisync.core.filing import ArtifactRef
@@ -237,9 +238,11 @@ def delete(run_dir: str | None, draft_id: str | None, portal: str | None, *, log
     if not draft:
         raise InputError("Informe --draft-id ou uma --run-dir com rascunho criado.")
     if key not in PORTALS:
-        raise InputError("A exclusão de rascunhos do PJe-JT só atende o TRT5 1º grau (trt5-1g).")
+        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
     if checkpoint.get("tenant") not in (None, _tenant()):
         raise InputError("O rascunho pertence a outro escritório.")
+    if portal and checkpoint.get("portal") not in (None, portal):
+        raise InputError("O --portal não corresponde ao rascunho desta execução.")
     if checkpoint.get("draftId") and draft_id and str(draft_id) != str(checkpoint["draftId"]):
         raise InputError("O --draft-id não é o rascunho desta execução.")
     with _session(str(key), login) as session:
@@ -261,9 +264,9 @@ def options(
     offset: int = 0,
 ):
     """Read-only lists to write a payload: jurisdictions; with one, its classes; with both, the subjects."""
-    key = portal or "trt5-1g"
+    key = portal or DEFAULT_PORTAL
     if key not in PORTALS:
-        raise InputError("O preparo de rascunho do PJe-JT só atende o TRT5 1º grau (trt5-1g).")
+        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
     if (judicial_class and not jurisdiction) or (search is not None and not judicial_class):
         raise InputError("Informe a jurisdição para consultar classes e a classe para buscar assuntos.")
     if offset < 0:
@@ -354,9 +357,9 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
             bind = BINDINGS.get(args.field)
             if bind is None or bind.domain is None:
                 raise InputError("O campo informado não tem um domínio consultável por --field.")
-            key = args.portal or "trt5-1g"
+            key = args.portal or DEFAULT_PORTAL
             if key not in PORTALS:
-                raise InputError("Informe o TRT5 1º grau para consultar este domínio.")
+                raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
             with _session(key, login) as session:
                 engine = PathFields(KzFilingApi(session, key))
                 row: dict[str, Any] = {}
@@ -376,19 +379,23 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
                 result["proximoOffset"] = args.offset + len(page)
             return result
         draft_id = args.draft_id
+        portal = args.portal
         if args.run_dir:
             checkpoint = _read_checkpoint(Path(args.run_dir) / CHECKPOINT) or {}
+            portal = portal or checkpoint.get("portal")
             if (
                 not checkpoint.get("draftId")
+                or not isinstance(portal, str)
+                or portal not in PORTALS
                 or checkpoint.get("tenant") != _tenant()
-                or checkpoint.get("portal") != (args.portal or "trt5-1g")
+                or checkpoint.get("portal") != portal
                 or draft_id
                 and str(checkpoint["draftId"]) != draft_id
             ):
                 raise InputError("A execução informada não tem um rascunho deste portal e escritório.")
             draft_id = str(checkpoint["draftId"])
         return options(
-            args.portal,
+            portal,
             args.jurisdicao,
             args.classe,
             args.search,

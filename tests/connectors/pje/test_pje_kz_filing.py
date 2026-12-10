@@ -213,6 +213,8 @@ def test_delete_refuses_another_portal_and_a_foreign_draft_id(files):
     kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
     with pytest.raises(InputError):
         kz_run.delete(None, "123", "trt2-1g", login=login_of(portal))
+    with pytest.raises(InputError, match="--portal"):
+        kz_run.delete(str(files / "run"), None, "trt1-1g", login=lambda _: pytest.fail("delete fez login"))
     with pytest.raises(InputError):
         kz_run.delete(str(files / "run"), "123", None, login=login_of(portal))
     assert DRAFT_ID in portal.drafts
@@ -222,6 +224,7 @@ def test_delete_refuses_another_portal_and_a_foreign_draft_id(files):
     "changes",
     [
         {"portal": "trt2-1g"},
+        {"portal": ["trt5-1g"]},
         {"valorCausa": 1000},
         {"valorCausa": "1000"},
         {"autor": {"nome": "X", "cpf": "123"}},

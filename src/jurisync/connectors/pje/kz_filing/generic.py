@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from jurisync.connectors.pje.kz_filing.catalog import build_catalog
+from jurisync.connectors.pje.kz_filing.catalog import DEFAULT_PORTAL, build_catalog
 from jurisync.connectors.pje.kz_filing.paths import (
     ADDRESS,
     AUTHORITY,
@@ -296,7 +296,9 @@ def _convert(request: FilingRequest) -> dict[str, Any]:
 
 
 def to_payload(data: Any) -> dict[str, Any]:
-    problems = check_request(build_catalog(), data)
+    portal = data.get("portal") if isinstance(data, dict) else getattr(data, "portal", None)
+    catalog = build_catalog(portal if isinstance(portal, str) and portal else DEFAULT_PORTAL)
+    problems = check_request(catalog, data)
     if problems:
         raise InputError(" | ".join(problems))
     payload = _convert(parse_request(data))

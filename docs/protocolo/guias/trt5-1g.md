@@ -11,9 +11,10 @@ Use `validate --request PEDIDO` para validar sem sessão,
 `verify --request PEDIDO --run DIR` para reler o rascunho.
 
 A classe define os papéis dos polos. Use `options` para consultar os papéis e copiar os rótulos.
-Os tipos de anexo vêm da minuta de um rascunho já existente. A consulta apenas lê esse rascunho.
+O domínio geral de documentos retornou 681 tipos.
+Os tipos de anexo aceitos vêm dos parâmetros da minuta de um rascunho já existente.
 Informe o valor da causa como texto em reais, maior que zero.
-Os totais de classes e assuntos referem-se ao recorte Salvador e Rito Ordinário, respectivamente.
+Os totais de classes e assuntos referem-se ao recorte Salvador e Rito Ordinário.
 A conferência de classe, assunto, papel e cadastros usa a API do PJe antes da criação do rascunho.
 Informe os advogados por CPF, nome, número e UF da OAB. Sem lista, o polo ativo usa o advogado da sessão.
 Use objetos `contato`, `documento_identificacao` e `outro_nome` dentro da parte.
@@ -172,17 +173,17 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.data_nascimento` | Data de nascimento | date |  |  |  | bloqueado: Na PF já cadastrada, a tela exige perfil de administrador para editar dataNascimento. |
 | `parte.data_nascimento_sem_cpf` | Data de nascimento no cadastro sem CPF | date |  | `parte.sem_cpf` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
 | `parte.data_obito` | Data de óbito | date |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `dataObito`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
-| `parte.escolaridade` | Escolaridade | choice |  |  | consulte `kz_filing options --field parte.escolaridade` (`GET /escolaridades`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `escolaridade`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
-| `parte.estado_civil` | Estado civil | choice |  |  | consulte `kz_filing options --field parte.estado_civil` (`GET /estadoscivis`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `estadoCivil`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.escolaridade` | Escolaridade | choice |  |  | consulte `kz_filing options --portal trt5-1g --field parte.escolaridade` (`GET /escolaridades`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `escolaridade`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.estado_civil` | Estado civil | choice |  |  | consulte `kz_filing options --portal trt5-1g --field parte.estado_civil` (`GET /estadoscivis`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `estadoCivil`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 | `parte.sexo` | Sexo | choice |  |  | consulte formulário do PJe-JT | bloqueado: O formulário de dados da pessoa física fixa disabled=true no seletor codigoSexo. |
-| `parte.etnia` | Raça ou etnia | choice |  |  | consulte `kz_filing options --field parte.etnia` (`GET /etnias`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `etnia`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.etnia` | Raça ou etnia | choice |  |  | consulte `kz_filing options --portal trt5-1g --field parte.etnia` (`GET /etnias`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `etnia`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 | `parte.etnia_indigena` | Povo, comunidade ou etnia | lookup |  | `parte.etnia` |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `povoComunidadeEtnia`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
-| `parte.profissao` | Profissão | text |  |  | consulte `kz_filing options --field parte.profissao` (`GET /profissoes`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `profissao`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
-| `parte.nacionalidade` | Nacionalidade | choice |  |  | 246 opções, consulte `kz_filing options --field parte.nacionalidade` (`GET /paises`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `paisNascimento`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
-| `parte.uf_nascimento` | UF de nascimento | choice |  |  | consulte `kz_filing options --field parte.uf_nascimento` (`GET /estados`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `ufNascimento`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
-| `parte.municipio_nascimento` | Naturalidade | lookup |  | `parte.uf_nascimento` | consulte `kz_filing options --field parte.municipio_nascimento` (`GET /estados/{ufNascimento.id}/municipios`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `naturalidade`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.profissao` | Profissão | text |  |  | consulte `kz_filing options --portal trt5-1g --field parte.profissao` (`GET /profissoes`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `profissao`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.nacionalidade` | Nacionalidade | choice |  |  | 246 opções, consulte `kz_filing options --portal trt5-1g --field parte.nacionalidade` (`GET /paises`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `paisNascimento`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.uf_nascimento` | UF de nascimento | choice |  |  | consulte `kz_filing options --portal trt5-1g --field parte.uf_nascimento` (`GET /estados`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `ufNascimento`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.municipio_nascimento` | Naturalidade | lookup |  | `parte.uf_nascimento` | consulte `kz_filing options --portal trt5-1g --field parte.municipio_nascimento` (`GET /estados/{ufNascimento.id}/municipios`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `naturalidade`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 | `parte.passaporte` | Passaporte | text |  | `parte.brasileiro` |  | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
-| `parte.pais_passaporte` | País emissor do passaporte | choice |  | `parte.passaporte` | até 246 opções, consulte `kz_filing options --field parte.pais_passaporte` (`GET /paises`) | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
+| `parte.pais_passaporte` | País emissor do passaporte | choice |  | `parte.passaporte` | até 246 opções, consulte `kz_filing options --portal trt5-1g --field parte.pais_passaporte` (`GET /paises`) | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
 
 ## Parte: pessoa jurídica
 
@@ -197,17 +198,17 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.data_abertura_sem_cnpj` | Data de abertura no cadastro sem CNPJ | date |  | `parte.sem_cnpj` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
 | `parte.data_encerramento` | Data de encerramento de atividade | date |  |  |  | bloqueado: O formulário de PJ exige ehAdministrador para editar dataFimAtividade. |
 | `parte.situacao_cadastral` | Situação cadastral | choice |  |  | consulte formulário do PJe-JT | do portal, somente leitura: GET /pessoas/juridicas traz situacaoCnpjReceitaFederal. O resumo exibe o valor da Receita. |
-| `parte.atividade_economica` | Atividade econômica | lookup |  |  | consulte `kz_filing options --field parte.atividade_economica` (`GET /dominio/atividadeseconomicas`) | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `processoJT.atividade`. |
+| `parte.atividade_economica` | Atividade econômica | lookup |  |  | consulte `kz_filing options --portal trt5-1g --field parte.atividade_economica` (`GET /dominio/atividadeseconomicas`) | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `processoJT.atividade`. |
 | `parte.ramo_atividade` | Ramo de atividade | lookup |  |  | 2366 opções | do portal, somente leitura: O cadastro exibe dsRamoAtividade e codigoRamoAtividade obtidos pelo CNPJ. |
 
 ## Parte: endereços
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.endereco.pais` | País | choice |  |  | 246 opções, consulte `kz_filing options --field parte.endereco.pais` (`GET /paises`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `pais`. |
+| `parte.endereco.pais` | País | choice |  |  | 246 opções, consulte `kz_filing options --portal trt5-1g --field parte.endereco.pais` (`GET /paises`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `pais`. |
 | `parte.endereco.cep` | CEP | cep |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `nroCep`. |
-| `parte.endereco.uf` | Estado | choice |  | `parte.endereco.pais` | até 28 opções, consulte `kz_filing options --field parte.endereco.uf` (`GET /estados`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `estado`. |
-| `parte.endereco.cidade` | Município | lookup |  | `parte.endereco.uf` | consulte `kz_filing options --field parte.endereco.cidade` (`GET /estados/{estado.id}/municipios`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `municipio`. |
+| `parte.endereco.uf` | Estado | choice |  | `parte.endereco.pais` | até 28 opções, consulte `kz_filing options --portal trt5-1g --field parte.endereco.uf` (`GET /estados`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `estado`. |
+| `parte.endereco.cidade` | Município | lookup |  | `parte.endereco.uf` | consulte `kz_filing options --portal trt5-1g --field parte.endereco.cidade` (`GET /estados/{estado.id}/municipios`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `municipio`. |
 | `parte.endereco.bairro` | Bairro | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `bairro`. |
 | `parte.endereco.logradouro` | Logradouro | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `logradouro`. |
 | `parte.endereco.numero` | Número | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `numero`. |
@@ -233,11 +234,11 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `parte.documento_identificacao.outro` | Possui outro documento de identificação | boolean |  |  |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
-| `parte.documento_identificacao.tipo` | Tipo de documento de identificação | choice |  |  | consulte `kz_filing options --field parte.documento_identificacao.tipo` (`GET /tiposdocumentosidentificacao`) | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `tipo`. |
+| `parte.documento_identificacao.tipo` | Tipo de documento de identificação | choice |  |  | consulte `kz_filing options --portal trt5-1g --field parte.documento_identificacao.tipo` (`GET /tiposdocumentosidentificacao`) | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `tipo`. |
 | `parte.documento_identificacao.numero` | Número do documento de identificação | text |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `numero`. |
 | `parte.documento_identificacao.nome` | Nome no documento | text |  | `parte.documento_identificacao.outro` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
 | `parte.documento_identificacao.orgao_expedidor` | Órgão expedidor | text |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `orgaoExpedidor`. |
-| `parte.documento_identificacao.uf` | UF expedidora | choice |  |  | 28 opções, consulte `kz_filing options --field parte.documento_identificacao.uf` (`GET /estados`) | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `ufExpedidor`. |
+| `parte.documento_identificacao.uf` | UF expedidora | choice |  |  | 28 opções, consulte `kz_filing options --portal trt5-1g --field parte.documento_identificacao.uf` (`GET /estados`) | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `ufExpedidor`. |
 | `parte.documento_identificacao.data_expedicao` | Data de expedição | date |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `dataDeExpedicao`. |
 | `parte.documento_identificacao.falso` | Documento utilizado falsamente | boolean |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `usadoFalsamente`. |
 
@@ -246,7 +247,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `parte.outro_nome.nome` | Outro nome | text |  |  |  | preenche e confere: `POST /pessoas/{person}/nomesalternativos`, releitura em `GET /pessoas/{person}/nomesalternativos`, caminho `nomeAlternativo`. |
-| `parte.registro_complementar` | Registro complementar | text |  |  | consulte `kz_filing options --field parte.registro_complementar` (`GET /pessoasfisicasregistroscomplementares`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `registroComplementar`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.registro_complementar` | Registro complementar | text |  |  | consulte `kz_filing options --portal trt5-1g --field parte.registro_complementar` (`GET /pessoasfisicasregistroscomplementares`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `registroComplementar`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 
 ## Representantes (advogados e outros)
 

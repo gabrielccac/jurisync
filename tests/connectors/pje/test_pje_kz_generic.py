@@ -1,4 +1,4 @@
-"""Pedido genérico, opções e releituras do TRT5 contra a API fictícia."""
+"""Pedido genérico, opções e releituras do PJe-JT contra a API fictícia."""
 
 import json
 import re
@@ -10,7 +10,18 @@ from jurisync.connectors.pje.kz_filing import catalog, generic, run
 from jurisync.core.errors import InputError
 from jurisync.core.filing import FilingNeedsHuman
 from tests.connectors.pje.filing_support import pdf
-from tests.connectors.pje.kz_filing_fake import ADDRESS, AUTHOR, AUTHORITY, DEFENDANT, DRAFT_ID, LAWYER, FakeKz
+from tests.connectors.pje.kz_filing_fake import (
+    ADDRESS,
+    AUTHOR,
+    AUTHORITY,
+    DEFENDANT,
+    DRAFT_ID,
+    JURISDICTIONS,
+    LAWYER,
+    FakeKz,
+)
+
+PORTALS = ("trt1-1g", "trt5-1g", "trt10-1g", "trt20-1g")
 
 
 @pytest.fixture(name="files")
@@ -80,9 +91,10 @@ def args(stage, payload, folder):
     return run.parser().parse_args([stage, "--request", str(path), "--run", str(folder / "run")])
 
 
-def test_inventory_only_contains_classified_controls_and_public_metadata(monkeypatch):
-    inventory = catalog.observed()
-    assert not re.search(r"\d{7,}", catalog.OBSERVED.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("portal", PORTALS)
+def test_inventory_only_contains_classified_controls_and_public_metadata(monkeypatch, portal):
+    inventory = catalog.observed(portal)
+    assert not re.search(r"\d{7,}", (catalog.OBSERVED / f"{portal}.json").read_text(encoding="utf-8"))
     for control in inventory["controls"]:
         assert set(control) <= {
             "screen",
@@ -95,7 +107,7 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
             "options",
         }
         assert len(control.get("options", [])) <= 40
-    classification = catalog.build_catalog()
+    classification = catalog.build_catalog(portal)
     assert set(catalog.FIELD_IDS.values()) == {field.id for field in classification.fields}
     assert len(classification.fields) == 99
     assert all(
@@ -103,16 +115,20 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
     )
     controls = inventory["controls"]
     controls.append({**controls[0], "control": "campoNovo"})
-    monkeypatch.setattr(catalog, "observed", lambda: inventory)
+    monkeypatch.setattr(catalog, "observed", lambda _: inventory)
     with pytest.raises(ValueError, match="divergem"):
-        catalog.build_catalog()
+        catalog.build_catalog(portal)
 
 
-def test_committed_guide_is_generated_and_its_example_validates():
-    guide_path = Path(__file__).resolve().parents[3] / "docs" / "protocolo" / "guias" / "trt5-1g.md"
+@pytest.mark.parametrize("portal", PORTALS)
+def test_committed_guide_is_generated_and_its_example_validates(portal):
+    guide_path = Path(__file__).resolve().parents[3] / "docs" / "protocolo" / "guias" / f"{portal}.md"
     guide = guide_path.read_text(encoding="utf-8")
-    assert guide == catalog.guide()
-    assert generic.to_payload(json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0]))
+    assert guide == catalog.guide(portal)
+    assert f"kz_filing options --portal {portal}" in guide
+    payload = generic.to_payload(json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0]))
+    assert payload["portal"] == portal
+    assert payload["jurisdicao"] == catalog.observed(portal)["capital"]
 
 
 def test_validate_refuses_unsupported_fields_without_logging_in(files):
@@ -124,11 +140,17 @@ def test_validate_refuses_unsupported_fields_without_logging_in(files):
         run.run_stage("validate", args("validate", data, files), login=lambda _: pytest.fail("validate fez login"))
 
 
-def test_generic_fill_verify_and_live_options_through_fake(files):
+@pytest.mark.parametrize("key", PORTALS)
+def test_generic_fill_verify_and_live_options_through_fake(files, monkeypatch, key):
     data = request()
+    jurisdiction = catalog.observed(key)["capital"]
+    data["portal"] = key
+    data["processo"]["jurisdicao"] = jurisdiction
+    monkeypatch.setitem(JURISDICTIONS[0], "descricao", jurisdiction)
     portal = FakeKz(auto_lawyer=True)
 
-    def login(_):
+    def login(chosen):
+        assert chosen == key
         return portal.session()
 
     assert run.run_stage("validate", args("validate", data, files), login=login)["ok"]
@@ -138,7 +160,10 @@ def test_generic_fill_verify_and_live_options_through_fake(files):
     writes = portal.writes()
     assert not any("assinatura" in path or "protocolo" in path for _, path in writes)
     assert not any("/pessoas/" in path or "porParteAdvogados" in path for _, path in writes)
-    opts = run.options("trt5-1g", "Salvador", "ATOrd", "dano", draft_id=str(DRAFT_ID), login=login)
+    options = run.parser().parse_args(
+        ["options", "--run", str(files / "run"), "--jurisdicao", jurisdiction, "--classe", "ATOrd", "--assunto", "dano"]
+    )
+    opts = run.run_stage("options", options, login=login)
     assert opts["assuntos"][0]["nome"] == "Indenização por Dano Moral"
     assert opts["tiposAnexo"] == [{"id": 52, "nome": "Procuração"}]
     assert opts["prioridades"] == ["Idoso"]

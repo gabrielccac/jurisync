@@ -1,4 +1,4 @@
-"""Catálogo de autuação do TRT5 a partir do inventário sanitizado do PJe-JT."""
+"""Catálogos de autuação a partir dos inventários sanitizados do PJe-JT."""
 
 import json
 from pathlib import Path
@@ -16,10 +16,12 @@ from jurisync.connectors.pje.kz_filing.paths import (
     REGISTRATION,
     REGISTRATION_REASON,
 )
+from jurisync.core.errors import InputError
 from jurisync.core.filing.catalog import CatalogField, PortalCatalog, render_guide
 
-PORTAL = "trt5-1g"
-OBSERVED = Path(__file__).with_name("observed") / f"{PORTAL}.json"
+DEFAULT_PORTAL = "trt5-1g"
+OBSERVED = Path(__file__).with_name("observed")
+PORTALS = frozenset(path.stem for path in OBSERVED.glob("*.json"))
 
 FIELD_IDS = {
     "processo#jurisdicao": "processo.jurisdicao",
@@ -215,14 +217,14 @@ DEPENDENCIES = {
     "documento.texto_editor": ("documento.formato_principal",),
 }
 OPTION_SOURCES = {
-    "processo.jurisdicao": "`kz_filing options --portal trt5-1g`",
-    "processo.classe": "`kz_filing options --portal trt5-1g --jurisdicao J`",
-    "processo.assuntos": "`kz_filing options --portal trt5-1g --jurisdicao J --classe C --assunto BUSCA`",
-    "processo.prioridades": "`kz_filing options --portal trt5-1g`",
-    "parte.papel_polo_ativo": "`kz_filing options --portal trt5-1g --jurisdicao J --classe C`",
-    "parte.papel_polo_passivo": "`kz_filing options --portal trt5-1g --jurisdicao J --classe C`",
-    "parte.papel_outros": "`kz_filing options --portal trt5-1g --jurisdicao J --classe C`",
-    "documento.tipo": "`kz_filing options --portal trt5-1g --draft-id ID` (rascunho existente)",
+    "processo.jurisdicao": "`{command}`",
+    "processo.classe": "`{command} --jurisdicao J`",
+    "processo.assuntos": "`{command} --jurisdicao J --classe C --assunto BUSCA`",
+    "processo.prioridades": "`{command}`",
+    "parte.papel_polo_ativo": "`{command} --jurisdicao J --classe C`",
+    "parte.papel_polo_passivo": "`{command} --jurisdicao J --classe C`",
+    "parte.papel_outros": "`{command} --jurisdicao J --classe C`",
+    "documento.tipo": "`{command} --draft-id ID` (rascunho existente)",
 }
 FIXED_OPTIONS = {
     "parte.esfera_governamental": tuple(GOVERNMENT_SPHERES),
@@ -235,24 +237,28 @@ def control_key(control: dict[str, Any]) -> str:
     return f"{control['screen']}#{control['control']}"
 
 
-def observed() -> dict[str, Any]:
-    return json.loads(OBSERVED.read_text(encoding="utf-8"))
+def observed(portal: str = DEFAULT_PORTAL) -> dict[str, Any]:
+    if portal not in PORTALS:
+        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
+    return json.loads((OBSERVED / f"{portal}.json").read_text(encoding="utf-8"))
 
 
-def build_catalog() -> PortalCatalog:
-    inventory = observed()
+def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
+    inventory = observed(portal)
     keys = [control_key(control) for control in inventory["controls"]]
-    if set(keys) != FIELD_IDS.keys() or len(set(keys)) != len(keys):
-        raise ValueError("O inventário e a classificação dos controles do TRT5 divergem.")
+    if inventory["portal"] != portal or set(keys) != FIELD_IDS.keys() or len(set(keys)) != len(keys):
+        raise ValueError(f"O inventário e a classificação dos controles de {portal} divergem.")
+    command = f"kz_filing options --portal {portal}"
     fields = []
     for key, control in zip(keys, inventory["controls"], strict=True):
         field_id = FIELD_IDS[key]
         kind = control["kind"]
         options = FIXED_OPTIONS.get(field_id, tuple(control.get("options", ())))
         binding = BINDINGS.get(field_id)
-        source = OPTION_SOURCES.get(field_id)
+        template = OPTION_SOURCES.get(field_id)
+        source = template.format(command=command) if template else None
         if binding and binding.domain:
-            source = f"`kz_filing options --field {field_id}` (`GET {binding.domain.path}`)"
+            source = f"`{command} --field {field_id}` (`GET {binding.domain.path}`)"
         if not source and not options and kind in ("choice", "multi_choice"):
             source = "formulário do PJe-JT"
         if field_id in READ_ONLY_FIELDS:
@@ -288,7 +294,7 @@ def build_catalog() -> PortalCatalog:
         elif field_id in PARTIAL:
             status, note = "parcial", PARTIAL[field_id]
         else:
-            raise ValueError(f"Controle sem classificação no catálogo do TRT5: {field_id}.")
+            raise ValueError(f"Controle sem classificação no catálogo de {portal}: {field_id}.")
         fields.append(
             CatalogField(
                 id=field_id,
@@ -319,7 +325,7 @@ def build_catalog() -> PortalCatalog:
             )
         )
     return PortalCatalog(
-        portal=PORTAL,
+        portal=portal,
         family="pje-jt-kz",
         source=inventory["source"],
         fields=tuple(fields),
@@ -331,9 +337,10 @@ def build_catalog() -> PortalCatalog:
             "`verify --request PEDIDO --run DIR` para reler o rascunho.",
             "",
             "A classe define os papéis dos polos. Use `options` para consultar os papéis e copiar os rótulos.",
-            "Os tipos de anexo vêm da minuta de um rascunho já existente. A consulta apenas lê esse rascunho.",
+            f"O domínio geral de documentos retornou {inventory['documentos_dominio']} tipos.",
+            "Os tipos de anexo aceitos vêm dos parâmetros da minuta de um rascunho já existente.",
             "Informe o valor da causa como texto em reais, maior que zero.",
-            "Os totais de classes e assuntos referem-se ao recorte Salvador e Rito Ordinário, respectivamente.",
+            f"Os totais de classes e assuntos referem-se ao recorte {inventory['capital']} e Rito Ordinário.",
             "A conferência de classe, assunto, papel e cadastros usa a API do PJe antes da criação do rascunho.",
             "Informe os advogados por CPF, nome, número e UF da OAB. Sem lista, o polo ativo usa o advogado da sessão.",
             "Use objetos `contato`, `documento_identificacao` e `outro_nome` dentro da parte.",
@@ -346,15 +353,16 @@ def build_catalog() -> PortalCatalog:
     )
 
 
-def guide() -> str:
+def guide(portal: str = DEFAULT_PORTAL) -> str:
+    inventory = observed(portal)
     return render_guide(
-        build_catalog(),
-        subject_options_command="kz_filing options --portal trt5-1g --jurisdicao J --classe C --assunto BUSCA",
+        build_catalog(portal),
+        subject_options_command=f"kz_filing options --portal {portal} --jurisdicao J --classe C --assunto BUSCA",
         example={
-            "portal": PORTAL,
+            "portal": portal,
             "processo": {
-                "jurisdicao": "Salvador",
-                "classe": "Ação Trabalhista - Rito Ordinário",
+                "jurisdicao": inventory["capital"],
+                "classe": inventory["classe_recorte"],
                 "assuntos": [{"codigo": "00000", "busca": "texto da busca", "nome": "NOME QUE O PORTAL MOSTRA"}],
                 "valor_causa": "1.000,00",
                 "justica_gratuita": True,

@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jurisync import portals
+from jurisync.connectors.pje.kz_filing.catalog import PORTALS
 from jurisync.connectors.pje.kz_filing.paths import BINDINGS, DISABILITY_OPTIONS, NO_TAX_ID, REGISTRATION_REASON
 from jurisync.core.errors import InputError
 from jurisync.core.filing import (
@@ -33,7 +35,6 @@ from jurisync.core.filing import (
 from jurisync.core.filing.models import FilingAddress, FilingRepresentative, thaw_json
 from jurisync.core.filing.request import folded, tax_id_problem
 
-PORTALS = frozenset({"trt5-1g"})  # the PJe-JT portals whose drafts this flow writes
 PHASES = ("create_draft", "subjects", "parties", "characteristics", "documents", "verify")
 MAIN_TYPE = "peticao_inicial"
 CLAIM_VALUE = re.compile(r"^\d{1,3}(?:\.?\d{3})*,\d{2}$")
@@ -140,7 +141,7 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
     if not isinstance(spec, InitialFilingDraft):
         raise InputError("O fluxo do PJe-JT só prepara petições iniciais.")
     if spec.portal not in PORTALS:
-        raise InputError("O preparo de rascunho do PJe-JT só atende o TRT5 1º grau por enquanto.")
+        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
     routing = thaw_json(spec.routing)
     check_fields(routing.get("camposKz", {}))
     subjects = routing.get("assuntos")
@@ -170,7 +171,7 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
             raise InputError("representante.cpf: informe CPFs distintos de 11 dígitos por parte.")
     attributes = spec.attributes
     if attributes.secrecy_level not in (0, 1):
-        raise InputError("processo.segredo_justica: o TRT5 aceita apenas público ou segredo de justiça.")
+        raise InputError("processo.segredo_justica: use público ou segredo de justiça.")
     if len(set(map(folded, attributes.priorities))) != len(attributes.priorities):
         raise InputError("processo.prioridades: não repita prioridades.")
     if spec.attributes.claim_value_cents is None or spec.attributes.claim_value_cents <= 0:
@@ -248,8 +249,8 @@ def check_payload(payload: Any) -> None:
     """Every rule that needs no file and no network, before any login."""
     if not isinstance(payload, dict):
         raise InputError("O payload deve ser um objeto JSON.")
-    if payload.get("portal") not in PORTALS:
-        raise InputError("O preparo de rascunho do PJe-JT só atende o TRT5 1º grau (trt5-1g) por enquanto.")
+    if not isinstance(portal := payload.get("portal"), str) or portal not in PORTALS:
+        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
     author, defendant = payload.get("autor"), payload.get("reu")
     if "camposKz" not in payload:
         if not isinstance(author, dict) or len(digits(author.get("cpf"))) != 11:
@@ -421,7 +422,7 @@ def spec_from_payload(
             tenant=tenant,
             user=user,
             portal=payload["portal"],
-            court="TRT5",
+            court=portals.pje(payload["portal"]).tribunal,
             parties=(
                 party(payload["autor"], "active", "RECLAMANTE"),
                 party(payload["reu"], "passive", "RECLAMADO"),

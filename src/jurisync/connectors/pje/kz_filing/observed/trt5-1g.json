@@ -1,6 +1,9 @@
 {
   "portal": "trt5-1g",
   "source": "API do TRT5 1º grau e módulo de autuação do pjekz (10/12/2026), com releituras de rascunho de teste",
+  "capital": "Salvador",
+  "classe_recorte": "Ação Trabalhista - Rito Ordinário",
+  "documentos_dominio": 681,
   "controls": [
     {
       "screen": "processo",
