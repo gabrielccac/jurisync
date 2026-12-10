@@ -35,6 +35,7 @@ from tests.connectors.pje.filing_support import (
     run_to_end,
     runner_for,
 )
+from tests.connectors.pje.pje_draft_fake import AREAS, CLASSES, JURISDICTIONS
 
 
 def listed_drafts(server, count):
@@ -42,6 +43,8 @@ def listed_drafts(server, count):
     for _ in range(count):
         draft = server.new_draft()
         draft.active.append({"kind": "author", "name": AUTHOR, "cpf": AUTHOR_CPF, "address": None})
+        # Every draft PJe lists was created with a classification, which its editor shows.
+        draft.classification = {"area": AREAS[0], "jurisdiction": JURISDICTIONS[0], "judicialClass": CLASSES[0]}
         drafts.append(draft)
     return drafts
 
@@ -97,6 +100,29 @@ def test_trf1_confirms_deletion_with_an_editorless_link_and_a_second_search():
     assert original.filter == proof.filter == ("", masked_cpf(AUTHOR_CPF))
 
 
+def test_trf1_confirms_deletion_when_the_link_shows_an_empty_editor_and_a_second_search_lacks_it(artifacts):
+    """TRF1 1G (live runs, 12/2026): the removed draft's link renders the editor's tabs without the draft's number."""
+    portal = "trf1-1g"
+    server = make_server(portals.pje(portal))
+    [draft] = listed_drafts(server, 1)
+
+    def fresh(_):
+        proof = server.session()
+        proof._draft_page = lambda: '<div id="tabPanel:_form"><table id="tabPartes_shifted"></table></div>'
+        return nullcontext(proof)
+
+    adapter = PjeFilingAdapter(
+        portals.pje(portal),
+        lambda _: nullcontext(server.session()),
+        StoredArtifacts(artifacts),
+        sleep=lambda _: None,
+        fresh_sessions=fresh,
+    )
+    adapter.delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert server.removed == [draft.id]
+    assert len(server.sessions) == 2
+
+
 def test_trf5_still_requires_an_error_page_after_a_complete_search(server, artifacts, caplog):
     server.removed_draft_shell = True
     [draft] = listed_drafts(server, 1)
@@ -126,7 +152,8 @@ def test_trf1_refuses_confirmation_if_the_editor_or_a_search_still_shows_the_dra
             server.pending_row_override = None
         proof = server.session()
         if draft_visible_in == "editor tabs":
-            proof._draft_page = lambda: '<table id="tabPartes_shifted"></table>'
+            # The editor still shows the draft's number: the draft is there, whatever the search says.
+            proof._draft_page = lambda: f'<table id="tabPartes_shifted"><tr><td>Processo {draft.id}</td></tr></table>'
         return nullcontext(proof)
 
     adapter = PjeFilingAdapter(

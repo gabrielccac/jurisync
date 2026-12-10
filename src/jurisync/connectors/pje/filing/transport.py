@@ -13,6 +13,7 @@ Reads (a GET, the opening of a tab) are repeated after a transient failure; a wr
 """
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -27,7 +28,7 @@ from curl_cffi.const import CurlHttpVersion
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.auth.record import login_record
 from jurisync.connectors.pje.filing import diagnostics
-from jurisync.connectors.pje.filing.parsing import draft_identity
+from jurisync.connectors.pje.filing.parsing import associated_codes, draft_identity, remote_classification
 from jurisync.connectors.pje.filing.retry import is_transient, retrying
 from jurisync.core.http import UnsafeUrlError, require_url
 from jurisync.core.jsf import response_html
@@ -87,6 +88,13 @@ class DraftRef:
 def has_draft_flow(portal: Portal) -> bool:
     """Whether the draft flow (JSF ``Processo/cadastrar.seam``) exists on this portal."""
     return portal.system == "pje" and portal.wired and not portal.kz and not portal.pje1x
+
+
+def _subject_codes(html: str) -> list[str]:
+    try:
+        return associated_codes(html)[0]
+    except RuntimeError:  # no subject grid rendered
+        return []
 
 
 class PjeTransport:
@@ -241,7 +249,9 @@ class PjeTransport:
         return self._repeat(once)
 
     def deletion_link_status(self, url: str) -> Literal["error_page", "missing_editor", "unconfirmed"]:
-        """Read the draft's own link once. A live HTML page without the editor needs separate confirmation."""
+        """Read the draft's own link once. A live page that shows no trace of the draft (``missing_editor``) needs
+        separate confirmation. TRF1 1G (live runs, 12/2026) answers a removed draft's link with an empty editor
+        shell: its tabs render, but no form, link, input or visible text carries the draft's number."""
         draft = self.draft_ref(url)
         self._touch(url)
         self.requests += 1
@@ -265,8 +275,17 @@ class PjeTransport:
             "#dadosIniciais, #r_processoAssuntoListSearchForm, #formVincularPoloAtivo, "
             "#formAdicionarCaracteristicasProcesso, #formularioUpload"
         )
-        if editor is not None or draft.id in draft_identity(html, update_path):
+        if draft.id in draft_identity(html, update_path) or re.search(
+            rf"(?<!\d){re.escape(draft.id)}(?!\d)", soup.get_text(" ")
+        ):
             return "unconfirmed"
+        if editor is not None:
+            # An editor that shows a classification or a subject is a draft's, named or not.
+            if remote_classification(html) is not None or _subject_codes(html):
+                return "unconfirmed"
+            # An empty editor without the draft's number: only a portal whose profile allows it (TRF1) goes on to a
+            # second complete search in this new session; anywhere else it proves nothing.
+            return "missing_editor"
         meta = soup.find("meta", attrs={"name": "Location"})
         if meta is not None and self._error_target(urljoin(url, str(meta.get("content", "")))):
             return "error_page"
