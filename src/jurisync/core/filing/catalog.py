@@ -265,7 +265,7 @@ def example_request(catalog: PortalCatalog) -> dict[str, Any]:
     return request
 
 
-def _request_format(catalog: PortalCatalog) -> list[str]:
+def _request_format(catalog: PortalCatalog, example: dict[str, Any], subject_options_command: str) -> list[str]:
     order = list(KIND_FORMATS)
     kinds = sorted({field.kind for field in catalog.fields}, key=order.index)
     roles = ", ".join(f"`{polo}`: `{field_id}`" for polo, field_id in ROLE_FIELDS.items() if catalog.field(field_id))
@@ -279,7 +279,7 @@ def _request_format(catalog: PortalCatalog) -> list[str]:
         "- `processo.k` é a chave `k` de `processo`;",
         *(
             [
-                "- Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`",
+                f"- Em `processo.assuntos`, use `{subject_options_command}` para obter `codigo` e `nome`",
                 "  da linha selecionável. Copie o texto consultado em `busca`. Nunca presuma o código CNJ.",
             ]
             if catalog.field("processo.assuntos")
@@ -294,8 +294,14 @@ def _request_format(catalog: PortalCatalog) -> list[str]:
         "- `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo"
         + (f" ({roles})." if roles else "."),
         "- Informe em `nome` a grafia do cadastro do portal. O Jurisync confere o nome do autor e do representante.",
-        "- Para um órgão público (`orgao_publico: true`), informe o `cnpj` da linha da busca. O Jurisync",
-        "  confere o CNPJ e o papel associados no polo correspondente.",
+        *(
+            [
+                "- Para um órgão público (`orgao_publico: true`), informe o `cnpj` da linha da busca. O Jurisync",
+                "  confere o CNPJ e o papel associados no polo correspondente.",
+            ]
+            if catalog.field("parte.orgao_publico_nome")
+            else []
+        ),
         "- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.",
         "",
         'Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:',
@@ -307,12 +313,17 @@ def _request_format(catalog: PortalCatalog) -> list[str]:
         "Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais têm o limite dito na tabela):",
         "",
         "```json",
-        json.dumps(example_request(catalog), ensure_ascii=False, indent=2),
+        json.dumps(example, ensure_ascii=False, indent=2),
         "```",
     ]
 
 
-def render_guide(catalog: PortalCatalog) -> str:
+def render_guide(
+    catalog: PortalCatalog,
+    *,
+    example: dict[str, Any] | None = None,
+    subject_options_command: str = "generic options --run DIR --assunto",
+) -> str:
     """The agent's guide of one portal: every field by scope, with what the Jurisync fills today."""
     counts = catalog.coverage()
     lines = [
@@ -331,7 +342,9 @@ def render_guide(catalog: PortalCatalog) -> str:
         "qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado",
         "revisa e protocola.",
         *catalog.options_help,
-        *_request_format(catalog),
+        *_request_format(
+            catalog, example if example is not None else example_request(catalog), subject_options_command
+        ),
     ]
     for scope, title in SCOPE_TITLES.items():
         fields = [field for field in catalog.fields if field.scope == scope]
