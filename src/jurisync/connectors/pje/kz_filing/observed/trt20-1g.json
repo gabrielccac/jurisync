@@ -4,6 +4,7 @@
   "capital": "Aracaju",
   "classe_recorte": "Ação Trabalhista - Rito Ordinário",
   "documentos_dominio": 647,
+  "anexos_da_minuta_observados": 95,
   "controls": [
     {
       "screen": "processo",

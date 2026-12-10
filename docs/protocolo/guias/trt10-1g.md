@@ -12,7 +12,7 @@ Use `validate --request PEDIDO` para validar sem sessão,
 
 A classe define os papéis dos polos. Use `options` para consultar os papéis e copiar os rótulos.
 O domínio geral de documentos retornou 678 tipos.
-Os tipos de anexo aceitos vêm dos parâmetros da minuta de um rascunho já existente.
+A minuta do rascunho de teste retornou 95 tipos de anexo. Use `options --run DIR` e copie o rótulo de `tiposAnexo` da minuta do seu rascunho.
 Informe o valor da causa como texto em reais, maior que zero.
 Os totais de classes e assuntos referem-se ao recorte BRASÍLIA-DF e Rito Ordinário.
 A conferência de classe, assunto, papel e cadastros usa a API do PJe antes da criação do rascunho.

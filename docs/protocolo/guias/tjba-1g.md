@@ -9,7 +9,7 @@
    milhares de consultas sequenciais. Use a consulta ao vivo com a matéria e a jurisdição do pedido.
 
    ```sh
-python -m jurisync.connectors.pje.filing.generic options --portal tjba-1g --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"
+   python -m jurisync.connectors.pje.filing.generic options --portal tjba-1g --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"
    ```
 2. Para cada assunto, consulte a busca de assuntos do portal. Copie `codigo` e `nome` da linha selecionável
    e registre em `busca` o texto consultado. Nunca presuma o código.

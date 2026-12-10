@@ -338,7 +338,12 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
             "",
             "A classe define os papéis dos polos. Use `options` para consultar os papéis e copiar os rótulos.",
             f"O domínio geral de documentos retornou {inventory['documentos_dominio']} tipos.",
-            "Os tipos de anexo aceitos vêm dos parâmetros da minuta de um rascunho já existente.",
+            (
+                f"A minuta do rascunho de teste retornou {inventory['anexos_da_minuta_observados']} tipos de anexo."
+                " Use `options --run DIR` e copie o rótulo de `tiposAnexo` da minuta do seu rascunho."
+                if "anexos_da_minuta_observados" in inventory
+                else "Os tipos de anexo aceitos vêm dos parâmetros da minuta de um rascunho já existente."
+            ),
             "Informe o valor da causa como texto em reais, maior que zero.",
             f"Os totais de classes e assuntos referem-se ao recorte {inventory['capital']} e Rito Ordinário.",
             "A conferência de classe, assunto, papel e cadastros usa a API do PJe antes da criação do rascunho.",

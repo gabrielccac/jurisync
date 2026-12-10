@@ -1246,7 +1246,7 @@ def build_catalog(portal: str) -> PortalCatalog:
                 "   milhares de consultas sequenciais. Use a consulta ao vivo com a matéria e a jurisdição do pedido.",
                 "",
                 "   ```sh",
-                f'{OPTIONS_COMMAND} options --portal {portal} --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"',
+                f'   {OPTIONS_COMMAND} options --portal {portal} --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"',
                 "   ```",
             )
             if portal == "tjba-1g"

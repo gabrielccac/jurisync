@@ -4,6 +4,7 @@
   "capital": "BRASÍLIA-DF",
   "classe_recorte": "Ação Trabalhista - Rito Ordinário",
   "documentos_dominio": 678,
+  "anexos_da_minuta_observados": 95,
   "controls": [
     {
       "screen": "processo",

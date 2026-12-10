@@ -4,6 +4,7 @@
   "capital": "Rio de Janeiro",
   "classe_recorte": "Ação Trabalhista - Rito Ordinário",
   "documentos_dominio": 640,
+  "anexos_da_minuta_observados": 95,
   "controls": [
     {
       "screen": "processo",
