@@ -294,7 +294,7 @@ class JuridiqApi:
         if not CONNECTORS["juridiq"].writes_allowed():
             raise WritesDisabled("Juridiq writes are disabled for this office.", setting="JURIDIQ_ALLOW_WRITES=true")
 
-    def request(self, path, method="GET", body=None, *, accept="application/json"):
+    def request(self, path, method="GET", body=None, *, accept="application/json", multipart=None):
         settings = config()
         url = urljoin(settings["apiBaseUrl"], path)
         parts = urlsplit(url)
@@ -304,6 +304,20 @@ class JuridiqApi:
         read_query = method == "POST" and parts.path in {
             "/generic-tables",
             "/task-board/list-column-with-tasks-by-board",
+            "/file/zip",
+            "/document-template/letterhead/convert",
+            "/juridiq-calc/legal-deadlines/calculate",
+            "/juridiq-calc/interest/compound",
+            "/juridiq-calc/interest/fixed-installment",
+            "/juridiq-calc/interest/loan",
+            "/juridiq-calc/interest/simple",
+            "/financial/transactions/import/preview",
+            "/reports/audiences",
+            "/reports/lawsuits",
+            "/reports/partners",
+            "/reports/partners-metrics",
+            "/reports/people",
+            "/reports/tasks",
         }
         if method not in ("GET", "HEAD") and not read_query:
             self.require_writes()
@@ -314,9 +328,14 @@ class JuridiqApi:
         token = self.token()
         for attempt in range(2):
             headers = {"accept": accept, "authorization": f"Bearer {token}"}
-            if body is not None:
+            if multipart is not None:
+                headers["content-type"], content = multipart
+            elif body is not None:
                 headers["content-type"] = "application/json"
-            response = self._send(method, url, headers, None if body is None else json.dumps(body))
+                content = json.dumps(body)
+            else:
+                content = None
+            response = self._send(method, url, headers, content)
             if 300 <= response.status_code < 400:
                 raise JuridiqError(f"Juridiq {method} redirected unexpectedly.", response.status_code)
             if response.status_code != 401 or attempt == 1:
@@ -343,6 +362,35 @@ class JuridiqApi:
                 message += " Read the latest wiki note before editing it again."
             raise JuridiqError(message, response.status_code, payload)
         return payload
+
+    def signed_file(self, method: str, url: str, *, content: bytes | None = None, mime: str = ""):
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if (
+            parts.scheme != "https"
+            or parts.port not in {None, 443}
+            or parts.username
+            or parts.password
+            or not any(
+                host == domain or host.endswith("." + domain)
+                for domain in (
+                    "juridiq.com.br",
+                    "r2.cloudflarestorage.com",
+                    "amazonaws.com",
+                    "storage.googleapis.com",
+                    "digitaloceanspaces.com",
+                )
+            )
+        ):
+            raise JuridiqError("Juridiq returned an unsupported file storage URL.")
+        headers = {"content-type": mime} if content is not None else {"accept": "*/*"}
+        try:
+            response = self._send(method, url, headers, content)
+        except RequestException:
+            raise JuridiqError("Juridiq file storage request failed.") from None
+        if not 200 <= response.status_code < 300:
+            raise JuridiqError(f"Juridiq file storage returned HTTP {response.status_code}.", response.status_code)
+        return response
 
     # -- publications --------------------------------------------------------
 

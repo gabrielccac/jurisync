@@ -70,3 +70,45 @@ O valor esperado pode ser um nome, título, assunto, descrição, conteúdo ou v
 - A cobertura exclui cobranças e conexões bancárias, fechamento de períodos, configuração de DRE, contratos de
   honorários, envio e lembretes de assinatura, ativação de monitoramento, execução de instâncias de workflow,
   criação de usuários e alterações de notificações.
+
+## Fase 2
+
+As rotas desta fase foram mapeadas pelo app web. Os filtros aceitos, os campos obrigatórios e a exigência de
+confirmação aparecem em `juridiq_get_record_fields`. As tools unitárias legadas conservam os mesmos
+argumentos e validam o objeto no servidor. Seus esquemas completos aparecem na consulta de campos.
+
+O snapshot hospedado mantém 43 tools e passa de 57.479 para 39.382 caracteres na serialização JSON compacta
+da lista. Os recursos de leitura agrupada passam de 53 para 123, os de download de 2 para 6, e os de escrita
+agrupada de 31 para 56, contando cada recurso de escrita uma vez.
+
+| Área | Recursos de leitura e artefatos | Rotas e projeção |
+| --- | --- | --- |
+| Pessoas e documentos | `person_history`, `person_field_usage`, `person_documents`, `person_document` | `GET /person/{id}/history`, `/person-custom-fields/{id}/usage`, `/docs` e `/docs/{id}/findOne`. O histórico devolve os nomes dos campos alterados. A lista de documentos usa `personId`, e os blocos são consultados por documento e pessoa. |
+| Arquivos | `file_roots`, `drive_folder`, `recent_files`, `drive_zip`, `letterhead_pdf` | `GET /file/folders`, `/file/nodes/{id}`, `/file`, `/file/recents`, `POST /file/zip` e `/document-template/letterhead/convert`. As pastas usam IDs de nó. ZIP aceita até 25 arquivos explícitos de uma raiz. A conversão recebe um artefato DOCX. |
+| Wiki | `wiki_pages`, `wiki_page_search`, `wiki_page_comments`, `wiki_favorites`, `wiki_trash`, `wiki_attachment` | `GET /wiki/pages/tree`, detalhe e comentários da página, `/wiki/search`, `/wiki/favorites`, `/wiki/trash` e `/wiki/attachments/url`. O detalhe inclui blocos e referências de anexos. O download confere página e tenant antes de resolver a URL. |
+| Processos e publicações | `lawsuit_field_usage`, `linked_lawsuits`, `lawsuit_registration_preview`, `publication_lawsuit_prefill`, `publication_count`, `publication_monitors`, `publication_tribunal_scopes`, `publication_linked_records` | `GET /law-suit-custom-fields/{id}/usage`, `/lawSuit/linked/{id}`, `/lawSuit/cnj/{processNumber}` e as rotas de contagem, configurações, escopos, preenchimento e vínculos em `/publication`. As projeções retornam referências e indicadores sem termos monitorados ou cadastro das partes. |
+| Agenda | `calendar_blocks`, `overdue_task_counts`, `legal_deadline_options`, `legal_deadline` | `GET /calendar-block`, `/event/overdue-count`, `/juridiq-calc/legal-deadlines/options` e `POST /juridiq-calc/legal-deadlines/calculate`. O cálculo recebe data ISO, dias e códigos do catálogo. A contagem agrega por data. |
+| Tarefas, consultivo e workflows | `consulting_field_usage`, `task_board_templates`, `task_workflow_releases`, `workflow_templates`, `workflow_step_placement_rules`, `workflow_requests`, `workflow_start_items`, `workflow_start_responsibles`, `workflow_jurichat_status` | Uso de campo em `/consulting-custom-fields/{id}/usage`, catálogo de quadros e liberações por tarefa, e leituras de catálogos e opções em `/workflow`. A busca de itens para início exige termo. |
+| Painel | `dashboard_home`, `dashboard_chart`, `dashboard_schedule`, `general_search`, `generic_table`, `generic_table_templates`, `productivity_metrics`, `retrospective`, `office_retrospective` | Rotas `/general`, `/generic-tables` e `/metrics`. O gráfico respeita `showMetrics`. A busca geral usa o módulo de processos provado, e a tabela genérica usa filtro de título em tarefas. |
+| Relatórios | `report_presets`, `report_export`, `report_status` e download `report` | `GET /report-presets`, `POST /reports/{type}`, `GET /reports/status/{id}` e `/reports/download/{id}`. Exporta audiências, processos, pessoas, tarefas, parceiros e métricas de parceiros em XLSX com colunas e filtros por tipo. A consulta e o download usam a referência de job emitida para o tenant. A retenção no Juridiq ainda não foi aferida. |
+| Financeiro | `dre_layout`, `dre_template`, `partner_options`, `partner_metrics`, `credits_summary`, `fiscal_status`, `transaction_import_preview` e quatro recursos `interest_*` | Estrutura e mapeamento de DRE, opções e métricas de parceiros, créditos por módulo, status fiscal, prévia CSV e cálculo de juros sem registro. A prévia omite dados de conciliação e a consulta de créditos omite conta, cartão e identificadores internos. |
+| Apoio e calculadora | `audit_log`, `notifications`, `notification_summary`, `integration_status`, `athena_status`, `athena_learning_status`, `athena_usage_summary`, `office_preferences`, `office_oabs`, `alert_settings`, `calculation_history`, `calculation_indices`, `calculation_tables`, `calculation_table_composition` | Auditoria, resumo da própria conta, estado agregado de integrações, campos operacionais do escritório e catálogos da calculadora. As projeções excluem conversas, custos internos, consentimentos, dados de contato, destinatários e credenciais. |
+
+Os recursos de escrita abaixo usam `juridiq_create_record`, `juridiq_update_record` ou `juridiq_delete_record`.
+Nas ações confirmadas, copie o `expect` da prévia e repita os mesmos argumentos. O conector relê o estado antes de
+executar. A unificação de pessoas é assíncrona. Use `people` para verificar o cadastro principal e as duplicatas após a aceitação.
+
+| Recursos de escrita | Operação |
+| --- | --- |
+| `person_document`, `person_batch_tags`, `person_unify` | Criar documento vinculado, etiquetar IDs explícitos e unificar duplicatas com a mesma origem. |
+| `drive_file`, `drive_rename`, `drive_move`, `drive_reorder` | Conferir nó e raiz e usar artefato do tenant. O upload faz preparação, PUT sem bearer e conclusão. Mover e renomear atuam em arquivo. Reordenar exige todos os filhos imediatos. |
+| `wiki_page`, `wiki_favorite`, `wiki_attachment`, `wiki_page_move`, `wiki_page_duplicate`, `wiki_page_trash`, `wiki_page_restore` | Criar e editar páginas privadas, exigir a versão lida no PATCH, gerenciar favoritos e anexos e confirmar as ações com impacto na árvore. A exclusão permanente exige página privada na lixeira e permissão de remoção. |
+| `calendar_block`, `lawsuit_batch_archive`, `lawsuit_unlink`, `movement_handled`, `movements_handled` | Bloqueio pessoal e exclusão com `canDelete`. Arquivamento e remoção de vínculos por IDs. As alterações no feed usam a página de movimentos para conferir os IDs e representam estado interno do Juridiq. |
+| `task_batch_archive`, `task_reorder_subtasks`, `timesheet_cancel` | Arquivar tarefas explícitas, permutar todas as subtarefas do pai ou cancelar apontamentos pendentes selecionados. Use `task_card` para mover uma tarefa selecionada entre colunas. |
+| `transaction_import`, `transaction_split`, `transaction_redistribute` | Importar uma linha CSV nova e pendente em carteira sem conexão, dividir lançamento avulso com soma em centavos e redistribuir série pendente. A prova de redistribuição veio da fase 1. |
+
+A unificação de processos ficou fora porque a tentativa registrada foi recusada. A movimentação de uma coluna
+inteira não recebe IDs de tarefa no corpo. O CRUD de presets, o CSV contábil, a geração de relatórios consultivo,
+de eventos ou financeiro e os detalhes de assinatura sem resposta de sucesso ficaram fora. A escrita de
+comentários de páginas depende de controle de destinatários. As rotas de criação de cálculos, envio de prompts,
+operações externas e administração ficam fora do escopo desta cobertura.

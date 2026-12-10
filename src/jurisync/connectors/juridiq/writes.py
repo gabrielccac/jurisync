@@ -1,12 +1,27 @@
 """Mapped writes, with one-record deletion checks and side effects constrained by the tool contract."""
 
 from collections.abc import Iterable
+from copy import deepcopy
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+from hmac import compare_digest
+from json import dumps
+from re import fullmatch
 from typing import Any, Literal
 
 from jurisync.connectors.juridiq import parsers
 from jurisync.connectors.juridiq.api import JuridiqApi, _record, _segment
-from jurisync.connectors.juridiq.reads import query, validate_fields
+from jurisync.connectors.juridiq.reads import (
+    PERSON_DOCUMENT,
+    WIKI_PAGE,
+    iso_date,
+    positive_uuid,
+    query,
+    shape,
+    validate_fields,
+)
+from jurisync.core import credentials
 
 PERSON = (
     "name personOrigin email document phone personType maritalStatus zipCode state city neighborhood streetAndNumber "
@@ -297,6 +312,31 @@ def _ids(resource: str, action: str, route: Mutation, record_id: str | None, par
 def _apply_defaults(
     api: JuridiqApi, resource: str, action: str, body: dict[str, Any], record_id: str, parent: str
 ) -> None:
+    if resource == "person_document":
+        body["name"] = short_text(body["name"])
+        body["personId"] = positive_uuid(body["personId"])
+        _target(api, "/person/{id}", body["personId"])
+    if resource == "wiki_page":
+        if "title" in body:
+            short_text(body["title"])
+        if "content" in body and (not isinstance(body["content"], list) or len(dumps(body["content"])) > 50_000):
+            raise ValueError("Supply wiki content as a block array of at most 50000 characters.")
+        if action == "create":
+            body["visibility"] = "private"
+            body.setdefault("content", [])
+            short_text(body["position"])
+            if body.get("parentId") is not None:
+                body["parentId"] = positive_uuid(body["parentId"])
+                wiki_private(api, body["parentId"])
+        elif type(body["version"]) is not int or wiki_private(api, record_id).get("version") != body["version"]:
+            raise ValueError("Read the current private wiki page version before editing.")
+    if resource == "wiki_favorite":
+        short_text(body["position"])
+        if action == "create":
+            body["pageId"] = positive_uuid(body["pageId"])
+            _target(api, "/wiki/pages/{id}", body["pageId"])
+    if resource == "calendar_block":
+        _calendar_block(body)
     if resource == "wiki_note" and action == "create":
         body.setdefault("section", "private")
     if resource in {"event", "audience"}:
@@ -355,16 +395,27 @@ def mutate(
     record_id: str | None,
     parent_id: str | None,
     payload: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    expected: str | None = None,
 ) -> dict[str, Any]:
     route = MUTATIONS.get(resource)
     if route is None:
         raise ValueError("Unknown write resource. Choose an option in the tool schema.")
-    record, parent = _ids(resource, action, route, record_id, parent_id)
     api.require_writes()
     if action == "create":
         validate_fields(payload, route.fields + " " + route.create_only, route.create_required)
     else:
         validate_fields(payload, route.fields + " " + route.update_only, route.update_required)
+    if resource in CONFIRMED_CHANGES and action == "update":
+        if parent_id or bool(record_id) == (resource in BATCH_ID_IN_PAYLOAD):
+            raise ValueError("Supply the explicit target IDs in the fields for this resource.")
+        record = positive_uuid(record_id) if record_id else ""
+        handler = _batch if resource in BATCH_CHANGES else _wiki_change if resource in WIKI_CHANGES else _finance_change
+        return handler(api, resource, record, deepcopy(payload), expected, dry_run)
+    if dry_run or expected is not None:
+        raise ValueError("dryRun and expect apply to resources that require confirmation.")
+    record, parent = _ids(resource, action, route, record_id, parent_id)
     if not payload:
         raise ValueError("Supply at least one field.")
     body = payload.copy()
@@ -377,6 +428,8 @@ def mutate(
         raise ValueError("Juridiq did not find the item for this timesheet.")
     if resource == "partner":
         value = parsers.select(value, parsers.PARTNER_FIELDS)
+    if resource in PHASE2_RESULTS:
+        value = PHASE2_RESULTS[resource](_record(value))
     return value if isinstance(value, dict) else {"result": value}
 
 
@@ -424,10 +477,38 @@ def delete(
         raise ValueError("Use dryRun or supply expect.")
     if save_to_id and (resource not in {"board", "board_folder", "board_column"} or record_id == save_to_id):
         raise ValueError("saveToId must identify a different destination of the same board resource.")
-    row = _preview(api, resource, route, record, parent)
+    if resource == "calendar_block":
+        value = _record(api.json("/calendar-block"))
+        row = next(
+            (item for item in value.get("items", []) if item.get("id") == record and item.get("canDelete") is True),
+            None,
+        )
+        if row is None:
+            raise ValueError("Juridiq did not confirm permission to remove the calendar block.")
+    elif resource == "wiki_page":
+        row = _wiki_trash_page(api, record)
+        preview = approval(resource, record, row, expected, dry_run)
+        if preview is not None:
+            return preview
+        return {"id": record, **parsers.fields(_record(api.json(route.delete.format(id=record), "DELETE")), "count")}
+    elif resource == "wiki_favorite":
+        favorites = api.json("/wiki/favorites")
+        row = (
+            next((item for item in favorites if isinstance(item, dict) and item.get("pageId") == record), None)
+            if isinstance(favorites, list)
+            else None
+        )
+        if row is None:
+            raise ValueError("The page is not in your favorites.")
+    else:
+        row = _preview(api, resource, route, record, parent)
     confirm(row, route.expect_field, expected, dry_run)
     if dry_run:
-        shown = parsers.select(row, frozenset({"id", "movementUid", route.expect_field}))
+        shown = (
+            PHASE2_RESULTS[resource](row)
+            if resource in PHASE2_RESULTS
+            else parsers.select(row, frozenset({"id", "movementUid", route.expect_field}))
+        )
         return {"dryRun": True, "wouldDelete": shown, "expectField": route.expect_field}
     body = {route.delete_key: [record_id] if route.delete_as_list else record_id} if route.delete_key else None
     path = route.delete.format(id=record, parent=parent)
@@ -441,3 +522,393 @@ def delete(
         save_key = {"board": "saveBoardId", "board_folder": "saveFolderId", "board_column": "saveColumnId"}[resource]
         path += query({"saveItems": True, save_key: save_to_id})
     return {"id": record_id, "result": api.json(path, "DELETE", body)}
+
+
+def explicit_ids(value: Any, *, maximum: int = 50) -> list[str]:
+    if not isinstance(value, list) or not 1 <= len(value) <= maximum:
+        raise ValueError(f"Supply 1 to {maximum} explicit IDs.")
+    ids = [positive_uuid(item) for item in value]
+    if len(set(ids)) != len(ids):
+        raise ValueError("The IDs must be unique.")
+    return ids
+
+
+def approval(resource: str, payload: Any, affected: Any, expected: str | None, dry_run: bool) -> dict[str, Any] | None:
+    digest = sha256(
+        dumps([credentials.tenant(), resource, payload, affected], sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+    if dry_run:
+        return {"dryRun": True, "affected": affected, "expect": digest}
+    if not expected or not fullmatch(r"[0-9a-f]{64}", expected) or not compare_digest(digest, expected):
+        raise ValueError("Run dryRun and supply its expect value for these exact records and changes.")
+    return None
+
+
+def _target(api: JuridiqApi, path: str, record_id: str) -> dict[str, Any]:
+    row = _record(api.json(path.format(id=record_id)))
+    if row.get("id") != record_id:
+        raise ValueError("Juridiq did not confirm the selected record.")
+    return row
+
+
+def _status(row: dict[str, Any]) -> dict[str, Any]:
+    return parsers.fields(row, "id name title processNumber status isArchived updatedAt createdAt")
+
+
+def _batch(
+    api: JuridiqApi, resource: str, record: str, body: dict[str, Any], expected: str | None, dry_run: bool
+) -> dict[str, Any]:
+    route = MUTATIONS[resource]
+    ids = explicit_ids(body["ids"]) if "ids" in body else [record]
+    path = route.update.format(id=record)
+    method = "PATCH"
+    request: dict[str, Any] | list[dict[str, Any]] = body
+    if resource in {"person_batch_tags", "person_unify"}:
+        if resource == "person_unify":
+            if record in ids:
+                raise ValueError("The primary person cannot be a duplicate.")
+            ids = [record, *ids]
+        rows = [_target(api, "/person/{id}", item) for item in ids]
+        affected = [_status(row) for row in rows]
+        if resource == "person_unify":
+            origins = [
+                row.get("personOriginId")
+                or _record(row.get("personOrigin")).get("id")
+                or (row.get("personOrigin") if isinstance(row.get("personOrigin"), str) else None)
+                for row in rows
+            ]
+            if not origins[0] or any(origin != origins[0] for origin in origins):
+                raise ValueError("The people must have the same confirmed origin.")
+            body = {"primaryPersonId": record, "duplicatePersonIds": ids[1:]}
+            method = "POST"
+        else:
+            body = {"ids": ids, "tags": explicit_ids(body["tags"])}
+    elif resource == "lawsuit_unlink":
+        linked = _record(api.json(f"/lawSuit/linked/{record}")).get("data", [])
+        current = {item["id"]: item for item in linked if isinstance(item, dict) and "id" in item}
+        if record in ids or not set(ids) <= current.keys():
+            raise ValueError("Every ID must be a linked lawsuit.")
+        affected = [_status(current[item]) for item in ids]
+        body = {"linkedLawSuitId": ids}
+    elif resource in {"lawsuit_batch_archive", "task_batch_archive", "timesheet_cancel"}:
+        preview_path = {
+            "lawsuit_batch_archive": "/lawSuit/{id}",
+            "task_batch_archive": "/task/{id}",
+            "timesheet_cancel": "/time-sheet/{id}",
+        }[resource]
+        rows = [_target(api, preview_path, item) for item in ids]
+        affected = [_status(row) for row in rows]
+        if resource == "lawsuit_batch_archive":
+            if body["status"] not in ("active", "archived"):
+                raise ValueError("Use status active or archived.")
+            request = [{"id": item, "status": body["status"]} for item in ids]
+        elif resource == "task_batch_archive":
+            if type(body["isArchived"]) is not bool:
+                raise ValueError("isArchived must be boolean.")
+            request = [{"id": item, "isArchived": body["isArchived"]} for item in ids]
+        else:
+            if any(row.get("status") != "PENDING" for row in rows):
+                raise ValueError("Every selected timesheet must be pending.")
+            body = {**body, "ids": ids}
+            if "cancelReason" in body:
+                short_text(body["cancelReason"], 500)
+    elif resource == "task_reorder_subtasks":
+        ordered = explicit_ids(body["subtaskIds"])
+        current = subtask_order(api, record)
+        if len(current) != len(ordered) or set(current) != set(ordered):
+            raise ValueError("Supply every current subtask ID once.")
+        affected = {"id": record, "subtaskIds": current}
+        body = {"taskId": record, "subtaskIds": ordered}
+    else:
+        if resource == "movement_handled" and type(body["isHandled"]) is not bool:
+            raise ValueError("isHandled must be boolean.")
+        page = body.pop("page", 1)
+        if type(page) is not int or not 1 <= page <= 10000:
+            raise ValueError("Use a positive movements page number.")
+        listing = _record(api.json("/movements/" + query({"page": page, "limit": 100}))).get("data", [])
+        by_id = {item.get("id"): item for item in listing if isinstance(item, dict)}
+        if not set(ids) <= by_id.keys():
+            raise ValueError("Juridiq did not confirm the selected IDs on that feed page.")
+        affected = [parsers.fields(by_id[item], "id isHandled createdAt kind") for item in ids]
+        if resource == "movements_handled":
+            body = {"ids": ids}
+    request = request if isinstance(request, list) else body
+    preview = approval(resource, request, affected, expected, dry_run)
+    if preview is not None:
+        return preview
+    value = _record(api.json(path, method, request))
+    if resource == "task_reorder_subtasks":
+        return {"id": record, "subtaskIds": subtask_order(api, record)}
+    if resource == "lawsuit_unlink":
+        return {
+            "id": record,
+            "linkedLawsuitIds": [
+                item["id"]
+                for item in _record(api.json(f"/lawSuit/linked/{record}")).get("data", [])
+                if isinstance(item, dict) and "id" in item
+            ],
+        }
+    if resource in {"lawsuit_batch_archive", "timesheet_cancel"}:
+        confirmed = [_status(_target(api, preview_path, item)) for item in ids]
+        return {"affected": confirmed, **parsers.fields(value, "cancelled")}
+    return {
+        "ids": ids,
+        **parsers.fields(
+            value, "updated updatedCount cancelled status primaryPersonId duplicates", processedIds=parsers.scalars
+        ),
+    }
+
+
+def subtask_order(api: JuridiqApi, record: str) -> list[str]:
+    return [positive_uuid(row.get("id")) for row in _target(api, "/task/{id}", record).get("subtasks", [])]
+
+
+def money(value: Any) -> Decimal:
+    if type(value) not in (int, float, str):
+        raise ValueError("Supply a positive amount in reais with at most two decimal places.")
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError("Supply a valid amount in reais.") from None
+    if not amount.is_finite() or not 0 < amount <= 1_000_000_000 or amount != amount.quantize(Decimal(".01")):
+        raise ValueError("Supply a positive amount in reais with at most two decimal places.")
+    return amount
+
+
+def _finance_change(
+    api: JuridiqApi, resource: str, record: str, body: dict[str, Any], expected: str | None, dry_run: bool
+) -> dict[str, Any]:
+    path = MUTATIONS[resource].update.format(id=record)
+    row = _target(api, "/financial/transactions/{id}", record)
+    if row.get("isPaid") is not False or row.get("isLocked") or row.get("type") == "transfer":
+        raise ValueError("Use an unlocked unpaid income or expense.")
+    affected = parsers.fields(row, "id value date type billId categoryId schedulingId updatedAt isPaid")
+    if resource == "transaction_split":
+        if row.get("schedulingId") or row.get("splitGroupId") or (row.get("totalInstallments") or 1) > 1:
+            raise ValueError("Use a standalone transaction.")
+        parts = body["parts"]
+        if not isinstance(parts, list) or not 2 <= len(parts) <= 25:
+            raise ValueError("Supply 2 to 25 parts.")
+        total = Decimal(0)
+        for part in parts:
+            if not isinstance(part, dict):
+                raise ValueError("Each part must be an object.")
+            validate_fields(part, "amount categoryId thirdPartyKind description excludeFromDre", "amount")
+            total += money(part["amount"])
+            part["amount"] = float(money(part["amount"]))
+            if part.get("categoryId") is not None:
+                part["categoryId"] = positive_uuid(part["categoryId"])
+            for field in ("description", "thirdPartyKind"):
+                if part.get(field) is not None:
+                    short_text(part[field], 255)
+            if "excludeFromDre" in part and type(part["excludeFromDre"]) is not bool:
+                raise ValueError("excludeFromDre must be boolean.")
+        if total != money(row.get("value")):
+            raise ValueError("The parts must sum to the current transaction value.")
+        method = "POST"
+    else:
+        series = _record(api.json(f"/financial/transactions/{record}/installments"))
+        installments = series.get("installments")
+        if not row.get("schedulingId") or not isinstance(installments, list) or not 2 <= len(installments) <= 100:
+            raise ValueError("A confirmed installment series is required.")
+        if (
+            series.get("schedulingId") != row["schedulingId"]
+            or series.get("paidCount") != 0
+            or any(item.get("isPaid") is not False for item in installments)
+        ):
+            raise ValueError("All installments must belong to the unpaid series.")
+        affected = parsers.fields(
+            series, "schedulingId totalValue installmentCount", installments=shape("id value date isPaid")
+        )
+        body["totalValue"] = float(money(body["totalValue"]))
+        method = "PATCH"
+    preview = approval(resource, body, affected, expected, dry_run)
+    if preview is not None:
+        return preview
+    return parsers.fields(
+        _record(api.json(path, method, body)),
+        "splitGroupId schedulingId totalValue installmentCount",
+        transactions=shape("id value categoryId excludeFromDre"),
+        installments=shape("id value date installmentNumber isPaid"),
+    )
+
+
+def short_text(value: Any, maximum: int = 255) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ValueError(f"Supply text between 1 and {maximum} characters.")
+    return value
+
+
+def wiki_private(api: JuridiqApi, record_id: str) -> dict[str, Any]:
+    row = _target(api, "/wiki/pages/{id}", record_id)
+    if row.get("visibility") != "private":
+        raise ValueError("Use a private wiki page.")
+    return row
+
+
+def _wiki_tree(api: JuridiqApi, record: str) -> list[dict[str, Any]]:
+    rows = api.json("/wiki/pages/tree")
+    if not isinstance(rows, list):
+        raise ValueError("Juridiq did not return the wiki tree.")
+    pending, seen, affected = [record], set(), []
+    while pending:
+        node_id = pending.pop(0)
+        if node_id in seen or len(seen) >= 100:
+            raise ValueError("The wiki subtree must contain at most 100 distinct pages.")
+        seen.add(node_id)
+        row = next((row for row in rows if isinstance(row, dict) and row.get("id") == node_id), {})
+        if row.get("visibility") != "private":
+            raise ValueError("Use a private wiki subtree.")
+        affected.append(parsers.fields(row, WIKI_PAGE))
+        pending.extend(item["id"] for item in rows if isinstance(item, dict) and item.get("parentId") == node_id)
+    return affected
+
+
+def _wiki_change(
+    api: JuridiqApi, resource: str, record: str, body: dict[str, Any], expected: str | None, dry_run: bool
+) -> dict[str, Any]:
+    if resource == "wiki_page_restore":
+        affected = [_wiki_trash_page(api, record)]
+    else:
+        affected = _wiki_tree(api, record)
+    if resource == "wiki_page_move":
+        parent_id = positive_uuid(body["parentId"])
+        if parent_id in {item["id"] for item in affected}:
+            raise ValueError("The destination cannot belong to the source subtree.")
+        affected.append({"destination": parsers.fields(wiki_private(api, parent_id), WIKI_PAGE)})
+        body = {"parentId": parent_id, "position": short_text(body["position"])}
+    elif resource == "wiki_page_duplicate":
+        body = {"target": "private", "position": short_text(body["position"])}
+    preview = approval(resource, body, affected, expected, dry_run)
+    if preview is not None:
+        return preview
+    response = api._create(MUTATIONS[resource].update.format(id=record), body, resource)
+    return parsers.fields(_record(response), "id count sharedCount")
+
+
+def _wiki_trash_page(api: JuridiqApi, record: str) -> dict[str, Any]:
+    rows = api.json("/wiki/trash")
+    if isinstance(rows, list):
+        for row in rows:
+            if (
+                isinstance(row, dict)
+                and row.get("id") == record
+                and row.get("visibility") == "private"
+                and row.get("canDelete") is True
+            ):
+                return parsers.fields(row, "id title visibility deletedAt canDelete")
+    raise ValueError("Juridiq did not confirm permission for the private trash entry.")
+
+
+def _calendar_block(body: dict[str, Any]) -> None:
+    kind = body["kind"]
+    if type(body["allDay"]) is not bool or kind not in {"date", "weekly"}:
+        raise ValueError("Supply allDay boolean and kind date or weekly.")
+    if kind == "date":
+        start = iso_date(body.get("startDate"))
+        if "weekdays" in body or ("endDate" in body and iso_date(body["endDate"]) < start):
+            raise ValueError("Supply an ordered date range without weekdays.")
+    else:
+        days = body.get("weekdays")
+        if not isinstance(days, list) or not days or any(type(day) is not int or not 0 <= day <= 6 for day in days):
+            raise ValueError("Supply weekdays from 0 to 6.")
+        if "startDate" in body or "endDate" in body:
+            raise ValueError("Use weekdays for a weekly block.")
+    if body["allDay"]:
+        if "startTime" in body or "endTime" in body:
+            raise ValueError("Omit times for an all-day block.")
+    else:
+        start, end = short_text(body.get("startTime"), 5), short_text(body.get("endTime"), 5)
+        if (
+            not all(isinstance(value, str) and fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value) for value in (start, end))
+            or start >= end
+        ):
+            raise ValueError("Supply ordered startTime and endTime in HH:mm format.")
+    if "reason" in body:
+        short_text(body["reason"], 500)
+    body["scope"] = "me"
+
+
+BATCH_CHANGES = {
+    "person_batch_tags": Mutation(update="/person/batch-update", fields="ids tags", update_required="ids tags"),
+    "person_unify": Mutation(update="/person/unify-persons", fields="ids", update_required="ids"),
+    "lawsuit_batch_archive": Mutation(
+        update="/lawSuit/batch-update", fields="ids status", update_required="ids status"
+    ),
+    "lawsuit_unlink": Mutation(update="/lawSuit/linked/{id}", fields="ids", update_required="ids"),
+    "movement_handled": Mutation(
+        update="/movements/read-movement/{id}", fields="isHandled page", update_required="isHandled"
+    ),
+    "movements_handled": Mutation(update="/movements/read-movements-many", fields="ids page", update_required="ids"),
+    "task_batch_archive": Mutation(
+        update="/task/batch-update", fields="ids isArchived", update_required="ids isArchived"
+    ),
+    "task_reorder_subtasks": Mutation(
+        update="/task/subtasks/reorder", fields="subtaskIds", update_required="subtaskIds"
+    ),
+    "timesheet_cancel": Mutation(update="/time-sheet/cancel", fields="ids cancelReason", update_required="ids"),
+}
+WIKI_CHANGES = {
+    "wiki_page_move": Mutation(
+        update="/wiki/pages/{id}/move", fields="parentId position", update_required="parentId position"
+    ),
+    "wiki_page_duplicate": Mutation(update="/wiki/pages/{id}/duplicate", fields="position", update_required="position"),
+    "wiki_page_trash": Mutation(update="/wiki/pages/{id}/trash"),
+    "wiki_page_restore": Mutation(update="/wiki/pages/{id}/restore"),
+}
+FINANCE_CHANGES = {
+    "transaction_split": Mutation(update="/financial/transactions/{id}/split", fields="parts", update_required="parts"),
+    "transaction_redistribute": Mutation(
+        update="/financial/transactions/{id}/redistribute", fields="totalValue", update_required="totalValue"
+    ),
+}
+CONFIRMED_CHANGES = BATCH_CHANGES | WIKI_CHANGES | FINANCE_CHANGES
+BATCH_ID_IN_PAYLOAD = {
+    "person_batch_tags",
+    "lawsuit_batch_archive",
+    "movements_handled",
+    "task_batch_archive",
+    "timesheet_cancel",
+}
+
+MUTATIONS.update(
+    CONFIRMED_CHANGES
+    | {
+        "person_document": Mutation(create="/docs/create", fields="name personId", create_required="name personId"),
+        "wiki_page": Mutation(
+            create="/wiki/pages",
+            update="/wiki/pages/{id}",
+            delete="/wiki/pages/{id}",
+            fields="title icon content",
+            create_only="parentId position",
+            create_required="title position",
+            update_only="version",
+            update_required="version",
+            expect_field="title",
+        ),
+        "wiki_favorite": Mutation(
+            create="/wiki/favorites",
+            update="/wiki/favorites/{id}",
+            delete="/wiki/favorites/{id}",
+            fields="position",
+            create_only="pageId",
+            create_required="pageId position",
+            update_required="position",
+            expect_field="pageId",
+        ),
+        "calendar_block": Mutation(
+            create="/calendar-block",
+            delete="/calendar-block/{id}",
+            expect_field="id",
+            fields="kind startDate endDate allDay startTime endTime weekdays reason",
+            create_required="kind allDay",
+        ),
+    }
+)
+
+PHASE2_RESULTS = {
+    "person_document": shape(PERSON_DOCUMENT),
+    "wiki_page": shape(WIKI_PAGE),
+    "wiki_favorite": shape("pageId position"),
+    "calendar_block": shape("id kind startDate endDate startTime endTime allDay canDelete", weekdays=parsers.scalars),
+}

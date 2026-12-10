@@ -111,6 +111,31 @@ def select(record: Any, fields: frozenset[str]) -> Any:
     return {key: item for key, item in record.items() if key in fields} if isinstance(record, dict) else record
 
 
+def fields(value: Any, names: str, **children: Any) -> Any:
+    """Project named scalar fields and explicitly shaped children in app responses."""
+    if isinstance(value, list):
+        return [fields(row, names, **children) for row in value if isinstance(row, dict)]
+    if not isinstance(value, dict):
+        return None
+    result = {key: value[key] for key in names.split() if key in value and scalar(value[key])}
+    result.update({key: parse(value[key]) for key, parse in children.items() if key in value})
+    return result
+
+
+def scalar(value: Any) -> bool:
+    return value is None or type(value) in (str, bool, int, float)
+
+
+def numbers(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: item for key, item in value.items() if type(item) in (int, float)}
+    return {}
+
+
+def scalars(value: Any) -> list[Any]:
+    return [item for item in value if scalar(item)] if isinstance(value, list) else []
+
+
 def project(value: Any, *, user: bool = False) -> Any:
     """Protect sensitive fields in nested records as well as direct reads."""
     if isinstance(value, list):
