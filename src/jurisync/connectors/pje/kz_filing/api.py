@@ -119,7 +119,7 @@ class KzFilingApi:
             allow_redirects=False,
             timeout=timeout,
         )
-        log_request(method, url, response.status_code)
+        log_request(method, re.sub(r"(/passaporte/)[^/]+", r"\1<documento>", url), response.status_code)
         return response
 
     def refresh(self) -> dict[str, Any]:
@@ -159,11 +159,13 @@ class KzFilingApi:
             raise SessionExpired(f"{label}: HTTP 401; a sessão expirou")
         if 300 <= status < 400 or status == 403:
             raise SessionExpired(f"{label}: HTTP {status}; a sessão foi recusada")
+        private = path.startswith(("/pessoas/", "/enderecos"))
+        message = "" if private else portal_message(response)
         if status == 404:
-            raise NotFound(f"{label}: HTTP 404 {portal_message(response)}".strip())
+            raise NotFound(f"{label}: HTTP 404 {message}".strip())
         if status >= 500:
-            raise PortalUnavailable(f"{label}: HTTP {status} {portal_message(response)}".strip())
-        raise PortalError(f"{label}: HTTP {status} {portal_message(response)}".strip())
+            raise PortalUnavailable(f"{label}: HTTP {status} {message}".strip())
+        raise PortalError(f"{label}: HTTP {status} {message}".strip())
 
     def json(self, path: str, *, label: str, params: dict | None = None, allow: tuple[int, ...] = ()) -> Any:
         response = self.call("GET", path, label=label, params=params, allow=allow)
@@ -230,7 +232,7 @@ class KzFilingApi:
             return _first(response.json())
         missing = response.status_code in (204, 404) or "nao encontrada" in _folded(text)
         if not missing:
-            raise PortalUnavailable(f"{label}: HTTP {response.status_code} {portal_message(response)}".strip())
+            raise PortalUnavailable(f"{label}: HTTP {response.status_code}")
         if not register:
             return None
         self.call("POST", "/pessoas/fisicas", label="PJe cadastro pela Receita", body={"cpf": cpf, "consulente": {}})

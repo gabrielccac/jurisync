@@ -10,7 +10,7 @@ from jurisync.connectors.pje.kz_filing import catalog, generic, run
 from jurisync.core.errors import InputError
 from jurisync.core.filing import FilingNeedsHuman
 from tests.connectors.pje.filing_support import pdf
-from tests.connectors.pje.kz_filing_fake import ADDRESS, AUTHOR, DEFENDANT, DRAFT_ID, LAWYER, FakeKz
+from tests.connectors.pje.kz_filing_fake import ADDRESS, AUTHOR, AUTHORITY, DEFENDANT, DRAFT_ID, LAWYER, FakeKz
 
 
 @pytest.fixture(name="files")
@@ -95,7 +95,12 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
             "options",
         }
         assert len(control.get("options", [])) <= 40
-    assert set(catalog.FIELD_IDS.values()) == {field.id for field in catalog.build_catalog().fields}
+    classification = catalog.build_catalog()
+    assert set(catalog.FIELD_IDS.values()) == {field.id for field in classification.fields}
+    assert len(classification.fields) == 99
+    assert all(
+        field.notes and field.status in {"preenche", "do portal", "bloqueado"} for field in classification.fields
+    )
     controls = inventory["controls"]
     controls.append({**controls[0], "control": "campoNovo"})
     monkeypatch.setattr(catalog, "observed", lambda: inventory)
@@ -112,12 +117,10 @@ def test_committed_guide_is_generated_and_its_example_validates():
 
 def test_validate_refuses_unsupported_fields_without_logging_in(files):
     data = request()
-    data["processo"]["processo_referencia"] = "0000000-00.2026.5.05.0000"
-    data["partes"][0]["endereco"]["logradouro"] = "Rua Inventada"
-    data["documentos"][0]["sigiloso"] = False
-    with pytest.raises(
-        InputError, match=r"processo.processo_referencia.*parte.endereco.logradouro.*documento.sigiloso"
-    ):
+    data["processo"]["competencia"] = "Competência fictícia"
+    data["partes"][0]["situacao_cpf"] = "Regular"
+    data["partes"][0]["sexo"] = "Feminino"
+    with pytest.raises(InputError, match=r"processo.competencia.*bloqueado.*parte.situacao_cpf.*do portal.*parte.sexo"):
         run.run_stage("validate", args("validate", data, files), login=lambda _: pytest.fail("validate fez login"))
 
 
@@ -153,6 +156,9 @@ def test_generic_fill_verify_and_live_options_through_fake(files):
         "segredo_justica",
         "prioridades",
         "endereco_autor",
+        "ativo.parte.endereco.cep",
+        "ativo.parte.endereco.numero",
+        "ativo.parte.endereco.complemento",
     }
     assert portal.writes() == writes
 
@@ -172,3 +178,208 @@ def test_generic_preflight_never_writes_on_mismatched_case_data(files, change):
     with pytest.raises(InputError if change != "address" else FilingNeedsHuman):
         run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
     assert portal.writes() == []
+
+
+def test_path_fields_merge_only_changes_and_reread_after_resume(files):
+    data = request()
+    author = data["partes"][0]
+    author.pop("representantes")
+    author.update(
+        nome_social="Nome Social Fictício",
+        estado_civil="Solteiro",
+        motivo_alteracao_cadastral="Motivo fictício para atualizar o cadastro.",
+        contato={"celular_mensagens": False},
+        documento_identificacao={
+            "tipo": "RG",
+            "numero": "00000",
+            "orgao_expedidor": "Órgão Fictício",
+            "uf": "BA",
+            "data_expedicao": "2000-01-01",
+            "falso": False,
+        },
+        outro_nome={"nome": "Outro Nome Fictício"},
+    )
+    author["endereco"]["correspondencia"] = False
+    data["partes"][1]["atividade_economica"] = "Atividade Fictícia"
+    data["documentos"][1]["sigiloso"] = True
+    data["processo"]["processo_referencia"] = "0000000-00.2026.5.05.0000"
+    portal = FakeKz(user=AUTHOR["id"])
+    portal.people[AUTHOR["id"]].update({"podeUsarCelularParaMensagem": False, "dadoNaoSolicitado": "valor fictício"})
+    create = args("create-fill", data, files)
+    result = run.run_stage("create-fill", create, login=lambda _: portal.session())
+    writes = portal.writes()
+    assert all(result["checks"].values())
+    assert set(result["camposCadastroAlterados"]) == {
+        "parte.nome_social",
+        "parte.estado_civil",
+        "parte.endereco.correspondencia",
+        "parte.documento_identificacao.tipo",
+        "parte.documento_identificacao.numero",
+        "parte.documento_identificacao.orgao_expedidor",
+        "parte.documento_identificacao.uf",
+        "parte.documento_identificacao.data_expedicao",
+        "parte.documento_identificacao.falso",
+        "parte.outro_nome.nome",
+    }
+    assert sum(method == "PUT" and "/pessoas/fisicas/" in path for method, path in writes) == 1
+    assert portal.people[AUTHOR["id"]]["dadoNaoSolicitado"] == "valor fictício"
+    assert (
+        run.run_stage("create-fill", create, login=lambda _: portal.session())["camposCadastroAlterados"]
+        == (result["camposCadastroAlterados"])
+    )
+    portal.people[AUTHOR["id"]]["nomeSocial"] = "Outro valor fictício"
+    report = run.run_stage("verify", args("verify", data, files), login=lambda _: portal.session())
+    assert report["problems"] == ["ativo.parte.nome_social"]
+    assert report["camposCadastroAlterados"] == result["camposCadastroAlterados"]
+    assert portal.writes() == writes
+
+
+def test_registration_reason_depends_on_actual_change(files):
+    data = request()
+    author = data["partes"][0]
+    author.pop("representantes")
+    portal = FakeKz(user=AUTHOR["id"])
+    portal.people[AUTHOR["id"]]["nomeSocial"] = "Nome Social Fictício"
+    author["nome_social"] = "Novo Nome Fictício"
+    with pytest.raises(InputError, match="parte.motivo_alteracao_cadastral"):
+        run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert not portal.writes()
+    author["nome_social"] = "Nome Social Fictício"
+    retry = args("create-fill", data, files)
+    retry.run_dir = str(files / "run-igual")
+    result = run.run_stage("create-fill", retry, login=lambda _: portal.session())
+    assert result["checks"]["ativo.parte.nome_social"]
+    assert not result["camposCadastroAlterados"]
+    assert not any("/pessoas/" in path for _, path in portal.writes())
+
+
+def test_priority_beneficiary_and_disability_dependencies(files):
+    data = request()
+    process = data["processo"]
+    portal = FakeKz(
+        priorities=[
+            {"id": 10, "codigo": "P04", "descricao": "Pessoa com Deficiência", "tipoPessoaPermitido": "F"},
+            {"id": 11, "codigo": "P07", "descricao": "Recuperação de Teste", "tipoPessoaPermitido": "J"},
+        ]
+    )
+    process["prioridades"] = ["Pessoa com Deficiência"]
+    with pytest.raises(InputError, match="processo.prioridade_deficiencias"):
+        run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert not portal.writes()
+    process["prioridade_deficiencias"] = ["V"]
+    data["partes"][0]["motivo_alteracao_cadastral"] = "Motivo cadastral fictício"
+    retry = args("create-fill", data, files)
+    retry.run_dir = str(files / "run-deficiencia")
+    result = run.run_stage("create-fill", retry, login=lambda _: portal.session())
+    assert result["checks"]["processo.prioridade_deficiencias"]
+    assert result["camposCadastroAlterados"] == ["processo.prioridade_deficiencias"]
+    assert portal.disabilities[AUTHOR["id"]] == ["V"]
+
+
+def test_third_party_uses_portal_role_domain_and_is_reread(files):
+    data = request()
+    data["partes"].append(
+        {
+            "polo": "outros",
+            "papel": "TERCEIRO FICTÍCIO",
+            "tipo_pessoa": "Física",
+            "cpf": AUTHOR["cpf"],
+            "nome": AUTHOR["nome"],
+            "endereco": {"desconhecido": True},
+        }
+    )
+    portal = FakeKz()
+    result = run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert result["checks"]["parte-01.parte"]
+    assert result["checks"]["parte-01.parte.endereco.desconhecido"]
+    assert portal.drafts[DRAFT_ID]["parties"]["OUTROS"][0]["idTipoParte"] == 49
+
+
+def test_passport_and_public_entity_selectors_confirm_party_ids(files):
+    data = request()
+    author, defendant = data["partes"]
+    author.pop("cpf")
+    author.update(brasileiro=False, passaporte="INV000", pais_passaporte="Brasil")
+    defendant.update(esfera_governamental="F", tipo_entidade="A")
+    portal = FakeKz()
+    result = run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert result["checks"]["ativo.parte.passaporte"]
+    assert result["checks"]["ativo.parte.pais_passaporte"]
+    assert result["checks"]["passivo.parte.tipo_entidade"]
+    assert result["checks"]["passivo.parte.esfera_governamental"]
+    assert not any("/pessoas/" in path for _, path in portal.writes())
+
+
+def test_html_minute_is_stored_and_its_contents_are_reread(files):
+    data = request()
+    data["documentos"][0] = {
+        "principal": True,
+        "formato_principal": "Editor HTML",
+        "texto_editor": "Texto fictício\nUma segunda linha & detalhes",
+    }
+    portal = FakeKz()
+    result = run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert result["checks"]["documento.texto_editor"]
+    stored = portal.drafts[DRAFT_ID]["html"]
+    assert stored["topicos"][0]["conteudo"] == "<p>Texto fictício</p><p>Uma segunda linha &amp; detalhes</p>"
+    stored["topicos"][0]["conteudo"] = "<p>Alteração fictícia</p>"
+    report = run.run_stage("verify", args("verify", data, files), login=lambda _: portal.session())
+    assert report["problems"] == ["documento.texto_editor"]
+
+
+def test_registration_without_tax_document_and_authority_are_reread(files):
+    data = request()
+    data["processo"].pop("prioridades")
+    author, defendant = data["partes"]
+    author.pop("cpf")
+    author.pop("endereco")
+    author.update(sem_cpf=True, nome="Autora Sem CPF Fictícia", nome_no_processo="Autora Sem CPF Fictícia")
+    defendant.pop("cnpj")
+    defendant.update(
+        sem_cnpj=True,
+        nome="Ré Sem CNPJ Fictícia",
+        data_abertura_sem_cnpj="2000-01-01",
+        documento_identificacao={"outro": True, "tipo": "RG", "numero": "INV000", "nome": "Ré Sem CNPJ Fictícia"},
+    )
+    data["partes"].append(
+        {
+            "polo": "outros",
+            "papel": "TERCEIRO FICTÍCIO",
+            "nome": AUTHORITY["nome"],
+            "autoridade": AUTHORITY["nome"],
+        }
+    )
+    portal = FakeKz()
+    create = args("create-fill", data, files)
+    report = run.run_stage("create-fill", create, login=lambda _: portal.session())
+    assert report["problems"] == []
+    assert report["checks"]["ativo.parte.sem_cpf"]
+    assert report["checks"]["ativo.parte.nome_no_processo"]
+    assert report["checks"]["passivo.parte.sem_cnpj"]
+    assert report["checks"]["passivo.parte.data_abertura_sem_cnpj"]
+    assert report["checks"]["passivo.parte.documento_identificacao.nome"]
+    assert report["checks"]["passivo.parte.documento_identificacao.outro"]
+    assert report["checks"]["parte-01.parte.autoridade"]
+    writes = portal.writes()
+    run.run_stage("create-fill", create, login=lambda _: portal.session())
+    assert portal.writes() == writes
+
+
+def test_advogados_are_selected_and_reread_in_each_requested_pole(files):
+    data = request()
+    portal = FakeKz()
+    other = {
+        "id": 778,
+        "nome": "Outro Advogado Fictício",
+        "cpf": "99999999900",
+        "numeroOab": "0001",
+        "ufOab": {"sigla": "BA"},
+    }
+    portal.lawyers[other["id"]] = other
+    data["partes"][1]["representantes"] = [
+        {"tipo": "ADVOGADO", "nome": other["nome"], "cpf": other["cpf"], "oab_numero": "0001", "oab_uf": "BA"}
+    ]
+    result = run.run_stage("create-fill", args("create-fill", data, files), login=lambda _: portal.session())
+    assert result["checks"]["advogado"] and result["checks"]["passivo.advogado"]
+    passive = portal.drafts[DRAFT_ID]["parties"]["PASSIVO"][0]
+    assert [row["idPessoa"] for row in passive["representantes"]] == [other["id"]]

@@ -325,6 +325,14 @@
     },
     {
       "screen": "parte.pessoa_fisica",
+      "control": "dataNascimentoSemCpf",
+      "kind": "date",
+      "label": "Data de nascimento no cadastro sem CPF",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.pessoa_fisica",
       "control": "dataObito",
       "kind": "date",
       "label": "Data de óbito",
@@ -379,6 +387,13 @@
       "label": "Nacionalidade",
       "required": false,
       "optionCount": 246
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "ufNascimento",
+      "kind": "choice",
+      "label": "UF de nascimento",
+      "required": false
     },
     {
       "screen": "parte.pessoa_fisica",
@@ -446,6 +461,14 @@
       "kind": "date",
       "label": "Data de abertura",
       "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "dataAberturaSemCnpj",
+      "kind": "date",
+      "label": "Data de abertura no cadastro sem CNPJ",
+      "required": true,
+      "conditional": true
     },
     {
       "screen": "parte.pessoa_juridica",

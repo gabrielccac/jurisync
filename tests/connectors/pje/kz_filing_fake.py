@@ -7,6 +7,7 @@ wrong check digits on purpose).
 import base64
 import json
 import re
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 AUTHOR = {"id": 501, "nome": "Fulana Fictícia de Teste", "cpf": "12345678909"}
 DEFENDANT = {"id": 601, "nome": "EMPRESA FICTÍCIA LTDA", "cnpj": "11222333000100"}
 LAWYER_ID = 777
+AUTHORITY = {"id": 707, "nome": "Autoridade Fictícia", "judicial": True}
 LAWYER = {
     "id": LAWYER_ID,
     "nome": "Advogada Fictícia",
@@ -64,6 +66,14 @@ class FakeKz:
     calls: list[tuple[str, str, Any, dict]] = field(default_factory=list)
     next_id: int = DRAFT_ID
     xsrf: str = "xsrf-fake-1"
+    people: dict[int, dict] = field(default_factory=lambda: {AUTHOR["id"]: deepcopy(AUTHOR)})
+    companies: dict[int, dict] = field(default_factory=lambda: {DEFENDANT["id"]: deepcopy(DEFENDANT)})
+    lawyers: dict[int, dict] = field(default_factory=lambda: {LAWYER_ID: deepcopy(LAWYER)})
+    address_book: dict[int, list[dict]] = field(default_factory=dict)
+    registrations: dict[tuple[int, str], list[dict]] = field(default_factory=dict)
+    user: int = LAWYER_ID
+    disabilities: dict[int, list[str]] = field(default_factory=dict)
+    priorities: list[dict] = field(default_factory=lambda: deepcopy(PRIORITIES))
 
     def session(self) -> "FakeSession":
         return FakeSession(self)
@@ -84,7 +94,7 @@ class FakeKz:
                 return Response(status, {"codigoErro": "ERR", "mensagem": "falha simulada"})
         if path == "/pje-seguranca/api/token/refresh":
             self.xsrf = self.xsrf + "r"
-            return Response(200, {"access_token": _token(LAWYER_ID)})
+            return Response(200, {"access_token": _token(self.user)})
         if method != "GET" and headers.get("X-XSRF-TOKEN") != self.xsrf:
             return Response(403, {"codigoErro": "XSRF", "mensagem": "token inválido"})
         api = path.removeprefix("/pje-comum-api/api")
@@ -106,12 +116,14 @@ class FakeKz:
                     "tutelaOuLiminar": False,
                     "segredoDeJustica": False,
                     "juizoDigital": body["juizoDigital"],
+                    "numeroProcessoReferencia": body.get("numeroProcessoReferencia"),
                     # TRT5's read leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
                 },
                 "subjects": [],
                 "priorities": [],
                 "parties": {"ATIVO": [], "PASSIVO": []},
                 "main": None,
+                "html": None,
                 "documents": [],
             }
             return Response(200, text=f"Processo incluído com sucesso: {draft}")
@@ -127,10 +139,40 @@ class FakeKz:
                 return Response(500, {"codigoErro": "ARQ-516", "mensagem": "Erro de permissão ao acessar o recurso."})
             draft["process"] = body
             return Response(200, body)
-        if method == "POST" and path == "/pessoas/fisicas":
+        if method == "POST" and path == "/pessoas/fisicas" and "cpf" in body:
             assert body == {"cpf": AUTHOR["cpf"], "consulente": {}}
             self.author_registered = True  # registered from the Receita Federal's data
             return Response(200, AUTHOR)
+        if method == "POST" and path in {"/pessoas/fisicas", "/pessoas/juridicas"}:
+            group = self.people if path.endswith("/fisicas") else self.companies
+            person = 2400 + len(self.people) + len(self.companies)
+            group[person] = {**body, "id": person}
+            if doc := body.get("documentoIdentificacao"):
+                self.registrations[(person, "documentosidentificacao")] = [{**doc, "id": 81}]
+            return Response(200, group[person])
+        match = re.fullmatch(r"/pessoas/fisicas/(\d+)", path)
+        if method == "PUT" and match:
+            self.people[int(match[1])] = {key: value for key, value in body.items() if key != "motivo"}
+            return Response(200, self.people[int(match[1])])
+        if method == "POST" and path == "/enderecos":
+            rows = self.address_book.setdefault(body["idPessoa"], [{"id": 10}, deepcopy(ADDRESS)])
+            rows.append({**body, "id": 100 + len(rows)})
+            return Response(200, rows[-1])
+        match = re.fullmatch(r"/enderecos/(\d+)", path)
+        if method == "PUT" and match:
+            rows = self.address_book.setdefault(body["idPessoa"], [{"id": 10}, deepcopy(ADDRESS)])
+            current = next(row for row in rows if row["id"] == int(match[1]))
+            current.update(body)
+            return Response(200, current)
+        match = re.fullmatch(r"/pessoas/fisicas/(\d+)/deficiencias/codigos", path)
+        if method == "PUT" and match:
+            self.disabilities[int(match[1])] = body
+            return Response(200, {})
+        match = re.fullmatch(r"/pessoas/(\d+)/(documentosidentificacao|nomesalternativos)/?", path)
+        if method == "POST" and match:
+            rows = self.registrations.setdefault((int(match[1]), match[2]), [])
+            rows.append({**body, "id": 100 + len(rows)})
+            return Response(200, rows[-1])
         if method == "PATCH" and path == "/processos/naoprotocolados/remover":
             assert isinstance(body, list)
             for draft in body:
@@ -152,6 +194,12 @@ class FakeKz:
             assert not any(doc["ativo"] for doc in draft["documents"])
             draft["main"] = None
             return Response(200, {})
+        match = re.fullmatch(r"/processos/id/(\d+)/documentos/minuta/(\d+)", path)
+        if method == "PUT" and match:
+            draft = self.drafts[int(match[1])]
+            assert body["id"] == int(match[2]) == draft["main"]["id"]
+            draft["html"] = body
+            return Response(200, body)
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
 
     def get(self, path: str, params: dict) -> Response:
@@ -169,25 +217,68 @@ class FakeKz:
                     "descricaoTipoPartePoloPassivo": "RECLAMADO",
                 },
             )
+        if path == "/dominio/tiposparte":
+            assert params == {"apenasTerceiros": "true"}
+            return Response(200, [{"id": 49, "descricao": "TERCEIRO FICTÍCIO"}])
         if path == "/dominio/assuntos":
             return Response(200, SUBJECTS)
         if path == "/dominio/prioridadesprocessuais/listar":
             assert params.get("ativo") == "true"
-            return Response(200, PRIORITIES)
+            return Response(200, self.priorities)
         if path == "/parametros/PARAMETRO_ID_TIPO_PETICAO_INICIAL":
             return Response(200, {"valorVariavel": "12", "ativo": True})
         if path == f"/pessoas/fisicas/cpf/{AUTHOR['cpf']}" and self.author_registered:
-            return Response(200, AUTHOR)
+            return Response(200, self.people[AUTHOR["id"]])
+        match = re.fullmatch(r"/pessoas/fisicas/(\d+)", path)
+        if match and int(match[1]) in self.people:
+            return Response(200, deepcopy(self.people[int(match[1])]))
+        match = re.fullmatch(r"/pessoas/fisicas/(\d+)/deficiencias/codigos", path)
+        if match:
+            return Response(200, self.disabilities.get(int(match[1]), []))
         if path.startswith("/pessoas/fisicas/cpf/"):
+            document = path.split("/")[-1]
+            other = next((row for row in self.lawyers.values() if row["cpf"] == document), None)
+            if other:
+                return Response(200, other)
             return Response(500, text="Pessoa física não encontrada")  # TRT5's answer to an unregistered CPF
+        if path == "/pessoas/fisicas/pais/1/passaporte/INV000":
+            return Response(200, self.people[AUTHOR["id"]])
+        if path == "/pessoas/nomes":
+            return Response(
+                200, [p for p in (*self.people.values(), *self.companies.values()) if p["nome"] == params["nome"]]
+            )
+        if path == "/pessoas/autoridades":
+            return Response(200, [AUTHORITY] if params["nome"] == AUTHORITY["nome"] else [])
+        if path == f"/pessoas/autoridades/{AUTHORITY['id']}":
+            return Response(200, AUTHORITY)
+        match = re.fullmatch(r"/pessoas/juridicas/(\d+)", path)
+        if match and int(match[1]) in self.companies:
+            return Response(200, deepcopy(self.companies[int(match[1])]))
         if path == "/pessoas/juridicas" and "situacao" in params:
             return Response(404, {"codigoErro": "ARQ-013", "mensagem": "API solicitada não existe"})
         if path == "/pessoas/juridicas":
+            if "esfera" in params:
+                assert params["esfera"] == "F" and params["tipoEntidade"] == "A"
             return Response(200, [DEFENDANT] if params.get("cnpj") == DEFENDANT["cnpj"] else [])
-        if path == f"/pessoas/fisicas/advogados/{LAWYER_ID}":
-            return Response(200, LAWYER)
-        if re.fullmatch(r"/pessoas/\d+/enderecos", path):
-            return Response(200, [{"id": 10}, ADDRESS])
+        match = re.fullmatch(r"/pessoas/fisicas/advogados/(\d+)", path)
+        if match and int(match[1]) in self.lawyers:
+            return Response(200, self.lawyers[int(match[1])])
+        match = re.fullmatch(r"/pessoas/(\d+)/enderecos", path)
+        if match:
+            return Response(200, deepcopy(self.address_book.get(int(match[1]), [{"id": 10}, ADDRESS])))
+        match = re.fullmatch(r"/pessoas/(\d+)/(documentosidentificacao|nomesalternativos)", path)
+        if match:
+            return Response(200, deepcopy(self.registrations.get((int(match[1]), match[2]), [])))
+        domains = {
+            "/paises": [{"id": 1, "descricao": "Brasil"}],
+            "/estados": [{"id": 29, "sigla": "BA"}],
+            "/estados/29/municipios": [{"id": 37, "nome": "Município Fictício"}],
+            "/estadoscivis": [{"id": 1, "descricao": "Solteiro"}],
+            "/dominio/atividadeseconomicas": [{"id": 9, "nome": "Atividade Fictícia"}],
+            "/tiposdocumentosidentificacao": [{"codTipo": "RG", "tipoDocumento": "Registro Geral"}],
+        }
+        if path in domains:
+            return Response(200, domains[path])
         if path == "/processos/naoprotocolados":
             wanted = int(params.get("idProcesso", 0))
             rows = [{"id": wanted}] if wanted in self.drafts else []
@@ -212,6 +303,8 @@ class FakeKz:
                 return Response(200, {"resultado": draft["documents"]})
             if rest == "/documentos/minuta/U/metadados":
                 return Response(200, draft["main"]) if draft["main"] else Response(204, text="")
+            if rest == "/documentos/minuta/7001":
+                return Response(200, draft["html"]) if draft["html"] else Response(404, text="")
             if rest == "/documentos/minuta/U/parametros":
                 return Response(
                     200,
@@ -243,14 +336,17 @@ class FakeKz:
             )
             return Response(200, {})
         if rest == "partes/":
-            pole = {"A": "ATIVO", "P": "PASSIVO"}[body["polo"]]
-            person = AUTHOR if body["idPessoa"] == AUTHOR["id"] else DEFENDANT
+            pole = {"A": "ATIVO", "P": "PASSIVO", "T": "OUTROS"}[body["polo"]]
+            rows = draft["parties"].setdefault(pole, [])
+            person = AUTHORITY if body.get("autoridade") else (self.people | self.companies)[body["idPessoa"]]
             row = {
-                "id": 9000 + len(draft["parties"]["ATIVO"]) + len(draft["parties"]["PASSIVO"]),
+                "id": 9000 + sum(map(len, draft["parties"].values())),
                 "polo": body["polo"],
                 "idPessoa": body["idPessoa"],
                 "idTipoParte": body["idTipoParte"],
                 "idEndereco": body.get("idEndereco"),
+                "enderecoDesconhecido": body.get("enderecoDesconhecido"),
+                "autoridade": body.get("autoridade", False),
                 "nome": person["nome"],
                 "documento": person.get("cpf") or person.get("cnpj"),
                 "status": "A",
@@ -258,31 +354,37 @@ class FakeKz:
             }
             if pole == "ATIVO" and self.auto_lawyer:
                 row["representantes"] = [self.lawyer(LAWYER_ID)]
-            draft["parties"][pole].append(row)
+            rows.append(row)
             return Response(200, {})
         if rest == "partes/porParteAdvogados":
-            for row in draft["parties"]["ATIVO"]:
-                if row["id"] in body["idParteProcessuals"]:
-                    row["representantes"] += [self.lawyer(item) for item in body["idAdvogados"]]
+            for rows in draft["parties"].values():
+                for row in rows:
+                    if row["id"] in body["idParteProcessuals"]:
+                        row["representantes"] += [self.lawyer(item) for item in body["idAdvogados"]]
             return Response(200, {})
         if rest == "prioridades/":
-            assert body["idPessoa"] == AUTHOR["id"]
-            assert body["prioridadeProcessual"] == {"id": PRIORITIES[0]["id"]}
+            assert body["idPessoa"] in (AUTHOR["id"], DEFENDANT["id"])
+            assert body["prioridadeProcessual"]["id"] in {row["id"] for row in self.priorities}
             draft["priorities"].append(body)
             return Response(200, body)
         if rest == "documentos/minuta/U/metadados":
-            assert body["persistirPDF"] is True and body["tipoArquivo"] == "PDF"
+            assert body["persistirPDF"] is (body["tipoArquivo"] == "PDF")
             if "idTipo" not in body or not isinstance(body.get("tipo"), str) or not body.get("estruturaDocumento"):
                 return Response(400, {"codigoErro": "PJE-011", "mensagem": "Tipo de documento não suportado."})
-            content = base64.b64decode(body["conteudoBase64"])
+            content = base64.b64decode(body.get("conteudoBase64", ""))
             draft["main"] = {
                 "id": 7001,
                 "idTipoDocumento": body["idTipo"],
                 "titulo": body["titulo"],
                 "tamanho": len(content),
                 "assinado": False,
+                "sigiloso": body.get("sigiloso", False),
+                "tipoArquivo": body["tipoArquivo"],
+                "version": 1,
             }
             return Response(200, draft["main"])
+        if rest == "documentos/minuta/U/template":
+            return Response(200, {"topicos": [{"conteudo": "", "ordem": 1}]})
         if rest == "documentos/":
             if body.get("idTipo") != body["idTipoDocumento"] or not isinstance(body.get("tipo"), str):
                 return Response(400, {"codigoErro": "PJE-011", "mensagem": "Tipo de documento não suportado."})
@@ -295,14 +397,15 @@ class FakeKz:
                 "tamanho": len(content),
                 "ativo": True,
                 "assinado": False,
+                "sigiloso": body.get("sigiloso", False),
             }
             draft["documents"].append(row)
             return Response(200, row)
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
 
-    @staticmethod
-    def lawyer(person: int) -> dict:
-        return {"idPessoa": person, "status": "A", "tipo": "ADVOGADO", "cpf": LAWYER["cpf"], "nome": LAWYER["nome"]}
+    def lawyer(self, person: int) -> dict:
+        row = self.lawyers.get(person) or LAWYER
+        return {"idPessoa": person, "status": "A", "tipo": "ADVOGADO", "cpf": row["cpf"], "nome": row["nome"]}
 
 
 class FakeCookies(dict):

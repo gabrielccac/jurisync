@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jurisync.connectors.pje.kz_filing.paths import BINDINGS, DISABILITY_OPTIONS, NO_TAX_ID, REGISTRATION_REASON
 from jurisync.core.errors import InputError
 from jurisync.core.filing import (
     ArtifactRef,
@@ -45,8 +46,14 @@ def digits(value: Any) -> str:
 @dataclass(frozen=True)
 class Person:
     name: str
-    tax_id: str  # digits only
+    tax_id: str
     address: FilingAddress | None = None
+    natural: bool = True
+    group: str = "ativo"
+    pole: str = "ATIVO"
+    role: str = ""
+    passport: bool = False
+    representatives: tuple[FilingRepresentative, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,8 +85,43 @@ class KzPlan:
     injunction: bool
     secrecy: bool
     priorities: tuple[str, ...]
-    lawyer: FilingRepresentative | None
     register_author: bool
+    fields: dict[str, dict[str, Any]]
+    confidential: dict[str, bool]
+    other_parties: tuple[Person, ...]
+    html: bool
+
+
+def _person(party: FilingParty, group: str, fields: dict) -> Person:
+    choices = fields.get(group, {})
+    passport = choices.get("parte.passaporte")
+    if passport:
+        if (
+            party.person_type != "PF"
+            or party.tax_id != passport
+            or not re.fullmatch(r"[A-Za-z0-9]{3,20}", passport)
+            or not fields[group].get("parte.pais_passaporte")
+        ):
+            raise InputError("parte.passaporte: informe o país emissor e o número do passaporte da PF.")
+    elif party.tax_id == NO_TAX_ID:
+        no_tax = choices.get("parte.sem_cpf" if party.person_type == "PF" else "parte.sem_cnpj")
+        if no_tax is not True and not choices.get("parte.autoridade"):
+            raise InputError("Uma parte sem CPF/CNPJ deve ter tipo de seleção informado no pedido.")
+    elif party.person_type not in {"PF", "PJ"} or len(digits(party.tax_id)) != (
+        11 if party.person_type == "PF" else 14
+    ):
+        raise InputError("Cada parte do PJe-JT exige CPF ou CNPJ conforme o tipo de pessoa.")
+    return Person(
+        party.name,
+        party.tax_id if passport or party.tax_id == NO_TAX_ID else digits(party.tax_id),
+        party.address,
+        party.person_type == "PF",
+        group,
+        {"active": "ATIVO", "passive": "PASSIVO", "other": "OUTROS"}[party.pole],
+        party.role,
+        bool(passport),
+        party.representatives,
+    )
 
 
 def _route_key(value: Any, what: str) -> int | str:
@@ -100,6 +142,7 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
     if spec.portal not in PORTALS:
         raise InputError("O preparo de rascunho do PJe-JT só atende o TRT5 1º grau por enquanto.")
     routing = thaw_json(spec.routing)
+    check_fields(routing.get("camposKz", {}))
     subjects = routing.get("assuntos")
     if (
         not isinstance(subjects, list)
@@ -111,22 +154,20 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
         raise InputError("routing.assuntos não pode repetir códigos.")
     actives = [party for party in spec.parties if party.pole == "active"]
     passives = [party for party in spec.parties if party.pole == "passive"]
-    if len(actives) != 1 or actives[0].person_type != "PF" or len(digits(actives[0].tax_id)) != 11:
-        raise InputError("O fluxo do PJe-JT espera um reclamante pessoa física, com CPF de 11 dígitos.")
-    if len(passives) != 1 or passives[0].person_type != "PJ" or len(digits(passives[0].tax_id)) != 14:
-        raise InputError("O fluxo do PJe-JT espera um reclamado pessoa jurídica, com CNPJ de 14 dígitos.")
-    if len(spec.parties) != 2:
-        raise InputError("O fluxo do PJe-JT ainda não inclui terceiros nem mais de uma parte por polo.")
+    if not actives or not passives:
+        raise InputError("O fluxo do PJe-JT espera uma parte ativa e uma passiva.")
     author, defendant = actives[0], passives[0]
-    if defendant.address is not None or defendant.representatives:
-        raise InputError("O fluxo do PJe-JT ainda não seleciona endereço nem representante do polo passivo.")
+    if "camposKz" not in routing:
+        if len(spec.parties) != 2 or author.person_type != "PF" or defendant.person_type != "PJ":
+            raise InputError("O payload original exige um autor com CPF e um réu com CNPJ.")
+        if len(author.representatives) > 1 or defendant.representatives or defendant.address is not None:
+            raise InputError("Use o pedido por catálogo para outros representantes ou endereço do polo passivo.")
     if author.address and tax_id_problem("cep", author.address.cep):
         raise InputError("parte.endereco.cep: informe um CEP de 8 dígitos.")
-    if len(author.representatives) > 1:
-        raise InputError("representante.tipo: informe até um advogado do reclamante.")
-    lawyer = next(iter(author.representatives), None)
-    if lawyer and tax_id_problem("cpf", lawyer.cpf):
-        raise InputError("representante.cpf: informe um CPF de 11 dígitos.")
+    for party in spec.parties:
+        ids = [digits(rep.cpf) for rep in party.representatives]
+        if any(len(cpf) != 11 for cpf in ids) or len(set(ids)) != len(ids):
+            raise InputError("representante.cpf: informe CPFs distintos de 11 dígitos por parte.")
     attributes = spec.attributes
     if attributes.secrecy_level not in (0, 1):
         raise InputError("processo.segredo_justica: o TRT5 aceita apenas público ou segredo de justiça.")
@@ -153,8 +194,8 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
         judicial_class=_route_key(routing.get("classe"), "classe"),
         subjects=tuple(str(code) for code in subjects),
         digital=bool(routing.get("juizoDigital", False)),
-        author=Person(author.name, digits(author.tax_id), author.address),
-        defendant=Person(defendant.name, digits(defendant.tax_id)),
+        author=_person(author, "ativo", routing.get("camposKz", {})),
+        defendant=_person(defendant, "passivo", routing.get("camposKz", {})),
         claim_value_cents=spec.attributes.claim_value_cents,
         legal_aid=spec.attributes.legal_aid,
         main=Document("doc-01", main.description, None, main.artifact),
@@ -174,8 +215,16 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
         injunction=attributes.injunction,
         secrecy=bool(attributes.secrecy_level),
         priorities=attributes.priorities,
-        lawyer=lawyer,
         register_author=routing.get("autorJaCadastrado") is not True,
+        fields=routing.get("camposKz", {}),
+        confidential=routing.get("documentosSigilosos", {}),
+        other_parties=tuple(
+            _person(party, f"parte-{index:02d}", routing.get("camposKz", {}))
+            for index, party in enumerate(
+                (item for item in spec.parties if item is not author and item is not defendant), 1
+            )
+        ),
+        html=routing.get("minutaHtml") is True,
     )
 
 
@@ -202,12 +251,30 @@ def check_payload(payload: Any) -> None:
     if payload.get("portal") not in PORTALS:
         raise InputError("O preparo de rascunho do PJe-JT só atende o TRT5 1º grau (trt5-1g) por enquanto.")
     author, defendant = payload.get("autor"), payload.get("reu")
-    if not isinstance(author, dict) or len(digits(author.get("cpf"))) != 11:
-        raise InputError("autor.cpf (11 dígitos) é obrigatório.")
-    if not isinstance(defendant, dict) or len(digits(defendant.get("cnpj"))) != 14:
-        raise InputError("reu.cnpj (14 dígitos) é obrigatório.")
-    _text(author.get("nome"), "autor.nome")
-    _text(defendant.get("nome"), "reu.nome")
+    if "camposKz" not in payload:
+        if not isinstance(author, dict) or len(digits(author.get("cpf"))) != 11:
+            raise InputError("autor.cpf (11 dígitos) é obrigatório.")
+        if not isinstance(defendant, dict) or len(digits(defendant.get("cnpj"))) != 14:
+            raise InputError("reu.cnpj (14 dígitos) é obrigatório.")
+    extras = payload.get("outrasPartes", [])
+    if not isinstance(extras, list):
+        raise InputError("outrasPartes deve ser uma lista de partes.")
+    for item in (author, defendant, *extras):
+        if (
+            not isinstance(item, dict)
+            or len(keys := [key for key in ("cpf", "cnpj", "passaporte", "semDocumento") if item.get(key)]) != 1
+        ):
+            raise InputError("Informe CPF, CNPJ, passaporte ou um fluxo de seleção sem documento.")
+        key = keys[0]
+        if key == "semDocumento" and (item[key] not in {"PF", "PJ"} or "camposKz" not in payload):
+            raise InputError("Indique o tipo de pessoa e o fluxo do cadastro sem documento.")
+        if key == "passaporte" and not re.fullmatch(r"[A-Za-z0-9]{3,20}", _text(item[key], "parte.passaporte")):
+            raise InputError("parte.passaporte: use de 3 a 20 letras ou dígitos.")
+        if key in {"cpf", "cnpj"} and tax_id_problem(key, item[key]):
+            raise InputError(f"parte.{key}: documento inválido.")
+        _text(item.get("nome"), "parte.nome")
+    if any(item.get("polo") not in {"ativo", "passivo", "outros"} for item in extras):
+        raise InputError("parte.polo: polo inválido.")
     claim_cents(payload.get("valorCausa"))
     for key in ("justicaGratuita", "juizoDigital", "tutelaLiminar", "segredoJustica"):
         if key in payload and not isinstance(payload[key], bool):
@@ -215,7 +282,13 @@ def check_payload(payload: Any) -> None:
     documents = payload.get("documentos")
     if not isinstance(documents, dict) or not isinstance(documents.get("principal"), dict):
         raise InputError("documentos.principal é obrigatório.")
-    _text(documents["principal"].get("arquivo"), "documentos.principal.arquivo")
+    original = documents["principal"]
+    if original.get("textoEditor") is not None:
+        _text(original.get("textoEditor"), "documento.texto_editor")
+        if original.get("arquivo"):
+            raise InputError("documento.texto_editor: use Editor HTML sem arquivo PDF.")
+    else:
+        _text(original.get("arquivo"), "documentos.principal.arquivo")
     attachments = documents.get("anexos", [])
     if not isinstance(attachments, list):
         raise InputError("documentos.anexos deve ser uma lista.")
@@ -227,15 +300,57 @@ def check_payload(payload: Any) -> None:
         kind = item.get("tipo")
         if type(kind) is not int and (not isinstance(kind, str) or not kind.strip()):
             raise InputError(f"documentos.anexos[{index}].tipo deve ser o nome ou o ID do tipo de documento.")
+    if any(
+        "sigiloso" in item and type(item["sigiloso"]) is not bool for item in (documents["principal"], *attachments)
+    ):
+        raise InputError("documento.sigiloso: deve ser true ou false.")
+    check_fields(payload.get("camposKz", {}))
+
+
+def check_fields(groups: Any) -> None:
+    if not isinstance(groups, dict) or any(
+        key not in {"processo", "ativo", "passivo"} and not re.fullmatch(r"parte-[0-9]{2,}", key) for key in groups
+    ):
+        raise InputError("camposKz: grupo de campos desconhecido.")
+    for group, fields in groups.items():
+        prefix = "processo." if group == "processo" else "parte."
+        if not isinstance(fields, dict):
+            raise InputError("camposKz: cada grupo deve ser um objeto.")
+        for field_id, value in fields.items():
+            belongs = field_id.startswith(prefix) or (group == "processo" and field_id == "parte.atividade_economica")
+            if not belongs or field_id not in (BINDINGS.keys() | {REGISTRATION_REASON}):
+                raise InputError("camposKz: vínculo desconhecido para o grupo.")
+            binding = BINDINGS.get(field_id)
+            if binding and binding.kind == "multi_choice":
+                if (
+                    not isinstance(value, list)
+                    or not value
+                    or any(not isinstance(code, str) or code not in DISABILITY_OPTIONS for code in value)
+                ):
+                    raise InputError(f"{field_id}: use códigos do domínio de deficiências.")
+                continue
+            expected = bool if binding and binding.kind == "boolean" else str
+            if type(value) is not expected or (isinstance(value, str) and not value.strip()):
+                raise InputError(f"{field_id}: valor inválido no vínculo do PJe.")
 
 
 def spec_from_payload(
-    payload: dict, base: Path, store: Callable[[Path], ArtifactRef], *, tenant: str, user: str = "local"
+    payload: dict,
+    base: Path,
+    store: Callable[[Path], ArtifactRef],
+    *,
+    tenant: str,
+    user: str = "local",
+    store_html: Callable[[str], ArtifactRef] | None = None,
 ) -> InitialFilingDraft:
     """The core's ``InitialFilingDraft`` of a payload; each PDF is stored once (``store``) and pinned by its bytes."""
     check_payload(payload)
 
     def stored(item: dict) -> ArtifactRef:
+        if inline := item.get("textoEditor"):
+            if store_html is None:
+                raise InputError("A execução não disponibiliza armazenamento para o editor HTML.")
+            return store_html(inline)
         path = (base / item["arquivo"]).resolve()
         if not path.is_file():
             raise InputError("Um documento do payload não foi encontrado.")
@@ -265,6 +380,19 @@ def spec_from_payload(
         "classe": payload.get("classe"),
         "assuntos": [digits(code) for code in payload.get("assuntos") or []],
         "juizoDigital": bool(payload.get("juizoDigital", False)),
+        **({"minutaHtml": True} if main.get("textoEditor") else {}),
+        **({"camposKz": payload["camposKz"]} if "camposKz" in payload else {}),
+        **(
+            {
+                "documentosSigilosos": {
+                    f"doc-{index:02d}": item["sigiloso"]
+                    for index, item in enumerate((main, *documents.get("anexos", [])), 1)
+                    if "sigiloso" in item
+                }
+            }
+            if any("sigiloso" in item for item in (main, *documents.get("anexos", [])))
+            else {}
+        ),
         **{
             key: payload[key]
             for key in ("assuntoNomes", "assuntoBuscas", "papelAtivo", "papelPassivo", "autorJaCadastrado")
@@ -272,32 +400,32 @@ def spec_from_payload(
         },
     }
     try:
+
+        def party(item: dict, pole: Any, role: str) -> FilingParty:
+            natural = not item.get("cnpj") and item.get("semDocumento") != "PJ"
+            tax_id = item.get("passaporte") or digits(item.get("cpf") or item.get("cnpj")) or NO_TAX_ID
+            return FilingParty(
+                pole=pole,
+                role=item.get("papel") or role,
+                person_type="PF" if natural else "PJ",
+                name=item["nome"].strip(),
+                tax_id=tax_id,
+                address=FilingAddress.model_validate(item["endereco"]) if item.get("endereco") is not None else None,
+                representatives=tuple(
+                    FilingRepresentative.model_validate(rep) for rep in item.get("representantes", ())
+                ),
+            )
+
+        poles = {"ativo": "active", "passivo": "passive", "outros": "other"}
         return InitialFilingDraft(
             tenant=tenant,
             user=user,
             portal=payload["portal"],
             court="TRT5",
             parties=(
-                FilingParty(
-                    pole="active",
-                    role="RECLAMANTE",
-                    person_type="PF",
-                    name=payload["autor"]["nome"].strip(),
-                    tax_id=digits(payload["autor"]["cpf"]),
-                    address=FilingAddress.model_validate(payload["autor"]["endereco"])
-                    if payload["autor"].get("endereco") is not None
-                    else None,
-                    representatives=tuple(
-                        FilingRepresentative.model_validate(item) for item in payload["autor"].get("representantes", ())
-                    ),
-                ),
-                FilingParty(
-                    pole="passive",
-                    role="RECLAMADO",
-                    person_type="PJ",
-                    name=payload["reu"]["nome"].strip(),
-                    tax_id=digits(payload["reu"]["cnpj"]),
-                ),
+                party(payload["autor"], "active", "RECLAMANTE"),
+                party(payload["reu"], "passive", "RECLAMADO"),
+                *(party(item, poles[item["polo"]], "PARTE") for item in payload.get("outrasPartes", ())),
             ),
             attributes=FilingAttributes(
                 claim_value_cents=claim_cents(payload["valorCausa"]),

@@ -12,6 +12,7 @@ a file name.
 """
 
 import base64
+import hashlib
 import logging
 import unicodedata
 from contextlib import nullcontext
@@ -20,8 +21,32 @@ from typing import Any, Protocol
 
 from jurisync.connectors.pje.filing.local import CheckpointContext
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
+from jurisync.connectors.pje.kz_filing.paths import (
+    ADDRESS,
+    AUTHORITY,
+    BINDINGS,
+    DISABILITIES,
+    GOVERNMENT_SPHERES,
+    HTML,
+    IDENTIFICATION,
+    INITIAL,
+    NO_TAX_ID,
+    OTHER_NAME,
+    PARTY,
+    PASSPORT,
+    PF,
+    PRIORITY,
+    PROCESS,
+    PUBLIC_ENTITY_TYPES,
+    PUBLIC_PERSON,
+    REGISTRATION,
+    REGISTRATION_REASON,
+    PathFields,
+    Resource,
+    get_path,
+)
 from jurisync.connectors.pje.kz_filing.plan import PHASES, Document, KzPlan, Person, digits, plan_from_spec
-from jurisync.core.errors import InputError, PortalError, PortalUnavailable
+from jurisync.core.errors import InputError, NotFound, PortalError, PortalUnavailable
 from jurisync.core.filing import (
     ArtifactRef,
     FilingCapabilities,
@@ -29,6 +54,7 @@ from jurisync.core.filing import (
     FilingSpec,
     PreparationContext,
 )
+from jurisync.core.filing.models import FilingRepresentative
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +119,7 @@ class Routing:
     judicial_class: dict
     subjects: dict[str, dict] = field(default_factory=dict)
     party_types: dict = field(default_factory=dict)
+    third_types: list[dict] | None = None
 
 
 class KzFilingAdapter:
@@ -100,6 +127,7 @@ class KzFilingAdapter:
 
     def __init__(self, api: KzFilingApi, artifacts: ArtifactSource | None = None) -> None:
         self.api = api
+        self.paths = PathFields(api)
         self.artifacts = artifacts
         self.capabilities = FilingCapabilities(
             filing_types=("peticao_inicial",),
@@ -109,7 +137,9 @@ class KzFilingAdapter:
             supports_draft_delete=True,
         )
         self.report: dict[str, Any] = {}
+        self._audit: set[str] = set()
         self._routing: Routing | None = None
+        self._lawyer_cache: dict[str, dict[int, FilingRepresentative | None]] = {}
 
     # -- core protocols ------------------------------------------------------------------------------------------
 
@@ -138,6 +168,8 @@ class KzFilingAdapter:
         return nullcontext()
 
     def run(self, plan: KzPlan, context: PreparationContext) -> dict[str, Any]:
+        if isinstance(context, CheckpointContext):
+            self._audit.update(context.checkpoint.get("camposCadastroAlterados", ()))
         with self._measure(context, "create_draft"):
             draft = self._create(plan, context)
         steps = (
@@ -166,6 +198,15 @@ class KzFilingAdapter:
             context.emit_event("verify", "verified")
             context.record_phase_done("verify", plan.fingerprint)
         return report
+
+    def _audit_registration(self, context: PreparationContext, changed: list[str]) -> None:
+        self._audit.update(changed)
+        self.report["camposCadastroAlterados"] = sorted(self._audit)
+        if isinstance(context, CheckpointContext):
+            context.checkpoint["camposCadastroAlterados"] = sorted(self._audit)
+            context.save()
+        for field_id in changed:
+            context.emit_event("parties", "field_set", item_ref=field_id)
 
     def routing(self, plan: KzPlan) -> Routing:
         if self._routing is None:
@@ -224,12 +265,26 @@ class KzFilingAdapter:
         if not plan.priorities:
             return []
         options = [row for row in self.api.priorities() if row.get("ativo", True)]
-        selected = [_match(options, label, ("descricao",), "processo.prioridades") for label in plan.priorities]
-        if any(row.get("tipoPessoaPermitido") not in {"F", "A"} or row.get("codigo") == "P04" for row in selected):
-            raise InputError(
-                "processo.prioridades: esta prioridade não se aplica ao autor pessoa física ou exige dados complementares."
-            )
+        selected = [
+            _match(options, label, ("descricao", "codigo"), "processo.prioridades") for label in plan.priorities
+        ]
+        beneficiary = self._priority_beneficiary(plan)
+        kind = "F" if beneficiary.natural else "J"
+        if any(row.get("tipoPessoaPermitido") not in {kind, "A"} for row in selected):
+            raise InputError("processo.prioridades: a prioridade não se aplica ao tipo de pessoa do beneficiário.")
+        if any(row.get("codigo") == "P04" for row in selected) and not self._fields(plan, "processo", DISABILITIES):
+            raise InputError("processo.prioridade_deficiencias: obrigatória para Pessoa com Deficiência.")
         return selected
+
+    def _priority_group(self, plan: KzPlan) -> str:
+        return self._fields(plan, "processo", PRIORITY).get("processo.prioridade_parte", "ativo")
+
+    def _priority_beneficiary(self, plan: KzPlan) -> Person:
+        group = self._priority_group(plan)
+        for person in (plan.author, plan.defendant, *plan.other_parties):
+            if person.group == group:
+                return person
+        raise InputError("processo.prioridade_parte: o beneficiário não está no pedido.")
 
     def _create(self, plan: KzPlan, context: PreparationContext) -> str:
         bound = context.remote_draft_id
@@ -238,21 +293,29 @@ class KzFilingAdapter:
                 context.record_phase_done("create_draft", plan.fingerprint)
             return bound
         routing = self.routing(plan)
-        if routing.judicial_class.get("requerProcessoReferenciaCodigo") == "OB":
-            raise InputError(
-                "processo.processo_referencia: esta classe exige um processo de referência, ainda pendente."
-            )
+        initial = self._fields(plan, "processo", INITIAL)
+        reference_rule = routing.judicial_class.get("requerProcessoReferenciaCodigo")
+        if reference_rule == "OB" and "processo.processo_referencia" not in initial:
+            raise InputError("processo.processo_referencia: esta classe exige um processo de referência.")
+        if reference_rule == "NE" and "processo.processo_referencia" in initial:
+            raise InputError("processo.processo_referencia: esta classe não aceita referência.")
         self._check_subject_options(plan)
         self._party_types(plan)
         self._priority_options(plan)
-        if plan.lawyer is not None:
-            self._lawyer(plan)
-        if not plan.register_author or plan.author.address is not None:
-            author = self._person(plan.author, natural=True, register=False)
-            if plan.author.address is not None:
-                self._address(plan.author, author)
-        if not plan.register_author:
-            self._person(plan.defendant, natural=False)
+        for person in (plan.author, plan.defendant, *plan.other_parties):
+            self._role_id(plan, person)
+            if person.representatives:
+                self._lawyers(person)
+            if person.tax_id == NO_TAX_ID and not self._fields(plan, person.group, AUTHORITY):
+                self._without_tax_id(plan, person)
+                if self._fields(plan, person.group, PF):
+                    raise InputError("Use os campos de inclusão ao selecionar uma parte sem CPF ou CNPJ.")
+                continue
+            if not plan.register_author or person.address is not None:
+                registered = self._person(plan, person, register=False)
+                self._preflight_party(plan, person.group, person, registered)
+                if person.group == self._priority_group(plan) and self._fields(plan, "processo", DISABILITIES):
+                    self._disability_change(plan, int(registered["id"]))
         body = {
             "jurisdicao": routing.jurisdiction,
             "classeJudicial": routing.judicial_class,
@@ -261,6 +324,7 @@ class KzFilingAdapter:
         }
         context.emit_event("create_draft", "creating")
         context.reserve_remote_creation()
+        body, _ = self.paths.patch(body, initial)
         draft = self.api.create(body)
         context.bind_remote_draft(draft)
         context.record_phase_done("create_draft", plan.fingerprint)
@@ -281,21 +345,116 @@ class KzFilingAdapter:
                 context.emit_event("subjects", "item_done", item_ref=ref)
             context.update_items("subjects", done=index, total=len(plan.subjects))
 
-    def _person(self, person: Person, natural: bool, *, register: bool = True) -> dict:
-        found = (
-            self.api.natural_person(person.tax_id, register=register)
-            if natural
-            else self.api.legal_person(person.tax_id)
-        )
+    def _person(self, plan: KzPlan, person: Person, *, register: bool = True) -> dict:
+        public = self._fields(plan, person.group, PUBLIC_PERSON)
+        if authority := self._fields(plan, person.group, AUTHORITY).get("parte.autoridade"):
+            if authority.isascii() and authority.isdigit():
+                found = self.api.json(f"{AUTHORITY.read}/{authority}", label="PJe autoridade")
+            else:
+                rows = self.api.json(
+                    AUTHORITY.read, label="PJe autoridades", params={"nome": authority, "judicial": "false"}
+                )
+                found = _match(rows or [], authority, ("nome",), "parte.autoridade")
+        elif person.passport:
+            label = self._fields(plan, person.group, PASSPORT)["parte.pais_passaporte"]
+            country = self.paths.expected("parte.pais_passaporte", label, {})
+            found = self.paths.read(PASSPORT, country=int(country["id"]), passport=person.tax_id)
+        elif public:
+            if person.natural:
+                raise InputError("parte.tipo_entidade: aplica-se a pessoa jurídica de direito público.")
+            params = {"cnpj": person.tax_id, "idJurisdicao": self.routing(plan).jurisdiction["id"]}
+            for field_id, options in (
+                ("parte.esfera_governamental", GOVERNMENT_SPHERES),
+                ("parte.tipo_entidade", PUBLIC_ENTITY_TYPES),
+            ):
+                option = folded(public.get(field_id))
+                code = next((code for code, label in options.items() if option in {folded(code), folded(label)}), None)
+                if code is None:
+                    raise InputError(f"{field_id}: use uma das opções de pessoa jurídica de direito público.")
+                params[BINDINGS[field_id].path] = code
+            rows = self.api.json(PUBLIC_PERSON.read, label="PJe ente público", params=params)
+            if isinstance(rows, dict):
+                rows = rows.get("resultado", [])
+            matches = [row for row in rows or [] if _tax_id(row) == person.tax_id]
+            found = matches[0] if len(matches) == 1 else None
+        elif person.natural:
+            found = self.api.natural_person(person.tax_id, register=register)
+        else:
+            found = self.api.legal_person(person.tax_id)
         if not found or not str(found.get("id", "")).isdigit():
-            raise FilingNeedsHuman(
-                "A parte não está cadastrada no PJe por este "
-                + ("CPF" if natural else "CNPJ")
-                + "; cadastre-a no portal e retome."
-            )
+            raise FilingNeedsHuman("A seleção não identificou um único cadastro da parte no PJe.")
         if folded(found.get("nome")) != folded(person.name):
             raise FilingNeedsHuman("O nome da parte não confere com o cadastro do documento no PJe; confira o payload.")
         return found
+
+    def _without_tax_id(self, plan: KzPlan, person: Person, context: PreparationContext | None = None) -> dict | None:
+        category = "fisicas" if person.natural else "juridicas"
+        if isinstance(context, CheckpointContext):
+            saved = context.checkpoint.get("pessoasSemDocumento", {}).get(person.group)
+            if saved:
+                return self.paths.read(REGISTRATION, category=category, person=int(saved))
+            if person.group in context.checkpoint.get("inclusoesSemDocumento", ()):
+                raise FilingNeedsHuman("A inclusão da parte sem documento ficou sem resposta verificável do PJe.")
+        rows = self.api.json("/pessoas/nomes", label="PJe consulta de cadastro", params={"nome": person.name})
+        possible = [row for row in rows or [] if folded(row.get("nome")) == folded(person.name)]
+        wanted = self._fields(plan, person.group, IDENTIFICATION)
+        matches = []
+        for possible_person in possible:
+            if not str(possible_person.get("id", "")).isdigit():
+                continue
+            try:
+                current = self.paths.read(REGISTRATION, category=category, person=int(possible_person["id"]))
+            except NotFound:
+                continue
+            if not isinstance(current, dict) or _tax_id(current) or folded(current.get("nome")) != folded(person.name):
+                continue
+            if wanted and self._records(plan, person.group, current, IDENTIFICATION, compare_only=True)[1]:
+                continue
+            matches.append(current)
+        if len(matches) == 1:
+            return matches[0]
+        if possible:
+            raise InputError("O PJe encontrou homônimos sem uma identificação única para a parte.")
+        if context is None:
+            return None
+        if not isinstance(context, CheckpointContext):
+            raise InputError("A inclusão de pessoa sem documento exige uma execução com checkpoint local.")
+        body: dict[str, Any] = {"nome": person.name}
+        dates = {
+            key: value
+            for key, value in self._fields(plan, person.group, REGISTRATION).items()
+            if BINDINGS[key].kind == "date"
+        }
+        body, _ = self.paths.patch(body, dates)
+        if wanted:
+            body["documentoIdentificacao"] = self.paths.patch({}, wanted)[0]
+        context.checkpoint.setdefault("inclusoesSemDocumento", []).append(person.group)
+        context.save()
+        response = self.paths.write(REGISTRATION, body, category=category)
+        found = response.json()
+        if not isinstance(found, dict) or not str(found.get("id", "")).isdigit():
+            raise FilingNeedsHuman("O PJe não devolveu um identificador verificável para o cadastro.")
+        context.checkpoint.setdefault("pessoasSemDocumento", {})[person.group] = int(found["id"])
+        context.checkpoint["inclusoesSemDocumento"].remove(person.group)
+        self._audit_registration(context, [*self._fields(plan, person.group, REGISTRATION), *wanted])
+        return self.paths.read(REGISTRATION, category=category, person=int(found["id"]))
+
+    def _remote_party(self, plan: KzPlan, parties: dict, person: Person) -> dict | None:
+        if (
+            person.passport
+            or self._fields(plan, person.group, PUBLIC_PERSON)
+            or self._fields(plan, person.group, AUTHORITY)
+        ):
+            key = self._person(plan, person, register=False)["id"]
+            return next((row for row in _rows(parties, person.pole) if row.get("idPessoa") == key), None)
+        if person.tax_id == NO_TAX_ID:
+            matches = [
+                row
+                for row in _rows(parties, person.pole)
+                if not _tax_id(row) and folded(row.get("nome")) == folded(person.name)
+            ]
+            return matches[0] if len(matches) == 1 else None
+        return _party(parties, person.pole, person.tax_id)
 
     def _address(self, person: Person, registered: dict) -> int | None:
         rows = self.api.addresses(int(registered["id"]))
@@ -316,22 +475,193 @@ class KzFilingAdapter:
             )
         return candidates[0]
 
-    def _lawyer(self, plan: KzPlan) -> int:
-        user = self.api.user
-        expected = plan.lawyer
-        if expected is not None:
-            found = self.api.lawyer(user)
+    @staticmethod
+    def _fields(plan: KzPlan, group: str, resource: Resource) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in plan.fields.get(group, {}).items()
+            if key in BINDINGS and BINDINGS[key].resource == resource
+        }
+
+    def _registration_change(self, plan: KzPlan, group: str, body: dict, changed: list[str]) -> None:
+        reason = plan.fields.get(group, {}).get(REGISTRATION_REASON)
+        if not reason:
+            raise InputError(
+                f"{REGISTRATION_REASON}: obrigatório para alterar {', '.join(changed)} no cadastro do PJe."
+            )
+        body["motivo"] = reason
+
+    def _disability_change(self, plan: KzPlan, person: int) -> list[str]:
+        wanted = self._fields(plan, "processo", DISABILITIES).get("processo.prioridade_deficiencias")
+        if not wanted:
+            return []
+        actual = self.paths.read(DISABILITIES, person=person) or []
+        if set(actual) == set(wanted):
+            return []
+        self._registration_change(plan, self._priority_group(plan), {}, ["processo.prioridade_deficiencias"])
+        return wanted
+
+    def _physical(self, plan: KzPlan, group: str, registered: dict) -> tuple[dict, dict, list[str]]:
+        wanted = self._fields(plan, group, PF)
+        if not wanted:
+            return registered, {}, []
+        current = self.paths.read(PF, person=registered["id"])
+        if not isinstance(current, dict) or current.get("id") != registered["id"]:
+            raise PortalError("O PJe não devolveu o cadastro da pessoa física selecionada.")
+        body, changed = self.paths.patch(current, wanted)
+        if changed:
+            if current["id"] != self.api.user:
+                raise InputError(f"{', '.join(changed)}: o PJe só permite editar o próprio cadastro de pessoa física.")
+            etnia = body.get("etnia") or {}
+            if "parte.etnia_indigena" in changed and not etnia.get("habilitaNomePovoComunidade"):
+                raise InputError("parte.etnia_indigena: a etnia do cadastro deve habilitar povo ou comunidade.")
+            self._registration_change(plan, group, body, changed)
+        return body, wanted, changed
+
+    def _address_selection(
+        self, plan: KzPlan, group: str, person: Person, registered: dict
+    ) -> tuple[int | None, dict | None, list[str]]:
+        if self._fields(plan, group, PARTY).get("parte.endereco.desconhecido") is True:
+            return None, None, []
+        wanted = self._fields(plan, group, ADDRESS)
+        if not wanted:
+            return self._address(person, registered), None, []
+        rows = self.api.addresses(int(registered["id"]))
+        matches = [row["id"] for row in rows if isinstance(row.get("id"), int) and not self.paths.patch(row, wanted)[1]]
+        if len(matches) == 1:
+            return matches[0], None, []
+        identity = {key: wanted[key] for key in ("parte.endereco.cep", "parte.endereco.numero") if key in wanted}
+        if "parte.endereco.complemento" in wanted:
+            identity["parte.endereco.complemento"] = wanted["parte.endereco.complemento"]
+        existing = [row for row in rows if len(identity) >= 2 and not self.paths.patch(row, identity)[1]]
+        if not matches and len(existing) == 1:
+            if self.api.user not in (registered["id"], existing[0].get("idUsuarioCadastrador")):
+                raise InputError("parte.endereco: o portal limita a edição ao titular ou ao cadastrador do endereço.")
+            body, fields = self.paths.patch(existing[0], wanted)
+            body["idPessoa"] = registered["id"]
+            self._registration_change(plan, group, body, fields)
+            return int(body["id"]), body, fields
+        required = {"pais", "cep", "uf", "cidade", "bairro", "logradouro"}
+        if not matches and not existing and {f"parte.endereco.{key}" for key in required} <= wanted.keys():
+            body, fields = self.paths.patch({"idPessoa": registered["id"], "situacao": "P"}, wanted)
+            self._registration_change(plan, group, body, fields)
+            return None, body, fields
+        raise FilingNeedsHuman(
+            "parte.endereco: selecione um único endereço cadastrado ou informe país, CEP, UF, cidade, bairro e logradouro."
+        )
+
+    def _records(
+        self, plan: KzPlan, group: str, registered: dict, resource: Resource, *, compare_only: bool = False
+    ) -> tuple[dict | None, list[str]]:
+        wanted = self._fields(plan, group, resource)
+        if not wanted:
+            return None, []
+        rows = self.paths.read(resource, person=registered["id"])
+        if isinstance(rows, dict):
+            rows = rows.get("resultado")
+        if any(not self.paths.patch(row, wanted)[1] for row in rows or []):
+            return None, []
+        if compare_only:
+            return None, list(wanted)
+        current = {}
+        if resource == IDENTIFICATION:
+            identity = {
+                key: wanted[key]
+                for key in ("parte.documento_identificacao.tipo", "parte.documento_identificacao.numero")
+            }
+            existing = [row for row in rows or [] if not self.paths.patch(row, identity)[1]]
+            if len(existing) > 1:
+                raise InputError("parte.documento_identificacao: mais de um registro tem o mesmo tipo e número.")
+            if existing:
+                current = existing[0]
+                if (current.get("tipo") or {}).get("editavel") is False:
+                    raise InputError("parte.documento_identificacao: o PJe marca este tipo como não editável.")
+        body, changed = self.paths.patch(current, wanted)
+        self._registration_change(plan, group, body, changed)
+        return body, changed
+
+    def _preflight_party(self, plan: KzPlan, group: str, person: Person, registered: dict) -> None:
+        if not person.natural and self._fields(plan, group, PF):
+            raise InputError("Dados de pessoa física não se aplicam ao cadastro de pessoa jurídica.")
+        self._physical(plan, group, registered)
+        self._address_selection(plan, group, person, registered)
+        for resource in (IDENTIFICATION, OTHER_NAME):
+            self._records(plan, group, registered, resource)
+
+    def _fill_party_fields(
+        self, plan: KzPlan, group: str, person: Person, registered: dict, context: PreparationContext
+    ) -> int | None:
+        physical, _, changed = self._physical(plan, group, registered)
+        if changed:
+            self.paths.write(PF, physical, person=registered["id"])
+            self._audit_registration(context, changed)
+        for resource in (IDENTIFICATION, OTHER_NAME):
+            body, changed = self._records(plan, group, registered, resource)
+            if body is not None:
+                self.paths.write(resource, body, person=registered["id"])
+                self._audit_registration(context, changed)
+        address, body, changed = self._address_selection(plan, group, person, registered)
+        if body is not None:
+            self.paths.write(ADDRESS, body)
+            self._audit_registration(context, changed)
+            address, _, _ = self._address_selection(plan, group, person, registered)
+            if address is None:
+                raise FilingNeedsHuman("parte.endereco: o endereço salvo não apareceu na releitura.")
+        if address is None and self._fields(plan, group, PARTY).get("parte.endereco.desconhecido") is False:
+            raise InputError("parte.endereco.desconhecido: false exige um endereço cadastrado ou informado.")
+        return address
+
+    def _lawyers(self, person: Person) -> dict[int, FilingRepresentative | None]:
+        if person.group in self._lawyer_cache:
+            return self._lawyer_cache[person.group]
+        selected: dict[int, FilingRepresentative | None] = {}
+        if not person.representatives:
+            return {self.api.user: None} if person.pole == "ATIVO" else {}
+        logged = self.api.lawyer(self.api.user)
+        for expected in person.representatives:
+            cpf = digits(expected.cpf)
+            if _tax_id(logged) == cpf:
+                identifier, found = self.api.user, logged
+            else:
+                registered = self.api.natural_person(cpf)
+                if not registered or not str(registered.get("id", "")).isdigit():
+                    raise InputError("representante.cpf: advogado não encontrado.")
+                identifier = int(registered["id"])
+                found = self.api.lawyer(identifier)
             state = (found.get("ufOab") or {}).get("sigla")
             if (
-                _tax_id(found) != digits(expected.cpf)
+                _tax_id(found) != cpf
                 or folded(found.get("nome")) != folded(expected.name)
                 or folded(state) != folded(expected.oab_state)
                 or folded(found.get("numeroOab")) != folded(expected.oab_number)
             ):
-                raise InputError("representante.cpf: CPF, nome e OAB devem corresponder ao advogado da sessão.")
-        return user
+                raise InputError("representante.cpf: CPF, nome e OAB devem corresponder ao mesmo advogado no PJe.")
+            selected[identifier] = expected
+        self._lawyer_cache[person.group] = selected
+        return selected
 
-    def _add_party(self, draft: str, person: dict, pole: str, type_id: int, address: int | None) -> None:
+    def _lawyers_match(self, person: Person, party: dict | None) -> bool:
+        rows = (party or {}).get("representantes") or []
+        return all(
+            any(
+                row.get("idPessoa") == identifier
+                and row.get("status", "A") == "A"
+                and (
+                    expected is None
+                    or (
+                        folded(row.get("tipo")) == "advogado"
+                        and _tax_id(row) == digits(expected.cpf)
+                        and folded(row.get("nome")) == folded(expected.name)
+                    )
+                )
+                for row in rows
+            )
+            for identifier, expected in self._lawyers(person).items()
+        )
+
+    def _add_party(
+        self, draft: str, person: dict, pole: str, type_id: int, address: int | None, *, authority: bool = False
+    ) -> None:
         self.api.add_party(
             draft,
             {
@@ -343,71 +673,103 @@ class KzFilingAdapter:
                 "idEndereco": address,
                 "enderecoDesconhecido": address is None,
                 "representados": [],
+                **({"autoridade": True} if authority else {}),
             },
         )
 
-    def _parties(self, plan: KzPlan, draft: str, context: PreparationContext) -> None:
+    def _role_id(self, plan: KzPlan, person: Person) -> int:
+        if person.pole == "OUTROS":
+            routing = self.routing(plan)
+            if routing.third_types is None:
+                routing.third_types = (
+                    self.api.json(
+                        "/dominio/tiposparte", params={"apenasTerceiros": "true"}, label="PJe tipos de terceiros"
+                    )
+                    or []
+                )
+            return int(_match(routing.third_types or [], person.role, ("descricao",), "parte.papel_outros")["id"])
+        pole = person.pole.title()
         types = self._party_types(plan)
+        if (
+            person.group.startswith("parte-")
+            and person.role != "PARTE"
+            and folded(person.role) != folded(types.get(f"descricaoTipoPartePolo{pole}"))
+        ):
+            raise InputError("parte.papel: informe o papel indicado pelo PJe para o polo e a classe.")
+        return int(types[f"idTipoPartePolo{pole}"])
+
+    def _parties(self, plan: KzPlan, draft: str, context: PreparationContext) -> None:
         parties = self.api.parties(draft)
-        done = 0
-        if _party(parties, "ATIVO", plan.author.tax_id) is None:
-            person = self._person(
-                plan.author, natural=True, register=plan.register_author and plan.author.address is None
-            )
-            self._add_party(draft, person, "A", int(types["idTipoPartePoloAtivo"]), self._address(plan.author, person))
-            context.emit_event("parties", "party_added", item_ref="party-active-01")
-            parties = self.api.parties(draft)
-        else:
-            context.emit_event("parties", "item_skipped", item_ref="party-active-01", status="skipped")
-        done += 1
-        context.update_items("parties", done=done, total=2)
-        author = _party(parties, "ATIVO", plan.author.tax_id)
-        if author is None:
-            raise PortalError("O PJe aceitou o reclamante, mas ele não aparece no polo ativo.")
-        lawyer = self._lawyer(plan)
-        if any(row.get("idPessoa") == lawyer for row in author.get("representantes") or []):
-            context.emit_event("parties", "item_skipped", item_ref="rep-01", status="skipped")
-        else:
-            try:
-                self.api.add_lawyers(draft, [int(author["id"])], [lawyer])
-                context.emit_event("parties", "party_added", item_ref="rep-01")
-            except PortalError:
-                # The verification says so; the other phases still run so one live run shows everything.
-                context.emit_event("parties", "item_failed", item_ref="rep-01", status="warning")
-        context.update_items("representatives", done=1, total=1)
-        if _party(parties, "PASSIVO", plan.defendant.tax_id) is None:
-            person = self._person(plan.defendant, natural=False)
-            self._add_party(
-                draft, person, "P", int(types["idTipoPartePoloPassivo"]), self._address(plan.defendant, person)
-            )
-            context.emit_event("parties", "party_added", item_ref="party-passive-01")
-        else:
-            context.emit_event("parties", "item_skipped", item_ref="party-passive-01", status="skipped")
-        context.update_items("parties", done=2, total=2)
+        people = (plan.author, plan.defendant, *plan.other_parties)
+        for index, person in enumerate(people, 1):
+            ref = {"ativo": "party-active-01", "passivo": "party-passive-01"}.get(person.group, person.group)
+            row = self._remote_party(plan, parties, person)
+            if row is None:
+                authority = bool(self._fields(plan, person.group, AUTHORITY))
+                if person.tax_id == NO_TAX_ID and not authority:
+                    registered = self._without_tax_id(plan, person, context)
+                else:
+                    registered = self._person(plan, person, register=person is plan.author and plan.register_author)
+                if not registered:
+                    raise FilingNeedsHuman("O cadastro da parte não apareceu na releitura.")
+                address = (
+                    None if authority else self._fill_party_fields(plan, person.group, person, registered, context)
+                )
+                pole = {"ATIVO": "A", "PASSIVO": "P", "OUTROS": "T"}[person.pole]
+                self._add_party(draft, registered, pole, self._role_id(plan, person), address, authority=authority)
+                context.emit_event("parties", "party_added", item_ref=ref)
+                if person.pole == "ATIVO" or person.representatives:
+                    parties = self.api.parties(draft)
+                    row = self._remote_party(plan, parties, person)
+                    if row is None:
+                        raise PortalError("O PJe aceitou a parte, mas ela não apareceu no polo.")
+            else:
+                context.emit_event("parties", "item_skipped", item_ref=ref, status="skipped")
+            if row and (person.pole == "ATIVO" or person.representatives):
+                present = {item.get("idPessoa") for item in row.get("representantes") or []}
+                missing = sorted(self._lawyers(person).keys() - present)
+                rep = f"rep-{index:02d}"
+                if not missing:
+                    context.emit_event("parties", "item_skipped", item_ref=rep, status="skipped")
+                else:
+                    try:
+                        self.api.add_lawyers(draft, [int(row["id"])], missing)
+                        context.emit_event("parties", "party_added", item_ref=rep)
+                    except PortalError:
+                        context.emit_event("parties", "item_failed", item_ref=rep, status="warning")
+                context.update_items("representatives", done=1, total=1)
+            context.update_items("parties", done=index, total=len(people))
 
     def _characteristics(self, plan: KzPlan, draft: str, context: PreparationContext) -> None:
         process = self.api.process(draft)
         cents = plan.claim_value_cents
         value = cents // 100 if cents % 100 == 0 else cents / 100  # a number, as the pjekz app sends it
-        changes = {
-            "valorDaCausa": value,
-            "justicaGratuita": plan.legal_aid,
-            "tutelaOuLiminar": plan.injunction,
-            "segredoDeJustica": plan.secrecy,
-        }
-        if all(process.get(key) == expected for key, expected in changes.items()):
-            context.emit_event("characteristics", "item_skipped", status="skipped")
-        else:
-            process.update(changes)
-            # The app sends processoJT with the process ID, though the read leaves it out.
-            process["processoJT"] = {**(process.get("processoJT") or {}), "idProcesso": process["id"]}
-            self.api.save_process(process)
-            context.emit_event("characteristics", "field_set")
+        changes = self._fields(plan, "processo", PROCESS)
+        changes["processo.valor_causa"] = value
+        if not plan.fields:
+            changes.update(
+                {
+                    "processo.justica_gratuita": plan.legal_aid,
+                    "processo.tutela_liminar": plan.injunction,
+                    "processo.segredo_justica": plan.secrecy,
+                }
+            )
+
+        def process_body(body: dict, _changed: list[str]) -> None:
+            # O GET pode omitir processoJT, mas o PUT exige o ID nessa estrutura.
+            body["processoJT"] = {**(body.get("processoJT") or {}), "idProcesso": body["id"]}
+
+        changed = self.paths.update(PROCESS, process, changes, prepare=process_body, draft=draft)
+        context.emit_event("characteristics", "field_set" if changed else "item_skipped")
         if plan.priorities:
-            author = _party(self.api.parties(draft), "ATIVO", plan.author.tax_id)
-            if author is None:
-                raise PortalError("O reclamante não apareceu na leitura do rascunho para a prioridade.")
-            person = int(author["idPessoa"])
+            party = self._priority_beneficiary(plan)
+            beneficiary = self._remote_party(plan, self.api.parties(draft), party)
+            if beneficiary is None:
+                raise PortalError("O beneficiário não apareceu na leitura do rascunho para a prioridade.")
+            person = int(beneficiary["idPessoa"])
+            if disabilities := self._disability_change(plan, person):
+                self.paths.write(DISABILITIES, disabilities, person=person)
+                self._audit_registration(context, ["processo.prioridade_deficiencias"])
             present = _priority_ids(self.api.draft_priorities(draft), person)
             for option in self._priority_options(plan):
                 if option["id"] not in present:
@@ -436,14 +798,54 @@ class KzFilingAdapter:
             result[item.ref] = key
         return result
 
-    def _main_matches(self, plan: KzPlan, main: dict | None, type_id: int) -> bool:
+    def _main_metadata_matches(self, plan: KzPlan, main: dict | None, type_id: int) -> bool:
         return bool(
             main
             and str(main.get("id", "")).isdigit()
-            and main.get("tamanho") == plan.main.artifact.size_bytes
+            and (
+                main.get("tipoArquivo") == "HTML" if plan.html else main.get("tamanho") == plan.main.artifact.size_bytes
+            )
             and (main.get("idTipoDocumento") or main.get("idTipo")) == type_id
             and folded(main.get("titulo")) == folded(plan.main.title)
+            and (
+                plan.main.ref not in plan.confidential
+                or main.get("sigiloso", False) is plan.confidential[plan.main.ref]
+            )
         )
+
+    def _html(self, draft: str, main: dict) -> dict:
+        try:
+            content = self.paths.read(HTML, draft=draft, document=int(main["id"]))
+        except NotFound:
+            content = None
+        return content if isinstance(content, dict) else {}
+
+    def _html_matches(self, plan: KzPlan, row: dict) -> bool:
+        content = get_path(row, BINDINGS["documento.texto_editor"].path)
+        return isinstance(content, str) and hashlib.sha256(content.encode("utf-8")).hexdigest() == (
+            plan.main.artifact.sha256
+        )
+
+    def _fill_html(self, plan: KzPlan, draft: str, main: dict) -> None:
+        found = self._html(draft, main)
+        if self._html_matches(plan, found):
+            return
+        if not found.get("topicos"):
+            structure = self.api.document_structure(draft)
+            found = self.api.call(
+                "POST",
+                f"/processos/id/{draft}/documentos/minuta/U/template",
+                body={},
+                params={"idEstruturaDocumento": str(structure["id"])},
+                label="PJe modelo do editor",
+            ).json()
+        if not isinstance(found, dict) or not found.get("topicos"):
+            raise PortalError("O PJe não devolveu a estrutura de tópicos do editor.")
+        _, content = self._content(plan, plan.main)
+        body, _ = self.paths.patch(found, {"documento.texto_editor": content.decode("utf-8")})
+        body.update(id=main["id"], version=main.get("version", body.get("version")))
+        body.pop("conteudoCabecalho", None)
+        self.paths.write(HTML, body, draft=draft, document=int(main["id"]))
 
     def _documents(self, plan: KzPlan, draft: str, context: PreparationContext) -> None:
         total = 1 + len(plan.attachments)
@@ -451,10 +853,10 @@ class KzFilingAdapter:
         type_id = self.api.initial_petition_type()
         types = self.api.attachment_types(draft) if plan.attachments else {}
         keys = self._attachment_keys(plan, types)
-        if self._main_matches(plan, main, type_id):
+        if self._main_metadata_matches(plan, main, type_id):
             context.emit_event("documents", "already_attached", item_ref=plan.main.ref)
         else:
-            name, content = self._content(plan, plan.main)
+            name, content = ("", b"") if plan.html else self._content(plan, plan.main)
             # The pjekz app's own body (captured on TRT5, 12/2026): the type as idTipo plus its name in tipo, and the
             # document structure of the autuação's parameters; idTipoDocumento alone is "Tipo de documento não
             # suportado" (PJE-011).
@@ -462,22 +864,29 @@ class KzFilingAdapter:
                 **(main or {}),
                 "responder": True,
                 "estruturaDocumento": self.api.document_structure(draft),
-                "tipoArquivo": "PDF",
+                "tipoArquivo": "HTML" if plan.html else "PDF",
                 "tipo": "Petição Inicial",
                 "idTipo": type_id,
                 "anexos": (main or {}).get("anexos") or [],
                 "titulo": plan.main.title,
-                "conteudoBase64": base64.b64encode(content).decode("ascii"),
-                "nomeArquivo": name,
-                "persistirPDF": True,
-                "tamanho": len(content),
-                "mimeType": "application/pdf",
+                "persistirPDF": not plan.html,
             }
+            if not plan.html:
+                body.update(
+                    conteudoBase64=base64.b64encode(content).decode("ascii"),
+                    nomeArquivo=name,
+                    tamanho=len(content),
+                    mimeType="application/pdf",
+                )
+            if plan.main.ref in plan.confidential:
+                body["sigiloso"] = plan.confidential[plan.main.ref]
             saved = self.api.save_main_document(draft, body)
             main = saved if saved.get("id") else self.api.main_draft_document(draft)
             context.emit_event("documents", "document_attached", item_ref=plan.main.ref)
         if not main or not main.get("id"):
             raise PortalError("O PJe salvou a petição, mas ela não aparece no rascunho.")
+        if plan.html:
+            self._fill_html(plan, draft, main)
         context.update_items("documents", done=1, total=total)
         attached = self._attachments(draft, int(main["id"]), main)
         for index, document in enumerate(plan.attachments, 2):
@@ -503,7 +912,7 @@ class KzFilingAdapter:
                         "mimeType": "application/pdf",
                         "tamanho": len(content),
                         "conteudoBase64": base64.b64encode(content).decode("ascii"),
-                        "sigiloso": False,
+                        "sigiloso": plan.confidential.get(document.ref, False),
                         "numeroOrdem": index - 1,
                     },
                 )
@@ -514,13 +923,60 @@ class KzFilingAdapter:
 
     def _attachments(self, draft: str, main_id: int, main: dict | None = None) -> set[tuple[str, Any, Any]]:
         """(title, size, type ID) of each attachment of the petition: from the draft's documents and the minuta's own list."""
-        rows = [row for row in self.api.documents(draft) if row.get("idDocumentoPrincipal") == main_id]
-        rows += [row for row in (main or {}).get("anexos") or [] if isinstance(row, dict)]
         return {
             (folded(row.get("titulo")), row.get("tamanho"), row.get("idTipoDocumento"))
-            for row in rows
-            if row.get("ativo", True) is not False
+            for row in self._attachment_rows(draft, main_id, main)
         }
+
+    def _attachment_rows(self, draft: str, main_id: int, main: dict | None) -> list[dict]:
+        rows = [row for row in self.api.documents(draft) if row.get("idDocumentoPrincipal") == main_id]
+        rows += [row for row in (main or {}).get("anexos") or [] if isinstance(row, dict)]
+        return [row for row in rows if row.get("ativo", True) is not False]
+
+    def _verify_party_fields(self, plan: KzPlan, group: str, draft: str, party: dict | None) -> dict[str, bool]:
+        checks = {key: False for key in plan.fields.get(group, {}) if key in BINDINGS}
+        if not checks or not party:
+            return checks
+        person = int(party["idPessoa"])
+        for resource in (PF, ADDRESS, IDENTIFICATION, OTHER_NAME, PARTY):
+            wanted = self._fields(plan, group, resource)
+            if not wanted:
+                continue
+            if resource == PARTY:
+                address = self.api.party_address(draft, int(party["id"]))
+                row = {**party, "enderecoDesconhecido": party.get("enderecoDesconhecido", address is None)}
+                rows = [row]
+            else:
+                found = self.paths.read(resource, person=person)
+                if resource == PF:
+                    rows = [found] if isinstance(found, dict) else []
+                else:
+                    rows = found.get("resultado") if isinstance(found, dict) else found
+                if resource == ADDRESS:
+                    address = self.api.party_address(draft, int(party["id"]))
+                    rows = [row for row in rows or [] if row.get("id") == address]
+            rows = rows or []
+            for row in rows:
+                _, changed = self.paths.patch(row, wanted)
+                if len(rows) == 1 or not changed:
+                    checks.update({key: key not in changed for key in wanted})
+        for resource in (PASSPORT, PUBLIC_PERSON):
+            checks.update(dict.fromkeys(self._fields(plan, group, resource), True))
+        if self._fields(plan, group, AUTHORITY):
+            checks["parte.autoridade"] = party.get("autoridade") is True
+        for key, value in self._fields(plan, group, REGISTRATION).items():
+            if key in {"parte.sem_cpf", "parte.sem_cnpj"}:
+                checks[key] = (not _tax_id(party)) is value
+            elif key == "parte.documento_identificacao.outro":
+                related = self._fields(plan, group, IDENTIFICATION)
+                checks[key] = (bool(related) and all(checks.get(item, False) for item in related)) is value
+            elif BINDINGS[key].kind == "date":
+                category = "fisicas" if key == "parte.data_nascimento_sem_cpf" else "juridicas"
+                current = self.paths.read(REGISTRATION, category=category, person=person)
+                checks[key] = isinstance(current, dict) and not self.paths.patch(current, {key: value})[1]
+            else:
+                checks[key] = folded(party.get("nome")) == folded(value)
+        return checks
 
     # -- read-only verification ----------------------------------------------------------------------------------
 
@@ -535,12 +991,13 @@ class KzFilingAdapter:
         principal = _subject_codes([row for row in subject_rows if row.get("principal") is True])
         main = self.api.main_draft_document(draft)
         main_id = int(main["id"]) if main and str(main.get("id", "")).isdigit() else None
-        attached = self._attachments(draft, main_id, main) if main_id is not None else set()
+        attachment_rows = self._attachment_rows(draft, main_id, main) if main_id is not None else []
+        attached = {
+            (folded(row.get("titulo")), row.get("tamanho"), row.get("idTipoDocumento")) for row in attachment_rows
+        }
         attachment_types = self.api.attachment_types(draft) if plan.attachments else {}
-        author = _party(parties, "ATIVO", plan.author.tax_id)
-        defendant = _party(parties, "PASSIVO", plan.defendant.tax_id)
-        lawyer = self._lawyer(plan)
-        signature = plan.lawyer
+        author = self._remote_party(plan, parties, plan.author)
+        defendant = self._remote_party(plan, parties, plan.defendant)
         checks = {
             "jurisdicao": (process.get("jurisdicao") or {}).get("id") == routing.jurisdiction["id"],
             "classe": (process.get("classeJudicial") or {}).get("id") == routing.judicial_class["id"],
@@ -557,19 +1014,7 @@ class KzFilingAdapter:
                 and folded(author.get("nome")) == folded(plan.author.name)
                 and author.get("idTipoParte") == types["idTipoPartePoloAtivo"]
             ),
-            "advogado": any(
-                row.get("idPessoa") == lawyer
-                and row.get("status", "A") == "A"
-                and (
-                    signature is None
-                    or (
-                        folded(row.get("tipo")) == "advogado"
-                        and _tax_id(row) == digits(signature.cpf)
-                        and folded(row.get("nome")) == folded(signature.name)
-                    )
-                )
-                for row in (author or {}).get("representantes") or []
-            ),
+            "advogado": self._lawyers_match(plan.author, author),
             "reclamado": bool(
                 defendant
                 and folded(defendant.get("nome")) == folded(plan.defendant.name)
@@ -579,22 +1024,72 @@ class KzFilingAdapter:
             "justica_gratuita": process.get("justicaGratuita") is plan.legal_aid,
             "tutela_liminar": process.get("tutelaOuLiminar") is plan.injunction,
             "segredo_justica": process.get("segredoDeJustica") is plan.secrecy,
-            "peticao": self._main_matches(plan, main, self.api.initial_petition_type()),
+            "peticao": self._main_metadata_matches(plan, main, self.api.initial_petition_type()),
             "anexos": set(self._attachment_keys(plan, attachment_types).values()) <= attached,
         }
+        if plan.html:
+            checks["documento.texto_editor"] = bool(main and self._html_matches(plan, self._html(draft, main)))
+        if plan.defendant.representatives:
+            checks["passivo.advogado"] = self._lawyers_match(plan.defendant, defendant)
+        if plan.fields:
+            for field_id in ("processo.justica_gratuita", "processo.tutela_liminar", "processo.segredo_justica"):
+                if field_id not in plan.fields.get("processo", {}):
+                    checks.pop(field_id.split(".")[1])
+        reference = self._fields(plan, "processo", INITIAL).get("processo.processo_referencia")
+        if reference is not None:
+            changes = self.paths.patch(process, {"processo.processo_referencia": reference})[1]
+            checks["processo.processo_referencia"] = not changes
+        if (activity := self._fields(plan, "processo", PROCESS).get("parte.atividade_economica")) is not None:
+            checks["parte.atividade_economica"] = not self.paths.patch(
+                process, {"parte.atividade_economica": activity}
+            )[1]
+        for group, party in (("ativo", author), ("passivo", defendant)):
+            verified = self._verify_party_fields(plan, group, draft, party)
+            checks.update({f"{group}.{key}": value for key, value in verified.items()})
+        for person in plan.other_parties:
+            party = self._remote_party(plan, parties, person)
+            checks[f"{person.group}.parte"] = bool(
+                party
+                and folded(party.get("nome")) == folded(person.name)
+                and party.get("idTipoParte") == self._role_id(plan, person)
+            )
+            verified = self._verify_party_fields(plan, person.group, draft, party)
+            checks.update({f"{person.group}.{key}": value for key, value in verified.items()})
+            if person.pole == "ATIVO" or person.representatives:
+                checks[f"{person.group}.advogado"] = self._lawyers_match(person, party)
+        for item_ref, key in self._attachment_keys(plan, attachment_types).items():
+            if item_ref in plan.confidential:
+                checks[f"{item_ref}.documento.sigiloso"] = any(
+                    (folded(row.get("titulo")), row.get("tamanho"), row.get("idTipoDocumento")) == key
+                    and row.get("sigiloso", False) is plan.confidential[item_ref]
+                    for row in attachment_rows
+                )
         if plan.priorities:
-            present = _priority_ids(self.api.draft_priorities(draft), int(author["idPessoa"])) if author else set()
+            beneficiary = self._remote_party(plan, parties, self._priority_beneficiary(plan))
+            present = (
+                _priority_ids(self.api.draft_priorities(draft), int(beneficiary["idPessoa"])) if beneficiary else set()
+            )
             checks["prioridades"] = {row["id"] for row in self._priority_options(plan)} <= present
-        if plan.author.address is not None:
+            if self._fields(plan, "processo", PRIORITY):
+                checks["processo.prioridade_parte"] = checks["prioridades"]
+            if disabilities := self._fields(plan, "processo", DISABILITIES).get("processo.prioridade_deficiencias"):
+                actual = self.paths.read(DISABILITIES, person=int(beneficiary["idPessoa"])) if beneficiary else []
+                checks["processo.prioridade_deficiencias"] = set(actual or []) == set(disabilities)
+        if plan.author.address is not None or self._fields(plan, "ativo", ADDRESS):
             checks["endereco_autor"] = bool(
                 author
-                and self.api.party_address(draft, int(author["id"]))
-                == self._address(plan.author, {"id": author["idPessoa"]})
+                and (
+                    all(checks[f"ativo.{key}"] for key in self._fields(plan, "ativo", ADDRESS))
+                    if plan.fields
+                    else self.api.party_address(draft, int(author["id"]))
+                    == self._address(plan.author, {"id": author["idPessoa"]})
+                )
             )
         return {
             "draftId": draft,
             "checks": checks,
             "problems": [name for name, ok in checks.items() if not ok],
+            "camposCadastroAlterados": sorted(self._audit),
             "counts": {
                 "assuntos": len(subjects),
                 "poloAtivo": len(_rows(parties, "ATIVO")),

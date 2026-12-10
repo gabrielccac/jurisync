@@ -4,6 +4,18 @@ import json
 from pathlib import Path
 from typing import Any
 
+from jurisync.connectors.pje.kz_filing.paths import (
+    BINDINGS,
+    DISABILITIES,
+    DISABILITY_OPTIONS,
+    GOVERNMENT_SPHERES,
+    PASSPORT,
+    PF,
+    PUBLIC_ENTITY_TYPES,
+    PUBLIC_PERSON,
+    REGISTRATION,
+    REGISTRATION_REASON,
+)
 from jurisync.core.filing.catalog import CatalogField, PortalCatalog, render_guide
 
 PORTAL = "trt5-1g"
@@ -46,6 +58,7 @@ FIELD_IDS = {
     "parte.pessoa_fisica#genitor": "parte.nome_genitor",
     "parte.pessoa_fisica#genitora": "parte.nome_genitora",
     "parte.pessoa_fisica#dataNascimento": "parte.data_nascimento",
+    "parte.pessoa_fisica#dataNascimentoSemCpf": "parte.data_nascimento_sem_cpf",
     "parte.pessoa_fisica#dataObito": "parte.data_obito",
     "parte.pessoa_fisica#escolaridade": "parte.escolaridade",
     "parte.pessoa_fisica#estadoCivil": "parte.estado_civil",
@@ -54,6 +67,7 @@ FIELD_IDS = {
     "parte.pessoa_fisica#povoComunidadeEtnia": "parte.etnia_indigena",
     "parte.pessoa_fisica#profissao": "parte.profissao",
     "parte.pessoa_fisica#nacionalidade": "parte.nacionalidade",
+    "parte.pessoa_fisica#ufNascimento": "parte.uf_nascimento",
     "parte.pessoa_fisica#naturalidade": "parte.municipio_nascimento",
     "parte.pessoa_fisica#passaporte": "parte.passaporte",
     "parte.pessoa_fisica#pais": "parte.pais_passaporte",
@@ -63,6 +77,7 @@ FIELD_IDS = {
     "parte.pessoa_juridica#nomeResponsavel": "parte.nome_responsavel",
     "parte.pessoa_juridica#numeroCpfResponsavel": "parte.cpf_responsavel",
     "parte.pessoa_juridica#dataAbertura": "parte.data_abertura",
+    "parte.pessoa_juridica#dataAberturaSemCnpj": "parte.data_abertura_sem_cnpj",
     "parte.pessoa_juridica#dataFimAtividade": "parte.data_encerramento",
     "parte.pessoa_juridica#situacao": "parte.situacao_cadastral",
     "parte.pessoa_juridica#atividadeEconomica": "parte.atividade_economica",
@@ -120,33 +135,73 @@ FILLED = frozenset(
         "parte.nome",
         "parte.papel_polo_ativo",
         "parte.papel_polo_passivo",
+        "parte.papel_outros",
         "documento.tipo",
         "documento.descricao",
+        "processo.classe",
+        "processo.prioridades",
+        "parte.polo",
+        "parte.tipo_pessoa",
+        "parte.cpf",
+        "parte.cnpj",
+        "representante.tipo",
+        "representante.cpf",
+        "representante.nome",
+        "representante.oab_numero",
+        "representante.oab_uf",
+        "documento.arquivo",
+        "documento.formato_principal",
     }
 )
 PARTIAL = {
-    "processo.classe": "classes que dispensam processo de referência obrigatório",
-    "processo.prioridades": "prioridades do autor pessoa física, exceto a que exige cadastro de deficiência",
-    "parte.polo": "uma parte no polo ativo e uma no passivo",
-    "parte.tipo_pessoa": "Física no polo ativo e Jurídica no passivo",
-    "parte.cpf": "somente do reclamante (pessoa física já cadastrada)",
-    "parte.cnpj": "somente do reclamado (pessoa jurídica já cadastrada)",
-    "parte.endereco.cep": "do autor, seleciona endereço já cadastrado pelo CEP, número e complemento",
-    "parte.endereco.numero": "do autor, selecione um endereço cadastrado informando o número",
-    "parte.endereco.complemento": "do autor, informe para distinguir registros com mesmo CEP e número",
-    "representante.tipo": "um ADVOGADO do autor, titular da sessão",
-    "representante.cpf": "do ADVOGADO titular da sessão",
-    "representante.nome": "do ADVOGADO titular da sessão",
-    "representante.oab_numero": "do ADVOGADO titular da sessão",
-    "representante.oab_uf": "do ADVOGADO titular da sessão",
     "documento.arquivo": "PDF, conferido no portal pelo tamanho, título e tipo",
-    "documento.formato_principal": "Arquivo PDF apenas",
+}
+READ_ONLY_FIELDS = {
+    "parte.situacao_cpf": "Campo readonly no formulário de PF. GET /pessoas/fisicas/cpf/{cpf} traz "
+    "situacaoCpfReceitaFederal.descricao.",
+    "parte.data_abertura": "No cadastro por CNPJ, GET /pessoas/juridicas traz dataAbertura e a tela só habilita "
+    "a edição para administrador. O cadastro sem CNPJ tem outra regra.",
+    "parte.situacao_cadastral": "GET /pessoas/juridicas traz situacaoCnpjReceitaFederal. O resumo exibe o valor da Receita.",
+    "parte.ramo_atividade": "O cadastro exibe dsRamoAtividade e codigoRamoAtividade obtidos pelo CNPJ.",
+    "parte.orgao_vinculacao": "No seletor de autoridade, nomeOrgaoVinculacao vem da consulta e é readonly.",
+    "parte.autoridade_judicial": "O seletor exibe o atributo judicial do cadastro com disabled=true.",
+}
+BLOCKED = {
+    "processo.competencia": "O seletor de competência no módulo de autuação envia a escolha no protocolo. "
+    "O bundle não persiste a escolha no rascunho.",
+    "processo.distribuir_plantao": "O diálogo de plantão devolve o valor à chamada salvarAlteracoesEProtocolarProcesso.",
+    "processo.perspectiva_de_genero": "O componente condiciona o seletor ao estado distribuído ou aguardando distribuição.",
+    "parte.sexo": "O formulário de dados da pessoa física fixa disabled=true no seletor codigoSexo.",
+    "parte.data_nascimento": "Na PF já cadastrada, a tela exige perfil de administrador para editar dataNascimento.",
+    "parte.nome_fantasia": "O formulário de PJ usa readonly quando ehAdministrador é falso.",
+    "parte.nome_responsavel": "O formulário de PJ usa readonly quando ehAdministrador é falso.",
+    "parte.cpf_responsavel": "O formulário de PJ usa readonly quando ehAdministrador é falso.",
+    "parte.data_encerramento": "O formulário de PJ exige ehAdministrador para editar dataFimAtividade.",
 }
 NOTES = {
-    "processo.assuntos": "o primeiro assunto da lista é o principal",
+    "processo.jurisdicao": "GET /dominio/jurisdicoes e POST de autuação. Confira jurisdicao.id na releitura do processo.",
+    "processo.classe": "GET de classes por jurisdição e POST de autuação. Confira classeJudicial.id na releitura.",
+    "processo.assuntos": "POST e GET de assuntos do rascunho. O primeiro assunto da lista é o principal.",
+    "processo.prioridades": "POST e GET de prioridades do rascunho. O padrão é a parte ativa.",
     "processo.processo_referencia": "o portal exige para determinadas classes",
-    "processo.perspectiva_de_genero": "a tela exibe em processo distribuído ou aguardando distribuição",
-    "documento.tipo": "Petição Inicial para o principal; para anexos, copie o rótulo dos tipos da minuta",
+    "parte.polo": "POST e GET de partes do rascunho. Informe ao menos uma parte ativa e uma passiva.",
+    "parte.nome": "A seleção confere a grafia no cadastro e na parte retornada por GET de partes.",
+    "parte.papel_polo_ativo": "Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo ativo.",
+    "parte.papel_polo_passivo": "Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo passivo.",
+    "parte.tipo_pessoa": "GET de partes e cadastro. Use CPF para PF e CNPJ para PJ.",
+    "parte.cpf": "busca em GET /pessoas/fisicas/cpf/{cpf} e conferência no polo escolhido",
+    "parte.cnpj": "busca em GET /pessoas/juridicas e conferência no polo escolhido",
+    "parte.papel_outros": "Domínio GET /dominio/tiposparte?apenasTerceiros=true. Conferido em GET de partes.",
+    "representante.tipo": "ADVOGADO para identificação por CPF e OAB. POST porParteAdvogados e GET de partes.",
+    "representante.cpf": "Conferido no cadastro OAB e na leitura de representantes da parte.",
+    "representante.nome": "Conferido no cadastro OAB e na leitura de representantes da parte.",
+    "representante.oab_numero": "Conferido em GET /pessoas/fisicas/advogados/{id} pelo CPF do representante.",
+    "representante.oab_uf": "Conferida em GET /pessoas/fisicas/advogados/{id} pelo CPF do representante.",
+    REGISTRATION_REASON: "Obrigatório quando o pedido muda dados de cadastro, após comparar a releitura. "
+    "Segue no objeto cadastral quando a operação aceita motivo. O relatório guarda somente os ids dos campos alterados.",
+    "documento.tipo": "Tipo nos parâmetros da minuta e conferência de idTipoDocumento após salvar.",
+    "documento.descricao": "Título gravado e conferido nos metadados da minuta e na lista de anexos.",
+    "documento.formato_principal": "tipoArquivo dos metadados da minuta, PDF ou HTML",
 }
 DEPENDENCIES = {
     "processo.classe": ("processo.jurisdicao",),
@@ -166,7 +221,13 @@ OPTION_SOURCES = {
     "processo.prioridades": "`kz_filing options --portal trt5-1g`",
     "parte.papel_polo_ativo": "`kz_filing options --portal trt5-1g --jurisdicao J --classe C`",
     "parte.papel_polo_passivo": "`kz_filing options --portal trt5-1g --jurisdicao J --classe C`",
+    "parte.papel_outros": "`kz_filing options --portal trt5-1g --jurisdicao J --classe C`",
     "documento.tipo": "`kz_filing options --portal trt5-1g --draft-id ID` (rascunho existente)",
+}
+FIXED_OPTIONS = {
+    "parte.esfera_governamental": tuple(GOVERNMENT_SPHERES),
+    "parte.tipo_entidade": tuple(PUBLIC_ENTITY_TYPES),
+    "processo.prioridade_deficiencias": tuple(DISABILITY_OPTIONS),
 }
 
 
@@ -187,11 +248,47 @@ def build_catalog() -> PortalCatalog:
     for key, control in zip(keys, inventory["controls"], strict=True):
         field_id = FIELD_IDS[key]
         kind = control["kind"]
-        options = tuple(control.get("options", ()))
+        options = FIXED_OPTIONS.get(field_id, tuple(control.get("options", ())))
+        binding = BINDINGS.get(field_id)
         source = OPTION_SOURCES.get(field_id)
+        if binding and binding.domain:
+            source = f"`kz_filing options --field {field_id}` (`GET {binding.domain.path}`)"
         if not source and not options and kind in ("choice", "multi_choice"):
             source = "formulário do PJe-JT"
-        status = "preenche" if field_id in FILLED else "parcial" if field_id in PARTIAL else "pendente"
+        if field_id in READ_ONLY_FIELDS:
+            status, note = "do portal", READ_ONLY_FIELDS[field_id]
+        elif field_id in BLOCKED:
+            status, note = "bloqueado", BLOCKED[field_id]
+        elif binding:
+            status = "preenche"
+            resource = binding.resource
+            note = (
+                f"`{resource.method} {resource.write}`, releitura em `GET {resource.read}`, caminho `{binding.path}`."
+            )
+            if resource == PF:
+                note += (
+                    " A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle."
+                )
+            if field_id == "processo.prioridade_parte":
+                note += " Informe o nome da parte beneficiária ou use ativo/passivo para a primeira parte do polo."
+            if resource == DISABILITIES:
+                note = (
+                    "Códigos do enum do bundle, gravados e relidos em /pessoas/fisicas/{person}/deficiencias/codigos."
+                )
+            if resource == PASSPORT:
+                note = "CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo."
+            if resource == PUBLIC_PERSON:
+                choices = GOVERNMENT_SPHERES if field_id == "parte.esfera_governamental" else PUBLIC_ENTITY_TYPES
+                labels = ", ".join(f"{code} ({label})" for code, label in choices.items())
+                note = f"Filtro {binding.path} em GET /pessoas/juridicas. Use {labels}. Confira o ente no polo."
+            if resource == REGISTRATION:
+                note = "Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo."
+        elif field_id in FILLED or field_id == REGISTRATION_REASON:
+            status, note = "preenche", NOTES.get(field_id, PARTIAL.get(field_id, ""))
+        elif field_id in PARTIAL:
+            status, note = "parcial", PARTIAL[field_id]
+        else:
+            raise ValueError(f"Controle sem classificação no catálogo do TRT5: {field_id}.")
         fields.append(
             CatalogField(
                 id=field_id,
@@ -201,11 +298,24 @@ def build_catalog() -> PortalCatalog:
                 status=status,
                 required=control["required"] and not control.get("conditional"),
                 repeated=field_id in {"processo.assuntos", "processo.prioridades"},
-                depends_on=DEPENDENCIES.get(field_id, ()),
+                depends_on=(
+                    (
+                        "parte.nome_social",
+                        "parte.contato.email",
+                        "parte.endereco.cep",
+                        "parte.documento_identificacao.tipo",
+                        "parte.outro_nome.nome",
+                        "processo.prioridade_deficiencias",
+                    )
+                    if field_id == REGISTRATION_REASON
+                    else binding.depends_on
+                    if binding and binding.depends_on
+                    else DEPENDENCIES.get(field_id, ())
+                ),
                 options=options,
                 option_count=control.get("optionCount"),
                 options_from=source,
-                notes=PARTIAL.get(field_id, NOTES.get(field_id, "")),
+                notes=note,
             )
         )
     return PortalCatalog(
@@ -225,6 +335,13 @@ def build_catalog() -> PortalCatalog:
             "Informe o valor da causa como texto em reais, maior que zero.",
             "Os totais de classes e assuntos referem-se ao recorte Salvador e Rito Ordinário, respectivamente.",
             "A conferência de classe, assunto, papel e cadastros usa a API do PJe antes da criação do rascunho.",
+            "Informe os advogados por CPF, nome, número e UF da OAB. Sem lista, o polo ativo usa o advogado da sessão.",
+            "Use objetos `contato`, `documento_identificacao` e `outro_nome` dentro da parte.",
+            "Para domínios de município, informe `--uf`; use `--search` para pesquisar pelo rótulo.",
+            "Para Editor HTML, informe `texto_editor` na petição principal no lugar de `arquivo`.",
+            "As linhas de texto viram parágrafos no editor.",
+            "Alterações de pessoa, contato, endereço, identificação e outros nomes afetam o cadastro global.",
+            "Envie apenas os valores a gravar ou conferir. O motor compara os existentes e dispensa gravações iguais.",
         ),
     )
 

@@ -16,11 +16,14 @@ Nothing here signs or files: the protocol stays with the lawyer, in the portal.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from html import escape
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +34,11 @@ from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES, KzFilingAdapter, folded
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
 from jurisync.connectors.pje.kz_filing.generic import load_request
+from jurisync.connectors.pje.kz_filing.paths import BINDINGS, PathFields
 from jurisync.connectors.pje.kz_filing.plan import PORTALS, check_payload, plan_from_spec, spec_from_payload
 from jurisync.core import credentials, errors, file_lock
-from jurisync.core.errors import InputError, JurisyncError
+from jurisync.core.errors import InputError, JurisyncError, NotFound
+from jurisync.core.filing import ArtifactRef
 from jurisync.core.http import enable_request_logging
 from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.responses import compact, slice_budget
@@ -45,6 +50,42 @@ MAX_ERROR = 600
 MAX_OPTIONS = 200
 
 Login = Callable[[str], Any]
+HTML_NAME = "peticao.html"
+
+
+class KzArtifacts(LocalArtifacts):
+    def put_html(self, text: str) -> ArtifactRef:
+        content = "".join(f"<p>{escape(line)}</p>" for line in text.splitlines()).encode("utf-8")
+        digest = hashlib.sha256(content).hexdigest()
+        known = self._known()
+        key = f"{digest}|{HTML_NAME}"
+        if key in known:
+            try:
+                artifact = self.store.stat(self.tenant, known[key])
+            except FileNotFoundError:
+                artifact = None
+            if artifact and artifact.sha256 == digest and artifact.pages is None:
+                return ArtifactRef(artifact_id=artifact.id, sha256=digest, size_bytes=artifact.size, pages=1)
+        artifact = self.store.put(self.tenant, HTML_NAME, BytesIO(content), pdf=False)
+        known[key] = artifact.id
+        write_checkpoint(self.index, known)
+        # A minuta editável é um só documento e sua paginação ocorre no PJe.
+        return ArtifactRef(artifact_id=artifact.id, sha256=digest, size_bytes=artifact.size, pages=1)
+
+
+class KzStoredArtifacts(StoredArtifacts):
+    def resolve(self, tenant: str, ref: ArtifactRef) -> tuple[str, bytes]:
+        try:
+            artifact = self.store.stat(tenant, ref.artifact_id)
+        except FileNotFoundError:
+            raise NotFound("Um documento do protocolo não foi encontrado ou expirou.") from None
+        if artifact.pages is not None:
+            return super().resolve(tenant, ref)
+        if (artifact.name, artifact.sha256, artifact.size) != (HTML_NAME, ref.sha256, ref.size_bytes):
+            raise InputError("O conteúdo do editor não confere com o documento da execução.")
+        _, stream = self.store.get(tenant, ref.artifact_id)
+        with stream:
+            return artifact.name, stream.read(MAX_DOCUMENT_BYTES + 1)
 
 
 def new_login(portal: str) -> Any:
@@ -115,8 +156,8 @@ def _create_fill(payload: dict, base: Path, run_dir: str, *, login: Login) -> di
     path = folder / CHECKPOINT
     tenant = _tenant()
     with _locked(path):
-        local = LocalArtifacts(folder / "artifacts", tenant)
-        spec = spec_from_payload(payload, base, local.put, tenant=tenant)
+        local = KzArtifacts(folder / "artifacts", tenant)
+        spec = spec_from_payload(payload, base, local.put, tenant=tenant, store_html=local.put_html)
         plan = plan_from_spec(spec)  # every rule of the flow, before any login
         checkpoint = _read_checkpoint(path) or {"runId": folder.name, "createdAt": now()}
         if checkpoint.get("portal", plan.portal) != plan.portal or checkpoint.get("tenant", tenant) != tenant:
@@ -132,7 +173,7 @@ def _create_fill(payload: dict, base: Path, run_dir: str, *, login: Login) -> di
         try:
             with _session(plan.portal, login) as session:
                 adapter = KzFilingAdapter(
-                    KzFilingApi(session, plan.portal), StoredArtifacts(local.store, max_bytes=MAX_DOCUMENT_BYTES)
+                    KzFilingApi(session, plan.portal), KzStoredArtifacts(local.store, max_bytes=MAX_DOCUMENT_BYTES)
                 )
                 try:
                     report = adapter.run(plan, context)
@@ -171,8 +212,8 @@ def _verify(payload: dict, base: Path, run_dir: str, *, login: Login) -> dict[st
         if not draft:
             raise InputError("Esta execução não tem rascunho no PJe.")
         tenant = _tenant()
-        local = LocalArtifacts(folder / "artifacts", tenant)
-        spec = spec_from_payload(payload, base, local.put, tenant=tenant)
+        local = KzArtifacts(folder / "artifacts", tenant)
+        spec = spec_from_payload(payload, base, local.put, tenant=tenant, store_html=local.put_html)
         plan = plan_from_spec(spec)
         if any(
             checkpoint.get(key) != value
@@ -181,6 +222,7 @@ def _verify(payload: dict, base: Path, run_dir: str, *, login: Login) -> dict[st
             raise InputError("O pedido ou o escritório não corresponde ao rascunho desta execução.")
         with _session(plan.portal, login) as session:
             report = KzFilingAdapter(KzFilingApi(session, plan.portal)).verify(plan, str(draft))
+        report["camposCadastroAlterados"] = checkpoint.get("camposCadastroAlterados", [])
         write_checkpoint(folder / "report.json", report)
     return report
 
@@ -247,6 +289,9 @@ def options(
         klass = _pick(classes, judicial_class, ("sigla", "codigo", "descricao"))
         subjects = api.subjects(chosen["id"], klass["id"])
         result["tiposParte"] = api.party_types(klass["id"])
+        result["tiposTerceiro"] = (
+            api.json("/dominio/tiposparte", params={"apenasTerceiros": "true"}, label="PJe tipos de terceiros") or []
+        )
         wanted = folded(search) if search else ""
         result["tipoPeticaoInicial"] = api.initial_petition_type()
         rows = [
@@ -305,6 +350,31 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
     if stage == "delete":
         return delete(args.run_dir, args.draft_id, args.portal, login=login)
     if stage == "options":
+        if args.field:
+            bind = BINDINGS.get(args.field)
+            if bind is None or bind.domain is None:
+                raise InputError("O campo informado não tem um domínio consultável por --field.")
+            key = args.portal or "trt5-1g"
+            if key not in PORTALS:
+                raise InputError("Informe o TRT5 1º grau para consultar este domínio.")
+            with _session(key, login) as session:
+                engine = PathFields(KzFilingApi(session, key))
+                row: dict[str, Any] = {}
+                if args.uf:
+                    row["estado"] = row["ufNascimento"] = engine.expected("parte.endereco.uf", args.uf, {})
+                rows = engine.options(bind.domain, args.search or "", row)
+            choices = [{key: item[key] for key in bind.domain.keys if key in item} for item in rows]
+            if args.search:
+                choices = [
+                    item for item in choices if any(folded(args.search) in folded(str(v)) for v in item.values())
+                ]
+            if args.offset < 0:
+                raise InputError("--offset deve ser maior ou igual a zero.")
+            page = slice_budget(choices[: args.offset + MAX_OPTIONS], offset=args.offset, reserve=512)
+            result = {"campo": args.field, "opcoes": page, "total": len(choices)}
+            if args.offset + len(page) < len(choices):
+                result["proximoOffset"] = args.offset + len(page)
+            return result
         draft_id = args.draft_id
         if args.run_dir:
             checkpoint = _read_checkpoint(Path(args.run_dir) / CHECKPOINT) or {}
@@ -342,6 +412,8 @@ def parser() -> argparse.ArgumentParser:
     found.add_argument("--classe")
     found.add_argument("--search", "--assunto")
     found.add_argument("--offset", type=int, default=0)
+    found.add_argument("--field", help="ID do campo de domínio a consultar")
+    found.add_argument("--uf", help="UF para consultar os municípios de um domínio")
     found.add_argument(
         "--env-file", help="Arquivo .env com o login do portal (padrão: JURISYNC_ENV_FILE ou o .env do usuário)"
     )

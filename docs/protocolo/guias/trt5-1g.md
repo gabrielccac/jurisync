@@ -4,11 +4,10 @@ Guia gerado do catálogo do portal; não edite à mão. Cada campo abaixo foi vi
 próprio portal (API do TRT5 1º grau e módulo de autuação do pjekz (10/12/2026), com releituras de rascunho de teste). A padronização do escritório (advogados, marcações usuais) fica na skill
 do escritório; o pedido usa os ids desta tabela.
 
-Família: `pje-jt-kz`. Campos: 96 (12 preenche e confere, 16 parcial, 68 ainda não).
+Família: `pje-jt-kz`. Campos: 99 (84 preenche e confere, 6 do portal, somente leitura, 9 bloqueado).
 
-Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de
-qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
-revisa e protocola.
+Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
+antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
 
 Execute `python -m jurisync.connectors.pje.kz_filing` com os comandos abaixo.
 Use `validate --request PEDIDO` para validar sem sessão,
@@ -20,6 +19,13 @@ Os tipos de anexo vêm da minuta de um rascunho já existente. A consulta apenas
 Informe o valor da causa como texto em reais, maior que zero.
 Os totais de classes e assuntos referem-se ao recorte Salvador e Rito Ordinário, respectivamente.
 A conferência de classe, assunto, papel e cadastros usa a API do PJe antes da criação do rascunho.
+Informe os advogados por CPF, nome, número e UF da OAB. Sem lista, o polo ativo usa o advogado da sessão.
+Use objetos `contato`, `documento_identificacao` e `outro_nome` dentro da parte.
+Para domínios de município, informe `--uf`; use `--search` para pesquisar pelo rótulo.
+Para Editor HTML, informe `texto_editor` na petição principal no lugar de `arquivo`.
+As linhas de texto viram parágrafos no editor.
+Alterações de pessoa, contato, endereço, identificação e outros nomes afetam o cadastro global.
+Envie apenas os valores a gravar ou conferir. O motor compara os existentes e dispensa gravações iguais.
 
 ## Formato do pedido
 
@@ -107,144 +113,147 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `processo.jurisdicao` | Jurisdição | choice | sim |  | 31 opções, consulte `kz_filing options --portal trt5-1g` | preenche e confere |
-| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 39 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J` | parcial: classes que dispensam processo de referência obrigatório |
-| `processo.processo_referencia` | Número do processo de referência | text |  | `processo.classe` |  | ainda não: o portal exige para determinadas classes |
-| `processo.assuntos` | Assuntos | lookup (lista) | sim | `processo.jurisdicao`, `processo.classe` | 848 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C --assunto BUSCA` | preenche e confere: o primeiro assunto da lista é o principal |
-| `processo.competencia` | Competência | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `processo.distribuir_plantao` | Distribuir no plantão | boolean |  |  |  | ainda não |
-| `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
-| `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
-| `processo.segredo_justica` | Segredo de justiça | boolean |  |  |  | preenche e confere |
-| `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere |
-| `processo.perspectiva_de_genero` | Perspectiva de gênero | boolean |  |  |  | ainda não: a tela exibe em processo distribuído ou aguardando distribuição |
-| `processo.valor_causa` | Valor da causa | money |  |  |  | preenche e confere |
-| `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho | parcial: prioridades do autor pessoa física, exceto a que exige cadastro de deficiência |
-| `processo.prioridade_parte` | Pessoa beneficiária da prioridade | lookup |  |  |  | ainda não |
-| `processo.prioridade_deficiencias` | Deficiências para a prioridade | multi_choice |  |  | consulte formulário do PJe-JT | ainda não |
+| `processo.jurisdicao` | Jurisdição | choice | sim |  | 31 opções, consulte `kz_filing options --portal trt5-1g` | preenche e confere: GET /dominio/jurisdicoes e POST de autuação. Confira jurisdicao.id na releitura do processo. |
+| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 39 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J` | preenche e confere: GET de classes por jurisdição e POST de autuação. Confira classeJudicial.id na releitura. |
+| `processo.processo_referencia` | Número do processo de referência | text |  | `processo.classe` |  | preenche e confere: `POST /processos/dadosiniciaisautuacao/`, releitura em `GET /processos/id/{draft}`, caminho `numeroProcessoReferencia`. |
+| `processo.assuntos` | Assuntos | lookup (lista) | sim | `processo.jurisdicao`, `processo.classe` | 848 opções, consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C --assunto BUSCA` | preenche e confere: POST e GET de assuntos do rascunho. O primeiro assunto da lista é o principal. |
+| `processo.competencia` | Competência | choice |  |  | consulte formulário do PJe-JT | bloqueado: O seletor de competência no módulo de autuação envia a escolha no protocolo. O bundle não persiste a escolha no rascunho. |
+| `processo.distribuir_plantao` | Distribuir no plantão | boolean |  |  |  | bloqueado: O diálogo de plantão devolve o valor à chamada salvarAlteracoesEProtocolarProcesso. |
+| `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `justicaGratuita`. |
+| `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `tutelaOuLiminar`. |
+| `processo.segredo_justica` | Segredo de justiça | boolean |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `segredoDeJustica`. |
+| `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere: `POST /processos/dadosiniciaisautuacao/`, releitura em `GET /processos/id/{draft}`, caminho `juizoDigital`. |
+| `processo.perspectiva_de_genero` | Perspectiva de gênero | boolean |  |  |  | bloqueado: O componente condiciona o seletor ao estado distribuído ou aguardando distribuição. |
+| `processo.valor_causa` | Valor da causa | money |  |  |  | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `valorDaCausa`. |
+| `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho | preenche e confere: POST e GET de prioridades do rascunho. O padrão é a parte ativa. |
+| `processo.prioridade_parte` | Pessoa beneficiária da prioridade | lookup |  | `processo.prioridades` |  | preenche e confere: `POST /processos/id/{draft}/prioridades/`, releitura em `GET /processos/id/{draft}/prioridades`, caminho `idPessoa`. Informe o nome da parte beneficiária ou use ativo/passivo para a primeira parte do polo. |
+| `processo.prioridade_deficiencias` | Deficiências para a prioridade | multi_choice |  | `processo.prioridades` | F; V; O; L; I; A; B; C; D | preenche e confere: Códigos do enum do bundle, gravados e relidos em /pessoas/fisicas/{person}/deficiencias/codigos. |
 
 ## Partes
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.polo` | Polo | choice | sim |  | ativo; passivo; outros | parcial: uma parte no polo ativo e uma no passivo |
-| `parte.papel_polo_ativo` | Papel do polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR; CONSIGNANTE; EMBARGANTE; EXEQUENTE; IMPETRANTE; OPOENTE; PACIENTE; RECLAMANTE; REQUERENTE; REQUERENTES | preenche e confere |
-| `parte.papel_polo_passivo` | Papel do polo passivo | choice |  | `processo.classe`, `parte.polo` | COATOR; CONSIGNATÁRIO; EMBARGADO; EXECUTADO; IMPETRADO; INTERESSADO; OPOSTO; RECLAMADO; REQUERENTES; REQUERIDO; RÉU | preenche e confere |
-| `parte.papel_outros` | Papel de terceiro | choice |  | `parte.polo` | consulte formulário do PJe-JT | ainda não |
-| `parte.tipo_pessoa` | Tipo de pessoa | choice | sim |  | Física; Jurídica | parcial: Física no polo ativo e Jurídica no passivo |
-| `parte.nome` | Nome do cadastro | text | sim |  |  | preenche e confere |
-| `parte.autoridade` | Autoridade | lookup |  |  |  | ainda não |
-| `parte.autoridade_judicial` | Autoridade judicial | lookup |  |  |  | ainda não |
-| `parte.tipo_entidade` | Tipo de entidade | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.esfera_governamental` | Esfera governamental | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.orgao_vinculacao` | Órgão de vinculação | lookup |  |  |  | ainda não |
-| `parte.motivo_alteracao_cadastral` | Motivo da alteração cadastral | long_text |  |  |  | ainda não |
+| `parte.polo` | Polo | choice | sim |  | ativo; passivo; outros | preenche e confere: POST e GET de partes do rascunho. Informe ao menos uma parte ativa e uma passiva. |
+| `parte.papel_polo_ativo` | Papel do polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR; CONSIGNANTE; EMBARGANTE; EXEQUENTE; IMPETRANTE; OPOENTE; PACIENTE; RECLAMANTE; REQUERENTE; REQUERENTES | preenche e confere: Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo ativo. |
+| `parte.papel_polo_passivo` | Papel do polo passivo | choice |  | `processo.classe`, `parte.polo` | COATOR; CONSIGNATÁRIO; EMBARGADO; EXECUTADO; IMPETRADO; INTERESSADO; OPOSTO; RECLAMADO; REQUERENTES; REQUERIDO; RÉU | preenche e confere: Tipo da classe por GET tipospartedospolos e releitura de idTipoParte no polo passivo. |
+| `parte.papel_outros` | Papel de terceiro | choice |  | `parte.polo` | consulte `kz_filing options --portal trt5-1g --jurisdicao J --classe C` | preenche e confere: Domínio GET /dominio/tiposparte?apenasTerceiros=true. Conferido em GET de partes. |
+| `parte.tipo_pessoa` | Tipo de pessoa | choice | sim |  | Física; Jurídica | preenche e confere: GET de partes e cadastro. Use CPF para PF e CNPJ para PJ. |
+| `parte.nome` | Nome do cadastro | text | sim |  |  | preenche e confere: A seleção confere a grafia no cadastro e na parte retornada por GET de partes. |
+| `parte.autoridade` | Autoridade | lookup |  |  |  | preenche e confere: `POST /processos/id/{draft}/partes/`, releitura em `GET /pessoas/autoridades`, caminho `idPessoa`. |
+| `parte.autoridade_judicial` | Autoridade judicial | lookup |  |  |  | do portal, somente leitura: O seletor exibe o atributo judicial do cadastro com disabled=true. |
+| `parte.tipo_entidade` | Tipo de entidade | choice |  | `parte.esfera_governamental` | O; A | preenche e confere: Filtro tipoEntidade em GET /pessoas/juridicas. Use O (Órgãos), A (Autarquias e Fundações). Confira o ente no polo. |
+| `parte.esfera_governamental` | Esfera governamental | choice |  | `parte.tipo_entidade` | F; E; M | preenche e confere: Filtro esfera em GET /pessoas/juridicas. Use F (Federal), E (Estadual), M (Municipal). Confira o ente no polo. |
+| `parte.orgao_vinculacao` | Órgão de vinculação | lookup |  |  |  | do portal, somente leitura: No seletor de autoridade, nomeOrgaoVinculacao vem da consulta e é readonly. |
+| `parte.motivo_alteracao_cadastral` | Motivo da alteração cadastral | long_text |  | `parte.nome_social`, `parte.contato.email`, `parte.endereco.cep`, `parte.documento_identificacao.tipo`, `parte.outro_nome.nome`, `processo.prioridade_deficiencias` |  | preenche e confere: Obrigatório quando o pedido muda dados de cadastro, após comparar a releitura. Segue no objeto cadastral quando a operação aceita motivo. O relatório guarda somente os ids dos campos alterados. |
 
 ## Parte: pessoa física
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.cpf` | CPF | cpf |  | `parte.tipo_pessoa` |  | parcial: somente do reclamante (pessoa física já cadastrada) |
-| `parte.brasileiro` | Nacionalidade brasileira | boolean |  |  |  | ainda não |
-| `parte.sem_cpf` | Não possui CPF | boolean |  |  |  | ainda não |
-| `parte.situacao_cpf` | Situação do CPF na Receita Federal | text |  |  |  | ainda não |
-| `parte.nome_no_processo` | Nome ou alcunha | text |  |  |  | ainda não |
-| `parte.nome_social` | Nome social | text |  |  |  | ainda não |
-| `parte.nome_genitor` | Nome do pai | text |  |  |  | ainda não |
-| `parte.nome_genitora` | Nome da mãe | text |  |  |  | ainda não |
-| `parte.data_nascimento` | Data de nascimento | date |  |  |  | ainda não |
-| `parte.data_obito` | Data de óbito | date |  |  |  | ainda não |
-| `parte.escolaridade` | Escolaridade | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.estado_civil` | Estado civil | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.sexo` | Sexo | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.etnia` | Raça ou etnia | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.etnia_indigena` | Povo, comunidade ou etnia | lookup |  |  |  | ainda não |
-| `parte.profissao` | Profissão | text |  |  |  | ainda não |
-| `parte.nacionalidade` | Nacionalidade | choice |  |  | 246 opções, consulte formulário do PJe-JT | ainda não |
-| `parte.municipio_nascimento` | Naturalidade | lookup |  |  |  | ainda não |
-| `parte.passaporte` | Passaporte | text |  |  |  | ainda não |
-| `parte.pais_passaporte` | País emissor do passaporte | choice |  |  | 246 opções, consulte formulário do PJe-JT | ainda não |
+| `parte.cpf` | CPF | cpf |  | `parte.tipo_pessoa` |  | preenche e confere: busca em GET /pessoas/fisicas/cpf/{cpf} e conferência no polo escolhido |
+| `parte.brasileiro` | Nacionalidade brasileira | boolean |  |  |  | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
+| `parte.sem_cpf` | Não possui CPF | boolean |  |  |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.situacao_cpf` | Situação do CPF na Receita Federal | text |  |  |  | do portal, somente leitura: Campo readonly no formulário de PF. GET /pessoas/fisicas/cpf/{cpf} traz situacaoCpfReceitaFederal.descricao. |
+| `parte.nome_no_processo` | Nome ou alcunha | text |  | `parte.sem_cpf` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.nome_social` | Nome social | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `nomeSocial`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.nome_genitor` | Nome do pai | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `nomeGenitor`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.nome_genitora` | Nome da mãe | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `nomeGenitora`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.data_nascimento` | Data de nascimento | date |  |  |  | bloqueado: Na PF já cadastrada, a tela exige perfil de administrador para editar dataNascimento. |
+| `parte.data_nascimento_sem_cpf` | Data de nascimento no cadastro sem CPF | date |  | `parte.sem_cpf` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.data_obito` | Data de óbito | date |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `dataObito`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.escolaridade` | Escolaridade | choice |  |  | consulte `kz_filing options --field parte.escolaridade` (`GET /escolaridades`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `escolaridade`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.estado_civil` | Estado civil | choice |  |  | consulte `kz_filing options --field parte.estado_civil` (`GET /estadoscivis`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `estadoCivil`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.sexo` | Sexo | choice |  |  | consulte formulário do PJe-JT | bloqueado: O formulário de dados da pessoa física fixa disabled=true no seletor codigoSexo. |
+| `parte.etnia` | Raça ou etnia | choice |  |  | consulte `kz_filing options --field parte.etnia` (`GET /etnias`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `etnia`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.etnia_indigena` | Povo, comunidade ou etnia | lookup |  | `parte.etnia` |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `povoComunidadeEtnia`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.profissao` | Profissão | text |  |  | consulte `kz_filing options --field parte.profissao` (`GET /profissoes`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `profissao`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.nacionalidade` | Nacionalidade | choice |  |  | 246 opções, consulte `kz_filing options --field parte.nacionalidade` (`GET /paises`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `paisNascimento`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.uf_nascimento` | UF de nascimento | choice |  |  | consulte `kz_filing options --field parte.uf_nascimento` (`GET /estados`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `ufNascimento`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.municipio_nascimento` | Naturalidade | lookup |  | `parte.uf_nascimento` | consulte `kz_filing options --field parte.municipio_nascimento` (`GET /estados/{ufNascimento.id}/municipios`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `naturalidade`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.passaporte` | Passaporte | text |  | `parte.brasileiro` |  | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
+| `parte.pais_passaporte` | País emissor do passaporte | choice |  | `parte.passaporte` | 246 opções, consulte `kz_filing options --field parte.pais_passaporte` (`GET /paises`) | preenche e confere: CPF no fluxo brasileiro. No passaporte, selecione o país emissor e confira o ID da PF no polo. |
 
 ## Parte: pessoa jurídica
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.cnpj` | CNPJ | cnpj |  | `parte.tipo_pessoa` |  | parcial: somente do reclamado (pessoa jurídica já cadastrada) |
-| `parte.sem_cnpj` | Não possui CNPJ | boolean |  |  |  | ainda não |
-| `parte.nome_fantasia` | Nome fantasia | text |  |  |  | ainda não |
-| `parte.nome_responsavel` | Nome do responsável | text |  |  |  | ainda não |
-| `parte.cpf_responsavel` | CPF do responsável | cpf |  |  |  | ainda não |
-| `parte.data_abertura` | Data de abertura | date |  |  |  | ainda não |
-| `parte.data_encerramento` | Data de encerramento de atividade | date |  |  |  | ainda não |
-| `parte.situacao_cadastral` | Situação cadastral | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.atividade_economica` | Atividade econômica | lookup |  |  |  | ainda não |
-| `parte.ramo_atividade` | Ramo de atividade | lookup |  |  | 2366 opções | ainda não |
+| `parte.cnpj` | CNPJ | cnpj |  | `parte.tipo_pessoa` |  | preenche e confere: busca em GET /pessoas/juridicas e conferência no polo escolhido |
+| `parte.sem_cnpj` | Não possui CNPJ | boolean |  |  |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.nome_fantasia` | Nome fantasia | text |  |  |  | bloqueado: O formulário de PJ usa readonly quando ehAdministrador é falso. |
+| `parte.nome_responsavel` | Nome do responsável | text |  |  |  | bloqueado: O formulário de PJ usa readonly quando ehAdministrador é falso. |
+| `parte.cpf_responsavel` | CPF do responsável | cpf |  |  |  | bloqueado: O formulário de PJ usa readonly quando ehAdministrador é falso. |
+| `parte.data_abertura` | Data de abertura | date |  |  |  | do portal, somente leitura: No cadastro por CNPJ, GET /pessoas/juridicas traz dataAbertura e a tela só habilita a edição para administrador. O cadastro sem CNPJ tem outra regra. |
+| `parte.data_abertura_sem_cnpj` | Data de abertura no cadastro sem CNPJ | date |  | `parte.sem_cnpj` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.data_encerramento` | Data de encerramento de atividade | date |  |  |  | bloqueado: O formulário de PJ exige ehAdministrador para editar dataFimAtividade. |
+| `parte.situacao_cadastral` | Situação cadastral | choice |  |  | consulte formulário do PJe-JT | do portal, somente leitura: GET /pessoas/juridicas traz situacaoCnpjReceitaFederal. O resumo exibe o valor da Receita. |
+| `parte.atividade_economica` | Atividade econômica | lookup |  |  | consulte `kz_filing options --field parte.atividade_economica` (`GET /dominio/atividadeseconomicas`) | preenche e confere: `PUT /processos/{draft}`, releitura em `GET /processos/id/{draft}`, caminho `processoJT.atividade`. |
+| `parte.ramo_atividade` | Ramo de atividade | lookup |  |  | 2366 opções | do portal, somente leitura: O cadastro exibe dsRamoAtividade e codigoRamoAtividade obtidos pelo CNPJ. |
 
 ## Parte: endereços
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.endereco.pais` | País | choice |  |  | 246 opções, consulte formulário do PJe-JT | ainda não |
-| `parte.endereco.cep` | CEP | cep |  |  |  | parcial: do autor, seleciona endereço já cadastrado pelo CEP, número e complemento |
-| `parte.endereco.uf` | Estado | choice |  |  | 28 opções, consulte formulário do PJe-JT | ainda não |
-| `parte.endereco.cidade` | Município | lookup |  |  |  | ainda não |
-| `parte.endereco.bairro` | Bairro | text |  |  |  | ainda não |
-| `parte.endereco.logradouro` | Logradouro | text |  |  |  | ainda não |
-| `parte.endereco.numero` | Número | text |  |  |  | parcial: do autor, selecione um endereço cadastrado informando o número |
-| `parte.endereco.complemento` | Complemento | text |  |  |  | parcial: do autor, informe para distinguir registros com mesmo CEP e número |
-| `parte.endereco.correspondencia` | Endereço para correspondência | boolean |  |  |  | ainda não |
-| `parte.endereco.desconhecido` | Endereço desconhecido | boolean |  |  |  | ainda não |
+| `parte.endereco.pais` | País | choice |  |  | 246 opções, consulte `kz_filing options --field parte.endereco.pais` (`GET /paises`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `pais`. |
+| `parte.endereco.cep` | CEP | cep |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `nroCep`. |
+| `parte.endereco.uf` | Estado | choice |  | `parte.endereco.pais` | 28 opções, consulte `kz_filing options --field parte.endereco.uf` (`GET /estados`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `estado`. |
+| `parte.endereco.cidade` | Município | lookup |  | `parte.endereco.uf` | consulte `kz_filing options --field parte.endereco.cidade` (`GET /estados/{estado.id}/municipios`) | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `municipio`. |
+| `parte.endereco.bairro` | Bairro | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `bairro`. |
+| `parte.endereco.logradouro` | Logradouro | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `logradouro`. |
+| `parte.endereco.numero` | Número | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `numero`. |
+| `parte.endereco.complemento` | Complemento | text |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `complemento`. |
+| `parte.endereco.correspondencia` | Endereço para correspondência | boolean |  |  |  | preenche e confere: `POST /enderecos`, releitura em `GET /pessoas/{person}/enderecos`, caminho `correspondencia`. |
+| `parte.endereco.desconhecido` | Endereço desconhecido | boolean |  |  |  | preenche e confere: `POST /processos/id/{draft}/partes/`, releitura em `GET /processos/id/{draft}/partes`, caminho `enderecoDesconhecido`. |
 
 ## Parte: meios de contato
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.contato.email` | E-mail | text |  |  |  | ainda não |
-| `parte.contato.ddd_celular` | DDD do celular | text |  |  |  | ainda não |
-| `parte.contato.celular` | Celular | text |  |  |  | ainda não |
-| `parte.contato.celular_mensagens` | Usar celular para mensagens | boolean |  |  |  | ainda não |
-| `parte.contato.ddd_residencial` | DDD residencial | text |  |  |  | ainda não |
-| `parte.contato.telefone_residencial` | Telefone residencial | text |  |  |  | ainda não |
-| `parte.contato.ddd_comercial` | DDD comercial | text |  |  |  | ainda não |
-| `parte.contato.telefone_comercial` | Telefone comercial | text |  |  |  | ainda não |
+| `parte.contato.email` | E-mail | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `email`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.contato.ddd_celular` | DDD do celular | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `dddCelular`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.contato.celular` | Celular | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `numeroCelular`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.contato.celular_mensagens` | Usar celular para mensagens | boolean |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `podeUsarCelularParaMensagem`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.contato.ddd_residencial` | DDD residencial | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `dddResidencial`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.contato.telefone_residencial` | Telefone residencial | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `numeroResidencial`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.contato.ddd_comercial` | DDD comercial | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `dddComercial`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
+| `parte.contato.telefone_comercial` | Telefone comercial | text |  |  |  | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `numeroComercial`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 
 ## Parte: documentos de identificação
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.documento_identificacao.outro` | Possui outro documento de identificação | boolean |  |  |  | ainda não |
-| `parte.documento_identificacao.tipo` | Tipo de documento de identificação | choice |  |  | consulte formulário do PJe-JT | ainda não |
-| `parte.documento_identificacao.numero` | Número do documento de identificação | text |  |  |  | ainda não |
-| `parte.documento_identificacao.nome` | Nome no documento | text |  |  |  | ainda não |
-| `parte.documento_identificacao.orgao_expedidor` | Órgão expedidor | text |  |  |  | ainda não |
-| `parte.documento_identificacao.uf` | UF expedidora | choice |  |  | 28 opções, consulte formulário do PJe-JT | ainda não |
-| `parte.documento_identificacao.data_expedicao` | Data de expedição | date |  |  |  | ainda não |
-| `parte.documento_identificacao.falso` | Documento utilizado falsamente | boolean |  |  |  | ainda não |
+| `parte.documento_identificacao.outro` | Possui outro documento de identificação | boolean |  |  |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.documento_identificacao.tipo` | Tipo de documento de identificação | choice |  |  | consulte `kz_filing options --field parte.documento_identificacao.tipo` (`GET /tiposdocumentosidentificacao`) | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `tipo`. |
+| `parte.documento_identificacao.numero` | Número do documento de identificação | text |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `numero`. |
+| `parte.documento_identificacao.nome` | Nome no documento | text |  | `parte.documento_identificacao.outro` |  | preenche e confere: Cadastro sem CPF/CNPJ via POST de PF/PJ. Confira a identidade pela releitura do cadastro e do polo. |
+| `parte.documento_identificacao.orgao_expedidor` | Órgão expedidor | text |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `orgaoExpedidor`. |
+| `parte.documento_identificacao.uf` | UF expedidora | choice |  |  | 28 opções, consulte `kz_filing options --field parte.documento_identificacao.uf` (`GET /estados`) | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `ufExpedidor`. |
+| `parte.documento_identificacao.data_expedicao` | Data de expedição | date |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `dataDeExpedicao`. |
+| `parte.documento_identificacao.falso` | Documento utilizado falsamente | boolean |  |  |  | preenche e confere: `POST /pessoas/{person}/documentosidentificacao/`, releitura em `GET /pessoas/{person}/documentosidentificacao`, caminho `usadoFalsamente`. |
 
 ## Parte: outros nomes
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.outro_nome.nome` | Outro nome | text |  |  |  | ainda não |
-| `parte.registro_complementar` | Registro complementar | text |  |  |  | ainda não |
+| `parte.outro_nome.nome` | Outro nome | text |  |  |  | preenche e confere: `POST /pessoas/{person}/nomesalternativos`, releitura em `GET /pessoas/{person}/nomesalternativos`, caminho `nomeAlternativo`. |
+| `parte.registro_complementar` | Registro complementar | text |  |  | consulte `kz_filing options --field parte.registro_complementar` (`GET /pessoasfisicasregistroscomplementares`) | preenche e confere: `PUT /pessoas/fisicas/{person}`, releitura em `GET /pessoas/fisicas/{person}`, caminho `registroComplementar`. A edição exige que a pessoa seja titular da sessão, conforme possuiPermissaoDeEdicao no bundle. |
 
 ## Representantes (advogados e outros)
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representante | choice |  |  | consulte formulário do PJe-JT | parcial: um ADVOGADO do autor, titular da sessão |
-| `representante.cpf` | CPF do advogado | cpf |  |  |  | parcial: do ADVOGADO titular da sessão |
-| `representante.nome` | Nome do advogado no cadastro | text |  |  |  | parcial: do ADVOGADO titular da sessão |
-| `representante.oab_numero` | Número da OAB | text |  |  |  | parcial: do ADVOGADO titular da sessão |
-| `representante.oab_uf` | UF da OAB | choice |  |  | consulte formulário do PJe-JT | parcial: do ADVOGADO titular da sessão |
+| `representante.tipo` | Tipo de representante | choice |  |  | consulte formulário do PJe-JT | preenche e confere: ADVOGADO para identificação por CPF e OAB. POST porParteAdvogados e GET de partes. |
+| `representante.cpf` | CPF do advogado | cpf |  |  |  | preenche e confere: Conferido no cadastro OAB e na leitura de representantes da parte. |
+| `representante.nome` | Nome do advogado no cadastro | text |  |  |  | preenche e confere: Conferido no cadastro OAB e na leitura de representantes da parte. |
+| `representante.oab_numero` | Número da OAB | text |  |  |  | preenche e confere: Conferido em GET /pessoas/fisicas/advogados/{id} pelo CPF do representante. |
+| `representante.oab_uf` | UF da OAB | choice |  |  | consulte formulário do PJe-JT | preenche e confere: Conferida em GET /pessoas/fisicas/advogados/{id} pelo CPF do representante. |
 
 ## Documentos
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `documento.arquivo` | Arquivo PDF | file | sim |  |  | parcial: PDF, conferido no portal pelo tamanho, título e tipo |
-| `documento.tipo` | Tipo de documento | choice |  |  | 95 opções, consulte `kz_filing options --portal trt5-1g --draft-id ID` (rascunho existente) | preenche e confere: Petição Inicial para o principal; para anexos, copie o rótulo dos tipos da minuta |
-| `documento.descricao` | Título do documento | text |  |  |  | preenche e confere |
-| `documento.formato_principal` | Formato da petição inicial | choice | sim |  | Arquivo PDF; Editor HTML | parcial: Arquivo PDF apenas |
-| `documento.texto_editor` | Texto da petição no editor | long_text |  | `documento.formato_principal` |  | ainda não |
-| `documento.sigiloso` | Documento sigiloso | boolean |  |  |  | ainda não |
+| `documento.arquivo` | Arquivo PDF | file | sim |  |  | preenche e confere: PDF, conferido no portal pelo tamanho, título e tipo |
+| `documento.tipo` | Tipo de documento | choice |  |  | 95 opções, consulte `kz_filing options --portal trt5-1g --draft-id ID` (rascunho existente) | preenche e confere: Tipo nos parâmetros da minuta e conferência de idTipoDocumento após salvar. |
+| `documento.descricao` | Título do documento | text |  |  |  | preenche e confere: Título gravado e conferido nos metadados da minuta e na lista de anexos. |
+| `documento.formato_principal` | Formato da petição inicial | choice | sim |  | Arquivo PDF; Editor HTML | preenche e confere: tipoArquivo dos metadados da minuta, PDF ou HTML |
+| `documento.texto_editor` | Texto da petição no editor | long_text |  | `documento.formato_principal` |  | preenche e confere: `PUT /processos/id/{draft}/documentos/minuta/{document}`, releitura em `GET /processos/id/{draft}/documentos/minuta/{document}`, caminho `topicos.0.conteudo`. |
+| `documento.sigiloso` | Documento sigiloso | boolean |  |  |  | preenche e confere: `POST /processos/id/{draft}/documentos/minuta/U/metadados`, releitura em `GET /processos/id/{draft}/documentos/minuta/U/metadados`, caminho `sigiloso`. |
