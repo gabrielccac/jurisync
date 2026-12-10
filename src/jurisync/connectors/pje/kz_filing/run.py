@@ -30,14 +30,16 @@ from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbi
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES, KzFilingAdapter, folded
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
+from jurisync.connectors.pje.kz_filing.generic import load_request
 from jurisync.connectors.pje.kz_filing.plan import PORTALS, check_payload, plan_from_spec, spec_from_payload
 from jurisync.core import credentials, errors, file_lock
 from jurisync.core.errors import InputError, JurisyncError
 from jurisync.core.http import enable_request_logging
 from jurisync.core.mcp import sanitize_diagnostics
+from jurisync.core.responses import compact, slice_budget
 from jurisync.customers import load_env_file
 
-STAGES = ("create-fill", "verify", "delete", "options")
+STAGES = ("validate", "create-fill", "verify", "delete", "options")
 CHECKPOINT = "checkpoint.json"
 MAX_ERROR = 600
 MAX_OPTIONS = 200
@@ -104,14 +106,17 @@ def _locked(path: Path) -> Iterator[None]:
 
 
 def create_fill(payload_path: str | None, run_dir: str, *, login: Login = new_login) -> dict[str, Any]:
-    payload = _load_payload(payload_path)
+    return _create_fill(_load_payload(payload_path), Path(payload_path or ".").resolve().parent, run_dir, login=login)
+
+
+def _create_fill(payload: dict, base: Path, run_dir: str, *, login: Login) -> dict[str, Any]:
     folder = Path(run_dir)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / CHECKPOINT
     tenant = _tenant()
     with _locked(path):
         local = LocalArtifacts(folder / "artifacts", tenant)
-        spec = spec_from_payload(payload, Path(payload_path or ".").resolve().parent, local.put, tenant=tenant)
+        spec = spec_from_payload(payload, base, local.put, tenant=tenant)
         plan = plan_from_spec(spec)  # every rule of the flow, before any login
         checkpoint = _read_checkpoint(path) or {"runId": folder.name, "createdAt": now()}
         if checkpoint.get("portal", plan.portal) != plan.portal or checkpoint.get("tenant", tenant) != tenant:
@@ -152,19 +157,31 @@ def create_fill(payload_path: str | None, run_dir: str, *, login: Login = new_lo
 
 
 def verify(payload_path: str | None, run_dir: str, *, login: Login = new_login) -> dict[str, Any]:
-    payload = _load_payload(payload_path)
+    return _verify(_load_payload(payload_path), Path(payload_path or ".").resolve().parent, run_dir, login=login)
+
+
+def _verify(payload: dict, base: Path, run_dir: str, *, login: Login) -> dict[str, Any]:
     folder = Path(run_dir)
-    checkpoint = _read_checkpoint(folder / CHECKPOINT) or {}
-    draft = checkpoint.get("draftId")
-    if not draft:
+    path = folder / CHECKPOINT
+    if not path.is_file():
         raise InputError("Esta execução não tem rascunho no PJe.")
-    tenant = _tenant()
-    local = LocalArtifacts(folder / "artifacts", tenant)
-    spec = spec_from_payload(payload, Path(payload_path or ".").resolve().parent, local.put, tenant=tenant)
-    plan = plan_from_spec(spec)
-    with _session(plan.portal, login) as session:
-        report = KzFilingAdapter(KzFilingApi(session, plan.portal)).verify(plan, str(draft))
-    write_checkpoint(folder / "report.json", report)
+    with _locked(path):
+        checkpoint = _read_checkpoint(path) or {}
+        draft = checkpoint.get("draftId")
+        if not draft:
+            raise InputError("Esta execução não tem rascunho no PJe.")
+        tenant = _tenant()
+        local = LocalArtifacts(folder / "artifacts", tenant)
+        spec = spec_from_payload(payload, base, local.put, tenant=tenant)
+        plan = plan_from_spec(spec)
+        if any(
+            checkpoint.get(key) != value
+            for key, value in (("portal", plan.portal), ("tenant", tenant), ("draftHash", spec.draft_hash))
+        ):
+            raise InputError("O pedido ou o escritório não corresponde ao rascunho desta execução.")
+        with _session(plan.portal, login) as session:
+            report = KzFilingAdapter(KzFilingApi(session, plan.portal)).verify(plan, str(draft))
+        write_checkpoint(folder / "report.json", report)
     return report
 
 
@@ -179,6 +196,8 @@ def delete(run_dir: str | None, draft_id: str | None, portal: str | None, *, log
         raise InputError("Informe --draft-id ou uma --run-dir com rascunho criado.")
     if key not in PORTALS:
         raise InputError("A exclusão de rascunhos do PJe-JT só atende o TRT5 1º grau (trt5-1g).")
+    if checkpoint.get("tenant") not in (None, _tenant()):
+        raise InputError("O rascunho pertence a outro escritório.")
     if checkpoint.get("draftId") and draft_id and str(draft_id) != str(checkpoint["draftId"]):
         raise InputError("O --draft-id não é o rascunho desta execução.")
     with _session(str(key), login) as session:
@@ -190,16 +209,34 @@ def delete(run_dir: str | None, draft_id: str | None, portal: str | None, *, log
 
 
 def options(
-    portal: str | None, jurisdiction: str | None, judicial_class: str | None, search: str | None, *, login=None
+    portal: str | None,
+    jurisdiction: str | None,
+    judicial_class: str | None,
+    search: str | None,
+    *,
+    login: Login = new_login,
+    draft_id: str | None = None,
+    offset: int = 0,
 ):
     """Read-only lists to write a payload: jurisdictions; with one, its classes; with both, the subjects."""
     key = portal or "trt5-1g"
     if key not in PORTALS:
         raise InputError("O preparo de rascunho do PJe-JT só atende o TRT5 1º grau (trt5-1g).")
-    with _session(key, login or new_login) as session:
+    if (judicial_class and not jurisdiction) or (search is not None and not judicial_class):
+        raise InputError("Informe a jurisdição para consultar classes e a classe para buscar assuntos.")
+    if offset < 0:
+        raise InputError("--offset deve ser maior ou igual a zero.")
+    if draft_id is not None and (not draft_id.isascii() or not draft_id.isdigit()):
+        raise InputError("O número do rascunho é só dígitos.")
+    with _session(key, login) as session:
         api = KzFilingApi(session, key)
         found = api.jurisdictions()
         result: dict[str, Any] = {"jurisdicoes": [{"id": i.get("id"), "descricao": i.get("descricao")} for i in found]}
+        result["prioridades"] = [row["descricao"] for row in api.priorities() if row.get("ativo", True)]
+        if draft_id is not None:
+            if not api.pending(draft_id):
+                raise InputError("O rascunho indicado não está em Não Protocolados.")
+            result["tiposAnexo"] = [{"id": n, "nome": label} for n, label in api.attachment_types(draft_id).items()]
         if jurisdiction is None:
             return result
         chosen = _pick(found, jurisdiction, ("descricao",))
@@ -211,12 +248,25 @@ def options(
         subjects = api.subjects(chosen["id"], klass["id"])
         result["tiposParte"] = api.party_types(klass["id"])
         wanted = folded(search) if search else ""
-        result["assuntos"] = [
-            {k: i.get(k) for k in ("id", "codigo", "descricao", "assuntoCompleto", "podeAdicionarAoProcesso")}
-            for i in subjects
-            if wanted in folded(i.get("assuntoCompleto") or i.get("descricao"))
-        ][:MAX_OPTIONS]
         result["tipoPeticaoInicial"] = api.initial_petition_type()
+        rows = [
+            {
+                **{
+                    key: i.get(key)
+                    for key in ("id", "codigo", "descricao", "assuntoCompleto", "podeAdicionarAoProcesso")
+                },
+                "nome": i["descricao"],
+            }
+            for i in subjects
+            if i.get("podeAdicionarAoProcesso") is True
+            and any(wanted in folded(i.get(key)) for key in ("codigo", "descricao", "assuntoCompleto"))
+        ]
+        result["assuntos"] = []
+        result["totalAssuntos"] = len(rows)
+        page = slice_budget(rows[: offset + MAX_OPTIONS], offset=offset, reserve=len(compact(result)) + 128)
+        result["assuntos"] = page
+        if offset + len(page) < len(rows):
+            result["proximoOffset"] = offset + len(page)
         return result
 
 
@@ -231,6 +281,19 @@ def _pick(items: list[dict], wanted: str, keys: tuple[str, ...]) -> dict:
 
 
 def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login) -> Any:
+    if args.request and stage not in {"validate", "create-fill", "verify"}:
+        raise InputError("--request só se aplica a validate, create-fill e verify.")
+    if stage == "validate":
+        if not args.request:
+            raise InputError("validate exige --request.")
+        load_request(Path(args.request).expanduser())
+        return {"ok": True, "problems": []}
+    if args.request and stage in {"create-fill", "verify"}:
+        if not args.run_dir:
+            raise InputError("--run é obrigatório.")
+        path = Path(args.request).expanduser().resolve()
+        operation = _create_fill if stage == "create-fill" else _verify
+        return operation(load_request(path), path.parent, args.run_dir, login=login)
     if stage == "create-fill":
         if not args.run_dir:
             raise InputError("--run-dir é obrigatório.")
@@ -242,20 +305,43 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
     if stage == "delete":
         return delete(args.run_dir, args.draft_id, args.portal, login=login)
     if stage == "options":
-        return options(args.portal, args.jurisdicao, args.classe, args.search, login=login)
+        draft_id = args.draft_id
+        if args.run_dir:
+            checkpoint = _read_checkpoint(Path(args.run_dir) / CHECKPOINT) or {}
+            if (
+                not checkpoint.get("draftId")
+                or checkpoint.get("tenant") != _tenant()
+                or checkpoint.get("portal") != (args.portal or "trt5-1g")
+                or draft_id
+                and str(checkpoint["draftId"]) != draft_id
+            ):
+                raise InputError("A execução informada não tem um rascunho deste portal e escritório.")
+            draft_id = str(checkpoint["draftId"])
+        return options(
+            args.portal,
+            args.jurisdicao,
+            args.classe,
+            args.search,
+            login=login,
+            draft_id=draft_id,
+            offset=args.offset,
+        )
     raise InputError("Etapa desconhecida.")
 
 
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser(description="Prepara um rascunho de petição inicial no PJe-JT (nunca protocola)")
     found.add_argument("stage", choices=STAGES)
-    found.add_argument("--payload")
-    found.add_argument("--run-dir")
+    inputs = found.add_mutually_exclusive_group()
+    inputs.add_argument("--payload")
+    inputs.add_argument("--request")
+    found.add_argument("--run-dir", "--run")
     found.add_argument("--draft-id")
     found.add_argument("--portal")
     found.add_argument("--jurisdicao")
     found.add_argument("--classe")
-    found.add_argument("--search")
+    found.add_argument("--search", "--assunto")
+    found.add_argument("--offset", type=int, default=0)
     found.add_argument(
         "--env-file", help="Arquivo .env com o login do portal (padrão: JURISYNC_ENV_FILE ou o .env do usuário)"
     )
@@ -265,13 +351,30 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     cli = parser()
     args = cli.parse_args(argv)
-    load_env_file(Path(args.env_file) if args.env_file else None)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    enable_request_logging()
+    if args.stage != "validate":
+        load_env_file(Path(args.env_file) if args.env_file else None)
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+        enable_request_logging()
     try:
         result = run_stage(args.stage, args)
+    except InputError as error:
+        if args.stage == "validate":
+            print(json.dumps({"ok": False, "problems": str(error).split(" | ")}, ensure_ascii=False))
+            cli.exit(1)
+        raise_cli_error(cli, error)
+        return
     except JurisyncError as error:
-        problem = errors.describe(error)
-        assert problem is not None
-        cli.exit(1, errors.render("PJe-JT draft", problem, sanitize_diagnostics) + "\n")
+        raise_cli_error(cli, error)
+        return
+    if args.stage == "options":
+        print(compact(result))
+        return
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.stage == "verify" and args.request and result["problems"]:
+        cli.exit(1)
+
+
+def raise_cli_error(cli: argparse.ArgumentParser, error: JurisyncError) -> None:
+    problem = errors.describe(error)
+    assert problem is not None
+    cli.exit(1, errors.render("PJe-JT draft", problem, sanitize_diagnostics) + "\n")
