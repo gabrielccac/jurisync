@@ -329,8 +329,14 @@ class KzFilingAdapter:
             raise PortalError("O PJe salvou a petição, mas ela não aparece no rascunho.")
         context.update_items("documents", done=1, total=total)
         attached = self._attachments(draft, int(main["id"]), main)
+        types = self.api.attachment_types(draft) if plan.attachments else {}
+        unknown = [document.type_id for document in plan.attachments if document.type_id not in types]
+        if unknown:
+            raise InputError(
+                "Um anexo usa um tipo de documento que esta autuação do PJe-JT não aceita; confira o tipo numérico.",
+            )
         for index, document in enumerate(plan.attachments, 2):
-            key = (folded(document.title), document.artifact.size_bytes)
+            key = (folded(document.title), document.artifact.size_bytes, document.type_id)
             if key in attached:
                 context.emit_event("documents", "already_attached", item_ref=document.ref)
             else:
@@ -340,9 +346,13 @@ class KzFilingAdapter:
                     {
                         "idProcesso": int(draft),
                         "idDocumentoPrincipal": int(main["id"]),
+                        # As the petition's body: the type as idTipo plus its name in tipo (PJE-011 otherwise).
                         "idTipoDocumento": document.type_id,
+                        "idTipo": document.type_id,
+                        "tipo": types.get(document.type_id or 0, ""),
                         "titulo": document.title,
                         "tipoArquivo": "PDF",
+                        "persistirPDF": True,
                         "nomeArquivo": name,
                         "mimeType": "application/pdf",
                         "tamanho": len(content),
@@ -356,11 +366,15 @@ class KzFilingAdapter:
             context.update_items("documents", done=index, total=total)
             context.update_items("attachments", done=index - 1, total=len(plan.attachments))
 
-    def _attachments(self, draft: str, main_id: int, main: dict | None = None) -> set[tuple[str, Any]]:
-        """(title, size) of each attachment of the petition: from the draft's documents and the minuta's own list."""
+    def _attachments(self, draft: str, main_id: int, main: dict | None = None) -> set[tuple[str, Any, Any]]:
+        """(title, size, type ID) of each attachment of the petition: from the draft's documents and the minuta's own list."""
         rows = [row for row in self.api.documents(draft) if row.get("idDocumentoPrincipal") == main_id]
         rows += [row for row in (main or {}).get("anexos") or [] if isinstance(row, dict)]
-        return {(folded(row.get("titulo")), row.get("tamanho")) for row in rows if row.get("ativo", True) is not False}
+        return {
+            (folded(row.get("titulo")), row.get("tamanho"), row.get("idTipoDocumento"))
+            for row in rows
+            if row.get("ativo", True) is not False
+        }
 
     # -- read-only verification ----------------------------------------------------------------------------------
 
@@ -385,7 +399,9 @@ class KzFilingAdapter:
             "valor_causa": process.get("valorDaCausa") == plan.claim_value_cents / 100,
             "justica_gratuita": bool(process.get("justicaGratuita")) == plan.legal_aid,
             "peticao": main_id is not None,
-            "anexos": all((folded(item.title), item.artifact.size_bytes) in attached for item in plan.attachments),
+            "anexos": all(
+                (folded(item.title), item.artifact.size_bytes, item.type_id) in attached for item in plan.attachments
+            ),
         }
         return {
             "draftId": draft,

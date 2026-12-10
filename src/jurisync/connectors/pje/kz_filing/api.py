@@ -270,6 +270,17 @@ class KzFilingApi:
             raise PortalError("O PJe não informou uma única estrutura para a petição inicial.")
         return structures[0]
 
+    def attachment_types(self, draft: str) -> dict[int, str]:
+        """{type ID: name} of the document types an attachment of this autuação takes (``tiposDocumentoProcessoRecurso``
+        of the minuta's parameters, ``documentoAnexo``); the ID is the ``tipo.id`` the app sends as ``idTipo``."""
+        found = self.json(f"/processos/id/{draft}/documentos/minuta/U/parametros", label="PJe parâmetros da minuta")
+        types: dict[int, str] = {}
+        for row in (found or {}).get("tiposDocumentoProcessoRecurso") or []:
+            kind = row.get("tipo") if isinstance(row, dict) else None
+            if isinstance(kind, dict) and row.get("documentoAnexo") and str(kind.get("id", "")).isdigit():
+                types[int(kind["id"])] = str(kind.get("nomeTipoProcessoDocumento") or "").strip()
+        return types
+
     def main_draft_document(self, draft: str) -> dict | None:
         """The petition being drafted (``minuta/U/metadados``); None when there is none yet."""
         found = self.json(f"/processos/id/{draft}/documentos/minuta/U/metadados", label="PJe minuta", allow=(404,))

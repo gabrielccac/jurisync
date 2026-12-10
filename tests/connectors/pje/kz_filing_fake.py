@@ -164,7 +164,24 @@ class FakeKz:
             if rest == "/documentos/minuta/U/metadados":
                 return Response(200, draft["main"]) if draft["main"] else Response(204, text="")
             if rest == "/documentos/minuta/U/parametros":
-                return Response(200, {"estruturasDocumento": [{"id": 82, "titulo": "Anexar Documentos"}]})
+                return Response(
+                    200,
+                    {
+                        "estruturasDocumento": [{"id": 82, "titulo": "Anexar Documentos"}],
+                        "tiposDocumentoProcessoRecurso": [
+                            {
+                                "id": 4900,
+                                "tipo": {"id": 52, "nomeTipoProcessoDocumento": "Procuração"},
+                                "documentoAnexo": True,
+                            },
+                            {
+                                "id": 4901,
+                                "tipo": {"id": 7, "nomeTipoProcessoDocumento": "Sentença"},
+                                "documentoAnexo": False,
+                            },
+                        ],
+                    },
+                )
         if match:
             return Response(404, {"codigoErro": "404", "mensagem": "processo não encontrado"})
         return Response(404, {"codigoErro": "404", "mensagem": "API solicitada não existe"})
@@ -210,6 +227,8 @@ class FakeKz:
             }
             return Response(200, draft["main"])
         if rest == "documentos/":
+            if body.get("idTipo") != body["idTipoDocumento"] or not isinstance(body.get("tipo"), str):
+                return Response(400, {"codigoErro": "PJE-011", "mensagem": "Tipo de documento não suportado."})
             content = base64.b64decode(body["conteudoBase64"])
             row = {
                 "id": 7100 + len(draft["documents"]),

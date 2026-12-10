@@ -161,6 +161,15 @@ def test_a_changed_payload_is_refused_on_the_same_run(files):
         kz_run.create_fill(write_payload(files, valorCausa="20.000,00"), str(files / "run"), login=login_of(portal))
 
 
+def test_an_attachment_type_the_autuacao_does_not_take_is_refused_before_it_is_sent(files):
+    portal = FakeKz()
+    anexos = [{"arquivo": "procuracao.pdf", "titulo": "Sentença", "tipo": 7}]
+    documents = {"principal": {"arquivo": "peticao.pdf", "titulo": "Petição Inicial"}, "anexos": anexos}
+    with pytest.raises(InputError):
+        kz_run.create_fill(write_payload(files, documentos=documents), str(files / "run"), login=login_of(portal))
+    assert portal.drafts[DRAFT_ID]["documents"] == []
+
+
 def test_verify_reports_what_differs(files):
     portal = FakeKz()
     kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
