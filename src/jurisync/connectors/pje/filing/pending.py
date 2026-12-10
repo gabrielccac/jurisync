@@ -13,8 +13,8 @@ A deletion needs a complete search by the author's CPF with exactly one row of t
 ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of
 that row and takes the row, its Remover and the ViewState from that one answer, right before posting. Two independent
 proofs confirm the deletion: a complete search without the draft, and the draft's own link (its row's, with the
-portal's ``ca`` token, kept before the Remover) landing on the portal's error page in a new session. A search alone
-cannot: a page that omits the row looks the same as a page without the draft.
+portal's ``ca`` token, kept before the Remover) landing on the portal's error page in a new session. On TRF1 1G,
+the link can still return a page without the editor. That answer requires a second complete search in the new session.
 """
 
 import logging
@@ -48,7 +48,7 @@ MAX_PAGES = 50
 
 
 class DeleteUnconfirmed(RuntimeError):
-    """The Remover was posted but a complete search could not confirm the draft is gone."""
+    """The Remover was posted but the checks could not confirm the draft is gone."""
 
 
 @dataclass(frozen=True)
@@ -216,8 +216,8 @@ class PendingStep:
         """Remove one draft with its row's own Remover. Irreversible.
 
         Every guard runs before the Remover is posted; a guard that fails raises ``FilingRejected`` (nothing was sent).
-        ``gone(link)`` opens the draft's own link in a new session and says whether it lands on the portal's error
-        page; without it nothing is sent. After the post, the deletion is confirmed only by a complete search without
+        ``gone(link)`` checks the draft's own link in a new session and can require a second search there. Without
+        that check nothing is sent. After the post, the deletion is confirmed only by a complete search without
         the draft *and* ``gone``; otherwise ``DeleteUnconfirmed``.
         """
         if not re.fullmatch(r"\d{1,12}", draft_id or ""):
@@ -254,5 +254,5 @@ class PendingStep:
         if after.with_id(draft_id) or not after.complete:
             raise DeleteUnconfirmed("PJe did not confirm the draft is gone from Não Protocolados")
         if not gone(link):
-            raise DeleteUnconfirmed("The draft's own link did not land on the portal's error page")
+            raise DeleteUnconfirmed("The draft's own link did not confirm the draft is gone")
         log.info("PJe draft removed from Não Protocolados")

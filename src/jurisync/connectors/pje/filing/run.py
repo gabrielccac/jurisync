@@ -509,8 +509,7 @@ def run_stage(
         if not (draft_id and name and cpf):
             raise ValueError("delete-draft requires the draft number, the author's name and the author's CPF")
         key = draft_portal(stage, portal)
-        # The Remover runs on the run's session; its second proof (the draft's own link on the error page) on a
-        # dedicated login of its own.
+        # The Remover runs on the run's session; the draft link is checked with a dedicated login.
         opener = _run_sessions(key, session, sessions)
         _adapter(key, opener, None, fresh_sessions).delete(str(draft_id), name=str(name), cpf=str(cpf))
         return {"draftId": draft_id, "deleted": True}

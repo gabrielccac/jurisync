@@ -11,11 +11,12 @@ from unittest import mock
 
 import pytest
 
+from jurisync import portals
 from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, run_stage
 from jurisync.connectors.pje.filing import run as run_module
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.parsing import party_grid, priority_labels
-from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep
+from jurisync.connectors.pje.filing.parties import ACTIVE, PartiesStep, masked_cpf
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.status import pje_check
 from jurisync.connectors.pje.filing.transport import PjeTransport
@@ -28,6 +29,7 @@ from tests.connectors.pje.filing_support import (
     INSS,
     TRF5,
     adapter_for,
+    make_server,
     make_spec,
     resume,
     run_to_end,
@@ -73,6 +75,76 @@ def test_c1_a_deletion_is_confirmed_by_the_search_and_the_drafts_own_link(server
     adapter_for(server, artifacts).delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
     assert server.removed == [draft.id]
     assert any("error" not in url and f"idProcesso={draft.id}" in url and "ca=" in url for url in server.urls[-3:])
+
+
+def test_trf1_confirms_deletion_with_an_editorless_link_and_a_second_search():
+    portal = "trf1-1g"
+    server = make_server(portals.pje(portal))
+    server.removed_draft_shell = True
+    [draft] = listed_drafts(server, 1)
+    answer = run_stage(
+        "delete-draft",
+        portal=portal,
+        draft_id=draft.id,
+        name=AUTHOR,
+        cpf=AUTHOR_CPF,
+        sessions=lambda _: nullcontext(server.session()),
+        fresh_sessions=lambda _: nullcontext(server.session()),
+    )
+    assert answer == {"draftId": draft.id, "deleted": True}
+    assert server.removed == [draft.id]
+    original, proof = server.sessions
+    assert original.filter == proof.filter == ("", masked_cpf(AUTHOR_CPF))
+
+
+def test_trf5_still_requires_an_error_page_after_a_complete_search(server, artifacts, caplog):
+    server.removed_draft_shell = True
+    [draft] = listed_drafts(server, 1)
+    with caplog.at_level(logging.INFO), pytest.raises(PortalError, match="não confirmou"):
+        adapter_for(server, artifacts).delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert "DeleteUnconfirmed" in caplog.text
+    assert server.removed == [draft.id]
+
+
+@pytest.mark.parametrize("draft_visible_in", ["editor", "editor tabs", "first search", "second search"])
+def test_trf1_refuses_confirmation_if_the_editor_or_a_search_still_shows_the_draft(artifacts, caplog, draft_visible_in):
+    portal = portals.pje("trf1-1g")
+    server = make_server(portal)
+    [draft] = listed_drafts(server, 1)
+    server.remove_noop = True
+    if draft_visible_in != "first search":
+
+        def hide_it():
+            server.pending_row_override = lambda listed, row: "" if listed.id == draft.id else row
+
+        server.after_remove = hide_it
+
+    def fresh(_):
+        if draft_visible_in == "second search":
+            server.removed.append(draft.id)  # the link shows a shell while Não Protocolados lists the draft again
+            server.removed_draft_shell = True
+            server.pending_row_override = None
+        proof = server.session()
+        if draft_visible_in == "editor tabs":
+            proof._draft_page = lambda: '<table id="tabPartes_shifted"></table>'
+        return nullcontext(proof)
+
+    adapter = PjeFilingAdapter(
+        portal,
+        lambda _: nullcontext(server.session()),
+        StoredArtifacts(artifacts),
+        sleep=lambda _: None,
+        fresh_sessions=fresh,
+    )
+    with caplog.at_level(logging.INFO), pytest.raises(PortalError, match="não confirmou"):
+        adapter.delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
+    assert "DeleteUnconfirmed" in caplog.text
+    assert draft.id in server.drafts
+    if draft_visible_in == "first search":
+        assert len(server.sessions) == 1
+    else:
+        _, proof = server.sessions
+        assert (proof.filter == ("", masked_cpf(AUTHOR_CPF))) == (draft_visible_in == "second search")
 
 
 # -- 2. a draft is created only in a new session, and its page taken only in that conversation ---------------------

@@ -113,6 +113,7 @@ class FakePortal:
         self.pending_count_shown = True
         self.pending_duplicates: set[str] = set()  # draft IDs listed twice
         self.remove_noop = False  # the Remover answers but removes nothing
+        self.removed_draft_shell = False  # a removed draft's link returns HTML without the editor (TRF1 1G)
         self.filter_ignored = False  # the search answers with a message and the unfiltered listing
         self.first_page_shown = 1  # the page a new search answers with (a portal that does not start at 1)
         self.hide_slider = False  # results answered with no page slider at all
@@ -249,6 +250,9 @@ class FakeSession:
             query = parse_qs(urlsplit(url).query)
             ids, tokens = query.get("idProcesso", []), query.get("ca", [])
             if ids and ids[0] in self.server.removed:
+                if self.server.removed_draft_shell:
+                    action = f"{self.server.root}Processo/update.seam"
+                    return self._reply(url, f'<form id="menu" action="{action}"></form><p>Dados do processo</p>')
                 # A removed draft's own link lands on the portal's error page.
                 answer = self._reply(url, "", status=302, state=False)
                 answer.headers["Location"] = f"{self.server.root}error.seam"

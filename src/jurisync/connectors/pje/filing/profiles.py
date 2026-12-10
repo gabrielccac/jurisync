@@ -67,6 +67,7 @@ class PjeFilingProfile:
     page_capacity: int  # rows of a full Não Protocolados page: the only proof a page before the last lost none
     supporting_description_mode: DescriptionMode  # filename_stem: stored as the file name without .pdf
     classification_combos: tuple[Combo, ...]  # one per required attribute, in the order the form refreshes them
+    allow_delete_confirmation_by_second_search: bool = False
 
     def __post_init__(self) -> None:
         if not self.portal or self.max_document_bytes <= 0 or self.page_capacity <= 0:
@@ -103,6 +104,7 @@ TRF1_1G = PjeFilingProfile(
     page_capacity=20,
     supporting_description_mode="filename_stem",
     classification_combos=TRF5_COMBOS,
+    allow_delete_confirmation_by_second_search=True,
 )
 
 # Only portals captured live; never a guessed one.

@@ -17,7 +17,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -230,25 +230,46 @@ class PjeTransport:
 
         return self._repeat(once)
 
-    def shows_error_page(self, url: str) -> bool:
-        """Whether opening ``url`` (a draft's own link) lands on the portal's error page: a redirect to, or a 200 that
-        names, ``error.seam`` or ``errorUnexpected.seam``. A read, never repeated; anything else is not evidence."""
-        self.check_url(url)
+    def deletion_link_status(self, url: str) -> Literal["error_page", "missing_editor", "unconfirmed"]:
+        """Read the draft's own link once. A live HTML page without the editor needs separate confirmation."""
+        draft = self.draft_ref(url)
         self._touch(url)
         self.requests += 1
         response = self.session.get(url, impersonate=BROWSER, allow_redirects=False, timeout=READ_TIMEOUT)
-        location = str((getattr(response, "headers", {}) or {}).get("Location", ""))
+        headers = getattr(response, "headers", {}) or {}
+        location = str(headers.get("Location", ""))
         if 300 <= response.status_code < 400:
             if jsf.LOGIN_LOCATION.search(location):
                 raise SessionExpired("PJe sent the draft link to the login page")
-            return self._error_target(urljoin(url, location))
+            return "error_page" if self._error_target(urljoin(url, location)) else "unconfirmed"
         if response.status_code != 200:
-            return False
+            return "unconfirmed"
         html = response_html(response)
         if any(marker in html.lower() for marker in jsf.LOGIN_MARKERS):
             raise SessionExpired("PJe answered the draft link with the login page")
-        meta = BeautifulSoup(html, "html.parser").find("meta", attrs={"name": "Location"})
-        return meta is not None and self._error_target(urljoin(url, str(meta.get("content", ""))))
+        soup = BeautifulSoup(html, "html.parser")
+        update_path = urlsplit(self.update_url).path
+        editor = soup.select_one(
+            '[id$="tabPanel:_form"], [id$="form_shifted"], [id$="assunto_shifted"], [id$="tabPartes_shifted"], '
+            '[id$="processoPrioridadeProcesso_shifted"], [id$="novoAnexo_shifted"], [id$="informativo_shifted"], '
+            "#dadosIniciais, #r_processoAssuntoListSearchForm, #formVincularPoloAtivo, "
+            "#formAdicionarCaracteristicasProcesso, #formularioUpload"
+        )
+        if editor is not None or draft.id in draft_identity(html, update_path):
+            return "unconfirmed"
+        meta = soup.find("meta", attrs={"name": "Location"})
+        if meta is not None and self._error_target(urljoin(url, str(meta.get("content", "")))):
+            return "error_page"
+        if (
+            location
+            or meta is not None
+            or soup.select_one('meta[http-equiv="refresh" i]') is not None
+            or str(headers.get("Ajax-Response", "")).lower() == "redirect"
+            or not jsf.same_endpoint(response.url, url)
+            or soup.body is None
+        ):
+            return "unconfirmed"
+        return "missing_editor"
 
     def open_draft(self, draft: DraftRef) -> str:
         """GET the draft page and take it as open only with evidence that it is that draft.
