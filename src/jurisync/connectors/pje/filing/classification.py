@@ -76,7 +76,12 @@ class ClassificationStep:
         return options
 
     def create(
-        self, classification: Classification, *, reserve: Callable[[], None], bind: Callable[[str, str], None]
+        self,
+        classification: Classification,
+        *,
+        reserve: Callable[[], None],
+        bind: Callable[[str, str], None],
+        classified: Callable[[], None] | None = None,
     ) -> DraftRef:
         """Press Incluir once, in a new session where no draft was selected (``PjeTransport.incluir``, checked before
         the reservation). ``reserve`` runs right before the request; ``bind`` gets the new ID and PJe's own link to it
@@ -89,6 +94,8 @@ class ClassificationStep:
             {attribute: getattr(classification, attribute) for attribute, *_ in self.combos}
         )
         fields[include] = include
+        if classified is not None:
+            classified()
         reserve()
         draft = t.incluir(fields)
         bind(draft.id, draft.url)

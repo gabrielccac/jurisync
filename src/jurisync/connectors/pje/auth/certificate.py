@@ -18,6 +18,7 @@ from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.pje.auth import signer as native_signer
+from jurisync.connectors.pje.auth.metrics import track_login_session
 from jurisync.connectors.pje.auth.record import record
 from jurisync.connectors.pje.auth.sso import https_pje, require_allowed_url
 from jurisync.core import a3, awswaf, certificate, credentials, keycloak
@@ -247,7 +248,7 @@ def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None
             f"the password login, or {file_name} and {pin_name} for the A1 certificate"
         ) from None
     # ``sleep``/``clock`` stay for callers of the earlier whole-login retry; the code wait lives in ``_answer_otp``.
-    logged = _login(session or requests.Session(), config, account, signer)
+    logged = _login(track_login_session(session or requests.Session()), config, account, signer)
     return record(logged, "certificate_totp", _holder(loaded))
 
 
@@ -333,7 +334,7 @@ def a3_cert_login(portal, session=None, *, signer=None):
     using the same A3) never interleave PIN logins. The TOTP account is read only if the SSO asks for it.
     """
     config = portals.pje(portal)
-    session = session or requests.Session()
+    session = track_login_session(session or requests.Session())
 
     def account():
         found = _twofa(portal)

@@ -12,7 +12,10 @@ import os
 import re
 import tempfile
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from time import perf_counter_ns
 from typing import Any
 
 from jurisync.connectors.pje.filing.checkpoint import now
@@ -35,6 +38,9 @@ def clean(entry: Any) -> dict[str, Any] | None:
         return value if isinstance(value, str) and pattern.match(value) else default
 
     status = entry.get("status")
+    metrics = {
+        key: value for key in ("duration_ms", "http_requests") if type(value := entry.get(key)) is int and value >= 0
+    }
     return {
         "run": kept("run", RUN, "legacy"),
         "stage": entry.get("stage")
@@ -47,6 +53,7 @@ def clean(entry: Any) -> dict[str, Any] | None:
         "at": kept("at", re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:+.Z-]+$"))
         or kept("startedAt", re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:+.Z-]+$")),
         "error": kept("error", SLUG),
+        **metrics,
     }
 
 
@@ -56,9 +63,15 @@ class StepTimeline:
         self.stage = stage
         self.run = uuid.uuid4().hex[:8]
         self.steps: list[dict[str, Any]] = []
+        self.timings: list[dict[str, Any]] = []
         if self.path and self.path.exists():
-            loaded = json.loads(self.path.read_text(encoding="utf-8")).get("steps", [])
-            self.steps = [entry for entry in map(clean, loaded) if entry is not None]
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            self.steps = [entry for entry in map(clean, loaded.get("steps", [])) if entry is not None]
+            self.timings = [
+                entry
+                for entry in map(clean, loaded.get("timings", []))
+                if entry is not None and {"duration_ms", "http_requests"} <= entry.keys()
+            ]
 
     def record(
         self, phase: str, code: str, *, item: str | None = None, status: str = "ok", error: str | None = None
@@ -79,6 +92,31 @@ class StepTimeline:
         log.info("%s %s %s %s", phase, code, item or "-", status)
         self._save()
 
+    @contextmanager
+    def measure(self, phase: str, requests: Callable[[], int]) -> Iterator[None]:
+        started = perf_counter_ns()
+        before = requests()
+        status = "failed"
+        try:
+            yield
+            status = "ok"
+        finally:
+            entry = clean(
+                {
+                    "run": self.run,
+                    "stage": self.stage,
+                    "phase": phase,
+                    "code": "phase_timing",
+                    "at": now(),
+                    "status": status,
+                    "duration_ms": (perf_counter_ns() - started) // 1_000_000,
+                    "http_requests": requests() - before,
+                }
+            )
+            if entry is not None:
+                self.timings = [*self.timings, entry][-MAX_STEPS:]
+                self._save()
+
     def current(self) -> list[dict[str, Any]]:
         return [step for step in self.steps if step.get("run") == self.run]
 
@@ -88,6 +126,6 @@ class StepTimeline:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temp = tempfile.mkstemp(dir=self.path.parent, prefix=".timeline-")
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump({"steps": self.steps}, output, ensure_ascii=False, indent=2)
+            json.dump({"steps": self.steps, "timings": self.timings}, output, ensure_ascii=False, indent=2)
         os.chmod(temp, 0o600)
         os.replace(temp, self.path)

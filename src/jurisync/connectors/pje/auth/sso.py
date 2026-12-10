@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from jurisync import portals
+from jurisync.connectors.pje.auth.metrics import track_login_session
 from jurisync.core import keycloak
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request, require_url
 from jurisync.core.keycloak import (
@@ -109,7 +110,7 @@ def login_session(username, password, account, app_url=None, expected_app_host=N
 
 
 def _login_once(username, password, account, app_url, expected_app_host, portal):
-    session = requests.Session()
+    session = track_login_session(requests.Session())
     try:
         return _login_on(session, username, password, account, app_url, expected_app_host, portal)
     except BaseException:

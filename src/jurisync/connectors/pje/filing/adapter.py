@@ -18,12 +18,13 @@ import copy
 import logging
 import time
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from jurisync import portals
+from jurisync.connectors.pje.auth.metrics import login_requests
 from jurisync.connectors.pje.auth.record import logged_in_holder
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.author import AuthorStep
@@ -186,6 +187,21 @@ def translated() -> Iterator[None]:
         raise PortalError("O PJe respondeu de um jeito inesperado nesta etapa do rascunho.") from None
 
 
+def _phase(context: PreparationContext, phase: str, t: PjeTransport) -> AbstractContextManager[None]:
+    if isinstance(context, CheckpointContext):
+        return context.timeline.measure(phase, lambda: t.requests)
+    return nullcontext()
+
+
+@contextmanager
+def _login_phase(context: PreparationContext | None) -> Iterator[None]:
+    if isinstance(context, CheckpointContext):
+        with login_requests() as requests, context.timeline.measure("login", requests):
+            yield
+    else:
+        yield
+
+
 class PjeFilingAdapter:
     def __init__(
         self,
@@ -250,13 +266,16 @@ class PjeFilingAdapter:
     # -- the work ------------------------------------------------------------------------------------------------
 
     @contextmanager
-    def transport(self) -> Iterator[PjeTransport]:
+    def transport(self, *, context: PreparationContext | None = None) -> Iterator[PjeTransport]:
         """A transport on a session of the portal. A login that does not go through keeps its reason as the code."""
         with ExitStack() as stack:
-            session = _opened(stack, self._sessions, self.portal)
+            with _login_phase(context):
+                session = _opened(stack, self._sessions, self.portal)
             yield PjeTransport(self.portal, session, sleep=self._sleep)
 
-    def _fresh_transport(self, stack: ExitStack, refused: str) -> PjeTransport:
+    def _fresh_transport(
+        self, stack: ExitStack, refused: str, *, context: PreparationContext | None = None
+    ) -> PjeTransport:
         """A transport on a new login with no draft selected; ``refused`` when this adapter cannot open one.
 
         Only a session a login has just made qualifies (``is_new_login``): one restored from the cookie cache (it
@@ -264,7 +283,8 @@ class PjeFilingAdapter:
         earlier fresh one) is refused before anything is sent, so before any reservation."""
         if self._fresh_sessions is None:
             raise FilingNeedsHuman(refused)
-        session = _opened(stack, self._fresh_sessions, self.portal)
+        with _login_phase(context):
+            session = _opened(stack, self._fresh_sessions, self.portal)
         if not is_new_login(session):
             log.info("PJe draft: the session offered as new was not a new login; nothing was sent")
             raise FilingNeedsHuman(refused)
@@ -313,35 +333,42 @@ class PjeFilingAdapter:
             created = context.remote_draft_id is None
             selected = checkpoint.get("selectedClassification")
             if created:
-                t = self._fresh_transport(stack, "Criar o rascunho exige uma sessão nova do portal; nada foi criado.")
+                t = self._fresh_transport(
+                    stack, "Criar o rascunho exige uma sessão nova do portal; nada foi criado.", context=context
+                )
                 draft, selected = self._create(plan, t, context)
             else:
-                draft, t = self._resume(plan, stack.enter_context(self.transport()), context, stack, selected)
-                self._check_classification(plan, t, draft, selected)
+                t = stack.enter_context(self.transport(context=context))
+                draft, t = self._resume(plan, t, context, stack, selected)
+                with _phase(context, "classification", t):
+                    self._check_classification(plan, t, draft, selected)
             if record and recorded is None:
                 context.record_phase_done("create_draft", fingerprint)
             phases = [phase for phase in plan.phases[1:-1] if only is None or phase in only]
             pending = [p for p in phases if force or context.completed(p) != plan.fingerprint(p)]
             if only is None and not created and any(context.completed(p) for p in phases):
-                pending = self._reopened(plan, t, draft, manifest, phases, pending, selected)
+                with _phase(context, "verify_resume", t):
+                    pending = self._reopened(plan, t, draft, manifest, phases, pending, selected)
             for phase in phases:
                 if phase not in pending:
                     continue
-                context.heartbeat()
-                if phase == "subjects":
-                    self._subjects(plan, t, draft, context)
-                elif phase == "parties":
-                    self._parties(plan, t, draft, context, parts)
-                elif phase == "characteristics":
-                    self._characteristics(plan, t, draft, context)
-                else:
-                    self._documents(manifest, t, draft, context, parts)
-                if record:
-                    context.record_phase_done(phase, plan.fingerprint(phase))
+                with _phase(context, phase, t):
+                    context.heartbeat()
+                    if phase == "subjects":
+                        self._subjects(plan, t, draft, context)
+                    elif phase == "parties":
+                        self._parties(plan, t, draft, context, parts)
+                    elif phase == "characteristics":
+                        self._characteristics(plan, t, draft, context)
+                    else:
+                        self._documents(manifest, t, draft, context, parts)
+                    if record:
+                        context.record_phase_done(phase, plan.fingerprint(phase))
             if only is None or "verify" in only:
-                self._verify(plan, manifest, t, draft, context, selected=selected)
-                if record:
-                    context.record_phase_done("verify", plan.fingerprint("verify"))
+                with _phase(context, "verify", t):
+                    self._verify(plan, manifest, t, draft, context, selected=selected)
+                    if record:
+                        context.record_phase_done("verify", plan.fingerprint("verify"))
 
     def _reopened(
         self,
@@ -404,15 +431,24 @@ class PjeFilingAdapter:
             else:
                 context.bind_remote_draft(draft_id, locator)
 
-        try:
-            draft = step.create(plan.classification, reserve=reserve, bind=bind)
-        except Exception as error:
-            if not reserved or context.remote_draft_id is not None or isinstance(error, CreationAmbiguous):
-                raise
-            diagnostics.stopped(log, "PJe draft creation unanswered", error)
-            raise CreationAmbiguous("O PJe não respondeu à criação do rascunho; ele pode ter sido criado.") from None
-        context.emit_event("create_draft", "item_done", item_ref="draft-01")
-        t.open_draft(draft)
+        with ExitStack() as timing:
+            timing.enter_context(_phase(context, "classification", t))
+
+            def classified() -> None:
+                timing.close()
+                timing.enter_context(_phase(context, "create_draft", t))
+
+            try:
+                draft = step.create(plan.classification, reserve=reserve, bind=bind, classified=classified)
+            except Exception as error:
+                if not reserved or context.remote_draft_id is not None or isinstance(error, CreationAmbiguous):
+                    raise
+                diagnostics.stopped(log, "PJe draft creation unanswered", error)
+                raise CreationAmbiguous(
+                    "O PJe não respondeu à criação do rascunho; ele pode ter sido criado."
+                ) from None
+            context.emit_event("create_draft", "item_done", item_ref="draft-01")
+            t.open_draft(draft)
         return draft, step.selected
 
     def _resume(
@@ -432,12 +468,13 @@ class PjeFilingAdapter:
         """
         remote = context.remote_draft_id
         assert remote is not None  # only a bound run resumes
-        t.bind(remote)
-        draft = PendingStep(t, profile=self.profile).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
-        if draft is not None:
-            t.open_draft(draft)
-            return draft, t
-        return self._reopen_by_locator(plan, remote, context.remote_draft_locator, stack, selected)
+        with _phase(context, "reopen_draft", t):
+            t.bind(remote)
+            draft = PendingStep(t, profile=self.profile).draft(remote, cpf=plan.author.cpf, name=plan.author.name)
+            if draft is not None:
+                t.open_draft(draft)
+                return draft, t
+        return self._reopen_by_locator(plan, remote, context.remote_draft_locator, stack, selected, context=context)
 
     def _reopen_by_locator(
         self,
@@ -446,6 +483,8 @@ class PjeFilingAdapter:
         locator: str | None,
         stack: ExitStack,
         selected: dict[str, str] | None = None,
+        *,
+        context: PreparationContext,
     ) -> tuple[DraftRef, PjeTransport]:
         """Reopen, in a fresh session, a draft the author search cannot find, by the link Incluir gave.
 
@@ -459,23 +498,24 @@ class PjeFilingAdapter:
         if not locator:
             raise FilingNeedsHuman("O rascunho vinculado não tem autor nem link guardado; confira-o no portal.")
         t = self._fresh_transport(
-            stack, "Reabrir o rascunho pelo link guardado exige uma sessão nova; confira-o no portal."
+            stack, "Reabrir o rascunho pelo link guardado exige uma sessão nova; confira-o no portal.", context=context
         )
         if not locator_shape(t, locator, remote):
             raise FilingNeedsHuman(refused)
         t.bind(remote)
-        try:
-            draft = t.draft_ref(locator, remote, issued=carries_token(t, locator))
-            t.open_draft(draft)
-            shown = self._shown_classification(t, draft)
-            if shown is None or not self._classification_matches(plan, t, shown, selected):
-                raise DraftMismatch("The page the locator opened does not show the draft's classification")
-        except (DraftMismatch, Inconclusive):
-            raise FilingNeedsHuman(refused) from None
-        except RuntimeError as error:
-            if isinstance(error, SessionExpired) or is_transient(error):
-                raise
-            raise FilingNeedsHuman(refused) from None
+        with _phase(context, "reopen_draft", t):
+            try:
+                draft = t.draft_ref(locator, remote, issued=carries_token(t, locator))
+                t.open_draft(draft)
+                shown = self._shown_classification(t, draft)
+                if shown is None or not self._classification_matches(plan, t, shown, selected):
+                    raise DraftMismatch("The page the locator opened does not show the draft's classification")
+            except (DraftMismatch, Inconclusive):
+                raise FilingNeedsHuman(refused) from None
+            except RuntimeError as error:
+                if isinstance(error, SessionExpired) or is_transient(error):
+                    raise
+                raise FilingNeedsHuman(refused) from None
         return draft, t
 
     def _subjects(self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, context: PreparationContext) -> None:
