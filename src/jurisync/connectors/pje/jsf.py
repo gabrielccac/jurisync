@@ -138,17 +138,22 @@ def option_labels(select) -> list[str]:
     return [label for label, _ in _select_options(select)]
 
 
-def choose_option(select, label: str) -> tuple[str, str]:
-    """Return the visible label and value of one exact or uniquely delimited match."""
-    options = _select_options(select)
-    matches = [options[index] for index in label_matches([shown for shown, _ in options], label)]
+def option_index(labels: list[str], label: str) -> int:
+    """Index of the unique exact or delimited match in the portal's visible labels."""
+    matches = label_matches(labels, label)
     if len(matches) == 1:
         return matches[0]
     if matches:
-        candidates = ", ".join(repr(shown) for shown, _ in matches[:10])
+        candidates = ", ".join(repr(labels[index]) for index in matches[:10])
         raise InputError(f"Opção {label!r} ambígua no PJe. Candidatas: {candidates}.")
-    shown = ", ".join(repr(option) for option, _ in options[:10]) or "nenhuma"
+    shown = ", ".join(repr(option) for option in labels[:10]) or "nenhuma"
     raise InputError(f"Opção {label!r} inexistente no PJe. Opções disponíveis: {shown}.")
+
+
+def choose_option(select, label: str) -> tuple[str, str]:
+    """Return the visible label and value of one exact or uniquely delimited match."""
+    options = _select_options(select)
+    return options[option_index([shown for shown, _ in options], label)]
 
 
 def select_option(soup, suffix, label: str):

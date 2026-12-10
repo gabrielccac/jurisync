@@ -62,11 +62,14 @@ class CharacteristicsStep:
         return self.t.open_tab(draft, "processoPrioridadeProcesso")
 
     @classmethod
-    def resolve(cls, html: str, wanted: Characteristics) -> Characteristics:
+    def resolve(cls, html: str, wanted: Characteristics, saved: tuple[str, ...]) -> Characteristics:
         if not wanted.priorities:
             return wanted
         select = jsf.select_field(BeautifulSoup(html, "html.parser"), cls.PRIORITY_CONTROL)
-        return replace(wanted, priorities=tuple(jsf.choose_option(select, label)[0] for label in wanted.priorities))
+        options = jsf.option_labels(select)
+        # TRF5 removes a priority from the selector once it is saved in the grid.
+        labels = [*options, *(label for label in dict.fromkeys(saved) if label not in options)]
+        return replace(wanted, priorities=tuple(labels[jsf.option_index(labels, label)] for label in wanted.priorities))
 
     @staticmethod
     def _names(html: str) -> tuple[str, str, str]:
@@ -98,7 +101,9 @@ class CharacteristicsStep:
         t = self.t
         html = self.panel(draft)
         current = self.read(draft, html)
-        priorities = self.resolve(html, wanted).priorities
+        if current.priorities is None and wanted.priorities:
+            raise Inconclusive("PJe did not show the draft's whole priority list")
+        priorities = self.resolve(html, wanted, current.priorities or ()).priorities
         legal_aid, injunction, claim = self._names(html)
         saved_fields = False
         if (current.legal_aid, current.injunction, current.claim_value) != (

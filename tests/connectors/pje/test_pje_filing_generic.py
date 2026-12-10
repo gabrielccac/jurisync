@@ -290,7 +290,7 @@ def test_unique_labels_are_written_and_checked_and_options_reads_the_bound_draft
     args = ["options", "--portal", "trf5-1g", "--materia", "DIREITO PREVIDENCIÁRIO", "--run", str(run_dir)]
     assert generic.main(args) == 0
     labels = json.loads(capsys.readouterr().out)
-    assert labels["processo.prioridades"] == list(PRIORITIES)
+    assert labels["processo.prioridades"] == [label for label in PRIORITIES if label not in draft.priorities]
     assert labels["documento.tipo"] == list(TYPES)
     assert labels["parte.papel_outros"] == list(ROLES)
 

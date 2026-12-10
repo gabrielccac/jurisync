@@ -651,7 +651,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "parcial",
         ("representante:rep_open#comboRepresentacao",),
         repeated=True,
-        notes="ADVOGADO, do autor",
+        notes="um ADVOGADO do autor por pedido",
     ),
     FieldDef(
         "representante.cpf",
@@ -862,6 +862,9 @@ def build_catalog(portal: str) -> PortalCatalog:
             "",
             "Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades, os tipos da petição",
             "principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.",
+            "",
+            "A validação offline confere a estrutura de cada assunto. Na busca de assuntos do PJe, confirme",
+            "que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido.",
         ),
     )
 

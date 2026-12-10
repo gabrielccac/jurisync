@@ -24,6 +24,9 @@ ignora acentos, maiúsculas e espaços repetidos, e dá preferência ao rótulo 
 Com `--run DIR` de um rascunho vinculado, a consulta lê também as prioridades, os tipos da petição
 principal e as opções de participação nas abas do rascunho. Sem `--run`, as prioridades vêm do catálogo.
 
+A validação offline confere a estrutura de cada assunto. Na busca de assuntos do PJe, confirme
+que `busca` retorna uma linha com o `codigo` CNJ e o `nome` do assunto pretendido.
+
 ## Formato do pedido
 
 O pedido é um JSON com `portal`, `processo` (objeto), `partes` (lista) e `documentos` (lista). Cada chave usa
@@ -230,7 +233,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; CURADOR; PROCURADOR; REPRESENTANTE; TESTEMUNHA; TUTOR | parcial: ADVOGADO, do autor |
+| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; CURADOR; PROCURADOR; REPRESENTANTE; TESTEMUNHA; TUTOR | parcial: um ADVOGADO do autor por pedido |
 | `representante.cpf` | CPF do advogado | cpf (lista) |  |  |  | preenche e confere |
 | `representante.oab_numero` | Número da OAB | text (lista) |  |  |  | preenche e confere |
 | `representante.oab_uf` | UF da OAB | choice (lista) |  |  | AC; AL; AP; AM; BA; CE; DF; ES; GO; MA; MT; MS; MG; PR; PB; PA; PE; PI; RJ; RN; RS; RO; RR; SC; SE; SP; TO | preenche e confere |

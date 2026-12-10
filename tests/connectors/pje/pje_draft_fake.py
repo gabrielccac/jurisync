@@ -48,9 +48,11 @@ def a4j(key, form="f", extra=""):
     return f"A4J.AJAX.Submit('{form}',event,{{'similarityGroupingId':'{key}','containerId':'_viewRoot'{extra}}})"
 
 
-def option_list(labels, selected=None):
+def option_list(labels, selected=None, *, exclude=()):
     options = [f'<option value="{NO}">Selecione</option>']
     for index, label in enumerate(labels):
+        if label in exclude:
+            continue
         mark = " selected" if label == selected else ""
         options.append(f'<option value="v{index}"{mark}>{label}</option>')
     return "".join(options)
@@ -912,7 +914,7 @@ class FakeSession:
             + f'<input type="button" name="formAdicionarCaracteristicasProcesso:salvaCaracteristicaProcessoButton" onclick="{a4j("act:w_char_save")}"/>'
             + "</form>"
             + '<form id="formAddPrioridadeProcesso"><select name="formAddPrioridadeProcesso:prioridadeProcessoDecoration:prioridadeProcesso" '
-            + f'onchange="{a4j("act:r_priority_pick")}">{option_list(PRIORITIES)}</select>'
+            + f'onchange="{a4j("act:r_priority_pick")}">{option_list(PRIORITIES, exclude=draft.priorities)}</select>'
             + f'<input type="button" name="formAddPrioridadeProcesso:save" onclick="{a4j("act:w_priority_save")}"/></form>'
             + f'<table id="processoPrioridadeProcessoAbaList">{grid}</table>'
             + '<form id="frmSegredoSig">'

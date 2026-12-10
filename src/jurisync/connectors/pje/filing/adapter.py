@@ -667,7 +667,11 @@ class PjeFilingAdapter:
             step = CharacteristicsStep(t)
             html = step.panel(draft)
             saved = step.read(draft, html, flags=plan.characteristics.flags)
-            wanted_characteristics = step.resolve(html, plan.characteristics)
+            wanted_characteristics = (
+                step.resolve(html, plan.characteristics, saved.priorities)
+                if saved.priorities is not None
+                else plan.characteristics
+            )
             wanted_priorities = set(wanted_characteristics.priorities)
             characteristics = (
                 "inconclusive"

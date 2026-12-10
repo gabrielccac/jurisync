@@ -48,6 +48,12 @@ def test_trf5_guide_points_to_the_complete_labels_for_dependent_classification()
     assert "rótulo completo de uma das opções, tal como aparece no portal" in guide
 
 
+def test_trf5_guide_explains_how_to_confirm_subjects_and_the_attorney_limit():
+    guide = render_guide(catalog.build_catalog("trf5-1g"))
+    assert "que `busca` retorna uma linha com o `codigo` CNJ e o `nome`" in guide
+    assert "um ADVOGADO do autor por pedido" in guide
+
+
 @pytest.mark.parametrize("portal", PORTALS)
 def test_observed_files_carry_no_values(portal):
     text = (catalog.OBSERVED / f"{portal}.json").read_text(encoding="utf-8")
