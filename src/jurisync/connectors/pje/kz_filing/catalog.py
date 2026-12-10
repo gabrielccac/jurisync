@@ -126,7 +126,7 @@ FILLED = frozenset(
 )
 PARTIAL = {
     "processo.classe": "classes que dispensam processo de referência obrigatório",
-    "processo.prioridades": "prioridades do processo por rótulo, sem beneficiário individual nem dados de deficiência",
+    "processo.prioridades": "prioridades do autor pessoa física, exceto a que exige cadastro de deficiência",
     "parte.polo": "uma parte no polo ativo e uma no passivo",
     "parte.tipo_pessoa": "Física no polo ativo e Jurídica no passivo",
     "parte.cpf": "somente do reclamante (pessoa física já cadastrada)",

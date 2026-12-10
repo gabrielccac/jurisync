@@ -79,8 +79,12 @@ def _subject_codes(rows: list[dict]) -> list[str]:
     return [str((row.get("assunto") or {}).get("codigo", "")) for row in rows if isinstance(row, dict)]
 
 
-def _priority_ids(rows: list[dict]) -> set[int]:
-    return {row["prioridadeProcessual"]["id"] for row in rows if isinstance(row.get("prioridadeProcessual"), dict)}
+def _priority_ids(rows: list[dict], person: int) -> set[int]:
+    return {
+        row["prioridadeProcessual"]["id"]
+        for row in rows
+        if row.get("idPessoa") == person and isinstance(row.get("prioridadeProcessual"), dict)
+    }
 
 
 @dataclass
@@ -216,11 +220,16 @@ class KzFilingAdapter:
             routing.party_types = types
         return routing.party_types
 
-    def _priority_options(self, plan: KzPlan, draft: str | None = None) -> list[dict]:
+    def _priority_options(self, plan: KzPlan) -> list[dict]:
         if not plan.priorities:
             return []
-        options = [row for row in self.api.priorities(draft) if row.get("ativo", True)]
-        return [_match(options, label, ("descricao",), "processo.prioridades") for label in plan.priorities]
+        options = [row for row in self.api.priorities() if row.get("ativo", True)]
+        selected = [_match(options, label, ("descricao",), "processo.prioridades") for label in plan.priorities]
+        if any(row.get("tipoPessoaPermitido") not in {"F", "A"} or row.get("codigo") == "P04" for row in selected):
+            raise InputError(
+                "processo.prioridades: esta prioridade não se aplica ao autor pessoa física ou exige dados complementares."
+            )
+        return selected
 
     def _create(self, plan: KzPlan, context: PreparationContext) -> str:
         bound = context.remote_draft_id
@@ -395,10 +404,14 @@ class KzFilingAdapter:
             self.api.save_process(process)
             context.emit_event("characteristics", "field_set")
         if plan.priorities:
-            present = _priority_ids(self.api.draft_priorities(draft))
+            author = _party(self.api.parties(draft), "ATIVO", plan.author.tax_id)
+            if author is None:
+                raise PortalError("O reclamante não apareceu na leitura do rascunho para a prioridade.")
+            person = int(author["idPessoa"])
+            present = _priority_ids(self.api.draft_priorities(draft), person)
             for option in self._priority_options(plan):
                 if option["id"] not in present:
-                    self.api.add_priority(draft, option)
+                    self.api.add_priority(draft, person, option["id"])
                     context.emit_event("characteristics", "field_set")
 
     def _content(self, plan: KzPlan, document: Document) -> tuple[str, bytes]:
@@ -570,7 +583,7 @@ class KzFilingAdapter:
             "anexos": set(self._attachment_keys(plan, attachment_types).values()) <= attached,
         }
         if plan.priorities:
-            present = _priority_ids(self.api.draft_priorities(draft))
+            present = _priority_ids(self.api.draft_priorities(draft), int(author["idPessoa"])) if author else set()
             checks["prioridades"] = {row["id"] for row in self._priority_options(plan)} <= present
         if plan.author.address is not None:
             checks["endereco_autor"] = bool(

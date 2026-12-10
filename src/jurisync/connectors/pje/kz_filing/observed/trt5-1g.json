@@ -737,7 +737,8 @@
       "kind": "choice",
       "label": "Tipo de documento",
       "required": true,
-      "conditional": true
+      "conditional": true,
+      "optionCount": 95
     },
     {
       "screen": "documento",

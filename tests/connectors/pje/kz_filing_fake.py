@@ -21,7 +21,7 @@ LAWYER = {
     "numeroOab": "12345",
     "ufOab": {"sigla": "BA"},
 }
-PRIORITIES = [{"id": 10, "descricao": "Idoso", "ativo": True}]
+PRIORITIES = [{"id": 10, "codigo": "P01", "descricao": "Idoso", "ativo": True, "tipoPessoaPermitido": "F"}]
 ADDRESS = {"id": 12, "nroCep": "40020-000", "numero": "1", "complemento": "Sala inventada"}
 JURISDICTIONS = [{"id": 43, "descricao": "Salvador"}, {"id": 44, "descricao": "Alagoinhas"}]
 CLASSES = [
@@ -154,7 +154,8 @@ class FakeKz:
             )
         if path == "/dominio/assuntos":
             return Response(200, SUBJECTS)
-        if path == "/dominio/prioridadesprocessuais":
+        if path == "/dominio/prioridadesprocessuais/listar":
+            assert params.get("ativo") == "true"
             return Response(200, PRIORITIES)
         if path == "/parametros/PARAMETRO_ID_TIPO_PETICAO_INICIAL":
             return Response(200, {"valorVariavel": "12", "ativo": True})
@@ -248,6 +249,8 @@ class FakeKz:
                     row["representantes"] += [self.lawyer(item) for item in body["idAdvogados"]]
             return Response(200, {})
         if rest == "prioridades/":
+            assert body["idPessoa"] == AUTHOR["id"]
+            assert body["prioridadeProcessual"] == {"id": PRIORITIES[0]["id"]}
             draft["priorities"].append(body)
             return Response(200, body)
         if rest == "documentos/minuta/U/metadados":

@@ -119,7 +119,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere |
 | `processo.perspectiva_de_genero` | Perspectiva de gênero | boolean |  |  |  | ainda não: a tela exibe em processo distribuído ou aguardando distribuição |
 | `processo.valor_causa` | Valor da causa | money |  |  |  | preenche e confere |
-| `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho | parcial: prioridades do processo por rótulo, sem beneficiário individual nem dados de deficiência |
+| `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho | parcial: prioridades do autor pessoa física, exceto a que exige cadastro de deficiência |
 | `processo.prioridade_parte` | Pessoa beneficiária da prioridade | lookup |  |  |  | ainda não |
 | `processo.prioridade_deficiencias` | Deficiências para a prioridade | multi_choice |  |  | consulte formulário do PJe-JT | ainda não |
 
@@ -243,7 +243,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `documento.arquivo` | Arquivo PDF | file | sim |  |  | parcial: PDF, conferido no portal pelo tamanho, título e tipo |
-| `documento.tipo` | Tipo de documento | choice |  |  | consulte `kz_filing options --portal trt5-1g --draft-id ID` (rascunho existente) | preenche e confere: Petição Inicial para o principal; para anexos, copie o rótulo dos tipos da minuta |
+| `documento.tipo` | Tipo de documento | choice |  |  | 95 opções, consulte `kz_filing options --portal trt5-1g --draft-id ID` (rascunho existente) | preenche e confere: Petição Inicial para o principal; para anexos, copie o rótulo dos tipos da minuta |
 | `documento.descricao` | Título do documento | text |  |  |  | preenche e confere |
 | `documento.formato_principal` | Formato da petição inicial | choice | sim |  | Arquivo PDF; Editor HTML | parcial: Arquivo PDF apenas |
 | `documento.texto_editor` | Texto da petição no editor | long_text |  | `documento.formato_principal` |  | ainda não |
