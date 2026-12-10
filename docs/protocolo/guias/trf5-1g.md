@@ -64,6 +64,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
     "tutela_liminar": false,
     "valor_causa": "1.000,00",
     "segredo_justica": false,
+    "segredo_justica_motivo": "Lei 5.869/73 Art.155 I - Exigência do interesse público.",
     "prioridades": [
       "Doença terminal"
     ]

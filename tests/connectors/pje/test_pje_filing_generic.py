@@ -248,3 +248,14 @@ def test_cli_does_not_run_a_stage_for_a_request_with_problems(tmp_path, monkeypa
     assert generic.main(["create-fill", "--request", str(request), "--run", str(tmp_path / "run")]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False
     assert not (tmp_path / "run").exists()
+
+
+def test_the_segredo_motivo_is_required_only_with_segredo():
+    from jurisync.connectors.pje.filing.catalog import build_catalog
+
+    catalog = build_catalog("trf5-1g")
+    request = _request()
+    request["processo"]["segredo_justica"] = True
+    assert any("segredo_justica_motivo" in problem for problem in check_request(catalog, request))
+    request["processo"]["segredo_justica_motivo"] = "Lei 5.869/73 Art.155 I - Exigência do interesse público."
+    assert check_request(catalog, request) == []

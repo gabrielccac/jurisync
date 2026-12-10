@@ -254,8 +254,13 @@ def check_request(catalog: PortalCatalog, request: Any) -> list[str]:
     for key, value in parsed.processo.items():
         _check_field(catalog, f"processo.{key}", f"processo.{key}", value, problems)
     for field in catalog.fields:
-        if field.scope == "processo" and field.required and empty(parsed.processo.get(field.id.split(".", 1)[1])):
-            problems.append(f"{field.id} (processo): campo obrigatório neste portal")
+        if field.scope != "processo" or not field.required or not empty(parsed.processo.get(field.id.split(".", 1)[1])):
+            continue
+        # A field another one reveals (the segredo's motivo) is required only when that one is set.
+        parents = [parent for parent in field.depends_on if parent.startswith("processo.")]
+        if parents and not any(parsed.processo.get(parent.split(".", 1)[1]) for parent in parents):
+            continue
+        problems.append(f"{field.id} (processo): campo obrigatório neste portal")
     for index, party in enumerate(parsed.partes):
         _check_party(catalog, index, party, problems)
     _check_documents(catalog, parsed.documentos, problems)
