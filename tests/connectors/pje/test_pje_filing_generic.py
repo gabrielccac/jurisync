@@ -269,12 +269,15 @@ def test_exact_normalized_label_precedes_excerpts_and_ambiguous_errors_list_at_m
 def test_an_unmatched_subject_is_reported_without_selecting_another(server, run_dir):
     path = run_dir / "payload.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
+    offered = payload["subjects"][0]["code"]
     payload["subjects"][0]["code"] = "99999999"
     path.write_text(json.dumps(payload), encoding="utf-8")
 
-    with pytest.raises(InputError, match="linha selecionável com o código 99999999"):
+    with pytest.raises(InputError, match="linha selecionável com o código 99999999") as error:
         run.run_stage("create-fill", payload_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
 
+    # The agent gets the selectable rows to choose from, and resumes the same draft.
+    assert f"Linhas selecionáveis: {offered} " in str(error.value)
     assert server.writes() == ["act:w_incluir"]
 
 

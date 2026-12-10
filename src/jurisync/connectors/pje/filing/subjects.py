@@ -105,20 +105,27 @@ class SubjectsStep:
     def _find(self, html: str, subject: Subject) -> tuple[str, SubjectChoice]:
         seen = 0
         previous = None
+        offered: dict[str, str] = {}
         for page in count(1):
             html = self._query(html, subject.search, page)
             choices, row_count, total = _choices(html)
             matches = _matches(choices, subject.code, subject.name)
             if len(matches) == 1:
                 return html, matches[0]
+            for choice in choices:
+                if choice.name and len(_matches(choices, choice.code, choice.name)) == 1:
+                    offered.setdefault(choice.code, choice.name)
             seen += row_count
             signature = [(choice.code, choice.path) for choice in choices]
             if matches or not row_count or total is None or seen >= total or (signature and signature == previous):
                 break
             previous = signature
+        # The agent picks one of the selectable rows from the case and resumes the same draft: nothing was written.
+        shown = "; ".join(f"{code} {name!r}" for code, name in list(offered.items())[:10]) or "nenhuma"
         raise InputError(
-            f"A busca de assuntos no PJe não retornou uma única linha selecionável com o código "
-            f"{subject.code} e o nome informados. Confira os resultados da busca no portal."
+            f"A busca de assuntos {subject.search!r} no PJe não tem uma linha selecionável com o código "
+            f"{subject.code} e o nome informados. Linhas selecionáveis: {shown}. Escolha a que corresponde ao caso, "
+            "corrija codigo e nome do assunto no pedido e retome o mesmo rascunho."
         )
 
     def read(self, draft: DraftRef) -> tuple[list[str], bool]:
