@@ -50,7 +50,7 @@ from jurisync.connectors.advbox.toolkit import (  # noqa: F401 - re-exported: te
     call,
     write,
 )
-from jurisync.core import calls, names, responses
+from jurisync.core import calls, names, responses, upload_links
 from jurisync.core.documents_dir import resolve_saved_document
 from jurisync.core.errors import InputError
 from jurisync.core.mcp import (
@@ -375,7 +375,7 @@ def _task_status(item):
     return "completed" if item["completed"] else "pending"
 
 
-def create_server():
+def create_server(*, hosted: bool = False):
     server = AdvboxServer("advbox")
 
     @server.tool(
@@ -999,10 +999,34 @@ def create_server():
     ) -> dict[str, Any]:
         return write(lambda: documents.create_folder(customerId, name, dry_run=dryRun), dryRun)
 
+    if hosted:
+
+        @server.tool(
+            name="advbox_upload_link",
+            title="Create a link to upload local files",
+            description="Give the user this one-use link (30 min) to choose files on their computer. Then pass the savedAs names to advbox_upload_files.",
+            annotations=WRITE,
+        )
+        def upload_link(
+            maxFiles: Annotated[int, Field(ge=1, le=MAX_UPLOAD_FILES)] = MAX_UPLOAD_FILES,
+        ) -> upload_links.UploadLink:
+            return write(lambda: upload_links.issue("advbox", UPLOAD_EXTENSIONS, maxFiles))
+
+    local_file_flow = (
+        " File on the user's computer → advbox_upload_link → user opens the link and chooses the file → advbox_upload_files with savedAs."
+        if hosted
+        else ""
+    )
+
     @server.tool(
         name="advbox_upload_files",
         title="Upload files into an ADVBOX customer folder",
-        description="Upload files from the shared documents folder (savedAs names from court tools or advbox_download_file) into an existing customer folder, or the cloud's root (folder ''). Stored as <name>_<number>.<ext> (storedName). On a clear refusal, files already uploaded are deleted again. If ADVBOX does not answer, the error says which files MAY be uploaded: list the folder and send only what is missing. Not idempotent: repeating uploads copies. Types: pdf, doc, docx, xls, xlsx, odt, ods, odp, txt, csv, msg, zip, jpg, jpeg, png, gif, bmp, mp3, mp4, wma, avi (others refused before sending); max 25 MB each. Writes are enabled by default and disabled by ADVBOX_ALLOW_WRITES=false.",
+        description=(
+            "Upload shared-document savedAs names into an existing customer folder ('' = root), up to 25 MB each. "
+            "Returns storedName (<name>_<number>.<ext>). On clear refusal, attempts to roll back uploaded files. "
+            "If the outcome is uncertain, list the folder before retrying to avoid copies. "
+            "Writes are disabled by ADVBOX_ALLOW_WRITES=false." + local_file_flow
+        ),
         annotations=WRITE,
     )
     def upload_files(

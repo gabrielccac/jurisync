@@ -227,6 +227,12 @@
       }
     },
     "securitySchemes": {
+      "DocumentUploadLink": {
+        "description": "Token do link de uso único, com validade de 30 minutos e vinculado ao escritório que o criou.",
+        "in": "query",
+        "name": "token",
+        "type": "apiKey"
+      },
       "MonitorBearer": {
         "description": "Token do operador do serviço.",
         "scheme": "bearer",
@@ -1929,6 +1935,124 @@
           }
         },
         "summary": "Trocar código de autorização ou renovar token"
+      }
+    },
+    "/upload/documentos": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Formulário de upload em português"
+          },
+          "404": {
+            "description": "Link inválido, expirado, já usado ou desabilitado"
+          }
+        },
+        "security": [
+          {
+            "DocumentUploadLink": []
+          }
+        ],
+        "summary": "Abrir formulário de upload de documentos"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Cabeçalhos do formulário"
+          },
+          "404": {
+            "description": "Link inválido, expirado, já usado ou desabilitado"
+          }
+        },
+        "security": [
+          {
+            "DocumentUploadLink": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do formulário de upload"
+      },
+      "post": {
+        "description": "Envia um único lote com até o máximo de arquivos do link, de até 25 MB cada e com as extensões permitidas pelo conector. Use um campo file por arquivo. O link é consumido após validar o lote e antes de salvar.",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "items": {
+                      "format": "binary",
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "savedAs": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "savedAs"
+                  ],
+                  "type": "object"
+                }
+              },
+              "text/html": {}
+            },
+            "description": "Nomes salvos na pasta compartilhada do escritório"
+          },
+          "400": {
+            "description": "Multipart inválido, incompleto ou acima do número permitido de arquivos"
+          },
+          "404": {
+            "description": "Link inválido, expirado, já usado ou desabilitado"
+          },
+          "408": {
+            "description": "Tempo de envio excedido"
+          },
+          "413": {
+            "description": "Arquivo ou corpo acima do limite"
+          },
+          "415": {
+            "description": "Tipo de conteúdo diferente de multipart/form-data"
+          },
+          "422": {
+            "description": "Extensão recusada pelo conector"
+          },
+          "429": {
+            "description": "Limite de uploads simultâneos"
+          },
+          "503": {
+            "description": "Falha ao gravar na pasta de documentos"
+          }
+        },
+        "security": [
+          {
+            "DocumentUploadLink": []
+          }
+        ],
+        "summary": "Salvar um lote de documentos no escritório"
       }
     }
   }

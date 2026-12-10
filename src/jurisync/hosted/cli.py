@@ -21,6 +21,7 @@ import datetime
 import getpass
 import io
 import json
+import logging
 import os
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -698,6 +699,7 @@ def serve(args: argparse.Namespace) -> None:
 
     from jurisync.core.http import enable_request_logging
     from jurisync.hosted.app import build_app
+    from jurisync.hosted.document_uploads import redact_access_log
     from jurisync.hosted.throttle import behind_local_proxy
 
     with open_store() as store:
@@ -716,6 +718,8 @@ def serve(args: argparse.Namespace) -> None:
         app, closers = build_app(
             args.base_url, store, vault, args.connectors or tuple(registry.CONNECTORS), open_tenant=args.open_tenant
         )
+        access_logger = logging.getLogger("uvicorn.access")
+        access_logger.addFilter(redact_access_log)
         try:
             # The proxy headers are applied here (behind_local_proxy), keeping the connection's own peer for the
             # sign-in throttle; uvicorn's own copy of that middleware stays off.
@@ -727,6 +731,7 @@ def serve(args: argparse.Namespace) -> None:
                 timeout_graceful_shutdown=shutdown_seconds(),
             )
         finally:
+            access_logger.removeFilter(redact_access_log)
             for close in closers:
                 close()
 

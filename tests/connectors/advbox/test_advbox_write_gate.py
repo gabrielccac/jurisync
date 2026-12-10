@@ -93,7 +93,7 @@ class WriteGateTest(unittest.TestCase):
             os.environ.pop("ADVBOX_ALLOW_WRITES", None)
             writes = {tool.name for tool in listed_tools().values() if not tool.annotations.read_only_hint} - NOT_GATED
         self.assertEqual(writes, set(WRITE_CALLS))
-        self.assertEqual(writes, registry.CONNECTORS["advbox"].write_tools)
+        self.assertEqual(writes | {"advbox_upload_link"}, registry.CONNECTORS["advbox"].write_tools)
 
     def test_opt_out_hides_and_refuses_every_write_before_any_request(self):
         for scope in (
