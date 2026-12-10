@@ -26,7 +26,7 @@ from tests.connectors.pje.kz_filing_fake import (
 
 PORTALS = ("trt1-1g", "trt5-1g", "trt10-1g", "trt20-1g")
 TRT5_SECOND_DEGREE = "trt5-2g"
-SECOND_DEGREE_PORTALS = (TRT5_SECOND_DEGREE, "tst", "trt1-2g")
+SECOND_DEGREE_PORTALS = (TRT5_SECOND_DEGREE, "tst", "trt1-2g", "trt10-2g")
 
 
 @pytest.fixture(name="files")
