@@ -148,7 +148,16 @@ class DocumentSpec:
     doc_type: str
     description: str
     volume: str
-    artifact: ArtifactRef
+    artifact: ArtifactRef | None
+    editor: str = ""
+    confidential: bool | None = None
+
+    @property
+    def identity(self) -> tuple[str, int, int]:
+        if self.artifact is not None:
+            return self.artifact.sha256, self.artifact.size_bytes, self.artifact.pages
+        content = self.editor.encode()
+        return hashlib.sha256(content).hexdigest(), len(content), 0
 
 
 @dataclass(frozen=True)
@@ -185,8 +194,8 @@ class DraftPlan:
             ],
             "characteristics": lambda: repr(self.characteristics),
             "documents": lambda: [
-                [item.role, item.doc_type, item.description, item.volume, item.artifact.sha256]
-                + [item.artifact.size_bytes, item.artifact.pages]
+                [item.role, item.doc_type, item.description, item.volume, *item.identity]
+                + ([item.confidential] if item.confidential is not None else [])
                 for item in self.documents or ()
             ],
             "verify": lambda: [self.seal, [self.fingerprint(name) for name in self.phases if name != "verify"]],

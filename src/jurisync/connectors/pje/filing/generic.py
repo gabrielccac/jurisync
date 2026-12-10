@@ -28,7 +28,7 @@ from typing import Any
 
 from jurisync.connectors.pje.filing import run
 from jurisync.connectors.pje.filing.catalog import PARTY_LISTS, PARTY_SCALARS, build_catalog
-from jurisync.connectors.pje.filing.payload import FLAG_FIELDS, validate_fill_payload
+from jurisync.connectors.pje.filing.payload import EDITOR_FORMAT, FLAG_FIELDS, validate_fill_payload
 from jurisync.connectors.pje.filing.plan import digits
 from jurisync.core.errors import InputError, JurisyncError
 from jurisync.core.filing.catalog import PortalCatalog
@@ -325,8 +325,10 @@ def _documents(request: FilingRequest, base_dir: Path) -> dict[str, Any] | None:
     for index, document in enumerate(request.documentos):
         where = f"documentos[{index}]"
         fields = document.fields()
-        path = Path(document.arquivo).expanduser()
-        item: dict[str, Any] = {"path": str(path if path.is_absolute() else (base_dir / path).resolve())}
+        item: dict[str, Any] = {}
+        if document.arquivo:
+            path = Path(document.arquivo).expanduser()
+            item["path"] = str(path if path.is_absolute() else (base_dir / path).resolve())
         kind = _take(fields, "tipo")
         if kind is not None:
             item["type"] = kind
@@ -339,10 +341,18 @@ def _documents(request: FilingRequest, base_dir: Path) -> dict[str, Any] | None:
         if number is not None:
             item["number"] = number
         layout = _take(fields, "formato_principal")
-        if layout is not None and (not document.principal or folded(layout) != "arquivo pdf"):
-            raise _refuse(
-                "documento.formato_principal", f"o motor atual só junta a petição principal como Arquivo PDF ({where})"
-            )
+        editor = _take(fields, "texto_editor")
+        if layout is not None and not document.principal:
+            raise _refuse("documento.formato_principal", f"aplica-se só à petição principal ({where})")
+        if layout is not None and folded(layout) == folded(EDITOR_FORMAT):
+            if not isinstance(editor, str) or not editor.strip() or document.arquivo:
+                raise _refuse("documento.texto_editor", f"informe o texto do editor sem arquivo PDF ({where})")
+            item["editor"] = editor
+        elif editor is not None:
+            raise _refuse("documento.texto_editor", f"escolha {EDITOR_FORMAT} na petição principal ({where})")
+        confidential = _take(fields, "sigiloso")
+        if confidential is not None:
+            item["confidential"] = confidential
         _leftovers(fields, "documento.", where)
         if document.principal:
             main = item

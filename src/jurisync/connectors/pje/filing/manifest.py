@@ -52,6 +52,8 @@ class ManifestItem:
     pages: int
     upload_name: str
     content: bytes = field(repr=False)
+    editor: bool = False
+    confidential: bool | None = None
 
     @property
     def ref(self) -> str:
@@ -68,6 +70,8 @@ class ListedDocument:
     description: str
     remote_id: str = ""  # the document's Id column
     digest: str = ""  # the numeroDocumento of its download link (meaning not confirmed: compared, never required)
+    confidential: bool | None = None
+    editor: bool = False
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,25 @@ class DocumentManifest:
         items, stems = [], set()
         for index, document in enumerate(documents, 1):
             ref = document.artifact
+            if ref is None:
+                content = document.editor.encode()
+                if document.role != "main" or not content.strip() or len(content) > profile.max_document_bytes:
+                    raise InputError("O editor exige conteúdo na petição principal.")
+                items.append(
+                    ManifestItem(
+                        index,
+                        document.role,
+                        document.doc_type,
+                        document.description,
+                        document.volume,
+                        *document.identity,
+                        "",
+                        content,
+                        True,
+                        document.confidential,
+                    )
+                )
+                continue
             name, content = resolve(ref)
             # The size first: a reader stops one byte past the portal's limit, so a larger file is said to be larger.
             if not content.startswith(b"%PDF-") or len(content) > profile.max_document_bytes:
@@ -175,6 +198,7 @@ class DocumentManifest:
                     pages=ref.pages,
                     upload_name=sent,
                     content=content,
+                    confidential=document.confidential,
                 )
             )
         return cls(tuple(items))
@@ -191,7 +215,11 @@ class DocumentManifest:
         """Each item claims the one row with its name, and a row is claimed by one item at most; its type and
         description must then match. A row two items claim is a conflict for both."""
         found_by_item = {
-            item.index: [i for i, row in enumerate(listing.rows) if same_stored_name(row.name, item.upload_name)]
+            item.index: [
+                i
+                for i, row in enumerate(listing.rows)
+                if (row.editor if item.editor else not row.editor and same_stored_name(row.name, item.upload_name))
+            ]
             for item in self.items
         }
         claims: dict[int, int] = {}
@@ -209,7 +237,11 @@ class DocumentManifest:
             else:
                 row = listing.rows[found[0]]
                 rows[item.index] = found[0]
-                same = row.doc_type.strip() == item.doc_type.strip() and _same_text(row.description, item.description)
+                same = (
+                    row.doc_type.strip() == item.doc_type.strip()
+                    and _same_text(row.description, item.description)
+                    and (item.confidential is None or row.confidential == item.confidential)
+                )
                 states[item.index] = "verified" if same else "wrong_type"
         positions = [rows[item.index] for item in self.items if item.index in rows]
         extras = tuple(i for i in range(len(listing.rows)) if i not in claims)

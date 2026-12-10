@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from html import escape
 from types import SimpleNamespace
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
@@ -210,6 +211,7 @@ class FakeSession:
         self.ctx = {}  # what the open modal is about (cpf, pending address, chosen body...)
         self.rows = {}  # upload rows registered in this page session
         self.pending_main = None
+        self.doc_mode = "PDF"
         self.search = None
         self.page, self.page_rows = 1, []
         self.filter = ("", "")
@@ -251,6 +253,7 @@ class FakeSession:
         if self.expired:
             return self._login_page(url)
         self.modal, self.ctx, self.rows, self.tab = None, {}, {}, None
+        self.doc_mode = "PDF"
         if path == "Processo/cadastrar.seam":
             return self._reply(url, self._register_page())
         if path == "Processo/update.seam":
@@ -1109,7 +1112,8 @@ class FakeSession:
             prefix = f"formularioUpload:saved:{number}"
             rows += (
                 f'<div data-dz-name="{saved["name"]}"><select name="{prefix}:tipoDoc">'
-                f"{option_list(TYPES, saved['type'])}</select></div>"
+                f"{option_list(TYPES, saved['type'])}</select>"
+                f'<input type="checkbox" name="{prefix}:sigDoc"{" checked" if saved.get("confidential") else ""}/></div>'
             )
         for key, row in self.rows.items():
             prefix = f"formularioUpload:docs:{key}"
@@ -1117,18 +1121,29 @@ class FakeSession:
                 f'<div data-dz-name="{row["name"]}"><select name="{prefix}:tipoDoc" onchange="{a4j(f"act:w_row_type:{key}", "formularioUpload")}">'
                 f"{option_list(TYPES)}</select>"
                 f'<input name="{prefix}:descDoc" value=""/><input name="{prefix}:numeroDoc" value=""/>'
+                f'<input type="checkbox" name="{prefix}:sigDoc"/>'
                 f'<input type="hidden" name="{prefix}:ordem" value="{key}"/>'
                 f'<a id="{prefix}:commandLinkAtualizarComboTipoDocumento" onclick="{a4j(f"act:w_row_update:{key}", "formularioUpload")}"></a>'
                 f'<a id="{prefix}:commandLinkGravar" onclick="{a4j(f"act:w_row_save:{key}", "formularioUpload")}"></a></div>'
             )
+        if self.doc_mode == "HTML":
+            item = next((doc for doc in self.draft.documents if doc.get("editor")), None)
+            saved = escape(item["content"].decode()) if item else ""
+            upload = (
+                f'<textarea name="docPrincipalEditorTextArea">{saved}</textarea>'
+                "<script>gravarRascunho=function(){A4J.AJAX.Submit('formularioUpload',null,"
+                "{'similarityGroupingId':'act:w_editor_save'})}</script>"
+            )
+        else:
+            upload = '<input type="file" name="uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal:file"/>'
         return (
             '<form id="formularioUpload"><input type="hidden" name="cid" value="77"/>'
             '<input type="hidden" name="formularioUpload" value="formularioUpload"/>'
-            f'<input type="radio" name="raTipoDocPrincipal" value="PDF" checked onclick="{a4j("act:r_pdf_mode", "formularioUpload")}"/>'
-            '<input type="radio" name="raTipoDocPrincipal" value="HTML"/>'
+            f'<input type="radio" name="raTipoDocPrincipal" value="PDF"{" checked" if self.doc_mode == "PDF" else ""} onclick="{a4j("act:r_pdf_mode", "formularioUpload")}"/>'
+            f'<input type="radio" name="raTipoDocPrincipal" value="HTML"{" checked" if self.doc_mode == "HTML" else ""} onclick="{a4j("act:r_html_mode", "formularioUpload")}"/>'
             f'<div id="divArquivos"><select name="formularioUpload:cbTDDecoration:cbTD">{option_list(TYPES)}</select>'
             '<input name="formularioUpload:ipDescDecoration:ipDesc"/><input name="formularioUpload:ipNroDecoration:ipNro"/>'
-            '<input type="file" name="uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal:file"/></div>'
+            f'<input type="checkbox" name="formularioUpload:sigDPCB"/>{upload}</div>'
             f"{rows}</form>"
             f'<div id="divNomeArquivo"><span class="outNomeArquivo">{self.draft.main_name}</span></div>'
             "<script id=\"acaoAjaxAdicionarProcessoDocumento\">var x={'containerId':'docRows'}</script>"
@@ -1152,9 +1167,14 @@ class FakeSession:
                 f"{self.server.root}Processo/update.seam?idBin={700000 + number}&amp;numeroDocumento={digest}"
                 f"&amp;nomeArqProcDocBin={d['name']}"
             )
+            doc_link = (
+                '<a title="Visualizar"><i class="fa-file-text-o"></i></a>'
+                if d.get("editor")
+                else f'<a href="{link}" title="{d["name"]} ({len(d["content"]) // 1024 + 1},00 KB)">abrir</a>'
+            )
             rows += (
                 f'<tr class="rich-table-row"><td>{800000 + number}</td><td></td><td></td><td>1º Grau</td><td></td>'
-                f'<td><a href="{link}" title="{d["name"]} ({len(d["content"]) // 1024 + 1},00 KB)">abrir</a></td>'
+                f"<td>{doc_link}</td>"
                 f"<td>{d['description']}</td><td>{d['type']}</td><td></td><td></td><td></td></tr>"
             )
         pager = '<div class="rich-datascr" id="dsDocs"></div>' if size and len(documents) > size else ""
@@ -1167,6 +1187,24 @@ class FakeSession:
         )
 
     def r_pdf_mode(self, url, fields, files, action):
+        self.doc_mode = "PDF"
+        return self._page(url)
+
+    def r_html_mode(self, url, fields, files, action):
+        self.doc_mode = "HTML"
+        return self._page(url)
+
+    def w_editor_save(self, url, fields, files, action):
+        self.draft.documents.insert(
+            0,
+            {
+                "name": "",
+                "type": TYPES[int(fields["formularioUpload:cbTDDecoration:cbTD"][1:])],
+                "description": fields["formularioUpload:ipDescDecoration:ipDesc"],
+                "content": fields["docPrincipalEditorTextArea"].encode(),
+                "editor": True,
+            },
+        )
         return self._page(url)
 
     def w_main_meta(self, url, fields, files, action):
@@ -1245,6 +1283,7 @@ class FakeSession:
                     "description": row["name"].rsplit(".", 1)[0],
                     "number": fields[f"formularioUpload:docs:{key}:numeroDoc"],
                     "content": row["content"],
+                    "confidential": f"formularioUpload:docs:{key}:sigDoc" in fields,
                 }
             )
         return self._page(url)

@@ -81,12 +81,13 @@ def pinned_manifest(plan: DraftPlan) -> list[dict[str, Any]]:
         {
             "ref": f"doc-{index:02d}",
             "role": item.role,
-            "artifactId": item.artifact.artifact_id,
-            "sha256": item.artifact.sha256,
-            "size": item.artifact.size_bytes,
-            "pages": item.artifact.pages,
+            "artifactId": item.artifact.artifact_id if item.artifact is not None else None,
+            "sha256": digest,
+            "size": size,
+            "pages": pages,
         }
         for index, item in enumerate(plan.documents or (), 1)
+        for digest, size, pages in (item.identity,)
     ]
 
 
@@ -95,6 +96,7 @@ def pinned_refs(checkpoint: dict[str, Any]) -> list[ArtifactRef]:
     return [
         ArtifactRef(artifact_id=item["artifactId"], sha256=item["sha256"], size_bytes=item["size"], pages=item["pages"])
         for item in checkpoint.get("manifest") or []
+        if item["artifactId"] is not None
     ]
 
 

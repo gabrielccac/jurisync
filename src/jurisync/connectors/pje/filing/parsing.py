@@ -371,14 +371,17 @@ def document_listing(html: str) -> Listing:
     for row in data_rows(table):
         cells = row.find_all("td", recursive=False)
         link = row.find("a", title=re.compile(r"\.pdf\s*\(", re.I))
-        if len(cells) <= max(columns) or link is None:
+        editor = link is None and row.select_one("a:has(i.fa-file-text-o)") is not None
+        if len(cells) <= max(columns) or (link is None and not editor):
             unreadable += 1
             continue
-        name = re.sub(r"\s*\([^)]*\)$", "", cast(str, link["title"])).strip()
-        query = parse_qs(urlsplit(str(link.get("href") or "")).query)
+        name = re.sub(r"\s*\([^)]*\)$", "", cast(str, link["title"])).strip() if link is not None else ""
+        query = parse_qs(urlsplit(str(link.get("href") or "")).query) if link is not None else {}
         remote_id = digits(text(cells[columns[0]]))
         digest = (query.get("numeroDocumento") or [""])[0].lower()
-        rows.append(ListedDocument(name, text(cells[columns[2]]), text(cells[columns[1]]), remote_id, digest))
+        rows.append(
+            ListedDocument(name, text(cells[columns[2]]), text(cells[columns[1]]), remote_id, digest, editor=editor)
+        )
     # TRF1 1G lists the newest document first, TRF5 the oldest (live runs, 12/2026): the reviewed order is compared
     # with the order the documents were added, which their numeric IDs keep.
     if rows and all(row.remote_id.isdigit() for row in rows):

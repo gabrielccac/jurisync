@@ -6,14 +6,16 @@ manifest's order and the next round sends the rest. A conflict (another type, a 
 not have, the right files in another order) is never "fixed" by uploading: it needs a person.
 """
 
+import ast
 import json
 import logging
 import re
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from html import escape
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import diagnostics
@@ -30,6 +32,31 @@ log = logging.getLogger(__name__)
 # Passes over the draft's document list: each uploads what the list still lacks, then reads the list again.
 MAX_ROUNDS = 3
 UPLOAD_CONTROL = "uploadDocumentoPrincipalDecoration:uploadDocumentoPrincipal"
+UPLOAD_FORM = "formularioUpload"
+EDITOR_TEXTAREA = "docPrincipalEditorTextArea"
+CONFIDENTIAL = "sigDPCB"
+
+
+def editor_text(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup(["script", "style"]):
+        node.decompose()
+    return " ".join(soup.get_text(" ", strip=True).split())
+
+
+def editor_html(text: str) -> str:
+    if re.search(r"<[a-zA-Z][\w:-]*[\s/>]", text):
+        return text
+    return "<p>" + "<br>".join(escape(line) for line in text.splitlines()) + "</p>"
+
+
+def editor_action(html: str, name: str) -> tuple[str, dict[str, str]]:
+    scripts = BeautifulSoup(html, "html.parser").find_all("script")
+    pattern = re.compile(rf"\b{name}\s*=\s*function\([^)]*\)\s*\{{A4J\.AJAX\.Submit\('{UPLOAD_FORM}'")
+    matches = [script.get_text() for script in scripts if pattern.search(script.get_text())]
+    if len(matches) != 1:
+        raise Inconclusive("O PJe não mostrou uma ação única do editor.")
+    return jsf.ajax_event({"onclick": matches[0]})
 
 
 class DocumentsNeedReview(RuntimeError):
@@ -66,11 +93,18 @@ class DocumentsStep:
     def match(self, draft: DraftRef, manifest: DocumentManifest, listing: Listing | None = None) -> DocumentMatch:
         listing = self.listing(draft) if listing is None else listing
         match = manifest.match(listing)
-        if not match.of("wrong_type"):
+        if not match.of("wrong_type") and not (manifest.main.editor and match.rows.get(1) is not None):
             return match
-        soup = BeautifulSoup(self.panel(draft), "html.parser")
+        html = self.panel(draft, mode="HTML" if manifest.main.editor else "PDF")
+        soup = BeautifulSoup(html, "html.parser")
+        rows = list(listing.rows)
         items = []
         for item in manifest.items:
+            position = match.rows.get(item.index)
+            if position is not None and item.confidential is not None and rows[position].confidential is None:
+                control = self._confidential_control(soup, item)
+                if control is not None:
+                    rows[position] = replace(rows[position], confidential=control.has_attr("checked"))
             if match.states[item.index] == "wrong_type":
                 if item.role == "main":
                     controls = [jsf.select_field(soup, self.TYPE_CONTROL)]
@@ -89,30 +123,31 @@ class DocumentsStep:
                     else:
                         item = replace(item, doc_type=shown)
             items.append(item)
-        return DocumentManifest(tuple(items)).match(listing)
+        match = DocumentManifest(tuple(items)).match(replace(listing, rows=tuple(rows)))
+        if manifest.main.editor and match.states[1] == "verified":
+            shown = self._editor_content(html)
+            if not editor_text(shown) or editor_text(shown) != editor_text(self._content(manifest.main)):
+                match.states[1] = "wrong_type"
+        return match
 
-    def panel(self, draft: DraftRef) -> str:
-        """The upload tab in PDF mode (switching the mode is a read: nothing is saved)."""
+    def panel(self, draft: DraftRef, *, mode: str = "PDF") -> str:
+        """The document tab in the requested mode; the mode change only renders controls."""
         t = self.t
         html = t.open_tab(draft, "novoAnexo", fresh_view=True)
         soup = BeautifulSoup(html, "html.parser")
-        pdf = soup.find("input", attrs={"name": "raTipoDocPrincipal", "value": "PDF"})
-        if pdf is None:
-            raise RuntimeError("PJe did not render the petition PDF mode")
-        if pdf.has_attr("checked"):
+        radio = soup.find("input", attrs={"name": "raTipoDocPrincipal", "value": mode})
+        if radio is None or radio.has_attr("disabled"):
+            raise InputError("documento.formato_principal: opção indisponível no PJe.")
+        if radio.has_attr("checked"):
             return html
-        fields = jsf.form_fields(html, "formularioUpload")
-        fields["raTipoDocPrincipal"] = "PDF"
-        refreshed = t.submit(t.update_url, fields, pdf, read=True)
+        fields = jsf.form_fields(html, UPLOAD_FORM)
+        fields["raTipoDocPrincipal"] = mode
+        refreshed = t.submit(t.update_url, fields, radio, read=True)
         replacement = BeautifulSoup(refreshed, "html.parser").find(id="divArquivos")
         original = soup.find(id="divArquivos")
         if replacement is None or original is None:
-            raise RuntimeError("PJe did not render the PDF document controls")
+            raise Inconclusive("O PJe não mostrou os controles do formato selecionado.")
         original.replace_with(replacement)
-        pdf["checked"] = "checked"
-        html_mode = soup.find("input", attrs={"name": "raTipoDocPrincipal", "value": "HTML"})
-        if html_mode is not None:
-            html_mode.attrs.pop("checked", None)
         return str(soup)
 
     def ensure(
@@ -153,9 +188,12 @@ class DocumentsStep:
             retry = False
             try:
                 if item.role == "main":
-                    self._main(draft, item)
+                    if item.editor:
+                        self._main_editor(draft, item)
+                    else:
+                        self._main(draft, item)
                 else:
-                    self._batch(draft, [item], listing)
+                    self._batch(draft, [item], listing, main_in_editor=manifest.main.editor)
             except (DocumentsNeedReview, InputError):
                 raise
             except Exception as error:  # noqa: BLE001 - one attempt: the next read of the list decides what is there
@@ -164,6 +202,85 @@ class DocumentsStep:
                 sleep(DELAYS[min(attempts[item.index] - 1, len(DELAYS) - 1)])
 
     # -- the main petition ---------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _content(item: ManifestItem) -> str:
+        return editor_html(item.content.decode())
+
+    def _editor_content(self, html: str) -> str:
+        textarea = BeautifulSoup(html, "html.parser").find("textarea", attrs={"name": EDITOR_TEXTAREA})
+        if textarea is not None:
+            return textarea.get_text()
+        container, action = editor_action(html, "carregarHtml")
+        answer = self.t.ajax(self.t.update_url, jsf.form_fields(html, UPLOAD_FORM), container, action, read=True)
+        values = {node.get_text().strip() for node in BeautifulSoup(answer, "html.parser").find_all(id="_ajax:data")}
+        if len(values) == 1:
+            raw = values.pop()
+            if re.fullmatch(r"'(?:[^'\\]|\\.)*'", raw, re.S):
+                try:
+                    value = ast.literal_eval(raw)
+                except (ValueError, SyntaxError):
+                    pass
+                else:
+                    if isinstance(value, str):
+                        return value
+        raise Inconclusive("O PJe não devolveu o conteúdo salvo do editor.")
+
+    def _main_editor(self, draft: DraftRef, item: ManifestItem) -> None:
+        html = self.panel(draft, mode="HTML")
+        if editor_text(self._editor_content(html)):
+            raise DocumentsNeedReview(None)
+        soup = BeautifulSoup(html, "html.parser")
+        fields = self._main_fields(html, soup, item, mode="HTML")
+        textarea = soup.find("textarea", attrs={"name": EDITOR_TEXTAREA})
+        if textarea is not None and (textarea.has_attr("disabled") or textarea.has_attr("readonly")):
+            raise InputError("documento.texto_editor: o editor está bloqueado no PJe.")
+        action_name, field_name = ("gravarRascunho", EDITOR_TEXTAREA) if textarea else ("salvarPje", "conteudo")
+        container, action = editor_action(html, action_name)
+        fields[field_name] = self._content(item)
+        saved = self.t.ajax(self.t.update_url, fields, container, action, read=False)
+        if refused(saved):
+            raise RuntimeError("PJe refused to save the editor content")
+
+    @staticmethod
+    def _confidential(fields: dict[str, str], control, value: bool | None) -> None:
+        if value is None:
+            return
+        if control is None or control.has_attr("disabled") or control.has_attr("readonly"):
+            raise InputError("documento.sigiloso: o PJe não mostrou uma marca de sigilo editável.")
+        name = str(control["name"])
+        if value:
+            fields[name] = str(control.get("value") or "on")
+        else:
+            fields.pop(name, None)
+
+    def _confidential_control(self, soup: BeautifulSoup, item: ManifestItem) -> Tag | None:
+        if item.role == "main":
+            return soup.select_one(f'input[type="checkbox"][name$=":{CONFIDENTIAL}"]')
+        controls = []
+        for select in soup.select('select[name$=":tipoDoc"]'):
+            if same_stored_name(self._row_name(select) or "", item.upload_name):
+                prefix = str(select["name"]).removesuffix(":tipoDoc")
+                controls.extend(
+                    soup.find_all(
+                        "input", attrs={"type": "checkbox", "name": re.compile(rf"^{re.escape(prefix)}:[^:]*sig", re.I)}
+                    )
+                )
+        return controls[0] if len(controls) == 1 else None
+
+    def _main_fields(self, html: str, soup: BeautifulSoup, item: ManifestItem, *, mode: str) -> dict[str, str]:
+        fields = jsf.form_fields(html, UPLOAD_FORM)
+        selector, kind, _ = jsf.select_option(soup, self.TYPE_CONTROL, item.doc_type)
+        fields.update(
+            {
+                str(selector["name"]): kind,
+                str(jsf.field(soup, "ipDescDecoration:ipDesc")["name"]): item.description,
+                str(jsf.field(soup, "ipNroDecoration:ipNro")["name"]): item.volume,
+                "raTipoDocPrincipal": mode,
+            }
+        )
+        self._confidential(fields, self._confidential_control(soup, item), item.confidential)
+        return fields
 
     def _main(self, draft: DraftRef, item: ManifestItem) -> None:
         """Upload and save the main petition PDF. PJe keeps one per draft: another one already chosen is a conflict."""
@@ -185,24 +302,16 @@ class DocumentsStep:
         save = re.search(r"gravarDocumentoPdf=function\(\).*?similarityGroupingId':'(j_id\d+)'", html, re.S)
         if not completion or not save:
             raise RuntimeError("PJe did not render the main-document completion actions")
-        fields = jsf.form_fields(html, "formularioUpload")
-        selector, kind, _ = jsf.select_option(soup, self.TYPE_CONTROL, item.doc_type)
-        type_name, kind = str(selector["name"]), str(kind)
+        fields = self._main_fields(html, soup, item, mode="PDF")
+        type_name = str(jsf.select_field(soup, self.TYPE_CONTROL)["name"])
+        kind = fields[type_name]
         description = str(jsf.field(soup, "ipDescDecoration:ipDesc")["name"])
         number = str(jsf.field(soup, "ipNroDecoration:ipNro")["name"])
         mode = soup.find("input", attrs={"name": "raTipoDocPrincipal", "value": "PDF"})
         if mode is None:
             raise RuntimeError("PJe did not render PDF mode for the main document")
         mode_name = str(mode["name"])
-        fields.update(
-            {
-                type_name: kind,
-                description: item.description,
-                number: item.volume,
-                mode_name: "PDF",
-                f"{UPLOAD_CONTROL}:file": "",
-            }
-        )
+        fields[f"{UPLOAD_CONTROL}:file"] = ""
         t.ajax(
             t.update_url,
             fields,
@@ -276,7 +385,9 @@ class DocumentsStep:
             if re.match(r".+:\d+:(ordem|tipoDoc|descDoc|numeroDoc)$", name)
         }
 
-    def _batch(self, draft: DraftRef, items: list[ManifestItem], listing: Listing) -> None:
+    def _batch(
+        self, draft: DraftRef, items: list[ManifestItem], listing: Listing, *, main_in_editor: bool = False
+    ) -> None:
         """Register the missing supporting files in one postback, then type, upload and save each row in order.
 
         Rows registered here exist only in this page session. The rows and their type lists come from the
@@ -288,7 +399,7 @@ class DocumentsStep:
         # 12/2026). So the upload area's rows must be, one for one, the supporting rows of the complete document list
         # (the main petition aside): a row the list lacks is an unfinished upload, a listed one with no row (or two) is
         # a state this client does not know. Either stops the batch before anything is sent.
-        html = self.panel(draft)
+        html = self.panel(draft, mode="HTML" if main_in_editor else "PDF")
         soup = BeautifulSoup(html, "html.parser")
         form = soup.find("form", id="formularioUpload")
         cid = form.find("input", attrs={"name": "cid"}) if form is not None else None
@@ -298,10 +409,12 @@ class DocumentsStep:
             raise RuntimeError("PJe did not render the supporting-document upload controls")
         main_name = soup.select_one("#divNomeArquivo .outNomeArquivo")
         main = main_name.get_text(" ", strip=True) if main_name is not None else ""
-        if not main:
-            raise RuntimeError("Add the main petition PDF before supporting documents")
         names = [row.name for row in listing.rows]
-        mains = [index for index, name in enumerate(names) if same_stored_name(name, main)]
+        mains = (
+            [0]
+            if main_in_editor and names
+            else [index for index, name in enumerate(names) if main and same_stored_name(name, main)]
+        )
         if len(mains) != 1:
             raise RuntimeError("PJe's document list does not show the main petition once")
         supporting = names[: mains[0]] + names[mains[0] + 1 :]
@@ -361,6 +474,7 @@ class DocumentsStep:
         fields[str(select["name"])] = kind
         fields[prefix + ":descDoc"] = item.description
         fields[prefix + ":numeroDoc"] = item.volume
+        self._confidential(fields, self._confidential_control(registered, item), item.confidential)
         answer = t.submit(t.update_url, fields, select, read=False)
         upload = t.upload_url + "?cid=" + cid
         confirmation = t.multipart(

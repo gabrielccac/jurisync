@@ -2084,6 +2084,13 @@
     "Nome da parte",
     "Número do processo"
    ]
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "docPrincipalEditor",
+   "kind": "editor",
+   "label": "Editor de texto",
+   "required": false
   }
  ],
  "opcoes": {

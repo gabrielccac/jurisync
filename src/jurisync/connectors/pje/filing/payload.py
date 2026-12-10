@@ -128,6 +128,9 @@ def payload_profile(payload: dict) -> PjeFilingProfile:
     return profile_for(payload_portal(payload))
 
 
+EDITOR_FORMAT = "Editor de texto"
+
+
 def local_documents(payload: dict) -> list[dict]:
     """The payload's documents, main first, with their defaults filled in."""
     documents = payload.get("documents")
@@ -143,6 +146,8 @@ def local_documents(payload: dict) -> list[dict]:
             "type": main.get("type", "Petição inicial"),
             "description": main.get("description", "Petição inicial"),
             "number": main.get("number", ""),
+            "editor": main.get("editor", ""),
+            "confidential": main.get("confidential"),
         }
     ]
     for item in documents.get("supporting", []):
@@ -157,6 +162,8 @@ def local_documents(payload: dict) -> list[dict]:
                 # The file name only when no description is given; a given one is checked as it is (never replaced).
                 "description": item.get("description", path.stem),
                 "number": item.get("number", ""),
+                "editor": item.get("editor", ""),
+                "confidential": item.get("confidential"),
             }
         )
     return items
@@ -174,9 +181,21 @@ def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
         validate_characteristics(payload["characteristics"])
     for item in local_documents(payload):
         description = item["description"]
+        editor, confidential = item["editor"], item["confidential"]
+        if confidential is not None and type(confidential) is not bool:
+            raise InputError("documento.sigiloso: informe true ou false.")
         if not isinstance(description, str) or not description.strip():
-            # Checked as given, never as ``str(...)``: a number would pass here and break the manifest later.
             raise InputError("A descrição de cada documento precisa ser um texto não vazio.")
+        if editor != "":
+            if (
+                not isinstance(editor, str)
+                or not editor.strip()
+                or item["role"] != "main"
+                or item["path"]
+                or len(editor.encode()) > profile.max_document_bytes
+            ):
+                raise InputError("documento.texto_editor: informe o texto da petição principal sem arquivo PDF.")
+            continue
         # TRF5 stores the file name without .pdf as the description, whatever the row sends (live run, 12/2026).
         if (
             item["role"] == "supporting"
@@ -337,13 +356,14 @@ def plan_from_payload(
         )
     documents = None
     items = local_documents(payload)
+    file_count = sum(not item["editor"] for item in items)
     if items and pinned is not None:
-        if len(pinned) != len(items):
+        if len(pinned) != file_count:
             raise ValueError("The payload's documents are not the ones the run pinned")
         refs = iter(pinned)
         store = lambda path: next(refs)  # noqa: E731 - the pinned references, in the payload's order
     if items:
-        if store is None:
+        if file_count and store is None:
             raise ValueError("A document store is required for a payload with documents")
         documents = tuple(
             DocumentSpec(
@@ -351,7 +371,9 @@ def plan_from_payload(
                 item["type"],
                 item["description"],
                 str(item["number"] or ""),
-                store(Path(item["path"]).expanduser()),
+                store(Path(item["path"]).expanduser()) if store is not None and not item["editor"] else None,
+                item["editor"],
+                item["confidential"],
             )
             for item in items
         )

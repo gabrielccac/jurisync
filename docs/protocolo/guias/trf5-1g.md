@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (inventory of a test draft, read-only (12/2026)). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 78 (66 preenche e confere, 4 parcial, 6 ainda não, 2 do portal, somente leitura).
+Família: `pje-jsf`. Campos: 79 (69 preenche e confere, 3 parcial, 5 ainda não, 2 do portal, somente leitura).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -73,6 +73,7 @@ Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:
 | multi_choice | lista de textos, cada um uma das opções do portal |
 | boolean | `true` ou `false` |
 | text | texto |
+| long_text | texto (pode ter várias linhas) |
 | date | texto `"AAAA-MM-DD"` |
 | money | texto em reais, `"1.234,56"` |
 | cpf | texto com 11 dígitos, pontuação opcional (`"123.456.789-09"`) |
@@ -262,9 +263,10 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `documento.arquivo` | Arquivo PDF | file (lista) | sim |  |  | preenche e confere |
+| `documento.arquivo` | Arquivo PDF | file (lista) |  |  |  | preenche e confere: Obrigatório para o formato Arquivo PDF e para anexos. |
 | `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 146 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` (tipos da petição principal) | preenche e confere |
 | `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere: no TRF5 e no TRF1, use o nome do arquivo sem `.pdf` na descrição de cada anexo. O PJe guarda assim. |
 | `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |
-| `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | ainda não |
-| `documento.formato_principal` | Petição como arquivo PDF ou pelo editor | choice |  |  | Arquivo PDF; Editor de texto | parcial: arquivo PDF Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | preenche e confere |
+| `documento.formato_principal` | Petição como arquivo PDF ou pelo editor | choice |  |  | Arquivo PDF; Editor de texto | preenche e confere: Escolha Arquivo PDF com arquivo ou Editor de texto com texto_editor na petição principal. |
+| `documento.texto_editor` | Texto da petição no editor | long_text |  | `documento.formato_principal` |  | preenche e confere |

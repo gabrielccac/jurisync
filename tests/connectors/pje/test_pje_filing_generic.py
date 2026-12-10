@@ -203,6 +203,28 @@ def test_priorities_and_lawyers_are_plural():
     assert payload["characteristics"]["priorities"] == ["Pessoa idosa (60+)", "Pessoa com deficiência"]
 
 
+def test_editor_and_confidential_attachment_are_read_from_a_new_session(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    main = payload["documents"]["main"]
+    main.pop("path")
+    main["editor"] = "<p>Petição fictícia do editor.</p>"
+    payload["documents"]["supporting"][0]["confidential"] = True
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    prepared = run.run_stage("create-fill", **paths)
+    docs = server.drafts[prepared["draftId"]].documents
+    assert docs[0]["editor"] and docs[1]["confidential"]
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    docs[1]["confidential"] = False
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["documents"] == "needs_review"
+    docs[1]["confidential"] = True
+    docs[0]["content"] = b"<p>Outro texto.</p>"
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["documents"] == "needs_review"
+    assert server.writes() == writes
+
+
 def test_persists_private_company_other_participant_two_lawyers_and_complement(server, run_dir):
     path = run_dir / "payload.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
