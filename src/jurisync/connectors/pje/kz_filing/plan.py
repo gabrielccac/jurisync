@@ -91,6 +91,7 @@ class KzPlan:
     confidential: dict[str, bool]
     other_parties: tuple[Person, ...]
     html: bool
+    content_hash: str = ""
 
 
 def _person(party: FilingParty, group: str, fields: dict) -> Person:
@@ -226,6 +227,7 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
             )
         ),
         html=routing.get("minutaHtml") is True,
+        content_hash=spec.draft_hash,
     )
 
 

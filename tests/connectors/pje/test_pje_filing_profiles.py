@@ -418,9 +418,19 @@ def test_a_description_that_is_not_a_nonempty_text_is_an_input_error_before_the_
     }
     with pytest.raises(InputError, match="descrição"):
         validate_fill_payload(payload, files=False)
-    path = tmp_path / "payload.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(InputError, match="descrição"):
+    from jurisync.connectors.pje.filing.migrate import jsf_request
+
+    request = jsf_request(payload)
+    request["processo"].update(
+        materia="DIREITO ASSISTENCIAL",
+        jurisdicao="PE / Petrolina",
+        classe="PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
+        valor_causa="5.000,00",
+        assuntos=[{"busca": "Assistencial", "codigo": "11946", "nome": "Pessoa com Deficiência"}],
+    )
+    path = tmp_path / "pedido.json"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    with pytest.raises(InputError, match="documento.descricao"):
         run.preflight("fill", str(path), None)  # the write's guard, before any login
 
 
@@ -1397,7 +1407,7 @@ def test_an_explicit_falsy_description_is_never_the_file_name(tmp_path, mode, gi
 
 @pytest.mark.parametrize("stage", ["fill", "create-fill", "subject"])
 def test_a_write_on_a_checkpoint_whose_portal_is_null_opens_no_session(run_dir, stage):
-    payload, checkpoint = run_dir / "payload.json", run_dir / "checkpoint.json"
+    payload, checkpoint = run_dir / "pedido.json", run_dir / "checkpoint.json"
     checkpoint.write_text(
         json.dumps({"schema": 2, "draftId": "9001", "portal": None, "tenant": "local"}), encoding="utf-8"
     )
@@ -1418,7 +1428,7 @@ def test_a_write_on_a_checkpoint_whose_portal_is_null_opens_no_session(run_dir, 
     with pytest.raises(InputError):
         run.run_stage(
             stage,
-            payload_path=str(payload),
+            request_path=str(payload),
             checkpoint_path=str(checkpoint),
             sessions=sessions,
             fresh_sessions=fresh_sessions,
@@ -1445,7 +1455,7 @@ def test_a_write_refuses_a_null_portal_first_under_the_lock(run_dir, draft):
     with mock.patch.object(run, "preflight", return_value="trf5-1g"), pytest.raises(InputError):
         run.run_stage(
             "fill",
-            payload_path=str(run_dir / "payload.json"),
+            request_path=str(run_dir / "pedido.json"),
             checkpoint_path=str(checkpoint),
             sessions=sessions,
             fresh_sessions=sessions,
@@ -1458,10 +1468,10 @@ def test_a_write_refuses_a_null_portal_first_under_the_lock(run_dir, draft):
 def test_a_write_keeps_the_fallback_only_for_a_checkpoint_without_the_key(run_dir):
     from jurisync.connectors.pje.filing.local import check_pins
 
-    payload = json.loads((run_dir / "payload.json").read_text(encoding="utf-8"))
+    payload = json.loads((run_dir / "pedido.json").read_text(encoding="utf-8"))
     checkpoint = run_dir / "checkpoint.json"
     checkpoint.write_text(json.dumps({"schema": 2, "draftId": "9001", "tenant": "local"}), encoding="utf-8")
-    assert run.preflight("fill", str(run_dir / "payload.json"), str(checkpoint)) == "trf5-1g"
+    assert run.preflight("fill", str(run_dir / "pedido.json"), str(checkpoint)) == "trf5-1g"
     plan = SimpleNamespace(portal="trf5-1g", documents=None)
     check_pins({"tenant": "local"}, plan, "local")  # pyright: ignore[reportArgumentType] - no key: an older run
     with pytest.raises(InputError):

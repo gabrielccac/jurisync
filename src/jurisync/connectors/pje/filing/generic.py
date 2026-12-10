@@ -15,7 +15,7 @@ Command line (nothing is filed: the draft stops in Não Protocolados for the law
 
 ``validate`` prints ``{"ok": ..., "problems": [...]}`` plus ``warnings`` when applicable and opens no session.
 ``create-fill`` and ``verify`` write
-``DIR/payload.json`` and run the stage of the same run (``create-fill``, ``status-check``) with ``DIR/checkpoint.json``.
+``DIR/pedido.json`` and run the stage of the same run (``create-fill``, ``status-check``) with ``DIR/checkpoint.json``.
 """
 
 import argparse
@@ -26,8 +26,10 @@ from typing import Any
 
 from jurisync.connectors.pje.filing import run
 from jurisync.connectors.pje.filing.catalog import PARTY_LISTS, PARTY_SCALARS, PERSON_ENTRY, PERSON_TYPES, build_catalog
+from jurisync.connectors.pje.filing.checkpoint import write_checkpoint
 from jurisync.connectors.pje.filing.payload import EDITOR_FORMAT, FLAG_FIELDS, validate_fill_payload
 from jurisync.connectors.pje.filing.plan import digits
+from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.core import cnj
 from jurisync.core.errors import InputError, JurisyncError
 from jurisync.core.filing.catalog import PortalCatalog
@@ -72,13 +74,12 @@ def request_problems(
         catalog = catalog_of(portal)
     except InputError as error:
         return [f"portal: {error}"]
-    problems = check_request(catalog, data, warnings=warnings, max_option_age_days=max_option_age_days)
-    if problems:
-        return problems
     try:
-        _engine_payload(parse_request(data), catalog, Path(base_dir))
+        plan_from_request(
+            data, Path(base_dir), warnings=warnings, max_option_age_days=max_option_age_days, catalog=catalog
+        )
     except InputError as error:
-        return [str(error)]
+        return str(error).split(" | ")
     return []
 
 
@@ -457,10 +458,10 @@ def main(argv: list[str] | None = None) -> int:
     options.add_argument("--offset", type=int, default=0, help="Continua uma lista cortada")
     for name in COMMANDS:
         command = commands.add_parser(
-            name, parents=[age_policy], help=f"Grava DIR/payload.json e roda a etapa {COMMANDS[name]}"
+            name, parents=[age_policy], help=f"Grava DIR/pedido.json e roda a etapa {COMMANDS[name]}"
         )
         command.add_argument("--request", required=True)
-        command.add_argument("--run", required=True, help="Pasta do run (payload.json e checkpoint.json)")
+        command.add_argument("--run", required=True, help="Pasta do run (pedido.json e checkpoint.json)")
     args = parser.parse_args(argv)
     if args.command == "options":
         if args.offset < 0:
@@ -507,15 +508,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if not problems else 1
     run_dir = Path(args.run).expanduser().resolve()
     try:
-        payload = to_payload(data, request_path.parent, max_option_age_days=max_age)
         run_dir.mkdir(parents=True, exist_ok=True)
-        payload_path = run_dir / "payload.json"
-        text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-        payload_path.write_text(text, encoding="utf-8", newline="\n")
+        run_request = run_dir / "pedido.json"
+        for document in data.get("documentos", ()):
+            if document.get("arquivo"):
+                document["arquivo"] = str((request_path.parent / Path(document["arquivo"]).expanduser()).resolve())
+        write_checkpoint(run_request, data)
         run.prepare_cli()
         result = run.run_stage(
             COMMANDS[args.command],
-            payload_path=str(payload_path),
+            request_path=str(run_request),
             checkpoint_path=str(run_dir / "checkpoint.json"),
         )
     except (ValueError, JurisyncError) as error:

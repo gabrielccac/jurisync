@@ -253,7 +253,7 @@ def _window(date_from, date_to):
 
 def draft_paths(run_id):
     directory = run_directory(run_id)
-    return directory / "payload.json", directory / "checkpoint.json"
+    return directory / "pedido.json", directory / "checkpoint.json"
 
 
 BACKGROUND_STAGES = frozenset({"create-fill", "fill", "resume"})
@@ -292,11 +292,11 @@ def _pooled():
 
 def _fill_job(run_id, stage):
     key = _job_key(run_id)  # the job runs in a copy of the caller's context, so this is the caller's tenant
-    payload, checkpoint = draft_paths(run_id)
+    request, checkpoint = draft_paths(run_id)
     try:
         # The guards (portal allowed, run pinned to this portal and office) run before any login.
-        filing.preflight(stage, str(payload), str(checkpoint))
-        filing.run_stage(stage, payload_path=str(payload), checkpoint_path=str(checkpoint), **_pooled())
+        filing.preflight(stage, str(request), str(checkpoint))
+        filing.run_stage(stage, request_path=str(request), checkpoint_path=str(checkpoint), **_pooled())
         fill_errors.pop(key, None)
     except BaseException as error:  # noqa: BLE001 - background job boundary: the error is kept for pje_get_draft_status
         fill_errors[key] = _background_error(error)
@@ -312,9 +312,10 @@ def _start_fill(run_id, requested):
     running = fill_jobs.get(key)
     if running is not None and running.is_alive():
         return {"runId": run_id, "success": True, "stage": requested, "state": "already-running"}
-    payload, checkpoint = draft_paths(run_id)
+    request, checkpoint = draft_paths(run_id)
     with tool_errors("PJe draft"):
-        filing.validate_fill_payload(json.loads(payload.read_text(encoding="utf-8")))
+        filing.preflight(stage, str(request), str(checkpoint))
+        filing.validate_local_request(str(request))
         # A checkpoint whose creation never got as far as the reservation (a login that did not go through, a busy
         # login slot) is created again in the same run; the run itself checks its office, portal and documents.
         saved = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.exists() else {}
@@ -345,9 +346,9 @@ def _draft_stage(label, stage, run_id=None, **options):
     if stage in filing.WRITE_STAGES and not draft_writes_enabled():
         raise tool_error("PJe draft", DRAFTS_DISABLED)
     if run_id is not None:
-        payload, checkpoint = draft_paths(run_id)
+        request, checkpoint = draft_paths(run_id)
         options["checkpoint_path"] = str(checkpoint)
-        options["payload_path"] = str(payload)
+        options["request_path"] = str(request)
     if stage == "status":  # reads local files only: no login needed
         with tool_errors(label):
             result = filing.run_stage(stage, **options)
@@ -355,14 +356,14 @@ def _draft_stage(label, stage, run_id=None, **options):
         # A write is never repeated on its own: a second create would leave two drafts. Its guards run before login.
         with tool_errors(label):
             filing.preflight(
-                stage, options.get("payload_path"), options.get("checkpoint_path"), portal=options.get("portal")
+                stage, options.get("request_path"), options.get("checkpoint_path"), portal=options.get("portal")
             )
             result = filing.run_stage(stage, **options, **_pooled())
     else:
         with tool_errors(label):
             # The portal is checked (draft flow, filing profile) before the pool is asked for a session of it.
             target = filing.preflight(
-                stage, options.get("payload_path"), options.get("checkpoint_path"), portal=options.get("portal")
+                stage, options.get("request_path"), options.get("checkpoint_path"), portal=options.get("portal")
             )
             fresh = filing.fresh_opener(sessions)
             result = sessions.run(
@@ -915,7 +916,7 @@ def create_server():
     @server.tool(
         name="pje_get_draft",
         title="Inspect TRF5 PJe draft",
-        description="Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses payload.json and checkpoint.json in a named local filing run. No draft mutation.",
+        description="Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses pedido.json and checkpoint.json in a named local filing run. No draft mutation.",
         annotations=READ_ONLY,
     )
     def draft_inspect(
@@ -960,7 +961,7 @@ def create_server():
     @server.tool(
         name="pje_fill_draft",
         title="Create or fill TRF5 PJe draft",
-        description="Create or fill a TRF5 1G draft from the reviewed payload.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
+        description="Create or fill a TRF5 1G draft from the reviewed pedido.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
         annotations=WRITE,
     )
     def draft_write(runId: RunId, stage: DraftWriteStage) -> dict[str, Any]:
@@ -1011,7 +1012,7 @@ def create_server():
     @server.tool(
         name="pje_get_draft_status",
         title="TRF5 PJe draft run status",
-        description="Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the payload, which is the real test that a draft is complete. Read only.",
+        description="Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the request, which is the real test that a draft is complete. Read only.",
         annotations=READ_ONLY,
     )
     def draft_status(runId: RunId, checkPje: bool = False) -> dict[str, Any]:

@@ -260,7 +260,7 @@ def test_r2_m_a_background_failure_keeps_a_fixed_line_not_the_exceptions_text(tm
     monkeypatch.setenv("JURISYNC_FILING_DIR", str(tmp_path))
     run = tmp_path / "run1"
     run.mkdir()
-    (run / "payload.json").write_text(json.dumps({"portal": "trf5-1g"}), encoding="utf-8")
+    (run / "pedido.json").write_text(json.dumps({"portal": "trf5-1g"}), encoding="utf-8")
     monkeypatch.setattr(pje_server, "sessions", mock.MagicMock())
     monkeypatch.setattr(pje_server.filing, "preflight", lambda *args: "trf5-1g")  # the stub payload is not a real one
     failing = mock.Mock(side_effect=PermissionError("cannot read laudo-fulana.pdf"))
@@ -301,14 +301,14 @@ def test_r2_m_a_shorter_description_needs_a_sign_that_it_was_cut():
 
 def test_r2_m_a_checkpoint_from_before_the_manifest_still_reads_the_author_and_says_documents_are_unchecked(run_dir):
     server = make_server()
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
-    run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    payload, checkpoint = str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
+    run_stage("create-fill", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
     saved.pop("manifest")
     (run_dir / "checkpoint.json").write_text(json.dumps(saved), encoding="utf-8")
-    found = run_stage("pending", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    found = run_stage("pending", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert found["inNaoProtocolados"] is True
-    status = run_stage("status-check", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    status = run_stage("status-check", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert status["pje"]["documents"] == {"checked": False} and status["pje"]["verified"] is False
 
 
@@ -324,7 +324,7 @@ def test_r2_m_one_huge_row_still_fits_the_answer(server):
 
 def test_r2_m_classification_options_keep_the_payloads_key(run_dir):
     server = make_server()
-    options = run_stage("classification", payload_path=str(run_dir / "payload.json"), session=server.session())
+    options = run_stage("classification", request_path=str(run_dir / "pedido.json"), session=server.session())
     assert {"area", "jurisdiction", "judicialClass", "classOptions"} <= set(options)
 
 
@@ -337,7 +337,7 @@ def test_r2_m_a_write_tool_refuses_another_portal_before_any_login(tmp_path, mon
     run.mkdir()
     payload = {"portal": "trf3-1g", "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
                "subject": {"search": "s", "code": "1", "name": "S"}, "authorCpf": AUTHOR_CPF, "author": {"name": AUTHOR}}  # fmt: skip
-    (run / "payload.json").write_text(json.dumps(payload), encoding="utf-8")
+    (run / "pedido.json").write_text(json.dumps(payload), encoding="utf-8")
     sessions = mock.MagicMock()
     monkeypatch.setattr(pje_server, "sessions", sessions)
     tool = pje_server.create_server()._tool_manager.get_tool("pje_fill_draft")

@@ -45,11 +45,11 @@ def link(server, draft):
 
 
 def paths(run_dir):
-    return str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    return str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
 
 
 def edit_payload(run_dir, change):
-    path = run_dir / "payload.json"
+    path = run_dir / "pedido.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     change(payload)
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -59,7 +59,7 @@ def created(run_dir, server):
     payload, checkpoint = paths(run_dir)
     run_stage(
         "create-fill",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),
@@ -139,7 +139,7 @@ def test_3_a_local_run_bound_in_one_portal_is_refused_in_another(run_dir):
     with pytest.raises(InputError):
         run_stage(
             "fill",
-            payload_path=payload,
+            request_path=payload,
             checkpoint_path=checkpoint,
             session=server.session(),
             fresh_sessions=lambda _: nullcontext(server.session()),
@@ -154,7 +154,7 @@ def test_3_local_writes_are_only_for_trf5_first_instance(run_dir):
     with pytest.raises(InputError):
         run_stage(
             "create-fill",
-            payload_path=payload,
+            request_path=payload,
             checkpoint_path=checkpoint,
             session=server.session(),
             fresh_sessions=lambda _: nullcontext(server.session()),
@@ -169,11 +169,11 @@ def test_4_a_classification_changed_after_the_draft_exists_stops_the_run(run_dir
     server = make_server()
     payload, checkpoint = created(run_dir, server)
     requests = len(server.urls)
-    edit_payload(run_dir, lambda data: data["classification"].update(jurisdiction="Outra Cidade"))
+    edit_payload(run_dir, lambda data: data["processo"].update(jurisdicao="Outra Cidade"))
     with pytest.raises(InputError):
         run_stage(
             "fill",
-            payload_path=payload,
+            request_path=payload,
             checkpoint_path=checkpoint,
             session=server.session(),
             fresh_sessions=lambda _: nullcontext(server.session()),
@@ -205,13 +205,13 @@ def test_5_a_fill_after_completion_restores_what_was_removed_in_pje(run_dir):
     draft.subjects.clear()  # removed by hand in PJe
     run_stage(
         "fill",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),
     )
     assert draft.subjects == ["11946"]
-    status = run_stage("status-check", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    status = run_stage("status-check", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert status["conclusion"] == "verified"
 
 
@@ -328,7 +328,7 @@ def test_9_a_second_process_on_the_same_run_does_not_start(run_dir):
         with pytest.raises(InputError):
             run_stage(
                 "create-fill",
-                payload_path=payload,
+                request_path=payload,
                 checkpoint_path=checkpoint,
                 session=server.session(),
                 fresh_sessions=lambda _: nullcontext(server.session()),
@@ -401,7 +401,7 @@ def test_12_single_stages_stay_within_their_scope(run_dir):
     payload, checkpoint = paths(run_dir)
     run_stage(
         "create",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),
@@ -411,7 +411,7 @@ def test_12_single_stages_stay_within_their_scope(run_dir):
     [draft] = server.drafts.values()
     run_stage(
         "author",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),
@@ -419,13 +419,13 @@ def test_12_single_stages_stay_within_their_scope(run_dir):
     assert [party["kind"] for party in draft.active] == ["author"] and draft.passive == [] and draft.others == []
     run_stage(
         "main-document",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),
     )
     assert [doc["type"] for doc in draft.documents] == ["Petição inicial"]
-    status = run_stage("status", payload_path=payload, checkpoint_path=checkpoint)
+    status = run_stage("status", request_path=payload, checkpoint_path=checkpoint)
     assert status["state"] != "complete" and status["next"].startswith("resume")
 
 
@@ -437,18 +437,18 @@ def test_13_local_reads_need_only_what_they_read(run_dir, tmp_path):
     payload, checkpoint = paths(run_dir)
     run_stage(
         "create",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),
     )
     options = run_stage("subject-options", checkpoint_path=checkpoint, search="Benefício", session=server.session())
     assert [item["code"] for item in options["results"]] == ["11946", "6101"]
-    classification = run_stage("classification", payload_path=payload, session=server.session())
+    classification = run_stage("classification", request_path=payload, session=server.session())
     assert classification["classOptions"] == 2
     run_stage(
         "fill",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),
@@ -456,7 +456,7 @@ def test_13_local_reads_need_only_what_they_read(run_dir, tmp_path):
     for name in ("peticao.pdf", "laudo.pdf"):
         shutil.move(tmp_path / name, tmp_path / f"moved-{name}")
     before = sorted(path.name for path in (run_dir / "artifacts").rglob("*"))
-    status = run_stage("status", payload_path=payload, checkpoint_path=checkpoint)
+    status = run_stage("status", request_path=payload, checkpoint_path=checkpoint)
     assert set(status["phases"].values()) == {"done"}
     assert sorted(path.name for path in (run_dir / "artifacts").rglob("*")) == before
 
@@ -493,7 +493,7 @@ def test_15_a_pdf_replaced_with_the_same_size_and_time_is_not_reused(run_dir, tm
     with pytest.raises(InputError):
         run_stage(
             "fill",
-            payload_path=payload,
+            request_path=payload,
             checkpoint_path=checkpoint,
             session=server.session(),
             fresh_sessions=lambda _: nullcontext(server.session()),
@@ -507,10 +507,10 @@ def test_a_changed_payload_reruns_only_its_phase(run_dir):
     server = make_server()
     payload, checkpoint = created(run_dir, server)
     writes = len(server.writes())
-    edit_payload(run_dir, lambda data: data["characteristics"].update(claimValue="7.000,00"))
+    edit_payload(run_dir, lambda data: data["processo"].update(valor_causa="7.000,00"))
     run_stage(
         "fill",
-        payload_path=payload,
+        request_path=payload,
         checkpoint_path=checkpoint,
         session=server.session(),
         fresh_sessions=lambda _: nullcontext(server.session()),

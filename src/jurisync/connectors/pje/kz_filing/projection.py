@@ -320,14 +320,14 @@ def plan_from_request(
         injunction=injunction,
         secrecy=secrecy,
         priorities=priorities,
-        register_author=False,
+        register_author=process.get("cadastrar_autor") is True,
         fields=fields,
         confidential=confidential,
         other_parties=people[2:],
         html=html,
     )
     digest = legacy_plan_hash(plan, jurisdiction, judicial_class)
-    return replace(plan, fingerprint=f"kz1:{digest[:24]}")
+    return replace(plan, fingerprint=f"kz1:{digest[:24]}", content_hash=digest)
 
 
 def legacy_plan_hash(plan: KzPlan, jurisdiction: str, judicial_class: str) -> str:

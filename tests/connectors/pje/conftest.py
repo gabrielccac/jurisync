@@ -73,13 +73,9 @@ def store(tmp_path):
         yield store
 
 
-@pytest.fixture
-def run_dir(tmp_path):
-    run = tmp_path / "run-local"
-    run.mkdir()
-    for name in ("peticao.pdf", "laudo.pdf"):
-        (tmp_path / name).write_bytes(pdf(name))
-    payload = {
+def legacy_run_payload(run):
+    tmp_path = run.parent
+    return {
         "portal": "trf5-1g",
         "classification": {
             "area": "DIREITO PREVIDENCIÁRIO",
@@ -98,5 +94,48 @@ def run_dir(tmp_path):
             "supporting": [{"path": str(tmp_path / "laudo.pdf"), "type": "Documento Comprobatório", "number": "1/1"}],
         },
     }
-    (run / "payload.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+@pytest.fixture
+def run_dir(tmp_path, monkeypatch):
+    from jurisync.connectors.pje.filing import projection
+    from jurisync.connectors.pje.filing.migrate import jsf_request
+
+    # The fake portal's classes and TPU names are deliberately invented.
+    real_catalog = projection.catalog_of
+
+    def fake_catalog(portal):
+        catalog = real_catalog(portal)
+        fields = tuple(
+            field.model_copy(
+                update={
+                    "observed_options": None,
+                    "required": field.required and field.id != "processo.segredo_justica_motivo",
+                }
+            )
+            for field in catalog.fields
+        )
+        if portal == "trf5-1g":
+            from jurisync.core.filing.catalog import CatalogField
+
+            fields += (
+                CatalogField(
+                    id="processo.conflito_competencia",
+                    scope="processo",
+                    label="Conflito fictício",
+                    kind="choice",
+                    status="preenche",
+                    depends_on=("processo.classe",),
+                    options=("Câmara Fictícia",),
+                ),
+            )
+
+        return catalog.model_copy(update={"fields": fields, "checks_tpu_subjects": False})
+
+    monkeypatch.setattr(projection, "catalog_of", fake_catalog)
+    run = tmp_path / "run-local"
+    run.mkdir()
+    for name in ("peticao.pdf", "laudo.pdf"):
+        (tmp_path / name).write_bytes(pdf(name))
+    (run / "pedido.json").write_text(json.dumps(jsf_request(legacy_run_payload(run))), encoding="utf-8")
     return run

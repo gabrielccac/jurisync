@@ -100,16 +100,22 @@ def pinned_refs(checkpoint: dict[str, Any]) -> list[ArtifactRef]:
     ]
 
 
-def check_pins(checkpoint: dict[str, Any], plan: DraftPlan, tenant: str) -> None:
+def check_pins(checkpoint: dict[str, Any], plan: DraftPlan, tenant: str, *, check_documents: bool = True) -> None:
     """Refuse, before login, a payload whose portal, tenant or documents differ from what the run pinned."""
     # A key present must hold the plan's portal (``null`` is no portal); only a missing key is an older run's.
     portal_differs = "portal" in checkpoint and checkpoint["portal"] != plan.portal
     if portal_differs or checkpoint.get("tenant") not in (None, tenant):
         raise InputError("Esta execução pertence a outro portal ou escritório; prepare uma nova execução.")
+    classification = checkpoint.get("classificationFingerprint")
+    if classification is not None and classification != plan.fingerprint("create_draft"):
+        raise InputError("A classificação mudou depois que esta execução começou.")
     pinned = checkpoint.get("manifest")
-    if pinned is not None and [(i["role"], i["sha256"], i["size"], i["pages"]) for i in pinned] != [
-        (i["role"], i["sha256"], i["size"], i["pages"]) for i in pinned_manifest(plan)
-    ]:
+    if (
+        check_documents
+        and pinned is not None
+        and [(i["role"], i["sha256"], i["size"], i["pages"]) for i in pinned]
+        != [(i["role"], i["sha256"], i["size"], i["pages"]) for i in pinned_manifest(plan)]
+    ):
         raise InputError("Um documento mudou depois que esta execução começou; prepare uma nova execução.")
 
 

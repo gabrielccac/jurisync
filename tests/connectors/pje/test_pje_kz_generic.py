@@ -114,7 +114,7 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
         assert len(control.get("options", [])) <= 40
     classification = catalog.build_catalog(portal)
     field_ids = catalog.FIELD_IDS | catalog.SECOND_DEGREE_FIELDS if portal == TRT5_SECOND_DEGREE else catalog.FIELD_IDS
-    assert set(field_ids.values()) == {field.id for field in classification.fields}
+    assert set(field_ids.values()) | {"processo.cadastrar_autor"} == {field.id for field in classification.fields}
     assert classification.write_status == "validada"
     assert all(
         field.notes and field.status in {"preenche", "do portal", "bloqueado"} for field in classification.fields

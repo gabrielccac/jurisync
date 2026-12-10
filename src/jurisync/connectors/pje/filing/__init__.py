@@ -21,6 +21,7 @@ from jurisync.connectors.pje.filing.run import (
     main,
     preflight,
     run_stage,
+    validate_local_request,
 )
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
@@ -50,6 +51,7 @@ __all__ = [
     "payload_portal",
     "plan_from_payload",
     "preflight",
+    "validate_local_request",
     "profile_for",
     "review_session",
     "run_stage",

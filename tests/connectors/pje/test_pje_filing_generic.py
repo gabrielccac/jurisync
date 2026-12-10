@@ -110,6 +110,18 @@ def pdfs(tmp_path):
     return tmp_path
 
 
+def _legacy(run_dir):
+    from tests.connectors.pje.conftest import legacy_run_payload
+
+    return legacy_run_payload(run_dir)
+
+
+def _write_request(path, payload):
+    from jurisync.connectors.pje.filing.migrate import jsf_request
+
+    path.write_text(json.dumps(jsf_request(payload)), encoding="utf-8")
+
+
 def test_a_valid_trf5_request_has_no_problem():
     assert check_request(build_catalog("trf5-1g"), REQUEST) == []
     assert generic.request_problems(REQUEST) == []
@@ -206,14 +218,14 @@ def test_priorities_and_lawyers_are_plural():
 
 
 def test_editor_and_confidential_attachment_are_read_from_a_new_session(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     main = payload["documents"]["main"]
     main.pop("path")
     main["editor"] = "<p>Petição fictícia do editor.</p>"
     payload["documents"]["supporting"][0]["confidential"] = True
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
     docs = server.drafts[prepared["draftId"]].documents
     assert docs[0]["editor"] and docs[1]["confidential"]
@@ -228,8 +240,8 @@ def test_editor_and_confidential_attachment_are_read_from_a_new_session(server, 
 
 
 def test_representation_is_checked_against_individual_parties(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     second_cpf, curator_cpf = "22233344400", "33344455500"
     server.people[second_cpf] = pje_draft_fake.Person("SEGUNDA AUTORA FICTÍCIA", second_cpf)
     server.people[curator_cpf] = pje_draft_fake.Person("CURADOR FICTÍCIO", curator_cpf)
@@ -247,8 +259,8 @@ def test_representation_is_checked_against_individual_parties(server, run_dir):
             "target": {"taxId": AUTHOR_CPF, "name": server.people[AUTHOR_CPF].name, "role": "AUTOR"},
         },
     ]
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
     rows = server.drafts[prepared["draftId"]].active
     assert next(row for row in rows if row.get("role") == "CURADOR")["links"] == [AUTHOR_CPF]
@@ -262,8 +274,8 @@ def test_representation_is_checked_against_individual_parties(server, run_dir):
 
 
 def test_social_name_and_reused_lawyer_are_read_again(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     lawyer = payload.pop("attorney")
     cpf = lawyer["cpf"]
     social = "NOME SOCIAL FICTÍCIO"
@@ -286,8 +298,8 @@ def test_social_name_and_reused_lawyer_are_read_again(server, run_dir):
             "sourceProcess": cnj,
         },
     ]
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
     rows = server.drafts[prepared["draftId"]].active
     assert [(row["cpf"], row["links"]) for row in rows if row["kind"] == "attorney"] == [
@@ -301,13 +313,13 @@ def test_social_name_and_reused_lawyer_are_read_again(server, run_dir):
 
 
 def test_existing_address_correspondence_is_updated_and_read_again(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     address = {"cep": "50000-000", "numero": "10", "correspondencia": False}
     server.people[AUTHOR_CPF].addresses.append(address)
     payload["author"]["address"]["correspondencia"] = True
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     run.run_stage("create-fill", **paths)
     assert address["correspondencia"] is True
     assert "act:w_address_update" in server.writes()
@@ -316,14 +328,14 @@ def test_existing_address_correspondence_is_updated_and_read_again(server, run_d
 
 
 def test_conflict_saves_in_informativo_and_status_check_reads_that_tab(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     payload["characteristics"]["flags"] = {
         "processo.conflito_competencia": "Câmara Fictícia",
         "processo.segredo_justica": False,
     }
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
     draft = server.drafts[prepared["draftId"]]
     assert draft.conflict == "Câmara Fictícia"
@@ -355,8 +367,8 @@ def test_private_company_with_required_representation_uses_the_reviewed_option()
 
 @pytest.mark.parametrize("duplicate", [False, True])
 def test_alternative_party_identifications_follow_the_revealed_controls(server, run_dir, duplicate):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     server.people["PASS-FICTICIO"] = pje_draft_fake.Person("ESTRANGEIRA FICTÍCIA", "PASS-FICTICIO")
     server.people["authority-fixture"] = pje_draft_fake.Person("AUTORIDADE FICTÍCIA", "authority-fixture")
     authority = "AUTORIDADE FICTÍCIA"
@@ -413,8 +425,9 @@ def test_alternative_party_identifications_follow_the_revealed_controls(server, 
         payload["people"] = payload["people"][-1:]
         payload["people"][-1]["fields"] = {"parte.endereco_desconhecido": True}
         payload["portal"] = "tjba-2g"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+        payload.pop("attorney")
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
     rows = server.drafts[prepared["draftId"]].passive
     assert [row["name"] for row in rows] == [item["name"] for item in payload["people"]]
@@ -431,8 +444,8 @@ def test_alternative_party_identifications_follow_the_revealed_controls(server, 
 
 
 def test_persists_private_company_other_participant_two_lawyers_and_complement(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     fake_cnpj = "11222333000100"
     participant_cpf = "22233344400"
     second_cpf = "33344455500"
@@ -455,8 +468,8 @@ def test_persists_private_company_other_participant_two_lawyers_and_complement(s
         cidade="Cidade de Teste",
         uf="UF Fictícia",
     )
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
     draft = server.drafts[prepared["draftId"]]
     assert draft.passive[0]["cnpj"] == fake_cnpj
@@ -470,8 +483,8 @@ def test_persists_private_company_other_participant_two_lawyers_and_complement(s
 
 
 def test_global_fields_post_only_supplied_changes_and_lists_are_read_again(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     payload["author"]["fields"] = {
         "parte.data_nascimento": "1970-01-01",
         "parte.nome_social": "Nome Social Fictício",
@@ -480,8 +493,8 @@ def test_global_fields_post_only_supplied_changes_and_lists_are_read_again(serve
         "contato": [{"tipo": "E-mail", "identificacao": "contato@example.test"}],
         "documento_identificacao": [{"tipo": "RG", "numero": "000TESTE", "nome": "Nome Fictício"}],
     }
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     run.run_stage("create-fill", **paths)
     person = server.people[AUTHOR_CPF]
     assert person.profile == {"informarNomeSocial": "on", "nomeSocial": "Nome Social Fictício"}
@@ -498,12 +511,12 @@ def test_global_fields_post_only_supplied_changes_and_lists_are_read_again(serve
 
 
 def test_disabled_address_control_is_reported_without_a_global_save(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     payload["author"]["address"]["uf"] = "Outro Estado Fictício"
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    _write_request(path, payload)
     with pytest.raises(InputError, match=r"parte\.endereco\.uf: bloqueado .*disabled"):
-        run.run_stage("create-fill", payload_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
+        run.run_stage("create-fill", request_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
     assert "act:w_address_save" not in server.writes()
     assert server.people[AUTHOR_CPF].addresses == []
 
@@ -548,16 +561,14 @@ def test_snapshot_checks_class_for_the_selected_jurisdiction_and_checks_document
         prioridades=["Pessoa idosa"],
     )
     request["documentos"][0]["tipo"] = "tipo inventado"
-    problems = generic.request_problems(request)
-    assert [problem.split(":")[0] for problem in problems] == [
-        "processo.classe",
-        "processo.prioridades",
-        "documento.tipo",
-    ]
+    warnings = []
+    problems = generic.request_problems(request, warnings=warnings)
+    assert [problem.split(":")[0] for problem in problems] == ["processo.classe"]
+    assert [warning.split(":")[0] for warning in warnings] == ["processo.prioridades", "documento.tipo"]
     assert "Candidatas:" in problems[0]
     assert problems[0].split("Candidatas: ", 1)[1].count(";") <= 9
-    assert "Pessoa idosa (60+)" in problems[1] and "Pessoa idosa (80+)" in problems[1]
-    assert all("Consulte ao vivo" in problem for problem in problems)
+    assert "Pessoa idosa (60+)" in warnings[0] and "Pessoa idosa (80+)" in warnings[0]
+    assert all("Consulte ao vivo" in item for item in problems + warnings)
     request["processo"].update(jurisdicao="Arapiraca", prioridades=[])
     request["documentos"][0]["tipo"] = "peticao inicial"
     assert generic.request_problems(request) == []
@@ -599,7 +610,7 @@ def test_the_engine_s_own_rule_on_supporting_descriptions_is_reported_before_any
     request = _request()
     request["documentos"][1]["descricao"] = "Procuração assinada"
     problems = generic.request_problems(request)
-    assert len(problems) == 1 and "validação do motor" in problems[0]
+    assert len(problems) == 1 and "documento.descricao" in problems[0]
 
 
 def test_cli_validate_prints_ok_and_problems(tmp_path, capsys):
@@ -632,12 +643,12 @@ def test_cli_options_reads_classification_without_a_draft(server, monkeypatch, c
     [("Cidade", "ambígua"), ("Fict", "inexistente"), ("Vila Inventada", "inexistente")],
 )
 def test_unresolved_classification_lists_candidates_before_any_write(server, run_dir, label, message):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     payload["classification"]["jurisdiction"] = label
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    _write_request(path, payload)
     with pytest.raises(InputError, match=message) as error:
-        run.run_stage("create", payload_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
+        run.run_stage("create", request_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
     assert all(candidate in str(error.value) for candidate in JURISDICTIONS)
     assert server.writes() == [] and not server.drafts
 
@@ -652,14 +663,14 @@ def test_exact_normalized_label_precedes_excerpts_and_ambiguous_errors_list_at_m
 
 
 def test_an_unmatched_subject_is_reported_without_selecting_another(server, run_dir):
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     offered = payload["subjects"][0]["code"]
     payload["subjects"][0]["code"] = "99999999"
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    _write_request(path, payload)
 
     with pytest.raises(InputError, match="linha selecionável com o código 99999999") as error:
-        run.run_stage("create-fill", payload_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
+        run.run_stage("create-fill", request_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
 
     # The agent gets the selectable rows to choose from, and resumes the same draft.
     assert f"Linhas selecionáveis: {offered} " in str(error.value)
@@ -668,15 +679,15 @@ def test_an_unmatched_subject_is_reported_without_selecting_another(server, run_
 
 def test_unique_labels_are_written_and_checked_and_options_reads_the_bound_draft(server, run_dir, monkeypatch, capsys):
     monkeypatch.setattr(run, "prepare_cli", lambda: None)
-    path = run_dir / "payload.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     payload["classification"].update(jurisdiction="ficticia", judicialClass="procedimento do juizado especial civel")
     payload["characteristics"]["priority"] = "pessoa com deficiencia"
     payload["otherParticipants"][0]["role"] = "Fiscal"
     payload["documents"]["main"]["type"] = "Petição"
     payload["documents"]["supporting"][0]["type"] = "Comprobatório"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    _write_request(path, payload)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     result = run.run_stage("create-fill", **paths)
     draft = server.drafts[result["draftId"]]
     assert draft.classification["jurisdiction"] == JURISDICTIONS[0]
@@ -720,7 +731,7 @@ def test_cli_options_caps_json_and_reports_the_next_offset(monkeypatch, capsys):
 
 def test_cli_subject_options_lists_only_selectable_rows_and_uses_the_portal_page(server, run_dir, monkeypatch, capsys):
     monkeypatch.setattr(run, "prepare_cli", lambda: None)
-    paths = {"payload_path": str(run_dir / "payload.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    paths = {"request_path": str(run_dir / "pedido.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
     run.run_stage("create-fill", **paths)
     server.subjects.update(
         {
@@ -751,10 +762,10 @@ def test_cli_subject_options_lists_only_selectable_rows_and_uses_the_portal_page
     }
     assert server.writes() == writes
 
-    payload_path = run_dir / "payload.json"
-    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    payload_path = run_dir / "pedido.json"
+    payload = _legacy(run_dir)
     payload["subjects"].append({"search": second["busca"], "code": "90002", "name": "Segundo"})
-    payload_path.write_text(json.dumps(payload), encoding="utf-8")
+    _write_request(payload_path, payload)
     run.run_stage("subject", **paths)
     assert server.drafts["9001"].subjects == ["11946", "90002"]
 
@@ -780,10 +791,13 @@ def test_cli_writes_the_payload_and_runs_the_stage_of_the_run(pdfs, monkeypatch,
     request.write_text(json.dumps(REQUEST, ensure_ascii=False), encoding="utf-8")
     run_dir = pdfs / "run"
     assert generic.main([command, "--request", str(request), "--run", str(run_dir)]) == 0
-    payload_path = run_dir / "payload.json"
-    assert json.loads(payload_path.read_text(encoding="utf-8")) == generic.to_payload(REQUEST, pdfs)
+    payload_path = run_dir / "pedido.json"
+    expected = _request()
+    for item in expected["documentos"]:
+        item["arquivo"] = str((pdfs / item["arquivo"]).resolve())
+    assert json.loads(payload_path.read_text(encoding="utf-8")) == expected
     assert calls == [
-        ((stage,), {"payload_path": str(payload_path), "checkpoint_path": str(run_dir / "checkpoint.json")})
+        ((stage,), {"request_path": str(payload_path), "checkpoint_path": str(run_dir / "checkpoint.json")})
     ]
     assert json.loads(capsys.readouterr().out) == {"draftId": "1"}
 

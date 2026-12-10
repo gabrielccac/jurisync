@@ -39,8 +39,8 @@ def test_a_local_run_creates_fills_checks_and_deletes_through_the_adapter(run_di
     monkeypatch.setattr(run, "new_login", login)
     ticks = count(0, 2_000_000)
     monkeypatch.setattr(timeline, "perf_counter_ns", lambda: next(ticks))
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
-    result = run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    payload, checkpoint = str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
+    result = run_stage("create-fill", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert result["completed"] == sorted(
         ("create_draft", "subjects", "parties", "characteristics", "documents", "verify")
     )
@@ -69,16 +69,16 @@ def test_a_local_run_creates_fills_checks_and_deletes_through_the_adapter(run_di
     total_requests = len(auth_requests) + len(server.requests)
     assert sum(entry["http_requests"] for entry in timings) == total_requests
 
-    again = run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    again = run_stage("fill", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert again["draftId"] == "9001" and server.created == 1
     combined = timeline.StepTimeline(run_dir / "filing-steps.json", None).timings
     assert combined[: len(timings)] == timings
     assert sum(entry["http_requests"] for entry in combined) == len(auth_requests) + len(server.requests)
 
-    status = run_stage("status-check", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    status = run_stage("status-check", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert status["conclusion"] == "verified" and status["next"] is None
     assert status["pje"]["documents"]["ok"] == ["doc-01", "doc-02"]
-    local = run_stage("status", payload_path=payload, checkpoint_path=checkpoint)
+    local = run_stage("status", request_path=payload, checkpoint_path=checkpoint)
     assert set(local["phases"].values()) == {"done"}
 
     found = run_stage("pending-search", cpf=AUTHOR_CPF, session=server.session())
@@ -97,17 +97,17 @@ def test_a_local_run_creates_fills_checks_and_deletes_through_the_adapter(run_di
 def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
     server = make_server()
     server.fault("act:w_incluir", "lose_after")
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    payload, checkpoint = str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
     with pytest.raises(CreationAmbiguous, match="não respondeu") as raised:  # said at once, never "try again"
-        run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+        run_stage("create-fill", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert raised.value.code == "filing_creation_ambiguous" and not raised.value.retryable
     saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
     assert saved["creating"] is True and "draftId" not in saved
     failed = timeline.StepTimeline(run_dir / "filing-steps.json", None).timings[-1]
     assert (failed["phase"], failed["status"], failed["http_requests"]) == ("create_draft", "failed", 1)
     with pytest.raises(Exception, match="nova execução|ficou sem resposta|já tem"):
-        run_stage("fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
-    status = run_stage("status", payload_path=payload, checkpoint_path=checkpoint)
+        run_stage("fill", request_path=payload, checkpoint_path=checkpoint, session=server.session())
+    status = run_stage("status", request_path=payload, checkpoint_path=checkpoint)
     assert status["creationAmbiguous"] is True and status["next"].startswith("needsHuman")
     assert server.created == 1
 
@@ -115,10 +115,10 @@ def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
 @pytest.mark.parametrize("portal", ["trf5-1g", "trf1-1g"])
 def test_creation_reuses_tabs_only_after_reading_the_last_save(run_dir, monkeypatch, portal):
     server = make_server(portals.pje(portal))
-    payload = run_dir / "payload.json"
+    payload = run_dir / "pedido.json"
     data = json.loads(payload.read_text(encoding="utf-8"))
     data["portal"] = portal
-    data["characteristics"]["flags"] = {"processo.segredo_justica": True}
+    data["processo"]["segredo_justica"] = True
     payload.write_text(json.dumps(data), encoding="utf-8")
     reads = {}
     original = FakeSession.r_tab
@@ -129,7 +129,7 @@ def test_creation_reuses_tabs_only_after_reading_the_last_save(run_dir, monkeypa
         return original(self, url, fields, files, action)
 
     monkeypatch.setattr(FakeSession, "r_tab", track_tab)
-    paths = {"payload_path": str(payload), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    paths = {"request_path": str(payload), "checkpoint_path": str(run_dir / "checkpoint.json")}
     run_stage("create-fill", **paths, session=server.session())
 
     def indices(prefix):
@@ -157,7 +157,7 @@ def test_creation_rechecks_author_address_after_the_last_party_write(run_dir, se
         return answer
 
     monkeypatch.setattr(FakeSession, "w_body_insert", clears_address)
-    paths = {"payload_path": str(run_dir / "payload.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    paths = {"request_path": str(run_dir / "pedido.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
     with pytest.raises(FilingNeedsHuman, match="não confere"):
         run_stage("create-fill", **paths, session=server.session())
     assert run_stage("status", **paths)["phases"]["verify"] != "done"

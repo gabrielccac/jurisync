@@ -8,24 +8,53 @@
   ],
   "uncertainType": "Outros Documentos",
   "defaults": {
-    "attorney": {
-      "cpfEnv": ["VICTOR_PJE_GRAZIELE_CPF", "VICTOR_PJE_ATTORNEY_CPF"],
-      "name": "GRAZIELE ALVES DA SILVA",
-      "oabNumber": "48647",
-      "oabState": "PE"
+    "representante": {
+      "tipo": "ADVOGADO",
+      "cpfEnv": [
+        "VICTOR_PJE_GRAZIELE_CPF",
+        "VICTOR_PJE_ATTORNEY_CPF"
+      ],
+      "nome": "GRAZIELE ALVES DA SILVA",
+      "oab_numero": "48647",
+      "oab_uf": "PE"
     },
-    "passive": {"search": "inss", "cnpj": "29979036000140", "name": "INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS"},
-    "otherParticipants": [
-      {"role": "ÓRGÃO DE CUMPRIMENTO", "search": "ceab", "cnpj": "29979036001465", "name": "CEAB-DJ INSS"},
+    "processo": {
+      "materia": "DIREITO PREVIDENCIÁRIO",
+      "justica_gratuita": true,
+      "tutela_liminar": false,
+      "prioridades": [
+        "Juízo 100% Digital"
+      ]
+    },
+    "partes": [
       {
-        "role": "FISCAL DA LEI",
-        "search": "ministério público",
+        "polo": "passivo",
+        "tipo_pessoa": "Jurídica",
+        "orgao_publico": true,
+        "nome": "INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS",
+        "orgao_publico_nome": "inss",
+        "cnpj": "29979036000140"
+      },
+      {
+        "polo": "outros",
+        "tipo_pessoa": "Jurídica",
+        "orgao_publico": true,
+        "nome": "CEAB-DJ INSS",
+        "orgao_publico_nome": "ceab",
+        "cnpj": "29979036001465",
+        "papel": "ÓRGÃO DE CUMPRIMENTO"
+      },
+      {
+        "polo": "outros",
+        "tipo_pessoa": "Jurídica",
+        "orgao_publico": true,
+        "nome": "MINISTERIO PUBLICO DA UNIAO",
+        "orgao_publico_nome": "ministério público",
         "cnpj": "26989715005414",
-        "name": "MINISTERIO PUBLICO DA UNIAO",
+        "papel": "FISCAL DA LEI",
         "when": "fiscalDaLei"
       }
-    ],
-    "characteristics": {"legalAid": true, "injunction": false, "priority": "Juízo 100% Digital"}
+    ]
   },
   "references": {
     "subjects": "skills/victor-pje-filing/references/subjects.md",

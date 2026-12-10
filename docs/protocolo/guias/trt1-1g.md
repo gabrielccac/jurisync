@@ -34,7 +34,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (API do TRT1 1º grau e módulo de autuação do pjekz (10/12/2026), bundle main.919ecb0e46f02ed7.js com os módulos 3576.f7fd61a71eb863f4.js e 9688.eabf586f0c3b483e.js idênticos aos do TRT5). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jt-kz`. Campos: 99 (84 preenche e confere, 6 do portal, somente leitura, 9 bloqueado).
+Família: `pje-jt-kz`. Campos: 100 (85 preenche e confere, 6 do portal, somente leitura, 9 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -140,6 +140,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.prioridades` | Prioridades processuais | multi_choice (lista) |  |  | Acidente de Trabalho; Aprendizado; Assédio Moral ou Sexual; Discriminação; Falência ou Recuperação Judicial; Gestante; Idoso; Idoso acima de 80 Anos; Lactante; Pagamento de Salário; Pessoa com Deficiência; Pessoa com Doença Grave; Pessoa com transtorno do espectro autista (TEA); Pessoa em Situação de Rua; Puérpera; Trabalho Escravo; Trabalho Infantil; Violência no Trabalho, consulte `kz_filing options --portal trt1-1g` | preenche e confere: POST e GET de prioridades do rascunho. O padrão é a parte ativa. |
 | `processo.prioridade_parte` | Pessoa beneficiária da prioridade | lookup |  | `processo.prioridades` |  | preenche e confere: `POST /processos/id/{draft}/prioridades/`, releitura em `GET /processos/id/{draft}/prioridades`, caminho `idPessoa`. Informe o nome da parte beneficiária ou use ativo/passivo para a primeira parte do polo. |
 | `processo.prioridade_deficiencias` | Deficiências para a prioridade | multi_choice |  | `processo.prioridades` | F; V; O; L; I; A; B; C; D | preenche e confere: Códigos do enum do bundle, gravados e relidos em /pessoas/fisicas/{person}/deficiencias/codigos. |
+| `processo.cadastrar_autor` | Cadastrar autor ausente | boolean |  |  |  | preenche e confere: Autoriza cadastrar o autor por CPF quando não consta no PJe-JT. O cadastro é relido antes do vínculo. |
 
 ## Partes
 

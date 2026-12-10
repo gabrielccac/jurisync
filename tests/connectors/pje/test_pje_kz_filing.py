@@ -44,9 +44,32 @@ def files(tmp_path):
     return tmp_path
 
 
-def write_payload(folder, **changes):
-    path = folder / "payload.json"
-    path.write_text(json.dumps(payload(**changes), ensure_ascii=False), encoding="utf-8")
+def write_request(folder, **changes):
+    data = payload(**changes)
+    names = {"14010": "Indenização por Dano Moral", "13875": "Adicional de Insalubridade"}
+    process = {
+        "jurisdicao": data["jurisdicao"],
+        "classe": data["classe"],
+        "assuntos": [{"codigo": code, "nome": names[code], "busca": code} for code in data["assuntos"]],
+        "valor_causa": data["valorCausa"],
+        "justica_gratuita": data["justicaGratuita"],
+        "cadastrar_autor": True,
+    }
+    main, *supporting = (data["documentos"]["principal"], *data["documentos"]["anexos"])
+    request = {
+        "portal": data["portal"],
+        "processo": process,
+        "partes": [{"polo": "ativo", **data["autor"]}, {"polo": "passivo", **data["reu"]}],
+        "documentos": [
+            {"principal": True, "arquivo": main["arquivo"], "descricao": main.get("titulo", "Petição Inicial")},
+            *[
+                {"arquivo": doc["arquivo"], "tipo": str(doc.get("tipo") or ""), "descricao": doc.get("titulo")}
+                for doc in supporting
+            ],
+        ],
+    }
+    path = folder / "pedido.json"
+    path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
     return str(path)
 
 
@@ -65,7 +88,7 @@ def login_of(portal):
 def test_create_fill_prepares_the_whole_draft_and_never_files(files):
     portal = FakeKz()
     login = login_of(portal)
-    result = kz_run.create_fill(write_payload(files), str(files / "run"), login=login)
+    result = kz_run.create_fill(write_request(files), str(files / "run"), login=login)
 
     assert result["draftId"] == str(DRAFT_ID) and result["problems"] == []
     assert all(result["checks"].values())
@@ -100,19 +123,19 @@ def test_create_fill_prepares_the_whole_draft_and_never_files(files):
 
 def test_a_second_run_resumes_without_writing_again(files):
     portal = FakeKz()
-    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     writes = len(portal.writes())
-    result = kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    result = kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     assert result["problems"] == [] and len(portal.writes()) == writes
 
 
 def test_phases_reopened_after_a_failure_skip_what_the_draft_already_has(files):
     portal = FakeKz(fail={"POST /documentos/$": 500})
     with pytest.raises(Exception):  # noqa: B017 - the portal's 5xx, retryable
-        kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+        kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     checkpoint = json.loads((files / "run" / "checkpoint.json").read_text(encoding="utf-8"))
     assert checkpoint["status"] == "failed" and "documents" not in checkpoint["completed"]
-    result = kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    result = kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     draft = portal.drafts[DRAFT_ID]
     assert result["problems"] == []
     assert len(draft["documents"]) == 1 and len(portal.drafts) == 1  # the petition was not saved twice
@@ -120,7 +143,7 @@ def test_phases_reopened_after_a_failure_skip_what_the_draft_already_has(files):
 
 def test_pje_adding_the_lawyer_by_itself_is_kept(files):
     portal = FakeKz(auto_lawyer=True)
-    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     assert not any(path.endswith("porParteAdvogados") for _, path in portal.writes())
 
 
@@ -128,13 +151,13 @@ def test_a_name_that_differs_from_the_cpf_register_stops_before_the_party(files)
     portal = FakeKz()
     changed = payload()["autor"] | {"nome": "Outra Pessoa Inventada"}
     with pytest.raises(FilingNeedsHuman):
-        kz_run.create_fill(write_payload(files, autor=changed), str(files / "run"), login=login_of(portal))
+        kz_run.create_fill(write_request(files, autor=changed), str(files / "run"), login=login_of(portal))
     assert portal.drafts[DRAFT_ID]["parties"]["ATIVO"] == []
 
 
 def test_an_unregistered_cpf_is_registered_from_the_receita_as_the_app_does(files):
     portal = FakeKz(author_registered=False)
-    result = kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    result = kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     assert result["problems"] == []
     assert ("POST", "/pje-comum-api/api/pessoas/fisicas") in portal.writes()
 
@@ -142,24 +165,24 @@ def test_an_unregistered_cpf_is_registered_from_the_receita_as_the_app_does(file
 def test_an_unanswered_creation_is_ambiguous_and_never_repeated(files):
     portal = FakeKz(fail={"POST dadosiniciaisautuacao": 502})
     with pytest.raises(CreationAmbiguous):
-        kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+        kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     with pytest.raises(CreationAmbiguous):
-        kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+        kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     assert [path for _, path in portal.writes()].count("/pje-comum-api/api/processos/dadosiniciaisautuacao/") == 1
 
 
 def test_an_expired_token_is_renewed_and_the_call_repeated_once(files):
     portal = FakeKz(fail={"POST assuntos/$": 401})
-    result = kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    result = kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     assert result["problems"] == []
     assert any(path == "/pje-seguranca/api/token/refresh" for _, path, _, _ in portal.calls)
 
 
 def test_a_changed_payload_is_refused_on_the_same_run(files):
     portal = FakeKz()
-    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     with pytest.raises(InputError):
-        kz_run.create_fill(write_payload(files, valorCausa="20.000,00"), str(files / "run"), login=login_of(portal))
+        kz_run.create_fill(write_request(files, valorCausa="20.000,00"), str(files / "run"), login=login_of(portal))
 
 
 def test_an_attachment_type_the_autuacao_does_not_take_is_refused_before_it_is_sent(files):
@@ -167,23 +190,23 @@ def test_an_attachment_type_the_autuacao_does_not_take_is_refused_before_it_is_s
     anexos = [{"arquivo": "procuracao.pdf", "titulo": "Sentença", "tipo": 7}]
     documents = {"principal": {"arquivo": "peticao.pdf", "titulo": "Petição Inicial"}, "anexos": anexos}
     with pytest.raises(InputError):
-        kz_run.create_fill(write_payload(files, documentos=documents), str(files / "run"), login=login_of(portal))
+        kz_run.create_fill(write_request(files, documentos=documents), str(files / "run"), login=login_of(portal))
     assert portal.drafts[DRAFT_ID]["documents"] == []
 
 
 def test_verify_reports_what_differs(files):
     portal = FakeKz()
-    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     portal.drafts[DRAFT_ID]["process"]["valorDaCausa"] = 1.0
     portal.drafts[DRAFT_ID]["parties"]["ATIVO"][0]["representantes"] = []
-    report = kz_run.verify(write_payload(files), str(files / "run"), login=login_of(portal))
+    report = kz_run.verify(write_request(files), str(files / "run"), login=login_of(portal))
     assert report["problems"] == ["advogado", "valor_causa"]
     assert json.loads((files / "run" / "report.json").read_text(encoding="utf-8"))["problems"] == report["problems"]
 
 
 def test_delete_removes_the_runs_draft_and_confirms(files):
     portal = FakeKz()
-    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     result = kz_run.delete(str(files / "run"), None, None, login=login_of(portal))
     assert result == {"draftId": str(DRAFT_ID), "deleted": True, "wasListed": True}
     removal = [body for method, path, body, _ in portal.calls if method == "PATCH"]
@@ -195,7 +218,7 @@ def test_delete_removes_the_runs_draft_and_confirms(files):
 @pytest.mark.parametrize("signed", [False, True])
 def test_delete_cleans_draft_documents_only_when_unsigned(files, signed):
     portal = FakeKz(draft_requires_document_cleanup=True)
-    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     portal.drafts[DRAFT_ID]["documents"][0]["assinado"] = signed
     start = len(portal.writes())
     if signed:
@@ -210,7 +233,7 @@ def test_delete_cleans_draft_documents_only_when_unsigned(files, signed):
 
 def test_delete_refuses_another_portal_and_a_foreign_draft_id(files):
     portal = FakeKz()
-    kz_run.create_fill(write_payload(files), str(files / "run"), login=login_of(portal))
+    kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     with pytest.raises(InputError):
         kz_run.delete(None, "123", "trt2-1g", login=login_of(portal))
     with pytest.raises(InputError, match="--portal"):
@@ -238,7 +261,7 @@ def test_payload_errors_are_refused_before_any_login(files, changes):
         raise AssertionError("no login for an invalid payload")
 
     with pytest.raises(InputError):
-        kz_run.create_fill(write_payload(files, **changes), str(files / "run"), login=login)
+        kz_run.create_fill(write_request(files, **changes), str(files / "run"), login=login)
 
 
 def test_options_lists_what_a_payload_needs(files):

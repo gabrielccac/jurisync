@@ -11,8 +11,9 @@ BASE = {
     "portal": "trf5-1g",
     "folderPatterns": ["PROTOCOLAR$"],
     "defaults": {
-        "attorney": {"cpfEnv": ["OFFICE_ATTORNEY_CPF"], "name": "A", "oabNumber": "1", "oabState": "PE"},
-        "passive": {"search": "x", "cnpj": "1", "name": "X"},
+        "representante": {"cpfEnv": ["OFFICE_ATTORNEY_CPF"], "name": "A", "oabNumber": "1", "oabState": "PE"},
+        "processo": {},
+        "partes": [{"polo": "passivo", "cnpj": "11222333000100", "nome": "ENTE FICTÍCIO"}],
     },
 }
 
@@ -32,11 +33,11 @@ class ProfileTests(unittest.TestCase):
     def test_victors_profile_loads_and_keeps_the_attorney_cpf_out_of_the_file(self):
         profile = load_profile("victor")
         self.assertIn("victor", profile_names())
-        self.assertNotIn("cpf", profile.defaults_template["attorney"])
+        self.assertNotIn("cpf", profile.defaults_template["representante"])
         with mock.patch.dict(os.environ, {"VICTOR_PJE_GRAZIELE_CPF": "11122233344"}):
-            self.assertEqual(profile.defaults()["attorney"]["cpf"], "11122233344")
+            self.assertEqual(profile.defaults()["representante"]["cpf"], "11122233344")
         with mock.patch.dict(os.environ, {"VICTOR_PJE_GRAZIELE_CPF": "", "VICTOR_PJE_ATTORNEY_CPF": ""}):
-            self.assertEqual(profile.defaults()["attorney"]["cpf"], "")
+            self.assertEqual(profile.defaults()["representante"]["cpf"], "")
 
     def test_any_customer_folder_with_a_profile_file_is_available(self):
         self.profiles_dir()
@@ -48,8 +49,8 @@ class ProfileTests(unittest.TestCase):
         self.profiles_dir(folderPatterns=["("])
         with self.assertRaises(Exception):
             load_profile("office")
-        self.profiles_dir(defaults={"attorney": {}})
-        with self.assertRaisesRegex(ValueError, "defaults.passive"):
+        self.profiles_dir(defaults={"representante": {}})
+        with self.assertRaisesRegex(ValueError, "defaults.processo"):
             load_profile("office")
         with self.assertRaisesRegex(ValueError, "lowercase"):
             load_profile("../etc")

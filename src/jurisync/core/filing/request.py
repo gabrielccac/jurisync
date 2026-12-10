@@ -23,7 +23,7 @@ refuses, with the reason, what a partial field does not cover.
 import json
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from datetime import date
 from difflib import SequenceMatcher
 from functools import cache
@@ -309,7 +309,12 @@ def _choice_diagnostic(field: CatalogField, value: str, options: tuple[str, ...]
 
 
 def _check_observed_options(
-    catalog: PortalCatalog, request: FilingRequest, max_age: int, problems: list[str], warnings: list[str]
+    catalog: PortalCatalog,
+    request: FilingRequest,
+    max_age: int,
+    problems: list[str],
+    warnings: list[str],
+    advisory_options: Set[str],
 ) -> None:
     """Resolve process dependencies with the same exact-first rule the portal's selectors use."""
     labels: dict[str, str] = {}
@@ -350,7 +355,9 @@ def _check_observed_options(
             if len(matches) == 1:
                 labels[field.id] = options[matches[0]]
             else:
-                (warnings if stale else problems).append(_choice_diagnostic(field, value, options, matches))
+                (warnings if stale or field.id in advisory_options else problems).append(
+                    _choice_diagnostic(field, value, options, matches)
+                )
 
 
 @cache
@@ -394,6 +401,7 @@ def check_request(
     *,
     warnings: list[str] | None = None,
     max_option_age_days: int = DEFAULT_OPTION_AGE_DAYS,
+    advisory_options: Set[str] = frozenset(),
 ) -> list[str]:
     """Every problem of ``request`` (a ``FilingRequest`` or its JSON) against ``catalog``, in pt-BR; empty when the
     request only uses fields this portal has, in their format, and the Jurisync fills each of them. A supplied
@@ -426,7 +434,7 @@ def check_request(
     for index, party in enumerate(parsed.partes):
         _check_party(catalog, index, party, problems)
     _check_documents(catalog, parsed.documentos, problems)
-    _check_observed_options(catalog, parsed, max_option_age_days, problems, warnings)
+    _check_observed_options(catalog, parsed, max_option_age_days, problems, warnings, advisory_options)
     _check_subjects(catalog, parsed.processo.get("assuntos"), problems)
     return problems
 

@@ -155,7 +155,19 @@ class BackgroundFillTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp, "run1")
             run_dir.mkdir()
-            run_dir.joinpath("payload.json").write_text(json.dumps(PAYLOAD), encoding="utf-8")
+            from jurisync.connectors.pje.filing.migrate import jsf_request
+
+            request = jsf_request(PAYLOAD)
+            request["processo"]["assuntos"] = [
+                {"busca": "Assistencial", "codigo": "11946", "nome": "Pessoa com Deficiência"}
+            ]
+            request["processo"].update(
+                materia="DIREITO ASSISTENCIAL",
+                jurisdicao="PE / Petrolina",
+                classe="PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
+                valor_causa="5.000,00",
+            )
+            run_dir.joinpath("pedido.json").write_text(json.dumps(request), encoding="utf-8")
             env = {"JURISYNC_FILING_DIR": tmp, "PJE_ALLOW_DRAFT_WRITES": "true"}
             with (
                 mock.patch.dict(os.environ, env),
@@ -206,9 +218,10 @@ class BackgroundFillTests(unittest.TestCase):
                 credentials.scope("office-a", {"PJE_ALLOW_DRAFT_WRITES": "true"}),
                 mock.patch.object(server, "_fill_job", job),
                 mock.patch.object(server, "draft_paths") as paths,
-                mock.patch.object(server.filing, "validate_fill_payload"),
+                mock.patch.object(server.filing, "validate_local_request"),
+                mock.patch.object(server.filing, "preflight"),
             ):
-                payload = Path(tmp) / "payload.json"
+                payload = Path(tmp) / "pedido.json"
                 payload.write_text("{}", encoding="utf-8")
                 paths.return_value = (payload, Path(tmp) / "checkpoint.json")
                 server._start_fill("run-ctx", "create-fill")

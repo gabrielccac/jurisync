@@ -135,7 +135,7 @@ def test_tjba_observations_classify_the_fields_without_overriding_the_portal_gua
     )
     assert problems == [f"portal: {unvalidated.write_problem()}"]
     with pytest.raises(InputError, match="Escrita não validada"):
-        run.payload_portal({"portal": portal})
+        run._request_portal({"portal": portal})
     with pytest.raises(NotSupported, match="Escrita não validada"):
         run.flow_portal(portal)
 

@@ -18,7 +18,7 @@ from jurisync.workflows.filing.classify import (
 from jurisync.workflows.filing.prepare import (
     _stage_upload,
     apply_supporting_fallback,
-    build_payload,
+    build_request,
     finalize_review,
     prepare_folder,
     upload_filename,
@@ -28,11 +28,14 @@ from tests.portability import assert_mode
 
 PROFILE = load_profile("victor")
 FACTS = {
-    "authorCpf": "12345678909",
-    "author": {"name": "EXAMPLE"},
-    "classification": {"jurisdiction": "PE / Petrolina", "judicialClass": "CLASS"},
-    "subject": {"search": "TEST", "code": "1", "name": "TEST"},
-    "characteristics": {"claimValue": "5.000,00"},
+    "processo": {
+        "materia": "DIREITO ASSISTENCIAL",
+        "jurisdicao": "PE / Petrolina",
+        "classe": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
+        "assuntos": [{"busca": "Assistencial", "codigo": "11946", "nome": "Pessoa com Deficiência"}],
+        "valor_causa": "5.000,00",
+    },
+    "partes": [{"polo": "ativo", "cpf": "12345678909", "nome": "PESSOA FICTÍCIA"}],
     "fiscalDaLei": False,
 }
 
@@ -193,20 +196,18 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual(apply_supporting_fallback(main), main)
 
     def test_defaults_merge_only_with_explicit_case_facts(self):
-        payload = build_payload(
-            FACTS, {"main": {"path": "/tmp/test.pdf", "type": "Petição inicial"}, "supporting": []}, PROFILE.defaults()
-        )
-        self.assertEqual(payload["attorney"]["name"], "GRAZIELE ALVES DA SILVA")
-        self.assertTrue(payload["characteristics"]["legalAid"])
-        self.assertEqual(payload["characteristics"]["claimValue"], "5.000,00")
-        self.assertEqual(payload["classification"]["jurisdiction"], "PE / Petrolina")
-        with self.assertRaisesRegex(ValueError, "claimValue"):
-            build_payload({**FACTS, "characteristics": {"claimValue": "0"}}, {}, PROFILE.defaults())
+        request = build_request(FACTS, [], PROFILE.defaults())
+        self.assertTrue(request["partes"][0]["representantes"][0]["cpf"])
+        self.assertTrue(request["processo"]["justica_gratuita"])
+        self.assertEqual(request["processo"]["valor_causa"], "5.000,00")
+        self.assertEqual(request["processo"]["jurisdicao"], "PE / Petrolina")
+        with self.assertRaisesRegex(ValueError, "valor_causa"):
+            build_request({**FACTS, "processo": {**FACTS["processo"], "valor_causa": "0"}}, [], PROFILE.defaults())
 
     def test_fiscal_da_lei_is_conditional_and_ceab_is_fixed(self):
         def bodies(facts):
-            payload = build_payload(facts, {}, PROFILE.defaults())
-            return [(body["role"], "when" in body) for body in payload["otherParticipants"]]
+            payload = build_request(facts, [], PROFILE.defaults())
+            return [(body["papel"], "when" in body) for body in payload["partes"] if body["polo"] == "outros"]
 
         self.assertEqual(bodies(FACTS), [("ÓRGÃO DE CUMPRIMENTO", False)])
         self.assertEqual(
@@ -215,7 +216,7 @@ class PayloadTest(unittest.TestCase):
         )
         missing = {key: value for key, value in FACTS.items() if key != "fiscalDaLei"}
         with self.assertRaisesRegex(ValueError, "fiscalDaLei"):
-            build_payload(missing, {}, PROFILE.defaults())
+            build_request(missing, [], PROFILE.defaults())
 
     def test_review_finalizer_requires_resolution_and_verifies_pdf_contents(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -259,13 +260,13 @@ class PayloadTest(unittest.TestCase):
             choice = {"file:0": {"role": "main", "type": "Petição inicial"}}
             result = finalize_review(report, FACTS, choice, profile=PROFILE)
             self.assertTrue(result["ready"])
-            documents = json.loads(Path(result["payloadPath"]).read_text(encoding="utf-8"))["documents"]
-            self.assertEqual(documents["main"]["path"], str(petition))
+            documents = json.loads(Path(result["pedidoPath"]).read_text(encoding="utf-8"))["documentos"]
+            self.assertEqual(documents[0]["arquivo"], str(petition))
             self.assertEqual(
-                documents["supporting"],
-                [{"path": str(supporting), "type": "Outros Documentos", "description": "supporting"}],
+                documents[1:],
+                [{"arquivo": str(supporting), "tipo": "Outros Documentos", "descricao": "supporting"}],
             )
-            assert_mode(self, Path(result["payloadPath"]), 0o600)
+            assert_mode(self, Path(result["pedidoPath"]), 0o600)
             petition.write_bytes(b"%PDF-1.4\nchanged")
             with self.assertRaisesRegex(ValueError, "Document changed"):
                 finalize_review(report, FACTS, choice, profile=PROFILE)
@@ -327,7 +328,7 @@ class RunFolder(unittest.TestCase):
             self.addCleanup(directory.cleanup)
             setattr(self, holder, Path(directory.name))
         self.write({"PETIÇÃO INICIAL.pdf": b"%PDF-1.4\npetition", "0-PA.pdf": b"%PDF-1.4\nadministrative"})
-        self.payload = self.out / "payload.json"
+        self.payload = self.out / "pedido.json"
 
     def write(self, files):
         for name, content in files.items():
@@ -342,9 +343,9 @@ class StalePayloadTest(RunFolder):
     def test_a_second_prepare_with_review_items_removes_the_earlier_payload(self):
         self.assertTrue(self.prepare()["ready"])
         self.assertTrue(self.payload.exists())
-        second = self.prepare({**FACTS, "authorCpf": ""})
+        second = self.prepare({**FACTS, "partes": [{**FACTS["partes"][0], "cpf": ""}]})
         self.assertFalse(second["ready"])
-        self.assertIsNone(second["payloadPath"])
+        self.assertIsNone(second["pedidoPath"])
         self.assertFalse(self.payload.exists())
 
     def test_a_prepare_that_raises_leaves_no_payload_and_no_review_from_the_earlier_run(self):
@@ -360,15 +361,15 @@ class StalePayloadTest(RunFolder):
         with candidates():
             self.assertTrue(finalize_review(review, FACTS, profile=PROFILE)["ready"])
             self.assertTrue(self.payload.exists())
-            with self.assertRaisesRegex(ValueError, "authorCpf"):
-                finalize_review(review, {**FACTS, "authorCpf": ""}, profile=PROFILE)
+            with self.assertRaisesRegex(ValueError, "parte.cpf"):
+                finalize_review(review, {**FACTS, "partes": [{**FACTS["partes"][0], "cpf": ""}]}, profile=PROFILE)
         self.assertFalse(self.payload.exists())
 
     def test_the_payload_is_written_whole_and_private(self):
         self.prepare()
         assert_mode(self, self.payload, 0o600)
-        self.assertEqual(json.loads(self.payload.read_text(encoding="utf-8"))["authorCpf"], "12345678909")
-        self.assertEqual(sorted(path.name for path in self.out.glob("*.json*")), ["payload.json", "review.json"])
+        self.assertEqual(json.loads(self.payload.read_text(encoding="utf-8"))["partes"][0]["cpf"], "12345678909")
+        self.assertEqual(sorted(path.name for path in self.out.glob("*.json*")), ["pedido.json", "review.json"])
 
 
 class OverrideTest(RunFolder):
@@ -390,11 +391,11 @@ class OverrideTest(RunFolder):
         with self.assertRaisesRegex(ValueError, "not in the review"):
             self.finalize({"nope:9": {"role": "skip"}})
         self.finalize({supporting["id"]: {"role": "supporting", "type": "Planilha"}})
-        documents = json.loads(self.payload.read_text(encoding="utf-8"))["documents"]
-        self.assertEqual(documents["supporting"][0]["type"], "Planilha")
-        self.assertEqual(documents["supporting"][0]["path"], supporting["path"])
+        documents = json.loads(self.payload.read_text(encoding="utf-8"))["documentos"]
+        self.assertEqual(documents[1]["tipo"], "Planilha")
+        self.assertEqual(documents[1]["arquivo"], supporting["path"])
         self.finalize({supporting["id"]: {"role": "skip"}})
-        self.assertEqual(json.loads(self.payload.read_text(encoding="utf-8"))["documents"]["supporting"], [])
+        self.assertEqual(json.loads(self.payload.read_text(encoding="utf-8"))["documentos"][1:], [])
 
 
 class PetitionCrossCheckTest(RunFolder):
@@ -407,13 +408,13 @@ class PetitionCrossCheckTest(RunFolder):
         self.assertTrue(self.payload.exists())
 
     def test_claim_values_are_compared_as_amounts(self):
-        facts = {**FACTS, "characteristics": {"claimValue": "5000,00"}}
+        facts = {**FACTS, "processo": {**FACTS["processo"], "valor_causa": "5000,00"}}
         self.assertTrue(self.prepare(facts)["ready"])
         with candidates():
             self.assertTrue(finalize_review(self.out / "review.json", facts, profile=PROFILE)["ready"])
         different = self.prepare(found=(["5.000,01", "x"], FOUND[1]))
-        self.assertIn("differs", self.reasons(different)["claimValue"])
-        self.assertIn("not found", self.reasons(self.prepare(found=(FOUND[0], ["11122233344"])))["authorCpf"])
+        self.assertIn("diverge", self.reasons(different)["processo.valor_causa"])
+        self.assertIn("diverge", self.reasons(self.prepare(found=(FOUND[0], ["11122233344"])))["parte.cpf"])
 
     def test_finalize_refuses_only_a_claim_value_or_cpf_that_differs(self):
         self.prepare()
@@ -422,8 +423,8 @@ class PetitionCrossCheckTest(RunFolder):
             with candidates(found):
                 self.assertTrue(finalize_review(review, FACTS, profile=PROFILE)["ready"])
         for found, message in (
-            ((["9.000,00"], FOUND[1]), "claimValue differs"),
-            ((FOUND[0], ["11122233344"]), "CPF was not found"),
+            ((["9.000,00"], FOUND[1]), "valor da causa diverge"),
+            ((FOUND[0], ["11122233344"]), "CPF do autor diverge"),
         ):
             with candidates(found), self.assertRaisesRegex(ValueError, message):
                 finalize_review(review, FACTS, profile=PROFILE)
@@ -482,10 +483,10 @@ class ProducerConsumerTest(RunFolder):
         self.prepare()
         with candidates():
             result = finalize_review(self.out / "review.json", FACTS, profile=PROFILE)
-        payload = json.loads(Path(result["payloadPath"]).read_text(encoding="utf-8"))
-        descriptions = {Path(item["path"]).stem: item["description"] for item in payload["documents"]["supporting"]}
+        payload = json.loads(Path(result["pedidoPath"]).read_text(encoding="utf-8"))
+        descriptions = {Path(item["arquivo"]).stem: item["descricao"] for item in payload["documentos"][1:]}
         self.assertEqual(descriptions, {stem: stem for stem in descriptions})
-        self.assertEqual(preflight("fill", result["payloadPath"], None), "trf5-1g")
+        self.assertEqual(preflight("fill", result["pedidoPath"], None), "trf5-1g")
 
     def test_each_volume_is_described_by_its_own_file_and_numbered(self):
         from jurisync.workflows.filing.prepare import supporting_documents
@@ -498,6 +499,6 @@ class ProducerConsumerTest(RunFolder):
             "parts": [{"path": "/x/3-PROVAS RURAIS-vol-01.pdf"}, {"path": "/x/3-PROVAS RURAIS-vol-02.pdf"}],
         }
         self.assertEqual(
-            [(item["description"], item["number"]) for item in supporting_documents([row])],
+            [(item["descricao"], item["numero"]) for item in supporting_documents([row])],
             [("3-PROVAS RURAIS-vol-01", "1/2"), ("3-PROVAS RURAIS-vol-02", "2/2")],
         )

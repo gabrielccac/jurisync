@@ -256,10 +256,10 @@ def test_h4_a_cli_resume_by_the_locator_does_not_wait_for_its_own_pooled_session
     )
     monkeypatch.setattr(run_module, "logins", pool)
     server.fault("act:r_subject_search", "drop_before")  # stops before the author: resumed by the locator
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    payload, checkpoint = str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
     with pytest.raises(JurisyncError):
-        run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint)
-    result = run_stage("fill", payload_path=payload, checkpoint_path=checkpoint)
+        run_stage("create-fill", request_path=payload, checkpoint_path=checkpoint)
+    result = run_stage("fill", request_path=payload, checkpoint_path=checkpoint)
     assert "verify" in result["completed"] and server.created == 1
 
 
@@ -381,8 +381,8 @@ def test_h7_the_upload_area_must_match_the_saved_supporting_documents(server, ar
 
 
 def test_h8_create_answers_the_draft_link_again(server, run_dir):
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
-    result = run_stage("create", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    payload, checkpoint = str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
+    result = run_stage("create", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
     assert result["draftUrl"] == saved["draftUrl"] and result["stage"] == "created" and result["draftId"]
 
@@ -393,10 +393,10 @@ def test_h8_a_draft_link_too_long_is_left_out_and_said_so():
 
 
 def test_h8_subject_options_without_payload_and_a_link_without_token_is_refused_plainly(server, run_dir):
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
+    payload, checkpoint = str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
     server.location_without_token = True
-    run_stage("create", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
-    with pytest.raises(ValueError, match="needs the run's payload"):
+    run_stage("create", request_path=payload, checkpoint_path=checkpoint, session=server.session())
+    with pytest.raises(ValueError, match="needs the run's request"):
         run_stage("subject-options", checkpoint_path=checkpoint, search="Benefício", session=server.session())
 
 

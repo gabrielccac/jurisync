@@ -369,13 +369,20 @@ def plan_from_request(
     resolve: Callable[[Path], ArtifactRef | None] | None = None,
     warnings: list[str] | None = None,
     max_option_age_days: int = DEFAULT_OPTION_AGE_DAYS,
+    catalog: PortalCatalog | None = None,
 ) -> DraftPlan:
     """Valida sem abrir PDFs quando o chamador não fornece o resolvedor de anexos."""
     portal = data.get("portal") if isinstance(data, dict) else getattr(data, "portal", None)
     if not isinstance(portal, str) or not portal:
         raise InputError("portal: informe o portal do pedido (por exemplo, trf5-1g).")
-    catalog = catalog_of(portal)
-    if problems := check_request(catalog, data, warnings=warnings, max_option_age_days=max_option_age_days):
+    catalog = catalog if catalog is not None else catalog_of(portal)
+    if problems := check_request(
+        catalog,
+        data,
+        warnings=warnings,
+        max_option_age_days=max_option_age_days,
+        advisory_options={"processo.prioridades", "documento.tipo"},
+    ):
         raise InputError(" | ".join(problems))
     request = parse_request(data)
     classification, subjects, characteristics = _process(catalog, request.processo)
