@@ -5,9 +5,12 @@ from datetime import date
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+from mcp.types import Tool
 from pydantic import BaseModel, ConfigDict, Field
 
+from jurisync.connectors.juridiq import parsers, tools_records
 from jurisync.connectors.juridiq.api import JuridiqApi
+from jurisync.core.contracts import JuridiqRead
 from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE, JurisyncServer, serve, tool_errors
 from jurisync.customers import load_env_file
 from jurisync.registry import CONNECTORS
@@ -197,7 +200,7 @@ class TaskUpdate(Strict):
     customFields: CustomFields | None = None
 
 
-TagModule = Literal["processos", "tarefas", "andamentos", "pessoas", "atendimentos", "automacoes"]
+TagModule = Literal["processos", "tarefas", "andamentos", "pessoas", "atendimentos", "automacoes", "eventos"]
 HexColor = Annotated[str, Field(pattern=r"^#[0-9A-Fa-f]{6}$")]
 
 
@@ -257,6 +260,24 @@ class EventCreate(Strict):
     lawSuitId: UUID | None = None
     personId: UUID | None = None
     description: str | None = None
+    location: str | None = None
+    tags: list[UUID] | None = None
+
+
+def _without_titles(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _without_titles(item) for key, item in value.items() if key != "title" or isinstance(item, dict)}
+    if isinstance(value, list):
+        return [_without_titles(item) for item in value]
+    return value
+
+
+class JuridiqServer(JurisyncServer):
+    async def list_tools(self) -> list[Tool]:
+        return [
+            tool.model_copy(update={"input_schema": _without_titles(tool.input_schema)})
+            for tool in await super().list_tools()
+        ]
 
 
 def _arguments():
@@ -278,13 +299,13 @@ def _payload(model):
 def create_server(allow_writes=None, api=None):
     allow_writes = CONNECTORS["juridiq"].writes_allowed() if allow_writes is None else allow_writes
     api = api or JuridiqApi()
-    server = JurisyncServer("juridiq")
+    server = JuridiqServer("juridiq")
 
     def call(handler):
         with tool_errors("Juridiq"):
             value = handler()
         # Lists and raw text are wrapped as the Node SDK did: structured content must be an object.
-        return value if isinstance(value, dict) else {"result": value}
+        return parsers.bounded(value if isinstance(value, dict) else {"result": value})
 
     def read(name, title, description):
         return server.tool(name=name, title=title, description=description, annotations=READ_ONLY)
@@ -447,9 +468,28 @@ def create_server(allow_writes=None, api=None):
     def list_users(limit: Limit = 100) -> dict[str, Any]:
         return call(lambda: api.users(limit=limit))
 
-    @read("juridiq_list_tags", "List Juridiq tags", "List office tags. Read-only.")
-    def list_tags(limit: Limit = 100) -> dict[str, Any]:
-        return call(lambda: api.tags(limit=limit))
+    @read(
+        "juridiq_list_tags", "List Juridiq tags", "List office tags. Follow next for more, including after a full page."
+    )
+    def list_tags(
+        limit: Limit = 100,
+        page: Annotated[int, Field(ge=1)] = 1,
+        name: Text | None = None,
+        module: TagModule | None = None,
+        offset: tools_records.Offset = 0,
+        textOffset: tools_records.Offset = 0,
+    ) -> JuridiqRead:
+        with tool_errors("Juridiq"):
+            rows = api.tag_page(page=page, limit=limit, name=name, module=module)
+            return parsers.read_result(
+                parsers.project(rows),
+                list_key=None,
+                page=page,
+                limit=limit,
+                offset=offset,
+                text_offset=textOffset,
+                pagination="page",
+            )
 
     @read(
         "juridiq_list_task_columns",
@@ -462,7 +502,7 @@ def create_server(allow_writes=None, api=None):
     @read(
         "juridiq_list_tasks",
         "List Juridiq tasks",
-        "List tasks (paged). To dedupe a publication, filter by lawSuitId and compare the obligation, not just the title. Read-only.",
+        "List tasks (paged). To dedupe a publication, compare obligations using lawSuitId. Juridiq ignores isPrivate and status here. Use taskKanbanColumnIds for columns and get_task for subtasks.",
     )
     def list_tasks(
         page: Annotated[int, Field(ge=1)] = 1,
@@ -480,11 +520,13 @@ def create_server(allow_writes=None, api=None):
         start: Text | None = None,
         end: Text | None = None,
         tag: OneOrMany | None = None,
-        dateMethod: Literal["all", "initialDate", "finalDate", "completedAt", "subtaskFinalDate"] | None = None,
+        dateMethod: Literal["all", "initialDate", "finalDate", "completedAt", "subtaskFinalDate", "createdAt"]
+        | None = None,
         personId: Text | None = None,
         points: Text | int | float | None = None,
-        parentTaskId: Text | None = None,
-        taskColumnId: Text | None = None,
+        parentTaskId: Annotated[Text, Field(description="Unsupported. Use juridiq_get_task for subtasks.")]
+        | None = None,
+        taskColumnId: Annotated[Text, Field(description="Unsupported. Use taskKanbanColumnIds.")] | None = None,
         folderId: Text | None = None,
         boardId: Text | None = None,
         taskKanbanColumnIds: OneOrMany | None = None,
@@ -660,6 +702,7 @@ def create_server(allow_writes=None, api=None):
     ) -> dict[str, Any]:
         return call(lambda: api.mark_publications_read(publicationIds))
 
+    tools_records.register(server, api, allow_writes, call)
     return server
 
 

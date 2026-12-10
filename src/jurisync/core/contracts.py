@@ -47,6 +47,27 @@ class Truncated(TypedDict):
     nextOffset: NotRequired[int]
 
 
+class JuridiqRead(TypedDict, total=False):
+    """A projected record, page, or a resumable slice of an oversized JSON answer."""
+
+    result: object
+    returned: int
+    total: int | None
+    next: Mapping[str, object] | None
+    metadata: dict[str, object]
+    text: str
+    truncated: Truncated
+
+
+class JuridiqArtifact(TypedDict):
+    id: str
+    name: str
+    size: int
+    pages: int | None
+    sha256: str
+    expiresAt: str
+
+
 class Party(TypedDict):
     pole: Literal["active", "passive", "other"]
     role: str | None

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from mcp.client.client import Client
 
-from jurisync.connectors.juridiq.api import JuridiqApi
+from jurisync.connectors.juridiq.api import JuridiqApi, JuridiqError
 from jurisync.connectors.juridiq.server import create_server
 from tests.portability import assert_mode
 
@@ -44,6 +44,7 @@ class FakeJuridiq:
                 "path": parts.path,
                 "query": parts.query,
                 "auth": headers.get("authorization"),
+                "headers": headers,
                 "body": body and json.loads(body),
             }
         )
@@ -162,6 +163,11 @@ class ClientTest(JuridiqTestCase):
                         "finalHour": "11:00",
                         "date": "2026-09-08",
                         "responsibleIds": [],
+                        "remindClient": False,
+                        "syncJurichat": False,
+                        "skipWorkflowTrigger": True,
+                        "createMeet": False,
+                        "sendUpdates": "none",
                     },
                 ),
                 ("/publication/read-movements-many", "PATCH", {"ids": ["pub-1"]}),
@@ -233,9 +239,10 @@ class ClientTest(JuridiqTestCase):
         )
         with (
             mock.patch.dict(os.environ, {"JURIDIQ_ALLOW_WRITES": "true"}),
-            self.assertRaisesRegex(RuntimeError, "Campo inválido.*Verifique os dados"),
+            self.assertRaisesRegex(JuridiqError, "HTTP 400") as error,
         ):
             JuridiqApi(send=fake).create_lawsuit({"processNumber": "123"})
+        self.assertEqual(error.exception.payload["translateMessage"], "Verifique os dados")
 
     def test_reads_preserve_documented_filters_and_routes(self):
         fake = FakeJuridiq()
@@ -365,7 +372,7 @@ class GuardTest(JuridiqTestCase):
     def test_delete_guards_and_dry_run(self):
         routes = {
             "/task/t-1": {"id": "t-1", "title": "Contestar ação"},
-            "/lawSuit/l-1": {"data": {"id": "l-1", "processNumber": "0800123-45.2026.4.05.8300"}},
+            "/lawSuit/l-1": {"data": {"id": "l-1", "processNumber": "0000123-00.2026.4.05.8300"}},
         }
         fake = FakeJuridiq(routes=routes)
         api = JuridiqApi(send=fake)
@@ -375,10 +382,10 @@ class GuardTest(JuridiqTestCase):
         with self.assertRaisesRegex(ValueError, "lacks the expected text"):
             api.delete_task("t-1", expect_title="Recurso")
         with self.assertRaisesRegex(ValueError, "not the expected one"):
-            api.delete_lawsuit("l-1", expect_process_number="0800999-45.2026.4.05.8300")
+            api.delete_lawsuit("l-1", expect_process_number="0000999-00.2026.4.05.8300")
         self.assertEqual([r["method"] for r in fake.requests if r["method"] != "GET"], [])
         api.delete_task("t-1", expect_title="contestar")
-        api.delete_lawsuit("l-1", expect_process_number="08001234520264058300")
+        api.delete_lawsuit("l-1", expect_process_number="00001230020264058300")
         api.delete_task("t-2")  # no guard asked: no extra read, as before
         deletes = [(r["path"], r["body"]) for r in fake.requests if r["method"] == "DELETE"]
         self.assertEqual(
@@ -388,8 +395,6 @@ class GuardTest(JuridiqTestCase):
 
     def test_unconfirmed_creation_says_the_record_may_exist(self):
         from curl_cffi.requests.exceptions import Timeout
-
-        from jurisync.connectors.juridiq.api import JuridiqError
 
         calls = []
 
@@ -448,8 +453,8 @@ class ServerTest(JuridiqTestCase):
         self.assertIn("juridiq_create_task", writable)
         self.assertIn("juridiq_create_tag", writable)
         self.assertIn("juridiq_create_task_template", writable)
-        self.assertEqual(len(readonly), 18)
-        self.assertEqual(len(writable), 32)
+        self.assertEqual(len(readonly), 23)
+        self.assertEqual(len(writable), 43)
 
     def test_create_task_sends_only_supplied_fields_and_rejects_unknown(self):
         fake = FakeJuridiq(routes={"/task/": {"id": "task-1"}})
@@ -544,6 +549,12 @@ class ServerTest(JuridiqTestCase):
 
 UUID = "00000000-0000-4000-8000-000000000001"
 WRITE_CALLS = {
+    "juridiq_create_record": {"resource": "person", "payload": {"name": "Pessoa fictícia"}},
+    "juridiq_update_record": {"resource": "person", "id": UUID, "payload": {"name": "Pessoa fictícia"}},
+    "juridiq_delete_record": {"resource": "person", "id": UUID, "expect": "Pessoa fictícia"},
+    "juridiq_create_file_folder": {"entity": "person", "id": UUID, "name": "Pasta fictícia"},
+    "juridiq_delete_file": {"entity": "person", "id": UUID, "nodeId": UUID, "kind": "file", "expect": "nota.txt"},
+    "juridiq_upload_person_file": {"personId": UUID, "artifactId": "a" * 32},
     "juridiq_create_lawsuit": {
         "payload": {
             "serviceStep": "Inicial",
@@ -578,13 +589,13 @@ WRITE_CALLS = {
 
 
 class WriteGateTest(JuridiqTestCase):
-    def call_all(self, allow_writes):
+    def call_all(self, allow_writes, calls=WRITE_CALLS):
         fake = FakeJuridiq()
 
         async def run():
             async with Client(create_server(allow_writes=allow_writes, api=JuridiqApi(send=fake))) as client:
                 listed = {tool.name for tool in (await client.list_tools()).tools}
-                return listed, {name: await client.call_tool(name, args) for name, args in WRITE_CALLS.items()}
+                return listed, {name: await client.call_tool(name, args) for name, args in calls.items()}
 
         listed, results = asyncio.run(run())
         return listed, results, [r for r in fake.requests if r["method"] not in ("GET", "HEAD")]
@@ -612,10 +623,19 @@ class WriteGateTest(JuridiqTestCase):
                 self.assertIn("JURIDIQ_ALLOW_WRITES", result.content[0].text)
         self.assertEqual(sent, [])
         # The same calls with the grant do reach Juridiq: the refusals above came from the gate, not the arguments.
+        covered_above = {
+            "juridiq_create_record",
+            "juridiq_update_record",
+            "juridiq_delete_record",
+            "juridiq_create_file_folder",
+            "juridiq_delete_file",
+            "juridiq_upload_person_file",
+        }
+        legacy = {name: args for name, args in WRITE_CALLS.items() if name not in covered_above}
         with mock.patch.dict(os.environ, {"JURIDIQ_ALLOW_WRITES": "true"}):
-            _, results, sent = self.call_all(allow_writes=True)
+            _, results, sent = self.call_all(allow_writes=True, calls=legacy)
         self.assertEqual({name for name, result in results.items() if result.is_error}, set())
-        self.assertGreaterEqual(len(sent), len(WRITE_CALLS))
+        self.assertGreaterEqual(len(sent), len(legacy))
 
 
 class TenantTest(JuridiqTestCase):

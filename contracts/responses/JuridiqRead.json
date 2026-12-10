@@ -1,0 +1,73 @@
+{
+  "$defs": {
+    "Truncated": {
+      "properties": {
+        "nextOffset": {
+          "title": "Nextoffset",
+          "type": "integer"
+        },
+        "shown": {
+          "title": "Shown",
+          "type": "integer"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "shown",
+        "total"
+      ],
+      "title": "Truncated",
+      "type": "object"
+    }
+  },
+  "description": "A projected record, page, or a resumable slice of an oversized JSON answer.",
+  "properties": {
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    },
+    "next": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Next"
+    },
+    "result": {
+      "title": "Result"
+    },
+    "returned": {
+      "title": "Returned",
+      "type": "integer"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Total"
+    },
+    "truncated": {
+      "$ref": "#/$defs/Truncated"
+    }
+  },
+  "title": "JuridiqRead",
+  "type": "object"
+}
