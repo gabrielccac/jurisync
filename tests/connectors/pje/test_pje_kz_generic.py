@@ -21,11 +21,12 @@ from tests.connectors.pje.kz_filing_fake import (
     JURISDICTIONS,
     LAWYER,
     FakeKz,
+    Response,
 )
 
 PORTALS = ("trt1-1g", "trt5-1g", "trt10-1g", "trt20-1g")
 TRT5_SECOND_DEGREE = "trt5-2g"
-SECOND_DEGREE_PORTALS = (TRT5_SECOND_DEGREE, "tst")
+SECOND_DEGREE_PORTALS = (TRT5_SECOND_DEGREE, "tst", "trt1-2g")
 
 
 @pytest.fixture(name="files")
@@ -175,6 +176,8 @@ def test_tst_initial_classes_depend_on_jurisdiction():
 def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkeypatch, act, code, key):
     inventory = catalog.observed(key)
     data = {"portal": key, **inventory["exemplo"]}
+    mandamus = next(row for row in inventory["dominios"]["classes"] if row["sigla"] == "MSCiv")
+    poles = mandamus["polos"]
     data["processo"]["assuntos"] = request()["processo"]["assuntos"][:1]
     if act is None:
         data["processo"].pop("tipo_ato")
@@ -192,8 +195,8 @@ def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkey
                 "id": 105,
                 "codigo": "120",
                 "descricao": "Mandado de Segurança Cível",
-                "requerProcessoReferenciaCodigo": "FC",
-                "podeIncluirAutoridade": True,
+                "requerProcessoReferenciaCodigo": mandamus["requerProcessoReferenciaCodigo"],
+                "podeIncluirAutoridade": mandamus["podeIncluirAutoridade"],
             },
         ],
     )
@@ -201,6 +204,16 @@ def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkey
     original_get = portal.get
 
     def get(path, params):
+        if path == "/dominio/classesjudiciais/105/tipospartedospolos":
+            return Response(
+                200,
+                {
+                    "idTipoPartePoloAtivo": poles["ativo"]["id"],
+                    "idTipoPartePoloPassivo": poles["passivo"]["id"],
+                    "descricaoTipoPartePoloAtivo": poles["ativo"]["descricao"],
+                    "descricaoTipoPartePoloPassivo": poles["passivo"]["descricao"],
+                },
+            )
         if path == "/pessoas/autoridades":
             assert params["judicial"] == str(code == "J").lower()
         return original_get(path, params)
