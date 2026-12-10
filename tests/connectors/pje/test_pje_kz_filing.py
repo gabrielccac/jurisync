@@ -13,6 +13,7 @@ from jurisync.connectors.pje.kz_filing import run as kz_run
 from jurisync.connectors.pje.kz_filing.api import created_id
 from jurisync.core.errors import InputError
 from jurisync.core.filing import FilingNeedsHuman
+from jurisync.core.filing.models import FilingAddress, FilingRepresentative
 from tests.connectors.pje.filing_support import Context, pdf
 from tests.connectors.pje.kz_filing_fake import AUTHOR, DEFENDANT, DRAFT_ID, LAWYER_ID, FakeKz, Response
 
@@ -258,3 +259,36 @@ def test_the_adapter_serves_the_core_protocol(files):
 )
 def test_the_created_id_is_read_from_any_answer_shape(response, expected):
     assert created_id(response) == expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"attributes": {"injunction": True}},
+        {"attributes": {"priorities": ("IDOSO",)}},
+        {"attributes": {"secrecy_level": 1}},
+        {"party": {"address": FilingAddress(cep="40020-000", numero="1")}},
+        {
+            "party": {
+                "representatives": (
+                    FilingRepresentative(
+                        name="Advogada Fictícia", cpf="111.444.777-35", oab_number="12345", oab_state="BA"
+                    ),
+                )
+            }
+        },
+    ],
+)
+def test_what_the_flow_does_not_fill_is_refused_never_dropped(files, change):
+    from jurisync.connectors.pje.filing.local import LocalArtifacts
+    from jurisync.connectors.pje.kz_filing.plan import spec_from_payload
+
+    local = LocalArtifacts(files / "artifacts", "office-test")
+    spec = spec_from_payload(payload(), files, local.put, tenant="office-test")
+    if "attributes" in change:
+        spec = spec.model_copy(update={"attributes": spec.attributes.model_copy(update=change["attributes"])})
+    else:
+        author = spec.parties[0].model_copy(update=change["party"])
+        spec = spec.model_copy(update={"parties": (author, *spec.parties[1:])})
+    with pytest.raises(InputError):
+        plan_from_spec(spec)

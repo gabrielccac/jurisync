@@ -103,6 +103,14 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
         raise InputError("O fluxo do PJe-JT espera um reclamado pessoa jurídica, com CNPJ de 14 dígitos.")
     if len(spec.parties) != 2:
         raise InputError("O fluxo do PJe-JT ainda não inclui terceiros nem mais de uma parte por polo.")
+    # Never prepare a draft without something the protocol asked for: what this flow does not fill is refused.
+    if any(party.address is not None or party.representatives for party in spec.parties):
+        raise InputError(
+            "O fluxo do PJe-JT ainda não preenche endereço nem representantes da parte (o advogado é o usuário logado)."
+        )
+    attributes = spec.attributes
+    if attributes.injunction or attributes.priorities or attributes.secrecy_level:
+        raise InputError("O fluxo do PJe-JT ainda não marca tutela/liminar, prioridade nem sigilo.")
     if spec.attributes.claim_value_cents is None or spec.attributes.claim_value_cents <= 0:
         raise InputError("O valor da causa é obrigatório no PJe-JT.")
     documents = list(spec.documents)
