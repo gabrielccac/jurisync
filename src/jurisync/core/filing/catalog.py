@@ -117,6 +117,7 @@ class PortalCatalog(_Strict):
     family: str = Field(min_length=1)
     source: str = Field(min_length=1)
     fields: tuple[CatalogField, ...]
+    write_status: Literal["validada", "não validada"] = "validada"
     options_help: tuple[str, ...] = ()
     subject_help: tuple[str, ...] = ()
     validate_command: str = ""
@@ -134,6 +135,11 @@ class PortalCatalog(_Strict):
 
     def field(self, field_id: str) -> CatalogField | None:
         return next((field for field in self.fields if field.id == field_id), None)
+
+    def write_problem(self) -> str | None:
+        if self.write_status == "não validada":
+            return f"Escrita não validada para {self.portal}. O preparo exige gravar e reler um rascunho de teste."
+        return None
 
     def coverage(self) -> dict[str, int]:
         counts = {"preenche": 0, "parcial": 0, "pendente": 0}
@@ -368,19 +374,17 @@ def render_guide(
         if classified
         else f"{counts['preenche']} preenche e confere, {counts['parcial']} parcial, {counts['pendente']} ainda não"
     )
-    if counts.get("bloqueado") and not (counts["preenche"] or counts["parcial"] or counts["pendente"]):
-        blocked = counts["bloqueado"]
-        read_only = counts.get("do portal", 0)
-        inventory_summary = f"{blocked} com preenchimento bloqueado"
-        if read_only:
-            inventory_summary += f", {read_only} somente de leitura"
+    if problem := catalog.write_problem():
         lines = [
             f"# Catálogo de protocolo inicial do {catalog.portal}",
             "",
-            f"{catalog.source.rstrip('.')}.",
-            "O preparo de rascunhos exige validação de gravação e releitura neste portal.",
+            f"**{problem}**",
+            "Os estados dos campos descrevem a implementação da família do portal.",
             "",
-            f"Família `{catalog.family}`. {len(catalog.fields)} campos ({inventory_summary}).",
+            f"{catalog.source.rstrip('.')}.",
+            "",
+            f"Família `{catalog.family}`. {len(catalog.fields)} campos ({summary}).",
+            *catalog.options_help,
         ]
         return _guide_fields(catalog, lines)
     lines = [

@@ -54,7 +54,7 @@ from jurisync.connectors.pje.filing.payload import (
 )
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import DraftPlan
-from jurisync.connectors.pje.filing.profiles import profile_for, supported_portals
+from jurisync.connectors.pje.filing.profiles import READ_CLASSIFICATION, profile_for, supported_portals
 from jurisync.connectors.pje.filing.status import pje_check, run_status
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
@@ -201,8 +201,11 @@ def draft_portal(stage: str, portal: str | None) -> str:
     A portal without a profile is ``NotSupported``, never searched with another portal's page capacity."""
     key = DEFAULT_PORTAL if portal is None else portal  # an empty key is refused below, never taken as the default
     if stage == "delete-draft" and key not in WRITE_PORTALS:
-        _pje_portal(key)  # a key of no PJe portal is said to be so
-        raise InputError("A exclusão de rascunhos só atende os portais com perfil de protocolo (hoje, o TRF5 1º grau).")
+        _pje_portal(key)
+        try:
+            profile_for(key)
+        except errors.NotSupported as error:
+            raise InputError(f"A exclusão de rascunhos exige um perfil de protocolo. {error}") from None
     return flow_portal(key)
 
 
@@ -471,7 +474,7 @@ def filing_options(
     sessions: Callable[[str], AbstractContextManager[Any]] | None = None,
 ) -> dict[str, list[str]]:
     """Read the registration combos and, for a bound local run, the attachment and priority selectors."""
-    key = flow_portal(portal)
+    key = portal if run_dir is None and portal in READ_CLASSIFICATION else flow_portal(portal)
     if not area.strip() or (jurisdiction is not None and not jurisdiction.strip()):
         raise InputError("Informe a matéria e, se indicada, uma jurisdição não vazia.")
     checkpoint, plan = None, None

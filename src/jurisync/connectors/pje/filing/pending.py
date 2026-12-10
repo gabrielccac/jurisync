@@ -88,6 +88,8 @@ class PendingStep:
         self.t = transport
         self.update_path = urlsplit(transport.update_url).path
         self.capacity = capacity if capacity is not None else profile.page_capacity
+        self.grid_only_pagination = profile.pending_grid_only_pagination
+        self.unassigned_active_label = profile.unassigned_active_label
         self.posted = False  # whether a Remover was sent (from then on, a failure leaves the outcome uncertain)
         self._filter: tuple[str, str] = ("", "")
 
@@ -123,13 +125,27 @@ class PendingStep:
         self._check_filter(answer)
         return answer
 
-    def _check_filter(self, html: str) -> None:
+    def _check_filter(self, html: str, *, paginated: bool = False) -> None:
         """An answer is the filtered result only if it echoes the filter it was asked for and carries no message
         (a validation answer can come back with the account's whole listing)."""
         if messages(html):
             raise Inconclusive("PJe answered the Não Protocolados search with a message")
-        form = BeautifulSoup(html, "html.parser").find("form", id=FORM)
+        soup = BeautifulSoup(html, "html.parser")
+        form = soup.find("form", id=FORM)
         if form is None:
+            # TJBA's RichFaces slider replaces only the grid in the previously checked filtered view.
+            if (
+                paginated
+                and self.grid_only_pagination
+                and any(self._filter)
+                and self.t.answer_state
+                and soup.find("meta", attrs={"name": "Ajax-Response", "content": "true"})
+                and soup.find(
+                    "meta", attrs={"name": "Ajax-Update-Ids", "content": "consultaProcessoNaoProtocoladoGrid"}
+                )
+                and soup.find(id=GRID)
+            ):
+                return
             raise Inconclusive("PJe did not show which filter its Não Protocolados answer applied")
         soup = BeautifulSoup(str(form), "html.parser")
         shown_name = str(jsf.field(soup, "nomeParteDecoration:nomeParte").get("value") or "").strip()
@@ -146,7 +162,7 @@ class PendingStep:
         fields = jsf.form_fields(html, slider.form)
         fields[slider.field] = str(page)
         answer = t.ajax(t.pending_url, fields, "_viewRoot", {slider.action: slider.action}, read=True)
-        self._check_filter(answer)
+        self._check_filter(answer, paginated=True)
         return answer
 
     def _page(self, name: str | None, cpf: str | None, page: int) -> str:
@@ -174,7 +190,7 @@ class PendingStep:
                     rows.append(FoundRow(row, page, self.t.draft_ref(row.href, row.draft_id, issued=True).url))
                 except DraftMismatch:
                     unreadable += 1  # a link outside this portal's draft pages is not a row we can act on
-            size = len(parsed.rows) + parsed.unreadable
+            size = len(parsed.rows) + parsed.incident_rows + parsed.unreadable
             slider = parsed.slider
             if page == 1:
                 pages = slider.pages if slider is not None else 1
@@ -194,7 +210,9 @@ class PendingStep:
         complete = not unreadable and read == pages
         return PendingSearch(tuple(rows), complete, len(rows) if complete else None)
 
-    def find(self, draft_id: str, *, cpf: str | None, name: str | None) -> FoundRow | None:
+    def find(
+        self, draft_id: str, *, cpf: str | None, name: str | None, allow_unassigned: bool = False
+    ) -> FoundRow | None:
         """The draft's one row in a complete search by the author's CPF (or, without one, by name), with the author in
         its active pole when ``name`` is given. A partial search raises even when the row is in it: a second row of the
         same ID could be in the part not read. Raises too when the row is repeated or names someone else."""
@@ -204,12 +222,19 @@ class PendingStep:
         rows = result.with_id(draft_id)
         if len(rows) > 1:
             raise DraftMismatch("PJe listed one draft ID more than once")
-        if rows and name is not None and not same_name(rows[0].row.active, name):
+        expected_names = (name, self.unassigned_active_label) if allow_unassigned else (name,)
+        if (
+            rows
+            and name is not None
+            and not any(expected and same_name(rows[0].row.active, expected) for expected in expected_names)
+        ):
             raise DraftMismatch("The draft's active pole does not show the author")
         return rows[0] if rows else None
 
-    def draft(self, draft_id: str, *, cpf: str | None, name: str | None) -> DraftRef | None:
-        found = self.find(draft_id, cpf=cpf, name=name)
+    def draft(
+        self, draft_id: str, *, cpf: str | None, name: str | None, allow_unassigned: bool = False
+    ) -> DraftRef | None:
+        found = self.find(draft_id, cpf=cpf, name=name, allow_unassigned=allow_unassigned)
         return None if found is None else DraftRef(draft_id, found.url, issued=True)
 
     def delete(self, draft_id: str, *, name: str, cpf: str, gone: Callable[[str], bool] | None = None) -> None:

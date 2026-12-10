@@ -338,9 +338,8 @@ FIELDS: tuple[FieldDef, ...] = (
         "processo",
         "Conflito de competência",
         "choice",
-        "bloqueado",
+        "pendente",
         ("tab:informativo#comboConflitoCompetencia",),
-        notes="O seletor aparece na aba Informações. A gravação e a releitura desse campo ainda precisam ser verificadas.",
     ),
     # -- parte ---------------------------------------------------------------------------------------------------
     FieldDef(
@@ -1191,15 +1190,12 @@ def build_catalog(portal: str) -> PortalCatalog:
             f"or with two {sorted(set(ambiguous))[:10]}"
         )
     snapshots = _snapshots(data)
-    write_block = data.get("bloqueio_de_escrita")
     fields = []
     for item in FIELDS:
         controls = found.get(item.id, [])
         if not controls and not item.always:
             continue
         evidence = TRF1_BLOCKED.get(item.id) if portal == "trf1-1g" else None
-        if write_block and item.status == "preenche":
-            evidence = write_block
         # A field seen on several screens (the pole's form, the edit form) offers every option any of them showed.
         options = item.options or tuple(dict.fromkeys(option for c in controls for option in c.get("options") or ()))
         counts = [c["optionCount"] for c in controls if c.get("optionCount")]
@@ -1211,8 +1207,6 @@ def build_catalog(portal: str) -> PortalCatalog:
             options_from = "o seletor correspondente na autuação do PJe"
         if item.id == "parte.papel_outros" and options_from is not None:
             options_from = "`pje_list_filing_options` com `runId` ou `generic options` com `--run DIR`"
-        if write_block and options_from and "generic options" in options_from:
-            options_from = "o seletor ou a busca correspondente na autuação do PJe"
         fields.append(
             CatalogField(
                 id=item.id,
@@ -1241,7 +1235,20 @@ def build_catalog(portal: str) -> PortalCatalog:
         family=FAMILY,
         source=data["source"],
         fields=tuple(fields),
-        options_help=() if write_block else _options_help(portal),
+        write_status=data.get("estado_da_escrita", "validada"),
+        options_help=(
+            (
+                "",
+                "Consulte as classes ao vivo pelo comando abaixo. A cópia local cobre 229 de 5.088 combinações.",
+                "A captura completa exigiria milhares de consultas sequenciais ao PJe.",
+                "",
+                "```sh",
+                f'{OPTIONS_COMMAND} options --portal {portal} --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"',
+                "```",
+            )
+            if portal == "tjba-1g"
+            else _options_help(portal)
+        ),
         subject_help=(
             "   Use um rascunho já vinculado da mesma classificação. No MCP, chame `pje_search_filing_subjects` com",
             f'   `portal: "{portal}"`, `runId` e `search: "Aposentadoria por Idade"`. O terminal oferece a mesma consulta.',
@@ -1253,7 +1260,7 @@ def build_catalog(portal: str) -> PortalCatalog:
             "   Confira o `caminho` e siga `next` no MCP ou avance com `--page 2` no terminal. O portal omite os",
             "   assuntos já associados ao rascunho consultado.",
         ),
-        validate_command="" if write_block else f"{OPTIONS_COMMAND} validate --request pedido.json",
+        validate_command=f"{OPTIONS_COMMAND} validate --request pedido.json",
         checks_tpu_subjects=True,
         party_list_scopes=tuple(
             f"parte.{key}" for key in PARTY_LISTS if any(field.scope == f"parte.{key}" for field in fields)

@@ -9,9 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from jurisync.connectors.pje.filing import catalog
+from jurisync.connectors.pje.filing import catalog, run
 from jurisync.connectors.pje.filing.generic import request_problems
 from jurisync.connectors.pje.filing.profiles import has_profile
+from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing.catalog import CatalogField, PortalCatalog, render_guide
 
 GUIDES = Path(__file__).resolve().parents[3] / "docs" / "protocolo" / "guias"
@@ -81,7 +82,7 @@ def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
     assert set(snapshot["jurisdicoes_por_materia"]) == set(matter.options)
     for choices in snapshot["jurisdicoes_por_materia"].values():
         assert all(0 <= index < len(snapshot["listas_de_classes"]) for index in choices.values() if index is not None)
-        if has_profile(portal):
+        if portal != "tjba-1g":
             assert None not in choices.values()
     assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
 
@@ -100,17 +101,24 @@ def test_tjba_observations_do_not_enable_unverified_writes():
     portal = "tjba-1g"
     model = catalog.build_catalog(portal)
     conflict = model.field("processo.conflito_competencia")
-    assert conflict is not None and conflict.status == "bloqueado"
+    assert conflict is not None and conflict.status == "pendente"
     assert "Relações de Consumo" in conflict.options
-    assert {field.status for field in model.fields} <= {"do portal", "bloqueado"}
+    assert model.write_status == "não validada"
+    assert model.coverage()["preenche"] > 0
+    assert not model.coverage().get("bloqueado")
     assert not has_profile(portal)
     guide = render_guide(model)
-    assert "O preparo de rascunhos exige validação de gravação e releitura" in guide
+    assert "Escrita não validada para tjba-1g" in guide.splitlines()[2]
+    assert 'options --portal tjba-1g --materia "DIREITO DO CONSUMIDOR" --jurisdicao "SALVADOR"' in guide
     assert "Como montar o pedido" not in guide
     problems = request_problems(
         {"portal": portal, "processo": {"justica_gratuita": True}, "partes": [{"polo": "ativo"}]}
     )
-    assert any("processo.justica_gratuita" in problem and "bloqueado" in problem for problem in problems)
+    assert problems == [f"portal: {model.write_problem()}"]
+    with pytest.raises(InputError, match="Escrita não validada"):
+        run.payload_portal({"portal": portal})
+    with pytest.raises(NotSupported, match="Escrita não validada"):
+        run.flow_portal(portal)
 
 
 def test_tjba_salvador_classes_depend_on_the_observed_matter():

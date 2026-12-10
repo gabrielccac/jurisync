@@ -7,7 +7,14 @@ from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.plan import Classification
-from jurisync.connectors.pje.filing.profiles import TRF5_COMBOS, Combo, PjeFilingProfile, check_combos, profile_for
+from jurisync.connectors.pje.filing.profiles import (
+    READ_CLASSIFICATION,
+    TRF5_COMBOS,
+    Combo,
+    PjeFilingProfile,
+    check_combos,
+    profile_for,
+)
 from jurisync.connectors.pje.filing.transport import DraftRef, PjeTransport
 
 # The TRF5 combos, under their former name: (plan attribute, combo, key of the answer, key of its option count).
@@ -27,11 +34,14 @@ class ClassificationStep:
         request (``NotSupported``), and a profile of another portal too (``ValueError``), whatever ``combos`` says.
         The combos are then ``combos`` when given, else the profile's; either way one per required attribute
         (``profiles.check_combos``), so no attribute is left blank."""
-        profile = profile or profile_for(transport.portal.key)
-        if profile.portal != transport.portal.key:
-            raise ValueError("The filing profile is another portal's")
         self.t = transport
-        self.combos = check_combos(combos) if combos is not None else profile.classification_combos
+        readonly = READ_CLASSIFICATION.get(transport.portal.key) if transport.read_only and profile is None else None
+        if readonly is None:
+            profile = profile or profile_for(transport.portal.key)
+            if profile.portal != transport.portal.key:
+                raise ValueError("The filing profile is another portal's")
+            readonly = profile.classification_combos
+        self.combos = check_combos(combos) if combos is not None else readonly
         self.selected: dict[str, str] = {}
 
     def _form(

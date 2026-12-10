@@ -17,6 +17,7 @@ chosen in that order, each choice refreshing the next list.
 from dataclasses import dataclass
 from typing import Literal
 
+from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.core.errors import NotSupported
 
 DescriptionMode = Literal["filename_stem", "free_text"]
@@ -33,6 +34,7 @@ TRF5_COMBOS: tuple[Combo, ...] = (
     ("jurisdiction", "jurisdicaoCombo", "jurisdiction", "jurisdictionOptions"),
     ("judicial_class", "classeJudicialCombo", "judicialClass", "classOptions"),
 )
+READ_CLASSIFICATION = {"tjba-1g": TRF5_COMBOS}
 
 
 def check_combos(combos: tuple[Combo, ...]) -> tuple[Combo, ...]:
@@ -69,6 +71,8 @@ class PjeFilingProfile:
     classification_combos: tuple[Combo, ...]  # one per required attribute, in the order the form refreshes them
     allow_delete_confirmation_by_second_search: bool = False
     reuse_draft_view: bool = False
+    pending_grid_only_pagination: bool = False
+    unassigned_active_label: str | None = None
 
     def __post_init__(self) -> None:
         if not self.portal or self.max_document_bytes <= 0 or self.page_capacity <= 0:
@@ -117,11 +121,21 @@ NO_PROFILE = "O preparo de rascunhos ainda não atende este portal do PJe; nada 
 
 
 def has_profile(portal_key: str) -> bool:
-    return portal_key in PROFILES
+    try:
+        profile_for(portal_key)
+    except NotSupported:
+        return False
+    return True
 
 
 def profile_for(portal_key: str) -> PjeFilingProfile:
     """The portal's profile; ``NotSupported`` for a portal without one (never a default)."""
+    try:
+        problem = build_catalog(portal_key).write_problem()
+    except KeyError:
+        problem = None
+    if problem:
+        raise NotSupported(problem)
     found = PROFILES.get(portal_key)
     if found is None:
         raise NotSupported(NO_PROFILE)
@@ -129,7 +143,7 @@ def profile_for(portal_key: str) -> PjeFilingProfile:
 
 
 def supported_portals() -> frozenset[str]:
-    return frozenset(PROFILES)
+    return frozenset(portal for portal in PROFILES if has_profile(portal))
 
 
 __all__ = [

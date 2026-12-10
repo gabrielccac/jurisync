@@ -398,6 +398,8 @@ def check_request(
     """Every problem of ``request`` (a ``FilingRequest`` or its JSON) against ``catalog``, in pt-BR; empty when the
     request only uses fields this portal has, in their format, and the Jurisync fills each of them. A supplied
     ``warnings`` list collects advisory diagnostics when the observed options are too old or missing."""
+    if problem := catalog.write_problem():
+        return [f"portal: {problem}"]
     try:
         parsed = parse_request(request)
     except ValidationError as error:

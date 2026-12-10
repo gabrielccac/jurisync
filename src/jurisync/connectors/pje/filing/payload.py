@@ -30,9 +30,9 @@ from jurisync.connectors.pje.filing.plan import (
     digits,
     normalized_role,
 )
-from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, has_profile, profile_for
+from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
 from jurisync.connectors.pje.filing.transport import has_draft_flow
-from jurisync.core.errors import InputError
+from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing import ArtifactRef
 from jurisync.core.filing.request import value_problem
 
@@ -121,10 +121,10 @@ def payload_portal(payload: dict) -> str:
         raise ValueError("payload.portal is not a PJe portal") from None
     if not has_draft_flow(portal):
         raise ValueError("payload.portal has no PJe draft flow")
-    if not has_profile(key):
-        raise InputError(
-            "O preparo de rascunhos do PJe só atende portais com perfil de protocolo (hoje, o TRF5 1º grau)."
-        )
+    try:
+        profile_for(key)
+    except NotSupported as error:
+        raise InputError(f"O preparo de rascunhos exige um perfil de protocolo. {error}") from None
     return key
 
 

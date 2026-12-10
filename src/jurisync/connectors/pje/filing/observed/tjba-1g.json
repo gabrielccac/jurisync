@@ -7600,7 +7600,7 @@
    ]
   ]
  },
- "bloqueio_de_escrita": "Gravação e releitura em rascunho de teste deste portal ainda sem evidência.",
+ "estado_da_escrita": "não validada",
  "nao_protocolados": {
   "linhas_primeira_pagina": 20,
   "paginador": "rich:inputNumberSlider"

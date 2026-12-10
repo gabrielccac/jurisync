@@ -440,6 +440,7 @@ class PendingPage:
     unreadable: int  # data rows whose link, ID or parties could not be told apart
     slider: Slider | None  # None: the results fit one page
     grid: bool  # the grid itself was rendered (with no rows: positive evidence of an empty page)
+    incident_rows: int = 0  # incident drafts occupy the same grid, but have a different editor
 
 
 def pending_page(html: str, update_path: str) -> PendingPage:
@@ -454,14 +455,19 @@ def pending_page(html: str, update_path: str) -> PendingPage:
     table = soup.find(id="consultaProcessoNaoProtocoladoGridList")
     if table is None:
         raise RuntimeError("PJe did not render the unfiled-process results")
-    found, unreadable = [], 0
+    found, unreadable, incidents = [], 0, 0
+    incident_path = update_path.removesuffix("update.seam") + "CadastroProcessoIncidente/listView.seam"
     for row in data_rows(table):
         parsed = _pending_row(row, update_path)
-        if parsed is None:
-            unreadable += 1
-        else:
+        if parsed is not None:
             found.append(parsed)
-    return PendingPage(tuple(found), unreadable, page_slider(html, "consultaProcessoNaoProtocoladoGridList"), True)
+        elif _pending_row(row, incident_path) is not None:
+            incidents += 1
+        else:
+            unreadable += 1
+    return PendingPage(
+        tuple(found), unreadable, page_slider(html, "consultaProcessoNaoProtocoladoGridList"), True, incidents
+    )
 
 
 def _pending_row(row: Any, update_path: str) -> PendingRow | None:

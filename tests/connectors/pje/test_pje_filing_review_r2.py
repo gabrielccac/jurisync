@@ -341,7 +341,7 @@ def test_r2_m_a_write_tool_refuses_another_portal_before_any_login(tmp_path, mon
     sessions = mock.MagicMock()
     monkeypatch.setattr(pje_server, "sessions", sessions)
     tool = pje_server.create_server()._tool_manager.get_tool("pje_fill_draft")
-    with pytest.raises(Exception, match="TRF5"):
+    with pytest.raises(Exception, match="perfil de protocolo"):
         tool.fn("run1", "subject")
     assert not sessions.session.called and not sessions.run.called
 

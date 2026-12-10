@@ -487,7 +487,10 @@ class PjeFilingAdapter:
         with _phase(context, "reopen_draft", t):
             t.bind(remote)
             draft = PendingStep(t, profile=self.profile).draft(
-                remote, cpf=plan.author.cpf or None, name=plan.author.name
+                remote,
+                cpf=plan.author.cpf or None,
+                name=plan.author.name,
+                allow_unassigned=context.completed("parties") is None,
             )
             if draft is not None:
                 t.open_draft(draft)

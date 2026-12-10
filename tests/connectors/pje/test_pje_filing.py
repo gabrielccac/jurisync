@@ -107,6 +107,12 @@ class ReaderTests(unittest.TestCase):
             html.replace("FULANA FICTÍCIA DE TESTE X ", "FULANA FICTÍCIA DE TESTE "),  # poles not told apart
         ):
             self.assertEqual(pending_page(broken, "/pje/Processo/update.seam").unreadable, 1)
+        incident = html.replace(
+            "update.seam?idProcesso=4100", "CadastroProcessoIncidente/listView.seam?idProcesso=4100"
+        )
+        page = pending_page(incident, "/pje/Processo/update.seam")
+        self.assertEqual([row.draft_id for row in page.rows], ["4101"])
+        self.assertEqual((page.unreadable, page.incident_rows), (0, 1))
 
     def test_party_grids_read_each_row_from_its_data_cell(self):
         html = fixture("partes.html")

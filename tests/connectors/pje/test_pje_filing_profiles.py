@@ -37,9 +37,9 @@ from jurisync.connectors.pje.auth.record import (
 from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, profiles
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.manifest import DocumentManifest
-from jurisync.connectors.pje.filing.parsing import remote_classification
+from jurisync.connectors.pje.filing.parsing import PendingRow, remote_classification
 from jurisync.connectors.pje.filing.payload import payload_portal, validate_fill_payload
-from jurisync.connectors.pje.filing.pending import PendingStep
+from jurisync.connectors.pje.filing.pending import GRID, FoundRow, PendingSearch, PendingStep
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DocumentSpec, from_spec
 from jurisync.connectors.pje.filing.profiles import (
     TRF5_1G,
@@ -48,7 +48,7 @@ from jurisync.connectors.pje.filing.profiles import (
     profile_for,
     supported_portals,
 )
-from jurisync.connectors.pje.filing.transport import PjeTransport
+from jurisync.connectors.pje.filing.transport import DraftMismatch, Inconclusive, PjeTransport
 from jurisync.core import a3, certificate
 from jurisync.core.errors import InputError, JurisyncError, NotSupported
 from jurisync.core.filing import ArtifactRef
@@ -65,7 +65,7 @@ from tests.connectors.pje.filing_support import (
     run_to_end,
     runner_for,
 )
-from tests.connectors.pje.pje_draft_fake import CLASSES
+from tests.connectors.pje.pje_draft_fake import AREAS, CLASSES, JURISDICTIONS
 
 UNPROFILED = "trf3-1g"  # a JSF PJe portal with the draft flow and no filing profile (no live capture yet)
 HOLDER = "Sicrano Inventado Titular"
@@ -103,6 +103,39 @@ def test_only_trf1_and_trf5_first_instance_have_a_profile_with_their_captured_va
 def test_a_portal_without_a_profile_fails_closed(key):
     with pytest.raises(NotSupported):
         profile_for(key)
+
+
+def test_grid_only_pagination_requires_a_filtered_view_and_the_expected_ajax_update():
+    transport = PjeTransport(TRF5, None)
+    profile = replace(TRF5_1G, pending_grid_only_pagination=True)
+    step = PendingStep(transport, profile=profile)
+    html = (
+        '<meta name="Ajax-Response" content="true">'
+        '<meta name="Ajax-Update-Ids" content="consultaProcessoNaoProtocoladoGrid">'
+        f'<table id="{GRID}"></table>'
+    )
+    transport.answer_state = "synthetic-view-state"
+    with pytest.raises(Inconclusive):
+        step._check_filter(html, paginated=True)
+    step._filter = ("", AUTHOR_CPF)
+    step._check_filter(html, paginated=True)
+    with pytest.raises(Inconclusive):
+        step._check_filter(html)
+    with pytest.raises(Inconclusive):
+        step._check_filter(html.replace('consultaProcessoNaoProtocoladoGrid"', 'outroGrid"'), paginated=True)
+
+
+def test_only_resume_can_use_an_unassigned_pole_for_the_bound_id(monkeypatch):
+    transport = PjeTransport(TRF5, None)
+    profile = replace(TRF5_1G, unassigned_active_label="Não encontrado")
+    step = PendingStep(transport, profile=profile)
+    row = PendingRow("1", "/pje/Processo/update.seam?idProcesso=1&ca=sintetico", "Não encontrado", "", "", None)
+    found = FoundRow(row, 1, row.href)
+    monkeypatch.setattr(step, "search", lambda **_kwargs: PendingSearch((found,), True, 1))
+    assert step.find("1", cpf=AUTHOR_CPF, name=AUTHOR, allow_unassigned=True) is found
+    assert step.find("2", cpf=AUTHOR_CPF, name=AUTHOR, allow_unassigned=True) is None
+    with pytest.raises(DraftMismatch):
+        step.find("1", cpf=AUTHOR_CPF, name=AUTHOR)
 
 
 @pytest.mark.parametrize(
@@ -445,6 +478,15 @@ def opener(server, opened):
         yield server.session()
 
     return sessions
+
+
+def test_the_tjba_classification_options_work_before_write_validation():
+    server = make_server(portals.pje("tjba-1g"))
+    opened = []
+    options = run.filing_options("tjba-1g", AREAS[0], JURISDICTIONS[0], sessions=opener(server, opened))
+    assert options["processo.classe"] == list(CLASSES)
+    assert opened == ["tjba-1g"]
+    assert not server.drafts
 
 
 def test_pending_search_uses_the_default_portal_or_the_one_named(server, no_login):
