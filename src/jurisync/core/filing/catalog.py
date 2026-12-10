@@ -122,6 +122,7 @@ class PortalCatalog(_Strict):
     validate_command: str = ""
     checks_tpu_subjects: bool = False
     max_representatives: int | None = None
+    party_list_scopes: tuple[str, ...] = ()
     subject_tree_nodes: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -313,6 +314,15 @@ def _request_format(catalog: PortalCatalog, example: dict[str, Any], subject_opt
         ),
         "- `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`",
         "  em cada item de `representantes` (lista) da parte;",
+        *(
+            [
+                "- Use listas de objetos para "
+                + ", ".join(f"`{scope.removeprefix('parte.')}`" for scope in catalog.party_list_scopes)
+                + ". Cada objeto é um item da grade de cadastro da parte.",
+            ]
+            if catalog.party_list_scopes
+            else []
+        ),
         "- `documento.k` é a chave `k` de cada item de `documentos`.",
         "",
         "Chaves estruturais, sem id próprio na tabela:",

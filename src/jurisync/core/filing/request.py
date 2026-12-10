@@ -34,9 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jurisync.core.filing.catalog import MAX_GUIDE_OPTIONS, READ_ONLY, ROLE_FIELDS, CatalogField, PortalCatalog
 
-PENDING_TEXT = (
-    "este portal tem o campo, mas o Jurisync ainda não o preenche: deixe para o advogado completar na revisão"
-)
+PENDING_TEXT = "este portal tem o campo, mas o Jurisync ainda não implementou a gravação e a conferência"
 MONEY = re.compile(r"\d+(?:\.\d{3})*,\d{2}")
 TAX_ID = re.compile(r"[\d./ -]+")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -234,9 +232,16 @@ def _check_party(catalog: PortalCatalog, index: int, party: Party, problems: lis
     public = _is_public_body(fields)
     for key, value in fields.items():
         scope = f"parte.{key}"
-        if isinstance(value, dict) and any(field.scope == scope for field in catalog.fields):
-            for nested_key, nested_value in value.items():
-                _check_field(catalog, f"{scope}.{nested_key}", f"{where}.{key}.{nested_key}", nested_value, problems)
+        if (isinstance(value, dict) or isinstance(value, list) and scope in catalog.party_list_scopes) and any(
+            field.scope == scope for field in catalog.fields
+        ):
+            for at, item in enumerate(value if isinstance(value, list) else [value]):
+                place = f"{where}.{key}[{at}]" if isinstance(value, list) else f"{where}.{key}"
+                if not isinstance(item, dict) or not item:
+                    problems.append(f"{scope} ({place}): informe um objeto com os campos do item")
+                    continue
+                for nested_key, nested_value in item.items():
+                    _check_field(catalog, f"{scope}.{nested_key}", f"{place}.{nested_key}", nested_value, problems)
             continue
         if key == "nome":
             if not isinstance(value, str) or not value.strip():
@@ -253,10 +258,7 @@ def _check_party(catalog: PortalCatalog, index: int, party: Party, problems: lis
     limit = catalog.max_representatives
     if limit is not None and len(party.representantes) > limit:
         quantity = "um advogado" if limit == 1 else f"{limit} advogados"
-        problems.append(
-            f"representante.tipo ({where}): informe até {quantity} por pedido. "
-            "O Jurisync ainda não preenche os demais: deixe para o advogado na revisão."
-        )
+        problems.append(f"representante.tipo ({where}): informe até {quantity} por pedido.")
     for rep_index, representative in enumerate(party.representantes):
         rep_where = f"{where}.representantes[{rep_index}]"
         for key, value in representative.items():
