@@ -10,14 +10,16 @@ from pathlib import Path
 import pytest
 
 from jurisync.connectors.pje.filing import catalog
+from jurisync.connectors.pje.filing.generic import request_problems
+from jurisync.connectors.pje.filing.profiles import has_profile
 from jurisync.core.filing.catalog import CatalogField, PortalCatalog, render_guide
 
 GUIDES = Path(__file__).resolve().parents[3] / "docs" / "protocolo" / "guias"
 PORTALS = catalog.catalog_portals()
 
 
-def test_trf5_and_trf1_have_catalogs():
-    assert {"trf5-1g", "trf1-1g"} <= set(PORTALS)
+def test_trf5_trf1_and_tjba_have_catalogs():
+    assert {"trf5-1g", "trf1-1g", "tjba-1g"} <= set(PORTALS)
 
 
 @pytest.mark.parametrize("portal", PORTALS)
@@ -78,7 +80,9 @@ def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
     assert matter is not None
     assert set(snapshot["jurisdicoes_por_materia"]) == set(matter.options)
     for choices in snapshot["jurisdicoes_por_materia"].values():
-        assert all(0 <= index < len(snapshot["listas_de_classes"]) for index in choices.values())
+        assert all(0 <= index < len(snapshot["listas_de_classes"]) for index in choices.values() if index is not None)
+        if has_profile(portal):
+            assert None not in choices.values()
     assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
 
 
@@ -90,6 +94,37 @@ def test_what_differs_between_portals_comes_from_the_portal():
     assert all(
         field.status in ("preenche", "do portal", "bloqueado") for model in (trf1, trf5) for field in model.fields
     )
+
+
+def test_tjba_observations_do_not_enable_unverified_writes():
+    portal = "tjba-1g"
+    model = catalog.build_catalog(portal)
+    conflict = model.field("processo.conflito_competencia")
+    assert conflict is not None and conflict.status == "bloqueado"
+    assert "Relações de Consumo" in conflict.options
+    assert {field.status for field in model.fields} <= {"do portal", "bloqueado"}
+    assert not has_profile(portal)
+    guide = render_guide(model)
+    assert "O preparo de rascunhos exige validação de gravação e releitura" in guide
+    assert "Como montar o pedido" not in guide
+    problems = request_problems(
+        {"portal": portal, "processo": {"justica_gratuita": True}, "partes": [{"polo": "ativo"}]}
+    )
+    assert any("processo.justica_gratuita" in problem and "bloqueado" in problem for problem in problems)
+
+
+def test_tjba_salvador_classes_depend_on_the_observed_matter():
+    jurisdiction_groups = catalog.observed("tjba-1g")["opcoes"]["jurisdicoes_por_materia"]
+    for matter, groups in jurisdiction_groups.items():
+        assert {jurisdiction for jurisdiction, group in groups.items() if group is not None} == {
+            jurisdiction for jurisdiction in groups if matter == "DIREITO DO CONSUMIDOR" or jurisdiction == "SALVADOR"
+        }
+    classification = catalog.build_catalog("tjba-1g").field("processo.classe")
+    assert classification is not None and classification.observed_options is not None
+    options = classification.observed_options.by_dependency
+    civil_small_claims = "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"
+    assert civil_small_claims in options[("DIREITO DA CRIANÇA E DO ADOLESCENTE", "SALVADOR")]
+    assert civil_small_claims not in options[("DIREITO DO CONSUMIDOR", "SALVADOR")]
 
 
 def test_a_choice_needs_its_options_and_a_partial_field_says_what_it_covers():

@@ -368,6 +368,21 @@ def render_guide(
         if classified
         else f"{counts['preenche']} preenche e confere, {counts['parcial']} parcial, {counts['pendente']} ainda não"
     )
+    if counts.get("bloqueado") and not (counts["preenche"] or counts["parcial"] or counts["pendente"]):
+        blocked = counts["bloqueado"]
+        read_only = counts.get("do portal", 0)
+        inventory_summary = f"{blocked} com preenchimento bloqueado"
+        if read_only:
+            inventory_summary += f", {read_only} somente de leitura"
+        lines = [
+            f"# Catálogo de protocolo inicial do {catalog.portal}",
+            "",
+            f"{catalog.source.rstrip('.')}.",
+            "O preparo de rascunhos exige validação de gravação e releitura neste portal.",
+            "",
+            f"Família `{catalog.family}`. {len(catalog.fields)} campos ({inventory_summary}).",
+        ]
+        return _guide_fields(catalog, lines)
     lines = [
         f"# Protocolo inicial: {catalog.portal}",
         "",
@@ -407,6 +422,10 @@ def render_guide(
             catalog, example if example is not None else example_request(catalog), subject_options_command
         ),
     ]
+    return _guide_fields(catalog, lines)
+
+
+def _guide_fields(catalog: PortalCatalog, lines: list[str]) -> str:
     for scope, title in SCOPE_TITLES.items():
         fields = [field for field in catalog.fields if field.scope == scope]
         if fields:
