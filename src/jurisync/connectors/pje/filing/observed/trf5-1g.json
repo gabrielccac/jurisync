@@ -1,0 +1,2077 @@
+{
+ "portal": "trf5-1g",
+ "source": "inventory of a test draft, read-only (12/2026)",
+ "controls": [
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecoCEP",
+   "kind": "text",
+   "label": "CEP (99999-999)",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecocomplemento",
+   "kind": "text",
+   "label": "Complemento",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecoinCorrespondencia",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeBairro",
+   "kind": "text",
+   "label": "Bairro",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeCidade",
+   "kind": "text",
+   "label": "Cidade",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeEstado",
+   "kind": "text",
+   "label": "Estado",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconomeLogradouro",
+   "kind": "text",
+   "label": "Logradouro",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:enderecoUsuario",
+   "control": "cadastroPartePessoaEndereconumeroEndereco",
+   "kind": "text",
+   "label": "Número",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "dataNascimentoInputDate",
+   "kind": "text",
+   "label": "Data de nascimento",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "dataObitoInputDate",
+   "kind": "text",
+   "label": "Data de óbito",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "escolaridade",
+   "kind": "select",
+   "label": "Escolaridade",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "Analfabeto",
+    "Ensino Básico",
+    "Ensino Básico Incompleto",
+    "Ensino Médio",
+    "Ensino Médio Incompleto",
+    "Ensino Superior",
+    "Ensino Superior Incompleto"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "estado",
+   "kind": "select",
+   "label": "Estado",
+   "required": true,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "estadoCivil",
+   "kind": "select",
+   "label": "Estado civil",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "Casado",
+    "Divorciado",
+    "Separado",
+    "Solteiro",
+    "União Estável",
+    "Viúvo"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "etnia",
+   "kind": "select",
+   "label": "Etnia",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "AMARELA",
+    "BRANCA",
+    "INDÍGENA",
+    "NÃO DECLARADA",
+    "PARDA",
+    "PRETA",
+    "QUILOMBOLA"
+   ]
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "informarNomeSocial",
+   "kind": "checkbox",
+   "label": "Informar nome social",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "municipio",
+   "kind": "text",
+   "label": "Município",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome civil",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeGenitor",
+   "kind": "text",
+   "label": "Nome do genitor",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeGenitora",
+   "kind": "text",
+   "label": "Nome da genitora",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Nome da parte no processo",
+   "required": false,
+   "optionCount": 1
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "nomeSocial",
+   "kind": "text",
+   "label": "Informar nome social",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "profissao",
+   "kind": "text",
+   "label": "Profissão",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "selectPaisNacionalidade",
+   "kind": "select",
+   "label": "País de nascimento",
+   "required": true,
+   "optionCount": 250
+  },
+  {
+   "screen": "parte:ativo:informacoesPessoais",
+   "control": "sexo",
+   "kind": "select",
+   "label": "Sexo",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Masculino",
+    "Feminino"
+   ]
+  },
+  {
+   "screen": "parte:ativo:meioContato",
+   "control": "identificacaoMeioContatoText",
+   "kind": "text",
+   "label": "Identificação",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:meioContato",
+   "control": "tipoContato",
+   "kind": "select",
+   "label": "Tipo",
+   "required": true,
+   "optionCount": 4,
+   "options": [
+    "Celular",
+    "E-mail",
+    "Telefone",
+    "Whatsapp"
+   ]
+  },
+  {
+   "screen": "parte:ativo:open",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:ativo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "AUTOR"
+   ]
+  },
+  {
+   "screen": "parte:ativo:open",
+   "control": "preCadastroPessoaFisica_nomePJ",
+   "kind": "text",
+   "label": "Nome",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:open",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:ativo:outrasFiliacoes",
+   "control": "idTipoFiliacao",
+   "kind": "radio",
+   "label": "Mãe",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Mãe",
+    "Pai"
+   ]
+  },
+  {
+   "screen": "parte:ativo:outrasFiliacoes",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "ativoSelectOneRadio",
+   "kind": "radio",
+   "label": "Ativo",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Ativo",
+    "Inativo"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "documentoPrincipal",
+   "kind": "checkbox",
+   "label": "Documento principal?",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome registrado neste documento",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumento",
+   "kind": "select",
+   "label": "Tipo do documento",
+   "required": true,
+   "optionCount": 5,
+   "options": [
+    "CARTÃO DE CIDADÃO PORTUGUÊS",
+    "INSCRIÇÃO NA ORDEM DOS ADVOGADOS DO BRASIL",
+    "PASSAPORTE",
+    "RG",
+    "TÍTULO ELEITORAL"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentoestado",
+   "kind": "select",
+   "label": "Estado",
+   "required": true,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentonumeroDocumento",
+   "kind": "text",
+   "label": "Número",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:pessoaDocumentoIdentificacao",
+   "control": "usadoFalsamente",
+   "kind": "checkbox",
+   "label": "Documento falso?",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:pessoaNomesAlternativos",
+   "control": "idTipoNome",
+   "kind": "radio",
+   "label": "Outros nomes",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Outros nomes",
+    "Alcunha"
+   ]
+  },
+  {
+   "screen": "parte:ativo:pessoaNomesAlternativos",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_A",
+   "control": "pessoaAutoridadeSuggest",
+   "kind": "text",
+   "label": "Ente ou autoridade",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_A",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_F",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_F",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_F",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "CPF",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_F",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_J",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_J",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_J",
+   "control": "preCadastroPessoaFisica_nrCPJ",
+   "kind": "text",
+   "label": "CNPJ",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:tipoPessoa_J",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:busca:J_private_open",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:busca:J_private_open",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:busca:J_private_open",
+   "control": "preCadastroPessoaFisica_nrCPJ",
+   "kind": "text",
+   "label": "CNPJ",
+   "required": true
+  },
+  {
+   "screen": "parte:busca:J_private_open",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:busca:J_private_search",
+   "control": "dsNomeFantasia",
+   "kind": "text",
+   "label": "Nome fantasia",
+   "required": false
+  },
+  {
+   "screen": "parte:busca:J_private_search",
+   "control": "dsNomePJ",
+   "kind": "text",
+   "label": "Nome",
+   "required": false
+  },
+  {
+   "screen": "parte:busca:J_private_search",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:busca:J_private_search",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:busca:J_private_search",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "AUTOR"
+   ]
+  },
+  {
+   "screen": "parte:busca:J_private_search",
+   "control": "preCadastroPessoaFisica_nrCPJ",
+   "kind": "text",
+   "label": "CNPJ",
+   "required": true
+  },
+  {
+   "screen": "parte:busca:J_private_search",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:busca:search_F",
+   "control": "dsNomeCivil",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:busca:search_F",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:busca:search_F",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:busca:search_F",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "AUTOR"
+   ]
+  },
+  {
+   "screen": "parte:busca:search_F",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "CPF",
+   "required": true
+  },
+  {
+   "screen": "parte:busca:search_F",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:busca:search_F",
+   "control": "verificarNomeSocial",
+   "kind": "checkbox",
+   "label": "Nome social?",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "comboMoradorRua",
+   "kind": "select",
+   "label": "Parte em situação de rua? Resolução 425 do CNJ de 08.10.2021 - Art. 1 inc. IV - propor medidas concretas e normativas para o aperfeiçoamento de procedimentos e o reforço à efetividade dos processos judiciais, por meio da implantação e modernização de rotinas, a organização, especialização e estruturação dos órgãos competentes de atuação do Poder Judiciário para o adequado enfrentamento e solução de demandas envolvendo as pessoas em situação de rua;",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "comboParteSigilosa",
+   "kind": "select",
+   "label": "Parte sigilosa",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "comboRepresentante",
+   "kind": "select",
+   "label": "Procuradoria/Defensoria",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "DEFENSORIA PÚBLICA DA UNIÃO (DPU)"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "dataNascimentoInputDate",
+   "kind": "text",
+   "label": "Data de nascimento",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "dataObitoInputDate",
+   "kind": "text",
+   "label": "Data de óbito",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "escolaridade",
+   "kind": "select",
+   "label": "Escolaridade",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "Analfabeto",
+    "Ensino Básico",
+    "Ensino Básico Incompleto",
+    "Ensino Médio",
+    "Ensino Médio Incompleto",
+    "Ensino Superior",
+    "Ensino Superior Incompleto"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "estado",
+   "kind": "select",
+   "label": "Estado",
+   "required": true,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "estadoCivil",
+   "kind": "select",
+   "label": "Estado civil",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "Casado",
+    "Divorciado",
+    "Separado",
+    "Solteiro",
+    "União Estável",
+    "Viúvo"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "etnia",
+   "kind": "select",
+   "label": "Etnia",
+   "required": false,
+   "optionCount": 7,
+   "options": [
+    "AMARELA",
+    "BRANCA",
+    "INDÍGENA",
+    "NÃO DECLARADA",
+    "PARDA",
+    "PRETA",
+    "QUILOMBOLA"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "informarNomeSocial",
+   "kind": "checkbox",
+   "label": "Informar nome social",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "municipio",
+   "kind": "text",
+   "label": "Município",
+   "required": true
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome civil",
+   "required": true
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeGenitor",
+   "kind": "text",
+   "label": "Nome do genitor",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeGenitora",
+   "kind": "text",
+   "label": "Nome da genitora",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Nome da parte no processo",
+   "required": false,
+   "optionCount": 1
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "nomeSocial",
+   "kind": "text",
+   "label": "Informar nome social",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "profissao",
+   "kind": "text",
+   "label": "Profissão",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "selectPaisNacionalidade",
+   "kind": "select",
+   "label": "País de nascimento",
+   "required": true,
+   "optionCount": 250
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "sexo",
+   "kind": "select",
+   "label": "Sexo",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Masculino",
+    "Feminino"
+   ]
+  },
+  {
+   "screen": "parte:editar:ativo",
+   "control": "tpParteAlteracao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "AUTOR"
+   ]
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "comboMoradorRuaOutros",
+   "kind": "select",
+   "label": "Parte em situação de rua? Resolução 425 do CNJ de 08.10.2021 - Art. 1 inc. IV - propor medidas concretas e normativas para o aperfeiçoamento de procedimentos e o reforço à efetividade dos processos judiciais, por meio da implantação e modernização de rotinas, a organização, especialização e estruturação dos órgãos competentes de atuação do Poder Judiciário para o adequado enfrentamento e solução de demandas envolvendo as pessoas em situação de rua;",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "comboParteSigilosa",
+   "kind": "select",
+   "label": "Parte sigilosa",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "comboParteSigilosaOutros",
+   "kind": "select",
+   "label": "Parte sigilosa",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "comboParticipacao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "FISCAL DA LEI",
+    "ÓRGÃO DE CUMPRIMENTO"
+   ]
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "dataAberturaInputDate",
+   "kind": "text",
+   "label": "Data de abertura",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "dataFimAtividadeInputDate",
+   "kind": "text",
+   "label": "Data de encerramento de atividades",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "idCadastroPPJdataAberturaInputDate",
+   "kind": "text",
+   "label": "Data de abertura",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "idCadastroPPJdataFimAtividadeInputDate",
+   "kind": "text",
+   "label": "Data de encerramento de atividades",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "idCadastroPPJnomeFantasia",
+   "kind": "text",
+   "label": "Nome de fantasia",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "idCadastroPPJnomeResponsavel",
+   "kind": "text",
+   "label": "Nome do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "idCadastroPPJnumeroCpfResponsavelCpf",
+   "kind": "text",
+   "label": "CPF do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "nomeFantasia",
+   "kind": "text",
+   "label": "Nome de fantasia",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Razão social da parte no processo",
+   "required": false,
+   "optionCount": 2
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "nomeResponsavel",
+   "kind": "text",
+   "label": "Nome do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "numeroCpfResponsavelCpf",
+   "kind": "text",
+   "label": "CPF do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:outros",
+   "control": "tpParteAlteracao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "FISCAL DA LEI",
+    "ÓRGÃO DE CUMPRIMENTO"
+   ]
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "comboParteSigilosa",
+   "kind": "select",
+   "label": "Parte sigilosa",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "idCadastroPPJdataAberturaInputDate",
+   "kind": "text",
+   "label": "Data de abertura",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "idCadastroPPJdataFimAtividadeInputDate",
+   "kind": "text",
+   "label": "Data de encerramento de atividades",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "idCadastroPPJnomeFantasia",
+   "kind": "text",
+   "label": "Nome de fantasia",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "idCadastroPPJnomeResponsavel",
+   "kind": "text",
+   "label": "Nome do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "idCadastroPPJnumeroCpfResponsavelCpf",
+   "kind": "text",
+   "label": "CPF do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Razão social da parte no processo",
+   "required": false,
+   "optionCount": 66
+  },
+  {
+   "screen": "parte:editar:passivo",
+   "control": "tpParteAlteracao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "REU"
+   ]
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJCEP",
+   "kind": "text",
+   "label": "CEP (99999-999)",
+   "required": true
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJcomplemento",
+   "kind": "text",
+   "label": "Complemento",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJinCorrespondencia",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJnomeBairro",
+   "kind": "text",
+   "label": "Bairro",
+   "required": true
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJnomeCidade",
+   "kind": "text",
+   "label": "Cidade",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJnomeEstado",
+   "kind": "text",
+   "label": "Estado",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJnomeLogradouro",
+   "kind": "text",
+   "label": "Logradouro",
+   "required": true
+  },
+  {
+   "screen": "parte:outros:enderecoUsuario",
+   "control": "idCadastroPPJnumeroEndereco",
+   "kind": "text",
+   "label": "Número",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:informacoesPessoaisPJ",
+   "control": "idCadastroPPJdataAberturaInputDate",
+   "kind": "text",
+   "label": "Data de abertura",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:informacoesPessoaisPJ",
+   "control": "idCadastroPPJdataFimAtividadeInputDate",
+   "kind": "text",
+   "label": "Data de encerramento de atividades",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:informacoesPessoaisPJ",
+   "control": "idCadastroPPJnomeFantasia",
+   "kind": "text",
+   "label": "Nome de fantasia",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:informacoesPessoaisPJ",
+   "control": "idCadastroPPJnomeResponsavel",
+   "kind": "text",
+   "label": "Nome do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:informacoesPessoaisPJ",
+   "control": "idCadastroPPJnumeroCpfResponsavelCpf",
+   "kind": "text",
+   "label": "CPF do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:informacoesPessoaisPJ",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Razão social da parte no processo",
+   "required": false,
+   "optionCount": 2
+  },
+  {
+   "screen": "parte:outros:meioContato",
+   "control": "identificacaoMeioContatoText",
+   "kind": "text",
+   "label": "Identificação",
+   "required": true
+  },
+  {
+   "screen": "parte:outros:meioContato",
+   "control": "tipoContato",
+   "kind": "select",
+   "label": "Tipo",
+   "required": true,
+   "optionCount": 4,
+   "options": [
+    "Celular",
+    "E-mail",
+    "Telefone",
+    "Whatsapp"
+   ]
+  },
+  {
+   "screen": "parte:outros:open",
+   "control": "comboParticipacao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "FISCAL DA LEI",
+    "ÓRGÃO DE CUMPRIMENTO"
+   ]
+  },
+  {
+   "screen": "parte:outros:pessoaDocumentoIdentificacao",
+   "control": "ativoSelectOneRadio",
+   "kind": "radio",
+   "label": "Ativo",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Ativo",
+    "Inativo"
+   ]
+  },
+  {
+   "screen": "parte:outros:pessoaDocumentoIdentificacao",
+   "control": "documentoPrincipal",
+   "kind": "checkbox",
+   "label": "Documento principal?",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:pessoaDocumentoIdentificacao",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome registrado neste documento",
+   "required": true
+  },
+  {
+   "screen": "parte:outros:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumento",
+   "kind": "select",
+   "label": "Tipo do documento",
+   "required": true,
+   "optionCount": 1,
+   "options": [
+    "INSCRIÇÃO EMPRESARIAL"
+   ]
+  },
+  {
+   "screen": "parte:outros:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentoestado",
+   "kind": "select",
+   "label": "Estado",
+   "required": true,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:outros:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentonumeroDocumento",
+   "kind": "text",
+   "label": "Número",
+   "required": true
+  },
+  {
+   "screen": "parte:outros:pessoaDocumentoIdentificacao",
+   "control": "usadoFalsamente",
+   "kind": "checkbox",
+   "label": "Documento falso?",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:pessoaNomeAlternativo",
+   "control": "idTipoNome",
+   "kind": "radio",
+   "label": "Outros nomes",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Outros nomes",
+    "Alcunha"
+   ]
+  },
+  {
+   "screen": "parte:outros:pessoaNomeAlternativo",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome",
+   "required": true
+  },
+  {
+   "screen": "parte:outros:step",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:outros:step",
+   "control": "preCadastroParticipantePessoaFisica_nomePJ",
+   "kind": "text",
+   "label": "Nome",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:step",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Jurídica",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "Jurídica"
+   ]
+  },
+  {
+   "screen": "parte:outros:tipoPessoa_J",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:outros:tipoPessoa_J",
+   "control": "preCadastroParticipantePessoaFisica_nomePJ",
+   "kind": "text",
+   "label": "Nome",
+   "required": false
+  },
+  {
+   "screen": "parte:outros:tipoPessoa_J",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Jurídica",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "Jurídica"
+   ]
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJCEP",
+   "kind": "text",
+   "label": "CEP (99999-999)",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJcomplemento",
+   "kind": "text",
+   "label": "Complemento",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJinCorrespondencia",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeBairro",
+   "kind": "text",
+   "label": "Bairro",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeCidade",
+   "kind": "text",
+   "label": "Cidade",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeEstado",
+   "kind": "text",
+   "label": "Estado",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnomeLogradouro",
+   "kind": "text",
+   "label": "Logradouro",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "idCadastroPPJnumeroEndereco",
+   "kind": "text",
+   "label": "Número",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "idCadastroPPJdataAberturaInputDate",
+   "kind": "text",
+   "label": "Data de abertura",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "idCadastroPPJdataFimAtividadeInputDate",
+   "kind": "text",
+   "label": "Data de encerramento de atividades",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "idCadastroPPJnomeFantasia",
+   "kind": "text",
+   "label": "Nome de fantasia",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "idCadastroPPJnomeResponsavel",
+   "kind": "text",
+   "label": "Nome do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "idCadastroPPJnumeroCpfResponsavelCpf",
+   "kind": "text",
+   "label": "CPF do responsável",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:informacoesPessoaisPJ",
+   "control": "nomeParte",
+   "kind": "select",
+   "label": "Razão social da parte no processo",
+   "required": false,
+   "optionCount": 66
+  },
+  {
+   "screen": "parte:passivo:meioContato",
+   "control": "identificacaoMeioContatoText",
+   "kind": "text",
+   "label": "Identificação",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:meioContato",
+   "control": "tipoContato",
+   "kind": "select",
+   "label": "Tipo",
+   "required": true,
+   "optionCount": 4,
+   "options": [
+    "Celular",
+    "E-mail",
+    "Telefone",
+    "Whatsapp"
+   ]
+  },
+  {
+   "screen": "parte:passivo:open",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:passivo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "REU"
+   ]
+  },
+  {
+   "screen": "parte:passivo:open",
+   "control": "preCadastroPessoaFisica_nomePJ",
+   "kind": "text",
+   "label": "Nome",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:open",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "ativoSelectOneRadio",
+   "kind": "radio",
+   "label": "Ativo",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Ativo",
+    "Inativo"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "documentoPrincipal",
+   "kind": "checkbox",
+   "label": "Documento principal?",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome registrado neste documento",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumento",
+   "kind": "select",
+   "label": "Tipo do documento",
+   "required": true,
+   "optionCount": 1,
+   "options": [
+    "INSCRIÇÃO EMPRESARIAL"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentoestado",
+   "kind": "select",
+   "label": "Estado",
+   "required": true,
+   "optionCount": 27,
+   "options": [
+    "ACRE",
+    "ALAGOAS",
+    "AMAPÁ",
+    "AMAZONAS",
+    "BAHIA",
+    "CEARÁ",
+    "DISTRITO FEDERAL",
+    "ESPÍRITO SANTO",
+    "GOIÁS",
+    "MARANHÃO",
+    "MATO GROSSO",
+    "MATO GROSSO DO SUL",
+    "MINAS GERAIS",
+    "PARANÁ",
+    "PARAÍBA",
+    "PARÁ",
+    "PERNAMBUCO",
+    "PIAUÍ",
+    "RIO DE JANEIRO",
+    "RIO GRANDE DO NORTE",
+    "RIO GRANDE DO SUL",
+    "RONDÔNIA",
+    "RORAIMA",
+    "SANTA CATARINA",
+    "SERGIPE",
+    "SÃO PAULO",
+    "TOCANTINS"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "tipoDocumentonumeroDocumento",
+   "kind": "text",
+   "label": "Número",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:pessoaDocumentoIdentificacao",
+   "control": "usadoFalsamente",
+   "kind": "checkbox",
+   "label": "Documento falso?",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:pessoaNomeAlternativo",
+   "control": "idTipoNome",
+   "kind": "radio",
+   "label": "Outros nomes",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Outros nomes",
+    "Alcunha"
+   ]
+  },
+  {
+   "screen": "parte:passivo:pessoaNomeAlternativo",
+   "control": "nome",
+   "kind": "text",
+   "label": "Nome",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_A",
+   "control": "pessoaAutoridadeSuggest",
+   "kind": "text",
+   "label": "Ente ou autoridade",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_A",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_F",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_F",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_F",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "CPF",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_F",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_J",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_J",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_J",
+   "control": "preCadastroPessoaFisica_nrCPJ",
+   "kind": "text",
+   "label": "CNPJ",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_J",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "representante:rep_advogado",
+   "control": "preCadastroAdvogado_nrCPF",
+   "kind": "text",
+   "label": "CPF",
+   "required": false
+  },
+  {
+   "screen": "representante:rep_advogado",
+   "control": "preCadastroAdvogado_nrOAB",
+   "kind": "text",
+   "label": "OAB (000000 UF)",
+   "required": false
+  },
+  {
+   "screen": "representante:rep_advogado",
+   "control": "preCadastroAdvogado_ufOAB",
+   "kind": "select",
+   "label": "OAB (000000 UF)",
+   "required": false,
+   "optionCount": 27,
+   "options": [
+    "AC",
+    "AL",
+    "AP",
+    "AM",
+    "BA",
+    "CE",
+    "DF",
+    "ES",
+    "GO",
+    "MA",
+    "MT",
+    "MS",
+    "MG",
+    "PR",
+    "PB",
+    "PA",
+    "PE",
+    "PI",
+    "RJ",
+    "RN",
+    "RS",
+    "RO",
+    "RR",
+    "SC",
+    "SE",
+    "SP",
+    "TO"
+   ]
+  },
+  {
+   "screen": "representante:rep_advogado_search",
+   "control": "dsNomeAdvogadoCivil",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "representante:rep_advogado_search",
+   "control": "verificarNomeSocialAdvogado",
+   "kind": "checkbox",
+   "label": "Nome social?",
+   "required": false
+  },
+  {
+   "screen": "representante:rep_open",
+   "control": "comboRepresentacao",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 6,
+   "options": [
+    "ADVOGADO",
+    "CURADOR",
+    "PROCURADOR",
+    "REPRESENTANTE",
+    "TESTEMUNHA",
+    "TUTOR"
+   ]
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "assuntoCompleto",
+   "kind": "text",
+   "label": "Assunto",
+   "required": false
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "codAssuntoTrf",
+   "kind": "text",
+   "label": "Código",
+   "required": false
+  },
+  {
+   "screen": "tab:form",
+   "control": "areaDireitoCombo",
+   "kind": "select",
+   "label": "Matéria",
+   "required": true,
+   "optionCount": 27,
+   "options": [
+    "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO",
+    "DIREITO AMBIENTAL",
+    "DIREITO ASSISTENCIAL",
+    "DIREITO CIVIL > COISAS",
+    "DIREITO CIVIL > EMPRESAS",
+    "DIREITO CIVIL > FAMíLIA",
+    "DIREITO CIVIL > FATOS JURíDICOS",
+    "DIREITO CIVIL > OBRIGAçõES",
+    "DIREITO CIVIL > PESSOAS JURíDICAS",
+    "DIREITO CIVIL > PESSOAS NATURAIS",
+    "DIREITO CIVIL > RESPONSABILIDADE CIVIL",
+    "DIREITO CIVIL > SUCESSõES",
+    "DIREITO DA CRIANÇA E DO ADOLESCENTE",
+    "DIREITO DA SAÚDE",
+    "DIREITO DO CONSUMIDOR",
+    "DIREITO DO TRABALHO",
+    "DIREITO ELEITORAL",
+    "DIREITO INTERNACIONAL",
+    "DIREITO MARÍTIMO",
+    "DIREITO PENAL",
+    "DIREITO PREVIDENCIÁRIO",
+    "DIREITO PROCESSUAL CIVIL E DO TRABALHO",
+    "DIREITO PROCESSUAL PENAL",
+    "DIREITO TRIBUTÁRIO",
+    "DIREITO À EDUCAÇÃO",
+    "QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO",
+    "REGISTROS PÚBLICOS"
+   ]
+  },
+  {
+   "screen": "tab:form",
+   "control": "classeJudicialCombo",
+   "kind": "select",
+   "label": "Classe judicial",
+   "required": true,
+   "optionCount": 62
+  },
+  {
+   "screen": "tab:form",
+   "control": "jurisdicaoCombo",
+   "kind": "select",
+   "label": "Jurisdição",
+   "required": true,
+   "optionCount": 44
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescrMotivoExclu",
+   "kind": "textarea",
+   "label": "Motivo da Exclusão",
+   "required": false
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescricaoMotivoDoc",
+   "kind": "textarea",
+   "label": "Motivo da Exclusão",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "cbTD",
+   "kind": "select",
+   "label": "Tipo de documento",
+   "required": true,
+   "optionCount": 146
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipDesc",
+   "kind": "text",
+   "label": "Descrição",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipNro",
+   "kind": "text",
+   "label": "Número (opcional)",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "raTipoDocPrincipal",
+   "kind": "radio",
+   "label": "Arquivo PDF",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Arquivo PDF",
+    "Editor de texto"
+   ]
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "sigDPCB",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "justicaGratuitaSelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "prioridadeProcesso",
+   "kind": "select",
+   "label": "Prioridade de processo",
+   "required": false,
+   "optionCount": 8,
+   "options": [
+    "Doença terminal",
+    "Pessoa com deficiência",
+    "Pessoa com transtorno do espectro autista",
+    "Pessoa em situação de rua",
+    "Pessoa idosa (60+)",
+    "Pessoa idosa (80+)",
+    "Quilombola",
+    "Ré(éu) presa(o)"
+   ]
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "selectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "tutelaLiminarSelectOneRadio",
+   "kind": "radio",
+   "label": "Sim",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Sim",
+    "Não"
+   ]
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "valorCausa",
+   "kind": "text",
+   "label": "Valor da causa (R$)",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "nomeInput",
+   "kind": "text",
+   "label": "Nome da parte",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "pesquisarNomeParteSelect",
+   "kind": "radio",
+   "label": "Nome da parte",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Nome da parte",
+    "Número do processo"
+   ]
+  }
+ ]
+}

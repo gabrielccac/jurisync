@@ -1,0 +1,119 @@
+# Protocolo inicial: trf1-1g
+
+Guia gerado do catálogo do portal; não edite à mão. Cada campo abaixo foi visto na tela de autuação do
+próprio portal (inventory of a test draft, read-only (12/2026)). A padronização do escritório (advogados, marcações usuais) fica na skill
+do escritório; o pedido usa os ids desta tabela.
+
+Família: `pje-jsf`. Campos: 63 (14 preenche e confere, 15 parcial, 34 ainda não).
+
+Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de
+qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
+revisa e protocola.
+
+## Processo
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `processo.materia` | Matéria (área do direito) | choice | sim |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO; DIREITO AMBIENTAL; DIREITO ASSISTENCIAL; DIREITO CIVIL > COISAS; DIREITO CIVIL > EMPRESAS; DIREITO CIVIL > FAMíLIA; DIREITO CIVIL > FATOS JURíDICOS; DIREITO CIVIL > OBRIGAçõES; DIREITO CIVIL > PESSOAS JURíDICAS; DIREITO CIVIL > PESSOAS NATURAIS; DIREITO CIVIL > RESPONSABILIDADE CIVIL; DIREITO CIVIL > SUCESSõES; DIREITO DA CRIANÇA E DO ADOLESCENTE; DIREITO DA SAÚDE; DIREITO DO CONSUMIDOR; DIREITO ELEITORAL; DIREITO INTERNACIONAL; DIREITO MARÍTIMO; DIREITO PENAL; DIREITO PREVIDENCIÁRIO; DIREITO PROCESSUAL CIVIL E DO TRABALHO; DIREITO PROCESSUAL PENAL; DIREITO TRIBUTÁRIO; DIREITO À EDUCAÇÃO; QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO; REGISTROS PÚBLICOS | preenche e confere |
+| `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | 69 opções | preenche e confere |
+| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 55 opções | preenche e confere |
+| `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte a busca de assuntos do portal, por código CNJ ou texto | preenche e confere |
+| `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
+| `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
+| `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
+| `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | ainda não |
+| `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | Art. 1048, II, do CPC (ECA); Art. 1048, III, do CPC (Lei Maria da Penha); Art. 1048, IV, do CPC (Licitação); Art. 13 - Portaria Conjunta CNJ Nº 7 de 23/10/2023; Art. 189-A, da Lei n. 11.101/2005; Art. 19, da Lei n. 9.507/1997; Art. 7o, parágrafo 4o, da Lei n. 12.016/2009; Idoso(a); Idoso(a) maior de 80 anos; Pessoa com deficiência; Pessoa com transtorno do espectro autista; Pessoa em situação de rua; Portador(a) de doença grave; Réu Preso | preenche e confere |
+| `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | ainda não |
+
+## Partes
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `parte.polo` | Polo da parte | choice | sim |  | ativo; passivo; outros | parcial: ativo: um autor pessoa física; passivo e outros: órgãos públicos |
+| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | ASSISTENTE; TESTEMUNHA; TERCEIRO INTERESSADO; AUTOR; LITISCONSORTE | parcial: só AUTOR (ou REQUERENTE) |
+| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | TERCEIRO INTERESSADO; REU; LITISCONSORTE; TESTEMUNHA | parcial: só RÉU, de órgão público |
+| `parte.papel_outros` | Participação (outros participantes) | choice |  | `processo.classe`, `parte.polo` | TESTEMUNHA; TERCEIRO INTERESSADO; FISCAL DA LEI; LITISCONSORTE; PERITO; AMICUS CURIAE | parcial: só órgão público |
+| `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica | parcial: física no polo ativo; jurídica (órgão público) nos demais |
+| `parte.cpf` | CPF | cpf | sim | `parte.tipo_pessoa` |  | parcial: autor do polo ativo |
+| `parte.brasileiro` | Brasileiro? (não: estrangeiro, sem CPF) | boolean |  | `parte.tipo_pessoa` |  | ainda não |
+| `parte.nao_individualizada` | Pessoa não individualizada | boolean |  | `parte.tipo_pessoa` |  | ainda não |
+| `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | parcial: sim, nos polos passivo e outros |
+| `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | parcial: polos passivo e outros |
+| `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj | sim | `parte.orgao_publico` |  | ainda não |
+| `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | 2 opções, consulte os nomes cadastrados da pessoa no portal | ainda não |
+| `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | ainda não |
+| `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | ainda não |
+| `parte.procuradoria_defensoria` | Procuradoria ou Defensoria | choice |  |  | MT - Núcleo de Práticas Jurídicas da UFMT; GO - Núcleo de Prática Jurídica da Pontifícia Universidade Católica; DF - Núcleo de Práticas Jurídicas do UniCEUB; AP - Núcleo de Práticas Jurídicas da Faculdade Estácio do Amapá; BA - Núcleo de Práticas Jurídicas da Faculdade de Ilhéus; BA - Núcleo de Práticas Jurídicas da Faculdade Pitágoras; BA - Núcleo de Práticas Jurídicas da Faculdade São Francisco de Barreiras; BA - Núcleo de Práticas Jurídicas da Faculdades Integradas do Extremo Sul da Bahia; DF - Núcleo de Práticas Jurídicas IESB; MG - Núcleo de Práticas Jurídicas da Universidade FUMEC; DF - Núcleo de Prática Jurídica do Instituto Euro Americano de Educação Ciência Tecnologia; DF - Núcleo de Práticas Jurídicas UDF; MG - Núcleo de Práticas Jurídicas - UNILAVRAS; TO - Núcleo de Práticas Jurídicas da Faculdade Católica Dom Orione (FACDO); MG - Núcleo de Práticas Jurídicas ESAJUP/UFU; TO - Núcleo de Prática Jurídica do Centro Universitário Tocantinense Presidente Antônio Carlos - NPJ/UNITPAC; MG - Núcleo de Práticas Jurídicas da Escola Superior Dom Helder Câmara; MG - Núcleo de Práticas Jurídicas UNIFACIG; TO - Núcleo de Práticas Jurídicas do Curso de Direito da Universidade Unirg; MT - Núcleo de Práticas Jurídicas da Instituição de Ensino da UNIC - Ary Coelho; DF - Núcleo de Práticas Jurídicas da Universidade Católica de Brasília; TO - Núcleo de Práticas Jurídicas da Faculdade de Ciências do Tocantins (FACIT); RO - Núcleo de Práticas Jurídicas da Faculdade Católica (FCR); MT - Núcleo de Práticas Jurídicas - Uniasselvi Rondonópolis; PI - Núcleo de Práticas Jurídicas da Universidade Estadual de Parnaíba (SAJU); DF - Núcleo de Prática Jurídica do Centro Universitário do Planalto Central Apparecido dos Santos - UNICEPLAC; PI - Núcleo de Prática Jurídica da UNINASSAU; Defensoria Pública da União nos Estados e no Distrito Federal | ainda não |
+
+## Parte: pessoa física
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `parte.nome_civil` | Nome civil | text | sim |  |  | parcial: vem do cadastro da Receita pelo CPF; o Jurisync confere, não altera |
+| `parte.nome_social` | Nome social | text |  |  |  | ainda não |
+| `parte.nome_genitor` | Nome do pai | text |  |  |  | ainda não |
+| `parte.data_obito` | Data de óbito | date |  |  |  | ainda não |
+| `parte.etnia` | Raça ou etnia | choice |  |  | AMARELO; BRANCO; INDÍGENA; MULATO; NEGRO-PARDO; NEGRO-PRETO; NÃO DECLARADA; ÍNDIO | ainda não |
+| `parte.etnia_indigena` | Etnia indígena | text | sim | `parte.etnia` |  | ainda não |
+| `parte.estado_civil` | Estado civil | choice |  |  | Casado; Divorciado; Separado; Solteiro; União Estável; Viúvo | ainda não |
+| `parte.escolaridade` | Escolaridade | choice |  |  | Analfabeto; Doutorado; Ensino Básico; Ensino Básico Incompleto; Ensino Médio; Ensino Médio Incompleto; Ensino Superior; Ensino Superior Incompleto; Especialização; Mestrado | ainda não |
+| `parte.profissao` | Profissão | text |  |  |  | ainda não |
+| `parte.pais_nascimento` | País de nascimento | choice | sim |  | 251 opções | ainda não |
+| `parte.uf_nascimento` | Estado de nascimento | choice | sim |  | ACRE; ALAGOAS; AMAPÁ; AMAZONAS; BAHIA; CEARÁ; DISTRITO FEDERAL; ESPÍRITO SANTO; GOIÁS; MARANHÃO; MATO GROSSO; MATO GROSSO DO SUL; MINAS GERAIS; PARANÁ; PARAÍBA; PARÁ; PERNAMBUCO; PIAUÍ; RIO DE JANEIRO; RIO GRANDE DO NORTE; RIO GRANDE DO SUL; RONDÔNIA; RORAIMA; SANTA CATARINA; SERGIPE; SÃO PAULO; TOCANTINS | ainda não |
+| `parte.municipio_nascimento` | Município de nascimento | text | sim | `parte.uf_nascimento` |  | ainda não |
+
+## Parte: pessoa jurídica
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `parte.nome_fantasia` | Nome de fantasia | text |  |  |  | ainda não |
+| `parte.data_encerramento` | Data de encerramento de atividades | date |  |  |  | ainda não |
+
+## Parte: endereços
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `parte.endereco.cep` | CEP | cep (lista) | sim |  |  | parcial: endereço do autor (CEP e número) |
+| `parte.endereco.uf` | Estado (vem do CEP) | text (lista) |  |  |  | ainda não |
+| `parte.endereco.cidade` | Cidade (vem do CEP) | text (lista) |  |  |  | ainda não |
+| `parte.endereco.bairro` | Bairro | text (lista) | sim |  |  | parcial: o do CEP, para o autor |
+| `parte.endereco.logradouro` | Logradouro | text (lista) | sim |  |  | parcial: o do CEP, para o autor |
+| `parte.endereco.numero` | Número | text (lista) |  |  |  | parcial: endereço do autor |
+| `parte.endereco.complemento` | Complemento | text (lista) |  |  |  | ainda não |
+| `parte.endereco.correspondencia` | Endereço de correspondência | boolean (lista) |  |  |  | ainda não |
+
+## Parte: meios de contato
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `parte.contato.tipo` | Tipo do meio de contato | choice (lista) | sim |  | E-mail; Telefone; Whatsapp | ainda não |
+| `parte.contato.identificacao` | Identificação (telefone, e-mail...) | text (lista) | sim | `parte.contato.tipo` |  | ainda não |
+
+## Parte: filiação
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `parte.filiacao.nome` | Nome (outra filiação) | text (lista) | sim |  |  | ainda não |
+| `parte.filiacao.tipo` | Mãe ou pai | choice (lista) |  |  | Mãe; Pai | ainda não |
+
+## Representantes (advogados e outros)
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; ADVOGADO DATIVO; CURADOR; HERDEIRO; INVENTARIANTE; REPRESENTANTE; TUTOR | parcial: ADVOGADO, do autor |
+| `representante.cpf` | CPF do advogado | cpf (lista) |  |  |  | preenche e confere |
+| `representante.oab_numero` | Número da OAB | text (lista) |  |  |  | preenche e confere |
+| `representante.oab_uf` | UF da OAB | choice (lista) |  |  | AC; AL; AP; AM; BA; CE; DF; ES; GO; MA; MT; MS; MG; PR; PB; PA; PE; PI; RJ; RN; RS; RO; RR; SC; SE; SP; TO | preenche e confere |
+| `representante.aproveitar_de_processo` | Aproveitar advogados de outro processo | lookup |  |  | consulte a busca de processos do portal, por nome da parte ou número | ainda não |
+
+## Documentos
+
+| Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
+|---|---|---|---|---|---|---|
+| `documento.arquivo` | Arquivo PDF | file (lista) | sim |  |  | preenche e confere |
+| `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 82 opções, consulte os tipos de documento do portal | preenche e confere |
+| `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere |
+| `documento.numero` | Número (opcional) | text (lista) |  |  |  | ainda não |
+| `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | ainda não |
+| `documento.formato_principal` | Petição como arquivo PDF ou pelo editor | choice |  |  | Arquivo PDF; Editor de texto | parcial: arquivo PDF |
+| `documento.texto_editor` | Texto da petição no editor | long_text |  | `documento.formato_principal` |  | ainda não |
