@@ -5,6 +5,8 @@ read-only: each tab, each party form for every pole and person type, the person'
 form), without any value: screen, control, kind, label, whether it is marked required and, for a short fixed list,
 its options. ``opcoes`` is a dated copy of selector labels, organized by matéria and jurisdição where applicable.
 ``nos_de_assunto`` records TPU branch codes seen in paths of selectable results, with examples of those results.
+``tipos_representacao_verificados`` records the types written and reread live. The control inventory can show
+additional types, but only these verified types are accepted in a filing request.
 ``FIELDS`` says which catalog field each observed control belongs to; ``IGNORED`` names the controls that
 are not a field of the filing (a lookup's read-only result, a document exclusion's reason).
 
@@ -1019,10 +1021,11 @@ FIELDS: tuple[FieldDef, ...] = (
         "representante",
         "Tipo de representação",
         "choice",
-        "preenche",
+        "pendente",
         ("representante:rep_open#comboRepresentacao", "parte:editar:*#comboRepresentacao"),
         repeated=True,
-        notes="Escolha um tipo oferecido pelo polo. A ficha do representante mostra as partes vinculadas.",
+        depends_on=("processo.classe", "parte.polo"),
+        always=True,
     ),
     FieldDef(
         "representante.cpf",
@@ -1253,11 +1256,14 @@ def build_catalog(portal: str) -> PortalCatalog:
         if not controls and not item.always:
             continue
         evidence = blocked.get(item.id)
-        if not controls and item.patterns and data.get("somente_evidenciados"):
+        if not controls and item.patterns and item.status != "pendente" and data.get("somente_evidenciados"):
             evidence = evidence or "O controle não apareceu nas telas consultadas deste portal."
         # A field seen on several screens (the pole's form, the edit form) offers every option any of them showed.
         options = item.options or tuple(dict.fromkeys(option for c in controls for option in c.get("options") or ()))
         counts = [c["optionCount"] for c in controls if c.get("optionCount")]
+        status = item.status
+        if item.id == "representante.tipo" and (verified := data.get("tipos_representacao_verificados")):
+            options, counts, status = tuple(verified), [], "parcial"
         snapshot = snapshots.get(item.id)
         if snapshot is not None:
             counts = [len(labels) for labels in snapshot.by_dependency.values()] or counts
@@ -1290,7 +1296,7 @@ def build_catalog(portal: str) -> PortalCatalog:
                     if portal == "trf5-1g" and item.id == "processo.jurisdicao"
                     else {}
                 ),
-                status="bloqueado" if evidence else item.status,
+                status="bloqueado" if evidence else status,
                 notes=notes,
             )
         )

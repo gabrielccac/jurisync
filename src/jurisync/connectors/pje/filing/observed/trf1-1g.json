@@ -1,6 +1,10 @@
 {
  "portal": "trf1-1g",
  "source": "inventory of a test draft, read-only (12/2026)",
+ "tipos_representacao_verificados": ["ADVOGADO"],
+ "notas_dos_campos": {
+  "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. No Juizado Especial Cível (436), o seletor do polo ativo ofereceu CURADOR, REPRESENTANTE e TUTOR. PROCURADOR e TESTEMUNHA ficaram fora desse seletor. No Procedimento Comum Cível (7), o rascunho sem partes não chegou ao seletor. Falta gravar e reler os cinco tipos. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
+ },
  "controls": [
   {
    "screen": "parte:ativo:enderecoUsuario",

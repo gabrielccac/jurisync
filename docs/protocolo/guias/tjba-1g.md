@@ -34,7 +34,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura da tela Cadastro de processo, das seis abas do rascunho e das subabas de edição de pessoa física e jurídica em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 82 (80 preenche e confere, 2 do portal, somente leitura).
+Família: `pje-jsf`. Campos: 82 (79 preenche e confere, 1 ainda não, 2 do portal, somente leitura).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -111,13 +111,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
       "endereco": {
         "cep": "00000-000",
         "numero": "100"
-      },
-      "representantes": [
-        {
-          "tipo": "<uma das opções do portal>",
-          "nome": "NOME FICTÍCIO DO ADVOGADO"
-        }
-      ]
+      }
     }
   ],
   "documentos": [
@@ -252,7 +246,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representação | choice (lista) |  |  | 3 opções | preenche e confere: Escolha um tipo oferecido pelo polo. A ficha do representante mostra as partes vinculadas. |
+| `representante.tipo` | Tipo de representação | choice (lista) |  | `processo.classe`, `parte.polo` | até 3 opções | ainda não: A edição da parte no polo ativo mostrou comboRepresentacao com três opções. A captura não registrou os rótulos nem a gravação e releitura de representante incluído pelo seletor. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe). |
 | `representante.nome_social` | Nome social do advogado | boolean (lista) |  | `representante.tipo` |  | preenche e confere: Escolha o nome social já apresentado pelo PJe e forneça esse nome para conferir na grade. |
 | `representante.aproveitar_de_processo` | Aproveitar advogados de outro processo | lookup |  |  | consulte o número CNJ do processo de origem | preenche e confere: A busca deve identificar o advogado solicitado. A ficha confirma o vínculo com a parte. |
 

@@ -14,6 +14,7 @@ from jurisync.connectors.pje.filing.generic import request_problems
 from jurisync.connectors.pje.filing.profiles import has_profile
 from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing.catalog import CatalogField, PortalCatalog, render_guide
+from jurisync.core.filing.request import check_request
 
 GUIDES = Path(__file__).resolve().parents[3] / "docs" / "protocolo" / "guias"
 PORTALS = catalog.catalog_portals()
@@ -91,7 +92,11 @@ def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
 @pytest.mark.parametrize("portal", ["tjba-2g", "trf1-2g"])
 def test_second_degree_classification_has_the_reference_and_typical_classes(portal):
     model = catalog.build_catalog(portal)
-    assert all(field.status in ("preenche", "do portal", "bloqueado") for field in model.fields)
+    assert all(
+        field.status in ("preenche", "do portal", "bloqueado")
+        for field in model.fields
+        if field.id != "representante.tipo"
+    )
     reference = model.field("processo.processo_referencia")
     assert reference is not None and reference.status == "preenche" and not reference.required
     classes = model.field("processo.classe")
@@ -108,8 +113,32 @@ def test_what_differs_between_portals_comes_from_the_portal():
     assert "Ente ou autoridade" in trf5.field("parte.tipo_pessoa").options  # type: ignore[union-attr]
     assert "PERITO" in trf1.field("parte.papel_outros").options  # type: ignore[union-attr]
     assert all(
-        field.status in ("preenche", "do portal", "bloqueado") for model in (trf1, trf5) for field in model.fields
+        field.status in ("preenche", "do portal", "bloqueado")
+        for model in (trf1, trf5)
+        for field in model.fields
+        if field.id != "representante.tipo"
     )
+
+
+@pytest.mark.parametrize("portal", PORTALS)
+def test_representative_types_without_live_write_and_readback_are_refused(portal):
+    model = catalog.build_catalog(portal)
+    field = model.field("representante.tipo")
+    assert field is not None
+    assert field.depends_on == ("processo.classe", "parte.polo")
+    validated_attorney = portal in {"trf1-1g", "trf5-1g"}
+    assert field.status == ("parcial" if validated_attorney else "pendente")
+    assert field.options == (("ADVOGADO",) if validated_attorney else ())
+
+    for kind in ("CURADOR", "PROCURADOR", "REPRESENTANTE", "TESTEMUNHA", "TUTOR", "ADVOGADO"):
+        request = {"portal": portal, "processo": {}, "partes": [{"polo": "ativo", "representantes": [{"tipo": kind}]}]}
+        problems = [problem for problem in check_request(model, request) if problem.startswith("representante.tipo ")]
+        if validated_attorney and kind == "ADVOGADO":
+            assert not problems
+        else:
+            assert len(problems) == 1
+            reason = "preenchimento validado" if validated_attorney else "ainda não validou"
+            assert reason in problems[0]
 
 
 def test_tjba_observations_classify_the_fields_without_overriding_the_portal_guard(monkeypatch):

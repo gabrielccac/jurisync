@@ -35,7 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from jurisync.core.filing.catalog import MAX_GUIDE_OPTIONS, READ_ONLY, ROLE_FIELDS, CatalogField, PortalCatalog
 
-PENDING_TEXT = "este portal tem o campo, mas o Jurisync ainda não implementou a gravação e a conferência"
+PENDING_TEXT = "o Jurisync ainda não validou a gravação e a conferência deste campo"
 MONEY = re.compile(r"\d+(?:\.\d{3})*,\d{2}")
 TAX_ID = re.compile(r"[\d./ -]+")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -150,15 +150,14 @@ def empty(value: Any) -> bool:
 
 
 def checks_options(field: CatalogField) -> bool:
-    """Whether the catalog's options of a field are the whole list: a short list seen in full, not one that changes
-    with the case's own choices (a class, a jurisdiction)."""
+    """Whether the field lists every accepted choice: a short fixed list or the validated subset of a partial field."""
     complete = field.option_count is None or field.option_count <= len(field.options)
     return (
         bool(field.options)
         and field.observed_options is None
         and len(field.options) <= MAX_GUIDE_OPTIONS
         and complete
-        and not any(item.startswith("processo.") for item in field.depends_on)
+        and (field.status == "parcial" or not any(item.startswith("processo.") for item in field.depends_on))
     )
 
 
@@ -205,6 +204,8 @@ def _scalar_problem(field: CatalogField, value: Any) -> str | None:
                     return f'"{value}" é ambígua neste portal (candidatas: {candidates})'
                 return f'"{value}" não é uma opção deste portal (opções: {"; ".join(field.options[:10])})'
             if option_of(field, value) is None:
+                if field.status == "parcial":
+                    return f'"{value}" não tem preenchimento validado (opções validadas: {"; ".join(field.options)})'
                 return f'"{value}" não é uma opção deste portal (opções: {"; ".join(field.options)})'
         return None
     if kind == "lookup":

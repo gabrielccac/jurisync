@@ -1498,6 +1498,7 @@
   "processo.processo_referencia": "A classe determina se o CNJ é obrigatório. O campo não apresentou ação de consulta ou de cópia de partes. A inclusão e a releitura do número foram confirmadas em um agravo.",
   "parte.cnpj": "A busca por CNPJ localiza o cadastro. No agravo testado, duas PJs chegaram à inclusão com Procuradoria/Defensoria obrigatório e sem opção selecionada. O portal devolveu «campo obrigatório» e manteve a grade vazia.",
   "parte.procuradoria_defensoria": "O agravo do TJBA pode exigir comboRepresentante antes de Incluir uma PJ. Informe a representação exibida pelo portal quando ela se aplicar à parte.",
-  "parte.orgao_publico_nome": "A busca é revelada ao selecionar pessoa jurídica e órgão público. A associação é conferida pelo CNPJ e papel."
+  "parte.orgao_publico_nome": "A busca é revelada ao selecionar pessoa jurídica e órgão público. A associação é conferida pelo CNPJ e papel.",
+  "representante.tipo": "O agravo testado confirmou a linha automática do advogado e ofereceu comboRepresentante para a própria PJ. As telas inventariadas não mostraram comboRepresentacao para incluir representante. Faltam as opções por polo, a gravação e a releitura. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
  }
 }

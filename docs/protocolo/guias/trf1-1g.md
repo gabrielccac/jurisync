@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (inventory of a test draft, read-only (12/2026)). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 78 (74 preenche e confere, 2 do portal, somente leitura, 2 bloqueado).
+Família: `pje-jsf`. Campos: 78 (73 preenche e confere, 1 parcial, 2 do portal, somente leitura, 2 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -242,7 +242,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; ADVOGADO DATIVO; CURADOR; HERDEIRO; INVENTARIANTE; REPRESENTANTE; TUTOR | preenche e confere: Escolha um tipo oferecido pelo polo. A ficha do representante mostra as partes vinculadas. |
+| `representante.tipo` | Tipo de representação | choice (lista) |  | `processo.classe`, `parte.polo` | ADVOGADO | parcial: ADVOGADO foi vinculado e conferido na grade. No Juizado Especial Cível (436), o seletor do polo ativo ofereceu CURADOR, REPRESENTANTE e TUTOR. PROCURADOR e TESTEMUNHA ficaram fora desse seletor. No Procedimento Comum Cível (7), o rascunho sem partes não chegou ao seletor. Falta gravar e reler os cinco tipos. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe). Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 | `representante.cpf` | CPF do representante | cpf (lista) |  |  |  | preenche e confere |
 | `representante.oab_numero` | Número da OAB | text (lista) |  | `representante.tipo` |  | preenche e confere |
 | `representante.oab_uf` | UF da OAB | choice (lista) |  | `representante.tipo` | AC; AL; AP; AM; BA; CE; DF; ES; GO; MA; MT; MS; MG; PR; PB; PA; PE; PI; RJ; RN; RS; RO; RR; SC; SE; SP; TO | preenche e confere |

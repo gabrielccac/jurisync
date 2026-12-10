@@ -1388,6 +1388,7 @@
  ],
  "somente_evidenciados": true,
  "notas_dos_campos": {
-  "processo.processo_referencia": "A inclusão e a releitura do CNJ foram confirmadas num agravo. O controle não apresentou ação de consulta ou de cópia das partes de origem."
+  "processo.processo_referencia": "A inclusão e a releitura do CNJ foram confirmadas num agravo. O controle não apresentou ação de consulta ou de cópia das partes de origem.",
+  "representante.tipo": "O agravo testado confirmou a linha automática do advogado. As telas inventariadas não mostraram comboRepresentacao para incluir representante. Faltam as opções por polo, a gravação e a releitura. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
  }
 }

@@ -1,6 +1,10 @@
 {
  "portal": "trf5-1g",
  "source": "inventory of a test draft, read-only (12/2026)",
+ "tipos_representacao_verificados": ["ADVOGADO"],
+ "notas_dos_campos": {
+  "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. A ficha do representante mostra as partes vinculadas. No Juizado Especial Cível (436), CURADOR, PROCURADOR, REPRESENTANTE, TESTEMUNHA e TUTOR abriram a busca de pessoa física e mostraram Confirmar após localizar um cadastro. Em CURADOR, Confirmar atualizou passo3AssociarRepresentante sem renderizar btnInserirRepresentante nem Partes vinculadas. Falta gravar e reler esses tipos. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
+ },
  "controls": [
   {
    "screen": "parte:ativo:enderecoUsuario",

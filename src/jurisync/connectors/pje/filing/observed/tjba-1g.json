@@ -8357,7 +8357,8 @@
  },
  "estado_da_escrita": "validada",
  "notas_dos_campos": {
-  "parte.cnpj": "Em Procedimento Comum Cível, a busca por CNPJ localizou a PJ e a inclusão foi conferida na grade e em uma sessão independente."
+  "parte.cnpj": "Em Procedimento Comum Cível, a busca por CNPJ localizou a PJ e a inclusão foi conferida na grade e em uma sessão independente.",
+  "representante.tipo": "A edição da parte no polo ativo mostrou comboRepresentacao com três opções. A captura não registrou os rótulos nem a gravação e releitura de representante incluído pelo seletor. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
  },
  "nao_protocolados": {
   "linhas_primeira_pagina": 20,
