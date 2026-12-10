@@ -63,6 +63,9 @@ class Person:
     name: str
     cpf: str
     addresses: list = field(default_factory=list)  # [{"cep", "numero"}]
+    profile: dict = field(default_factory=dict)
+    contacts: list = field(default_factory=list)
+    identification: list = field(default_factory=list)
 
 
 @dataclass
@@ -365,7 +368,7 @@ class FakeSession:
         return self._page(url)
 
     def r_body_open_passive(self, url, fields, files, action):
-        self.modal, self.ctx = "body_lookup", {"role": None}
+        self.modal, self.ctx = "body_lookup", {"role": None, "pole": "passivo"}
         return self._page(url)
 
     def r_body_open_other(self, url, fields, files, action):
@@ -547,27 +550,30 @@ class FakeSession:
         )
 
     def _parties_html(self):
-        active = []
-        for index, party in enumerate(self.draft.active):
-            if party["kind"] == "author":
-                edit = (
-                    f'<form id="fAtivo{index}"><input type="hidden" name="fAtivo{index}" value="fAtivo{index}"/>'
-                    f'<a id="gridPartesPoloAtivoList:{index}:x:gridPartesPoloAtivoEdit" '
-                    f'onclick="{a4j("act:r_party_edit:" + party["cpf"], f"fAtivo{index}")}">e</a></form>'
-                )
+        def rows(items, grid):
+            result = []
+            for index, party in enumerate(items):
+                cpf, cnpj = party.get("cpf"), party.get("cnpj")
                 role = party.get("role", "AUTOR")
-                active.append((f"{party['name']} - CPF: {cpf_text(party['cpf'])} ({role})", edit))
-            else:
-                label = f"{party['name']} - {party['oab']} - CPF: {cpf_text(party['cpf'])} (ADVOGADO)"
-                active.append((label, ""))
-        office = "Procuradoria Fictícia (PF/PE)"
-        passive = [
-            (f"{body['name']} - CNPJ: {cnpj_text(body['cnpj'])} ({body.get('role', 'RÉU')}) {office}", "")
-            for body in self.draft.passive
-        ]
-        others = [
-            (f"{body['name']} - CNPJ: {cnpj_text(body['cnpj'])} ({body['role']})", "") for body in self.draft.others
-        ]
+                edit = ""
+                if party.get("kind") == "author":
+                    form = f"f{grid}{index}"
+                    link = a4j("act:r_party_edit:" + (cpf or cnpj), form)
+                    edit = (
+                        f'<form id="{form}"><input type="hidden" name="{form}" value="{form}"/>'
+                        f'<a id="{grid}List:{index}:x:{grid}Edit" onclick="{link}">e</a></form>'
+                    )
+                label = f"{party['name']}"
+                if party.get("kind") == "attorney":
+                    label += f" - {party['oab']}"
+                    role = "ADVOGADO"
+                label += f" - CPF: {cpf_text(cpf)}" if cpf else f" - CNPJ: {cnpj_text(cnpj)}"
+                result.append((f"{label} ({role})", edit))
+            return result
+
+        active = rows(self.draft.active, "gridPartesPoloAtivo")
+        passive = rows(self.draft.passive, "gridPartesPoloPassivo")
+        others = rows(self.draft.others, "gridPartesOutrosParticipantes")
         return (
             '<div id="poloAtivoDatalistDiv">'
             '<form id="formVincularPoloAtivo"><input type="hidden" name="formVincularPoloAtivo" value="formVincularPoloAtivo"/>'
@@ -588,29 +594,38 @@ class FakeSession:
 
     def _modal_html(self):
         modal, ctx = self.modal, self.ctx
-        if modal == "person_type":
-            return (
-                '<form id="preCadastroPessoaFisicaForm"><input type="radio" name="preCadastroPessoaFisicaForm:tipoPessoa" '
-                f'id="preCadastroPessoaFisicaForm:tipoPessoa:0" value="F" onclick="{a4j("act:r_person_f")}"/></form>'
+        if modal in ("person_type", "body_lookup", "pf_cpf", "pj_cnpj", "pf_found", "pj_found"):
+            form = self._lookup_form()
+            html = (
+                f'<form id="{form}">'
+                f'<input type="radio" name="{form}:tipoPessoa" value="F" onclick="{a4j("act:r_person_f", form)}"/>'
+                f'<input type="radio" name="{form}:tipoPessoa" value="J" onclick="{a4j("act:r_person_j", form)}"/>'
             )
-        if modal == "pf_cpf":
-            return (
-                '<form id="preCadastroPessoaFisicaForm"><input type="hidden" name="preCadastroPessoaFisicaForm:tipoPessoa" value="F"/>'
-                '<input type="radio" name="preCadastroPessoaFisicaForm:isBrasileiroSelectOneRadio" '
-                'id="preCadastroPessoaFisicaForm:isBrasileiroSelectOneRadio:0" value="true"/>'
-                '<input name="preCadastroPessoaFisicaForm:preCadastroPessoaFisica_nrCPF"/>'
-                f'<input type="button" name="preCadastroPessoaFisicaForm:pesquisarDocumentoPrincipal" onclick="{a4j("act:r_person_search")}"/>'
-                "</form>"
-            )
-        if modal == "pf_found":
-            person = self.server.people.get(ctx["cpf"])
-            name = person.name if person else ""
-            return (
-                '<form id="preCadastroPessoaFisicaForm">'
-                f'<input name="preCadastroPessoaFisicaForm:dsNomeCivil" value="{name}"/>'
-                f'<input type="button" name="preCadastroPessoaFisicaForm:btnConfirmarCadastro" onclick="{a4j("act:w_person_confirm")}"/>'
-                "</form>"
-            )
+            if modal == "pf_cpf":
+                html += (
+                    f'<input type="radio" name="{form}:isBrasileiroSelectOneRadio" value="true"/>'
+                    f'<input name="{form}:{form.removesuffix("Form")}_nrCPF"/>'
+                )
+            if modal in ("body_lookup", "pj_cnpj"):
+                html += (
+                    f'<input type="radio" name="{form}:isOrgaoPublico1SelectOneRadio" value="true"/>'
+                    f'<input type="radio" name="{form}:isOrgaoPublico1SelectOneRadio" value="false" '
+                    f'onclick="{a4j("act:r_person_private", form)}"/>'
+                    f'<input name="{form}:_nomePJ"/>'
+                    f'<input type="button" name="{form}:btnPesquisarOrgaoPublico" onclick="{a4j("act:r_body_search")}"/>'
+                    f'<input name="{form}:{form.removesuffix("Form")}_nrCPJ"/>'
+                )
+            if modal in ("pf_cpf", "pj_cnpj"):
+                html += f'<input type="button" name="{form}:pesquisarDocumentoPrincipal" onclick="{a4j("act:r_person_search")}"/>'
+            if modal in ("pf_found", "pj_found"):
+                person = self.server.people.get(ctx["cpf"])
+                name = person.name if person else ""
+                control = "dsNomeCivil" if modal == "pf_found" else "dsNomePJ"
+                html += (
+                    f'<input name="{form}:{control}" value="{name}" readonly/>'
+                    f'<input type="button" name="{form}:btnConfirmarCadastro" onclick="{a4j("act:w_person_confirm")}"/>'
+                )
+            return html + "</form>"
         if modal in ("insert_party", "edit_party"):
             return self._party_form()
         if modal == "rep_type":
@@ -655,7 +670,9 @@ class FakeSession:
 
     def _lookup_form(self):
         return (
-            "preCadastroPessoaFisicaForm" if self.ctx.get("role") is None else "preCadastroParticipantePessoaFisicaForm"
+            "preCadastroParticipantePessoaFisicaForm"
+            if self.ctx.get("pole") == "outros"
+            else "preCadastroPessoaFisicaForm"
         )
 
     def _lookup_page(self):
@@ -725,11 +742,19 @@ class FakeSession:
         self.modal = "pf_cpf"
         return self._page(url)
 
+    def r_person_j(self, url, fields, files, action):
+        self.modal = "body_lookup"
+        return self._page(url)
+
+    def r_person_private(self, url, fields, files, action):
+        self.modal = "pj_cnpj"
+        return self._page(url)
+
     def r_person_search(self, url, fields, files, action):
-        self.modal, self.ctx = (
-            "pf_found",
-            {"cpf": digits(fields["preCadastroPessoaFisicaForm:preCadastroPessoaFisica_nrCPF"])},
-        )
+        kind = "CPF" if self.modal == "pf_cpf" else "CPJ"
+        form = self._lookup_form()
+        self.ctx["cpf"] = digits(fields[f"{form}:{form.removesuffix('Form')}_nr{kind}"])
+        self.modal = "pf_found" if kind == "CPF" else "pj_found"
         return self._page(url)
 
     def w_person_confirm(self, url, fields, files, action):
@@ -755,14 +780,25 @@ class FakeSession:
             f'<table id="formInserirParteProcesso:enderecoUsuario_shifted" onclick="{a4j("act:r_address_tab", "formInserirParteProcesso")}"></table>'
         )
         if edit:
+            for tab, at in (
+                ("informacoesPessoaisRichTab", "profile"),
+                ("meioContatoRichTab", "contact"),
+                ("pessoaDocumentoIdentificacaoRichTab", "identification"),
+            ):
+                html += f'<table id="formInserirParteProcesso:{tab}_shifted" onclick="{a4j("act:r_cadastro_tab:" + at)}"></table>'
+            if ctx.get("section"):
+                return self._cadastro_html(person, ctx["section"])
+        if edit:
             html += f'<input type="button" name="formInserirParteProcesso:btnAtualizarParte" onclick="{a4j("act:w_party_update", "formInserirParteProcesso")}"/>'
         else:
             html += f'<input type="button" name="formInserirParteProcesso:btnInserirParteProcesso" onclick="{a4j("act:w_party_insert", "formInserirParteProcesso")}"/>'
         if ctx.get("address_tab"):
             selected = self._selected_address()
+            existing = person.addresses[ctx["address_edit"]] if "address_edit" in ctx else {}
             rows = "".join(
-                f'<tr class="rich-table-row"><td></td><td></td><td>{a["cep"]}</td><td>Rua Inventada</td><td>Bairro</td>'
-                f'<td>{a["numero"]}</td><td><a onclick="{a4j(f"act:w_address_pick:{i}", "formEnderecos")}">'
+                f'<tr class="rich-table-row"><td><a title="Editar" onclick="{a4j(f"act:r_address_edit:{i}", "formEnderecos")}">Editar</a></td>'
+                f"<td></td><td>{a['cep']}</td><td>{a.get('logradouro', 'Rua Inventada')}</td><td>{a.get('bairro', 'Bairro')}</td>"
+                f'<td>{a["numero"]}</td><td>{a.get("complemento", "")}</td><td><a onclick="{a4j(f"act:w_address_pick:{i}", "formEnderecos")}">'
                 f'<img src="/img/radio-button{"" if i == selected else "-uncheck"}_16x16.png"/></a></td></tr>'
                 for i, a in enumerate(person.addresses)
             )
@@ -770,10 +806,10 @@ class FakeSession:
             html += (
                 '<input id="formInserirParteProcesso:cadastroPartePessoaEnderecoCEP" '
                 f'name="formInserirParteProcesso:cadastroPartePessoaEnderecoCEP" value="{cep_value}"/>'
-                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecologradouro" value=""/>'
-                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecobairro" value=""/>'
-                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecomunicipio" value=""/>'
-                '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecoestado" value=""/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEndereconomeLogradouro" value=""/>'
+                '<input name="formInserirParteProcesso:cadastroPartePessoaEndereconomeBairro" value=""/>'
+                f'<input name="formInserirParteProcesso:cadastroPartePessoaEndereconomeCidade" value="{existing.get("cidade", "Cidade Fictícia")}"/>'
+                f'<input name="formInserirParteProcesso:cadastroPartePessoaEndereconomeEstado" value="{existing.get("uf", "UF Fictícia")}" disabled/>'
                 '<input name="formInserirParteProcesso:cadastroPartePessoaEndereconumeroEndereco" value=""/>'
                 '<input name="formInserirParteProcesso:cadastroPartePessoaEnderecocomplemento" value=""/>'
                 '<input type="hidden" name="formInserirParteProcesso:sugCEP_selection" value=""/>'
@@ -792,6 +828,81 @@ class FakeSession:
             return html
         return html + "</form>"
 
+    def _cadastro_html(self, person, section):
+        form = "formInserirParteProcesso"
+        if section == "profile":
+            profile = person.profile
+            social = self.ctx.get("show_social", bool(profile.get("nomeSocial")))
+            checked = "checked" if social else ""
+            disabled = "" if social else "disabled"
+            return (
+                f'<input name="{form}:nome" value="{person.name}" readonly/>'
+                f'<input name="{form}:nomeGenitor" value="{profile.get("nomeGenitor", "")}"/>'
+                f'<input name="{form}:dataNascimentoInputDate" value="{profile.get("dataNascimentoInputDate", "01/01/1970")}"/>'
+                f'<input type="checkbox" name="{form}:informarNomeSocial" {checked} onclick="{a4j("act:r_cadastro_social", form)}"/>'
+                f'<input name="{form}:nomeSocial" {disabled} value="{profile.get("nomeSocial", "")}"/>'
+                f'<input type="button" name="{form}:btnComplementarDadosParte" onclick="{a4j("act:w_cadastro_save", form)}"/>'
+            )
+        if section == "contact":
+            rows = "".join(
+                f'<tr class="rich-table-row"><td></td><td></td><td>{kind}</td><td>{value}</td></tr>'
+                for kind, value in person.contacts
+            )
+            return (
+                f'<select name="{form}:tipoContato" onchange="{a4j("act:r_cadastro_dependent", form)}">'
+                f"{option_list(('E-mail', 'Telefone'), self.ctx.get('choice'))}</select>"
+                f'<input name="{form}:identificacaoMeioContatoText" {"disabled" if not self.ctx.get("choice") else ""}/>'
+                f'<input type="button" name="{form}:j_id1" value="Incluir" onclick="{a4j("act:w_cadastro_add", form)}"/>'
+                f'<table id="{form}:idCPPMCgridProcessoParteVinculoPessoaMeioContatoList">{rows}</table>'
+            )
+        rows = "".join(
+            f'<tr class="rich-table-row"><td></td><td>{name}</td><td>{kind}</td><td>{number}</td><td>Ativo</td></tr>'
+            for name, kind, number in person.identification
+        )
+        return (
+            f'<select name="{form}:tipoDocumento" onchange="{a4j("act:r_cadastro_dependent", form)}">'
+            f"{option_list(('RG', 'PASSAPORTE'), self.ctx.get('choice'))}</select>"
+            f'<input name="{form}:tipoDocumentonumeroDocumento"/>'
+            f'<input name="{form}:nome"/>'
+            f'<input type="button" name="{form}:j_id2" value="Incluir" onclick="{a4j("act:w_cadastro_add", form)}"/>'
+            f'<table id="{form}:pessoaDocumentoIdentificacaoTabList">{rows}</table>'
+        )
+
+    def r_cadastro_tab(self, url, fields, files, action):
+        self.ctx["section"] = action.rsplit(":", 1)[1]
+        self.ctx.pop("choice", None)
+        return self._page(url)
+
+    def r_cadastro_social(self, url, fields, files, action):
+        self.ctx["show_social"] = fields.get("formInserirParteProcesso:informarNomeSocial") == "on"
+        return self._page(url)
+
+    def r_cadastro_dependent(self, url, fields, files, action):
+        form = "formInserirParteProcesso"
+        if self.ctx["section"] == "contact":
+            self.ctx["choice"] = ("E-mail", "Telefone")[int(fields[f"{form}:tipoContato"][1:])]
+        else:
+            self.ctx["choice"] = ("RG", "PASSAPORTE")[int(fields[f"{form}:tipoDocumento"][1:])]
+        return self._page(url)
+
+    def w_cadastro_save(self, url, fields, files, action):
+        person = self.server.people[self.ctx["cpf"]]
+        person.profile.update(
+            {key.split(":")[-1]: value for key, value in fields.items() if key.startswith("formInserirParteProcesso:")}
+        )
+        return self._page(url)
+
+    def w_cadastro_add(self, url, fields, files, action):
+        form = "formInserirParteProcesso"
+        person = self.server.people[self.ctx["cpf"]]
+        if self.ctx["section"] == "contact":
+            person.contacts.append((self.ctx["choice"], fields[f"{form}:identificacaoMeioContatoText"]))
+        else:
+            person.identification.append(
+                (fields[f"{form}:nome"], self.ctx["choice"], fields[f"{form}:tipoDocumentonumeroDocumento"])
+            )
+        return self._page(url)
+
     def _selected_address(self):
         if self.ctx.get("selection") is not None:
             return self.ctx["selection"]
@@ -800,6 +911,10 @@ class FakeSession:
 
     def r_address_tab(self, url, fields, files, action):
         self.ctx["address_tab"] = True
+        return self._page(url)
+
+    def r_address_edit(self, url, fields, files, action):
+        self.ctx["address_edit"] = int(action.rsplit(":", 1)[1])
         return self._page(url)
 
     def r_cep(self, url, fields, files, action):
@@ -819,6 +934,15 @@ class FakeSession:
                 "numero": fields["formInserirParteProcesso:cadastroPartePessoaEndereconumeroEndereco"],
             }
         )
+        for key, suffix in (
+            ("complemento", "complemento"),
+            ("bairro", "nomeBairro"),
+            ("logradouro", "nomeLogradouro"),
+            ("cidade", "nomeCidade"),
+        ):
+            control = f"formInserirParteProcesso:cadastroPartePessoaEndereco{suffix}"
+            if control in fields:
+                person.addresses[-1][key] = fields[control]
         self.ctx["selection"] = len(person.addresses) - 1  # a new address comes marked "Usar no processo"
         self.ctx["cep"] = None
         return self._page(url)
@@ -829,11 +953,20 @@ class FakeSession:
 
     def w_party_insert(self, url, fields, files, action):
         person = self.server.people[self.ctx["cpf"]]
-        self.draft.active.append(
-            {"kind": "author", "name": person.name, "cpf": person.cpf, "address": self.ctx.get("selection")}
-        )
+        pole = self.ctx.get("pole", "ativo")
+        rows = {"ativo": self.draft.active, "passivo": self.draft.passive, "outros": self.draft.others}[pole]
+        role = self.ctx.get("role") or ("AUTOR" if pole == "ativo" else self.server.passive_role)
+        item = {
+            "kind": "author",
+            "name": person.name,
+            "address": self.ctx.get("selection"),
+            "cpf" if len(person.cpf) == 11 else "cnpj": person.cpf,
+        }
+        if pole != "ativo":
+            item["role"] = role
+        rows.append(item)
         holder = self.server.certificate_holder
-        if holder is not None and not any(p["cpf"] == holder[1] for p in self.draft.active):
+        if holder is not None and pole == "ativo" and not any(p.get("cpf") == holder[1] for p in self.draft.active):
             # As TRF5 does (live run, 12/2026): the lawyer whose certificate logged in joins the active pole.
             self.draft.active.append({"kind": "attorney", "name": holder[0], "cpf": holder[1], "oab": holder[2]})
         self.modal, self.ctx = None, {}
@@ -875,7 +1008,7 @@ class FakeSession:
 
     def r_body_role(self, url, fields, files, action):
         chosen = fields["formPasso1AssociarParticipante:comboParticipacao"]
-        self.modal, self.ctx = "body_lookup", {"role": ROLES[int(chosen[1:])]}
+        self.modal, self.ctx = "body_lookup", {"role": ROLES[int(chosen[1:])], "pole": "outros"}
         return self._page(url)
 
     def r_body_search(self, url, fields, files, action):

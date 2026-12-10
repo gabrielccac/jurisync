@@ -187,13 +187,13 @@ def test_r2_5_a_party_or_priority_grid_announcing_more_rows_than_shown_is_partia
     assert priority_labels(priorities) == (["Juízo 100% Digital"], False)
 
 
-def test_r2_5_an_address_complement_that_cannot_be_checked_is_refused_before_the_draft(artifacts):
+def test_r2_5_a_reviewed_address_complement_is_preserved_in_the_draft_plan(artifacts):
     spec = make_spec(artifacts)
     author = spec.parties[0].model_copy(
         update={"address": FilingAddress(cep="50000-000", numero="10", complemento="Apto 2")}
     )
-    with pytest.raises(NotSupported):
-        from_spec(spec.model_copy(update={"parties": (author, *spec.parties[1:])}))
+    plan = from_spec(spec.model_copy(update={"parties": (author, *spec.parties[1:])}))
+    assert plan.author.address and plan.author.address.complemento == "Apto 2"
 
 
 # -- 6. one PDF at a time, only after a prefix of the reviewed order ------------------------------------------------

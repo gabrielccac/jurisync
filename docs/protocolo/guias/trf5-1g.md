@@ -39,11 +39,10 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (inventory of a test draft, read-only (12/2026)). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 78 (16 preenche e confere, 18 parcial, 44 ainda não).
+Família: `pje-jsf`. Campos: 78 (66 preenche e confere, 4 parcial, 6 ainda não, 2 do portal, somente leitura).
 
-Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de
-qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
-revisa e protocola.
+Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
+antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
 
 ## Formato do pedido
 
@@ -55,6 +54,7 @@ o id da tabela sem o prefixo:
   da linha selecionável. Copie o texto consultado em `busca`. Nunca presuma o código CNJ.
 - `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`
   em cada item de `representantes` (lista) da parte;
+- Use listas de objetos para `contato`, `documento_identificacao`, `outro_nome`, `filiacao`. Cada objeto é um item da grade de cadastro da parte.
 - `documento.k` é a chave `k` de cada item de `documentos`.
 
 Chaves estruturais, sem id próprio na tabela:
@@ -149,109 +149,109 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
 | `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | preenche e confere |
 | `processo.segredo_justica_motivo` | Motivo do segredo de justiça (obrigatório quando há segredo) | choice | sim | `processo.segredo_justica` | Lei 5.869/73 Art.155 I - Exigência do interesse público.; Lei 5.869/73 Art.155 II - Casamento, filiação, separação, divórcio, alimentos e guarda de menores. | preenche e confere |
-| `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | Doença terminal; Pessoa com deficiência; Pessoa com transtorno do espectro autista; Pessoa em situação de rua; Pessoa idosa (60+); Pessoa idosa (80+); Quilombola; Ré(éu) presa(o), consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` | parcial: Uma prioridade por pedido. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | Doença terminal; Pessoa com deficiência; Pessoa com transtorno do espectro autista; Pessoa em situação de rua; Pessoa idosa (60+); Pessoa idosa (80+); Quilombola; Ré(éu) presa(o), consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` | preenche e confere: A grade é relida após cada inclusão. |
 
 ## Partes
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.polo` | Polo da parte | choice | sim |  | ativo; passivo; outros | parcial: Um autor pessoa física. Um órgão público no passivo e órgãos públicos em outros. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR | parcial: só AUTOR (ou REQUERENTE) Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | REU | parcial: só RÉU, de órgão público Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.papel_outros` | Participação (outros participantes) | choice |  | `processo.classe`, `parte.polo` | FISCAL DA LEI; ÓRGÃO DE CUMPRIMENTO | parcial: só órgão público Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica; Ente ou autoridade | parcial: física no polo ativo; jurídica (órgão público) nos demais Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.cpf` | CPF | cpf | sim | `parte.tipo_pessoa` |  | parcial: autor do polo ativo Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `parte.polo` | Polo da parte | choice | sim |  | ativo; passivo; outros | preenche e confere: Indique o polo de cada parte. A conferência usa a grade daquele polo. |
+| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | REU | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_outros` | Participação (outros participantes) | choice |  | `processo.classe`, `parte.polo` | FISCAL DA LEI; ÓRGÃO DE CUMPRIMENTO | preenche e confere: Escolha a participação oferecida para a classe. Ela define os tipos de pessoa disponíveis. |
+| `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica; Ente ou autoridade | parcial: Pessoa física por CPF, pessoa jurídica por CNPJ e órgão público por busca. O portal define as opções por papel. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `parte.cpf` | CPF | cpf | sim | `parte.tipo_pessoa` |  | preenche e confere: CPF consultado e conferido na grade do polo escolhido. |
 | `parte.brasileiro` | Brasileiro? (não: estrangeiro, sem CPF) | boolean |  | `parte.tipo_pessoa` |  | ainda não |
 | `parte.nao_individualizada` | Pessoa não individualizada | boolean |  | `parte.tipo_pessoa` |  | ainda não |
-| `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | parcial: sim, nos polos passivo e outros Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | parcial: polos passivo e outros Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj | sim | `parte.orgao_publico` |  | ainda não |
+| `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | preenche e confere: True busca um órgão público no passivo ou em outros. False usa o formulário de CNPJ. |
+| `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | preenche e confere: O CNPJ identifica uma linha da busca. O polo e o papel são conferidos na grade. |
+| `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj | sim | `parte.orgao_publico` |  | preenche e confere: Busca pelo documento principal e conferência de CNPJ, nome e papel na grade. |
 | `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | ainda não |
-| `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | 66 opções, consulte os nomes cadastrados da pessoa no portal | ainda não |
-| `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | ainda não |
-| `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | ainda não |
-| `parte.procuradoria_defensoria` | Procuradoria ou Defensoria | choice |  |  | DEFENSORIA PÚBLICA DA UNIÃO (DPU) | ainda não |
+| `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | 66 opções, consulte os nomes cadastrados da pessoa no portal | preenche e confere: Grava na edição da parte e confere ao reabrir. |
+| `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
+| `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
+| `parte.procuradoria_defensoria` | Procuradoria ou Defensoria | choice |  |  | DEFENSORIA PÚBLICA DA UNIÃO (DPU) | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 
 ## Parte: pessoa física
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.nome_civil` | Nome civil | text | sim |  |  | parcial: vem do cadastro da Receita pelo CPF; o Jurisync confere, não altera Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.nome_social` | Nome social | text |  |  |  | ainda não |
-| `parte.nome_genitora` | Nome da mãe | text |  |  |  | parcial: vem do cadastro da Receita pelo CPF; o Jurisync confere, não altera Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.nome_genitor` | Nome do pai | text |  |  |  | ainda não |
-| `parte.sexo` | Sexo | choice |  |  | Masculino; Feminino | ainda não |
-| `parte.data_nascimento` | Data de nascimento | date |  |  |  | parcial: vem do cadastro da Receita pelo CPF; o Jurisync confere, não altera Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.data_obito` | Data de óbito | date |  |  |  | ainda não |
-| `parte.etnia` | Raça ou etnia | choice |  |  | AMARELA; BRANCA; INDÍGENA; NÃO DECLARADA; PARDA; PRETA; QUILOMBOLA | ainda não |
-| `parte.estado_civil` | Estado civil | choice |  |  | Casado; Divorciado; Separado; Solteiro; União Estável; Viúvo | ainda não |
-| `parte.escolaridade` | Escolaridade | choice |  |  | Analfabeto; Ensino Básico; Ensino Básico Incompleto; Ensino Médio; Ensino Médio Incompleto; Ensino Superior; Ensino Superior Incompleto | ainda não |
-| `parte.profissao` | Profissão | text |  |  |  | ainda não |
-| `parte.pais_nascimento` | País de nascimento | choice | sim |  | 250 opções, consulte o seletor correspondente na autuação do PJe | ainda não |
-| `parte.uf_nascimento` | Estado de nascimento | choice | sim |  | ACRE; ALAGOAS; AMAPÁ; AMAZONAS; BAHIA; CEARÁ; DISTRITO FEDERAL; ESPÍRITO SANTO; GOIÁS; MARANHÃO; MATO GROSSO; MATO GROSSO DO SUL; MINAS GERAIS; PARANÁ; PARAÍBA; PARÁ; PERNAMBUCO; PIAUÍ; RIO DE JANEIRO; RIO GRANDE DO NORTE; RIO GRANDE DO SUL; RONDÔNIA; RORAIMA; SANTA CATARINA; SERGIPE; SÃO PAULO; TOCANTINS | ainda não |
-| `parte.municipio_nascimento` | Município de nascimento | text | sim | `parte.uf_nascimento` |  | ainda não |
+| `parte.nome_civil` | Nome civil | text | sim |  |  | do portal, somente leitura: O campo nome é readonly na aba de informações pessoais do cadastro consultado por CPF. Use nome para conferir a identidade. |
+| `parte.nome_social` | Nome social | text |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.nome_genitora` | Nome da mãe | text |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.nome_genitor` | Nome do pai | text |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.sexo` | Sexo | choice |  |  | Masculino; Feminino | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.data_nascimento` | Data de nascimento | date |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.data_obito` | Data de óbito | date |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.etnia` | Raça ou etnia | choice |  |  | AMARELA; BRANCA; INDÍGENA; NÃO DECLARADA; PARDA; PRETA; QUILOMBOLA | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.estado_civil` | Estado civil | choice |  |  | Casado; Divorciado; Separado; Solteiro; União Estável; Viúvo | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.escolaridade` | Escolaridade | choice |  |  | Analfabeto; Ensino Básico; Ensino Básico Incompleto; Ensino Médio; Ensino Médio Incompleto; Ensino Superior; Ensino Superior Incompleto | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.profissao` | Profissão | text |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.pais_nascimento` | País de nascimento | choice | sim |  | 250 opções, consulte o seletor correspondente na autuação do PJe | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.uf_nascimento` | Estado de nascimento | choice | sim | `parte.pais_nascimento` | ACRE; ALAGOAS; AMAPÁ; AMAZONAS; BAHIA; CEARÁ; DISTRITO FEDERAL; ESPÍRITO SANTO; GOIÁS; MARANHÃO; MATO GROSSO; MATO GROSSO DO SUL; MINAS GERAIS; PARANÁ; PARAÍBA; PARÁ; PERNAMBUCO; PIAUÍ; RIO DE JANEIRO; RIO GRANDE DO NORTE; RIO GRANDE DO SUL; RONDÔNIA; RORAIMA; SANTA CATARINA; SERGIPE; SÃO PAULO; TOCANTINS | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.municipio_nascimento` | Município de nascimento | text | sim | `parte.uf_nascimento` |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
 
 ## Parte: pessoa jurídica
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.nome_fantasia` | Nome de fantasia | text |  |  |  | ainda não |
-| `parte.nome_responsavel` | Nome do responsável | text |  |  |  | ainda não |
-| `parte.cpf_responsavel` | CPF do responsável | cpf |  |  |  | ainda não |
-| `parte.data_abertura` | Data de abertura | date |  |  |  | ainda não |
-| `parte.data_encerramento` | Data de encerramento de atividades | date |  |  |  | ainda não |
+| `parte.nome_fantasia` | Nome de fantasia | text |  |  |  | do portal, somente leitura: idCadastroPPJnomeFantasia aparece readonly na aba de informações da PJ. O CNPJ consulta o cadastro já existente. |
+| `parte.nome_responsavel` | Nome do responsável | text |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.cpf_responsavel` | CPF do responsável | cpf |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.data_abertura` | Data de abertura | date |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.data_encerramento` | Data de encerramento de atividades | date |  |  |  | preenche e confere: Releitura na aba de cadastro. Uma alteração afeta o cadastro global da pessoa. |
 
 ## Parte: endereços
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.endereco.cep` | CEP | cep (lista) | sim |  |  | parcial: endereço do autor (CEP e número) Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.endereco.uf` | Estado (vem do CEP) | text (lista) |  |  |  | ainda não |
-| `parte.endereco.cidade` | Cidade (vem do CEP) | text (lista) |  |  |  | ainda não |
-| `parte.endereco.bairro` | Bairro | text (lista) | sim |  |  | parcial: o do CEP, para o autor Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.endereco.logradouro` | Logradouro | text (lista) | sim |  |  | parcial: o do CEP, para o autor Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.endereco.numero` | Número | text (lista) |  |  |  | parcial: endereço do autor Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `parte.endereco.complemento` | Complemento | text (lista) |  |  |  | ainda não |
-| `parte.endereco.correspondencia` | Endereço de correspondência | boolean (lista) |  |  |  | ainda não |
+| `parte.endereco.cep` | CEP | cep (lista) | sim |  |  | preenche e confere: Consulta a sugestão do CEP e confere a grade do cadastro. |
+| `parte.endereco.uf` | Estado (vem do CEP) | text (lista) |  |  |  | preenche e confere: A consulta de CEP preenche o estado. Se o controle continuar desabilitado, apenas confira o valor cadastrado. |
+| `parte.endereco.cidade` | Cidade (vem do CEP) | text (lista) |  |  |  | preenche e confere: A consulta de CEP preenche a cidade. Se o controle continuar desabilitado, apenas confira o valor cadastrado. |
+| `parte.endereco.bairro` | Bairro | text (lista) | sim |  |  | preenche e confere: O PJe preenche pelo CEP. Quando o formulário permitir, grave o valor pedido e confira a grade. |
+| `parte.endereco.logradouro` | Logradouro | text (lista) | sim |  |  | preenche e confere: O PJe preenche pelo CEP. Quando o formulário permitir, grave o valor pedido e confira a grade. |
+| `parte.endereco.numero` | Número | text (lista) |  |  |  | preenche e confere: Conferido na coluna Número da grade de endereços. |
+| `parte.endereco.complemento` | Complemento | text (lista) |  |  |  | preenche e confere: Conferido na coluna Complemento da grade de endereços. |
+| `parte.endereco.correspondencia` | Endereço de correspondência | boolean (lista) |  |  |  | parcial: Novos endereços aceitam a indicação. A edição do item na grade mostra o valor cadastrado. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 
 ## Parte: meios de contato
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.contato.tipo` | Tipo do meio de contato | choice (lista) | sim |  | Celular; E-mail; Telefone; Whatsapp | ainda não |
-| `parte.contato.identificacao` | Identificação (telefone, e-mail...) | text (lista) | sim | `parte.contato.tipo` |  | ainda não |
+| `parte.contato.tipo` | Tipo do meio de contato | choice (lista) | sim |  | Celular; E-mail; Telefone; Whatsapp | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.contato.identificacao` | Identificação (telefone, e-mail...) | text (lista) | sim | `parte.contato.tipo` |  | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
 
 ## Parte: documentos de identificação
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.documento_identificacao.tipo` | Tipo do documento | choice (lista) | sim | `parte.tipo_pessoa` | CARTÃO DE CIDADÃO PORTUGUÊS; INSCRIÇÃO NA ORDEM DOS ADVOGADOS DO BRASIL; PASSAPORTE; RG; TÍTULO ELEITORAL; INSCRIÇÃO EMPRESARIAL | ainda não |
-| `parte.documento_identificacao.numero` | Número | text (lista) | sim |  |  | ainda não |
-| `parte.documento_identificacao.uf` | Estado emissor | choice (lista) | sim |  | ACRE; ALAGOAS; AMAPÁ; AMAZONAS; BAHIA; CEARÁ; DISTRITO FEDERAL; ESPÍRITO SANTO; GOIÁS; MARANHÃO; MATO GROSSO; MATO GROSSO DO SUL; MINAS GERAIS; PARANÁ; PARAÍBA; PARÁ; PERNAMBUCO; PIAUÍ; RIO DE JANEIRO; RIO GRANDE DO NORTE; RIO GRANDE DO SUL; RONDÔNIA; RORAIMA; SANTA CATARINA; SERGIPE; SÃO PAULO; TOCANTINS | ainda não |
-| `parte.documento_identificacao.nome` | Nome registrado no documento | text (lista) | sim |  |  | ainda não |
-| `parte.documento_identificacao.principal` | Documento principal? | boolean (lista) |  |  |  | ainda não |
-| `parte.documento_identificacao.ativo` | Situação (ativo ou inativo) | choice (lista) |  |  | Ativo; Inativo | ainda não |
-| `parte.documento_identificacao.falso` | Documento usado falsamente? | boolean (lista) |  |  |  | ainda não |
+| `parte.documento_identificacao.tipo` | Tipo do documento | choice (lista) | sim | `parte.tipo_pessoa` | CARTÃO DE CIDADÃO PORTUGUÊS; INSCRIÇÃO NA ORDEM DOS ADVOGADOS DO BRASIL; PASSAPORTE; RG; TÍTULO ELEITORAL; INSCRIÇÃO EMPRESARIAL | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.documento_identificacao.numero` | Número | text (lista) | sim | `parte.documento_identificacao.tipo` |  | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.documento_identificacao.uf` | Estado emissor | choice (lista) | sim | `parte.documento_identificacao.tipo` | ACRE; ALAGOAS; AMAPÁ; AMAZONAS; BAHIA; CEARÁ; DISTRITO FEDERAL; ESPÍRITO SANTO; GOIÁS; MARANHÃO; MATO GROSSO; MATO GROSSO DO SUL; MINAS GERAIS; PARANÁ; PARAÍBA; PARÁ; PERNAMBUCO; PIAUÍ; RIO DE JANEIRO; RIO GRANDE DO NORTE; RIO GRANDE DO SUL; RONDÔNIA; RORAIMA; SANTA CATARINA; SERGIPE; SÃO PAULO; TOCANTINS | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.documento_identificacao.nome` | Nome registrado no documento | text (lista) | sim | `parte.documento_identificacao.tipo` |  | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.documento_identificacao.principal` | Documento principal? | boolean (lista) |  |  |  | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.documento_identificacao.ativo` | Situação (ativo ou inativo) | choice (lista) |  |  | Ativo; Inativo | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.documento_identificacao.falso` | Documento usado falsamente? | boolean (lista) |  |  |  | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
 
 ## Parte: outros nomes
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.outro_nome.nome` | Outro nome | text (lista) | sim |  |  | ainda não |
-| `parte.outro_nome.tipo` | Tipo (outro nome ou alcunha) | choice (lista) |  |  | Outros nomes; Alcunha | ainda não |
+| `parte.outro_nome.nome` | Outro nome | text (lista) | sim |  |  | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.outro_nome.tipo` | Tipo (outro nome ou alcunha) | choice (lista) |  |  | Outros nomes; Alcunha | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
 
 ## Parte: filiação
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `parte.filiacao.nome` | Nome (outra filiação) | text (lista) | sim |  |  | ainda não |
-| `parte.filiacao.tipo` | Mãe ou pai | choice (lista) |  |  | Mãe; Pai | ainda não |
+| `parte.filiacao.nome` | Nome (outra filiação) | text (lista) | sim |  |  | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
+| `parte.filiacao.tipo` | Mãe ou pai | choice (lista) |  |  | Mãe; Pai | preenche e confere: Inclui o item e relê a grade de cadastro. Uma alteração afeta o cadastro global da pessoa. |
 
 ## Representantes (advogados e outros)
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; CURADOR; PROCURADOR; REPRESENTANTE; TESTEMUNHA; TUTOR | parcial: Um ADVOGADO do autor por pedido. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; CURADOR; PROCURADOR; REPRESENTANTE; TESTEMUNHA; TUTOR | parcial: Associa múltiplos ADVOGADOS ao polo e confere CPF, nome e OAB na grade. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
 | `representante.cpf` | CPF do advogado | cpf (lista) |  |  |  | preenche e confere |
 | `representante.oab_numero` | Número da OAB | text (lista) |  |  |  | preenche e confere |
 | `representante.oab_uf` | UF da OAB | choice (lista) |  |  | AC; AL; AP; AM; BA; CE; DF; ES; GO; MA; MT; MS; MG; PR; PB; PA; PE; PI; RJ; RN; RS; RO; RR; SC; SE; SP; TO | preenche e confere |

@@ -48,12 +48,12 @@ def test_trf5_guide_points_to_the_complete_labels_for_dependent_classification()
     assert "rótulo completo de uma das opções, tal como aparece no portal" in guide
 
 
-def test_trf5_guide_explains_how_to_confirm_subjects_and_the_attorney_limit():
+def test_trf5_guide_explains_how_to_confirm_subjects_and_attorneys():
     guide = render_guide(catalog.build_catalog("trf5-1g"))
     assert "Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`" in guide
     assert "Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ." in guide
-    assert "Um ADVOGADO do autor por pedido" in guide
-    assert "o Jurisync ainda não preenche e o pedido é recusado com o motivo" in guide
+    assert "Associa múltiplos ADVOGADOS ao polo" in guide
+    assert "readonly na aba de informações pessoais" in guide
     steps = guide.split("## Como montar o pedido", 1)[1].split("## Campos do portal", 1)[0]
     assert re.findall(r"^[1-4]\.", steps, re.M) == ["1.", "2.", "3.", "4."]
     assert 'options --portal trf5-1g --materia "DIREITO PREVIDENCIÁRIO" --jurisdicao "PE / Recife' in steps

@@ -1,4 +1,4 @@
-"""The generic request of a PJe portal becomes the engine's payload; what a partial field does not cover is refused.
+"""The generic request of a PJe portal becomes the engine's payload, with its portal-specific fields.
 
 Fictitious data only: invented names, CPF 123.456.789-09, CNPJs with invalid check digits.
 """
@@ -16,8 +16,9 @@ from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.connectors.pje.filing.payload import validate_fill_payload
 from jurisync.core.errors import InputError
 from jurisync.core.filing import request as filing_request
-from jurisync.core.filing.request import PENDING_TEXT, check_request
+from jurisync.core.filing.request import check_request
 from tests.connectors.pje import pje_draft_fake
+from tests.connectors.pje.filing_support import AUTHOR_CPF
 from tests.connectors.pje.pje_draft_fake import CLASSES, JURISDICTIONS, PRIORITIES, ROLES, TYPES
 
 REQUEST = {
@@ -170,43 +171,114 @@ def test_juizo_100_digital_is_a_flag_where_the_portal_has_it():
 @pytest.mark.parametrize(
     ("request_data", "field_id"),
     [
-        (_with_party(0, tipo_pessoa="Jurídica"), "parte.tipo_pessoa"),
-        (_with_party(0, papel="REQUERENTE"), "parte.papel_polo_ativo"),
-        (_with_party(0, data_nascimento="2000-01-01"), "parte.data_nascimento"),
-        (_with_party(1, orgao_publico=False, cnpj=None), "parte.orgao_publico"),
-        (_with_party(1, papel="LITISCONSORTE"), "parte.papel_polo_passivo"),
+        (_with_party(0, tipo_pessoa="Jurídica"), "parte.cnpj"),
+        (_with_party(1, orgao_publico=False, cnpj=None), "parte.cnpj"),
         (_with_party(2, orgao_publico_nome=""), "parte.orgao_publico_nome"),
-        (_with_party(1, endereco={"cep": "00000-000"}), "parte.endereco"),
+        (_with_party(1, endereco={"cep": "00000-000"}), "parte.orgao_publico"),
     ],
 )
-def test_what_a_partial_field_does_not_cover_is_refused_with_the_reason(request_data, field_id):
-    assert check_request(build_catalog("trf5-1g"), request_data) == []
+def test_an_invalid_combination_is_refused_before_login(request_data, field_id):
     with pytest.raises(InputError, match=field_id):
         generic.to_payload(request_data, ".")
 
 
-def test_one_author_one_passive_body_and_one_attorney():
+def test_duplicate_parties_and_attorneys_do_not_duplicate_the_portal_rows():
     request = _request()
     request["partes"].append(copy.deepcopy(request["partes"][0]))
-    with pytest.raises(InputError, match="exatamente um autor"):
-        generic.to_payload(request, ".")
-    request = _request()
-    request["partes"].append(copy.deepcopy(request["partes"][1]))
-    with pytest.raises(InputError, match="um órgão público no polo passivo"):
+    with pytest.raises(InputError, match="parte repetida"):
         generic.to_payload(request, ".")
     request = _request()
     request["partes"][0]["representantes"].append(dict(request["partes"][0]["representantes"][0]))
-    assert "deixe para o advogado na revisão" in generic.request_problems(request)[0]
-    with pytest.raises(InputError, match="um advogado"):
+    with pytest.raises(InputError, match="CPF do advogado aparece duas vezes"):
         generic.to_payload(request, ".")
+
+
+def test_priorities_and_lawyers_are_plural():
     request = _request()
-    request["partes"][0]["representantes"][0]["tipo"] = "CURADOR"
-    with pytest.raises(InputError, match="ADVOGADO"):
-        generic.to_payload(request, ".")
-    request = _request()
+    reps = request["partes"][0]["representantes"]
+    reps.append({**reps[0], "cpf": "222.333.444-00", "oab_numero": "45678", "nome": "OUTRO PATRONO FICTÍCIO"})
     request["processo"]["prioridades"] = ["Pessoa idosa (60+)", "Pessoa com deficiência"]
-    with pytest.raises(InputError, match="uma prioridade"):
-        generic.to_payload(request, ".")
+    payload = generic.to_payload(request, ".")
+    assert len(payload["attorneys"]) == 2
+    assert payload["characteristics"]["priorities"] == ["Pessoa idosa (60+)", "Pessoa com deficiência"]
+
+
+def test_persists_private_company_other_participant_two_lawyers_and_complement(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    fake_cnpj = "11222333000100"
+    participant_cpf = "22233344400"
+    second_cpf = "33344455500"
+    server.people[fake_cnpj] = pje_draft_fake.Person("EMPRESA INVENTADA", fake_cnpj)
+    server.people[participant_cpf] = pje_draft_fake.Person("PARTICIPANTE INVENTADO", participant_cpf)
+    server.lawyers[second_cpf] = ("PATRONA INVENTADA", "OAB PE45678")
+    payload.pop("passive")
+    payload["people"] = [
+        {"pole": "passivo", "role": "RÉU", "cnpj": fake_cnpj, "name": "EMPRESA INVENTADA"},
+        {"pole": "outros", "role": "FISCAL DA LEI", "cpf": participant_cpf, "name": "PARTICIPANTE INVENTADO"},
+    ]
+    payload["attorneys"] = [
+        payload.pop("attorney"),
+        {"cpf": second_cpf, "name": "PATRONA INVENTADA", "oabState": "PE", "oabNumber": "45678"},
+    ]
+    payload["author"]["address"].update(
+        complemento="Sala fictícia",
+        logradouro="Rua do Teste",
+        bairro="Bairro de Teste",
+        cidade="Cidade de Teste",
+        uf="UF Fictícia",
+    )
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    prepared = run.run_stage("create-fill", **paths)
+    draft = server.drafts[prepared["draftId"]]
+    assert draft.passive[0]["cnpj"] == fake_cnpj
+    assert any(row.get("cpf") == participant_cpf for row in draft.others)
+    assert any(row.get("cpf") == second_cpf for row in draft.active)
+    assert server.people[AUTHOR_CPF].addresses[0]["complemento"] == "Sala fictícia"
+    assert server.people[AUTHOR_CPF].addresses[0]["cidade"] == "Cidade de Teste"
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    assert server.writes() == writes
+
+
+def test_global_fields_post_only_supplied_changes_and_lists_are_read_again(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["author"]["fields"] = {
+        "parte.data_nascimento": "1970-01-01",
+        "parte.nome_social": "Nome Social Fictício",
+    }
+    payload["author"]["lists"] = {
+        "contato": [{"tipo": "E-mail", "identificacao": "contato@example.test"}],
+        "documento_identificacao": [{"tipo": "RG", "numero": "000TESTE", "nome": "Nome Fictício"}],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    run.run_stage("create-fill", **paths)
+    person = server.people[AUTHOR_CPF]
+    assert person.profile == {"informarNomeSocial": "on", "nomeSocial": "Nome Social Fictício"}
+    assert person.contacts == [("E-mail", "contato@example.test")]
+    assert person.identification == [("Nome Fictício", "RG", "000TESTE")]
+    timeline = json.loads((run_dir / "filing-steps.json").read_text(encoding="utf-8"))
+    changed = [step["item"] for step in timeline["steps"] if step["code"] == "field_set"]
+    assert "parte.nome_social" in changed and "parte.data_nascimento" not in changed
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    assert server.writes() == writes
+    person.contacts.clear()
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "missing"
+
+
+def test_disabled_address_control_is_reported_without_a_global_save(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["author"]["address"]["uf"] = "Outro Estado Fictício"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(InputError, match=r"parte\.endereco\.uf: bloqueado .*disabled"):
+        run.run_stage("create-fill", payload_path=str(path), checkpoint_path=str(run_dir / "checkpoint.json"))
+    assert "act:w_address_save" not in server.writes()
+    assert server.people[AUTHOR_CPF].addresses == []
 
 
 def test_invalid_jurisdiction_and_tpu_name_have_actionable_candidates():
@@ -282,12 +354,12 @@ def test_cli_uses_stale_options_as_warnings(tmp_path, monkeypatch, capsys):
     assert any("Nova jurisdição fictícia" in warning for warning in result["warnings"])
 
 
-def test_a_pending_field_or_a_bad_value_stops_the_conversion():
-    request = _with_party(0, endereco={"cep": "00000-000", "numero": "10", "complemento": "casa 1"})
-    assert generic.request_problems(request) == [
-        f"parte.endereco.complemento (partes[0].endereco.complemento): {PENDING_TEXT}"
-    ]
-    with pytest.raises(InputError, match="parte.endereco.complemento"):
+def test_a_portal_field_or_a_bad_value_stops_the_conversion():
+    request = _with_party(0, nome_civil="NOME FICTÍCIO")
+    [problem] = generic.request_problems(request)
+    assert problem.startswith("parte.nome_civil")
+    assert "do portal" in problem and "readonly" in problem
+    with pytest.raises(InputError, match="parte.nome_civil"):
         generic.to_payload(request, ".")
     request = _request()
     request["processo"]["valor_causa"] = "5000"
@@ -492,7 +564,7 @@ def test_cli_writes_the_payload_and_runs_the_stage_of_the_run(pdfs, monkeypatch,
 def test_cli_does_not_run_a_stage_for_a_request_with_problems(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(run, "run_stage", lambda *args, **kwargs: pytest.fail("no stage for a refused request"))
     request = tmp_path / "pedido.json"
-    request.write_text(json.dumps(_with_party(0, papel="REQUERENTE"), ensure_ascii=False), encoding="utf-8")
+    request.write_text(json.dumps(_with_party(0, nome_civil="NOME FICTÍCIO"), ensure_ascii=False), encoding="utf-8")
     assert generic.main(["create-fill", "--request", str(request), "--run", str(tmp_path / "run")]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False
     assert not (tmp_path / "run").exists()
