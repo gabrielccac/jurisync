@@ -107,6 +107,7 @@ TRF1_1G = PjeFilingProfile(
     supporting_description_mode="filename_stem",
     classification_combos=TRF5_COMBOS,
     allow_delete_confirmation_by_second_search=True,
+    reuse_draft_view=True,
 )
 
 # Only portals captured live; never a guessed one.

@@ -9,6 +9,7 @@ from itertools import count
 import pytest
 from curl_cffi.requests import Session
 
+from jurisync import portals
 from jurisync.connectors.pje.auth import sso
 from jurisync.connectors.pje.filing import run, run_stage, timeline
 from jurisync.connectors.pje.filing.local import CreationAmbiguous
@@ -111,9 +112,12 @@ def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
     assert server.created == 1
 
 
-def test_creation_reuses_tabs_only_after_reading_the_last_save(run_dir, server, monkeypatch):
+@pytest.mark.parametrize("portal", ["trf5-1g", "trf1-1g"])
+def test_creation_reuses_tabs_only_after_reading_the_last_save(run_dir, monkeypatch, portal):
+    server = make_server(portals.pje(portal))
     payload = run_dir / "payload.json"
     data = json.loads(payload.read_text(encoding="utf-8"))
+    data["portal"] = portal
     data["characteristics"]["flags"] = {"processo.segredo_justica": True}
     payload.write_text(json.dumps(data), encoding="utf-8")
     reads = {}
