@@ -52,7 +52,12 @@ def test_trf5_guide_explains_how_to_confirm_subjects_and_the_attorney_limit():
     guide = render_guide(catalog.build_catalog("trf5-1g"))
     assert "Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`" in guide
     assert "Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ." in guide
-    assert "um ADVOGADO do autor por pedido" in guide
+    assert "Um ADVOGADO do autor por pedido" in guide
+    assert "o Jurisync ainda não preenche: deixe para o advogado na revisão" in guide
+    steps = guide.split("## Como montar o pedido", 1)[1].split("## Campos do portal", 1)[0]
+    assert re.findall(r"^[1-4]\.", steps, re.M) == ["1.", "2.", "3.", "4."]
+    assert 'options --portal trf5-1g --materia "DIREITO PREVIDENCIÁRIO" --jurisdicao "PE / Recife' in steps
+    assert "pje_search_filing_subjects" in steps and "validate --request pedido.json" in steps
     assert "confere o CNPJ e o papel associados no polo correspondente" in guide
 
 
@@ -63,6 +68,18 @@ def test_observed_files_carry_no_values(portal):
     for control in json.loads(text)["controls"]:
         assert set(control) <= {"screen", "control", "kind", "label", "required", "optionCount", "options"}
         assert control["control"] != "nomeParte" or "options" not in control
+
+
+@pytest.mark.parametrize("portal", PORTALS)
+def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
+    snapshot = catalog.observed(portal)["opcoes"]
+    model = catalog.build_catalog(portal)
+    matter = model.field("processo.materia")
+    assert matter is not None
+    assert set(snapshot["jurisdicoes_por_materia"]) == set(matter.options)
+    for choices in snapshot["jurisdicoes_por_materia"].values():
+        assert all(0 <= index < len(snapshot["listas_de_classes"]) for index in choices.values())
+    assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
 
 
 def test_what_differs_between_portals_comes_from_the_portal():

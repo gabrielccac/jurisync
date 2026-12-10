@@ -14,6 +14,7 @@ generated, never edited by hand, so it cannot drift from the catalog.
 import json
 import unicodedata
 from collections.abc import Iterable
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -64,12 +65,22 @@ SCOPE_TITLES: dict[str, str] = {
 }
 # The field of a party's ``papel`` in the request, by its pole.
 ROLE_FIELDS = {"ativo": "parte.papel_polo_ativo", "passivo": "parte.papel_polo_passivo", "outros": "parte.papel_outros"}
-STATUS_TEXT = {"preenche": "preenche e confere", "parcial": "parcial", "pendente": "ainda não"}
+STATUS_TEXT = {
+    "preenche": "preenche e confere",
+    "parcial": "parcial",
+    "pendente": "o Jurisync ainda não preenche: deixe para o advogado na revisão",
+}
+REVIEW = STATUS_TEXT["pendente"]
 MAX_GUIDE_OPTIONS = 40
 
 
 class _Strict(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+
+class ObservedOptions(_Strict):
+    captured_on: date
+    by_dependency: dict[tuple[str, ...], tuple[str, ...]]
 
 
 class CatalogField(_Strict):
@@ -84,6 +95,8 @@ class CatalogField(_Strict):
     option_count: int | None = None  # how many options the portal showed (also for long lists)
     options_from: str | None = None  # where a long or dependent list is read (a tool or the portal's lookup)
     accepts_unique_excerpt: bool = False
+    observed_options: ObservedOptions | None = None
+    suggestions: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     status: Status
     notes: str = ""
 
@@ -102,6 +115,11 @@ class PortalCatalog(_Strict):
     source: str = Field(min_length=1)
     fields: tuple[CatalogField, ...]
     options_help: tuple[str, ...] = ()
+    subject_help: tuple[str, ...] = ()
+    validate_command: str = ""
+    checks_tpu_subjects: bool = False
+    max_representatives: int | None = None
+    subject_tree_nodes: dict[str, tuple[str, ...]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _unique(self) -> "PortalCatalog":
@@ -121,11 +139,12 @@ class PortalCatalog(_Strict):
 
 
 def _options(field: CatalogField) -> str:
-    if field.options and len(field.options) <= MAX_GUIDE_OPTIONS:
-        return "; ".join(field.options)
     parts = []
-    if field.option_count:
-        parts.append(f"{field.option_count} opções")
+    if field.options and len(field.options) <= MAX_GUIDE_OPTIONS:
+        parts.append("; ".join(field.options))
+    elif field.option_count:
+        count = "até " if field.depends_on else ""
+        parts.append(f"{count}{field.option_count} opções")
     if field.options_from:
         parts.append(f"consulte {field.options_from}")
     return ", ".join(parts)
@@ -143,6 +162,8 @@ def _rows(fields: Iterable[CatalogField]) -> list[str]:
     for field in fields:
         kind = f"{field.kind} (lista)" if field.repeated else field.kind
         status = STATUS_TEXT[field.status] + (f": {field.notes}" if field.notes else "")
+        if field.status == "parcial":
+            status += f" Fora dessa cobertura, {REVIEW}."
         rows.append(
             "| "
             + " | ".join(
@@ -211,6 +232,8 @@ def _example_value(field: CatalogField) -> Any:
             return [{"codigo": "00000", "busca": "texto da busca", "nome": "NOME QUE O PORTAL MOSTRA"}]
         return "texto da busca"
     if field.kind in ("choice", "multi_choice"):
+        if field.kind == "multi_choice" and not field.required:
+            return []
         # A partial field's notes say what the Jurisync covers: the example takes an option they name.
         notes = _plain(field.notes)
         covered = [option for option in field.options if field.status == "parcial" and _plain(option) in notes]
@@ -304,7 +327,7 @@ def _request_format(catalog: PortalCatalog) -> list[str]:
         "|---|---|",
         *(f"| {kind} | {KIND_FORMATS[kind]} |" for kind in kinds),
         "",
-        "Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais têm o limite dito na tabela):",
+        "Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opções confirmadas no portal.",
         "",
         "```json",
         json.dumps(example_request(catalog), ensure_ascii=False, indent=2),
@@ -318,19 +341,32 @@ def render_guide(catalog: PortalCatalog) -> str:
     lines = [
         f"# Protocolo inicial: {catalog.portal}",
         "",
-        "Guia gerado do catálogo do portal; não edite à mão. Cada campo abaixo foi visto na tela de autuação do",
-        f"próprio portal ({catalog.source}). A padronização do escritório (advogados, marcações usuais) fica na skill",
-        "do escritório; o pedido usa os ids desta tabela.",
+        "## Como montar o pedido",
+        "",
+        "1. Consulte ao vivo cada campo de lista longa do pedido e copie o rótulo completo da opção aplicável.",
+        "   Use a fonte indicada na coluna Opções de cada campo.",
+        *catalog.options_help,
+        "2. Para cada assunto, consulte a busca de assuntos do portal. Copie `codigo` e `nome` da linha selecionável",
+        "   e registre em `busca` o texto consultado. Nunca presuma o código.",
+        *catalog.subject_help,
+        "3. Monte o JSON conforme o formato abaixo. Preencha os campos cobertos e deixe os demais para o advogado",
+        "   na revisão.",
+        "4. Valide o pedido offline. Corrija os problemas, confira os avisos e repita até obter `ok: true`.",
+        *(("", f"   `{catalog.validate_command}`", "") if catalog.validate_command else ()),
+        "",
+        "## Campos do portal",
+        "",
+        "O catálogo gera este guia com os campos observados na tela de autuação do portal.",
+        f"O catálogo usa esta fonte do portal ({catalog.source}). A skill do escritório orienta sobre advogados e marcações usuais.",
+        "Use os ids das tabelas para montar o pedido.",
         "",
         (
             f"Família: `{catalog.family}`. Campos: {len(catalog.fields)} "
             f"({counts['preenche']} preenche e confere, {counts['parcial']} parcial, {counts['pendente']} ainda não)."
         ),
         "",
-        'Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de',
-        "qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado",
-        "revisa e protocola.",
-        *catalog.options_help,
+        "O validador recusa campos fora da cobertura antes de qualquer login e mostra o motivo.",
+        "O rascunho fica em Não Protocolados para o advogado revisar e protocolar.",
         *_request_format(catalog),
     ]
     for scope, title in SCOPE_TITLES.items():
@@ -345,6 +381,7 @@ __all__ = [
     "ROLE_FIELDS",
     "CatalogField",
     "FieldKind",
+    "ObservedOptions",
     "PortalCatalog",
     "Scope",
     "Status",

@@ -20,10 +20,14 @@ missing, and a field the Jurisync does not fill yet (``pendente``). It never dro
 refuses, with the reason, what a partial field does not cover.
 """
 
+import json
 import re
 import unicodedata
 from collections.abc import Sequence
 from datetime import date
+from difflib import SequenceMatcher
+from functools import cache
+from importlib.resources import files
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -37,6 +41,7 @@ MONEY = re.compile(r"\d+(?:\.\d{3})*,\d{2}")
 TAX_ID = re.compile(r"[\d./ -]+")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 TAX_DIGITS = {"cpf": 11, "cnpj": 14, "cep": 8}
+DEFAULT_OPTION_AGE_DAYS = 30
 
 
 class Party(BaseModel):
@@ -124,6 +129,7 @@ def checks_options(field: CatalogField) -> bool:
     complete = field.option_count is None or field.option_count <= len(field.options)
     return (
         bool(field.options)
+        and field.observed_options is None
         and len(field.options) <= MAX_GUIDE_OPTIONS
         and complete
         and not any(item.startswith("processo.") for item in field.depends_on)
@@ -236,6 +242,13 @@ def _check_party(catalog: PortalCatalog, index: int, party: Party, problems: lis
         _check_field(catalog, field_id, f"{where}.{key}", value, problems)
     for key, value in (party.endereco or {}).items():
         _check_field(catalog, f"parte.endereco.{key}", f"{where}.endereco.{key}", value, problems)
+    limit = catalog.max_representatives
+    if limit is not None and len(party.representantes) > limit:
+        quantity = "um advogado" if limit == 1 else f"{limit} advogados"
+        problems.append(
+            f"representante.tipo ({where}): informe até {quantity} por pedido. "
+            "O Jurisync ainda não preenche os demais: deixe para o advogado na revisão."
+        )
     for rep_index, representative in enumerate(party.representantes):
         rep_where = f"{where}.representantes[{rep_index}]"
         for key, value in representative.items():
@@ -269,14 +282,116 @@ def _shape_problems(error: ValidationError) -> list[str]:
     return problems
 
 
-def check_request(catalog: PortalCatalog, request: Any) -> list[str]:
+def _choice_diagnostic(field: CatalogField, value: str, options: tuple[str, ...], matches: list[int]) -> str:
+    if matches:
+        reason = "é ambíguo na lista observada"
+        candidates = [options[index] for index in matches[:10]]
+    else:
+        reason = "não consta da lista observada"
+        target = _fold_label(value)
+        hints = [label for label in field.suggestions.get(target, ()) if label in options]
+        nearest = sorted(options, key=lambda label: -SequenceMatcher(None, target, _fold_label(label)).ratio())
+        candidates = list(dict.fromkeys([*hints, *nearest]))[:10]
+    choices = f" Candidatas: {'; '.join(candidates)}." if candidates else ""
+    return f'{field.id}: "{value}" {reason}.{choices} Consulte ao vivo em {field.options_from}.'
+
+
+def _check_observed_options(
+    catalog: PortalCatalog, request: FilingRequest, max_age: int, problems: list[str], warnings: list[str]
+) -> None:
+    """Resolve process dependencies with the same exact-first rule the portal's selectors use."""
+    labels: dict[str, str] = {}
+    today = date.today()
+    for field in catalog.fields:
+        snapshot = field.observed_options
+        if field.scope == "processo":
+            value = request.processo.get(field.id.removeprefix("processo."))
+            if snapshot is None:
+                if field.kind == "choice" and isinstance(value, str):
+                    matches = label_matches(field.options, value)
+                    if len(matches) == 1:
+                        labels[field.id] = field.options[matches[0]]
+                continue
+            values = value if isinstance(value, list) else [value]
+        elif field.scope == "documento" and snapshot is not None:
+            values = [document.fields().get(field.id.removeprefix("documento.")) for document in request.documentos]
+        else:
+            continue
+        values = [value for value in values if isinstance(value, str) and value.strip()]
+        if not values or any(parent not in labels for parent in field.depends_on):
+            continue
+        dependency = tuple(labels[parent] for parent in field.depends_on)
+        options = snapshot.by_dependency.get(dependency)
+        if options is None:
+            warnings.append(
+                f"{field.id}: lista sem captura para esta combinação. Consulte ao vivo em {field.options_from}."
+            )
+            continue
+        stale = (today - snapshot.captured_on).days > max_age
+        if stale:
+            warnings.append(
+                f"{field.id}: cópia de {snapshot.captured_on} com mais de {max_age} dias. "
+                f"Consulte ao vivo em {field.options_from}."
+            )
+        for value in values:
+            matches = label_matches(options, value)
+            if len(matches) == 1:
+                labels[field.id] = options[matches[0]]
+            else:
+                (warnings if stale else problems).append(_choice_diagnostic(field, value, options, matches))
+
+
+@cache
+def _tpu_subjects() -> dict[str, tuple[str, str | None]]:
+    data = json.loads(files(__package__).joinpath("assuntos_tpu.json").read_text(encoding="utf-8"))
+    return {code: (name, parent) for code, name, parent in data["assuntos"]}
+
+
+def _check_subjects(catalog: PortalCatalog, value: Any, problems: list[str]) -> None:
+    if not catalog.checks_tpu_subjects or not isinstance(value, list):
+        return
+    subjects = _tpu_subjects()
+    for index, item in enumerate(value, 1):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("codigo"), str)
+            or not isinstance(item.get("nome"), str)
+        ):
+            continue
+        code, name = item["codigo"], item["nome"]
+        where = f"processo.assuntos (item {index})"
+        retry = "Consulte as linhas selecionáveis do PJe e copie `codigo` e `nome` da linha."
+        if code not in subjects:
+            problems.append(f"{where}: código {code} ausente da tabela TPU/CNJ. {retry}")
+            continue
+        official, parent = subjects[code]
+        if not label_matches((official,), name):
+            siblings = [(key, label) for key, (label, owner) in subjects.items() if owner == parent]
+            candidates = label_matches([label for _, label in siblings], name)
+            hints = "; ".join(f"{siblings[i][0]} — {siblings[i][1]}" for i in candidates[:10])
+            suggestion = f" Candidatas na TPU: {hints}." if hints else ""
+            problems.append(f'{where}: código {code} é "{official}" na TPU/CNJ.{suggestion} {retry}')
+        elif children := catalog.subject_tree_nodes.get(code):
+            examples = "; ".join(f"{child} — {subjects[child][0]}" for child in children)
+            problems.append(f"{where}: {code} — {official} é um nó da árvore. Subtipos observados: {examples}. {retry}")
+
+
+def check_request(
+    catalog: PortalCatalog,
+    request: Any,
+    *,
+    warnings: list[str] | None = None,
+    max_option_age_days: int = DEFAULT_OPTION_AGE_DAYS,
+) -> list[str]:
     """Every problem of ``request`` (a ``FilingRequest`` or its JSON) against ``catalog``, in pt-BR; empty when the
-    request only uses fields this portal has, in their format, and the Jurisync fills each of them."""
+    request only uses fields this portal has, in their format, and the Jurisync fills each of them. A supplied
+    ``warnings`` list collects advisory diagnostics when the observed options are too old or missing."""
     try:
         parsed = parse_request(request)
     except ValidationError as error:
         return _shape_problems(error)
     problems: list[str] = []
+    warnings = [] if warnings is None else warnings
     if parsed.portal != catalog.portal:
         problems.append(f"portal: o pedido é de {parsed.portal}, mas o catálogo é de {catalog.portal}")
     for key, value in parsed.processo.items():
@@ -292,11 +407,14 @@ def check_request(catalog: PortalCatalog, request: Any) -> list[str]:
     for index, party in enumerate(parsed.partes):
         _check_party(catalog, index, party, problems)
     _check_documents(catalog, parsed.documentos, problems)
+    _check_observed_options(catalog, parsed, max_option_age_days, problems, warnings)
+    _check_subjects(catalog, parsed.processo.get("assuntos"), problems)
     return problems
 
 
 __all__ = [
     "PENDING_TEXT",
+    "DEFAULT_OPTION_AGE_DAYS",
     "ROLE_FIELDS",
     "Document",
     "FilingRequest",

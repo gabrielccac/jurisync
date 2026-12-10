@@ -5,6 +5,7 @@ Fictitious data only: invented names, CPF 123.456.789-09, CNPJs with invalid che
 
 import copy
 import json
+from datetime import date
 
 import pytest
 from bs4 import BeautifulSoup
@@ -14,6 +15,7 @@ from jurisync.connectors.pje.filing import generic, run
 from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.connectors.pje.filing.payload import validate_fill_payload
 from jurisync.core.errors import InputError
+from jurisync.core.filing import request as filing_request
 from jurisync.core.filing.request import PENDING_TEXT, check_request
 from tests.connectors.pje import pje_draft_fake
 from tests.connectors.pje.pje_draft_fake import CLASSES, JURISDICTIONS, PRIORITIES, ROLES, TYPES
@@ -87,6 +89,16 @@ def _with_party(index: int, **changes) -> dict:
     return request
 
 
+@pytest.fixture(autouse=True)
+def captured_today(monkeypatch):
+    class CaptureDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 10)
+
+    monkeypatch.setattr(filing_request, "date", CaptureDate)
+
+
 @pytest.fixture
 def pdfs(tmp_path):
     (tmp_path / "anexos").mkdir()
@@ -142,7 +154,7 @@ def test_the_payload_is_the_engine_s_and_passes_its_validation(pdfs):
 
 def test_juizo_100_digital_is_a_flag_where_the_portal_has_it():
     request = _request(portal="trf1-1g")
-    request["processo"].update(juizo_100_digital=True, prioridades=[])
+    request["processo"].update(juizo_100_digital=True, prioridades=[], jurisdicao="Seção Judiciária da Bahia")
     payload = generic.to_payload(request, ".")
     assert payload["characteristics"]["flags"] == {
         "processo.segredo_justica": False,
@@ -184,6 +196,7 @@ def test_one_author_one_passive_body_and_one_attorney():
         generic.to_payload(request, ".")
     request = _request()
     request["partes"][0]["representantes"].append(dict(request["partes"][0]["representantes"][0]))
+    assert "deixe para o advogado na revisão" in generic.request_problems(request)[0]
     with pytest.raises(InputError, match="um advogado"):
         generic.to_payload(request, ".")
     request = _request()
@@ -194,6 +207,79 @@ def test_one_author_one_passive_body_and_one_attorney():
     request["processo"]["prioridades"] = ["Pessoa idosa (60+)", "Pessoa com deficiência"]
     with pytest.raises(InputError, match="uma prioridade"):
         generic.to_payload(request, ".")
+
+
+def test_invalid_jurisdiction_and_tpu_name_have_actionable_candidates():
+    request = _request()
+    request["processo"].update(
+        materia="direito   previdenciario",
+        jurisdicao="Seção Judiciária de Pernambuco",
+        assuntos=[{"codigo": "6099", "busca": "Idade", "nome": "Aposentadoria por Idade (Art. 48/51)"}],
+    )
+    problems = generic.request_problems(request)
+    assert len(problems) == 2
+    assert problems[0].startswith("processo.jurisdicao")
+    assert "PE / Recife/Jaboatão dos Guararapes" in problems[0]
+    assert "Consulte ao vivo" in problems[0]
+    assert "6099" in problems[1] and "Aposentadoria por Tempo de Serviço" in problems[1]
+    assert "6096 — Aposentadoria por Idade" in problems[1] and "linhas selecionáveis" in problems[1]
+
+
+@pytest.mark.parametrize(("code", "suggestion"), [("7779", "6226"), ("10433", "10435")])
+def test_trf5_subject_nodes_refer_back_to_the_selectable_search(code, suggestion):
+    request = _request()
+    request["processo"]["assuntos"] = [{"codigo": code, "busca": "Dano Moral", "nome": "Indenização por Dano Moral"}]
+    problem = generic.request_problems(request)[0]
+    assert f"{code} — Indenização por Dano Moral é um nó" in problem
+    assert suggestion in problem and "linhas selecionáveis" in problem
+
+
+def test_unlisted_tpu_code_is_rejected():
+    request = _request()
+    request["processo"]["assuntos"][0]["codigo"] = "99999999"
+    assert "ausente da tabela TPU/CNJ" in generic.request_problems(request)[0]
+
+
+def test_snapshot_checks_class_for_the_selected_jurisdiction_and_checks_document_and_priority():
+    request = _request()
+    request["processo"].update(
+        materia="previdenciario",
+        jurisdicao="Recife",
+        classe="Ação Civil Pública Cível (65)",
+        prioridades=["Pessoa idosa"],
+    )
+    request["documentos"][0]["tipo"] = "tipo inventado"
+    problems = generic.request_problems(request)
+    assert [problem.split(":")[0] for problem in problems] == [
+        "processo.classe",
+        "processo.prioridades",
+        "documento.tipo",
+    ]
+    assert "Candidatas:" in problems[0]
+    assert problems[0].split("Candidatas: ", 1)[1].count(";") <= 9
+    assert "Pessoa idosa (60+)" in problems[1] and "Pessoa idosa (80+)" in problems[1]
+    assert all("Consulte ao vivo" in problem for problem in problems)
+    request["processo"].update(jurisdicao="Arapiraca", prioridades=[])
+    request["documentos"][0]["tipo"] = "peticao inicial"
+    assert generic.request_problems(request) == []
+
+
+def test_cli_uses_stale_options_as_warnings(tmp_path, monkeypatch, capsys):
+    class FollowingDay(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 11)
+
+    monkeypatch.setattr(filing_request, "date", FollowingDay)
+    request = _request()
+    request["processo"]["jurisdicao"] = "Nova jurisdição fictícia"
+    path = tmp_path / "pedido.json"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    assert generic.main(["validate", "--request", str(path), "--max-option-age-days", "0"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["ok"] and not result["problems"]
+    assert any("cópia de 2026-12-10" in warning for warning in result["warnings"])
+    assert any("Nova jurisdição fictícia" in warning for warning in result["warnings"])
 
 
 def test_a_pending_field_or_a_bad_value_stops_the_conversion():
