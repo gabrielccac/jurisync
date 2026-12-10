@@ -207,100 +207,115 @@ class ArtifactRef(_FilingModel):
     pages: PositiveCount
 
 
-class FilingDocument(_FilingModel):
-    role: Literal["main", "supporting"]
-    doc_type: NonEmptyText
-    description: NonEmptyText
-    artifact: ArtifactRef
-    volume: NonEmptyText | None = None
-
-
-class FilingAddress(_FilingModel):
-    cep: NonEmptyText
-    numero: NonEmptyText
-    complemento: NonEmptyText | None = None
-
-
-class FilingRepresentative(_FilingModel):
-    name: NonEmptyText
-    cpf: NonEmptyText
-    oab_number: NonEmptyText
-    oab_state: NonEmptyText
-
-
-class FilingParty(_FilingModel):
-    pole: Literal["active", "passive", "other"]
-    role: NonEmptyText
-    person_type: Literal["PF", "PJ", "public_body"]
-    name: NonEmptyText
-    tax_id: NonEmptyText
-    address: FilingAddress | None = None
-    representatives: tuple[FilingRepresentative, ...] = ()
-
-
-class FilingAttributes(_FilingModel):
-    claim_value_cents: NonNegative | None = None
-    legal_aid: bool = False
-    injunction: bool = False
-    priorities: tuple[NonEmptyText, ...] = ()
-    secrecy_level: NonNegative = 0
-
-
-class InitialFilingDraft(_FilingModel):
-    """A new case (petição inicial). ``routing`` is the system's own block (class, subject, jurisdiction), validated by
-    its adapter; the core only requires canonical JSON."""
+class FilingRequestSnapshot(_FilingModel):
+    """Pedido inicial com a identidade do contexto autenticado e os anexos resolvidos por esse tenant."""
 
     kind: ClassVar[FilingKind] = "inicial"
 
+    version: Literal[2] = 2
     tenant: NonEmptyText
     user: NonEmptyText
-    portal: NonEmptyText
     court: NonEmptyText
-    parties: Annotated[tuple[FilingParty, ...], Field(min_length=1)]
-    attributes: FilingAttributes = FilingAttributes()
-    documents: Annotated[tuple[FilingDocument, ...], Field(min_length=1)]
-    routing: FrozenJsonObject
+    request: FrozenJsonObject
+    artifacts: tuple[ArtifactRef | None, ...]
 
     @model_validator(mode="after")
-    def _check_documents_and_routing(self) -> "InitialFilingDraft":
-        if sum(item.role == "main" for item in self.documents) != 1:
-            raise ValueError("exactly one main document is required")
-        artifacts = [item.artifact.artifact_id for item in self.documents]
-        if len(set(artifacts)) != len(artifacts):
-            raise ValueError("each document needs its own artifact")
-        try:
-            canonical_json(thaw_json(self.routing))
-        except ValueError:
-            raise ValueError("routing must be canonical JSON") from None
+    def _check_request(self) -> "FilingRequestSnapshot":
+        from jurisync.core.filing.request import parse_request
+
+        request = parse_request(thaw_json(self.request))
+        canonical_json(thaw_json(self.request))
+        if sum(doc.principal for doc in request.documentos) != 1:
+            raise ValueError("O snapshot precisa de exatamente um documento principal.")
+        if len(request.documentos) != len(self.artifacts):
+            raise ValueError("O snapshot precisa fixar todos os anexos.")
+        if any(doc.arquivo and ref is None for doc, ref in zip(request.documentos, self.artifacts, strict=True)):
+            raise ValueError("Falta fixar um PDF do pedido.")
+        if len({ref.artifact_id for ref in self.artifacts if ref is not None}) != sum(
+            ref is not None for ref in self.artifacts
+        ):
+            raise ValueError("Cada documento exige um anexo distinto.")
         return self
 
     @property
+    def portal(self) -> str:
+        portal = self.request["portal"]
+        assert isinstance(portal, str)
+        return portal
+
+    @property
+    def ordered_refs(self) -> tuple[ArtifactRef | None, ...]:
+        docs = thaw_json(self.request.get("documentos", ()))
+        return tuple(
+            ref
+            for _, ref in sorted(zip(docs, self.artifacts, strict=True), key=lambda item: not item[0].get("principal"))
+        )
+
+    @property
     def draft_hash(self) -> str:
-        """Seal every content field in order; the artifact ID is excluded because the bytes are already pinned."""
         content = [
-            "inicial-v1",
+            "inicial-v2",
+            self.tenant,
+            self.user,
             self.court,
-            self.portal,
-            thaw_json(self.routing),
-            [party.model_dump(mode="json") for party in self.parties],
-            self.attributes.model_dump(mode="json"),
-            [
-                [
-                    item.role,
-                    item.doc_type,
-                    item.description,
-                    item.volume,
-                    item.artifact.sha256,
-                    item.artifact.size_bytes,
-                    item.artifact.pages,
-                ]
-                for item in self.documents
-            ],
+            thaw_json(self.request),
+            [[ref.sha256, ref.size_bytes, ref.pages] if ref else None for ref in self.artifacts],
         ]
         return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
 
 
-FilingSpec = FilingDraft | InitialFilingDraft
+class LegacyFilingSnapshot(_FilingModel):
+    """Leitura de jobs v1 persistidos. O conteúdo original é lacrado antes de chegar ao adapter."""
+
+    data: FrozenJsonObject
+
+    @property
+    def tenant(self) -> str:
+        return self._identity("tenant")
+
+    @property
+    def user(self) -> str:
+        return self._identity("user")
+
+    @property
+    def portal(self) -> str:
+        return self._identity("portal")
+
+    def _identity(self, key: str) -> str:
+        value = self.data[key]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Identidade inválida no snapshot.")
+        return value
+
+    @property
+    def draft_hash(self) -> str:
+        data = thaw_json(self.data)
+        documents = [
+            [
+                item["role"],
+                item["doc_type"],
+                item["description"],
+                item["volume"],
+                item["artifact"]["sha256"],
+                item["artifact"]["size_bytes"],
+                item["artifact"]["pages"],
+            ]
+            for item in data["documents"]
+        ]
+        content = [
+            "inicial-v1",
+            data["court"],
+            self.portal,
+            data["routing"],
+            data["parties"],
+            data["attributes"],
+            documents,
+        ]
+        return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
+
+
+FilingInput = FilingDraft | FilingRequestSnapshot
+StoredFilingInput = FilingInput | LegacyFilingSnapshot
 
 
 class FilingCapabilities(_FilingModel):
@@ -545,15 +560,15 @@ class AsyncPreparationAdapter(Protocol):
     @property
     def capabilities(self) -> FilingCapabilities: ...
 
-    def phases(self, spec: FilingSpec) -> tuple[str, ...]:
+    def phases(self, spec: StoredFilingInput) -> tuple[str, ...]:
         """The phases ``prepare`` runs, in order, for the progress the agent sees."""
         ...
 
-    def prepare(self, spec: FilingSpec, context: PreparationContext) -> None: ...
+    def prepare(self, spec: StoredFilingInput, context: PreparationContext) -> None: ...
 
 
 @runtime_checkable
 class RemoteDraftDeleter(Protocol):
     """An adapter with ``supports_draft_delete`` also removes the remote draft it prepared."""
 
-    def delete_remote_draft(self, spec: FilingSpec, remote_draft_id: str) -> None: ...
+    def delete_remote_draft(self, spec: StoredFilingInput, remote_draft_id: str) -> None: ...

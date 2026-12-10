@@ -1,10 +1,13 @@
-"""Converte o pedido do catálogo no payload usado pelo motor KZ."""
+"""Projeta o pedido do catálogo diretamente no plano do PJe-JT."""
 
-import json
+import hashlib
 import re
+from collections.abc import Callable
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
+from jurisync import portals
 from jurisync.connectors.pje.kz_filing.catalog import DEFAULT_PORTAL, build_catalog
 from jurisync.connectors.pje.kz_filing.paths import (
     ADDRESS,
@@ -25,8 +28,20 @@ from jurisync.connectors.pje.kz_filing.paths import (
     REGISTRATION_REASON,
     values,
 )
-from jurisync.connectors.pje.kz_filing.plan import check_payload, claim_cents
+from jurisync.connectors.pje.kz_filing.plan import (
+    MAIN_TYPE,
+    NO_TAX_ID,
+    Document,
+    KzPlan,
+    Person,
+    Representative,
+    check_fields,
+    claim_cents,
+    digits,
+)
 from jurisync.core.errors import InputError
+from jurisync.core.filing import ArtifactRef
+from jurisync.core.filing.models import canonical_json
 from jurisync.core.filing.request import FilingRequest, Party, check_request, folded, parse_request
 
 PROCESS_NUMBER = re.compile(r"[0-9]{7}-[0-9]{2}\.[0-9]{4}\.[0-9]\.[0-9]{2}\.[0-9]{4}")
@@ -86,14 +101,6 @@ def _extra_party(party: Party, *, natural: bool, disability: bool = False) -> di
     return wanted
 
 
-def load_request(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        raise InputError("O pedido não pôde ser lido como JSON.") from None
-    return to_payload(data)
-
-
 def _text(fields: dict[str, Any], key: str, field_id: str) -> str:
     value = fields.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -101,58 +108,63 @@ def _text(fields: dict[str, Any], key: str, field_id: str) -> str:
     return value.strip()
 
 
-def _party(party: Party, *, active: bool) -> dict[str, Any]:
+def _person(party: Party, group: str, default_role: str) -> Person:
     fields = party.fields()
-    wanted_type = "Física" if active else "Jurídica"
-    kind = fields.get("tipo_pessoa") or wanted_type
-    natural = folded(kind) == "fisica"
-    key = "cpf" if natural else "cnpj"
-    other = "cnpj" if natural else "cpf"
+    natural = folded(fields.get("tipo_pessoa") or ("Física" if party.polo == "ativo" else "Jurídica")) == "fisica"
+    key, other = ("cpf", "cnpj") if natural else ("cnpj", "cpf")
     if fields.get(other):
         raise InputError(f"parte.{other}: este documento não se aplica ao polo {party.polo}.")
     passport = natural and fields.get("brasileiro") is False
-    no_tax = fields.get("sem_cpf" if natural else "sem_cnpj") is True
-    authority = fields.get("autoridade")
-    if (no_tax or authority) and (fields.get(key) or passport):
+    no_tax = fields.get(f"sem_{key}") is True or bool(fields.get("autoridade"))
+    if sum((bool(fields.get(key)), passport, no_tax)) > 1:
         raise InputError("Use uma forma de seleção: CPF/CNPJ, passaporte, autoridade ou cadastro sem CPF/CNPJ.")
     if passport:
-        if fields.get("cpf"):
-            raise InputError("parte.passaporte: informe passaporte ou CPF, conforme parte.brasileiro.")
         _text(fields, "pais_passaporte", "parte.pais_passaporte")
-        key = "passaporte"
-    elif fields.get("passaporte") or fields.get("pais_passaporte"):
-        raise InputError("parte.passaporte: exige parte.brasileiro igual a false.")
-    payload: dict[str, Any] = {
-        "nome": _text(fields, "nome", "parte.nome"),
-        "polo": party.polo,
-        "papel": str(fields.get("papel") or "").strip(),
-    }
-    if no_tax or authority:
-        payload["semDocumento"] = "PF" if natural else "PJ"
+        tax_id = _text(fields, "passaporte", "parte.passaporte")
+        if not re.fullmatch(r"[A-Za-z0-9]{3,20}", tax_id):
+            raise InputError("parte.passaporte: use de 3 a 20 letras ou dígitos.")
     else:
-        payload[key] = _text(fields, key, f"parte.{key}")
-    if party.polo == "outros" and not payload["papel"]:
+        if fields.get("passaporte") or fields.get("pais_passaporte"):
+            raise InputError("parte.passaporte: exige parte.brasileiro igual a false.")
+        tax_id = NO_TAX_ID if no_tax else digits(_text(fields, key, f"parte.{key}"))
+    role = str(fields.get("papel") or "").strip()
+    if party.polo == "outros" and not role:
         raise InputError("parte.papel_outros: indique o tipo de participação do terceiro.")
+    representatives = []
     for rep in party.representantes:
         if folded(rep.get("tipo") or "ADVOGADO") != "advogado":
             raise InputError("representante.tipo: os campos de CPF e OAB deste pedido se aplicam a ADVOGADO.")
-        payload.setdefault("representantes", []).append(
-            {
-                "name": _text(rep, "nome", "representante.nome"),
-                "cpf": _text(rep, "cpf", "representante.cpf"),
-                "oab_number": _text(rep, "oab_numero", "representante.oab_numero"),
-                "oab_state": _text(rep, "oab_uf", "representante.oab_uf").upper(),
-            }
+        representatives.append(
+            Representative(
+                name=_text(rep, "nome", "representante.nome"),
+                cpf=_text(rep, "cpf", "representante.cpf"),
+                oab_number=_text(rep, "oab_numero", "representante.oab_numero"),
+                oab_state=_text(rep, "oab_uf", "representante.oab_uf").upper(),
+            )
         )
-    return payload
+    ids = [digits(rep.cpf) for rep in representatives]
+    if any(len(cpf) != 11 for cpf in ids) or len(set(ids)) != len(ids):
+        raise InputError("representante.cpf: informe CPFs distintos de 11 dígitos por parte.")
+    name = _text(fields, "nome", "parte.nome")
+    return Person(
+        name, tax_id, None, natural, group, party.polo.upper(), role or default_role, passport, tuple(representatives)
+    )
 
 
-def _documents(request: FilingRequest) -> dict[str, Any]:
+def _documents(
+    request: FilingRequest,
+    base: Path,
+    resolve: Callable[[Path], ArtifactRef] | None,
+    resolve_html: Callable[[str], ArtifactRef] | None,
+) -> tuple[tuple[Document, ...], dict[str, bool], bool]:
     if not request.documentos:
         raise InputError("documento.arquivo: informe a petição inicial em PDF.")
-    result: dict[str, Any] = {"anexos": []}
-    for doc in request.documentos:
+    documents = []
+    confidential = {}
+    html = False
+    for index, doc in enumerate(sorted(request.documentos, key=lambda item: not item.principal), 1):
         fields = doc.fields()
+        ref = f"doc-{index:02d}"
         kind = fields.get("tipo")
         layout = fields.get("formato_principal")
         inline = fields.get("texto_editor")
@@ -163,25 +175,44 @@ def _documents(request: FilingRequest) -> dict[str, Any]:
         if doc.principal:
             if kind and folded(kind) != "peticao inicial":
                 raise InputError("documento.tipo: o documento principal é do tipo Petição Inicial.")
-            result["principal"] = {"arquivo": doc.arquivo, "titulo": fields.get("descricao") or "Petição Inicial"}
-            if inline:
-                result["principal"]["textoEditor"] = inline.strip()
-            if isinstance(fields.get("sigiloso"), bool):
-                result["principal"]["sigiloso"] = fields["sigiloso"]
+            title = str(fields.get("descricao") or "Petição Inicial").strip()
+            kind = None
+            html = bool(inline)
         else:
-            result["anexos"].append(
-                {
-                    "arquivo": doc.arquivo,
-                    "titulo": _text(fields, "descricao", "documento.descricao"),
-                    "tipo": _text(fields, "tipo", "documento.tipo"),
-                }
+            title = _text(fields, "descricao", "documento.descricao")
+            kind = _text(fields, "tipo", "documento.tipo")
+            if kind.isascii() and kind.isdigit():
+                kind = int(kind)
+        if not title:
+            raise InputError("documento.descricao: informe um texto não vazio.")
+        if isinstance(fields.get("sigiloso"), bool):
+            confidential[ref] = fields["sigiloso"]
+        if resolve is not None:
+            if inline and resolve_html is None:
+                raise InputError("A execução não disponibiliza armazenamento para o editor HTML.")
+            artifact = (
+                resolve_html(inline.strip())
+                if inline and resolve_html is not None
+                else resolve((base / Path(doc.arquivo).expanduser()).resolve())
             )
-            if isinstance(fields.get("sigiloso"), bool):
-                result["anexos"][-1]["sigiloso"] = fields["sigiloso"]
-    return result
+            documents.append(Document(ref, title, kind, artifact))
+    return tuple(documents), confidential, html
 
 
-def _convert(request: FilingRequest) -> dict[str, Any]:
+def plan_from_request(
+    data: Any,
+    base: Path = Path("."),
+    *,
+    tenant: str = "",
+    resolve: Callable[[Path], ArtifactRef] | None = None,
+    resolve_html: Callable[[str], ArtifactRef] | None = None,
+) -> KzPlan | None:
+    """Valida sem abrir PDFs na ausência de resolvedor. Com resolvedor, retorna o plano com os anexos fixados."""
+    portal = data.get("portal") if isinstance(data, dict) else getattr(data, "portal", None)
+    catalog = build_catalog(portal if isinstance(portal, str) and portal else DEFAULT_PORTAL)
+    if problems := check_request(catalog, data):
+        raise InputError(" | ".join(problems))
+    request = parse_request(data)
     parties = {
         pole: [party for party in request.partes if party.polo == pole] for pole in ("ativo", "passivo", "outros")
     }
@@ -189,17 +220,15 @@ def _convert(request: FilingRequest) -> dict[str, Any]:
         raise InputError("parte.polo: informe pelo menos uma parte no polo ativo e uma no passivo.")
     author, defendant = parties["ativo"][0], parties["passivo"][0]
     extras = [*parties["ativo"][1:], *parties["passivo"][1:], *parties["outros"]]
-    author_item, defendant_item = _party(author, active=True), _party(defendant, active=False)
-    extra_items = [_party(party, active=party.polo == "ativo") for party in extras]
-    seen: set[tuple[str, str]] = set()
-    for item in (author_item, defendant_item, *extra_items):
-        tax_id = item.get("passaporte") or "".join(filter(str.isdigit, item.get("cpf") or item.get("cnpj") or ""))
-        if not tax_id:
-            tax_id = folded(item["nome"])
-        identity = (item["polo"], tax_id)
-        if identity in seen:
-            raise InputError("parte.polo: o mesmo cadastro só pode aparecer uma vez por polo.")
-        seen.add(identity)
+    ordered = (author, defendant, *extras)
+    keys = ("ativo", "passivo", *(f"parte-{index:02d}" for index in range(1, len(extras) + 1)))
+    default_roles = ("RECLAMANTE", "RECLAMADO", *("PARTE" for _ in extras))
+    people = tuple(_person(party, key, role) for party, key, role in zip(ordered, keys, default_roles, strict=True))
+    identities = {
+        (person.pole, person.tax_id if person.tax_id != NO_TAX_ID else folded(person.name)) for person in people
+    }
+    if len(identities) != len(people):
+        raise InputError("parte.polo: o mesmo cadastro só pode aparecer uma vez por polo.")
     process = request.processo
     wanted = values(process, "processo.", (INITIAL, PROCESS, PRIORITY, DISABILITIES))
     wanted.update(values(defendant.fields(), "parte.", (PROCESS,)))
@@ -220,7 +249,7 @@ def _convert(request: FilingRequest) -> dict[str, Any]:
     value = _text(process, "valor_causa", "processo.valor_causa")
     if claim_cents(value) <= 0:
         raise InputError("processo.valor_causa: o valor deve ser maior que zero.")
-    priorities = [label.strip() for label in process.get("prioridades") or []]
+    priorities = tuple(label.strip() for label in process.get("prioridades") or [])
     if len(set(map(folded, priorities))) != len(priorities):
         raise InputError("processo.prioridades: não repita prioridades.")
     group = "ativo"
@@ -232,11 +261,7 @@ def _convert(request: FilingRequest) -> dict[str, Any]:
             group = label
         else:
             keys = ("ativo", "passivo", *(f"parte-{index:02d}" for index in range(1, len(extras) + 1)))
-            matches = [
-                key
-                for key, item in zip(keys, (author_item, defendant_item, *extra_items), strict=True)
-                if folded(item["nome"]) == label
-            ]
+            matches = [key for key, item in zip(keys, people, strict=True) if folded(item.name) == label]
             if len(matches) != 1:
                 raise InputError("processo.prioridade_parte: o nome deve identificar uma única parte do pedido.")
             group = matches[0]
@@ -249,58 +274,109 @@ def _convert(request: FilingRequest) -> dict[str, Any]:
         if not any(folded(label) == "pessoa com deficiencia" or label == "P04" for label in priorities):
             raise InputError("processo.prioridade_deficiencias: exige a prioridade Pessoa com Deficiência.")
         wanted["processo.prioridade_deficiencias"] = normalized
-    payload = {
-        "portal": request.portal,
-        "jurisdicao": _text(process, "jurisdicao", "processo.jurisdicao"),
-        "classe": _text(process, "classe", "processo.classe"),
-        "assuntos": list(names),
-        "assuntoNomes": names,
-        "assuntoBuscas": searches,
-        "autor": author_item,
-        "autorJaCadastrado": True,
-        "reu": defendant_item,
-        "outrasPartes": extra_items,
-        "valorCausa": value,
-        "justicaGratuita": process.get("justica_gratuita") is True,
-        "juizoDigital": process.get("juizo_100_digital") is True,
-        "tutelaLiminar": process.get("tutela_liminar") is True,
-        "segredoJustica": process.get("segredo_justica") is True,
-        "prioridades": priorities,
-        "documentos": _documents(request),
-        "camposKz": {
-            "processo": wanted,
-            "ativo": _extra_party(
-                author,
-                natural="cnpj" not in author_item and author_item.get("semDocumento") != "PJ",
-                disability=group == "ativo" and "processo.prioridade_deficiencias" in wanted,
-            ),
-            "passivo": _extra_party(
-                defendant,
-                natural="cnpj" not in defendant_item and defendant_item.get("semDocumento") != "PJ",
-                disability=group == "passivo" and "processo.prioridade_deficiencias" in wanted,
-            ),
-            **{
-                f"parte-{index:02d}": _extra_party(
-                    party,
-                    natural="cnpj" not in item and item.get("semDocumento") != "PJ",
-                    disability=group == f"parte-{index:02d}" and "processo.prioridade_deficiencias" in wanted,
-                )
-                for index, (party, item) in enumerate(zip(extras, extra_items, strict=True), 1)
-            },
+    fields = {
+        "processo": wanted,
+        **{
+            key: _extra_party(
+                party, natural=person.natural, disability=key == group and "processo.prioridade_deficiencias" in wanted
+            )
+            for key, party, person in zip(keys, ordered, people, strict=True)
         },
     }
-    for key, party in (("papelAtivo", author), ("papelPassivo", defendant)):
-        if role := party.fields().get("papel"):
-            payload[key] = role.strip()
-    return payload
+    check_fields(fields)
+    jurisdiction = _text(process, "jurisdicao", "processo.jurisdicao")
+    judicial_class = _text(process, "classe", "processo.classe")
+    roles = {
+        key: value.strip()
+        for key, party in (("papelAtivo", author), ("papelPassivo", defendant))
+        if (value := party.fields().get("papel"))
+    }
+    documents, confidential, html = _documents(request, base, resolve, resolve_html)
+    if resolve is None:
+        return None
+    if len({doc.artifact.artifact_id for doc in documents}) != len(documents):
+        raise InputError("Cada documento exige um anexo distinto.")
+    dig = process.get("juizo_100_digital") is True
+    aid = process.get("justica_gratuita") is True
+    injunction = process.get("tutela_liminar") is True
+    secrecy = process.get("segredo_justica") is True
+    cents = claim_cents(_text(process, "valor_causa", "processo.valor_causa"))
+    plan = KzPlan(
+        portal=request.portal,
+        tenant=tenant,
+        jurisdiction=int(jurisdiction) if jurisdiction.isdigit() else jurisdiction,
+        judicial_class=judicial_class,
+        subjects=tuple(names),
+        digital=dig,
+        author=people[0],
+        defendant=people[1],
+        claim_value_cents=cents,
+        legal_aid=aid,
+        main=documents[0],
+        attachments=documents[1:],
+        fingerprint="",
+        subject_names=names,
+        subject_searches=searches,
+        roles=roles,
+        injunction=injunction,
+        secrecy=secrecy,
+        priorities=priorities,
+        register_author=process.get("cadastrar_autor") is True,
+        fields=fields,
+        confidential=confidential,
+        other_parties=people[2:],
+        html=html,
+    )
+    digest = legacy_plan_hash(plan, jurisdiction, judicial_class)
+    return replace(plan, fingerprint=f"kz1:{digest[:24]}", content_hash=digest)
 
 
-def to_payload(data: Any) -> dict[str, Any]:
-    portal = data.get("portal") if isinstance(data, dict) else getattr(data, "portal", None)
-    catalog = build_catalog(portal if isinstance(portal, str) and portal else DEFAULT_PORTAL)
-    problems = check_request(catalog, data)
-    if problems:
-        raise InputError(" | ".join(problems))
-    payload = _convert(parse_request(data))
-    check_payload(payload)
-    return payload
+def legacy_plan_hash(plan: KzPlan, jurisdiction: str, judicial_class: str) -> str:
+    """Mantém os fingerprints de fases já gravados para pedidos processados antes do corte."""
+    routing = {
+        "jurisdicao": jurisdiction,
+        "classe": judicial_class,
+        "assuntos": list(plan.subjects),
+        "juizoDigital": plan.digital,
+        "camposKz": plan.fields,
+        "assuntoNomes": plan.subject_names,
+        "assuntoBuscas": plan.subject_searches,
+        "autorJaCadastrado": not plan.register_author,
+        **plan.roles,
+        **({"minutaHtml": True} if plan.html else {}),
+        **({"documentosSigilosos": plan.confidential} if plan.confidential else {}),
+    }
+    attributes = {
+        "claim_value_cents": plan.claim_value_cents,
+        "legal_aid": plan.legal_aid,
+        "injunction": plan.injunction,
+        "secrecy_level": int(plan.secrecy),
+        "priorities": plan.priorities,
+    }
+    poles = {"ATIVO": "active", "PASSIVO": "passive", "OUTROS": "other"}
+    people = [
+        {
+            "pole": poles[person.pole],
+            "name": person.name,
+            "role": person.role,
+            "person_type": "PF" if person.natural else "PJ",
+            "tax_id": person.tax_id,
+            "address": None,
+            "representatives": [asdict(rep) for rep in person.representatives],
+        }
+        for person in (plan.author, plan.defendant, *plan.other_parties)
+    ]
+    docs = [
+        [
+            "main" if index == 0 else "supporting",
+            MAIN_TYPE if index == 0 else str(doc.kind),
+            doc.title,
+            None,
+            doc.artifact.sha256,
+            doc.artifact.size_bytes,
+            doc.artifact.pages,
+        ]
+        for index, doc in enumerate((plan.main, *plan.attachments))
+    ]
+    content = ["inicial-v1", portals.pje(plan.portal).tribunal, plan.portal, routing, people, attributes, docs]
+    return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()

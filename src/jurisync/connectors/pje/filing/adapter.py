@@ -19,7 +19,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -37,8 +37,9 @@ from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, rem
 from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, POLES, PartiesStep, representative_matches
 from jurisync.connectors.pje.filing.party_fields import PartyFields
 from jurisync.connectors.pje.filing.pending import PendingStep
-from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, from_spec
+from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, plan_from_legacy_snapshot
 from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
+from jurisync.connectors.pje.filing.projection import catalog_of, plan_from_request
 from jurisync.connectors.pje.filing.retry import is_transient
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.transport import (
@@ -58,6 +59,7 @@ from jurisync.core.errors import (
     JurisyncError,
     NotConfigured,
     NotFound,
+    NotSupported,
     PortalError,
     PortalUnavailable,
     login_step,
@@ -67,9 +69,10 @@ from jurisync.core.filing import (
     FilingCapabilities,
     FilingNeedsHuman,
     FilingRejected,
-    FilingSpec,
+    FilingRequestSnapshot,
     PreparationContext,
 )
+from jurisync.core.filing.models import LegacyFilingSnapshot, StoredFilingInput, thaw_json
 from jurisync.core.filing.request import label_matches
 from jurisync.core.session_pool import LoginFailed, PortalNotAllowed, SessionBusy, SessionExpired
 from jurisync.portals import Portal
@@ -257,19 +260,41 @@ class PjeFilingAdapter:
 
     # -- core protocols ------------------------------------------------------------------------------------------
 
-    def plan(self, spec: FilingSpec) -> DraftPlan:
-        plan = from_spec(spec, profile=self.profile)
+    def plan(self, spec: StoredFilingInput) -> DraftPlan:
+        if isinstance(spec, FilingRequestSnapshot):
+            if spec.portal != self.profile.portal:
+                raise InputError("O protocolo é de outro portal.")
+            refs = iter(
+                ref
+                for doc, ref in zip(
+                    sorted(thaw_json(spec.request).get("documentos", ()), key=lambda doc: not doc.get("principal")),
+                    spec.ordered_refs,
+                    strict=True,
+                )
+                if doc.get("arquivo")
+            )
+            plan = plan_from_request(
+                thaw_json(spec.request),
+                tenant=spec.tenant,
+                resolve=lambda path: next(refs),
+                catalog=catalog_of(spec.portal),
+                profile=self.profile,
+            )
+            return replace(plan, seal=spec.draft_hash)
+        if not isinstance(spec, LegacyFilingSnapshot):
+            raise NotSupported("No PJe o Jurisync só prepara rascunhos de petição inicial.")
+        plan = plan_from_legacy_snapshot(spec, profile=self.profile)
         if plan.portal != self.portal.key:
             raise InputError("O protocolo é de outro portal.")
         return plan
 
-    def phases(self, spec: FilingSpec) -> tuple[str, ...]:
+    def phases(self, spec: StoredFilingInput) -> tuple[str, ...]:
         return self.plan(spec).phases
 
-    def prepare(self, spec: FilingSpec, context: PreparationContext) -> None:
+    def prepare(self, spec: StoredFilingInput, context: PreparationContext) -> None:
         self.run(self.plan(spec), context)
 
-    def delete_remote_draft(self, spec: FilingSpec, remote_draft_id: str) -> None:
+    def delete_remote_draft(self, spec: StoredFilingInput, remote_draft_id: str) -> None:
         plan = self.plan(spec)
         self.delete(remote_draft_id, name=plan.author.name, cpf=plan.author.cpf)
 

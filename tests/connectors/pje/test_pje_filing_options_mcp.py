@@ -15,7 +15,7 @@ from tests.connectors.pje.pje_draft_fake import CLASSES, JURISDICTIONS, PRIORITI
 
 def test_filing_mcp_reads_guide_options_and_selectable_subjects(server, run_dir, monkeypatch):
     run.run_stage(
-        "create-fill", payload_path=str(run_dir / "payload.json"), checkpoint_path=str(run_dir / "checkpoint.json")
+        "create-fill", request_path=str(run_dir / "pedido.json"), checkpoint_path=str(run_dir / "checkpoint.json")
     )
     server.subjects.update(
         {

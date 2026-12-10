@@ -132,7 +132,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create or fill a TRF5 1G draft from the reviewed payload.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
+      "description": "Create or fill a TRF5 1G draft from the reviewed pedido.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
       "inputSchema": {
         "properties": {
           "runId": {
@@ -310,7 +310,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses payload.json and checkpoint.json in a named local filing run. No draft mutation.",
+      "description": "Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses pedido.json and checkpoint.json in a named local filing run. No draft mutation.",
       "inputSchema": {
         "properties": {
           "page": {
@@ -373,7 +373,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the payload, which is the real test that a draft is complete. Read only.",
+      "description": "Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the request, which is the real test that a draft is complete. Read only.",
       "inputSchema": {
         "properties": {
           "checkPje": {

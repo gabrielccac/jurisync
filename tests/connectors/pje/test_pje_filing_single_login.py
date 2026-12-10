@@ -81,7 +81,7 @@ def mcp(server, run_dir, monkeypatch):
     )
     monkeypatch.setattr(pje_server, "sessions", pool)
     monkeypatch.setattr(
-        pje_server, "draft_paths", lambda run_id: (run_dir / "payload.json", run_dir / "checkpoint.json")
+        pje_server, "draft_paths", lambda run_id: (run_dir / "pedido.json", run_dir / "checkpoint.json")
     )
     monkeypatch.setenv("PJE_ALLOW_DRAFT_WRITES", "true")
     pje_server.fill_errors.clear()
@@ -90,7 +90,7 @@ def mcp(server, run_dir, monkeypatch):
 
 
 def paths(run_dir):
-    return {"payload_path": str(run_dir / "payload.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    return {"request_path": str(run_dir / "pedido.json"), "checkpoint_path": str(run_dir / "checkpoint.json")}
 
 
 def incluirs(server):
@@ -415,7 +415,7 @@ def test_the_status_of_a_refused_creation_says_how_long_to_wait(server, mcp, ded
 def test_the_command_line_says_how_long_to_wait(server, run_dir, cli_pool, dedicated, monkeypatch, capsys):
     refused_once(cli_pool)
     monkeypatch.setattr(
-        sys, "argv", ["filing", "--stage", "create", "--payload", paths(run_dir)["payload_path"], "--checkpoint",
+        sys, "argv", ["filing", "--stage", "create", "--request", paths(run_dir)["request_path"], "--checkpoint",
                       paths(run_dir)["checkpoint_path"]],
     )  # fmt: skip
     monkeypatch.setattr(run_module, "load_env_file", lambda *args: None)

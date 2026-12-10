@@ -1,6 +1,6 @@
 """Local filing runs: one stage or the whole fill, on the same ``PjeFilingAdapter`` the filing core runs.
 
-A run's ``payload.json`` becomes a ``DraftPlan`` (its PDFs hashed and stored once in the run's artifact store) and
+A run's ``pedido.json`` becomes a ``DraftPlan`` (its PDFs hashed and stored once in the run's artifact store) and
 its ``checkpoint.json`` is the ``PreparationContext`` (``local.CheckpointContext``). ``create-fill`` and ``fill`` run
 every phase, skip the ones recorded with the same fingerprint, reopen any the draft no longer satisfies and end with
 the read-only verification; a single stage runs only the part it names and records nothing. Writes are for
@@ -15,6 +15,7 @@ import logging
 import os
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -46,15 +47,10 @@ from jurisync.connectors.pje.filing.local import (
     pinned_refs,
 )
 from jurisync.connectors.pje.filing.parties import PartiesStep
-from jurisync.connectors.pje.filing.payload import (
-    classification_of,
-    payload_portal,
-    plan_from_payload,
-    validate_fill_payload,
-)
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import DraftPlan
 from jurisync.connectors.pje.filing.profiles import READ_CLASSIFICATION, profile_for, supported_portals
+from jurisync.connectors.pje.filing.projection import classification_from_request, plan_from_request
 from jurisync.connectors.pje.filing.status import pje_check, run_status
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.timeline import StepTimeline
@@ -136,7 +132,7 @@ logins = SessionPool(
 
 
 WRITE_PORTALS = supported_portals()  # the portals whose drafts the local tools may write: those with a profile
-# The stages with no run (and so no payload naming the portal): the caller names it, or DEFAULT_PORTAL is used.
+# The stages with no run (and so no request naming the portal): the caller names it, or DEFAULT_PORTAL is used.
 RUNLESS_STAGES = frozenset({"pending-search", "delete-draft"})
 # A single stage runs the part of a phase it names; it records no phase and never marks the run complete.
 STAGE_SCOPE: dict[str, tuple[str, frozenset[str] | None]] = {
@@ -225,9 +221,9 @@ def flow_portal(key: str) -> str:
     return key
 
 
-def run_portal(checkpoint: dict | None, payload: dict | None) -> str | None:
+def run_portal(checkpoint: dict | None, request: dict | None) -> str | None:
     """The portal a read of a run logs in to, shared by ``preflight`` and ``_read_stage``: the checkpoint's pinned
-    portal, checked (``flow_portal``); a checkpoint without the key (an older run) falls back to the payload's, and
+    portal, checked (``flow_portal``); a checkpoint without the key (an older run) falls back to the request's, and
     None when neither says (the caller's default). A key present with anything but a portal's name (``""``,
     ``false``, ``0``, a list) is refused, never taken as the default."""
     if checkpoint is not None and "portal" in checkpoint:
@@ -235,60 +231,115 @@ def run_portal(checkpoint: dict | None, payload: dict | None) -> str | None:
         if not isinstance(pinned, str) or not pinned:
             raise InputError("A execução fixou um portal inválido; prepare uma nova execução.")
         return flow_portal(pinned)
-    return payload_portal(payload) if payload else None
+    return _request_portal(request) if request else None
 
 
 def _check_write_portal(checkpoint: dict, portal: str) -> None:
     """A write's checkpoint, read by ``run_portal`` as a read's is: a key present with an invalid value (``null``
-    among them) is refused, a pinned portal must be the payload's, and only a checkpoint without the key (an older
-    run) takes the payload's portal."""
+    among them) is refused, a pinned portal must be the request's, and only a checkpoint without the key (an older
+    run) takes the request's portal."""
     if run_portal(checkpoint, None) not in (None, portal):
         raise InputError("Esta execução pertence a outro portal ou escritório; prepare uma nova execução.")
 
 
 def _portal_option(stage: str, portal: str | None) -> None:
     if portal is not None and stage not in RUNLESS_STAGES:
-        raise ValueError("portal is only for pending-search and delete-draft; a run uses its payload's portal")
+        raise ValueError("portal is only for pending-search and delete-draft; a run uses its request's portal")
 
 
 def preflight(
-    stage: str, payload_path: str | None = None, checkpoint_path: str | None = None, *, portal: str | None = None
+    stage: str, request_path: str | None = None, checkpoint_path: str | None = None, *, portal: str | None = None
 ) -> str | None:
     """The guards a stage needs before any session is opened; returns the portal its session must be of.
 
-    A run-less stage checks its portal (``draft_portal``). A write needs a payload of ``WRITE_PORTALS``; a run already
+    A run-less stage checks its portal (``draft_portal``). A write needs a request of ``WRITE_PORTALS``; a run already
     bound keeps its pinned portal and tenant, and a run whose creation went unanswered is refused. Reads go to the
     run's pinned portal.
     """
     _portal_option(stage, portal)
     if stage in RUNLESS_STAGES:
         return draft_portal(stage, portal)
-    payload = _load(payload_path)
+    request = _load(request_path)
     checkpoint = _read_checkpoint(checkpoint_path) if checkpoint_path else None
     if checkpoint is not None and checkpoint.get("tenant") not in (None, _tenant()):
         raise InputError("Esta execução pertence a outro escritório; prepare uma nova execução.")
     if stage not in WRITE_STAGES:
-        # The portal the read will log in to, checked as a write's is (draft flow, filing profile): a run pinned to a
-        # portal without a profile is refused here, before the pool is asked for a session of it.
-        return run_portal(checkpoint, payload)
-    if payload is None:
-        raise ValueError("A payload is required for this stage")
-    portal = payload_portal(payload)
+        target = run_portal(checkpoint, request)
+        if request is not None and _request_portal(request) != target:
+            raise InputError("O pedido pertence a outro portal.")
+        if stage == "classification" and request is not None:
+            _request_classification(request, target)
+        if stage in {"pending", "status-check"}:
+            if checkpoint is None or not checkpoint.get("draftId"):
+                raise NotFound("Esta execução ainda não tem rascunho.")
+            plan = _read_plan(request, checkpoint)
+            if plan is None:
+                raise InputError(f"{stage} exige um pedido válido.")
+            check_pins(checkpoint, plan, _tenant(), check_documents=plan.documents is not None)
+        return target
+    if request is None:
+        raise ValueError("A request is required for this stage")
+    portal = _request_portal(request)
     if portal not in WRITE_PORTALS:
         raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
-    validate_fill_payload(payload, files=False)  # the documents' descriptions among them, before any login
     if checkpoint is not None:
         _check_write_portal(checkpoint, portal)
         if checkpoint.get("creating") and not checkpoint.get("draftId"):
             raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
+    plan_from_request(request)
     return portal
 
 
 def _load(path: str | None) -> dict | None:
     if not path or not Path(path).exists():
         return None
-    with open(path, encoding="utf-8") as source:
-        return json.load(source)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise InputError("Não foi possível ler o pedido.json.") from None
+    if not isinstance(data, dict):
+        raise InputError("O pedido precisa ser um objeto JSON.")
+    return data
+
+
+def _request_portal(request: dict) -> str:
+    key = request.get("portal")
+    if not isinstance(key, str) or not key:
+        raise InputError("Informe o portal do pedido.")
+    try:
+        return flow_portal(key)
+    except errors.NotSupported as error:
+        raise InputError(f"O preparo de rascunhos exige um perfil de protocolo. {error}") from None
+
+
+def _request_classification(request: dict, portal: str | None):
+    process = request.get("processo")
+    if not isinstance(process, dict) or portal is None:
+        raise InputError("Informe processo com matéria, jurisdição e classe no pedido.")
+    classification = classification_from_request(process)
+    if classification.reference_process and profile_for(portal).reference_control is None:
+        raise InputError("processo.processo_referencia: este portal não atende o campo.")
+    return classification
+
+
+def _put_document(store: LocalArtifacts, path: Path, portal: str):
+    profile = profile_for(portal)
+    if path.suffix.lower() != ".pdf" or not path.is_file() or path.stat().st_size > profile.max_document_bytes:
+        raise InputError(f"Cada documento precisa ser um PDF existente de até {profile.size_text}.")
+    return store.put(path)
+
+
+def validate_local_request(path: str) -> None:
+    request = _load(path)
+    if request is None:
+        raise InputError("A execução precisa de pedido.json.")
+    profile = profile_for(_request_portal(request))
+
+    def check(path: Path) -> None:
+        if not path.is_file() or path.stat().st_size > profile.max_document_bytes:
+            raise InputError(f"Cada documento precisa ser um PDF existente de até {profile.size_text}.")
+
+    plan_from_request(request, Path(path).parent, resolve=check)
 
 
 def _tenant() -> str:
@@ -408,31 +459,41 @@ def _new_checkpoint(checkpoint_path: str) -> dict:
     return checkpoint
 
 
-def _read_plan(payload: dict | None, checkpoint: dict | None) -> DraftPlan | None:
-    """The plan for a read: the run's pinned documents, no file opened; None when the payload is not usable.
+def _read_plan(request: dict | None, checkpoint: dict | None) -> DraftPlan | None:
+    """The plan for a read: the run's pinned documents, no file opened; None when the request is not usable.
 
     A checkpoint from before the manifest pins no document: the plan then has no documents (``documents`` None),
     so the author, the parties and the phases without documents can still be read, and the documents are reported
     as not checkable rather than guessed from the local files.
     """
-    if payload is None:
+    if request is None:
         return None
     try:
-        if (checkpoint or {}).get("manifest") is None and payload.get("documents"):
-            return plan_from_payload(
-                {key: value for key, value in payload.items() if key != "documents"}, tenant=_tenant()
-            )
-        return plan_from_payload(payload, tenant=_tenant(), pinned=pinned_refs(checkpoint or {}))
+        pins = (checkpoint or {}).get("manifest")
+        if pins is None:
+            return replace(plan_from_request(request, tenant=_tenant()), documents=None)
+        refs = iter(pinned_refs(checkpoint or {}))
+
+        def pinned(path: Path):
+            try:
+                return next(refs)
+            except StopIteration:
+                raise InputError("Os anexos do pedido não conferem com os da execução.") from None
+
+        plan = plan_from_request(request, tenant=_tenant(), resolve=pinned)
+        if next(refs, None) is not None:
+            raise InputError("Os anexos do pedido não conferem com os da execução.")
+        return plan
     except ValueError:
         return None
 
 
-def _bound_options_plan(checkpoint: dict, payload: dict | None, portal: str) -> DraftPlan:
-    if run_portal(checkpoint, payload) != portal or checkpoint.get("tenant") != _tenant():
+def _bound_options_plan(checkpoint: dict, request: dict | None, portal: str) -> DraftPlan:
+    if run_portal(checkpoint, request) != portal or checkpoint.get("tenant") != _tenant():
         raise InputError("A execução indicada pertence a outro portal ou escritório.")
-    plan = _read_plan(payload, checkpoint)
+    plan = _read_plan(request, checkpoint)
     if plan is None or plan.portal != portal:
-        raise InputError("A execução indicada precisa ter um payload válido do mesmo portal.")
+        raise InputError("A execução indicada precisa ter um pedido válido do mesmo portal.")
     check_pins(checkpoint, plan, _tenant())
     return plan
 
@@ -454,7 +515,7 @@ def filing_subject_options(
     with _run_lock(checkpoint_path):
         return _read_stage(
             "subject-options",
-            _load(str(run_dir / "payload.json")),
+            _load(str(run_dir / "pedido.json")),
             str(checkpoint_path),
             search,
             page,
@@ -482,8 +543,8 @@ def filing_options(
         checkpoint = _read_checkpoint(str(run_dir / "checkpoint.json"))
         if checkpoint is None or not checkpoint.get("draftId"):
             raise NotFound("A execução indicada precisa ter um rascunho vinculado.")
-        payload = _load(str(run_dir / "payload.json"))
-        plan = _bound_options_plan(checkpoint, payload, key)
+        request = _load(str(run_dir / "pedido.json"))
+        plan = _bound_options_plan(checkpoint, request, key)
 
     with _owned_session(key, None, sessions) as live, translated():
         t = PjeTransport(portals.pje(key), live)
@@ -506,7 +567,7 @@ def filing_options(
 def run_stage(
     stage: str,
     *,
-    payload_path: str | None = None,
+    request_path: str | None = None,
     checkpoint_path: str | None = None,
     search: str | None = None,
     page: int = 1,
@@ -526,7 +587,7 @@ def run_stage(
     other stage uses its run's portal.
 
     Reads take only what they read: ``status`` the local files (nothing is written, no PDF is opened),
-    ``classification`` the payload, ``subject-options`` and ``pending`` the checkpoint. Writes hold the run's lock,
+    ``classification`` the request, ``subject-options`` and ``pending`` the checkpoint. Writes hold the run's lock,
     check the pinned portal, tenant and documents before login, and are limited to ``WRITE_PORTALS``. A write opens
     the run's session only when a step needs it: creating a draft opens just one dedicated login (``fresh_sessions``,
     default ``fresh_opener(logins)``), and the whole run goes on in it.
@@ -534,12 +595,18 @@ def run_stage(
     if stage not in STAGES:
         raise ValueError(f"Unknown draft stage: {stage}")
     _portal_option(stage, portal)
-    payload = _load(payload_path)
     if stage == "status":
         if not checkpoint_path:
             raise ValueError("status requires a checkpoint")
         checkpoint = _read_checkpoint(checkpoint_path) or {}
-        return run_status(checkpoint_path, _read_plan(payload, checkpoint))
+        if checkpoint.get("tenant") not in (None, _tenant()):
+            raise InputError("Esta execução pertence a outro escritório.")
+        try:
+            request = _load(request_path)
+        except InputError:
+            request = None
+        return run_status(checkpoint_path, _read_plan(request, checkpoint))
+    request = None if stage in RUNLESS_STAGES else _load(request_path)
     if stage == "pending-search":
         if not (name or cpf):
             raise ValueError("pending-search requires a name or CPF")
@@ -555,20 +622,24 @@ def run_stage(
         _adapter(key, opener, None, fresh_sessions).delete(str(draft_id), name=str(name), cpf=str(cpf))
         return {"draftId": draft_id, "deleted": True}
     if stage == "classification":
-        if payload is None:
-            raise ValueError("classification requires a payload")
-        portal = payload_portal(payload)
+        if request is None:
+            raise ValueError("classification requires a request")
+        portal = _request_portal(request)
+        classification = _request_classification(request, portal)
         adapter = _adapter(portal, _run_sessions(portal, session, sessions), None, fresh_sessions)
         with adapter.transport() as t, translated():
             t.read_only = True
-            return ClassificationStep(t).options(classification_of(payload))
+            return ClassificationStep(t).options(classification)
     if not checkpoint_path:
         raise ValueError("--checkpoint is required for this stage")
     if stage in ("subject-options", "pending", "status-check"):
-        return _read_stage(stage, payload, checkpoint_path, search, page, session, sessions, fresh_sessions)
-    if payload is None:
-        raise ValueError("A payload is required for this stage")
-    return _write_stage(stage, payload, checkpoint_path, session, verify_all, fresh_sessions, sessions)
+        return _read_stage(stage, request, checkpoint_path, search, page, session, sessions, fresh_sessions)
+    if request is None:
+        raise ValueError("A request is required for this stage")
+    assert request_path is not None
+    return _write_stage(
+        stage, request, Path(request_path).parent, checkpoint_path, session, verify_all, fresh_sessions, sessions
+    )
 
 
 def _run_sessions(portal_key: str, session: Any, sessions: Callable[[str], AbstractContextManager[Any]] | None):
@@ -578,7 +649,7 @@ def _run_sessions(portal_key: str, session: Any, sessions: Callable[[str], Abstr
 
 def _read_stage(
     stage: str,
-    payload: dict | None,
+    request: dict | None,
     checkpoint_path: str,
     search,
     page,
@@ -596,14 +667,20 @@ def _read_stage(
     draft_id = str(checkpoint["draftId"])
     # The same resolution as ``preflight``: a run of a portal without the draft flow or a profile, or pinned to an
     # invalid value, is refused before any login.
-    portal = flow_portal(run_portal(checkpoint, payload) or DEFAULT_PORTAL)
+    portal = flow_portal(run_portal(checkpoint, request) or DEFAULT_PORTAL)
+    if request and _request_portal(request) != portal:
+        raise InputError("O pedido pertence a outro portal.")
     plan = (
-        _bound_options_plan(checkpoint, payload, required_portal)
+        _bound_options_plan(checkpoint, request, required_portal)
         if required_portal
-        else _read_plan(payload, checkpoint)
+        else _read_plan(request, checkpoint)
     )
     if stage == "subject-options" and (not search or not str(search).strip() or page < 1):
         raise InputError("Informe um texto de busca e uma página maior ou igual a 1.")
+    if plan is not None:
+        check_pins(checkpoint, plan, _tenant(), check_documents=plan.documents is not None)
+    elif stage in ("pending", "status-check"):
+        raise InputError(f"{stage} requires a valid request")
     known = checkpoint.get("draftUrl")
     shape = PjeTransport(portals.pje(portal), None)  # URL checks only: no request
     tokened = bool(known) and locator_shape(shape, str(known), draft_id) and carries_token(shape, str(known))
@@ -611,7 +688,7 @@ def _read_stage(
         # A link without the portal's ca token (TRF5's Incluir link) does not say which draft it opens; refused
         # before any login, in plain words.
         raise ValueError(
-            "subject-options needs the run's payload (the draft is found by its author) unless the run keeps a draft "
+            "subject-options needs the run's request (the draft is found by its author) unless the run keeps a draft "
             "link with the portal's ca token"
         )
     with _owned_session(portal, session, sessions) as live:
@@ -619,8 +696,7 @@ def _read_stage(
         with adapter.transport() as t, translated():
             pending = PendingStep(t)
             if stage == "pending":
-                if plan is None:
-                    raise ValueError("pending requires the run's payload: Não Protocolados is searched by its author")
+                assert plan is not None
                 found = pending.find(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
             if stage == "subject-options":
@@ -634,8 +710,7 @@ def _read_stage(
                 if draft is None:
                     raise NotFound("The draft was not found in Não Protocolados")
                 return SubjectsStep(t).search(draft, str(search), page)
-            if plan is None:
-                raise ValueError("status-check requires the run's payload")
+            assert plan is not None
             # The check reports on the draft: it is opened only by its row in a complete search by its author.
             draft = pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
             if draft is None:
@@ -647,24 +722,23 @@ def _read_stage(
                 else None
             )
             found = adapter.inspect(plan, t, draft, manifest, selected=selected)
-            documents_expected = bool((payload or {}).get("documents"))
+            documents_expected = bool((request or {}).get("documentos"))
             return run_status(checkpoint_path, plan, pje_check(found, manifest, documents_expected))
 
 
 def _write_stage(
     stage: str,
-    payload: dict,
+    request: dict,
+    base: Path,
     checkpoint_path: str,
     session: Any,
     verify_all: bool,
     fresh: SessionOpener | None,
     sessions: Callable[[str], AbstractContextManager[Any]] | None,
 ) -> Any:
-    portal = payload_portal(payload)
+    portal = _request_portal(request)
     if portal not in WRITE_PORTALS:
         raise InputError("As etapas locais de escrita só atendem o TRF5 1º grau por enquanto.")
-    if stage in ("create-fill", "fill"):
-        validate_fill_payload(payload)
     with _run_lock(checkpoint_path):
         checkpoint = _read_checkpoint(checkpoint_path)
         if checkpoint is not None:
@@ -678,7 +752,10 @@ def _write_stage(
         # created again in the same run, once its tenant, portal and documents are checked below under this lock.
         if not creating and (checkpoint is None or not checkpoint.get("draftId")):
             raise NotFound("This run has no draft yet; use stage create-fill")
-        plan = plan_from_payload(payload, tenant=_tenant(), store=_store(checkpoint_path).put)
+        store = _store(checkpoint_path)
+        plan = plan_from_request(
+            request, base, tenant=_tenant(), resolve=lambda path: _put_document(store, path, portal)
+        )
         if checkpoint is not None:
             checkpoint.setdefault("portal", DEFAULT_PORTAL)  # an older run had no pin: it could only be TRF5 1G
             check_pins(checkpoint, plan, _tenant())
@@ -697,7 +774,7 @@ def _write_stage(
             return _run_phases(adapter, plan, checkpoint, checkpoint_path, stage, force=verify_all)
         phase, parts = STAGE_SCOPE[stage]
         if phase not in plan.phases:
-            raise InputError("The payload has nothing for this stage")
+            raise InputError("The request has nothing for this stage")
         return _run_phases(
             adapter,
             plan,
@@ -733,7 +810,7 @@ def main() -> None:
     load_env_file(os.environ.get("JURISYNC_ENV_FILE") or REPO_ROOT / ".env")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     parser = argparse.ArgumentParser(description="Prepare a PJe draft (never protocolled) via direct requests")
-    parser.add_argument("--payload")
+    parser.add_argument("--request")
     parser.add_argument("--stage", choices=STAGES, default="classification")
     parser.add_argument("--checkpoint")
     parser.add_argument("--search", help="Assunto text for the read-only subject-options stage")
@@ -744,7 +821,7 @@ def main() -> None:
     parser.add_argument(
         "--portal",
         help=f"PJe portal of the pending-search and delete-draft stages (default: {DEFAULT_PORTAL}); a run uses its "
-        "payload's",
+        "request's",
     )
     parser.add_argument(
         "--verify-all", action="store_true", help="Run every phase again instead of trusting the checkpoint"
@@ -762,7 +839,7 @@ def main() -> None:
     try:
         result = run_stage(
             args.stage,
-            payload_path=args.payload,
+            request_path=args.request,
             checkpoint_path=args.checkpoint,
             search=args.search,
             page=args.page,

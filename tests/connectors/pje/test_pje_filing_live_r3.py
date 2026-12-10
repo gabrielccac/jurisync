@@ -20,12 +20,12 @@ from cryptography.x509.oid import NameOID
 import jurisync.connectors.pje.filing.run as run
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.parsing import party_row
-from jurisync.connectors.pje.filing.payload import validate_fill_payload
 from jurisync.connectors.pje.filing.pending import PendingStep
+from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.transport import PjeTransport
 from jurisync.core import certificate, credentials
-from jurisync.core.filing import FilingDocument
+from jurisync.core.filing.models import thaw_json
 from tests.connectors.pje.filing_support import (
     AUTHOR,
     AUTHOR_CPF,
@@ -103,25 +103,22 @@ def test_live_2_the_subjects_of_a_listed_draft_are_read_from_their_tab(server):
     assert SubjectsStep(t).read(found) == (["11946"], True)
 
 
-# -- 3. TRF5 stores a supporting document's description as its file name without .pdf ---------------------------
+# -- 3. TRF5 stores a supporting document's description as its nome do arquivo sem .pdf ---------------------------
 
 
 def spec_with_description(artifacts, description):
     spec = make_spec(artifacts)
-    documents = list(spec.documents)
-    first = documents[1]
-    documents[1] = FilingDocument(
-        role=first.role, doc_type=first.doc_type, description=description, artifact=first.artifact, volume=first.volume
-    )
-    return spec.model_copy(update={"documents": tuple(documents)})
+    data = thaw_json(spec.request)
+    data["documentos"][1]["descricao"] = description
+    return spec.model_validate({**dict(spec), "request": data})
 
 
-def test_live_3_a_description_other_than_the_file_stem_is_refused_before_any_request(server, artifacts, store):
-    runner = runner_for(store, adapter_for(server, artifacts))
-    failed = run_to_end(runner, spec_with_description(artifacts, "Documento de teste"))
-    assert (failed.state, failed.issue.code) == ("preparing_failed", "invalid_input")
+def test_live_3_a_description_other_than_the_file_stem_is_refused_before_any_request(server, artifacts):
+    from jurisync.core.errors import InputError
+
+    with pytest.raises(InputError, match="nome do arquivo sem"):
+        adapter_for(server, artifacts).plan(spec_with_description(artifacts, "Documento de teste"))
     assert server.requests == [] and server.created == 0
-    runner.shutdown()
 
 
 def test_live_3_the_stored_stem_verifies_even_with_accents_left_out(server, artifacts, store):
@@ -134,13 +131,13 @@ def test_live_3_the_stored_stem_verifies_even_with_accents_left_out(server, arti
 
 
 def test_live_3_a_local_payload_with_another_description_is_refused_before_the_login(run_dir):
-    payload_path = run_dir / "payload.json"
+    payload_path = run_dir / "pedido.json"
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
-    payload["documents"]["supporting"][0]["description"] = "Documento de teste"
+    payload["documentos"][1]["descricao"] = "Documento de teste"
     payload_path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(ValueError, match="file name without .pdf"):
-        validate_fill_payload(payload, files=False)
-    with mock.patch.object(run, "logins") as logins, pytest.raises(ValueError, match="file name without .pdf"):
+    with pytest.raises(ValueError, match="nome do arquivo sem .pdf"):
+        plan_from_request(payload)
+    with mock.patch.object(run, "logins") as logins, pytest.raises(ValueError, match="nome do arquivo sem .pdf"):
         run.preflight("fill", str(payload_path), str(run_dir / "checkpoint.json"))
     logins.session.assert_not_called()
 

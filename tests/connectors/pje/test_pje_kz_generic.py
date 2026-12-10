@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from jurisync.connectors.pje.kz_filing import catalog, generic, run
+from jurisync.connectors.pje.kz_filing import catalog, run
+from jurisync.connectors.pje.kz_filing.projection import plan_from_request
 from jurisync.core.errors import InputError
 from jurisync.core.filing import FilingNeedsHuman
 from tests.connectors.pje.filing_support import pdf
@@ -117,7 +118,7 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
     field_ids = (
         catalog.FIELD_IDS | catalog.SECOND_DEGREE_FIELDS if portal in SECOND_DEGREE_PORTALS else catalog.FIELD_IDS
     )
-    assert set(field_ids.values()) == {field.id for field in classification.fields}
+    assert set(field_ids.values()) | {"processo.cadastrar_autor"} == {field.id for field in classification.fields}
     assert classification.write_status == "validada"
     assert all(
         field.notes and field.status in {"preenche", "do portal", "bloqueado"} for field in classification.fields
@@ -135,9 +136,10 @@ def test_committed_guide_is_generated_and_its_example_validates(portal):
     guide = guide_path.read_text(encoding="utf-8")
     assert guide == catalog.guide(portal)
     assert f"kz_filing options --portal {portal}" in guide
-    payload = generic.to_payload(json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0]))
-    assert payload["portal"] == portal
-    assert payload["jurisdicao"] == catalog.observed(portal)["capital"]
+    request = json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0])
+    assert request["portal"] == portal
+    assert request["processo"]["jurisdicao"] == catalog.observed(portal)["capital"]
+    plan_from_request(request)
 
 
 @pytest.mark.parametrize("portal", SECOND_DEGREE_PORTALS)
@@ -146,7 +148,7 @@ def test_second_degree_requires_observed_write_validation(monkeypatch, portal):
     del inventory["estado_da_escrita"]
     monkeypatch.setattr(catalog, "observed", lambda _: inventory)
     with pytest.raises(InputError, match="Escrita não validada"):
-        generic.to_payload({"portal": portal, **inventory["exemplo"]})
+        plan_from_request({"portal": portal, **inventory["exemplo"]})
 
 
 def test_tst_initial_classes_depend_on_jurisdiction():

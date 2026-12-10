@@ -5,7 +5,7 @@ direct HTTP requests. It stops with the draft in **Não Protocolados**, ready fo
 review and manual **Protocolar**.
 The office defaults live in `customers/victor/filing-profile.json` and the folder preparation and document routing
 in the generic filing tools (`src/jurisync/workflows/filing/`); this PJe adapter consumes the resulting explicit
-payload. See [Victor's workflow guide](../../customers/victor/README.md) for the
+pedido. See [Victor's workflow guide](../../customers/victor/README.md) for the
 Advbox preparation command, Jev review, and private case-facts format.
 
 ## How the package is organised and how re-runs stay fast
@@ -14,8 +14,7 @@ Advbox preparation command, Jev review, and private case-facts format.
 src/jurisync/connectors/pje/filing/
   transport.py        PjeTransport: one Portal's draft pages (no fixed host or /pje/ route), ViewState of the last
                       answer on every postback, expired session -> SessionExpired, read-only mode, bound-draft guard
-  plan.py             DraftPlan: what the draft must hold, from the core's InitialFilingDraft (from_spec) or a local
-                      payload (payload.plan_from_payload); per-phase fingerprints (the classification included)
+  plan.py             DraftPlan: typed draft data and phase fingerprints. projection.py reads a catalog-guided request.
   manifest.py         the immutable document manifest (sha256, size, pages, order, type, volume) and its matching
   parsing.py          pure readers of the pages (grids, poles, priorities, Não Protocolados columns)
   classification.py subjects.py parties.py author.py characteristics.py documents.py pending.py
@@ -25,7 +24,7 @@ src/jurisync/connectors/pje/filing/
                       the local tools and the command line: the same adapter with checkpoint.json as its context
 ```
 
-The adapter runs six phases: `create_draft`, `subjects`, `parties`, `characteristics`, `documents` and `verify`.
+The adapter runs six phases: `create_draft`, `processo.assuntos`, `parties`, `characteristics`, `documents` and `verify`.
 Each phase acts only on what the draft lacks and is recorded with a fingerprint of the plan slice it used; a resume
 skips a phase whose fingerprint still matches. `verify` checks every area and is the only way to `ready`. A full
 TRF5 creation reuses the portal reads made after the last write to the parties, characteristics and documents tabs.
@@ -160,9 +159,9 @@ Rules the steps keep:
   `~/.cache/jurisync/pje-diagnostics`), sanitized: the text's and the values' letters as "x", runs of five or more
   digits as zeros, no ViewState, no query string in links; only the file's name is logged.
 
-Local runs hold a lock on the checkpoint for the whole operation (one process per run). They hash each payload PDF
+Local runs hold a lock on the checkpoint for the whole operation (one process per run). They hash each pedido PDF
 and store it once in `<run>/artifacts`; the checkpoint pins the portal, the tenant and the documents (sha256, size,
-pages), and a payload that changes any of them is refused before login. Local writes are for TRF5 1G only. A single
+pages), and a pedido that changes any of them is refused before login. Local writes are for TRF5 1G only. A single
 stage (`author`, `main-document`...) does only what it names and leaves the run `partial`; only a full run that
 passed `verify` is `complete`. `status` reads the local files only (no PDF is opened, nothing is written); a
 checkpoint or `filing-steps.json` written by an older version is read through an allowlist that drops names, file
@@ -201,15 +200,15 @@ Outputs of the single local stages in this version:
 create          {draftId, draftUrl, stage: "created", completed}: draftUrl is Incluir's link again (the run's
                 locator; on TRF5 it has no ca token)
 create-fill     {draftId, completed, items?, documentStates?}; fill and the single stages the same
-subject-options needs the run's payload (the draft is found by its author) unless the checkpoint's draftUrl has
+subject-options needs the run's pedido (the draft is found by its author) unless the checkpoint's draftUrl has
                 the portal's ca token; otherwise refused before any login (TRF5's Incluir link has none)
 status          pje.areas.documents = "inconclusive" whenever pje.documents = {checked: false}
 error (status)  a typed error's fixed text, or only the exception's class
 ```
 
-The inspection and write tools take a `runId` and read `payload.json` and `checkpoint.json` from
+The inspection and write tools take a `runId` and read `pedido.json` and `checkpoint.json` from
 `$JURISYNC_FILING_DIR/<runId>` (default:
-`~/.local/share/jurisync/filings/<runId>`). Prepare Victor's reviewed payload
+`~/.local/share/jurisync/filings/<runId>`). Prepare Victor's reviewed pedido
 with `--out` set to that same directory. Keep one unique run ID per draft;
 after **Incluir**, reuse its checkpoint and never call `create` again for that
 run. The desktop workflow is described in
@@ -217,102 +216,27 @@ run. The desktop workflow is described in
 The local Codex desktop setup already registers this PJe MCP server. Ordinary
 ChatGPT chat needs a separate local plugin connection to use these tools.
 
-## Payload
+## Pedido inicial
 
-The agent no longer needs to write this payload by hand: it writes the portal's generic request (`pedido`, keyed by
-the catalog ids, shape and example in `docs/protocolo/guias/<portal>.md`, section "Formato do pedido") and
-`python -m jurisync.connectors.pje.filing.generic validate --request pedido.json` checks it against the portal's
-catalog and what the engine covers, without any login. `create-fill --request pedido.json --run DIR` and
-`verify --request pedido.json --run DIR` write `DIR/payload.json` (this format) and run the stages `create-fill` and
-`status-check` with `DIR/checkpoint.json`.
+Use o [guia do catálogo TRF5 1G](../protocolo/guias/trf5-1g.md) para montar `pedido.json`.
+A validação offline confere os campos e tipos antes do login. Para preparar e reler um rascunho, passe
+`--request pedido.json --run DIR` a `filing.generic create-fill` e `filing.generic verify`. O pedido
+gravado por `create-fill` em `DIR/pedido.json` referencia os PDFs em relação à origem do pedido. O checkpoint registra os anexos
+fixados e cada fase concluída.
 
-The current working mock payload is private at
-`~/.local/share/jurisync/pje-draft-payload.json`. Its shape is:
-
-```json
-{
-  "portal": "trf5-1g",
-  "classification": {
-    "area": "DIREITO PREVIDENCIÁRIO",
-    "jurisdiction": "PE / Petrolina",
-    "judicialClass": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"
-  },
-  "subjects": [
-    {"search": "Assistencial", "code": "11946", "name": "Pessoa com Deficiência"}
-  ],
-  "authorCpf": "<CPF do autor>",
-  "author": {"name": "<nome esperado no cadastro do PJe>", "address": {"cep": "<8 dígitos>", "numero": "<número>"}},
-  "attorney": {
-    "cpf": "<CPF da advogada>",
-    "name": "GRAZIELE ALVES DA SILVA",
-    "oabNumber": "48647",
-    "oabState": "PE"
-  },
-  "passive": {
-    "search": "inss",
-    "cnpj": "29979036000140",
-    "name": "INSTITUTO NACIONAL DO SEGURO SOCIAL - INSS"
-  },
-  "otherParticipants": [
-    {
-      "role": "ÓRGÃO DE CUMPRIMENTO",
-      "search": "ceab",
-      "cnpj": "29979036001465",
-      "name": "CEAB-DJ INSS"
-    },
-    {
-      "role": "FISCAL DA LEI",
-      "search": "ministério público",
-      "cnpj": "26989715005414",
-      "name": "MINISTERIO PUBLICO DA UNIAO"
-    }
-  ],
-  "characteristics": {
-    "claimValue": "5.000,00",
-    "legalAid": true,
-    "injunction": false,
-    "priority": "Juízo 100% Digital"
-  },
-  "documents": {
-    "main": {
-      "path": "/absolute/path/peticao.pdf",
-      "type": "Petição inicial",
-      "description": "Petição inicial"
-    },
-    "supporting": [
-      {
-        "path": "/absolute/path/anexo.pdf",
-        "type": "Documento Comprobatório",
-        "description": "anexo"
-      }
-    ]
-  }
-}
-```
-
-The example identifiers and classifications reflect the captured mock case;
-replace them for each real matter. PDF paths must exist on the machine running
-the script. The live TRF5 upload panel shows PDF files up to 10.0 MB; this
-client uses a conservative 10,000,000-byte limit per file. DOC/DOCX sources
-must be converted before this adapter receives them. `number` is an optional
-document field; supporting `description` defaults to the filename stem and, on
-TRF5, must be that stem (PJe stores it whatever is sent). Victor's split
-supporting PDFs set `number` to the volume fraction (for example, `1/2`) and
-carry it in the file name, which is the description PJe shows.
-`claimValue` uses Brazilian currency format, and `legalAid` and `injunction`
-are JSON booleans. Omit `characteristics` or `documents` only when intentionally
-stopping before those stages.
+Para converter uma pasta de execução do formato anterior, use
+`python -m jurisync.connectors.pje.filing.migrate --run DIR`. A conversão é local e preserva o checkpoint.
 
 ### How selections are resolved
 
 | Item | Payload search input used now | Result selected or checked | Other lookup fields shown by PJe |
 | --- | --- | --- | --- |
-| Area, jurisdiction, class | Exact displayed labels | Script reads each option's current value after the preceding selection refreshes the list. The captured jurisdiction value was `30`; it is not stored in the payload. | No alternate lookup implemented. |
-| Subjects | Each `subjects[].search` text | Each code and name must match one result row; subjects are added in array order. | Code/name are result identifiers; searching directly by code has not been verified. |
-| Author | `authorCpf`; optional `author.address.cep` | `author.name` must match the person PJe returns; the CPF is masked for the form. A unique registered address with the requested CEP is reused, otherwise PJe's CEP suggestion is selected and `author.address.numero` is required. | The name is a returned identity field, not a second search mode in this implementation. |
+| Area, jurisdiction, class | Exact displayed labels | Script reads each option's current value after the preceding selection refreshes the list. The captured jurisdiction value was `30`; it is not stored in the pedido. | No alternate lookup implemented. |
+| Subjects | Each `processo.assuntos[].busca` text | Each code and name must match one result row; subjects are added in array order. | Code/name are result identifiers; searching directly by code has not been verified. |
+| Author | `partes[].cpf`; optional `partes[].endereco.cep` | `partes[].nome` must match the person PJe returns; the CPF is masked for the form. A unique registered address with the requested CEP is reused, otherwise PJe's CEP suggestion is selected and `partes[].endereco.numero` is required. | The name is a returned identity field, not a second search mode in this implementation. |
 | Attorney | `attorney.cpf` | Returned `attorney.name`; associated row must contain the CPF, name, and `attorney.oabState` + `attorney.oabNumber`. | The attorney form also shows OAB number and UF inputs. Searching by OAB instead of CPF is not implemented or verified. |
 | INSS and other public bodies | `search` name text | Select the unique row with `cnpj`, then associate it with the chosen pole or `role`. | The name search may return multiple rows; CNPJ identifies the intended result. Direct CNPJ search has not been verified. |
-| Priority and document types | Exact displayed labels | Script reads current select values from PJe. | Numeric option values from captures are not stable payload values. |
+| Priority and document types | Exact displayed labels | Script reads current select values from PJe. | Numeric option values from captures are not stable pedido values. |
 
 PJe's benefit choice in this flow is the **Assunto** lookup. The integration can
 now list its current choices without adding one to a draft:
@@ -329,11 +253,11 @@ and the total result count. Search again with `--page 2` when needed. A broad
 term may return other legal areas, and PJe omits subjects already attached to
 the queried draft. Check the intended area and exact code before selection.
 Historical TRF5 filings can have several associated Assuntos. Supply one or
-more distinct entries in `subjects`; each is looked up and verified on the
-draft. The older singular `subject` form remains accepted. Resolve the full
+more distinct entries in `processo.assuntos`; each is looked up and verified on the
+draft. Resolve the full
 subject set from the petition and case review before filling a real draft.
 
-The logged-in certificate user is not an `attorney` payload entry: PJe adds that
+The logged-in certificate user is not an `attorney` pedido entry: PJe adds that
 lawyer to the active pole by itself, and the check expects that row only when
 the session proves an A1 login and its holder (see Identity). The script
 explicitly associates Graziele by CPF. Review the actual Partes tab before protocol.
@@ -342,12 +266,12 @@ explicitly associates Graziele by CPF. Review the actual Partes tab before proto
 
 Certificate and 2FA settings come from the environment: `PJE_A1_P12`,
 `PJE_A1_PIN`, and `PJE_TRF5_2FA_DATA` or `PJE_TRF5_2FA_QR`. Keep them out of
-the JSON payload. With those values loaded:
+the JSON pedido. With those values loaded:
 
 ```bash
 .venv/bin/python -m jurisync.connectors.pje.filing \
   --stage create-fill \
-  --payload /home/gabriel/.local/share/jurisync/pje-draft-payload.json \
+  --request /home/gabriel/.local/share/jurisync/pedido.json \
   --checkpoint /home/gabriel/.local/share/jurisync/pje-draft-checkpoint-next.json
 ```
 
@@ -355,7 +279,7 @@ Use a new checkpoint filename for each new draft. **Incluir** creates the
 draft; the script reserves the creation in the checkpoint before it and saves
 the ID right after it. A later
 failure does not erase that draft. Resume the same draft with `--stage fill`,
-the same payload, and that checkpoint. `--stage documents` only handles the
+the same pedido, and that checkpoint. `--stage documents` only handles the
 PDFs on an existing draft. These stages authenticate once per run and keep the
 same session for that run.
 
@@ -527,7 +451,7 @@ queries. The grid displays at most 16 rows per page.
 | `0000109-00.2025.4.05.8303` | 11 / 11 | Comunicado and laudos → Documento Comprobatório; procuração → Outros Documentos |
 | `0000108-00.2025.4.05.8303` | 14 / 14 | Comunicado and laudos → Documento Comprobatório; procuração e contrato → Outros Documentos |
 
-For a **new initial petition** payload, use the stable filename rules first
+For a **new initial petition** pedido, use the stable filename rules first
 and inspect content when the type remains uncertain:
 
 | Source document | Proposed PJe type | Review condition |
@@ -602,7 +526,7 @@ lawyer; it is not a verified inventory of every document in a process. The
 current `filing` package reads the new draft's **Informativo** document grid but
 does not yet expose a historical **Minhas petições** search command. For a new
 draft, review each Advbox file, choose its PJe type, and provide a PDF path in
-the payload. A protocol folder can also contain editable petition drafts,
+the pedido. A protocol folder can also contain editable petition drafts,
 older process PDFs, or duplicate files.
 
 ## Author address capture
@@ -614,7 +538,7 @@ matching row, saves **Atualizar Parte**, then reopens the editor to verify the
 selected CEP. If no row matches, it uses PJe's CEP suggestion, fills the
 required `numero` and optional `complemento`, clicks **Incluir**, saves the
 party, and rereads the selected CEP. A CEP with multiple or no suggestions
-requires manual review. No address in the payload leaves the optional PJe
+requires manual review. No address in the pedido leaves the optional PJe
 address flow unchanged.
 
 The focused browser capture

@@ -15,16 +15,16 @@ and `jurisync-setup skills --customer victor` installs `victor-pje-filing` into
 Claude. It does not submit **Protocolar**. See "Installing the skills" above.
 
 `filing-profile.json` holds the office defaults the generic filing tools
-(`src/jurisync/workflows/filing`) use to prepare a TRF5 draft payload from a folder of documents. For Victor
+(`src/jurisync/workflows/filing`) use to prepare a TRF5 draft pedido from a folder of documents. For Victor
 the folder is the customer's ADVBOX `00-PROTOCOLAR`, pulled first with `advbox_save_folder` (the filing tools do not
 fetch documents themselves). It converts DOC/DOCX files to PDF,
 classifies clear filenames, reads decision letters, and asks TypeSafe AI Jev
 about ambiguous readable documents. Uncertain supporting files fall back to
 `Outros Documentos` and appear in `review.json` under `fallbacks` with the
-reason and any proposed type. They are included in `payload.json` once the
+reason and any proposed type. They are included in `pedido.json` once the
 case facts and actual upload blockers are resolved. The PJe
 adapter under `src/jurisync/connectors/pje/filing/` receives that explicit
-payload and never invokes customer policy or Jev. Clear filenames bypass PDF
+pedido and never invokes customer policy or Jev. Clear filenames bypass PDF
 text extraction; the selected petition is inspected separately to validate
 case facts.
 
@@ -40,14 +40,15 @@ value can change by matter. A private `case-facts.json` has this shape:
 
 ```json
 {
-  "authorCpf": "<11 digits>",
-  "author": {"name": "<PJe registry name>", "address": {"cep": "<8 digits>", "numero": "<number>"}},
-  "classification": {
-    "jurisdiction": "PE / Petrolina",
-    "judicialClass": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"
+  "processo": {
+    "materia": "DIREITO ASSISTENCIAL",
+    "jurisdicao": "PE / Petrolina",
+    "classe": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
+    "assuntos": [{"busca": "Assistencial", "codigo": "11946", "nome": "Pessoa com Deficiência"}],
+    "valor_causa": "5.000,00"
   },
-  "subjects": [{"search": "Assistencial", "code": "11946", "name": "Pessoa com Deficiência"}],
-  "characteristics": {"claimValue": "5.000,00"}
+  "partes": [{"polo": "ativo", "cpf": "12345678909", "nome": "PESSOA FICTÍCIA"}],
+  "fiscalDaLei": false
 }
 ```
 
@@ -57,7 +58,7 @@ no injunction, and Juízo 100% Digital. The attorney CPF is private. A petition'
 stated claim value and formatted CPFs are extracted as candidates and checked
 against the supplied claim value and author CPF.
 The Victor workflow always sets the exact PJe priority label
-`Juízo 100% Digital`. It ignores `characteristics.priority` in case facts.
+`Juízo 100% Digital`. It ignores `processo.prioridades` in case facts.
 Always verify the case facts against source documents before running PJe.
 `author.address` is optional. A matching CEP reuses the registered PJe address;
 otherwise the CEP lookup must return one suggestion and `numero` is required
@@ -104,7 +105,7 @@ manual handling. An oversized main petition also stays blocked because this
 flow saves one main PDF. Files are never omitted for size; `role: "skip"` is an
 explicit reviewer choice. Duplicate files and uncertain main petitions still
 need explicit resolution.
-Use `payload.json` with the shared PJe CLI and a new checkpoint, as described
+Use `pedido.json` with the shared PJe CLI and a new checkpoint, as described
 in `docs/connectors/pje-trf5-filing.md`. This workflow prepares data only; it does
 not create or protocol a process.
 
@@ -124,9 +125,8 @@ for the type of incapacity. A search for `Restabelecimento` also returns
 `6178` under **Pedidos Genéricos Relativos aos Benefícios em Espécie**; the
 Advbox label does not say whether the underlying temporary-incapacity benefit
 is rural or urban. The petition must guide whether to select the generic
-restabelecimento subject, a specific benefit subject, or both. The payload
-accepts an ordered `subjects` array; the older singular `subject` remains
-accepted. The preparation script requires an explicit reviewed choice in case
+restabelecimento subject, a specific benefit subject, or both. The pedido
+uses the ordered `processo.assuntos` array. The preparation script requires an explicit reviewed choice in case
 facts; it does not automatically apply this candidate table.
 
 ### Historic subject comparison and Jev pilot
@@ -153,7 +153,7 @@ incapacity filings use general subjects even though more specific PJe choices
 exist. One urban-labelled incapacity petition describes rural incapacity, so
 the Advbox action cannot be treated as ground truth.
 
-For the two historical restabelecimento examples, reviewed `subjects` could
+For the two historical restabelecimento examples, reviewed `processo.assuntos` could
 carry `6178` Restabelecimento, `6101` Auxílio por Incapacidade Temporária,
 `6095` Aposentadoria por Invalidez when requested in the alternative, and any
 other code actually approved for the case. The Advbox lawsuit's `Ação` names
@@ -174,9 +174,9 @@ petition's pedidos and office policy before filling the ordered subject list.
 Its historically filed selection can be represented in case facts as:
 
 ```json
-"subjects": [
-  {"search": "Incapacidade Temporária", "code": "6101", "name": "Auxílio por Incapacidade Temporária"},
-  {"search": "Auxílio-acidente", "code": "6109", "name": "Incapacidade Laborativa Permanente"}
+"assuntos": [
+  {"busca": "Incapacidade Temporária", "codigo": "6101", "nome": "Auxílio por Incapacidade Temporária"},
+  {"busca": "Auxílio-acidente", "codigo": "6109", "nome": "Incapacidade Laborativa Permanente"}
 ]
 ```
 

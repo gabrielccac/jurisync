@@ -15,16 +15,18 @@ from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, ru
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, ListedDocument, Listing, ManifestItem, _same_text
 from jurisync.connectors.pje.filing.parsing import party_grid, priority_labels
 from jurisync.connectors.pje.filing.pending import PendingStep
-from jurisync.connectors.pje.filing.plan import from_spec
+from jurisync.connectors.pje.filing.plan import plan_from_legacy_snapshot
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.errors import NotSupported, PortalError
-from jurisync.core.filing import FilingAddress, FilingRejected, FilingRepresentative
+from jurisync.core.filing import FilingRejected
+from jurisync.core.filing.models import LegacyFilingSnapshot, thaw_json
 from tests.connectors.pje.filing_support import (
     AUTHOR,
     AUTHOR_CPF,
     INSS,
     TRF5,
     adapter_for,
+    legacy_snapshot,
     make_server,
     make_spec,
     run_to_end,
@@ -187,12 +189,11 @@ def test_r2_5_a_party_or_priority_grid_announcing_more_rows_than_shown_is_partia
     assert priority_labels(priorities) == (["Juízo 100% Digital"], False)
 
 
-def test_r2_5_a_reviewed_address_complement_is_preserved_in_the_draft_plan(artifacts):
+def test_r2_5_a_reviewed_address_complement_is_preserved_in_the_draft_plan(server, artifacts):
     spec = make_spec(artifacts)
-    author = spec.parties[0].model_copy(
-        update={"address": FilingAddress(cep="50000-000", numero="10", complemento="Apto 2")}
-    )
-    plan = from_spec(spec.model_copy(update={"parties": (author, *spec.parties[1:])}))
+    data = thaw_json(spec.request)
+    data["partes"][0]["endereco"]["complemento"] = "Apto 2"
+    plan = adapter_for(server, artifacts).plan(spec.model_validate({**dict(spec), "request": data}))
     assert plan.author.address and plan.author.address.complemento == "Apto 2"
 
 
@@ -233,17 +234,19 @@ def test_r2_6_documents_that_are_not_a_prefix_of_the_reviewed_order_stop_before_
 
 @pytest.mark.parametrize("change", ["passive_role", "passive_representative", "body_address"])
 def test_r2_7_parties_the_adapter_cannot_prepare_are_refused(artifacts, change):
-    spec = make_spec(artifacts)
-    passive = spec.parties[1]
+    spec = legacy_snapshot(make_spec(artifacts))
+    data = thaw_json(spec.data)
+    passive = data["parties"][1]
     if change == "passive_role":
-        passive = passive.model_copy(update={"role": "INTERESSADO"})
+        passive["role"] = "INTERESSADO"
     elif change == "passive_representative":
-        rep = FilingRepresentative(name="Procurador Fictício", cpf="00000000000", oab_number="1", oab_state="PE")
-        passive = passive.model_copy(update={"representatives": (rep,)})
+        passive["representatives"] = [
+            {"name": "Procurador Fictício", "cpf": "00000000000", "oab_number": "1", "oab_state": "PE"}
+        ]
     else:
-        passive = passive.model_copy(update={"address": FilingAddress(cep="50000-000", numero="1")})
+        passive["address"] = {"cep": "50000-000", "numero": "1", "complemento": None}
     with pytest.raises(NotSupported):
-        from_spec(spec.model_copy(update={"parties": (spec.parties[0], passive, *spec.parties[2:])}))
+        plan_from_legacy_snapshot(LegacyFilingSnapshot(data=data))
 
 
 # -- medium items -----------------------------------------------------------------------------------------------
@@ -260,7 +263,7 @@ def test_r2_m_a_background_failure_keeps_a_fixed_line_not_the_exceptions_text(tm
     monkeypatch.setenv("JURISYNC_FILING_DIR", str(tmp_path))
     run = tmp_path / "run1"
     run.mkdir()
-    (run / "payload.json").write_text(json.dumps({"portal": "trf5-1g"}), encoding="utf-8")
+    (run / "pedido.json").write_text(json.dumps({"portal": "trf5-1g"}), encoding="utf-8")
     monkeypatch.setattr(pje_server, "sessions", mock.MagicMock())
     monkeypatch.setattr(pje_server.filing, "preflight", lambda *args: "trf5-1g")  # the stub payload is not a real one
     failing = mock.Mock(side_effect=PermissionError("cannot read laudo-fulana.pdf"))
@@ -301,14 +304,14 @@ def test_r2_m_a_shorter_description_needs_a_sign_that_it_was_cut():
 
 def test_r2_m_a_checkpoint_from_before_the_manifest_still_reads_the_author_and_says_documents_are_unchecked(run_dir):
     server = make_server()
-    payload, checkpoint = str(run_dir / "payload.json"), str(run_dir / "checkpoint.json")
-    run_stage("create-fill", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    payload, checkpoint = str(run_dir / "pedido.json"), str(run_dir / "checkpoint.json")
+    run_stage("create-fill", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     saved = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
     saved.pop("manifest")
     (run_dir / "checkpoint.json").write_text(json.dumps(saved), encoding="utf-8")
-    found = run_stage("pending", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    found = run_stage("pending", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert found["inNaoProtocolados"] is True
-    status = run_stage("status-check", payload_path=payload, checkpoint_path=checkpoint, session=server.session())
+    status = run_stage("status-check", request_path=payload, checkpoint_path=checkpoint, session=server.session())
     assert status["pje"]["documents"] == {"checked": False} and status["pje"]["verified"] is False
 
 
@@ -324,7 +327,7 @@ def test_r2_m_one_huge_row_still_fits_the_answer(server):
 
 def test_r2_m_classification_options_keep_the_payloads_key(run_dir):
     server = make_server()
-    options = run_stage("classification", payload_path=str(run_dir / "payload.json"), session=server.session())
+    options = run_stage("classification", request_path=str(run_dir / "pedido.json"), session=server.session())
     assert {"area", "jurisdiction", "judicialClass", "classOptions"} <= set(options)
 
 
@@ -337,7 +340,7 @@ def test_r2_m_a_write_tool_refuses_another_portal_before_any_login(tmp_path, mon
     run.mkdir()
     payload = {"portal": "trf3-1g", "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
                "subject": {"search": "s", "code": "1", "name": "S"}, "authorCpf": AUTHOR_CPF, "author": {"name": AUTHOR}}  # fmt: skip
-    (run / "payload.json").write_text(json.dumps(payload), encoding="utf-8")
+    (run / "pedido.json").write_text(json.dumps(payload), encoding="utf-8")
     sessions = mock.MagicMock()
     monkeypatch.setattr(pje_server, "sessions", sessions)
     tool = pje_server.create_server()._tool_manager.get_tool("pje_fill_draft")

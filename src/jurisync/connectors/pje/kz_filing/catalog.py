@@ -353,6 +353,16 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
                 notes=" ".join(filter(None, (note, inventory.get("notas_controles", {}).get(field_id)))),
             )
         )
+    fields.append(
+        CatalogField(
+            id="processo.cadastrar_autor",
+            scope="processo",
+            label="Cadastrar autor ausente",
+            kind="boolean",
+            status="preenche",
+            notes="Autoriza cadastrar o autor por CPF quando não consta no PJe-JT. O cadastro é relido antes do vínculo.",
+        )
+    )
     return PortalCatalog(
         portal=portal,
         family="pje-jt-kz",

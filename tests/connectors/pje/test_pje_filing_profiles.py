@@ -39,9 +39,13 @@ from jurisync.connectors.pje.filing.adapter import is_certificate_holder
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.manifest import DocumentManifest
 from jurisync.connectors.pje.filing.parsing import PartyRow, PendingRow, remote_classification
-from jurisync.connectors.pje.filing.payload import payload_portal, validate_fill_payload
 from jurisync.connectors.pje.filing.pending import GRID, FoundRow, PendingSearch, PendingStep
-from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, Classification, DocumentSpec, from_spec
+from jurisync.connectors.pje.filing.plan import (
+    MAX_DOCUMENT_BYTES,
+    Classification,
+    DocumentSpec,
+    plan_from_legacy_snapshot,
+)
 from jurisync.connectors.pje.filing.profiles import (
     TRF5_1G,
     TRF5_COMBOS,
@@ -49,6 +53,7 @@ from jurisync.connectors.pje.filing.profiles import (
     profile_for,
     supported_portals,
 )
+from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.connectors.pje.filing.transport import DraftMismatch, Inconclusive, PjeTransport
 from jurisync.core import a3, certificate
 from jurisync.core.errors import InputError, JurisyncError, NotSupported
@@ -67,6 +72,7 @@ from tests.connectors.pje.filing_support import (
     runner_for,
 )
 from tests.connectors.pje.pje_draft_fake import AREAS, CLASSES, JURISDICTIONS
+from tests.connectors.pje.test_pje_filing_generic import REQUEST
 
 UNPROFILED = "trf3-1g"  # a JSF PJe portal with the draft flow and no filing profile (no live capture yet)
 HOLDER = "Sicrano Inventado Titular"
@@ -207,16 +213,18 @@ def test_a_direct_consumer_refuses_another_portals_parameters_before_any_request
     assert not session.get.called and not session.post.called and transport.requests == 0
 
 
-def test_the_payload_and_the_plan_refuse_a_portal_without_a_profile(artifacts):
+def test_request_and_legacy_plan_refuse_a_portal_without_a_profile(artifacts):
+    from tests.connectors.pje.filing_support import legacy_snapshot
+
     with pytest.raises(InputError, match="perfil de protocolo"):
-        payload_portal({"portal": UNPROFILED})
-    with pytest.raises(ValueError, match="draft flow"):
-        payload_portal({"portal": "trf5-legacy"})
-    assert payload_portal({"portal": "trf5-1g"}) == "trf5-1g"
+        run._request_portal({"portal": UNPROFILED})
+    with pytest.raises(ValueError, match="fluxo de rascunho"):
+        run._request_portal({"portal": "trf5-legacy"})
+    assert run._request_portal({"portal": "trf5-1g"}) == "trf5-1g"
     with pytest.raises(NotSupported):
-        from_spec(make_spec(artifacts, portal=UNPROFILED))
+        plan_from_legacy_snapshot(legacy_snapshot(make_spec(artifacts, portal=UNPROFILED)))
     with pytest.raises(InputError, match="outro portal"):
-        from_spec(make_spec(artifacts), profile=replace(TRF5_1G, portal=UNPROFILED))
+        plan_from_legacy_snapshot(legacy_snapshot(make_spec(artifacts)), profile=replace(TRF5_1G, portal=UNPROFILED))
 
 
 def test_the_classification_step_takes_its_combos_from_the_profile():
@@ -376,51 +384,40 @@ def test_the_description_rule_is_the_profiles(tmp_path):
     with pytest.raises(InputError, match="descrição"):
         DocumentManifest.build([main, supporting("   ", laudo)], resolve, profile=free)
 
-    # The local payload follows the same rule, and the same limit, before any request.
     (tmp_path / "laudo pericial.pdf").write_bytes(laudo)
     (tmp_path / "peticao.pdf").write_bytes(main_pdf)
-    payload = {
-        "portal": "trf5-1g",
-        "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
-        "subject": {"search": "s", "code": "1", "name": "S"},
-        "authorCpf": AUTHOR_CPF,
-        "author": {"name": AUTHOR},
-        "documents": {
-            "main": {"path": str(tmp_path / "peticao.pdf")},
-            "supporting": [
-                {"path": str(tmp_path / "laudo pericial.pdf"), "type": "Laudo", "description": "Laudo do perito"}
-            ],
-        },
+    request = {
+        **REQUEST,
+        "documentos": [
+            {"principal": True, "arquivo": "peticao.pdf"},
+            {"arquivo": "laudo pericial.pdf", "tipo": "Laudo", "descricao": "Laudo do perito"},
+        ],
     }
-    with pytest.raises(ValueError, match="file name without .pdf"):
-        validate_fill_payload(payload)
-    profiles.PROFILES["trf5-1g"] = free  # undone after the test (conftest)
-    validate_fill_payload(payload)
+    path = tmp_path / "pedido.json"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    with pytest.raises(InputError, match="nome do arquivo sem"):
+        run.validate_local_request(str(path))
+    profiles.PROFILES["trf5-1g"] = free
+    run.validate_local_request(str(path))
     profiles.PROFILES["trf5-1g"] = replace(free, max_document_bytes=100)
-    with pytest.raises(ValueError, match="0.0001 MB"):
-        validate_fill_payload(payload)
+    with pytest.raises(InputError, match="0.0001 MB"):
+        run.validate_local_request(str(path))
 
 
 @pytest.mark.parametrize("mode", ["free_text", "filename_stem"])
 @pytest.mark.parametrize("description", [123, 1.5, True, ["laudo"], {"a": 1}, "   "])
 def test_a_description_that_is_not_a_nonempty_text_is_an_input_error_before_the_plan(tmp_path, mode, description):
     profiles.PROFILES["trf5-1g"] = replace(TRF5_1G, supporting_description_mode=mode)  # undone after the test
-    payload = {
-        "portal": "trf5-1g",
-        "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
-        "subject": {"search": "s", "code": "1", "name": "S"},
-        "authorCpf": AUTHOR_CPF,
-        "author": {"name": AUTHOR},
-        "documents": {
-            "main": {"path": "peticao.pdf"},
-            "supporting": [{"path": "123.pdf", "type": "Laudo", "description": description}],
-        },
+    request = {
+        **REQUEST,
+        "documentos": [
+            {"principal": True, "arquivo": "peticao.pdf"},
+            {"arquivo": "123.pdf", "tipo": "Laudo", "descricao": description},
+        ],
     }
-    with pytest.raises(InputError, match="descrição"):
-        validate_fill_payload(payload, files=False)
-    path = tmp_path / "payload.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(InputError, match="descrição"):
+    path = tmp_path / "pedido.json"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    with pytest.raises(InputError, match="documento.descricao"):
         run.preflight("fill", str(path), None)  # the write's guard, before any login
 
 
@@ -1344,7 +1341,8 @@ def test_a_checkpoint_with_an_invalid_portal_is_refused_before_the_pool(mcp_pool
 def test_a_legacy_checkpoint_without_the_portal_key_keeps_the_fallback(tmp_path):
     checkpoint = tmp_path / "checkpoint.json"
     checkpoint.write_text(json.dumps({"schema": 2, "draftId": "9001", "tenant": "local"}), encoding="utf-8")
-    assert run.preflight("pending", None, str(checkpoint)) is None  # the caller's default (trf5-1g)
+    with pytest.raises(InputError, match="pedido válido"):
+        run.preflight("pending", None, str(checkpoint))  # a consulta exige identificar o autor
     assert run.run_portal({"draftId": "9001"}, None) is None
     assert run.run_portal({"draftId": "9001"}, {"portal": "trf5-1g"}) == "trf5-1g"
 
@@ -1377,19 +1375,13 @@ def test_the_profiles_limit_keeps_a_subclass_its_resolve_and_its_state():
 @pytest.mark.parametrize("given", [None, False, 0, "", [], {}], ids=["null", "false", "zero", "empty", "list", "dict"])
 def test_an_explicit_falsy_description_is_never_the_file_name(tmp_path, mode, given):
     profiles.PROFILES["trf5-1g"] = replace(TRF5_1G, supporting_description_mode=mode)  # undone after the test
-    supporting = {"path": str(tmp_path / "laudo.pdf"), "type": "Laudo"}
-    payload = {
-        "portal": "trf5-1g",
-        "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
-        "subject": {"search": "s", "code": "1", "name": "S"},
-        "authorCpf": AUTHOR_CPF,
-        "author": {"name": AUTHOR},
-        "documents": {"main": {"path": str(tmp_path / "peticao.pdf")}, "supporting": [supporting]},
-    }
-    validate_fill_payload(payload, files=False)  # no description at all: the file name, as before
-    supporting["description"] = given
-    with pytest.raises(InputError, match="descrição"):
-        validate_fill_payload(payload, files=False)
+    supporting = {"arquivo": str(tmp_path / "laudo.pdf"), "tipo": "Laudo"}
+    request = {**REQUEST, "documentos": [{"principal": True, "arquivo": "peticao.pdf"}, supporting]}
+    plan = plan_from_request(request)
+    assert plan.documents and plan.documents[1].description == "laudo"
+    supporting["descricao"] = given
+    with pytest.raises(InputError, match="documento.descricao"):
+        plan_from_request(request)
 
 
 # -- 9. review round 3 ----------------------------------------------------------------------------------------------
@@ -1397,7 +1389,7 @@ def test_an_explicit_falsy_description_is_never_the_file_name(tmp_path, mode, gi
 
 @pytest.mark.parametrize("stage", ["fill", "create-fill", "subject"])
 def test_a_write_on_a_checkpoint_whose_portal_is_null_opens_no_session(run_dir, stage):
-    payload, checkpoint = run_dir / "payload.json", run_dir / "checkpoint.json"
+    payload, checkpoint = run_dir / "pedido.json", run_dir / "checkpoint.json"
     checkpoint.write_text(
         json.dumps({"schema": 2, "draftId": "9001", "portal": None, "tenant": "local"}), encoding="utf-8"
     )
@@ -1418,7 +1410,7 @@ def test_a_write_on_a_checkpoint_whose_portal_is_null_opens_no_session(run_dir, 
     with pytest.raises(InputError):
         run.run_stage(
             stage,
-            payload_path=str(payload),
+            request_path=str(payload),
             checkpoint_path=str(checkpoint),
             sessions=sessions,
             fresh_sessions=fresh_sessions,
@@ -1445,7 +1437,7 @@ def test_a_write_refuses_a_null_portal_first_under_the_lock(run_dir, draft):
     with mock.patch.object(run, "preflight", return_value="trf5-1g"), pytest.raises(InputError):
         run.run_stage(
             "fill",
-            payload_path=str(run_dir / "payload.json"),
+            request_path=str(run_dir / "pedido.json"),
             checkpoint_path=str(checkpoint),
             sessions=sessions,
             fresh_sessions=sessions,
@@ -1458,10 +1450,10 @@ def test_a_write_refuses_a_null_portal_first_under_the_lock(run_dir, draft):
 def test_a_write_keeps_the_fallback_only_for_a_checkpoint_without_the_key(run_dir):
     from jurisync.connectors.pje.filing.local import check_pins
 
-    payload = json.loads((run_dir / "payload.json").read_text(encoding="utf-8"))
+    payload = json.loads((run_dir / "pedido.json").read_text(encoding="utf-8"))
     checkpoint = run_dir / "checkpoint.json"
     checkpoint.write_text(json.dumps({"schema": 2, "draftId": "9001", "tenant": "local"}), encoding="utf-8")
-    assert run.preflight("fill", str(run_dir / "payload.json"), str(checkpoint)) == "trf5-1g"
+    assert run.preflight("fill", str(run_dir / "pedido.json"), str(checkpoint)) == "trf5-1g"
     plan = SimpleNamespace(portal="trf5-1g", documents=None)
     check_pins({"tenant": "local"}, plan, "local")  # pyright: ignore[reportArgumentType] - no key: an older run
     with pytest.raises(InputError):

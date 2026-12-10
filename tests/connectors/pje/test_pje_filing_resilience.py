@@ -171,7 +171,7 @@ class ServerResumeTests(unittest.TestCase):
         self.addCleanup(server.fill_errors.clear)
         run = Path(self.tmp.name, "run1")
         run.mkdir()
-        (run / "payload.json").write_text(json.dumps({"portal": "trf5-1g"}), encoding="utf-8")
+        (run / "pedido.json").write_text(json.dumps({"portal": "trf5-1g"}), encoding="utf-8")
         (run / "checkpoint.json").write_text(json.dumps({"draftId": "1", "draftUrl": "u"}), encoding="utf-8")
 
     def test_resume_continues_the_same_draft_in_the_background_as_a_fill(self):
@@ -188,7 +188,8 @@ class ServerResumeTests(unittest.TestCase):
                 return False
 
         with (
-            mock.patch.object(self.server.filing, "validate_fill_payload"),
+            mock.patch.object(self.server.filing, "validate_local_request"),
+            mock.patch.object(self.server.filing, "preflight"),
             mock.patch.object(self.server.threading, "Thread", Job),
         ):
             answer = self.server._start_fill("run1", "resume")
@@ -199,7 +200,8 @@ class ServerResumeTests(unittest.TestCase):
     def test_resume_without_a_draft_is_refused(self):
         Path(self.tmp.name, "run1", "checkpoint.json").unlink()
         with (
-            mock.patch.object(self.server.filing, "validate_fill_payload"),
+            mock.patch.object(self.server.filing, "validate_local_request"),
+            mock.patch.object(self.server.filing, "preflight"),
             self.assertRaisesRegex(Exception, "no draft yet"),
         ):
             self.server._start_fill("run1", "resume")
@@ -226,7 +228,7 @@ class ServerResumeTests(unittest.TestCase):
 
         with (
             mock.patch.object(self.server, "sessions", Pool()),
-            mock.patch("jurisync.connectors.pje.filing.run.validate_fill_payload"),  # the stub run has no real payload
+            mock.patch("jurisync.connectors.pje.filing.run.plan_from_request"),  # the stub run has no real payload
             mock.patch.object(self.server.filing, "run_stage", side_effect=opened) as run,
         ):
             self.server._fill_job("run1", "fill")

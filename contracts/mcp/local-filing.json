@@ -8,7 +8,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Apply the reviewed choices and write payload.json for pje_fill_draft. Refuses unless every file is classified, exactly one main petition remains, and the claim value and author CPF appear in the petition's text. `overrides` maps a file id from the review to {role, type} and nothing else (role is main, supporting or skip; {role: 'skip'} leaves a file out). Omit `facts` to reuse the facts given to prepare. A refusal removes any payload written earlier for this run. Returns a summary of what the draft will contain.",
+      "description": "Apply the reviewed choices and write pedido.json for pje_fill_draft. Refuses unless every file is classified, exactly one main petition remains, and the reviewed claim value and author CPF agree with any values found in the petition. `overrides` maps a file id from the review to {role, type} and nothing else (role is main, supporting or skip; {role: 'skip'} leaves a file out). Omit `facts` to reuse the facts given to prepare. A refusal removes any request written earlier for this run. Returns a summary of what the draft will contain.",
       "inputSchema": {
         "properties": {
           "facts": {
@@ -70,7 +70,7 @@
         "title": "finalizeDictOutput",
         "type": "object"
       },
-      "title": "Write the filing payload for a prepared run"
+      "title": "Write the filing request for a prepared run"
     },
     {
       "annotations": {
@@ -84,7 +84,7 @@
         "properties": {
           "facts": {
             "additionalProperties": true,
-            "description": "Partial JSON object with what is known: authorCpf (11 digits), subject or subjects (benefit labels from filing_subjects), author (object), classification (object), characteristics (object, e.g. claimValue and boolean flags). Anything missing becomes a review item.",
+            "description": "Partial pedido.json fields processo and partes plus any office-specific conditions. Use processo.assuntos with codigo, busca and nome, processo.valor_causa and the active party's cpf and nome. The profile supplies defaults and this tool adds documentos.",
             "title": "Facts",
             "type": "object"
           },
@@ -158,7 +158,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Return the review of a prepared run again: files with their ids, roles, PJe types and problems, the petition's candidates, and whether a payload exists. Reads local files only.",
+      "description": "Return the review of a prepared run again: files with their ids, roles, PJe types and problems, the petition's candidates, and whether pedido.json exists. Reads local files only.",
       "inputSchema": {
         "properties": {
           "runId": {

@@ -5,9 +5,9 @@ A run lives in a folder (``--run-dir``): ``checkpoint.json`` is the ``Preparatio
 pinned by its bytes) and ``report.json`` the last verification. ``create-fill`` creates the draft (once: the creation
 is reserved before the POST and the ID bound right after) and runs every phase still open; run again, it resumes.
 ``verify`` only reads; ``delete`` removes the run's draft (or ``--draft-id``) from Não Protocolados; ``options`` lists
-jurisdictions, classes and subjects, read-only, to write a payload.
+jurisdictions, classes and subjects, read-only, to write a request.
 
-    python -m jurisync.connectors.pje.kz_filing create-fill --payload payload.json --run-dir RUN [--env-file .env]
+    python -m jurisync.connectors.pje.kz_filing create-fill --request pedido.json --run-dir RUN [--env-file .env]
     python -m jurisync.connectors.pje.kz_filing verify --run-dir RUN
     python -m jurisync.connectors.pje.kz_filing delete --run-dir RUN        (or --draft-id N --portal trt5-1g)
     python -m jurisync.connectors.pje.kz_filing options --portal trt5-1g [--jurisdicao Salvador --classe ATOrd]
@@ -34,9 +34,8 @@ from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES, KzFilingAdapter, folded
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
 from jurisync.connectors.pje.kz_filing.catalog import DEFAULT_PORTAL, PORTAL_REQUIRED, PORTALS, build_catalog
-from jurisync.connectors.pje.kz_filing.generic import load_request
 from jurisync.connectors.pje.kz_filing.paths import ACT_TYPES, BINDINGS, PathFields
-from jurisync.connectors.pje.kz_filing.plan import check_payload, plan_from_spec, spec_from_payload
+from jurisync.connectors.pje.kz_filing.projection import plan_from_request
 from jurisync.core import credentials, errors, file_lock
 from jurisync.core.errors import InputError, JurisyncError, NotFound
 from jurisync.core.filing import ArtifactRef
@@ -54,9 +53,13 @@ Login = Callable[[str], Any]
 HTML_NAME = "peticao.html"
 
 
+def _html_bytes(text: str) -> bytes:
+    return "".join(f"<p>{escape(line)}</p>" for line in text.splitlines()).encode("utf-8")
+
+
 class KzArtifacts(LocalArtifacts):
     def put_html(self, text: str) -> ArtifactRef:
-        content = "".join(f"<p>{escape(line)}</p>" for line in text.splitlines()).encode("utf-8")
+        content = _html_bytes(text)
         digest = hashlib.sha256(content).hexdigest()
         known = self._known()
         key = f"{digest}|{HTML_NAME}"
@@ -111,15 +114,20 @@ def _tenant() -> str:
     return credentials.tenant() or "local"
 
 
-def _load_payload(path: str | None) -> dict:
-    if not path:
-        raise InputError("--payload é obrigatório nesta etapa.")
+def _load_request(path: Path) -> dict:
     try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        raise InputError("O payload não pôde ser lido como JSON.") from None
-    check_payload(payload)
-    return payload
+        raise InputError("O pedido não pôde ser lido como JSON.") from None
+    if not isinstance(data, dict):
+        raise InputError("O pedido precisa ser um objeto JSON.")
+    return data
+
+
+def _resolve_pdf(local: KzArtifacts, path: Path) -> ArtifactRef:
+    if path.suffix.lower() != ".pdf" or not path.is_file() or path.stat().st_size > MAX_DOCUMENT_BYTES:
+        raise InputError("Cada documento precisa ser um PDF existente dentro do limite de tamanho.")
+    return local.put(path)
 
 
 def _read_checkpoint(path: Path) -> dict[str, Any] | None:
@@ -147,29 +155,34 @@ def _locked(path: Path) -> Iterator[None]:
         raise InputError("Outra execução está usando esta pasta agora; aguarde ela terminar.") from None
 
 
-def create_fill(payload_path: str | None, run_dir: str, *, login: Login = new_login) -> dict[str, Any]:
-    return _create_fill(_load_payload(payload_path), Path(payload_path or ".").resolve().parent, run_dir, login=login)
+def create_fill(request_path: str | None, run_dir: str, *, login: Login = new_login) -> dict[str, Any]:
+    path = Path(request_path).expanduser().resolve() if request_path else Path(run_dir) / "pedido.json"
+    return _create_fill(_load_request(path), path.parent, run_dir, login=login)
 
 
-def _create_fill(payload: dict, base: Path, run_dir: str, *, login: Login) -> dict[str, Any]:
+def _create_fill(request: dict, base: Path, run_dir: str, *, login: Login) -> dict[str, Any]:
     folder = Path(run_dir)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / CHECKPOINT
     tenant = _tenant()
     with _locked(path):
-        local = KzArtifacts(folder / "artifacts", tenant)
-        spec = spec_from_payload(payload, base, local.put, tenant=tenant, store_html=local.put_html)
-        plan = plan_from_spec(spec)  # every rule of the flow, before any login
-        if problem := build_catalog(plan.portal).write_problem():
-            raise InputError(problem)
         checkpoint = _read_checkpoint(path) or {"runId": folder.name, "createdAt": now()}
-        if checkpoint.get("portal", plan.portal) != plan.portal or checkpoint.get("tenant", tenant) != tenant:
+        portal = request.get("portal")
+        if checkpoint.get("portal", portal) != portal or checkpoint.get("tenant", tenant) != tenant:
             raise InputError("Esta execução pertence a outro portal ou escritório; use uma nova pasta.")
-        if checkpoint.get("draftHash", spec.draft_hash) != spec.draft_hash:
-            raise InputError("O payload mudou depois que esta execução começou; use uma nova pasta.")
         if checkpoint.get("creating") and not checkpoint.get("draftId"):
             raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
-        checkpoint.update(portal=plan.portal, tenant=tenant, draftHash=spec.draft_hash)
+        local = KzArtifacts(folder / "artifacts", tenant)
+        plan = plan_from_request(
+            request, base, tenant=tenant, resolve=lambda path: _resolve_pdf(local, path), resolve_html=local.put_html
+        )
+        assert plan is not None
+        if problem := build_catalog(plan.portal).write_problem():
+            raise InputError(problem)
+        if checkpoint.get("draftHash", plan.content_hash) != plan.content_hash:
+            raise InputError("O pedido mudou depois que esta execução começou; use uma nova pasta.")
+        checkpoint.update(portal=plan.portal, tenant=tenant, draftHash=plan.content_hash)
+        checkpoint["anexosFixados"] = [doc.artifact.model_dump(mode="json") for doc in (plan.main, *plan.attachments)]
         context = _context(checkpoint, path, "create-fill")
         checkpoint.update(status="running", pid=os.getpid(), startedAt=now(), error=None)
         context.save()
@@ -200,11 +213,12 @@ def _create_fill(payload: dict, base: Path, run_dir: str, *, login: Login) -> di
     return {"draftId": checkpoint.get("draftId"), "completed": sorted(checkpoint.get("completed", {})), **report}
 
 
-def verify(payload_path: str | None, run_dir: str, *, login: Login = new_login) -> dict[str, Any]:
-    return _verify(_load_payload(payload_path), Path(payload_path or ".").resolve().parent, run_dir, login=login)
+def verify(request_path: str | None, run_dir: str, *, login: Login = new_login) -> dict[str, Any]:
+    path = Path(request_path).expanduser().resolve() if request_path else Path(run_dir) / "pedido.json"
+    return _verify(_load_request(path), path.parent, run_dir, login=login)
 
 
-def _verify(payload: dict, base: Path, run_dir: str, *, login: Login) -> dict[str, Any]:
+def _verify(request: dict, base: Path, run_dir: str, *, login: Login) -> dict[str, Any]:
     folder = Path(run_dir)
     path = folder / CHECKPOINT
     if not path.is_file():
@@ -215,14 +229,37 @@ def _verify(payload: dict, base: Path, run_dir: str, *, login: Login) -> dict[st
         if not draft:
             raise InputError("Esta execução não tem rascunho no PJe.")
         tenant = _tenant()
-        local = KzArtifacts(folder / "artifacts", tenant)
-        spec = spec_from_payload(payload, base, local.put, tenant=tenant, store_html=local.put_html)
-        plan = plan_from_spec(spec)
-        if any(
-            checkpoint.get(key) != value
-            for key, value in (("portal", plan.portal), ("tenant", tenant), ("draftHash", spec.draft_hash))
-        ):
+        if checkpoint.get("portal") != request.get("portal") or checkpoint.get("tenant") != tenant:
             raise InputError("O pedido ou o escritório não corresponde ao rascunho desta execução.")
+        if "anexosFixados" in checkpoint:
+            refs = iter(ArtifactRef.model_validate(data) for data in checkpoint["anexosFixados"])
+
+            def resolve_pdf(_: Path) -> ArtifactRef:
+                if (ref := next(refs, None)) is None:
+                    raise InputError("Os anexos do pedido divergem dos metadados fixados.")
+                return ref
+
+            def resolve_html(text: str) -> ArtifactRef:
+                ref = resolve_pdf(Path(HTML_NAME))
+                if hashlib.sha256(_html_bytes(text)).hexdigest() != ref.sha256:
+                    raise InputError("O texto do editor mudou depois que esta execução começou.")
+                return ref
+
+            plan = plan_from_request(request, base, tenant=tenant, resolve=resolve_pdf, resolve_html=resolve_html)
+            if next(refs, None) is not None:
+                raise InputError("Os anexos do pedido divergem dos metadados fixados.")
+        else:
+            local = KzArtifacts(folder / "artifacts", tenant)
+            plan = plan_from_request(
+                request,
+                base,
+                tenant=tenant,
+                resolve=lambda path: _resolve_pdf(local, path),
+                resolve_html=local.put_html,
+            )
+        assert plan is not None
+        if checkpoint.get("draftHash") != plan.content_hash:
+            raise InputError("O pedido não corresponde ao rascunho desta execução.")
         with _session(plan.portal, login) as session:
             report = KzFilingAdapter(KzFilingApi(session, plan.portal)).verify(plan, str(draft))
         report["camposCadastroAlterados"] = checkpoint.get("camposCadastroAlterados", [])
@@ -265,7 +302,7 @@ def options(
     draft_id: str | None = None,
     offset: int = 0,
 ):
-    """Read-only lists to write a payload: jurisdictions; with one, its classes; with both, the subjects."""
+    """Read-only lists to write a request: jurisdictions; with one, its classes; with both, the subjects."""
     key = portal or DEFAULT_PORTAL
     if key not in PORTALS:
         raise InputError(PORTAL_REQUIRED)
@@ -341,22 +378,13 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
     if stage == "validate":
         if not args.request:
             raise InputError("validate exige --request.")
-        load_request(Path(args.request).expanduser())
+        plan_from_request(_load_request(Path(args.request).expanduser()))
         return {"ok": True, "problems": []}
-    if args.request and stage in {"create-fill", "verify"}:
+    if stage in {"create-fill", "verify"}:
         if not args.run_dir:
             raise InputError("--run é obrigatório.")
-        path = Path(args.request).expanduser().resolve()
-        operation = _create_fill if stage == "create-fill" else _verify
-        return operation(load_request(path), path.parent, args.run_dir, login=login)
-    if stage == "create-fill":
-        if not args.run_dir:
-            raise InputError("--run-dir é obrigatório.")
-        return create_fill(args.payload, args.run_dir, login=login)
-    if stage == "verify":
-        if not args.run_dir:
-            raise InputError("--run-dir é obrigatório.")
-        return verify(args.payload, args.run_dir, login=login)
+        operation = create_fill if stage == "create-fill" else verify
+        return operation(args.request, args.run_dir, login=login)
     if stage == "delete":
         return delete(args.run_dir, args.draft_id, args.portal, login=login)
     if stage == "options":
@@ -416,9 +444,7 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
 def parser() -> argparse.ArgumentParser:
     found = argparse.ArgumentParser(description="Prepara um rascunho de petição inicial no PJe-JT (nunca protocola)")
     found.add_argument("stage", choices=STAGES)
-    inputs = found.add_mutually_exclusive_group()
-    inputs.add_argument("--payload")
-    inputs.add_argument("--request")
+    found.add_argument("--request")
     found.add_argument("--run-dir", "--run")
     found.add_argument("--draft-id")
     found.add_argument("--portal")
