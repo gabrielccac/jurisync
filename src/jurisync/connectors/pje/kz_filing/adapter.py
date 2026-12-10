@@ -16,7 +16,7 @@ import hashlib
 import logging
 import unicodedata
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from jurisync.connectors.pje.filing.local import CheckpointContext
@@ -47,15 +47,17 @@ from jurisync.connectors.pje.kz_filing.paths import (
     get_path,
 )
 from jurisync.connectors.pje.kz_filing.plan import PHASES, Document, KzPlan, Person, digits, plan_from_spec
+from jurisync.connectors.pje.kz_filing.projection import plan_from_request
 from jurisync.core.errors import InputError, NotFound, PortalError, PortalUnavailable
 from jurisync.core.filing import (
     ArtifactRef,
     FilingCapabilities,
     FilingNeedsHuman,
+    FilingRequestSnapshot,
     FilingSpec,
     PreparationContext,
 )
-from jurisync.core.filing.models import FilingRepresentative
+from jurisync.core.filing.models import FilingRepresentative, thaw_json
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +148,20 @@ class KzFilingAdapter:
     # -- core protocols ------------------------------------------------------------------------------------------
 
     def plan(self, spec: FilingSpec) -> KzPlan:
+        if isinstance(spec, FilingRequestSnapshot):
+            if spec.portal != self.api.config.key:
+                raise InputError("O protocolo é de outro portal.")
+            refs = iter(spec.ordered_refs)
+
+            def resolve(_):
+                ref = next(refs)
+                if ref is None:
+                    raise InputError("Falta fixar um documento do PJe-JT.")
+                return ref
+
+            plan = plan_from_request(thaw_json(spec.request), tenant=spec.tenant, resolve=resolve, resolve_html=resolve)
+            assert plan is not None
+            return replace(plan, fingerprint=f"kz2:{spec.draft_hash[:24]}", content_hash=spec.draft_hash)
         plan = plan_from_spec(spec)
         if plan.portal != self.api.config.key:
             raise InputError("O protocolo é de outro portal.")

@@ -48,6 +48,7 @@ from jurisync.core.filing.models import (
     FilingIssue,
     FilingItemCount,
     FilingNeedsHuman,
+    FilingRequestSnapshot,
     FilingSnapshotMismatch,
     FilingSpec,
     Fingerprint,
@@ -332,10 +333,6 @@ def _check_locator(locator: object) -> None:
 
 def _dump(value: object) -> str:
     return json.dumps(value, separators=(",", ":"))
-
-
-def _load(model: type[FilingDraft] | type[InitialFilingDraft], payload: str) -> FilingSpec:
-    return model.model_validate_json(payload)
 
 
 class LocalFilingStore:
@@ -642,14 +639,32 @@ class LocalFilingStore:
     def _spec(db: sqlite3.Connection, tenant: str, job_id: str) -> FilingSpec:
         """The snapshot, refused unless it still hashes to the job's draft hash."""
         row = db.execute(
-            "select s.payload_json, j.kind, j.draft_hash from filing_snapshots s join filing_jobs j on j.id = s.job_id "
-            "where s.tenant = ? and s.job_id = ?",
+            "select s.payload_json, j.kind, j.draft_hash, j.user, j.portal from filing_snapshots s join filing_jobs j on j.id = s.job_id "
+            "where s.tenant = ? and s.job_id = ? and j.tenant = s.tenant",
             (tenant, job_id),
         ).fetchone()
         if row is None:
             raise NotFound("Protocolo não encontrado.")
-        spec = _load(InitialFilingDraft if row["kind"] == "inicial" else FilingDraft, row["payload_json"])
-        if spec.draft_hash != row["draft_hash"]:
+        try:
+            if row["kind"] == "inicial":
+                data = json.loads(row["payload_json"])
+                if not isinstance(data, dict):
+                    raise ValueError("snapshot inválido")
+                spec = (
+                    FilingRequestSnapshot.model_validate_json(row["payload_json"])
+                    if "version" in data
+                    else InitialFilingDraft.model_validate_json(row["payload_json"])
+                )
+            else:
+                spec = FilingDraft.model_validate_json(row["payload_json"])
+        except (ValueError, TypeError):
+            raise FilingSnapshotMismatch("Não foi possível ler o snapshot salvo do protocolo.") from None
+        if (spec.draft_hash, spec.tenant, actor_ref(tenant, spec.user), spec.portal) != (
+            row["draft_hash"],
+            tenant,
+            row["user"],
+            row["portal"],
+        ):
             raise FilingSnapshotMismatch("O conteúdo salvo do protocolo não confere com o revisado.")
         return spec
 

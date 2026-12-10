@@ -20,24 +20,19 @@ from jurisync.core.filing import (
     ISSUE_NEXT_STEPS,
     SYSTEM_ACTOR,
     ArtifactRef,
-    FilingAddress,
     FilingAttachment,
-    FilingAttributes,
     FilingBusy,
     FilingCapabilities,
-    FilingDocument,
     FilingDraft,
     FilingIssue,
     FilingItemCount,
     FilingNeedsHuman,
-    FilingParty,
     FilingProgress,
     FilingRejected,
-    FilingRepresentative,
+    FilingRequestSnapshot,
     FilingRunner,
     FilingSnapshotMismatch,
     FilingStatusSnapshot,
-    InitialFilingDraft,
     LeaseLost,
     LocalFilingStore,
     PreparationContext,
@@ -46,6 +41,7 @@ from jurisync.core.filing import (
     issue_from,
     next_action,
 )
+from jurisync.core.filing.models import thaw_json
 
 PARTY_NAMES = ("Fulana Fictícia de Teste", "Empresa Imaginária Ltda", "Município de Lugar Nenhum", "Beltrano Inventado")
 CPF = "111.444.777-35"
@@ -56,43 +52,38 @@ REVIEWER = actor_ref("office-a", "reviewer-1")
 PHASES = ("create_draft", "fill_parties", "upload_documents", "verify")
 
 
-def document(index, role="supporting", **changes):
-    artifact = ArtifactRef(artifact_id=f"art-{index}", sha256=f"{index:x}" * 64, size_bytes=1000 + index, pages=index)
-    values = {"role": role, "doc_type": "Documento", "description": f"Anexo {index}", "artifact": artifact}
-    return FilingDocument(**{**values, **changes})
+def artifact(index):
+    return ArtifactRef(artifact_id=f"art-{index}", sha256=f"{index:x}" * 64, size_bytes=1000 + index, pages=index)
 
 
 @pytest.fixture
 def spec():
-    lawyer = FilingRepresentative(name=PARTY_NAMES[3], cpf="529.982.247-25", oab_number="12345", oab_state="PE")
-    return InitialFilingDraft(
+    return FilingRequestSnapshot(
         tenant="office-a",
         user="lawyer-1",
-        portal="portal-a",
         court="court-a",
-        parties=(
-            FilingParty(
-                pole="active",
-                role="Autor",
-                person_type="PF",
-                name=PARTY_NAMES[0],
-                tax_id=CPF,
-                address=FilingAddress(cep="50000-000", numero="10"),
-                representatives=(lawyer,),
-            ),
-            FilingParty(pole="passive", role="Réu", person_type="PJ", name=PARTY_NAMES[1], tax_id=CNPJ),
-            FilingParty(
-                pole="passive", role="Réu", person_type="public_body", name=PARTY_NAMES[2], tax_id="00.000.000/0001-00"
-            ),
-        ),
-        attributes=FilingAttributes(claim_value_cents=1_000_00, legal_aid=True, priorities=("idoso",)),
-        documents=(
-            document(1, "main", description=DESCRIPTION),
-            document(2, volume="1"),
-            document(3),
-        ),
-        routing={"classe": "7", "assuntos": ["10", "11"], "competencia": {"id": 3, "nome": "Cível"}},
+        request={
+            "portal": "portal-a",
+            "partes": [
+                {"polo": "ativo", "nome": PARTY_NAMES[0], "cpf": CPF},
+                {"polo": "passivo", "nome": PARTY_NAMES[1], "cnpj": CNPJ},
+                {"polo": "passivo", "nome": PARTY_NAMES[2], "cnpj": "00.000.000/0001-00", "orgao_publico": True},
+            ],
+            "processo": {"classe": "7", "assuntos": ["10", "11"], "competencia": {"id": 3}, "valor_causa": "1.000,00"},
+            "documentos": [
+                {"principal": True, "arquivo": "inicial.pdf", "descricao": DESCRIPTION},
+                {"arquivo": "anexo-2.pdf", "numero": "1"},
+                {"arquivo": "anexo-3.pdf"},
+            ],
+        },
+        artifacts=(artifact(1), artifact(2), artifact(3)),
     )
+
+
+def other_portal(spec, portal):
+    data = thaw_json(spec.request)
+    data["portal"] = portal
+    return spec.model_validate({**dict(spec), "request": data})
 
 
 @pytest.fixture
@@ -152,27 +143,29 @@ class Adapter:
             return
         if context.completed("fill_parties") is None:
             self.calls.append("fill_parties")
-            for index, party in enumerate(spec.parties, 1):
-                context.emit_event("fill_parties", "party_added", item_ref=f"party-{party.pole}-{index:02d}")
-            context.record_phase_done("fill_parties", f"parties-{len(spec.parties)}")
+            for index, party in enumerate(spec.request["partes"], 1):
+                pole = {"ativo": "active", "passivo": "passive", "outros": "other"}[party["polo"]]
+                context.emit_event("fill_parties", "party_added", item_ref=f"party-{pole}-{index:02d}")
+            context.record_phase_done("fill_parties", f"parties-{len(spec.request['partes'])}")
         if context.completed("upload_documents") is None:
             attached = self.portal.drafts[context.remote_draft_id]
-            for index, item in enumerate(spec.documents, 1):
+            for index, item in enumerate(spec.artifacts, 1):
+                assert item is not None
                 if self.block is not None:
                     self.block.wait(5)
                     context.heartbeat()
-                if item.artifact.sha256 in attached:
+                if item.sha256 in attached:
                     context.emit_event(
                         "upload_documents", "already_attached", item_ref=f"doc-{index:02d}", status="skipped"
                     )
                     continue
                 if self.fail_at_document == index:
                     raise self.error
-                attached.append(item.artifact.sha256)
+                attached.append(item.sha256)
                 self.calls.append(f"upload-{index}")
                 context.emit_event("upload_documents", "document_attached", item_ref=f"doc-{index:02d}", duration_ms=5)
-                context.update_items("documents", done=index, total=len(spec.documents))
-            context.record_phase_done("upload_documents", f"docs-{len(spec.documents)}")
+                context.update_items("documents", done=index, total=len(spec.artifacts))
+            context.record_phase_done("upload_documents", f"docs-{len(spec.artifacts)}")
         if self.conflict:
             raise FilingNeedsHuman(f"O tipo de {PARTY_NAMES[0]} diverge no portal")
         context.record_phase_done("verify", spec.draft_hash[:16])
@@ -234,55 +227,27 @@ def bound(store, spec, key="key-1", remote="9001", *, now=None, ttl=30):
 # Models
 
 
-def test_initial_draft_is_strict_and_needs_one_main_document_and_distinct_artifacts(spec):
+def test_initial_snapshot_is_strict_and_needs_one_main_document_and_distinct_artifacts(spec):
     assert spec.kind == "inicial"
     assert FilingDraft.kind == "intermediaria"
-    assert InitialFilingDraft.model_validate_json(spec.model_dump_json()) == spec
-    data = dict(spec)
-    assert InitialFilingDraft.model_validate(data) == spec
-    with pytest.raises(ValidationError):
-        InitialFilingDraft.model_validate({**data, "unexpected": 1})
-    with pytest.raises(ValidationError):
-        InitialFilingDraft.model_validate({**data, "parties": ()})
-    with pytest.raises(ValidationError):
-        InitialFilingDraft.model_validate({**data, "documents": ()})
-    with pytest.raises(ValidationError, match="exactly one main"):
-        spec.model_validate({**data, "documents": (document(2), document(3))})
-    with pytest.raises(ValidationError, match="exactly one main"):
-        spec.model_validate({**data, "documents": (document(1, "main"), document(2, "main"))})
-    duplicate = document(2).model_copy(update={"artifact": document(1).artifact})
-    with pytest.raises(ValidationError, match="own artifact"):
-        spec.model_validate({**data, "documents": (document(1, "main"), duplicate)})
-    with pytest.raises(ValidationError):
-        spec.model_validate({**data, "routing": {"valor": float("nan")}})
+    assert FilingRequestSnapshot.model_validate_json(spec.model_dump_json()) == spec
+    data = spec.model_dump(mode="json")
+    for value in ({**data, "unexpected": 1}, {**data, "version": "2"}):
+        with pytest.raises(ValidationError):
+            FilingRequestSnapshot.model_validate_json(json.dumps(value))
+    original = data["request"]
+    for changes in (
+        {"partes": []},
+        {"documentos": []},
+        {"documentos": [{"arquivo": "sem-principal.pdf"}]},
+        {"documentos": [{"arquivo": "inicial.pdf", "principal": True}, {"arquivo": "outra.pdf", "principal": True}]},
+    ):
+        with pytest.raises(ValidationError):
+            spec.model_validate({**dict(spec), "request": {**original, **changes}})
+    with pytest.raises(ValidationError, match="distinto"):
+        spec.model_validate({**dict(spec), "artifacts": (artifact(1), artifact(1), artifact(3))})
     with pytest.raises(ValidationError):
         ArtifactRef(artifact_id="a", sha256="a" * 64, size_bytes="10", pages=1)
-    with pytest.raises(ValidationError):
-        FilingParty(pole="active", role="Autor", person_type="PX", name="P1", tax_id=CPF)
-    with pytest.raises(ValidationError):
-        FilingAttributes(claim_value_cents=-1)
-    with pytest.raises(ValidationError) as error:
-        FilingParty(pole="active", role="Autor", person_type="PF", name=" ", tax_id=CPF)
-    assert CPF not in str(error.value)
-    assert {party.person_type for party in spec.parties} == {"PF", "PJ", "public_body"}
-
-
-def test_routing_is_deeply_frozen_and_serializes_back_to_plain_json(spec):
-    routing = {"classe": "7", "assuntos": ["10"], "competencia": {"id": 3}}
-    draft = spec.model_validate({**dict(spec), "routing": routing})
-    before = draft.draft_hash
-    routing["classe"] = "8"
-    routing["assuntos"].append("11")
-    routing["competencia"]["id"] = 4
-    assert draft.draft_hash == before
-    with pytest.raises(TypeError):
-        draft.routing["classe"] = "9"  # pyright: ignore[reportIndexIssue]
-    with pytest.raises(TypeError):
-        draft.routing["competencia"]["id"] = 5
-    with pytest.raises(AttributeError):
-        draft.routing["assuntos"].append("12")
-    assert draft.model_dump()["routing"] == {"classe": "7", "assuntos": ["10"], "competencia": {"id": 3}}
-    assert InitialFilingDraft.model_validate_json(draft.model_dump_json()).draft_hash == before
 
 
 def test_capabilities_default_to_the_existing_intermediate_submit_flow():
@@ -292,38 +257,30 @@ def test_capabilities_default_to_the_existing_intermediate_submit_flow():
         FilingCapabilities(filing_types=("juntada",), modes=("auto",))
 
 
-def test_draft_hash_seals_every_content_field_and_order(spec):
+def test_request_hash_seals_every_content_field_and_order(spec):
     base = spec.draft_hash
-    parties, documents = spec.parties, spec.documents
-    routing = dict(spec.routing)
+    data = thaw_json(spec.request)
+    parties, docs, process = data["partes"], data["documentos"], data["processo"]
     changes = [
-        {"court": "court-b"},
         {"portal": "portal-b"},
-        {"routing": {**routing, "classe": "8"}},
-        {"routing": {**routing, "assuntos": ["11", "10"]}},
-        {"routing": {**routing, "competencia": {"id": 4, "nome": "Cível"}}},
-        {"parties": (parties[1], parties[0], parties[2])},
-        {"parties": (parties[0].model_copy(update={"name": "Outra Pessoa Fictícia"}), *parties[1:])},
-        {"parties": (parties[0].model_copy(update={"representatives": ()}), *parties[1:])},
-        {"attributes": spec.attributes.model_copy(update={"injunction": True})},
-        {"attributes": spec.attributes.model_copy(update={"secrecy_level": 1})},
-        {"documents": (documents[0], documents[2], documents[1])},
-        {"documents": (documents[0].model_copy(update={"description": "Outra"}), *documents[1:])},
-        {"documents": (documents[0], documents[1].model_copy(update={"volume": "2"}), documents[2])},
-        {"documents": (documents[0], documents[1].model_copy(update={"doc_type": "Procuração"}), documents[2])},
+        {"processo": {**process, "classe": "8"}},
+        {"processo": {**process, "assuntos": ["11", "10"]}},
+        {"processo": {**process, "competencia": {"id": 4}}},
+        {"processo": {**process, "tutela_liminar": True}},
+        {"partes": [parties[1], parties[0], parties[2]]},
+        {"partes": [{**parties[0], "nome": "Outra Pessoa Fictícia"}, *parties[1:]]},
+        {"partes": [{**parties[0], "representantes": [{"nome": "Defensor Fictício"}]}, *parties[1:]]},
+        {"documentos": [docs[0], docs[2], docs[1]]},
+        {"documentos": [{**docs[0], "descricao": "Outra"}, *docs[1:]]},
+        {"documentos": [docs[0], {**docs[1], "numero": "2"}, docs[2]]},
+        {"documentos": [docs[0], {**docs[1], "tipo": "Procuração"}, docs[2]]},
     ]
-    hashes = {spec.model_validate({**dict(spec), **change}).draft_hash for change in changes}
+    hashes = {spec.model_validate({**dict(spec), "request": {**data, **change}}).draft_hash for change in changes}
     assert base not in hashes
     assert len(hashes) == len(changes)
-    renamed = documents[1].model_copy(
-        update={"artifact": documents[1].artifact.model_copy(update={"artifact_id": "x"})}
-    )
-    same = [
-        {"tenant": "office-b", "user": "lawyer-2"},
-        {"routing": dict(reversed(routing.items()))},
-        {"documents": (documents[0], renamed, documents[2])},
-    ]
-    assert {spec.model_validate({**dict(spec), **change}).draft_hash for change in same} == {base}
+    for key in ("tenant", "court", "user"):
+        assert spec.model_validate({**dict(spec), key: "outra-identidade"}).draft_hash != base
+    assert spec.model_validate({**dict(spec), "request": dict(reversed(data.items()))}).draft_hash == base
 
 
 # Store
@@ -337,7 +294,7 @@ def test_jobs_are_idempotent_per_key_and_refuse_other_content(store, spec):
     for other in (
         spec.model_copy(update={"court": "court-b"}),
         spec.model_copy(update={"user": "lawyer-2"}),
-        spec.model_copy(update={"portal": "portal-b"}),
+        other_portal(spec, "portal-b"),
     ):
         with pytest.raises(InputError, match="idempotência"):
             store.create_or_get_job(other, idempotency_key="key-1")
@@ -730,7 +687,7 @@ def test_creation_ambiguous_refuses_automatic_retry_until_reconciled(store, spec
         assert runner.wait(job_id, timeout=5)
         assert runner.status("office-a", job_id).state == "ready"
         assert portal.created == 0
-        assert portal.drafts["7001"] == [item.artifact.sha256 for item in spec.documents]
+        assert portal.drafts["7001"] == [item.sha256 for item in spec.artifacts if item is not None]
     finally:
         assert runner.shutdown(timeout=5)
 
@@ -896,7 +853,7 @@ def test_unknown_portal_and_kind_are_refused_before_any_job(store, spec, portal)
         with pytest.raises(NotSupported):
             runner.enqueue(spec, idempotency_key="key-1")
         with pytest.raises(NotSupported):
-            runner.enqueue(spec.model_copy(update={"portal": "portal-z"}), idempotency_key="key-1")
+            runner.enqueue(other_portal(spec, "portal-z"), idempotency_key="key-1")
         assert store._read("select id from filing_jobs") == []
     finally:
         assert runner.shutdown(timeout=5)

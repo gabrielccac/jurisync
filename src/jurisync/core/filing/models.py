@@ -300,7 +300,64 @@ class InitialFilingDraft(_FilingModel):
         return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
 
 
-FilingSpec = FilingDraft | InitialFilingDraft
+class FilingRequestSnapshot(_FilingModel):
+    """Pedido inicial com a identidade do contexto autenticado e os anexos resolvidos por esse tenant."""
+
+    kind: ClassVar[FilingKind] = "inicial"
+
+    version: Literal[2] = 2
+    tenant: NonEmptyText
+    user: NonEmptyText
+    court: NonEmptyText
+    request: FrozenJsonObject
+    artifacts: tuple[ArtifactRef | None, ...]
+
+    @model_validator(mode="after")
+    def _check_request(self) -> "FilingRequestSnapshot":
+        from jurisync.core.filing.request import parse_request
+
+        request = parse_request(thaw_json(self.request))
+        canonical_json(thaw_json(self.request))
+        if sum(doc.principal for doc in request.documentos) != 1:
+            raise ValueError("O snapshot precisa de exatamente um documento principal.")
+        if len(request.documentos) != len(self.artifacts):
+            raise ValueError("O snapshot precisa fixar todos os anexos.")
+        if any(doc.arquivo and ref is None for doc, ref in zip(request.documentos, self.artifacts, strict=True)):
+            raise ValueError("Falta fixar um PDF do pedido.")
+        if len({ref.artifact_id for ref in self.artifacts if ref is not None}) != sum(
+            ref is not None for ref in self.artifacts
+        ):
+            raise ValueError("Cada documento exige um anexo distinto.")
+        return self
+
+    @property
+    def portal(self) -> str:
+        portal = self.request["portal"]
+        assert isinstance(portal, str)
+        return portal
+
+    @property
+    def ordered_refs(self) -> tuple[ArtifactRef | None, ...]:
+        docs = thaw_json(self.request.get("documentos", ()))
+        return tuple(
+            ref
+            for _, ref in sorted(zip(docs, self.artifacts, strict=True), key=lambda item: not item[0].get("principal"))
+        )
+
+    @property
+    def draft_hash(self) -> str:
+        content = [
+            "inicial-v2",
+            self.tenant,
+            self.user,
+            self.court,
+            thaw_json(self.request),
+            [[ref.sha256, ref.size_bytes, ref.pages] if ref else None for ref in self.artifacts],
+        ]
+        return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
+
+
+FilingSpec = FilingDraft | FilingRequestSnapshot | InitialFilingDraft
 
 
 class FilingCapabilities(_FilingModel):

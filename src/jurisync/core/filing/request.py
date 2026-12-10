@@ -21,6 +21,7 @@ refuses, with the reason, what a partial field does not cover.
 """
 
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Sequence, Set
@@ -30,7 +31,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from jurisync.core.filing.catalog import MAX_GUIDE_OPTIONS, READ_ONLY, ROLE_FIELDS, CatalogField, PortalCatalog
 
@@ -45,7 +46,7 @@ DEFAULT_OPTION_AGE_DAYS = 30
 class Party(BaseModel):
     """A party: ``polo``, its ``endereco`` and ``representantes``; any other key is a ``parte.*`` field."""
 
-    model_config = ConfigDict(extra="allow", strict=True, frozen=True)
+    model_config = ConfigDict(extra="allow", strict=True, frozen=True, hide_input_in_errors=True)
 
     polo: Literal["ativo", "passivo", "outros"]
     endereco: dict[str, Any] | None = None
@@ -59,7 +60,7 @@ class Document(BaseModel):
     """A document: its PDF (``arquivo``) and whether it is the petition (``principal``); any other key is a
     ``documento.*`` field."""
 
-    model_config = ConfigDict(extra="allow", strict=True, frozen=True)
+    model_config = ConfigDict(extra="allow", strict=True, frozen=True, hide_input_in_errors=True)
 
     arquivo: str = Field(default="", min_length=1)
     principal: bool = False
@@ -72,12 +73,39 @@ class FilingRequest(BaseModel):
     """The generic request of an initial filing; its fields are checked against the portal's catalog
     (``check_request``), never against a fixed list here."""
 
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
     portal: str = Field(min_length=1)
     processo: dict[str, Any] = Field(default_factory=dict)
     partes: list[Party] = Field(min_length=1)
     documentos: list[Document] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _json_values(self) -> "FilingRequest":
+        _check_json(self.processo)
+        for party in self.partes:
+            _check_json(party.fields())
+            _check_json(party.endereco)
+            _check_json(party.representantes)
+        for document in self.documentos:
+            _check_json(document.fields())
+        return self
+
+
+def _check_json(value: Any) -> None:
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float) and math.isfinite(value):
+        return
+    if isinstance(value, list):
+        for item in value:
+            _check_json(item)
+        return
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        for item in value.values():
+            _check_json(item)
+        return
+    raise ValueError("os campos do pedido aceitam somente valores JSON finitos")
 
 
 def parse_request(data: Any) -> FilingRequest:

@@ -543,3 +543,49 @@ def test_segredo_de_justica_is_filled_and_read_back_by_the_generic_simple_field_
     assert draft.secret == "true" and step.read(ref, html, flags=flags).matches(wanted)
     changes, _ = step.ensure(ref, wanted)
     assert changes["flagsSaved"] is False
+
+
+def test_runner_resumes_a_verified_v1_snapshot_after_reopening_db(server, artifacts, tmp_path):
+    from jurisync.core.filing import LocalFilingStore
+
+    path = tmp_path / "runner.sqlite"
+    spec = make_spec(artifacts)
+    server.refuse_bytes = {"Laudo"}
+    with LocalFilingStore(path) as store:
+        runner = runner_for(store, adapter_for(server, artifacts))
+        failed = run_to_end(runner, spec)
+        assert failed.state == "preparing_failed" and failed.remote_draft_id
+        assert runner.shutdown()
+    assert server.created == 1
+    server.refuse_bytes.clear()
+    with LocalFilingStore(path) as store:
+        assert store.spec(spec.tenant, failed.job_id).draft_hash == spec.draft_hash
+        runner = runner_for(store, adapter_for(server, artifacts))
+        ready = resume(runner, spec, failed.job_id)
+        assert ready.state == "ready" and ready.remote_draft_id == failed.remote_draft_id
+        assert server.created == 1
+        assert sum(doc["type"] == "Petição inicial" for doc in server.drafts[ready.remote_draft_id].documents) == 1
+        assert runner.delete(spec.tenant, ready.job_id).state == "deleted"
+        assert runner.shutdown()
+
+
+def test_runner_prepares_from_a_versioned_request(server, artifacts, store, run_dir):
+    from pathlib import Path
+
+    from jurisync.core.filing import FilingRequestSnapshot
+    from tests.connectors.pje.filing_support import stored
+
+    request = json.loads((run_dir / "pedido.json").read_text(encoding="utf-8"))
+    refs = tuple(
+        stored(artifacts, path.name, path.read_bytes())
+        for doc in request["documentos"]
+        if (path := Path(doc["arquivo"]))
+    )
+    spec = FilingRequestSnapshot(tenant=TENANT, user="lawyer-1", court="TRF5", request=request, artifacts=refs)
+    adapter = adapter_for(server, artifacts)
+    assert adapter.plan(spec).seal == spec.draft_hash
+    runner = runner_for(store, adapter)
+    status = run_to_end(runner, spec)
+    assert status.state == "ready" and server.created == 1
+    assert status.next_action.action == "manual_protocol_in_portal"
+    assert runner.shutdown()

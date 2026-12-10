@@ -336,3 +336,22 @@ def test_what_the_flow_does_not_fill_is_refused_never_dropped(files, change):
         spec = spec.model_copy(update={"parties": (author, *spec.parties[1:])})
     with pytest.raises(InputError):
         plan_from_spec(spec)
+
+
+def test_kz_adapter_prepares_a_request_snapshot(files):
+    from pathlib import Path
+
+    from jurisync.connectors.pje.kz_filing.run import KzArtifacts, KzStoredArtifacts
+    from jurisync.core.filing import FilingRequestSnapshot
+
+    tenant = "office-test"
+    request = json.loads(Path(write_request(files)).read_text(encoding="utf-8"))
+    local = KzArtifacts(files / "artifacts", tenant)
+    refs = tuple(local.put(files / item["arquivo"]) for item in request["documentos"])
+    spec = FilingRequestSnapshot(request=request, artifacts=refs, tenant=tenant, user="lawyer-test", court="TRT5")
+    portal = FakeKz()
+    adapter = KzFilingAdapter(KzFilingApi(portal.session(), "trt5-1g"), KzStoredArtifacts(local.store))
+    context = Context()
+    adapter.prepare(spec, context)
+    assert context.remote == str(DRAFT_ID)
+    assert context.done["verify"] == f"kz2:{spec.draft_hash[:24]}"
