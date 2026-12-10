@@ -10,6 +10,99 @@ Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial c
 qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
 revisa e protocola.
 
+## Formato do pedido
+
+O pedido é um JSON com `portal`, `processo` (objeto), `partes` (lista) e `documentos` (lista). Cada chave usa
+o id da tabela sem o prefixo:
+
+- `processo.k` é a chave `k` de `processo`;
+- `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`
+  em cada item de `representantes` (lista) da parte;
+- `documento.k` é a chave `k` de cada item de `documentos`.
+
+Chaves estruturais, sem id próprio na tabela:
+
+- `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo (`ativo`: `parte.papel_polo_ativo`, `passivo`: `parte.papel_polo_passivo`, `outros`: `parte.papel_outros`).
+- `nome` da parte e do representante: o nome que o portal deve mostrar (vem do cadastro do portal; o
+  Jurisync confere, não digita).
+- `cnpj` de um órgão público (`orgao_publico: true`): o CNPJ da linha que a busca do órgão deve achar.
+- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.
+
+Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:
+
+| Tipo | Valor |
+|---|---|
+| choice | texto com uma das opções do portal (acentos e maiúsculas não importam) |
+| multi_choice | lista de textos, cada um uma das opções do portal |
+| boolean | `true` ou `false` |
+| text | texto |
+| long_text | texto (pode ter várias linhas) |
+| date | texto `"AAAA-MM-DD"` |
+| money | texto em reais, `"1.234,56"` |
+| cpf | texto com 11 dígitos, pontuação opcional (`"123.456.789-09"`) |
+| cnpj | texto com 14 dígitos, pontuação opcional (`"11.222.333/0001-00"`) |
+| cep | texto com 8 dígitos, hífen opcional (`"00000-000"`) |
+| lookup | texto da busca no portal; numa lista (assuntos), objetos com `codigo`, `busca` e `nome` |
+| file | caminho do PDF, relativo à pasta do pedido |
+
+Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais têm o limite dito na tabela):
+
+```json
+{
+  "portal": "trf1-1g",
+  "processo": {
+    "materia": "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO",
+    "jurisdicao": "<uma das opções do portal>",
+    "classe": "<uma das opções do portal>",
+    "assuntos": [
+      {
+        "codigo": "00000",
+        "busca": "texto da busca",
+        "nome": "NOME QUE O PORTAL MOSTRA"
+      }
+    ],
+    "justica_gratuita": false,
+    "tutela_liminar": false,
+    "valor_causa": "1.000,00",
+    "segredo_justica": false,
+    "prioridades": [
+      "Art. 1048, II, do CPC (ECA)"
+    ],
+    "juizo_100_digital": false
+  },
+  "partes": [
+    {
+      "polo": "ativo",
+      "papel": "AUTOR",
+      "tipo_pessoa": "Física",
+      "cpf": "123.456.789-09",
+      "nome": "NOME FICTÍCIO DA PARTE",
+      "endereco": {
+        "cep": "00000-000",
+        "numero": "100"
+      },
+      "representantes": [
+        {
+          "tipo": "ADVOGADO",
+          "cpf": "123.456.789-09",
+          "oab_numero": "00000",
+          "oab_uf": "AC",
+          "nome": "NOME FICTÍCIO DO ADVOGADO"
+        }
+      ]
+    }
+  ],
+  "documentos": [
+    {
+      "arquivo": "peticao.pdf",
+      "principal": true,
+      "tipo": "<uma das opções do portal>",
+      "descricao": "Petição inicial"
+    }
+  ]
+}
+```
+
 ## Processo
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |

@@ -604,6 +604,23 @@ def _write_stage(
         )
 
 
+def prepare_cli() -> None:
+    """A command line's setup before a stage: the local ``.env``, plain log lines and the request log."""
+    load_env_file(os.environ.get("JURISYNC_ENV_FILE") or REPO_ROOT / ".env")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    enable_request_logging()
+
+
+def cli_error(parser: argparse.ArgumentParser, error: Exception) -> None:
+    """End a command line on a stage's error: a typed one rendered by the core (code, text, next step), any other
+    ``ValueError`` as a usage error."""
+    if isinstance(error, JurisyncError):
+        problem = errors.describe(error)
+        assert problem is not None  # a typed error always describes itself
+        parser.exit(1, errors.render("PJe draft", problem, sanitize_diagnostics) + "\n")
+    parser.error(str(error))
+
+
 def main() -> None:
     load_env_file(os.environ.get("JURISYNC_ENV_FILE") or REPO_ROOT / ".env")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
@@ -673,11 +690,13 @@ __all__ = [
     "STAGES",
     "WRITE_PORTALS",
     "WRITE_STAGES",
+    "cli_error",
     "draft_portal",
     "fresh_opener",
     "main",
     "new_login",
     "preflight",
+    "prepare_cli",
     "run_stage",
     "search_pending",
 ]

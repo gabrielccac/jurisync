@@ -215,6 +215,13 @@ ChatGPT chat needs a separate local plugin connection to use these tools.
 
 ## Payload
 
+The agent no longer needs to write this payload by hand: it writes the portal's generic request (`pedido`, keyed by
+the catalog ids, shape and example in `docs/protocolo/guias/<portal>.md`, section "Formato do pedido") and
+`python -m jurisync.connectors.pje.filing.generic validate --request pedido.json` checks it against the portal's
+catalog and what the engine covers, without any login. `create-fill --request pedido.json --run DIR` and
+`verify --request pedido.json --run DIR` write `DIR/payload.json` (this format) and run the stages `create-fill` and
+`status-check` with `DIR/checkpoint.json`.
+
 The current working mock payload is private at
 `~/.local/share/jurisync/pje-draft-payload.json`. Its shape is:
 

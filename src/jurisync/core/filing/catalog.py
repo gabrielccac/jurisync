@@ -11,8 +11,10 @@ the office's own skill, which builds the request from this catalog.
 generated, never edited by hand, so it cannot drift from the catalog.
 """
 
+import json
+import unicodedata
 from collections.abc import Iterable
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -60,6 +62,8 @@ SCOPE_TITLES: dict[str, str] = {
     "representante": "Representantes (advogados e outros)",
     "documento": "Documentos",
 }
+# The field of a party's ``papel`` in the request, by its pole.
+ROLE_FIELDS = {"ativo": "parte.papel_polo_ativo", "passivo": "parte.papel_polo_passivo", "outros": "parte.papel_outros"}
 STATUS_TEXT = {"preenche": "preenche e confere", "parcial": "parcial", "pendente": "ainda não"}
 MAX_GUIDE_OPTIONS = 40
 
@@ -156,6 +160,143 @@ def _rows(fields: Iterable[CatalogField]) -> list[str]:
     return rows
 
 
+KIND_FORMATS: dict[str, str] = {
+    "choice": "texto com uma das opções do portal (acentos e maiúsculas não importam)",
+    "multi_choice": "lista de textos, cada um uma das opções do portal",
+    "boolean": "`true` ou `false`",
+    "text": "texto",
+    "long_text": "texto (pode ter várias linhas)",
+    "date": 'texto `"AAAA-MM-DD"`',
+    "money": 'texto em reais, `"1.234,56"`',
+    "cpf": 'texto com 11 dígitos, pontuação opcional (`"123.456.789-09"`)',
+    "cnpj": 'texto com 14 dígitos, pontuação opcional (`"11.222.333/0001-00"`)',
+    "cep": 'texto com 8 dígitos, hífen opcional (`"00000-000"`)',
+    "lookup": "texto da busca no portal; numa lista (assuntos), objetos com `codigo`, `busca` e `nome`",
+    "file": "caminho do PDF, relativo à pasta do pedido",
+}
+# The fields the guide's example shows, when the portal has them and the Jurisync fills them.
+EXAMPLE_FIELDS = {
+    "parte": ("tipo_pessoa", "cpf"),
+    "parte.endereco": ("cep", "numero"),
+    "representante": ("tipo", "cpf", "oab_numero", "oab_uf"),
+    "documento": ("tipo", "descricao"),
+}
+EXAMPLE_TEXT = {
+    "parte.endereco.numero": "100",
+    "representante.oab_numero": "00000",
+    "documento.descricao": "Petição inicial",
+}
+EXAMPLE_SAMPLES: dict[str, Any] = {
+    "boolean": False,
+    "money": "1.000,00",
+    "date": "2000-01-01",
+    "cpf": "123.456.789-09",
+    "cnpj": "11.222.333/0001-00",
+    "cep": "00000-000",
+    "file": "peticao.pdf",
+}
+
+
+def _plain(text: str) -> str:
+    """The text without accents or case."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").casefold()
+
+
+def _example_value(field: CatalogField) -> Any:
+    """A fictitious value of the field's kind (the first option of a choice)."""
+    if field.kind == "lookup":
+        if field.repeated:
+            return [{"codigo": "00000", "busca": "texto da busca", "nome": "NOME QUE O PORTAL MOSTRA"}]
+        return "texto da busca"
+    if field.kind in ("choice", "multi_choice"):
+        # A partial field's notes say what the Jurisync covers: the example takes an option they name.
+        notes = _plain(field.notes)
+        covered = [option for option in field.options if field.status == "parcial" and _plain(option) in notes]
+        option = (covered or list(field.options) or ["<uma das opções do portal>"])[0]
+        return [option] if field.kind == "multi_choice" else option
+    return EXAMPLE_SAMPLES.get(field.kind, EXAMPLE_TEXT.get(field.id, "texto"))
+
+
+def _usable(catalog: PortalCatalog, field_id: str) -> CatalogField | None:
+    field = catalog.field(field_id)
+    return field if field is not None and field.status != "pendente" else None
+
+
+def _example_fields(catalog: PortalCatalog, prefix: str, keys: Iterable[str]) -> dict[str, Any]:
+    found = {}
+    for key in keys:
+        field = _usable(catalog, f"{prefix}.{key}")
+        if field is not None:
+            found[key] = _example_value(field)
+    return found
+
+
+def example_request(catalog: PortalCatalog) -> dict[str, Any]:
+    """A short fictitious request of the portal, made of its own fields the Jurisync fills."""
+    processo = {
+        field.id.split(".", 1)[1]: _example_value(field)
+        for field in catalog.fields
+        if field.scope == "processo" and field.status != "pendente"
+    }
+    polo = catalog.field("parte.polo")
+    party: dict[str, Any] = {"polo": polo.options[0] if polo is not None and polo.options else "ativo"}
+    role = _usable(catalog, ROLE_FIELDS.get(party["polo"], ""))
+    if role is not None:
+        party["papel"] = _example_value(role)
+    party.update(_example_fields(catalog, "parte", EXAMPLE_FIELDS["parte"]))
+    party["nome"] = "NOME FICTÍCIO DA PARTE"
+    address = _example_fields(catalog, "parte.endereco", EXAMPLE_FIELDS["parte.endereco"])
+    if address:
+        party["endereco"] = address
+    representative = _example_fields(catalog, "representante", EXAMPLE_FIELDS["representante"])
+    if representative:
+        party["representantes"] = [{**representative, "nome": "NOME FICTÍCIO DO ADVOGADO"}]
+    request: dict[str, Any] = {"portal": catalog.portal, "processo": processo, "partes": [party]}
+    if catalog.field("documento.arquivo") is not None:
+        document = _example_fields(catalog, "documento", EXAMPLE_FIELDS["documento"])
+        request["documentos"] = [{"arquivo": "peticao.pdf", "principal": True, **document}]
+    return request
+
+
+def _request_format(catalog: PortalCatalog) -> list[str]:
+    order = list(KIND_FORMATS)
+    kinds = sorted({field.kind for field in catalog.fields}, key=order.index)
+    roles = ", ".join(f"`{polo}`: `{field_id}`" for polo, field_id in ROLE_FIELDS.items() if catalog.field(field_id))
+    return [
+        "",
+        "## Formato do pedido",
+        "",
+        "O pedido é um JSON com `portal`, `processo` (objeto), `partes` (lista) e `documentos` (lista). Cada chave usa",
+        "o id da tabela sem o prefixo:",
+        "",
+        "- `processo.k` é a chave `k` de `processo`;",
+        "- `parte.k` é a chave `k` de uma parte; `parte.endereco.k` fica em `endereco` (objeto) e `representante.k`",
+        "  em cada item de `representantes` (lista) da parte;",
+        "- `documento.k` é a chave `k` de cada item de `documentos`.",
+        "",
+        "Chaves estruturais, sem id próprio na tabela:",
+        "",
+        "- `polo` de cada parte (`parte.polo`); o `papel` da parte é o campo do seu polo"
+        + (f" ({roles})." if roles else "."),
+        "- `nome` da parte e do representante: o nome que o portal deve mostrar (vem do cadastro do portal; o",
+        "  Jurisync confere, não digita).",
+        "- `cnpj` de um órgão público (`orgao_publico: true`): o CNPJ da linha que a busca do órgão deve achar.",
+        "- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.",
+        "",
+        'Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:',
+        "",
+        "| Tipo | Valor |",
+        "|---|---|",
+        *(f"| {kind} | {KIND_FORMATS[kind]} |" for kind in kinds),
+        "",
+        "Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais têm o limite dito na tabela):",
+        "",
+        "```json",
+        json.dumps(example_request(catalog), ensure_ascii=False, indent=2),
+        "```",
+    ]
+
+
 def render_guide(catalog: PortalCatalog) -> str:
     """The agent's guide of one portal: every field by scope, with what the Jurisync fills today."""
     counts = catalog.coverage()
@@ -174,6 +315,7 @@ def render_guide(catalog: PortalCatalog) -> str:
         'Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de',
         "qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado",
         "revisa e protocola.",
+        *_request_format(catalog),
     ]
     for scope, title in SCOPE_TITLES.items():
         fields = [field for field in catalog.fields if field.scope == scope]
@@ -182,4 +324,14 @@ def render_guide(catalog: PortalCatalog) -> str:
     return "\n".join(lines) + "\n"
 
 
-__all__ = ["CatalogField", "FieldKind", "PortalCatalog", "Scope", "Status", "render_guide"]
+__all__ = [
+    "KIND_FORMATS",
+    "ROLE_FIELDS",
+    "CatalogField",
+    "FieldKind",
+    "PortalCatalog",
+    "Scope",
+    "Status",
+    "example_request",
+    "render_guide",
+]
