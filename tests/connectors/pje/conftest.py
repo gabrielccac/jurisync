@@ -139,3 +139,18 @@ def run_dir(tmp_path, monkeypatch):
         (tmp_path / name).write_bytes(pdf(name))
     (run / "pedido.json").write_text(json.dumps(jsf_request(legacy_run_payload(run))), encoding="utf-8")
     return run
+
+
+@pytest.fixture(autouse=True)
+def fake_snapshot_catalog(monkeypatch):
+    from jurisync.connectors.pje.filing import adapter, projection
+
+    def catalog(portal):
+        found = projection.catalog_of("trf5-1g" if portal == "trf9-1g" else portal)
+        fields = tuple(
+            field if field.id == "processo.prioridades" else field.model_copy(update={"observed_options": None})
+            for field in found.fields
+        )
+        return found.model_copy(update={"portal": portal, "fields": fields, "checks_tpu_subjects": False})
+
+    monkeypatch.setattr(adapter, "catalog_of", catalog)

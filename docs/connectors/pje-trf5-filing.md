@@ -14,8 +14,7 @@ Advbox preparation command, Jev review, and private case-facts format.
 src/jurisync/connectors/pje/filing/
   transport.py        PjeTransport: one Portal's draft pages (no fixed host or /pje/ route), ViewState of the last
                       answer on every postback, expired session -> SessionExpired, read-only mode, bound-draft guard
-  plan.py             DraftPlan: what the draft must hold, from the core's InitialFilingDraft (from_spec) or a local
-                      pedido (projection.plan_from_request); per-phase fingerprints (the classification included)
+  plan.py             DraftPlan: typed draft data and phase fingerprints. projection.py reads a catalog-guided request.
   manifest.py         the immutable document manifest (sha256, size, pages, order, type, volume) and its matching
   parsing.py          pure readers of the pages (grids, poles, priorities, Não Protocolados columns)
   classification.py subjects.py parties.py author.py characteristics.py documents.py pending.py
@@ -222,7 +221,7 @@ ChatGPT chat needs a separate local plugin connection to use these tools.
 Use o [guia do catálogo TRF5 1G](../protocolo/guias/trf5-1g.md) para montar `pedido.json`.
 A validação offline confere os campos e tipos antes do login. Para preparar e reler um rascunho, passe
 `--request pedido.json --run DIR` a `filing.generic create-fill` e `filing.generic verify`. O pedido
-gravado em `DIR/pedido.json` referencia os PDFs em relação à origem do pedido. O checkpoint registra os anexos
+gravado por `create-fill` em `DIR/pedido.json` referencia os PDFs em relação à origem do pedido. O checkpoint registra os anexos
 fixados e cada fase concluída.
 
 Para converter uma pasta de execução do formato anterior, use

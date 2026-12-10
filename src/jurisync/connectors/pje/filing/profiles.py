@@ -5,7 +5,7 @@ the PDF limit, the capacity of Não Protocolados, how supporting descriptions ar
 Dados iniciais. An observed catalog can describe a portal while preparation remains disabled.
 
 A portal without a profile is refused before any request (``profile_for`` raises ``NotSupported``): there is no
-default profile and no fallback to TRF5's values. The rules on parties, roles and areas (``plan.from_spec``) stay the
+default profile and no fallback to TRF5's values. The rules on parties, roles and areas of a legacy snapshot stay the
 TRF5 ones for every profile until another portal is captured.
 
 TRF5 1G (live runs, 12/2026): PDFs of up to 10 MB; 20 rows per Não Protocolados page; a supporting document's

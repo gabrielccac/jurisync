@@ -45,18 +45,19 @@ from jurisync.core.filing.models import (
     EventStatus,
     FilingDraft,
     FilingEvent,
+    FilingInput,
     FilingIssue,
     FilingItemCount,
     FilingNeedsHuman,
     FilingRequestSnapshot,
     FilingSnapshotMismatch,
-    FilingSpec,
     Fingerprint,
-    InitialFilingDraft,
+    LegacyFilingSnapshot,
     Owner,
     PreparationCancelled,
     RemoteDraftId,
     Slug,
+    StoredFilingInput,
 )
 
 Clock = Callable[[], float]
@@ -581,8 +582,10 @@ class LocalFilingStore:
 
     # Jobs and snapshots
 
-    def create_or_get_job(self, spec: FilingSpec, *, idempotency_key: str, clock: Clock | None = None) -> FilingJob:
+    def create_or_get_job(self, spec: FilingInput, *, idempotency_key: str, clock: Clock | None = None) -> FilingJob:
         """Queue the spec once per office and key. Reusing a key for other content, portal or kind is refused."""
+        if not isinstance(spec, (FilingDraft, FilingRequestSnapshot)):
+            raise InputError("Use um snapshot de pedido para criar um protocolo inicial.")
         if not idempotency_key:
             raise InputError("Informe a chave de idempotência.")
         key = hashlib.sha256(f"{spec.tenant}:{idempotency_key}".encode()).hexdigest()
@@ -636,7 +639,7 @@ class LocalFilingStore:
         return job
 
     @staticmethod
-    def _spec(db: sqlite3.Connection, tenant: str, job_id: str) -> FilingSpec:
+    def _spec(db: sqlite3.Connection, tenant: str, job_id: str) -> StoredFilingInput:
         """The snapshot, refused unless it still hashes to the job's draft hash."""
         row = db.execute(
             "select s.payload_json, j.kind, j.draft_hash, j.user, j.portal from filing_snapshots s join filing_jobs j on j.id = s.job_id "
@@ -653,22 +656,18 @@ class LocalFilingStore:
                 spec = (
                     FilingRequestSnapshot.model_validate_json(row["payload_json"])
                     if "version" in data
-                    else InitialFilingDraft.model_validate_json(row["payload_json"])
+                    else LegacyFilingSnapshot(data=data)
                 )
             else:
                 spec = FilingDraft.model_validate_json(row["payload_json"])
-        except (ValueError, TypeError):
+            found = (spec.draft_hash, spec.tenant, actor_ref(tenant, spec.user), spec.portal)
+        except (KeyError, ValueError, TypeError):
             raise FilingSnapshotMismatch("Não foi possível ler o snapshot salvo do protocolo.") from None
-        if (spec.draft_hash, spec.tenant, actor_ref(tenant, spec.user), spec.portal) != (
-            row["draft_hash"],
-            tenant,
-            row["user"],
-            row["portal"],
-        ):
+        if found != (row["draft_hash"], tenant, row["user"], row["portal"]):
             raise FilingSnapshotMismatch("O conteúdo salvo do protocolo não confere com o revisado.")
         return spec
 
-    def spec(self, tenant: str, job_id: str) -> FilingSpec:
+    def spec(self, tenant: str, job_id: str) -> StoredFilingInput:
         with self._lock:
             return self._spec(self._db, tenant, job_id)
 

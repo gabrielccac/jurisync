@@ -23,18 +23,19 @@ from jurisync.core.errors import JurisyncError, NotSupported
 from jurisync.core.filing.models import (
     AsyncPreparationAdapter,
     EventStatus,
+    FilingInput,
     FilingIssue,
     FilingItemCount,
     FilingMode,
     FilingNeedsHuman,
     FilingProgress,
     FilingRejected,
-    FilingSpec,
     FilingState,
     FilingStatusSnapshot,
     NextAction,
     PreparationCancelled,
     RemoteDraftDeleter,
+    StoredFilingInput,
 )
 from jurisync.core.filing.store import (
     Clock,
@@ -283,7 +284,7 @@ class FilingRunner:
             log.warning("filing job %s recovered as %s", job_id, state)
         return recovered
 
-    def enqueue(self, spec: FilingSpec, *, idempotency_key: str, start: bool = True) -> FilingStatusSnapshot:
+    def enqueue(self, spec: FilingInput, *, idempotency_key: str, start: bool = True) -> FilingStatusSnapshot:
         """Queue the spec (idempotent per key) and, unless told otherwise, start preparing it."""
         adapter = self._adapter(spec.portal)
         if spec.kind not in adapter.capabilities.kinds:
@@ -330,7 +331,9 @@ class FilingRunner:
         with self._lock:
             self._runs.pop(token, None)
 
-    def _work(self, job: FilingJob, adapter: AsyncPreparationAdapter, spec: FilingSpec, done: threading.Event) -> None:
+    def _work(
+        self, job: FilingJob, adapter: AsyncPreparationAdapter, spec: StoredFilingInput, done: threading.Event
+    ) -> None:
         tenant, job_id = job.tenant, job.id
         lost, beat_stop = threading.Event(), threading.Event()
         context = _JobContext(self._store, job, self._stopping, lost, self._lease_seconds, self._clock)
@@ -421,7 +424,7 @@ class FilingRunner:
             done.set()
 
     def _remove_remote(
-        self, adapter: RemoteDraftDeleter, spec: FilingSpec, tenant: str, job_id: str, token: str, remote: str
+        self, adapter: RemoteDraftDeleter, spec: StoredFilingInput, tenant: str, job_id: str, token: str, remote: str
     ) -> None:
         try:
             adapter.delete_remote_draft(spec, remote)

@@ -6,7 +6,6 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import filing
-from jurisync.connectors.pje.filing import validate_fill_payload
 from jurisync.connectors.pje.filing.names import normalized_stem, same_stored_name, upload_name_of
 from jurisync.connectors.pje.filing.parsing import (
     associated_codes,
@@ -30,15 +29,6 @@ FIXTURES = Path(__file__).parent / "fixtures" / "filing_trf5"
 
 def fixture(name):
     return (FIXTURES / name).read_text(encoding="utf-8")
-
-
-PAYLOAD = {
-    "portal": "trf5-1g",
-    "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
-    "subject": {"search": "test", "code": "1", "name": "TEST"},
-    "authorCpf": "12345678909",
-    "author": {"name": "EXAMPLE"},
-}
 
 
 class ReaderTests(unittest.TestCase):
@@ -154,28 +144,6 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(claim_text(500_000), "5.000,00")
         self.assertEqual(claim_text(123_456_789), "1.234.567,89")
         self.assertEqual(claim_text(7), "0,07")
-
-
-class PayloadTests(unittest.TestCase):
-    def test_optional_parties_do_not_require_customer_defaults(self):
-        validate_fill_payload(PAYLOAD)
-        plan = filing.plan_from_payload(PAYLOAD, tenant="office-test")
-        self.assertEqual(plan.phases, ("create_draft", "subjects", "parties", "verify"))
-        self.assertEqual((plan.attorneys, plan.bodies, plan.documents), ((), (), None))
-
-    def test_document_path_is_checked_before_login_or_creation(self):
-        payload = {**PAYLOAD, "documents": {"main": {"path": "/missing/petition.docx"}}}
-        with self.assertRaisesRegex(ValueError, "existing PDF"):
-            validate_fill_payload(payload)
-
-    def test_the_portal_must_have_a_jsf_draft_flow(self):
-        for key in ("nowhere", "trf5-legacy"):
-            with self.assertRaises(ValueError):
-                validate_fill_payload({**PAYLOAD, "portal": key})
-        # A JSF portal with no filing profile is refused too (never run with TRF5's values).
-        with self.assertRaisesRegex(ValueError, "perfil de protocolo"):
-            validate_fill_payload({**PAYLOAD, "portal": "trf3-1g"})
-        validate_fill_payload(PAYLOAD)
 
 
 class UploadNameTests(unittest.TestCase):

@@ -1,19 +1,4 @@
-"""What a PJe draft must hold, read once from the reviewed spec (or a local run's payload) and validated before login.
-
-``DraftPlan`` is the one input of the draft steps. The core's ``InitialFilingDraft`` maps onto it (``from_spec``): the
-active PF party is the author, its representatives the attorneys, passive and other public bodies the bodies to
-associate, ``attributes`` the characteristics and ``routing`` the PJe block below. A local run's ``payload.json``
-maps onto the same plan (``payload.plan_from_payload``), so both run the same steps.
-
-``routing`` for PJe::
-
-    {"classification": {"area": "...", "jurisdiction": "...", "judicialClass": "..."},
-     "subjects": [{"search": "...", "code": "11946", "name": "..."}],
-     "publicBodySearch": {"<CNPJ digits>": "<name text PJe's lookup searches>"}}
-
-Each phase's fingerprint covers the slice of the plan it works from (the classification included), so a resumed run
-skips a phase only when that slice is unchanged.
-"""
+"""Plano tipado das etapas JSF e fingerprints que permitem retomar o mesmo rascunho."""
 
 import hashlib
 import json
@@ -29,8 +14,8 @@ from jurisync import portals
 from jurisync.connectors.pje.filing.profiles import TRF5_1G, PjeFilingProfile, profile_for
 from jurisync.core import cnj
 from jurisync.core.errors import InputError, NotSupported
-from jurisync.core.filing import ArtifactRef, FilingSpec, InitialFilingDraft
-from jurisync.core.filing.models import thaw_json
+from jurisync.core.filing import ArtifactRef
+from jurisync.core.filing.models import LegacyFilingSnapshot, thaw_json
 
 PHASES = ("create_draft", "subjects", "parties", "characteristics", "documents", "verify")
 FINGERPRINT_VERSION = "pje-draft-v2"
@@ -273,13 +258,6 @@ def _cpf(value: str) -> str:
     return found
 
 
-def _routing(spec: InitialFilingDraft) -> Routing:
-    try:
-        return Routing.model_validate(thaw_json(spec.routing), strict=False)
-    except ValidationError:
-        raise InputError("O bloco de distribuição do PJe (routing) é inválido.") from None
-
-
 def _profile(portal_key: str, profile: PjeFilingProfile | None) -> PjeFilingProfile:
     """The spec portal's profile: ``profile`` when the caller holds one (an adapter, for its own portal), else the
     registered one of a wired JSF PJe portal; anything else is refused before login."""
@@ -298,73 +276,74 @@ def _profile(portal_key: str, profile: PjeFilingProfile | None) -> PjeFilingProf
     return profile_for(portal_key)
 
 
-def from_spec(spec: FilingSpec, *, profile: PjeFilingProfile | None = None) -> DraftPlan:
-    """The plan of an initial filing; anything PJe's draft flow cannot hold is refused before login, a portal without
-    a filing profile (``profiles.profile_for``) among it. The parties, roles and areas allowed stay TRF5's."""
-    if not isinstance(spec, InitialFilingDraft):
-        raise NotSupported("No PJe o Jurisync só prepara rascunhos de petição inicial.")
+def plan_from_legacy_snapshot(spec: LegacyFilingSnapshot, *, profile: PjeFilingProfile | None = None) -> DraftPlan:
+    """Mantém a distribuição e os fingerprints de um job persistido antes da troca de formato."""
+    data = thaw_json(spec.data)
     profile = _profile(spec.portal, profile)
-    routing = _routing(spec)
+    try:
+        routing = Routing.model_validate(data["routing"], strict=False)
+    except ValidationError:
+        raise InputError("O bloco de distribuição salvo do PJe é inválido.") from None
     if routing.classification.reference_process is not None and profile.reference_control is None:
         raise InputError("processo.processo_referencia: este portal não atende o campo.")
-    active = [party for party in spec.parties if party.pole == "active"]
-    if len(active) != 1 or active[0].person_type != "PF":
+    active = [party for party in data["parties"] if party["pole"] == "active"]
+    if len(active) != 1 or active[0]["person_type"] != "PF":
         raise NotSupported("O rascunho do PJe aceita um único autor pessoa física por enquanto.")
     first = active[0]
-    if normalized_role(first.role) not in AUTHOR_ROLES | profile.additional_active_roles:
+    if normalized_role(first["role"]) not in AUTHOR_ROLES | profile.additional_active_roles:
         raise NotSupported("O papel da parte ativa não é atendido pelo perfil de rascunho do PJe.")
-    address = first.address
+    address = first["address"]
     author = Author(
-        name=first.name,
-        tax_id=_cpf(first.tax_id),
-        address=Address(cep_text(address.cep), address.numero.strip(), address.complemento)
+        name=first["name"],
+        tax_id=_cpf(first["tax_id"]),
+        address=Address(cep_text(address["cep"]), address["numero"].strip(), address["complemento"])
         if address is not None
         else None,
-        role=first.role.strip().upper(),
+        role=first["role"].strip().upper(),
     )
     attorneys = tuple(
-        Attorney(rep.name, _cpf(rep.cpf), digits(rep.oab_number), rep.oab_state.strip().upper())
-        for rep in first.representatives
+        Attorney(rep["name"], _cpf(rep["cpf"]), digits(rep["oab_number"]), rep["oab_state"].strip().upper())
+        for rep in first["representatives"]
     )
     bodies = []
-    for party in spec.parties:
-        if party.pole == "active":
+    for party in data["parties"]:
+        if party["pole"] == "active":
             continue
-        cnpj = digits(party.tax_id)
-        if party.person_type != "public_body" or len(cnpj) != 14:
+        cnpj = digits(party["tax_id"])
+        if party["person_type"] != "public_body" or len(cnpj) != 14:
             raise NotSupported("O rascunho do PJe só associa órgãos públicos aos outros polos por enquanto.")
-        if party.representatives or party.address is not None:
+        if party["representatives"] or party["address"] is not None:
             raise NotSupported("O rascunho do PJe ainda não associa representantes nem endereço de órgão público.")
-        if (
-            party.pole == "passive"
-            and normalized_role(party.role) not in PASSIVE_ROLES | profile.additional_passive_roles
-        ):
-            raise NotSupported(
-                "O papel do órgão público no polo passivo não é atendido pelo perfil de rascunho do PJe."
-            )
+        passive = party["pole"] == "passive"
+        role = party["role"]
+        if passive and normalized_role(role) not in PASSIVE_ROLES | profile.additional_passive_roles:
+            raise NotSupported("O papel do órgão público não é atendido pelo perfil de rascunho do PJe.")
         search = routing.public_body_search.get(cnpj)
         if search is None:
-            raise InputError("Informe em routing.publicBodySearch o texto de busca de cada órgão público.")
-        if party.pole == "passive":
-            bodies.append(PublicBody(party.name, cnpj, search, None, party.role.strip().upper()))
-        else:
-            bodies.append(PublicBody(party.name, cnpj, search, party.role))
-    attributes = spec.attributes
-    if attributes.claim_value_cents is None:
+            raise InputError("O snapshot salvo precisa ter o texto de busca de cada órgão público.")
+        bodies.append(
+            PublicBody(party["name"], cnpj, search, None, role.strip().upper())
+            if passive
+            else PublicBody(party["name"], cnpj, search, role)
+        )
+    attrs = data["attributes"]
+    if attrs["claim_value_cents"] is None:
         raise InputError("O valor da causa é obrigatório no rascunho do PJe.")
     characteristics = Characteristics(
-        claim_text(attributes.claim_value_cents),
-        attributes.legal_aid,
-        attributes.injunction,
-        tuple(dict.fromkeys(attributes.priorities)),
-        (("processo.segredo_justica", True),) if attributes.secrecy_level else (),
+        claim_text(attrs["claim_value_cents"]),
+        attrs["legal_aid"],
+        attrs["injunction"],
+        tuple(dict.fromkeys(attrs["priorities"])),
+        (("processo.segredo_justica", True),) if attrs["secrecy_level"] else (),
     )
-    ordered = sorted(spec.documents, key=lambda item: item.role != "main")
     documents = []
-    for item in ordered:
-        if item.artifact.size_bytes > profile.max_document_bytes:
+    for item in sorted(data["documents"], key=lambda doc: doc["role"] != "main"):
+        artifact = ArtifactRef.model_validate(item["artifact"])
+        if artifact.size_bytes > profile.max_document_bytes:
             raise InputError(f"Cada PDF do PJe pode ter até {profile.size_text}.")
-        documents.append(DocumentSpec(item.role, item.doc_type, item.description, item.volume or "", item.artifact))
+        documents.append(
+            DocumentSpec(item["role"], item["doc_type"], item["description"], item["volume"] or "", artifact)
+        )
     return DraftPlan(
         portal=spec.portal,
         classification=routing.classification,

@@ -25,7 +25,7 @@ from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.transport import PjeTransport
 from jurisync.core import certificate, credentials
-from jurisync.core.filing import FilingDocument
+from jurisync.core.filing.models import thaw_json
 from tests.connectors.pje.filing_support import (
     AUTHOR,
     AUTHOR_CPF,
@@ -108,20 +108,17 @@ def test_live_2_the_subjects_of_a_listed_draft_are_read_from_their_tab(server):
 
 def spec_with_description(artifacts, description):
     spec = make_spec(artifacts)
-    documents = list(spec.documents)
-    first = documents[1]
-    documents[1] = FilingDocument(
-        role=first.role, doc_type=first.doc_type, description=description, artifact=first.artifact, volume=first.volume
-    )
-    return spec.model_copy(update={"documents": tuple(documents)})
+    data = thaw_json(spec.request)
+    data["documentos"][1]["descricao"] = description
+    return spec.model_validate({**dict(spec), "request": data})
 
 
-def test_live_3_a_description_other_than_the_file_stem_is_refused_before_any_request(server, artifacts, store):
-    runner = runner_for(store, adapter_for(server, artifacts))
-    failed = run_to_end(runner, spec_with_description(artifacts, "Documento de teste"))
-    assert (failed.state, failed.issue.code) == ("preparing_failed", "invalid_input")
+def test_live_3_a_description_other_than_the_file_stem_is_refused_before_any_request(server, artifacts):
+    from jurisync.core.errors import InputError
+
+    with pytest.raises(InputError, match="nome do arquivo sem"):
+        adapter_for(server, artifacts).plan(spec_with_description(artifacts, "Documento de teste"))
     assert server.requests == [] and server.created == 0
-    runner.shutdown()
 
 
 def test_live_3_the_stored_stem_verifies_even_with_accents_left_out(server, artifacts, store):

@@ -264,9 +264,19 @@ def preflight(
     if checkpoint is not None and checkpoint.get("tenant") not in (None, _tenant()):
         raise InputError("Esta execução pertence a outro escritório; prepare uma nova execução.")
     if stage not in WRITE_STAGES:
-        # The portal the read will log in to, checked as a write's is (draft flow, filing profile): a run pinned to a
-        # portal without a profile is refused here, before the pool is asked for a session of it.
-        return run_portal(checkpoint, request)
+        target = run_portal(checkpoint, request)
+        if request is not None and _request_portal(request) != target:
+            raise InputError("O pedido pertence a outro portal.")
+        if stage == "classification" and request is not None:
+            _request_classification(request, target)
+        if stage in {"pending", "status-check"}:
+            if checkpoint is None or not checkpoint.get("draftId"):
+                raise NotFound("Esta execução ainda não tem rascunho.")
+            plan = _read_plan(request, checkpoint)
+            if plan is None:
+                raise InputError(f"{stage} exige um pedido válido.")
+            check_pins(checkpoint, plan, _tenant(), check_documents=plan.documents is not None)
+        return target
     if request is None:
         raise ValueError("A request is required for this stage")
     portal = _request_portal(request)
@@ -300,6 +310,16 @@ def _request_portal(request: dict) -> str:
         return flow_portal(key)
     except errors.NotSupported as error:
         raise InputError(f"O preparo de rascunhos exige um perfil de protocolo. {error}") from None
+
+
+def _request_classification(request: dict, portal: str | None):
+    process = request.get("processo")
+    if not isinstance(process, dict) or portal is None:
+        raise InputError("Informe processo com matéria, jurisdição e classe no pedido.")
+    classification = classification_from_request(process)
+    if classification.reference_process and profile_for(portal).reference_control is None:
+        raise InputError("processo.processo_referencia: este portal não atende o campo.")
+    return classification
 
 
 def _put_document(store: LocalArtifacts, path: Path, portal: str):
@@ -575,12 +595,18 @@ def run_stage(
     if stage not in STAGES:
         raise ValueError(f"Unknown draft stage: {stage}")
     _portal_option(stage, portal)
-    request = _load(request_path)
     if stage == "status":
         if not checkpoint_path:
             raise ValueError("status requires a checkpoint")
         checkpoint = _read_checkpoint(checkpoint_path) or {}
+        if checkpoint.get("tenant") not in (None, _tenant()):
+            raise InputError("Esta execução pertence a outro escritório.")
+        try:
+            request = _load(request_path)
+        except InputError:
+            request = None
         return run_status(checkpoint_path, _read_plan(request, checkpoint))
+    request = None if stage in RUNLESS_STAGES else _load(request_path)
     if stage == "pending-search":
         if not (name or cpf):
             raise ValueError("pending-search requires a name or CPF")
@@ -599,9 +625,7 @@ def run_stage(
         if request is None:
             raise ValueError("classification requires a request")
         portal = _request_portal(request)
-        classification = classification_from_request(request.get("processo") or {})
-        if classification.reference_process and profile_for(portal).reference_control is None:
-            raise InputError("processo.processo_referencia: este portal não atende o campo.")
+        classification = _request_classification(request, portal)
         adapter = _adapter(portal, _run_sessions(portal, session, sessions), None, fresh_sessions)
         with adapter.transport() as t, translated():
             t.read_only = True
@@ -672,8 +696,7 @@ def _read_stage(
         with adapter.transport() as t, translated():
             pending = PendingStep(t)
             if stage == "pending":
-                if plan is None:
-                    raise ValueError("pending requires the run's request: Não Protocolados is searched by its author")
+                assert plan is not None
                 found = pending.find(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
                 return {"draftId": draft_id, "inNaoProtocolados": found is not None}
             if stage == "subject-options":
@@ -687,8 +710,7 @@ def _read_stage(
                 if draft is None:
                     raise NotFound("The draft was not found in Não Protocolados")
                 return SubjectsStep(t).search(draft, str(search), page)
-            if plan is None:
-                raise ValueError("status-check requires the run's request")
+            assert plan is not None
             # The check reports on the draft: it is opened only by its row in a complete search by its author.
             draft = pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
             if draft is None:

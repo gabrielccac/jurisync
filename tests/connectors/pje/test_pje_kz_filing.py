@@ -8,12 +8,12 @@ import json
 import pytest
 
 from jurisync.connectors.pje.filing.local import CreationAmbiguous
-from jurisync.connectors.pje.kz_filing import KzFilingAdapter, KzFilingApi, plan_from_spec
+from jurisync.connectors.pje.kz_filing import KzFilingAdapter, KzFilingApi
 from jurisync.connectors.pje.kz_filing import run as kz_run
 from jurisync.connectors.pje.kz_filing.api import created_id
+from jurisync.connectors.pje.kz_filing.projection import plan_from_request
 from jurisync.core.errors import InputError
 from jurisync.core.filing import FilingNeedsHuman
-from jurisync.core.filing.models import FilingAddress, FilingRepresentative
 from tests.connectors.pje.filing_support import Context, pdf
 from tests.connectors.pje.kz_filing_fake import AUTHOR, DEFENDANT, DRAFT_ID, LAWYER_ID, FakeKz, Response
 
@@ -199,6 +199,8 @@ def test_verify_reports_what_differs(files):
     kz_run.create_fill(write_request(files), str(files / "run"), login=login_of(portal))
     portal.drafts[DRAFT_ID]["process"]["valorDaCausa"] = 1.0
     portal.drafts[DRAFT_ID]["parties"]["ATIVO"][0]["representantes"] = []
+    (files / "peticao.pdf").unlink()
+    (files / "procuracao.pdf").unlink()
     report = kz_run.verify(write_request(files), str(files / "run"), login=login_of(portal))
     assert report["problems"] == ["advogado", "valor_causa"]
     assert json.loads((files / "run" / "report.json").read_text(encoding="utf-8"))["problems"] == report["problems"]
@@ -272,25 +274,6 @@ def test_options_lists_what_a_payload_needs(files):
     assert portal.writes() == []
 
 
-def test_the_adapter_serves_the_core_protocol(files):
-    from jurisync.connectors.pje.filing.local import LocalArtifacts
-    from jurisync.connectors.pje.kz_filing.plan import spec_from_payload
-
-    local = LocalArtifacts(files / "artifacts", "office-test")
-    spec = spec_from_payload(payload(), files, local.put, tenant="office-test")
-    portal = FakeKz()
-    from jurisync.connectors.pje.filing.adapter import StoredArtifacts
-
-    adapter = KzFilingAdapter(KzFilingApi(portal.session(), "trt5-1g"), StoredArtifacts(local.store))
-    assert adapter.capabilities.modes == ("draft_only",) and adapter.capabilities.supports_draft_delete
-    context = Context()
-    assert adapter.phases(spec)[-1] == "verify"
-    adapter.prepare(spec, context)
-    assert context.remote == str(DRAFT_ID) and context.done["verify"] == plan_from_spec(spec).fingerprint
-    adapter.delete_remote_draft(spec, str(DRAFT_ID))
-    assert portal.drafts == {}
-
-
 @pytest.mark.parametrize(
     ("response", "expected"),
     [
@@ -304,38 +287,30 @@ def test_the_created_id_is_read_from_any_answer_shape(response, expected):
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("group", "change"),
     [
-        {"attributes": {"priorities": ("IDOSO", "Idoso")}},
-        {"attributes": {"secrecy_level": 2}},
-        {"party": {"address": FilingAddress(cep="40020", numero="1")}},
-        {
-            "party": {
-                "representatives": (
-                    FilingRepresentative(
-                        name="Advogada Fictícia", cpf="111.444.777-35", oab_number="12345", oab_state="BA"
-                    ),
-                    FilingRepresentative(
-                        name="Advogado Fictício", cpf="123.456.789-09", oab_number="4321", oab_state="BA"
-                    ),
-                )
-            }
-        },
+        ("processo", {"prioridades": ["IDOSO", "Idoso"]}),
+        ("processo", {"segredo_justica": 2}),
+        ("parte", {"endereco": {"cep": "40020", "numero": "1"}}),
+        (
+            "parte",
+            {
+                "representantes": [
+                    {"nome": "Advogada Fictícia", "cpf": "111.444.777-35", "oab_numero": "12345", "oab_uf": "BA"},
+                    {"nome": "Outra Advogada Fictícia", "cpf": "11144477735", "oab_numero": "4321", "oab_uf": "BA"},
+                ]
+            },
+        ),
     ],
 )
-def test_what_the_flow_does_not_fill_is_refused_never_dropped(files, change):
-    from jurisync.connectors.pje.filing.local import LocalArtifacts
-    from jurisync.connectors.pje.kz_filing.plan import spec_from_payload
+def test_what_the_flow_does_not_fill_is_refused_never_dropped(files, group, change):
+    from pathlib import Path
 
-    local = LocalArtifacts(files / "artifacts", "office-test")
-    spec = spec_from_payload(payload(), files, local.put, tenant="office-test")
-    if "attributes" in change:
-        spec = spec.model_copy(update={"attributes": spec.attributes.model_copy(update=change["attributes"])})
-    else:
-        author = spec.parties[0].model_copy(update=change["party"])
-        spec = spec.model_copy(update={"parties": (author, *spec.parties[1:])})
+    request = json.loads(Path(write_request(files)).read_text(encoding="utf-8"))
+    target = request["processo"] if group == "processo" else request["partes"][0]
+    target.update(change)
     with pytest.raises(InputError):
-        plan_from_spec(spec)
+        plan_from_request(request)
 
 
 def test_kz_adapter_prepares_a_request_snapshot(files):
@@ -352,6 +327,10 @@ def test_kz_adapter_prepares_a_request_snapshot(files):
     portal = FakeKz()
     adapter = KzFilingAdapter(KzFilingApi(portal.session(), "trt5-1g"), KzStoredArtifacts(local.store))
     context = Context()
+    assert adapter.capabilities.modes == ("draft_only",) and adapter.capabilities.supports_draft_delete
+    assert adapter.phases(spec)[-1] == "verify"
     adapter.prepare(spec, context)
     assert context.remote == str(DRAFT_ID)
     assert context.done["verify"] == f"kz2:{spec.draft_hash[:24]}"
+    adapter.delete_remote_draft(spec, str(DRAFT_ID))
+    assert portal.drafts == {}

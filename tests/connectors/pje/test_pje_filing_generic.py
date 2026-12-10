@@ -14,8 +14,8 @@ from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import generic, run
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.catalog import build_catalog
-from jurisync.connectors.pje.filing.payload import validate_fill_payload
 from jurisync.connectors.pje.filing.plan import Author
+from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.core.errors import InputError
 from jurisync.core.filing import request as filing_request
 from jurisync.core.filing.request import check_request
@@ -127,51 +127,25 @@ def test_a_valid_trf5_request_has_no_problem():
     assert generic.request_problems(REQUEST) == []
 
 
-def test_the_payload_is_the_engine_s_and_passes_its_validation(pdfs):
-    payload = generic.to_payload(REQUEST, pdfs)
-    validate_fill_payload(payload)
-    assert payload["classification"] == {
-        "area": "DIREITO ASSISTENCIAL",
-        "jurisdiction": "PE / Petrolina",
-        "judicialClass": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
-    }
-    assert payload["subjects"] == [{"search": "Assistencial", "code": "11946", "name": "Pessoa com Deficiência"}]
-    assert payload["characteristics"] == {
-        "claimValue": "5.000,00",
-        "legalAid": True,
-        "injunction": False,
-        "priority": "Pessoa com deficiência",  # the portal's spelling
-        "flags": {"processo.segredo_justica": False},
-    }
-    assert payload["authorCpf"] == "123.456.789-09"
-    assert payload["author"] == {"name": "MARIA FICTÍCIA DE TESTE", "address": {"cep": "00000-000", "numero": "10"}}
-    assert payload["attorney"] == {
-        "cpf": "111.222.333-00",
-        "name": "ADVOGADA FICTÍCIA",
-        "oabNumber": "12345",
-        "oabState": "PE",
-    }
-    assert payload["passive"] == {"search": "órgão fictício", "cnpj": "11.222.333/0001-00", "name": "ÓRGÃO FICTÍCIO"}
-    assert payload["otherParticipants"] == [
-        {"role": "FISCAL DA LEI", "search": "fiscal fictício", "cnpj": "11.222.333/0002-00", "name": "FISCAL FICTÍCIO"}
-    ]
-    main, supporting = payload["documents"]["main"], payload["documents"]["supporting"]
-    assert main["path"] == str((pdfs / "peticao.pdf").resolve()) and main["type"] == "Petição inicial"
-    assert supporting == [
-        {
-            "path": str((pdfs / "anexos" / "procuracao.pdf").resolve()),
-            "type": "Procuração",
-            "description": "procuracao",
-            "number": "1",
-        }
+def test_defaults_produce_the_plan_with_an_ordered_main_and_supporting_pdf(pdfs):
+    plan = plan_from_request(REQUEST, pdfs)
+    assert plan.author.cpf == "12345678909"
+    assert plan.author.address and plan.author.address.numero == "10"
+    assert plan.attorneys[0].oab_number == "12345"
+    assert plan.bodies[1].shown_role == "FISCAL DA LEI"
+    assert plan.documents is not None
+    assert [(doc.role, doc.description, doc.volume) for doc in plan.documents] == [
+        ("main", "Petição inicial", ""),
+        ("supporting", "procuracao", "1"),
     ]
 
 
 def test_juizo_100_digital_is_a_flag_where_the_portal_has_it():
     request = _request(portal="trf1-1g")
     request["processo"].update(juizo_100_digital=True, prioridades=[], jurisdicao="Seção Judiciária da Bahia")
-    payload = generic.to_payload(request, ".")
-    assert payload["characteristics"]["flags"] == {
+    plan = plan_from_request(request)
+    assert plan.characteristics is not None
+    assert dict(plan.characteristics.flags) == {
         "processo.segredo_justica": False,
         "processo.juizo_100_digital": True,
     }
@@ -193,18 +167,18 @@ def test_juizo_100_digital_is_a_flag_where_the_portal_has_it():
 )
 def test_an_invalid_combination_is_refused_before_login(request_data, field_id):
     with pytest.raises(InputError, match=field_id):
-        generic.to_payload(request_data, ".")
+        plan_from_request(request_data)
 
 
 def test_duplicate_parties_and_attorneys_do_not_duplicate_the_portal_rows():
     request = _request()
     request["partes"].append(copy.deepcopy(request["partes"][0]))
     with pytest.raises(InputError, match="parte repetida"):
-        generic.to_payload(request, ".")
+        plan_from_request(request)
     request = _request()
     request["partes"][0]["representantes"].append(dict(request["partes"][0]["representantes"][0]))
-    with pytest.raises(InputError, match="CPF do advogado aparece duas vezes"):
-        generic.to_payload(request, ".")
+    with pytest.raises(InputError, match="vínculo repetido"):
+        plan_from_request(request)
 
 
 def test_priorities_and_lawyers_are_plural():
@@ -212,9 +186,9 @@ def test_priorities_and_lawyers_are_plural():
     reps = request["partes"][0]["representantes"]
     reps.append({**reps[0], "cpf": "222.333.444-00", "oab_numero": "45678", "nome": "OUTRO PATRONO FICTÍCIO"})
     request["processo"]["prioridades"] = ["Pessoa idosa (60+)", "Pessoa com deficiência"]
-    payload = generic.to_payload(request, ".")
-    assert len(payload["attorneys"]) == 2
-    assert payload["characteristics"]["priorities"] == ["Pessoa idosa (60+)", "Pessoa com deficiência"]
+    plan = plan_from_request(request)
+    assert len(plan.attorneys) == 2
+    assert plan.characteristics and plan.characteristics.priorities == ("Pessoa idosa (60+)", "Pessoa com deficiência")
 
 
 def test_editor_and_confidential_attachment_are_read_from_a_new_session(server, run_dir):
@@ -598,11 +572,11 @@ def test_a_portal_field_or_a_bad_value_stops_the_conversion():
     assert problem.startswith("parte.nome_civil")
     assert "do portal" in problem and "readonly" in problem
     with pytest.raises(InputError, match="parte.nome_civil"):
-        generic.to_payload(request, ".")
+        plan_from_request(request)
     request = _request()
     request["processo"]["valor_causa"] = "5000"
     with pytest.raises(InputError, match="processo.valor_causa"):
-        generic.to_payload(request, ".")
+        plan_from_request(request)
     assert generic.request_problems(_request(portal="trf9-1g"))[0].startswith("portal:")
 
 
@@ -783,7 +757,7 @@ def test_cli_subject_options_requires_a_bound_run_of_the_portal(server, run_dir,
 
 
 @pytest.mark.parametrize(("command", "stage"), [("create-fill", "create-fill"), ("verify", "status-check")])
-def test_cli_writes_the_payload_and_runs_the_stage_of_the_run(pdfs, monkeypatch, capsys, command, stage):
+def test_cli_stages_use_the_reviewed_request(pdfs, monkeypatch, capsys, command, stage):
     calls = []
     monkeypatch.setattr(run, "prepare_cli", lambda: None)
     monkeypatch.setattr(run, "run_stage", lambda *args, **kwargs: calls.append((args, kwargs)) or {"draftId": "1"})
@@ -791,15 +765,23 @@ def test_cli_writes_the_payload_and_runs_the_stage_of_the_run(pdfs, monkeypatch,
     request.write_text(json.dumps(REQUEST, ensure_ascii=False), encoding="utf-8")
     run_dir = pdfs / "run"
     assert generic.main([command, "--request", str(request), "--run", str(run_dir)]) == 0
-    payload_path = run_dir / "pedido.json"
-    expected = _request()
-    for item in expected["documentos"]:
-        item["arquivo"] = str((pdfs / item["arquivo"]).resolve())
-    assert json.loads(payload_path.read_text(encoding="utf-8")) == expected
+    run_request = run_dir / "pedido.json"
+    if command == "create-fill":
+        expected = _request()
+        for item in expected["documentos"]:
+            item["arquivo"] = str((pdfs / item["arquivo"]).resolve())
+        assert json.loads(run_request.read_text(encoding="utf-8")) == expected
+    else:
+        assert not run_request.exists()
     assert calls == [
-        ((stage,), {"request_path": str(payload_path), "checkpoint_path": str(run_dir / "checkpoint.json")})
+        (
+            (stage,),
+            {
+                "request_path": str(run_request if command == "create-fill" else request),
+                "checkpoint_path": str(run_dir / "checkpoint.json"),
+            },
+        )
     ]
-    assert json.loads(capsys.readouterr().out) == {"draftId": "1"}
 
 
 def test_cli_does_not_run_a_stage_for_a_request_with_problems(tmp_path, monkeypatch, capsys):

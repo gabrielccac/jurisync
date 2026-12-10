@@ -46,7 +46,15 @@ from jurisync.connectors.pje.kz_filing.paths import (
     Resource,
     get_path,
 )
-from jurisync.connectors.pje.kz_filing.plan import PHASES, Document, KzPlan, Person, digits, plan_from_spec
+from jurisync.connectors.pje.kz_filing.plan import (
+    PHASES,
+    Document,
+    KzPlan,
+    Person,
+    Representative,
+    digits,
+    plan_from_legacy_snapshot,
+)
 from jurisync.connectors.pje.kz_filing.projection import plan_from_request
 from jurisync.core.errors import InputError, NotFound, PortalError, PortalUnavailable
 from jurisync.core.filing import (
@@ -54,10 +62,9 @@ from jurisync.core.filing import (
     FilingCapabilities,
     FilingNeedsHuman,
     FilingRequestSnapshot,
-    FilingSpec,
     PreparationContext,
 )
-from jurisync.core.filing.models import FilingRepresentative, thaw_json
+from jurisync.core.filing.models import LegacyFilingSnapshot, StoredFilingInput, thaw_json
 
 logger = logging.getLogger(__name__)
 
@@ -143,11 +150,11 @@ class KzFilingAdapter:
         self.report: dict[str, Any] = {}
         self._audit: set[str] = set()
         self._routing: Routing | None = None
-        self._lawyer_cache: dict[str, dict[int, FilingRepresentative | None]] = {}
+        self._lawyer_cache: dict[str, dict[int, Representative | None]] = {}
 
     # -- core protocols ------------------------------------------------------------------------------------------
 
-    def plan(self, spec: FilingSpec) -> KzPlan:
+    def plan(self, spec: StoredFilingInput) -> KzPlan:
         if isinstance(spec, FilingRequestSnapshot):
             if spec.portal != self.api.config.key:
                 raise InputError("O protocolo é de outro portal.")
@@ -162,19 +169,21 @@ class KzFilingAdapter:
             plan = plan_from_request(thaw_json(spec.request), tenant=spec.tenant, resolve=resolve, resolve_html=resolve)
             assert plan is not None
             return replace(plan, fingerprint=f"kz2:{spec.draft_hash[:24]}", content_hash=spec.draft_hash)
-        plan = plan_from_spec(spec)
+        if not isinstance(spec, LegacyFilingSnapshot):
+            raise InputError("O fluxo do PJe-JT só prepara petições iniciais.")
+        plan = plan_from_legacy_snapshot(spec)
         if plan.portal != self.api.config.key:
             raise InputError("O protocolo é de outro portal.")
         return plan
 
-    def phases(self, spec: FilingSpec) -> tuple[str, ...]:
+    def phases(self, spec: StoredFilingInput) -> tuple[str, ...]:
         self.plan(spec)
         return PHASES
 
-    def prepare(self, spec: FilingSpec, context: PreparationContext) -> None:
+    def prepare(self, spec: StoredFilingInput, context: PreparationContext) -> None:
         self.run(self.plan(spec), context)
 
-    def delete_remote_draft(self, spec: FilingSpec, remote_draft_id: str) -> None:
+    def delete_remote_draft(self, spec: StoredFilingInput, remote_draft_id: str) -> None:
         self.plan(spec)
         self.delete(remote_draft_id)
 
@@ -652,10 +661,10 @@ class KzFilingAdapter:
             raise InputError("parte.endereco.desconhecido: false exige um endereço cadastrado ou informado.")
         return address
 
-    def _lawyers(self, person: Person) -> dict[int, FilingRepresentative | None]:
+    def _lawyers(self, person: Person) -> dict[int, Representative | None]:
         if person.group in self._lawyer_cache:
             return self._lawyer_cache[person.group]
-        selected: dict[int, FilingRepresentative | None] = {}
+        selected: dict[int, Representative | None] = {}
         if not person.representatives:
             return {self.api.user: None} if person.pole == "ATIVO" else {}
         logged = self.api.lawyer(self.api.user)

@@ -7,17 +7,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from jurisync.connectors.pje.filing import StepTimeline, plan_from_payload
+from jurisync.connectors.pje.filing import StepTimeline
+from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.connectors.pje.filing.run import _run_phases
 from jurisync.connectors.pje.filing.status import next_step, run_state, run_status
-
-PAYLOAD = {
-    "portal": "trf5-1g",
-    "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
-    "subject": {"search": "s", "code": "1", "name": "S"},
-    "authorCpf": "12345678909",
-    "author": {"name": "EXAMPLE"},
-}
+from tests.connectors.pje.test_pje_filing_generic import REQUEST
 
 
 def dead_pid():
@@ -27,7 +21,7 @@ def dead_pid():
 
 
 def plan():
-    return plan_from_payload(PAYLOAD, tenant="office-test")
+    return plan_from_request({**REQUEST, "documentos": []}, tenant="office-test")
 
 
 class Stub:
@@ -116,7 +110,14 @@ class RunStatusTests(unittest.TestCase):
             path = self.write(tmp, {"draftId": "1", "completed": {"subjects": current.fingerprint("subjects")}}, [])
             result = run_status(path, current)
         self.assertEqual(
-            result["phases"], {"create_draft": "pending", "subjects": "done", "parties": "pending", "verify": "pending"}
+            result["phases"],
+            {
+                "create_draft": "pending",
+                "subjects": "done",
+                "parties": "pending",
+                "characteristics": "pending",
+                "verify": "pending",
+            },
         )
         self.assertEqual(result["conclusion"], "not_checked")
 
@@ -155,19 +156,7 @@ class BackgroundFillTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp, "run1")
             run_dir.mkdir()
-            from jurisync.connectors.pje.filing.migrate import jsf_request
-
-            request = jsf_request(PAYLOAD)
-            request["processo"]["assuntos"] = [
-                {"busca": "Assistencial", "codigo": "11946", "nome": "Pessoa com Deficiência"}
-            ]
-            request["processo"].update(
-                materia="DIREITO ASSISTENCIAL",
-                jurisdicao="PE / Petrolina",
-                classe="PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
-                valor_causa="5.000,00",
-            )
-            run_dir.joinpath("pedido.json").write_text(json.dumps(request), encoding="utf-8")
+            run_dir.joinpath("pedido.json").write_text(json.dumps({**REQUEST, "documentos": []}), encoding="utf-8")
             env = {"JURISYNC_FILING_DIR": tmp, "PJE_ALLOW_DRAFT_WRITES": "true"}
             with (
                 mock.patch.dict(os.environ, env),

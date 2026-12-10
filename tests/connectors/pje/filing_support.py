@@ -10,16 +10,8 @@ from pypdf import PdfReader, PdfWriter
 
 from jurisync import portals
 from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts
-from jurisync.core.filing import (
-    ArtifactRef,
-    FilingAddress,
-    FilingAttributes,
-    FilingDocument,
-    FilingParty,
-    FilingRepresentative,
-    FilingRunner,
-    InitialFilingDraft,
-)
+from jurisync.core.filing import ArtifactRef, FilingRequestSnapshot, FilingRunner
+from jurisync.core.filing.models import LegacyFilingSnapshot, thaw_json
 from tests.connectors.pje.pje_draft_fake import FakePortal, Person
 
 TRF5 = portals.pje("trf5-1g")
@@ -57,50 +49,134 @@ def stored(store, name, content):
 
 def make_spec(artifacts, *, portal="trf5-1g", names=FILE_NAMES, contents=None, priorities=("Juízo 100% Digital",)):
     contents = contents or [pdf(f"doc {index}") for index in range(len(names))]
-    refs = [stored(artifacts, name, content) for name, content in zip(names, contents, strict=True)]
-    documents = (
-        [FilingDocument(role="main", doc_type="Petição inicial", description="Petição inicial", artifact=refs[0])]
-        + [
-            FilingDocument(
-                role="supporting",
-                doc_type="Documento Comprobatório" if index == 1 else "Procuração",
-                description=names[index].rsplit(".", 1)[0],  # TRF5 stores the file name without .pdf
-                artifact=ref,
-                volume="1/1" if index == 1 else None,
-            )
-            for index, ref in enumerate(refs[1:], 1)
-        ]
-    )
-    lawyer = FilingRepresentative(name=LAWYER, cpf=LAWYER_CPF, oab_number="12345", oab_state="PE")
-    return InitialFilingDraft(
+    refs = tuple(stored(artifacts, name, content) for name, content in zip(names, contents, strict=True))
+    return FilingRequestSnapshot(
         tenant=TENANT,
         user="lawyer-1",
-        portal=portal,
         court=portal,
-        parties=(
-            FilingParty(
-                pole="active",
-                role="AUTOR",
-                person_type="PF",
-                name=AUTHOR,
-                tax_id="123.456.789-09",
-                address=FilingAddress(cep="50000-000", numero="10"),
-                representatives=(lawyer,),
-            ),
-            FilingParty(pole="passive", role="RÉU", person_type="public_body", name=INSS[0], tax_id=INSS[1]),
-            FilingParty(pole="other", role="FISCAL DA LEI", person_type="public_body", name=MP[0], tax_id=MP[1]),
-        ),
-        attributes=FilingAttributes(claim_value_cents=500_000, legal_aid=True, priorities=priorities),
-        documents=tuple(documents),
-        routing={
-            "classification": {
-                "area": "DIREITO PREVIDENCIÁRIO",
-                "jurisdiction": "Cidade Fictícia",
-                "judicialClass": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
+        artifacts=refs,
+        request={
+            "portal": portal,
+            "processo": {
+                "materia": "DIREITO PREVIDENCIÁRIO",
+                "jurisdicao": "Cidade Fictícia",
+                "classe": "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)",
+                "assuntos": [{"busca": "Benefício", "codigo": "11946", "nome": "Benefício Fictício"}],
+                "valor_causa": "5.000,00",
+                "justica_gratuita": True,
+                "prioridades": list(priorities),
             },
-            "subjects": [{"search": "Benefício", "code": "11946", "name": "Benefício Fictício"}],
-            "publicBodySearch": {INSS[1]: "instituto", MP[1]: "ministério"},
+            "partes": [
+                {
+                    "polo": "ativo",
+                    "nome": AUTHOR,
+                    "cpf": AUTHOR_CPF,
+                    "endereco": {"cep": "50000-000", "numero": "10"},
+                    "representantes": [{"nome": LAWYER, "cpf": LAWYER_CPF, "oab_numero": "12345", "oab_uf": "PE"}],
+                },
+                {
+                    "polo": "passivo",
+                    "nome": INSS[0],
+                    "cnpj": INSS[1],
+                    "orgao_publico": True,
+                    "orgao_publico_nome": "instituto",
+                },
+                {
+                    "polo": "outros",
+                    "papel": "FISCAL DA LEI",
+                    "nome": MP[0],
+                    "cnpj": MP[1],
+                    "orgao_publico": True,
+                    "orgao_publico_nome": "ministério",
+                },
+            ],
+            "documentos": [
+                {
+                    "arquivo": names[0],
+                    "principal": True,
+                    "tipo": "Petição inicial",
+                    "descricao": "Petição inicial",
+                },
+                *(
+                    {
+                        "arquivo": name,
+                        "tipo": "Documento Comprobatório" if index == 1 else "Procuração",
+                        "descricao": name.rsplit(".", 1)[0],
+                        **({"numero": "1/1"} if index == 1 else {}),
+                    }
+                    for index, name in enumerate(names[1:], 1)
+                ),
+            ],
         },
+    )
+
+
+def legacy_snapshot(spec):
+    """Conteúdo que o escritor v1 gravava no SQLite para este perfil fictício."""
+    data = thaw_json(spec.request)
+    process = data["processo"]
+    active, passive, other = data["partes"]
+    bodies = [
+        {
+            "pole": pole,
+            "role": role,
+            "name": party["nome"],
+            "tax_id": party["cnpj"],
+            "person_type": "public_body",
+            "address": None,
+            "representatives": [],
+        }
+        for party, pole, role in ((passive, "passive", "RÉU"), (other, "other", "FISCAL DA LEI"))
+    ]
+    docs = [
+        {
+            "role": "main" if doc.get("principal") else "supporting",
+            "description": doc["descricao"],
+            "doc_type": doc["tipo"],
+            "volume": doc.get("numero"),
+            "artifact": ref.model_dump(mode="json"),
+        }
+        for doc, ref in zip(data["documentos"], spec.artifacts, strict=True)
+    ]
+    return LegacyFilingSnapshot(
+        data={
+            "tenant": spec.tenant,
+            "user": spec.user,
+            "portal": spec.portal,
+            "court": spec.court,
+            "parties": [
+                {
+                    "pole": "active",
+                    "role": "AUTOR",
+                    "person_type": "PF",
+                    "name": active["nome"],
+                    "tax_id": "123.456.789-09",
+                    "address": {**active["endereco"], "complemento": None},
+                    "representatives": [{"name": LAWYER, "cpf": LAWYER_CPF, "oab_number": "12345", "oab_state": "PE"}],
+                },
+                *bodies,
+            ],
+            "attributes": {
+                "claim_value_cents": 500000,
+                "legal_aid": True,
+                "injunction": False,
+                "priorities": process["prioridades"],
+                "secrecy_level": 0,
+            },
+            "documents": docs,
+            "routing": {
+                "classification": {
+                    "area": process["materia"],
+                    "jurisdiction": process["jurisdicao"],
+                    "judicialClass": process["classe"],
+                },
+                "subjects": [
+                    {"search": item["busca"], "code": item["codigo"], "name": item["nome"]}
+                    for item in process["assuntos"]
+                ],
+                "publicBodySearch": {party["cnpj"]: party["orgao_publico_nome"] for party in (passive, other)},
+            },
+        }
     )
 
 

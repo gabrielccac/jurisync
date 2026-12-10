@@ -15,16 +15,18 @@ from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, ru
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, ListedDocument, Listing, ManifestItem, _same_text
 from jurisync.connectors.pje.filing.parsing import party_grid, priority_labels
 from jurisync.connectors.pje.filing.pending import PendingStep
-from jurisync.connectors.pje.filing.plan import from_spec
+from jurisync.connectors.pje.filing.plan import plan_from_legacy_snapshot
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.errors import NotSupported, PortalError
-from jurisync.core.filing import FilingAddress, FilingRejected, FilingRepresentative
+from jurisync.core.filing import FilingRejected
+from jurisync.core.filing.models import LegacyFilingSnapshot, thaw_json
 from tests.connectors.pje.filing_support import (
     AUTHOR,
     AUTHOR_CPF,
     INSS,
     TRF5,
     adapter_for,
+    legacy_snapshot,
     make_server,
     make_spec,
     run_to_end,
@@ -187,12 +189,11 @@ def test_r2_5_a_party_or_priority_grid_announcing_more_rows_than_shown_is_partia
     assert priority_labels(priorities) == (["Juízo 100% Digital"], False)
 
 
-def test_r2_5_a_reviewed_address_complement_is_preserved_in_the_draft_plan(artifacts):
+def test_r2_5_a_reviewed_address_complement_is_preserved_in_the_draft_plan(server, artifacts):
     spec = make_spec(artifacts)
-    author = spec.parties[0].model_copy(
-        update={"address": FilingAddress(cep="50000-000", numero="10", complemento="Apto 2")}
-    )
-    plan = from_spec(spec.model_copy(update={"parties": (author, *spec.parties[1:])}))
+    data = thaw_json(spec.request)
+    data["partes"][0]["endereco"]["complemento"] = "Apto 2"
+    plan = adapter_for(server, artifacts).plan(spec.model_validate({**dict(spec), "request": data}))
     assert plan.author.address and plan.author.address.complemento == "Apto 2"
 
 
@@ -233,17 +234,19 @@ def test_r2_6_documents_that_are_not_a_prefix_of_the_reviewed_order_stop_before_
 
 @pytest.mark.parametrize("change", ["passive_role", "passive_representative", "body_address"])
 def test_r2_7_parties_the_adapter_cannot_prepare_are_refused(artifacts, change):
-    spec = make_spec(artifacts)
-    passive = spec.parties[1]
+    spec = legacy_snapshot(make_spec(artifacts))
+    data = thaw_json(spec.data)
+    passive = data["parties"][1]
     if change == "passive_role":
-        passive = passive.model_copy(update={"role": "INTERESSADO"})
+        passive["role"] = "INTERESSADO"
     elif change == "passive_representative":
-        rep = FilingRepresentative(name="Procurador Fictício", cpf="00000000000", oab_number="1", oab_state="PE")
-        passive = passive.model_copy(update={"representatives": (rep,)})
+        passive["representatives"] = [
+            {"name": "Procurador Fictício", "cpf": "00000000000", "oab_number": "1", "oab_state": "PE"}
+        ]
     else:
-        passive = passive.model_copy(update={"address": FilingAddress(cep="50000-000", numero="1")})
+        passive["address"] = {"cep": "50000-000", "numero": "1", "complemento": None}
     with pytest.raises(NotSupported):
-        from_spec(spec.model_copy(update={"parties": (spec.parties[0], passive, *spec.parties[2:])}))
+        plan_from_legacy_snapshot(LegacyFilingSnapshot(data=data))
 
 
 # -- medium items -----------------------------------------------------------------------------------------------

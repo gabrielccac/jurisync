@@ -3,7 +3,7 @@
 import hashlib
 import re
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,12 +34,13 @@ from jurisync.connectors.pje.kz_filing.plan import (
     Document,
     KzPlan,
     Person,
+    Representative,
     check_fields,
     claim_cents,
     digits,
 )
 from jurisync.core.errors import InputError
-from jurisync.core.filing import ArtifactRef, FilingRepresentative
+from jurisync.core.filing import ArtifactRef
 from jurisync.core.filing.models import canonical_json
 from jurisync.core.filing.request import FilingRequest, Party, check_request, folded, parse_request
 
@@ -134,7 +135,7 @@ def _person(party: Party, group: str, default_role: str) -> Person:
         if folded(rep.get("tipo") or "ADVOGADO") != "advogado":
             raise InputError("representante.tipo: os campos de CPF e OAB deste pedido se aplicam a ADVOGADO.")
         representatives.append(
-            FilingRepresentative(
+            Representative(
                 name=_text(rep, "nome", "representante.nome"),
                 cpf=_text(rep, "cpf", "representante.cpf"),
                 oab_number=_text(rep, "oab_numero", "representante.oab_numero"),
@@ -361,7 +362,7 @@ def legacy_plan_hash(plan: KzPlan, jurisdiction: str, judicial_class: str) -> st
             "person_type": "PF" if person.natural else "PJ",
             "tax_id": person.tax_id,
             "address": None,
-            "representatives": [rep.model_dump(mode="json") for rep in person.representatives],
+            "representatives": [asdict(rep) for rep in person.representatives],
         }
         for person in (plan.author, plan.defendant, *plan.other_parties)
     ]

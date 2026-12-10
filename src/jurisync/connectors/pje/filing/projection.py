@@ -370,6 +370,7 @@ def plan_from_request(
     warnings: list[str] | None = None,
     max_option_age_days: int = DEFAULT_OPTION_AGE_DAYS,
     catalog: PortalCatalog | None = None,
+    profile: PjeFilingProfile | None = None,
 ) -> DraftPlan:
     """Valida sem abrir PDFs quando o chamador não fornece o resolvedor de anexos."""
     portal = data.get("portal") if isinstance(data, dict) else getattr(data, "portal", None)
@@ -387,7 +388,7 @@ def plan_from_request(
     request = parse_request(data)
     classification, subjects, characteristics = _process(catalog, request.processo)
     author, people, bodies, attorneys = _parties(catalog, request.partes)
-    documents = _documents(request, profile_for(portal), base, resolve or (lambda path: None))
+    documents = _documents(request, profile or profile_for(portal), base, resolve or (lambda path: None))
     return DraftPlan(
         portal, classification, subjects, author, attorneys, bodies, characteristics, documents, tenant, people=people
     )
@@ -437,5 +438,7 @@ def entry_identity(kind: str, entry: dict[str, Any], cpf: Any, cnpj: Any) -> str
         raise InputError("parte.tipo_pessoa: controles incompatíveis com a identificação por CPF ou CNPJ.")
     tax_id = cpf if kind == "F" else cnpj
     if (cpf and cnpj) or not isinstance(tax_id, str) or len(digits(tax_id)) != (11 if kind == "F" else 14):
-        raise ValueError("CPF deve ter 11 dígitos e CNPJ deve ter 14 dígitos")
+        field = "cpf" if kind == "F" else "cnpj"
+        count = 11 if kind == "F" else 14
+        raise InputError(f"parte.{field}: informe o documento com {count} dígitos.")
     return digits(tax_id)

@@ -8,8 +8,7 @@ Protocolados for the lawyer to review and file.
 from jurisync.connectors.pje.filing.adapter import Inspection, PjeFilingAdapter, StoredArtifacts
 from jurisync.connectors.pje.filing.handoff import ReviewSession, check_identity, handoff_portal, review_session
 from jurisync.connectors.pje.filing.names import same_name, upload_name
-from jurisync.connectors.pje.filing.payload import payload_portal, plan_from_payload, validate_fill_payload
-from jurisync.connectors.pje.filing.plan import PHASES, DraftPlan, from_spec
+from jurisync.connectors.pje.filing.plan import PHASES, DraftPlan
 from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, has_profile, profile_for, supported_portals
 from jurisync.connectors.pje.filing.run import (
     DEFAULT_PORTAL,
@@ -44,12 +43,9 @@ __all__ = [
     "StoredArtifacts",
     "check_identity",
     "fresh_opener",
-    "from_spec",
     "handoff_portal",
     "has_profile",
     "main",
-    "payload_portal",
-    "plan_from_payload",
     "preflight",
     "validate_local_request",
     "profile_for",
@@ -58,5 +54,4 @@ __all__ = [
     "same_name",
     "supported_portals",
     "upload_name",
-    "validate_fill_payload",
 ]

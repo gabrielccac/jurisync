@@ -408,12 +408,11 @@ def test_names_that_collide_once_normalized_are_refused_before_any_request(serve
     runner.shutdown()
 
 
-def test_a_row_is_an_item_by_its_reviewed_name_type_and_description_in_order(artifacts):
+def test_a_row_is_an_item_by_its_reviewed_name_type_and_description_in_order(server, artifacts):
     from jurisync.connectors.pje.filing.manifest import DocumentManifest, ListedDocument, Listing
-    from jurisync.connectors.pje.filing.plan import from_spec
 
     spec = make_spec(artifacts)
-    plan = from_spec(spec)
+    plan = adapter_for(server, artifacts).plan(spec)
     manifest = DocumentManifest.build(plan.documents, lambda ref: StoredArtifacts(artifacts).resolve(TENANT, ref))
     assert [item.upload_name for item in manifest.items] == [
         "Peticao inicial de Fulana.pdf",
@@ -546,20 +545,32 @@ def test_segredo_de_justica_is_filled_and_read_back_by_the_generic_simple_field_
 
 
 def test_runner_resumes_a_verified_v1_snapshot_after_reopening_db(server, artifacts, tmp_path):
+    import sqlite3
+    from contextlib import closing
+
     from jurisync.core.filing import LocalFilingStore
+    from jurisync.core.filing.models import thaw_json
+    from tests.connectors.pje.filing_support import legacy_snapshot
 
     path = tmp_path / "runner.sqlite"
     spec = make_spec(artifacts)
+    legacy = legacy_snapshot(spec)
+    with LocalFilingStore(path) as store:
+        job = store.create_or_get_job(spec, idempotency_key="k1")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("drop trigger filing_snapshots_no_update")
+        db.execute("update filing_snapshots set payload_json = ?", (json.dumps(thaw_json(legacy.data)),))
+        db.execute("update filing_jobs set draft_hash = ?", (legacy.draft_hash,))
     server.refuse_bytes = {"Laudo"}
     with LocalFilingStore(path) as store:
         runner = runner_for(store, adapter_for(server, artifacts))
-        failed = run_to_end(runner, spec)
+        failed = resume(runner, spec, job.id)
         assert failed.state == "preparing_failed" and failed.remote_draft_id
         assert runner.shutdown()
     assert server.created == 1
     server.refuse_bytes.clear()
     with LocalFilingStore(path) as store:
-        assert store.spec(spec.tenant, failed.job_id).draft_hash == spec.draft_hash
+        assert store.spec(spec.tenant, failed.job_id).draft_hash == legacy.draft_hash
         runner = runner_for(store, adapter_for(server, artifacts))
         ready = resume(runner, spec, failed.job_id)
         assert ready.state == "ready" and ready.remote_draft_id == failed.remote_draft_id

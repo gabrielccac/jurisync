@@ -53,9 +53,13 @@ Login = Callable[[str], Any]
 HTML_NAME = "peticao.html"
 
 
+def _html_bytes(text: str) -> bytes:
+    return "".join(f"<p>{escape(line)}</p>" for line in text.splitlines()).encode("utf-8")
+
+
 class KzArtifacts(LocalArtifacts):
     def put_html(self, text: str) -> ArtifactRef:
-        content = "".join(f"<p>{escape(line)}</p>" for line in text.splitlines()).encode("utf-8")
+        content = _html_bytes(text)
         digest = hashlib.sha256(content).hexdigest()
         known = self._known()
         key = f"{digest}|{HTML_NAME}"
@@ -162,6 +166,12 @@ def _create_fill(request: dict, base: Path, run_dir: str, *, login: Login) -> di
     path = folder / CHECKPOINT
     tenant = _tenant()
     with _locked(path):
+        checkpoint = _read_checkpoint(path) or {"runId": folder.name, "createdAt": now()}
+        portal = request.get("portal")
+        if checkpoint.get("portal", portal) != portal or checkpoint.get("tenant", tenant) != tenant:
+            raise InputError("Esta execução pertence a outro portal ou escritório; use uma nova pasta.")
+        if checkpoint.get("creating") and not checkpoint.get("draftId"):
+            raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
         local = KzArtifacts(folder / "artifacts", tenant)
         plan = plan_from_request(
             request, base, tenant=tenant, resolve=lambda path: _resolve_pdf(local, path), resolve_html=local.put_html
@@ -169,14 +179,10 @@ def _create_fill(request: dict, base: Path, run_dir: str, *, login: Login) -> di
         assert plan is not None
         if problem := build_catalog(plan.portal).write_problem():
             raise InputError(problem)
-        checkpoint = _read_checkpoint(path) or {"runId": folder.name, "createdAt": now()}
-        if checkpoint.get("portal", plan.portal) != plan.portal or checkpoint.get("tenant", tenant) != tenant:
-            raise InputError("Esta execução pertence a outro portal ou escritório; use uma nova pasta.")
         if checkpoint.get("draftHash", plan.content_hash) != plan.content_hash:
             raise InputError("O pedido mudou depois que esta execução começou; use uma nova pasta.")
-        if checkpoint.get("creating") and not checkpoint.get("draftId"):
-            raise CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
         checkpoint.update(portal=plan.portal, tenant=tenant, draftHash=plan.content_hash)
+        checkpoint["anexosFixados"] = [doc.artifact.model_dump(mode="json") for doc in (plan.main, *plan.attachments)]
         context = _context(checkpoint, path, "create-fill")
         checkpoint.update(status="running", pid=os.getpid(), startedAt=now(), error=None)
         context.save()
@@ -223,16 +229,37 @@ def _verify(request: dict, base: Path, run_dir: str, *, login: Login) -> dict[st
         if not draft:
             raise InputError("Esta execução não tem rascunho no PJe.")
         tenant = _tenant()
-        local = KzArtifacts(folder / "artifacts", tenant)
-        plan = plan_from_request(
-            request, base, tenant=tenant, resolve=lambda path: _resolve_pdf(local, path), resolve_html=local.put_html
-        )
-        assert plan is not None
-        if any(
-            checkpoint.get(key) != value
-            for key, value in (("portal", plan.portal), ("tenant", tenant), ("draftHash", plan.content_hash))
-        ):
+        if checkpoint.get("portal") != request.get("portal") or checkpoint.get("tenant") != tenant:
             raise InputError("O pedido ou o escritório não corresponde ao rascunho desta execução.")
+        if "anexosFixados" in checkpoint:
+            refs = iter(ArtifactRef.model_validate(data) for data in checkpoint["anexosFixados"])
+
+            def resolve_pdf(_: Path) -> ArtifactRef:
+                if (ref := next(refs, None)) is None:
+                    raise InputError("Os anexos do pedido divergem dos metadados fixados.")
+                return ref
+
+            def resolve_html(text: str) -> ArtifactRef:
+                ref = resolve_pdf(Path(HTML_NAME))
+                if hashlib.sha256(_html_bytes(text)).hexdigest() != ref.sha256:
+                    raise InputError("O texto do editor mudou depois que esta execução começou.")
+                return ref
+
+            plan = plan_from_request(request, base, tenant=tenant, resolve=resolve_pdf, resolve_html=resolve_html)
+            if next(refs, None) is not None:
+                raise InputError("Os anexos do pedido divergem dos metadados fixados.")
+        else:
+            local = KzArtifacts(folder / "artifacts", tenant)
+            plan = plan_from_request(
+                request,
+                base,
+                tenant=tenant,
+                resolve=lambda path: _resolve_pdf(local, path),
+                resolve_html=local.put_html,
+            )
+        assert plan is not None
+        if checkpoint.get("draftHash") != plan.content_hash:
+            raise InputError("O pedido não corresponde ao rascunho desta execução.")
         with _session(plan.portal, login) as session:
             report = KzFilingAdapter(KzFilingApi(session, plan.portal)).verify(plan, str(draft))
         report["camposCadastroAlterados"] = checkpoint.get("camposCadastroAlterados", [])

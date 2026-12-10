@@ -123,7 +123,7 @@ def test_tjba_observations_classify_the_fields_without_overriding_the_portal_gua
     assert not model.coverage().get("bloqueado")
     assert has_profile(portal)
     unvalidated = model.model_copy(update={"write_status": "não validada"})
-    monkeypatch.setattr(generic, "build_catalog", lambda _portal: unvalidated)
+    monkeypatch.setattr(generic, "catalog_of", lambda _portal: unvalidated)
     monkeypatch.setattr(profiles, "build_catalog", lambda _portal: unvalidated)
     assert not has_profile(portal)
     guide = render_guide(unvalidated)

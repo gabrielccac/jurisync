@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from jurisync.connectors.pje.kz_filing import catalog, generic, run
+from jurisync.connectors.pje.kz_filing import catalog, run
+from jurisync.connectors.pje.kz_filing.projection import plan_from_request
 from jurisync.core.errors import InputError
 from jurisync.core.filing import FilingNeedsHuman
 from tests.connectors.pje.filing_support import pdf
@@ -132,9 +133,10 @@ def test_committed_guide_is_generated_and_its_example_validates(portal):
     guide = guide_path.read_text(encoding="utf-8")
     assert guide == catalog.guide(portal)
     assert f"kz_filing options --portal {portal}" in guide
-    payload = generic.to_payload(json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0]))
-    assert payload["portal"] == portal
-    assert payload["jurisdicao"] == catalog.observed(portal)["capital"]
+    request = json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0])
+    assert request["portal"] == portal
+    assert request["processo"]["jurisdicao"] == catalog.observed(portal)["capital"]
+    plan_from_request(request)
 
 
 def test_second_degree_requires_observed_write_validation(monkeypatch):
@@ -142,7 +144,7 @@ def test_second_degree_requires_observed_write_validation(monkeypatch):
     del inventory["estado_da_escrita"]
     monkeypatch.setattr(catalog, "observed", lambda _: inventory)
     with pytest.raises(InputError, match="Escrita não validada"):
-        generic.to_payload({"portal": TRT5_SECOND_DEGREE, **inventory["exemplo"]})
+        plan_from_request({"portal": TRT5_SECOND_DEGREE, **inventory["exemplo"]})
 
 
 @pytest.mark.parametrize(("act", "code"), [(None, "J"), ("Administrativo", "A")])
