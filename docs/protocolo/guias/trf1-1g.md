@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (inventory of a test draft, read-only (12/2026)). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 64 (56 preenche e confere, 3 parcial, 3 ainda não, 2 do portal, somente leitura).
+Família: `pje-jsf`. Campos: 65 (58 preenche e confere, 2 parcial, 2 ainda não, 2 do portal, somente leitura, 1 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -229,11 +229,12 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; ADVOGADO DATIVO; CURADOR; HERDEIRO; INVENTARIANTE; REPRESENTANTE; TUTOR | parcial: Associa múltiplos ADVOGADOS ao polo e confere CPF, nome e OAB na grade. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
-| `representante.cpf` | CPF do advogado | cpf (lista) |  |  |  | preenche e confere |
-| `representante.oab_numero` | Número da OAB | text (lista) |  |  |  | preenche e confere |
-| `representante.oab_uf` | UF da OAB | choice (lista) |  |  | AC; AL; AP; AM; BA; CE; DF; ES; GO; MA; MT; MS; MG; PR; PB; PA; PE; PI; RJ; RN; RS; RO; RR; SC; SE; SP; TO | preenche e confere |
-| `representante.aproveitar_de_processo` | Aproveitar advogados de outro processo | lookup |  |  | consulte a busca de processos do portal, por nome da parte ou número | ainda não |
+| `representante.tipo` | Tipo de representação | choice (lista) |  |  | ADVOGADO; ADVOGADO DATIVO; CURADOR; HERDEIRO; INVENTARIANTE; REPRESENTANTE; TUTOR | preenche e confere: Escolha um tipo oferecido pelo polo. A ficha do representante mostra as partes vinculadas. |
+| `representante.cpf` | CPF do representante | cpf (lista) |  |  |  | preenche e confere |
+| `representante.oab_numero` | Número da OAB | text (lista) |  | `representante.tipo` |  | preenche e confere |
+| `representante.oab_uf` | UF da OAB | choice (lista) |  | `representante.tipo` | AC; AL; AP; AM; BA; CE; DF; ES; GO; MA; MT; MS; MG; PR; PB; PA; PE; PI; RJ; RN; RS; RO; RR; SC; SE; SP; TO | preenche e confere |
+| `representante.nome_social` | Nome social do advogado | boolean (lista) |  | `representante.tipo` |  | bloqueado: No TRF1 a busca do advogado por CPF devolve a tabela preCadastroAdvogadoForm:table, sem o controle verificarNomeSocialAdvogado. |
+| `representante.aproveitar_de_processo` | Aproveitar advogados de outro processo | lookup |  |  | consulte o número CNJ do processo de origem | preenche e confere: A busca deve identificar o advogado solicitado. A ficha confirma o vínculo com a parte. |
 
 ## Documentos
 

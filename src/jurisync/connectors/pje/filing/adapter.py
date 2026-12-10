@@ -34,7 +34,7 @@ from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, Docume
 from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbiguous
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch
 from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, remote_classification
-from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, POLES, PartiesStep
+from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, POLES, PartiesStep, representative_matches
 from jurisync.connectors.pje.filing.party_fields import PartyFields
 from jurisync.connectors.pje.filing.pending import PendingStep
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, from_spec
@@ -785,11 +785,7 @@ class PjeFilingAdapter:
         for person in people:
             expected_by_pole[person.pole].append(lambda row, person=person: AuthorStep.matches(row, person))
         for attorney in plan.attorneys:
-            expected_by_pole[attorney.pole].append(
-                lambda row, attorney=attorney: row.is_attorney(
-                    attorney.cpf, attorney.name, attorney.oab_state, attorney.oab_number
-                )
-            )
+            expected_by_pole[attorney.pole].append(lambda row, attorney=attorney: representative_matches(row, attorney))
         for body in plan.bodies:
             role = body.shown_role
             if (
@@ -822,10 +818,18 @@ class PjeFilingAdapter:
             return "needs_review"
         if "missing" in found:
             return "missing"
+        for attorney in plan.attorneys:
+            if attorney.targets:
+                try:
+                    linked = step.representative_linked(step.panel(draft), attorney)
+                except Inconclusive:
+                    return "inconclusive"
+                if not linked:
+                    return "needs_review"
         author_step = AuthorStep(t, step)
         for index, person in enumerate(people):
             if person.address is not None and not author_step.address_selected(
-                draft, person, panel if index == 0 else None
+                draft, person, panel if index == 0 and not any(rep.targets for rep in plan.attorneys) else None
             ):
                 return "missing"
             if (person.fields or person.lists) and not PartyFields(

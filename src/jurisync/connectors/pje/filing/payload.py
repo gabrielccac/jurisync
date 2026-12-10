@@ -6,7 +6,9 @@ resulting ``ArtifactRef``, so the bytes checked here are the bytes uploaded.
 """
 
 import re
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +24,11 @@ from jurisync.connectors.pje.filing.plan import (
     DocumentSpec,
     DraftPlan,
     PublicBody,
+    RepresentedParty,
     Subject,
     cep_text,
     digits,
+    normalized_role,
 )
 from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, has_profile, profile_for
 from jurisync.connectors.pje.filing.transport import has_draft_flow
@@ -175,8 +179,12 @@ def validate_fill_payload(payload: dict, *, files: bool = True) -> None:
     profile = payload_profile(payload)
     payload_subjects(payload)
     author = payload.get("author") or {}
-    _people(payload, author)
-    _attorneys(payload)
+    poles = Counter(person.pole for person in _people(payload, author))
+    poles["passivo"] += bool(payload.get("passive"))
+    poles.update(body.get("pole", "outros") for body in payload.get("otherParticipants") or ())
+    for representative in _attorneys(payload):
+        if not representative.targets and poles[representative.pole] > 1:
+            raise InputError("representante.tipo: identifique a parte representada quando o polo tem várias partes.")
     if "characteristics" in payload:
         validate_characteristics(payload["characteristics"])
     for item in local_documents(payload):
@@ -297,24 +305,64 @@ def _person(item: dict, portal: str) -> Author:
 def _attorneys(payload: dict) -> tuple[Attorney, ...]:
     if "attorney" in payload and "attorneys" in payload:
         raise ValueError("Use attorney or attorneys, not both")
-    attorneys = []
-    seen = set()
+    attorneys: dict[tuple[str, str, str], Attorney] = {}
+    catalog = build_catalog(payload_portal(payload))
     for item in payload.get("attorneys", [payload["attorney"]] if payload.get("attorney") else []):
-        name, cpf, oab, state = (item.get(key) for key in ("name", "cpf", "oabNumber", "oabState"))
+        name, cpf = (item.get(key) for key in ("name", "cpf"))
+        oab, state = item.get("oabNumber", ""), item.get("oabState", "")
         pole = item.get("pole", "ativo")
+        kind, social = item.get("kind", "ADVOGADO"), item.get("socialName")
         if (
-            not all(isinstance(value, str) and value.strip() for value in (name, cpf, oab, state))
+            not all(isinstance(value, str) and value.strip() for value in (name, cpf, kind))
             or len(digits(cpf)) != 11
-            or not digits(oab)
             or pole not in ("ativo", "passivo", "outros")
+            or (social is not None and type(social) is not bool)
         ):
-            raise ValueError("Informe o nome, o CPF, o número e a UF da OAB e o polo do advogado")
-        link = (pole, digits(cpf))
-        if link in seen:
-            raise ValueError("O CPF do advogado aparece duas vezes no mesmo polo")
-        seen.add(link)
-        attorneys.append(Attorney(name, digits(cpf), digits(oab), state, pole))
-    return tuple(attorneys)
+            raise ValueError("Informe o nome, CPF, tipo e polo do representante")
+        field = catalog.field("representante.tipo")
+        if field is not None and value_problem(field, kind):
+            raise ValueError("representante.tipo: opção incompatível com o catálogo")
+        source = item.get("sourceProcess", "")
+        if (
+            not isinstance(source, str)
+            or source
+            and (len(digits(source)) != 20 or normalized_role(kind) != "advogado" or social is not None)
+        ):
+            raise InputError("representante.aproveitar_de_processo: informe o número CNJ de origem para ADVOGADO.")
+        lookup = Attorney(
+            name, digits(cpf), "", "", pole, kind.upper(), social_name=social, source_process=digits(source)
+        )
+        if lookup.uses_oab:
+            if not isinstance(oab, str) or not digits(oab) or not isinstance(state, str) or not state.strip():
+                raise ValueError("Informe o número e a UF da OAB do advogado")
+            lookup = replace(lookup, oab_number=digits(oab), oab_state=state.upper())
+        elif oab or state or social is not None:
+            raise ValueError("OAB e o seletor de nome social do advogado exigem representação por advogado")
+        target = item.get("target")
+        targets: tuple[RepresentedParty, ...] = ()
+        if target is not None:
+            if not isinstance(target, dict) or not all(
+                isinstance(target.get(k), str) and target[k].strip() for k in ("name", "role", "taxId")
+            ):
+                raise ValueError("Informe a parte representada com nome, papel e documento")
+            targets = (RepresentedParty(target["name"], target["role"], digits(target["taxId"])),)
+        if source and not targets:
+            raise InputError("representante.aproveitar_de_processo: informe a parte representada.")
+        link = (pole, lookup.cpf, normalized_role(kind))
+        previous = attorneys.get(link)
+        if previous is not None:
+            if (
+                replace(previous, targets=()) != lookup
+                or not targets
+                or previous.targets == ()
+                or targets[0] in previous.targets
+            ):
+                raise ValueError(
+                    "O CPF do advogado aparece duas vezes no mesmo polo e vínculo ou a identificação diverge"
+                )
+            targets = (*previous.targets, *targets)
+        attorneys[link] = replace(lookup, targets=targets)
+    return tuple(attorneys.values())
 
 
 def plan_from_payload(

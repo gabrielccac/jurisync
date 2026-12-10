@@ -100,6 +100,8 @@ class FakePortal:
         self.drafts: dict[str, Draft] = {}
         self.next_id = 9000
         self.people: dict[str, Person] = {}
+        self.lawyer_social = {}
+        self.source_lawyers = {}
         self.lawyers: dict[str, tuple[str, str]] = {}  # cpf -> (name, "OAB UF123")
         self.bodies: list[tuple[str, str]] = []  # (name, cnpj)
         self.subjects: dict[str, str] = {}  # code -> full path
@@ -290,7 +292,13 @@ class FakeSession:
         if content_type.startswith("multipart/form-data"):
             fields, files = self._multipart(data, content_type)
         else:
-            fields, files = dict(parse_qsl(data or "", keep_blank_values=True)), {}
+            pairs = parse_qsl(data or "", keep_blank_values=True)
+            fields, files = dict(pairs), {}
+            links = [
+                value for name, value in pairs if name == "formInserirRepresentanteProcesso:checkTipoRepresentacao"
+            ]
+            if links:
+                fields["formInserirRepresentanteProcesso:checkTipoRepresentacao"] = links
         if self.expired:
             self.server.requests.append(("POST", path, "expired"))
             return self._login_page(url)
@@ -559,18 +567,31 @@ class FakeSession:
                 cpf, cnpj = party.get("cpf"), party.get("cnpj")
                 role = party.get("role", "AUTOR")
                 edit = ""
-                if party.get("kind") == "author":
+                if party.get("kind") in ("author", "attorney"):
                     form = f"f{grid}{index}"
-                    link = a4j("act:r_party_edit:" + (cpf or cnpj), form)
+                    key = "r_party_edit" if party["kind"] == "author" else "r_rep_edit"
+                    link = a4j(f"act:{key}:" + (cpf or cnpj or party["entry_key"]), form)
                     edit = (
                         f'<form id="{form}"><input type="hidden" name="{form}" value="{form}"/>'
                         f'<a id="{grid}List:{index}:x:{grid}Edit" onclick="{link}">e</a></form>'
                     )
+                    if party["kind"] == "author" and cpf and self.server.source_lawyers:
+                        modal = f"{grid}List:{index}:x:aproveitarAdvOutrosProcessosForm"
+                        edit += (
+                            f'<form id="{form}Reuse"><a id="{grid}List:{index}:x:AproveitarAdvogados" '
+                            f'onclick="{a4j("act:r_reuse_open:" + cpf, form)}">Aproveitar</a></form>'
+                            f'<form id="{modal}"></form>'
+                        )
                 label = f"{party['name']}"
-                if party.get("kind") == "attorney":
+                if party.get("oab"):
                     label += f" - {party['oab']}"
-                    role = "ADVOGADO"
-                label += f" - CPF: {cpf_text(cpf)}" if cpf else f" - CNPJ: {cnpj_text(cnpj)}"
+                    role = party.get("role", "ADVOGADO")
+                if cpf:
+                    label += f" - CPF: {cpf_text(cpf)}"
+                elif cnpj:
+                    label += f" - CNPJ: {cnpj_text(cnpj)}"
+                elif party.get("entry_doc"):
+                    label += f" - {party['entry_doc']}: {party['entry_key']}"
                 result.append((f"{label} ({role})", edit))
             return result
 
@@ -634,7 +655,7 @@ class FakeSession:
         if modal == "rep_type":
             return (
                 '<form id="formTipoRepresentacao"><select name="formTipoRepresentacao:comboRepresentacao" '
-                f'onchange="{a4j("act:r_rep_type")}">{option_list(("ADVOGADO", "PROCURADOR"))}</select></form>'
+                f'onchange="{a4j("act:r_rep_type")}">{option_list(("ADVOGADO", "PROCURADOR", "CURADOR"))}</select></form>'
             )
         if modal == "rep_cpf":
             return (
@@ -643,14 +664,46 @@ class FakeSession:
             )
         if modal == "rep_found":
             name = self.server.lawyers.get(ctx["cpf"], ("", ""))[0]
+            social = self.server.lawyer_social.get(ctx["cpf"])
+            selected = ctx.get("social")
+            toggle = (
+                '<input type="checkbox" name="preCadastroAdvogadoForm:verificarNomeSocialAdvogado"'
+                f'onclick="{a4j("act:r_rep_social")}"{" checked" if selected else ""}/>'
+                if social
+                else ""
+            )
+            field = "dsNomeAdvogadoSocial" if selected else "dsNomeAdvogadoCivil"
             return (
-                f'<form id="preCadastroAdvogadoForm"><input name="preCadastroAdvogadoForm:dsNomeAdvogadoCivil" value="{name}"/>'
+                f'<form id="preCadastroAdvogadoForm"><input name="preCadastroAdvogadoForm:{field}" '
+                f'value="{social if selected else name}"/>{toggle}'
                 f'<input type="button" name="preCadastroAdvogadoForm:btnConfirmarCadastro" onclick="{a4j("act:w_rep_confirm")}"/></form>'
             )
+        if modal == "reuse":
+            return self._reuse_form()
+        if modal in ("rep_person", "rep_person_found"):
+            form = "preCadastroPessoaFisicaRepresentanteForm"
+            name = self.server.people[ctx["cpf"]].name if modal == "rep_person_found" else ""
+            return (
+                f'<form id="{form}"><input name="{form}:preCadastroPessoaFisicaRepresentante_nrCPF"/>'
+                f'<input type="button" name="{form}:pesquisarDocumentoPrincipal" onclick="{a4j("act:r_rep_search")}"/>'
+                f'<input name="{form}:dsNomeCivil" value="{name}" readonly/>'
+                f'<input type="button" name="{form}:btnConfirmarCadastro" onclick="{a4j("act:w_rep_confirm")}"/></form>'
+            )
         if modal == "rep_insert":
+            table = "formInserirRepresentanteProcesso:checkTipoRepresentacao"
+            links = ""
+            for index, party in enumerate(self.draft.active):
+                if party["kind"] != "author":
+                    continue
+                value = party.get("cpf") or party.get("cnpj")
+                mark = " checked" if value in ctx.get("links", []) else ""
+                links += (
+                    f'<tr><td><input id="{table}:{index}" name="{table}" type="checkbox" value="{value}"{mark}/>'
+                    f'<label for="{table}:{index}">{party["name"]} ({party.get("role", "AUTOR")})</label></td></tr>'
+                )
             return (
                 '<form id="formInserirRepresentanteProcesso"><input type="hidden" name="formInserirRepresentanteProcesso" '
-                'value="formInserirRepresentanteProcesso"/><input type="button" '
+                f'value="formInserirRepresentanteProcesso"/><table id="{table}">{links}</table><input type="button" '
                 f'name="formInserirRepresentanteProcesso:btnInserirRepresentante" onclick="{a4j("act:w_rep_insert")}"/></form>'
             )
         if modal == "role":
@@ -990,20 +1043,110 @@ class FakeSession:
     # attorney
 
     def r_rep_type(self, url, fields, files, action):
-        self.modal = "rep_cpf"
+        role = ("ADVOGADO", "PROCURADOR", "CURADOR")[int(fields["formTipoRepresentacao:comboRepresentacao"][1:])]
+        self.modal = "rep_cpf" if role == "ADVOGADO" else "rep_person"
+        self.ctx["rep_role"] = role
         return self._page(url)
 
     def r_rep_search(self, url, fields, files, action):
-        self.modal, self.ctx = "rep_found", {"cpf": digits(fields["preCadastroAdvogadoForm:preCadastroAdvogado_nrCPF"])}
+        if self.modal == "rep_cpf":
+            self.modal = "rep_found"
+            control = "preCadastroAdvogadoForm:preCadastroAdvogado_nrCPF"
+        else:
+            self.modal = "rep_person_found"
+            control = "preCadastroPessoaFisicaRepresentanteForm:preCadastroPessoaFisicaRepresentante_nrCPF"
+        self.ctx["cpf"] = digits(fields[control])
         return self._page(url)
 
     def w_rep_confirm(self, url, fields, files, action):
         self.modal = "rep_insert"
         return self._page(url)
 
+    def r_rep_social(self, url, fields, files, action):
+        self.ctx["social"] = True
+        return self._page(url)
+
     def w_rep_insert(self, url, fields, files, action):
-        name, oab = self.server.lawyers[self.ctx["cpf"]]
-        self.draft.active.append({"kind": "attorney", "name": name, "cpf": self.ctx["cpf"], "oab": oab})
+        cpf = self.ctx["cpf"]
+        role = self.ctx["rep_role"]
+        name, oab = self.server.lawyers[cpf] if role == "ADVOGADO" else (self.server.people[cpf].name, "")
+        if self.ctx.get("social"):
+            name = self.server.lawyer_social[cpf]
+        links = fields.get("formInserirRepresentanteProcesso:checkTipoRepresentacao", [])
+        rep = next((row for row in self.draft.active if row.get("cpf") == cpf and row.get("role", "") == role), None)
+        if rep is None:
+            self.draft.active.append(
+                {"kind": "attorney", "name": name, "cpf": cpf, "oab": oab, "role": role, "links": links}
+            )
+        else:
+            rep["links"] = links
+        self.modal, self.ctx = None, {}
+        return self._page(url)
+
+    def r_rep_edit(self, url, fields, files, action):
+        cpf = action.rsplit(":", 1)[1]
+        rep = next(row for row in self.draft.active if row["kind"] == "attorney" and row.get("cpf") == cpf)
+        self.modal = "rep_insert"
+        self.ctx = {"cpf": cpf, "rep_role": rep.get("role", "ADVOGADO"), "links": rep.get("links", [])}
+        return self._page(url)
+
+    def _reuse_form(self):
+        form = self.ctx["reuse_form"]
+        fields = (
+            '<input type="radio" name="' + form + ':pesquisarNomeParteSelect" value="false" '
+            f'onclick="{a4j("act:r_reuse_number", form)}"/>'
+        )
+        if self.ctx.get("number_mode"):
+            fields += "".join(
+                f'<input name="{form}:{name}"/>'
+                for name in (
+                    "numeroSequencial",
+                    "numeroDigitoVerificador",
+                    "aproveitarAno",
+                    "ramoJustica",
+                    "respectivoTribunal",
+                    "aproveitarNumeroOrgaoJustica",
+                )
+            )
+            fields += f'<input type="button" name="{form}:btnPesquisar" onclick="{a4j("act:r_reuse_search", form)}"/>'
+        if cnj := self.ctx.get("source_cnj"):
+            fields += f"<p>{cnj}</p><table>"
+            for cpf in self.server.source_lawyers.get(cnj, ()):
+                name, oab = self.server.lawyers[cpf]
+                fields += (
+                    f'<tr><td><input type="checkbox" name="{form}:advogado" value="{cpf}"/></td>'
+                    f"<td>{name} - {oab} - CPF: {cpf_text(cpf)} (ADVOGADO)</td></tr>"
+                )
+            fields += f'</table><input type="button" name="{form}:btnVincularAdvogados" onclick="{a4j("act:w_reuse", form)}"/>'
+        return f'<form id="{form}">{fields}</form>'
+
+    def r_reuse_open(self, url, fields, files, action):
+        cpf = action.rsplit(":", 1)[1]
+        index = next(i for i, row in enumerate(self.draft.active) if row.get("cpf") == cpf)
+        self.modal = "reuse"
+        self.ctx = {"cpf": cpf, "reuse_form": f"gridPartesPoloAtivoList:{index}:x:aproveitarAdvOutrosProcessosForm"}
+        return self._reply(url, self._reuse_form())
+
+    def r_reuse_number(self, url, fields, files, action):
+        self.ctx["number_mode"] = True
+        return self._reply(url, self._reuse_form())
+
+    def r_reuse_search(self, url, fields, files, action):
+        f = self.ctx["reuse_form"]
+        self.ctx["source_cnj"] = (
+            f"{fields[f + ':numeroSequencial']}-{fields[f + ':numeroDigitoVerificador']}."
+            f"{fields[f + ':aproveitarAno']}.{fields[f + ':ramoJustica']}."
+            f"{fields[f + ':respectivoTribunal']}.{fields[f + ':aproveitarNumeroOrgaoJustica']}"
+        )
+        return self._reply(url, self._reuse_form())
+
+    def w_reuse(self, url, fields, files, action):
+        cpf = fields[self.ctx["reuse_form"] + ":advogado"]
+        assert cpf in self.server.source_lawyers[self.ctx["source_cnj"]]
+        name, oab = self.server.lawyers[cpf]
+        self.draft.active.append(
+            {"kind": "attorney", "cpf": cpf, "name": name, "oab": oab, "role": "ADVOGADO", "links": [self.ctx["cpf"]]}
+        )
         self.modal, self.ctx = None, {}
         return self._page(url)
 

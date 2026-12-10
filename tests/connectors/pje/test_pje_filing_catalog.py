@@ -52,7 +52,7 @@ def test_trf5_guide_explains_how_to_confirm_subjects_and_attorneys():
     guide = render_guide(catalog.build_catalog("trf5-1g"))
     assert "Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`" in guide
     assert "Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ." in guide
-    assert "Associa múltiplos ADVOGADOS ao polo" in guide
+    assert "A ficha do representante mostra as partes vinculadas." in guide
     assert "readonly na aba de informações pessoais" in guide
     steps = guide.split("## Como montar o pedido", 1)[1].split("## Campos do portal", 1)[0]
     assert re.findall(r"^[1-4]\.", steps, re.M) == ["1.", "2.", "3.", "4."]

@@ -885,18 +885,18 @@ FIELDS: tuple[FieldDef, ...] = (
         "representante",
         "Tipo de representação",
         "choice",
-        "parcial",
+        "preenche",
         ("representante:rep_open#comboRepresentacao",),
         repeated=True,
-        notes="Associa múltiplos ADVOGADOS ao polo e confere CPF, nome e OAB na grade.",
+        notes="Escolha um tipo oferecido pelo polo. A ficha do representante mostra as partes vinculadas.",
     ),
     FieldDef(
         "representante.cpf",
         "representante",
-        "CPF do advogado",
+        "CPF do representante",
         "cpf",
         "preenche",
-        ("representante:*#preCadastroAdvogado_nrCPF",),
+        ("representante:*#preCadastroAdvogado_nrCPF", "representante:*#preCadastroPessoaFisicaRepresentante_nrCPF"),
         repeated=True,
     ),
     FieldDef(
@@ -907,6 +907,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("representante:*#preCadastroAdvogado_nrOAB",),
         repeated=True,
+        depends_on=("representante.tipo",),
     ),
     FieldDef(
         "representante.oab_uf",
@@ -916,24 +917,29 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("representante:*#preCadastroAdvogado_ufOAB",),
         repeated=True,
+        depends_on=("representante.tipo",),
     ),
     FieldDef(
         "representante.nome_social",
         "representante",
         "Nome social do advogado",
         "boolean",
-        "pendente",
+        "preenche",
         ("representante:*#verificarNomeSocialAdvogado",),
         repeated=True,
+        depends_on=("representante.tipo",),
+        always=True,
+        notes="Escolha o nome social já apresentado pelo PJe e forneça esse nome para conferir na grade.",
     ),
     FieldDef(
         "representante.aproveitar_de_processo",
         "representante",
         "Aproveitar advogados de outro processo",
         "lookup",
-        "pendente",
+        "preenche",
         ("tab:tabPartes#nomeInput", "tab:tabPartes#pesquisarNomeParteSelect"),
-        options_from="a busca de processos do portal, por nome da parte ou número",
+        options_from="o número CNJ do processo de origem",
+        notes="A busca deve identificar o advogado solicitado. A ficha confirma o vínculo com a parte.",
     ),
     # -- documentos ----------------------------------------------------------------------------------------------
     FieldDef(
@@ -1005,6 +1011,10 @@ FIELDS: tuple[FieldDef, ...] = (
 )
 
 FIELD_BY_ID: dict[str, FieldDef] = {item.id: item for item in FIELDS}
+
+TRF1_BLOCKED = {
+    "representante.nome_social": "No TRF1 a busca do advogado por CPF devolve a tabela preCadastroAdvogadoForm:table, sem o controle verificarNomeSocialAdvogado.",
+}
 
 # Controls the autuação shows that are not a field of the filing.
 IGNORED: dict[str, str] = {
@@ -1100,6 +1110,7 @@ def build_catalog(portal: str) -> PortalCatalog:
         controls = found.get(item.id, [])
         if not controls and not item.always:
             continue
+        evidence = TRF1_BLOCKED.get(item.id) if portal == "trf1-1g" else None
         # A field seen on several screens (the pole's form, the edit form) offers every option any of them showed.
         options = item.options or tuple(dict.fromkeys(option for c in controls for option in c.get("options") or ()))
         counts = [c["optionCount"] for c in controls if c.get("optionCount")]
@@ -1130,8 +1141,8 @@ def build_catalog(portal: str) -> PortalCatalog:
                     if portal == "trf5-1g" and item.id == "processo.jurisdicao"
                     else {}
                 ),
-                status=item.status,
-                notes=item.notes,
+                status="bloqueado" if evidence else item.status,
+                notes=evidence or item.notes,
             )
         )
     return PortalCatalog(

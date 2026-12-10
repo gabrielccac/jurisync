@@ -179,17 +179,26 @@ def _processo(catalog: PortalCatalog, processo: dict[str, Any]) -> dict[str, Any
     return {"classification": classification, "subjects": subjects, "characteristics": characteristics}
 
 
-def _attorney(representative: dict[str, Any], where: str, pole: str) -> dict[str, str]:
+def _attorney(representative: dict[str, Any], where: str, pole: str) -> dict[str, Any]:
     fields = dict(representative)
-    kind = _take(fields, "tipo")
-    if kind is not None and folded(kind) != "advogado":
-        raise _refuse("representante.tipo", f"o motor atual s? associa ADVOGADO ({where})")
+    kind = _take(fields, "tipo") or "ADVOGADO"
     attorney = {
         "cpf": _required_text(fields, "cpf", "representante.cpf", where),
         "name": _required_text(fields, "nome", "representante.nome", where),
-        "oabNumber": _required_text(fields, "oab_numero", "representante.oab_numero", where),
-        "oabState": _required_text(fields, "oab_uf", "representante.oab_uf", where).upper(),
     }
+    if folded(kind).startswith("advogad"):
+        attorney["oabNumber"] = _required_text(fields, "oab_numero", "representante.oab_numero", where)
+        attorney["oabState"] = _required_text(fields, "oab_uf", "representante.oab_uf", where).upper()
+    if folded(kind) != "advogado":
+        attorney["kind"] = kind
+    social = _take(fields, "nome_social")
+    if social is not None:
+        attorney["socialName"] = social
+    source = _take(fields, "aproveitar_de_processo")
+    if source is not None:
+        if not isinstance(source, str):
+            raise _refuse("representante.aproveitar_de_processo", f"informe o número CNJ de origem ({where})")
+        attorney["sourceProcess"] = source
     _leftovers(fields, "representante.", where)
     if pole != "ativo":
         attorney["pole"] = pole
@@ -277,8 +286,9 @@ def _parties(catalog: PortalCatalog, parties: list[Party]) -> dict[str, Any]:
     for index, party in enumerate(parties):
         where = f"partes[{index}]"
         item, public = _party(catalog, party, where)
-        tax_id = item.get("cpf") or item["cnpj"]
-        identity = (party.polo, digits(tax_id), folded(item.get("role", "RÉU")))
+        tax_id = item.get("cpf") or item.get("cnpj") or ""
+        role = item.get("role", "RÉU")
+        identity = (party.polo, digits(tax_id) or folded(item["name"]), folded(role))
         if identity in seen:
             raise _refuse("parte.polo", f"parte repetida no mesmo polo e papel ({where})")
         seen.add(identity)
@@ -290,7 +300,7 @@ def _parties(catalog: PortalCatalog, parties: list[Party]) -> dict[str, Any]:
         elif party.polo == "ativo" and "author" not in result:
             if "cpf" in item:
                 result["authorCpf"] = item.pop("cpf")
-            else:
+            elif "cnpj" in item:
                 result["authorCnpj"] = item.pop("cnpj")
             item.pop("pole")
             if folded(item["role"]) == "autor":
@@ -298,10 +308,18 @@ def _parties(catalog: PortalCatalog, parties: list[Party]) -> dict[str, Any]:
             result["author"] = item
         else:
             extra_people.append(item)
-        attorneys.extend(
-            _attorney(rep, f"{where}.representantes[{rep_index}]", party.polo)
-            for rep_index, rep in enumerate(party.representantes)
-        )
+        for rep_index, representative in enumerate(party.representantes):
+            rep = _attorney(representative, f"{where}.representantes[{rep_index}]", party.polo)
+            if (
+                rep.keys() & {"kind", "socialName", "sourceProcess"}
+                or sum(other.polo == party.polo for other in parties) > 1
+            ):
+                if not tax_id:
+                    raise _refuse(
+                        "representante.cpf", f"a ficha exige identificar a parte vinculada por CPF ou CNPJ ({where})"
+                    )
+                rep["target"] = {"name": item["name"], "role": role, "taxId": tax_id}
+            attorneys.append(rep)
     if "author" not in result:
         raise _refuse("parte.polo", "informe uma parte no polo ativo")
     if extra_people:

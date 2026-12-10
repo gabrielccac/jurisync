@@ -13,13 +13,15 @@ from bs4 import BeautifulSoup, Tag
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.parsing import (
     PartyGrid,
+    PartyRow,
     action_in_form,
     data_rows,
     normalized,
     party_grid,
+    party_of,
     same_name,
 )
-from jurisync.connectors.pje.filing.plan import Attorney, PublicBody
+from jurisync.connectors.pje.filing.plan import Attorney, PublicBody, RepresentedParty, digits
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.errors import InputError
 from jurisync.core.jsf import jsf_data
@@ -64,6 +66,7 @@ def party_type_step(transport: PjeTransport, html: str, role: str) -> str:
 
 
 REPRESENTATIVE_FORM = "formInserirRepresentanteProcesso"
+REPRESENTED = f"{REPRESENTATIVE_FORM}:checkTipoRepresentacao"
 ADDRESS_REQUIRED = normalized("Selecione ao menos um endereço para utilizar no processo")
 RADIO = re.compile(r"radio-button(-uncheck)?_16x16\.png$")
 
@@ -206,9 +209,37 @@ def cnpjs_in(text: str) -> list[str]:
 
 
 def attorney_present(grid: PartyGrid, attorney: Attorney) -> bool:
-    return any(
-        row.is_attorney(attorney.cpf, attorney.name, attorney.oab_state, attorney.oab_number) for row in grid.rows
-    )
+    return any(representative_matches(row, attorney) for row in grid.rows)
+
+
+def representative_matches(row: PartyRow, representative: Attorney) -> bool:
+    if normalized(representative.kind) == "advogado":
+        return row.is_attorney(
+            representative.cpf, representative.name, representative.oab_state, representative.oab_number
+        )
+    if representative.uses_oab and row.oab != f"{representative.oab_state.upper()}{int(representative.oab_number)}":
+        return False
+    return row.is_author(representative.cpf, representative.name, frozenset({representative.kind}))
+
+
+def represented_choices(html: str) -> list[tuple[str, str, bool]]:
+    soup = BeautifulSoup(html, "html.parser")
+    grid = soup.find("table", id=REPRESENTED)
+    if not isinstance(grid, Tag):
+        raise Inconclusive("O PJe não mostrou a aba Partes vinculadas do representante.")
+    choices = []
+    for node in grid.find_all("input", attrs={"type": "checkbox", "name": REPRESENTED}):
+        label = grid.find("label", attrs={"for": str(node.get("id") or "")})
+        if not isinstance(label, Tag) or not node.get("value"):
+            raise Inconclusive("O PJe mostrou uma parte vinculada sem identificação.")
+        choices.append((normalized(label.get_text(" ", strip=True)), str(node["value"]), node.has_attr("checked")))
+    if len({value for _, value, _ in choices}) != len(choices):
+        raise Inconclusive("O PJe repetiu identificadores na aba Partes vinculadas.")
+    return choices
+
+
+def represented_label(target: RepresentedParty) -> str:
+    return normalized(f"{target.name} ({target.role})")
 
 
 class PartiesStep:
@@ -403,16 +434,40 @@ class PartiesStep:
     def ensure_attorney(self, draft: DraftRef, attorney: Attorney, html: str) -> tuple[bool, str]:
         """Associate the attorney unless present. Returns whether it was added and the panel that shows it."""
         t = self.t
-        if not all((attorney.cpf, attorney.name, attorney.oab_number, attorney.oab_state)):
+        if attorney.uses_oab and not all((attorney.cpf, attorney.name, attorney.oab_number, attorney.oab_state)):
             raise ValueError("Attorney CPF, name, OAB number and state are required")
         panel_id, toolbar, suffix, reset, _ = POLES[attorney.pole]
         grid = self.grid(html, panel_id)
-        if attorney_present(grid, attorney):
-            return False, html
         if not grid.complete:
             raise Inconclusive("PJe showed only part of a party panel")
-        if any(row.tax_id == attorney.cpf for row in grid.rows):
+        self._check_targets(grid, attorney)
+        if attorney_present(grid, attorney):
+            if not attorney.targets:
+                return False, html
+            editor = self._representative_editor(html, attorney)
+            requested, linked = self._links(editor, attorney)
+            if set(requested) == linked:
+                return False, self.panel(draft)
+            if linked - set(requested):
+                raise InputError("O PJe já mostra vínculo com uma parte fora do pedido.")
+            self._link_representative(editor, attorney)
+            panel = self.panel(draft)
+            if not self.representative_linked(panel, attorney):
+                raise Inconclusive("O PJe não confirmou o vínculo após gravar o representante.")
+            return True, self.panel(draft)
+        if any(
+            row.tax_id == attorney.cpf
+            and (normalized(row.role) == normalized(attorney.kind) or attorney.uses_oab and row.oab)
+            for row in grid.rows
+        ):
             raise RuntimeError("Draft attorney CPF is present with a different name or OAB")
+        if attorney.source_process:
+            for target in attorney.targets:
+                self._reuse_attorney(html, attorney, target)
+                html = self.panel(draft)
+            if not self.representative_linked(html, attorney):
+                raise Inconclusive("O PJe não confirmou o vínculo do advogado aproveitado.")
+            return True, self.panel(draft)
         if attorney.pole == "ativo":
             opener = action_in_form(html, toolbar, "supResetarVincRepPA")
         else:
@@ -428,40 +483,204 @@ class PartiesStep:
             read=True,
         )
         soup = BeautifulSoup(html, "html.parser")
-        role, value, _ = jsf.select_option(soup, "comboRepresentacao", "ADVOGADO")
+        role, value, _ = jsf.select_option(soup, "comboRepresentacao", attorney.kind)
         fields = jsf.form_fields(html, "formTipoRepresentacao")
         fields[str(role["name"])] = value
         html = t.submit(t.update_url, fields, role, read=True)
+        html = self._representative_lookup(html, attorney)
+        self._link_representative(html, attorney)
+        panel = self.panel(draft)
+        if not attorney_present(self.grid(panel, panel_id), attorney) or not self.representative_linked(
+            panel, attorney
+        ):
+            raise RuntimeError("PJe did not associate the representative with the requested parties")
+        return True, self.panel(draft) if attorney.targets else panel
+
+    def _representative_lookup(self, html: str, representative: Attorney) -> str:
+        t = self.t
+        if representative.uses_oab:
+            form, cpf, search = "preCadastroAdvogadoForm", "preCadastroAdvogado_nrCPF", "btnPesquisarAdvogado"
+        else:
+            form = "preCadastroPessoaFisicaRepresentanteForm"
+            cpf, search = "preCadastroPessoaFisicaRepresentante_nrCPF", "pesquisarDocumentoPrincipal"
         soup = BeautifulSoup(html, "html.parser")
-        fields = jsf.form_fields(html, "preCadastroAdvogadoForm")
-        fields[str(jsf.field(soup, "preCadastroAdvogado_nrCPF")["name"])] = masked_cpf(attorney.cpf)
-        html = t.submit(t.update_url, fields, jsf.field(soup, "btnPesquisarAdvogado"), read=True)
+        fields = jsf.form_fields(html, form)
+        fields[str(jsf.field(soup, cpf)["name"])] = masked_cpf(representative.cpf)
+        html = t.submit(t.update_url, fields, jsf.field(soup, search), read=True)
         soup = BeautifulSoup(html, "html.parser")
-        if not soup.select('[name$="dsNomeAdvogadoCivil"]'):
+        fields = merged(fields, html, form)
+        name_control = "dsNomeAdvogadoCivil" if representative.uses_oab else "dsNomeCivil"
+        if representative.social_name:
+            civil = str(jsf.field(soup, name_control).get("value", ""))
+            checkbox = jsf.field(soup, "verificarNomeSocialAdvogado")
+            if checkbox.has_attr("disabled") or checkbox.has_attr("readonly"):
+                raise InputError("representante.nome_social: opção desabilitada pelo PJe.")
+            fields[str(checkbox["name"])] = str(checkbox.get("value") or "on")
+            html = t.submit(t.update_url, fields, checkbox, read=True)
+            soup = BeautifulSoup(html, "html.parser")
+            fields = merged(fields, html, form)
+            name_control = "dsNomeAdvogadoSocial"
+            if same_name(civil, representative.name):
+                raise InputError("representante.nome_social: o PJe não mostrou nome social distinto do civil.")
+        if representative.uses_oab and not soup.select(f'[name$="{name_control}"]'):
             # TRF1 1G (live run, 12/2026) lists the attorney found in a table (name, CPF, OAB) to be confirmed,
             # instead of filling the name field: that list must hold this attorney alone.
-            if not attorney_listed(soup, attorney):
+            if not attorney_listed(soup, representative):
                 raise RuntimeError("PJe attorney lookup did not list exactly the expected attorney")
         else:
-            name = jsf.field(soup, "dsNomeAdvogadoCivil")
-            if not same_name(str(name.get("value", "")), attorney.name):
+            name = jsf.field(soup, name_control)
+            if not same_name(str(name.get("value", "")), representative.name):
                 raise RuntimeError("PJe attorney lookup did not match the expected name")
             fields[str(name["name"])] = str(name["value"])
-        html = t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
+        return t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
+
+    def _reuse_attorney(self, html: str, attorney: Attorney, target: RepresentedParty) -> None:
+        panel = BeautifulSoup(html, "html.parser").find(id=POLES[attorney.pole][0])
+        links = []
+        if isinstance(panel, Tag):
+            for link in panel.select('a[id$="AproveitarAdvogados"][onclick]'):
+                row = link.find_parent("tr", class_="rich-table-row")
+                parsed = party_of(row) if row is not None else None
+                if parsed and parsed.is_author(target.tax_id, target.name, frozenset({target.role})):
+                    links.append(link)
+        if len(links) != 1:
+            raise Inconclusive("O PJe não mostrou a ação de aproveitar advogados na linha da parte.")
+        link = links[0]
+        row = link.find_parent("tr", class_="rich-table-row")
+        form = link.find_parent("form")
+        modal = row.select_one('form[id$=":aproveitarAdvOutrosProcessosForm"]') if row is not None else None
+        if not isinstance(form, Tag) or not form.get("id") or modal is None:
+            raise Inconclusive("O PJe não mostrou o formulário de aproveitamento da parte.")
+        form_id = str(modal["id"])
+        t = self.t
+        html = t.submit(t.update_url, jsf.form_fields(html, str(form["id"])), link, read=True)
+        area = region(html, form_id)
+        mode = area.select_one('input[name$=":pesquisarNomeParteSelect"][value="false"]:not([disabled])')
+        if mode is None:
+            raise Inconclusive("O PJe não abriu a busca de aproveitamento pelo número do processo.")
+        fields = jsf.form_fields(html, form_id)
+        fields[str(mode["name"])] = "false"
+        html = t.submit(t.update_url, fields, mode, read=True)
+        area = region(html, form_id)
+        fields = merged(fields, html, form_id)
+        cnj = attorney.source_process
+        for suffix, value in zip(
+            (
+                "numeroSequencial",
+                "numeroDigitoVerificador",
+                "aproveitarAno",
+                "ramoJustica",
+                "respectivoTribunal",
+                "aproveitarNumeroOrgaoJustica",
+            ),
+            (cnj[:7], cnj[7:9], cnj[9:13], cnj[13], cnj[14:16], cnj[16:]),
+            strict=True,
+        ):
+            fields[str(jsf.field(area, f":{suffix}")["name"])] = value
+        html = t.submit(t.update_url, fields, jsf.field(area, ":btnPesquisar"), read=True)
+        area = region(html, form_id)
+        rendered_cnj = re.findall(r"\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b", area.get_text(" ", strip=True))
+        if {digits(number) for number in rendered_cnj} != {cnj}:
+            raise Inconclusive("O PJe não confirmou um único processo de origem na busca.")
+        options = []
+        for option in area.select('input[type="checkbox"][name]:not([disabled])'):
+            row = option.find_parent("tr")
+            if row is not None and representative_matches(party_of(row) or PartyRow("", "", "", None), attorney):
+                options.append(option)
+        if len(options) != 1:
+            raise Inconclusive("O PJe não mostrou um único advogado identificado na origem.")
+        fields = merged(fields, html, form_id)
+        for option in area.select('input[type="checkbox"][name]'):
+            fields.pop(str(option["name"]), None)
+        selected = options[0]
+        fields[str(selected["name"])] = str(selected.get("value") or "on")
+        t.submit(t.update_url, fields, jsf.field(area, ":btnVincularAdvogados"), read=False)
+
+    @staticmethod
+    def _check_targets(grid: PartyGrid, representative: Attorney) -> None:
+        for target in representative.targets:
+            same_label = [
+                row
+                for row in grid.rows
+                if same_name(row.name, target.name) and normalized(row.role) == normalized(target.role)
+            ]
+            if len(same_label) != 1 or same_label[0].tax_id != target.tax_id:
+                raise Inconclusive("O PJe não mostrou uma parte única para o vínculo solicitado.")
+
+    def _representative_editor(self, html: str, representative: Attorney) -> str:
+        panel, _, _, _, edit = POLES[representative.pole]
+        area = BeautifulSoup(html, "html.parser").find(id=panel)
+        links = []
+        if isinstance(area, Tag):
+            for link in area.find_all("a", id=re.compile(rf":{edit}$")):
+                row = link.find_parent("tr", class_="rich-table-row")
+                parsed = party_of(row) if row is not None else None
+                if parsed is not None and representative_matches(parsed, representative):
+                    links.append(link)
+        if len(links) != 1:
+            raise Inconclusive("O PJe não mostrou uma ficha única para o representante.")
+        link = links[0]
+        form = link.find_parent("form")
+        if not isinstance(form, Tag) or not form.get("id"):
+            raise Inconclusive("O PJe não mostrou a ação da ficha do representante.")
+        editor = self.t.submit(self.t.update_url, jsf.form_fields(html, str(form["id"])), link, read=True)
+        soup = BeautifulSoup(editor, "html.parser")
+        if soup.find("table", id=REPRESENTED) is not None:
+            return editor
+        tab = soup.select_one('table[id$=":partesVinculadasRichTab_shifted"]')
+        if tab is None:
+            raise Inconclusive("O PJe não mostrou a aba Partes vinculadas na ficha.")
+        return self.t.submit(self.t.update_url, jsf.form_fields(editor, REPRESENTATIVE_FORM), tab, read=True)
+
+    def _links(self, html: str, representative: Attorney) -> tuple[list[str], set[str]]:
+        choices = represented_choices(html)
+        values = []
+        for target in representative.targets:
+            matches = [value for label, value, _ in choices if label == represented_label(target)]
+            if len(matches) != 1:
+                raise Inconclusive("O PJe não mostrou a parte representada na ficha.")
+            values.extend(matches)
+        return values, {value for _, value, checked in choices if checked}
+
+    def _links_match(self, html: str, representative: Attorney) -> bool:
+        values, checked = self._links(html, representative)
+        return set(values) == checked
+
+    def representative_linked(self, html: str, representative: Attorney) -> bool:
+        if not representative.targets:
+            return True
+        grid = self.grid(html, POLES[representative.pole][0])
+        self._check_targets(grid, representative)
+        return self._links_match(self._representative_editor(html, representative), representative)
+
+    def _link_representative(self, html: str, representative: Attorney) -> None:
+        t = self.t
         soup = BeautifulSoup(html, "html.parser")
-        fields = jsf.form_fields(html, "formInserirRepresentanteProcesso")
+        fields = jsf.form_fields(html, REPRESENTATIVE_FORM)
         insert = jsf.field(soup, "btnInserirRepresentante")
-        answer = t.submit(t.update_url, fields, insert, read=False)
+        wanted = self._links(html, representative)[0] if representative.targets else []
+
+        def save(fields: dict[str, str]) -> str:
+            if not representative.targets:
+                return t.submit(t.update_url, fields, insert, read=False)
+            container, action = jsf.ajax_event(insert)
+            fields = {key: value for key, value in fields.items() if key != REPRESENTED}
+            body = {
+                **fields,
+                "AJAXREQUEST": container,
+                "javax.faces.ViewState": t.state or "",
+                **action,
+                "AJAX:EVENTS_COUNT": "1",
+            }
+            return t.post(t.update_url, [*body.items(), *((REPRESENTED, value) for value in wanted)], read=False)
+
+        answer = save(fields)
         if ADDRESS_REQUIRED in normalized(BeautifulSoup(answer, "html.parser").get_text(" ", strip=True)):
             # TRF1 1G (live run, 12/2026) refuses Vincular until one of the attorney's registered addresses is chosen
             # to be used in the case; TRF5 does not ask. Only an attorney with exactly one registered address has it
             # chosen here: with none or several, which one to use is a person's call.
             _, fields = self._only_address(html, fields)
-            t.submit(t.update_url, fields, insert, read=False)
-        panel = self.panel(draft)
-        if not attorney_present(self.grid(panel, panel_id), attorney):
-            raise RuntimeError("PJe did not associate the attorney in the requested pole")
-        return True, panel
+            save(fields)
 
     def _only_address(self, html: str, fields: dict[str, str]) -> tuple[str, dict[str, str]]:
         """Open the representative's address tab and choose its only registered address for the case."""

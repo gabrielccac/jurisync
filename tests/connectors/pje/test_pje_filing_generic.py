@@ -225,6 +225,79 @@ def test_editor_and_confidential_attachment_are_read_from_a_new_session(server, 
     assert server.writes() == writes
 
 
+def test_representation_is_checked_against_individual_parties(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    second_cpf, curator_cpf = "22233344400", "33344455500"
+    server.people[second_cpf] = pje_draft_fake.Person("SEGUNDA AUTORA FICTÍCIA", second_cpf)
+    server.people[curator_cpf] = pje_draft_fake.Person("CURADOR FICTÍCIO", curator_cpf)
+    payload["people"] = [{"cpf": second_cpf, "name": server.people[second_cpf].name}]
+    lawyer = payload.pop("attorney")
+    payload["attorneys"] = [
+        {
+            **lawyer,
+            "target": {"taxId": second_cpf, "name": server.people[second_cpf].name, "role": "AUTOR"},
+        },
+        {
+            "cpf": curator_cpf,
+            "name": server.people[curator_cpf].name,
+            "kind": "CURADOR",
+            "target": {"taxId": AUTHOR_CPF, "name": server.people[AUTHOR_CPF].name, "role": "AUTOR"},
+        },
+    ]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    prepared = run.run_stage("create-fill", **paths)
+    rows = server.drafts[prepared["draftId"]].active
+    assert next(row for row in rows if row.get("role") == "CURADOR")["links"] == [AUTHOR_CPF]
+    representative = next(row for row in rows if row.get("role") == "ADVOGADO")
+    assert representative["links"] == [second_cpf]
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    representative["links"] = [AUTHOR_CPF]
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "needs_review"
+    assert server.writes() == writes
+
+
+def test_social_name_and_reused_lawyer_are_read_again(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    lawyer = payload.pop("attorney")
+    cpf = lawyer["cpf"]
+    social = "NOME SOCIAL FICTÍCIO"
+    shared = "22233344400"
+    other = "33344455500"
+    cnj = "0000000-00.2026.4.05.0000"
+    server.lawyer_social[cpf] = social
+    server.lawyers[shared] = ("PATRONO FICTÍCIO REAPROVEITADO", "OAB PE23456")
+    server.lawyers[other] = ("OUTRO PATRONO DA ORIGEM", "OAB PE34567")
+    server.source_lawyers[cnj] = (shared, other)
+    target = {"name": payload["author"]["name"], "role": "AUTOR", "taxId": AUTHOR_CPF}
+    payload["attorneys"] = [
+        {**lawyer, "name": social, "socialName": True, "target": target},
+        {
+            "name": server.lawyers[shared][0],
+            "cpf": shared,
+            "oabState": "PE",
+            "oabNumber": "23456",
+            "target": target,
+            "sourceProcess": cnj,
+        },
+    ]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    prepared = run.run_stage("create-fill", **paths)
+    rows = server.drafts[prepared["draftId"]].active
+    assert [(row["cpf"], row["links"]) for row in rows if row["kind"] == "attorney"] == [
+        (cpf, [AUTHOR_CPF]),
+        (shared, [AUTHOR_CPF]),
+    ]
+    assert next(row for row in rows if row["cpf"] == cpf)["name"] == social
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    assert server.writes() == writes
+
+
 def test_persists_private_company_other_participant_two_lawyers_and_complement(server, run_dir):
     path = run_dir / "payload.json"
     payload = json.loads(path.read_text(encoding="utf-8"))

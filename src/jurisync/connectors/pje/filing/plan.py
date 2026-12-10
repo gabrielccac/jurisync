@@ -105,12 +105,27 @@ class Author:
 
 
 @dataclass(frozen=True)
+class RepresentedParty:
+    name: str
+    role: str
+    tax_id: str
+
+
+@dataclass(frozen=True)
 class Attorney:
     name: str
     cpf: str
     oab_number: str
     oab_state: str
     pole: str = "ativo"
+    kind: str = "ADVOGADO"
+    targets: tuple[RepresentedParty, ...] = ()
+    social_name: bool | None = None
+    source_process: str = ""
+
+    @property
+    def uses_oab(self) -> bool:
+        return normalized_role(self.kind).startswith("advogad")
 
 
 @dataclass(frozen=True)

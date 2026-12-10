@@ -2091,6 +2091,13 @@
    "kind": "editor",
    "label": "Editor de texto",
    "required": false
+  },
+  {
+   "screen": "representante:rep_curador",
+   "control": "preCadastroPessoaFisicaRepresentante_nrCPF",
+   "kind": "text",
+   "label": "CPF",
+   "required": false
   }
  ],
  "opcoes": {

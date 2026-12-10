@@ -33,12 +33,26 @@ def test_filing_mcp_reads_guide_options_and_selectable_subjects(server, run_dir,
     bound = {**portal, "runId": run_dir.name}
     query = {**bound, "search": "Tema Fictício"}
 
+    expected_guide = render_guide(build_catalog("trf5-1g"))
+
     async def calls():
         async with Client(mcp_server.create_server()) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             for name in ("pje_get_filing_guide", "pje_list_filing_options", "pje_search_filing_subjects"):
                 assert tools[name].annotations.read_only_hint
-            guide = await client.call_tool("pje_get_filing_guide", portal)
+            chunks = []
+            offset = 0
+            while offset < len(expected_guide):
+                guide = await client.call_tool("pje_get_filing_guide", {**portal, "offset": offset})
+                assert not guide.is_error
+                guide_page = TypeAdapter(FilingGuide).validate_python(guide.structured_content)
+                chunks.append(guide_page["text"])
+                truncated = guide_page.get("truncated")
+                next_offset = truncated.get("nextOffset") if truncated else None
+                if next_offset is None:
+                    break
+                assert next_offset == offset + len(guide_page["text"]) and next_offset > offset
+                offset = next_offset
             options = await client.call_tool(
                 "pje_list_filing_options", {**bound, "materia": "Previdenciário", "jurisdicao": JURISDICTIONS[0]}
             )
@@ -48,13 +62,11 @@ def test_filing_mcp_reads_guide_options_and_selectable_subjects(server, run_dir,
             assert page["items"] == [] and page["next"] == {"page": 2, "offset": 0, "rowsBeforePage": 2}
             subject = await client.call_tool("pje_search_filing_subjects", {**query, **page["next"]})
             wrong = await client.call_tool("pje_search_filing_subjects", {**query, "portal": "trf1-1g"})
-            return guide, options, subject, wrong
+            return "".join(chunks), options, subject, wrong
 
     guide, options, subject, wrong = asyncio.run(calls())
-    assert not guide.is_error and not options.is_error and not subject.is_error
-    assert TypeAdapter(FilingGuide).validate_python(guide.structured_content)["text"] == render_guide(
-        build_catalog("trf5-1g")
-    )
+    assert not options.is_error and not subject.is_error
+    assert guide == expected_guide
     option_page = TypeAdapter(FilingOptionsPage).validate_python(options.structured_content)
     grouped = {
         field: [row["rotulo"] for row in option_page["items"] if row["campo"] == field]
