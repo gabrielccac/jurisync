@@ -36,6 +36,7 @@ PUBLIC_PERSON = Resource("/pessoas/juridicas", PARTY.write, PARTY.method)
 AUTHORITY = Resource("/pessoas/autoridades", PARTY.write, PARTY.method)
 REGISTRATION = Resource("/pessoas/{category}/{person}", "/pessoas/{category}", "POST")
 NO_TAX_ID = "sem-documento-pje"
+ACT_TYPES = {"J": "Judicial", "A": "Administrativo"}
 GOVERNMENT_SPHERES = {"F": "Federal", "E": "Estadual", "M": "Municipal"}
 PUBLIC_ENTITY_TYPES = {"O": "Órgãos", "A": "Autarquias e Fundações"}
 MINUTE = Resource(
@@ -88,6 +89,7 @@ REGISTRATION_REASON = "parte.motivo_alteracao_cadastral"
 
 BINDINGS = {
     "processo.processo_referencia": Binding(INITIAL, "numeroProcessoReferencia", depends_on=("processo.classe",)),
+    "processo.tipo_ato": Binding(INITIAL, "mandadoSeguranca.tipoAto", "act_type", depends_on=("processo.classe",)),
     "processo.justica_gratuita": Binding(PROCESS, "justicaGratuita", "boolean"),
     "processo.tutela_liminar": Binding(PROCESS, "tutelaOuLiminar", "boolean"),
     "processo.segredo_justica": Binding(PROCESS, "segredoDeJustica", "boolean"),
@@ -253,6 +255,11 @@ class PathFields:
 
     def expected(self, field_id: str, value: Any, row: dict) -> Any:
         binding = BINDINGS[field_id]
+        if binding.kind == "act_type":
+            for code, label in ACT_TYPES.items():
+                if folded(value) in {folded(code), folded(label)}:
+                    return code
+            raise InputError(f"{field_id}: use Judicial ou Administrativo.")
         if binding.domain is None:
             return value.strip() if isinstance(value, str) else value
         label = folded(str(value))

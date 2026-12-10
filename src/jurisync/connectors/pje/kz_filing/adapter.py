@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 from jurisync.connectors.pje.filing.local import CheckpointContext
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
+from jurisync.connectors.pje.kz_filing.catalog import build_catalog
 from jurisync.connectors.pje.kz_filing.paths import (
     ADDRESS,
     AUTHORITY,
@@ -120,6 +121,7 @@ class Routing:
     subjects: dict[str, dict] = field(default_factory=dict)
     party_types: dict = field(default_factory=dict)
     third_types: list[dict] | None = None
+    mandamus: bool | None = None
 
 
 class KzFilingAdapter:
@@ -168,6 +170,8 @@ class KzFilingAdapter:
         return nullcontext()
 
     def run(self, plan: KzPlan, context: PreparationContext) -> dict[str, Any]:
+        if problem := build_catalog(plan.portal).write_problem():
+            raise InputError(problem)
         if isinstance(context, CheckpointContext):
             self._audit.update(context.checkpoint.get("camposCadastroAlterados", ()))
         with self._measure(context, "create_draft"):
@@ -286,6 +290,19 @@ class KzFilingAdapter:
                 return person
         raise InputError("processo.prioridade_parte: o beneficiário não está no pedido.")
 
+    def _initial_fields(self, plan: KzPlan) -> dict[str, Any]:
+        values = self._fields(plan, "processo", INITIAL)
+        routing = self.routing(plan)
+        if routing.mandamus is None:
+            routing.mandamus = self.api.config.instance == "2g" and self.api.is_mandamus(
+                str(routing.judicial_class["codigo"])
+            )
+        if routing.mandamus:
+            values.setdefault("processo.tipo_ato", "Judicial")
+        elif "processo.tipo_ato" in values:
+            raise InputError("processo.tipo_ato: a classe não oferece o tipo de ato do mandado de segurança.")
+        return values
+
     def _create(self, plan: KzPlan, context: PreparationContext) -> str:
         bound = context.remote_draft_id
         if bound is not None:
@@ -293,7 +310,7 @@ class KzFilingAdapter:
                 context.record_phase_done("create_draft", plan.fingerprint)
             return bound
         routing = self.routing(plan)
-        initial = self._fields(plan, "processo", INITIAL)
+        initial = self._initial_fields(plan)
         reference_rule = routing.judicial_class.get("requerProcessoReferenciaCodigo")
         if reference_rule == "OB" and "processo.processo_referencia" not in initial:
             raise InputError("processo.processo_referencia: esta classe exige um processo de referência.")
@@ -322,9 +339,9 @@ class KzFilingAdapter:
             "juizoDigital": plan.digital,
             "numeroProcessoReferencia": None,
         }
+        body, _ = self.paths.patch(body, initial)
         context.emit_event("create_draft", "creating")
         context.reserve_remote_creation()
-        body, _ = self.paths.patch(body, initial)
         draft = self.api.create(body)
         context.bind_remote_draft(draft)
         context.record_phase_done("create_draft", plan.fingerprint)
@@ -348,13 +365,21 @@ class KzFilingAdapter:
     def _person(self, plan: KzPlan, person: Person, *, register: bool = True) -> dict:
         public = self._fields(plan, person.group, PUBLIC_PERSON)
         if authority := self._fields(plan, person.group, AUTHORITY).get("parte.autoridade"):
+            if self.routing(plan).judicial_class.get("podeIncluirAutoridade") is False:
+                raise InputError("parte.autoridade: a classe não oferece o seletor de autoridade.")
+            act_type = self._initial_fields(plan).get("processo.tipo_ato")
+            judicial = act_type is not None and self.paths.expected("processo.tipo_ato", act_type, {}) == "J"
             if authority.isascii() and authority.isdigit():
                 found = self.api.json(f"{AUTHORITY.read}/{authority}", label="PJe autoridade")
             else:
                 rows = self.api.json(
-                    AUTHORITY.read, label="PJe autoridades", params={"nome": authority, "judicial": "false"}
+                    AUTHORITY.read,
+                    label="PJe autoridades",
+                    params={"nome": authority, "judicial": str(judicial).lower()},
                 )
                 found = _match(rows or [], authority, ("nome",), "parte.autoridade")
+            if found and (found.get("disponivelAutuacao") is False or (judicial and found.get("judicial") is not True)):
+                raise InputError("parte.autoridade: o cadastro não é elegível para o tipo de ato na autuação.")
         elif person.passport:
             label = self._fields(plan, person.group, PASSPORT)["parte.pais_passaporte"]
             country = self.paths.expected("parte.pais_passaporte", label, {})
@@ -662,20 +687,19 @@ class KzFilingAdapter:
     def _add_party(
         self, draft: str, person: dict, pole: str, type_id: int, address: int | None, *, authority: bool = False
     ) -> None:
-        self.api.add_party(
-            draft,
-            {
-                "polo": pole,
-                "principal": True,
-                "idProcesso": int(draft),
-                "idTipoParte": type_id,
-                "idPessoa": int(person["id"]),
-                "idEndereco": address,
-                "enderecoDesconhecido": address is None,
-                "representados": [],
-                **({"autoridade": True} if authority else {}),
-            },
-        )
+        body = {
+            "polo": pole,
+            "principal": True,
+            "idProcesso": int(draft),
+            "idTipoParte": type_id,
+            "idPessoa": int(person["id"]),
+            "enderecoDesconhecido": address is None,
+            "representados": [],
+        }
+        # O seletor de autoridade omite idEndereco. O portal determina o tipo pela pessoa cadastrada.
+        if not authority:
+            body["idEndereco"] = address
+        self.api.add_party(draft, body)
 
     def _role_id(self, plan: KzPlan, person: Person) -> int:
         if person.pole == "OUTROS":
@@ -1035,10 +1059,9 @@ class KzFilingAdapter:
             for field_id in ("processo.justica_gratuita", "processo.tutela_liminar", "processo.segredo_justica"):
                 if field_id not in plan.fields.get("processo", {}):
                     checks.pop(field_id.split(".")[1])
-        reference = self._fields(plan, "processo", INITIAL).get("processo.processo_referencia")
-        if reference is not None:
-            changes = self.paths.patch(process, {"processo.processo_referencia": reference})[1]
-            checks["processo.processo_referencia"] = not changes
+        for field_id, value in self._initial_fields(plan).items():
+            if field_id != "processo.juizo_100_digital":
+                checks[field_id] = not self.paths.patch(process, {field_id: value})[1]
         if (activity := self._fields(plan, "processo", PROCESS).get("parte.atividade_economica")) is not None:
             checks["parte.atividade_economica"] = not self.paths.patch(
                 process, {"parte.atividade_economica": activity}

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from jurisync import portals
-from jurisync.connectors.pje.kz_filing.catalog import PORTALS
+from jurisync.connectors.pje.kz_filing.catalog import PORTAL_REQUIRED, PORTALS
 from jurisync.connectors.pje.kz_filing.paths import BINDINGS, DISABILITY_OPTIONS, NO_TAX_ID, REGISTRATION_REASON
 from jurisync.core.errors import InputError
 from jurisync.core.filing import (
@@ -141,7 +141,7 @@ def plan_from_spec(spec: FilingSpec) -> KzPlan:
     if not isinstance(spec, InitialFilingDraft):
         raise InputError("O fluxo do PJe-JT só prepara petições iniciais.")
     if spec.portal not in PORTALS:
-        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
+        raise InputError(PORTAL_REQUIRED)
     routing = thaw_json(spec.routing)
     check_fields(routing.get("camposKz", {}))
     subjects = routing.get("assuntos")
@@ -250,7 +250,7 @@ def check_payload(payload: Any) -> None:
     if not isinstance(payload, dict):
         raise InputError("O payload deve ser um objeto JSON.")
     if not isinstance(portal := payload.get("portal"), str) or portal not in PORTALS:
-        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
+        raise InputError(PORTAL_REQUIRED)
     author, defendant = payload.get("autor"), payload.get("reu")
     if "camposKz" not in payload:
         if not isinstance(author, dict) or len(digits(author.get("cpf"))) != 11:

@@ -14,6 +14,7 @@ from tests.connectors.pje.kz_filing_fake import (
     ADDRESS,
     AUTHOR,
     AUTHORITY,
+    CLASSES,
     DEFENDANT,
     DRAFT_ID,
     JURISDICTIONS,
@@ -22,6 +23,7 @@ from tests.connectors.pje.kz_filing_fake import (
 )
 
 PORTALS = ("trt1-1g", "trt5-1g", "trt10-1g", "trt20-1g")
+TRT5_SECOND_DEGREE = "trt5-2g"
 
 
 @pytest.fixture(name="files")
@@ -91,10 +93,13 @@ def args(stage, payload, folder):
     return run.parser().parse_args([stage, "--request", str(path), "--run", str(folder / "run")])
 
 
-@pytest.mark.parametrize("portal", PORTALS)
+@pytest.mark.parametrize("portal", (*PORTALS, TRT5_SECOND_DEGREE))
 def test_inventory_only_contains_classified_controls_and_public_metadata(monkeypatch, portal):
     inventory = catalog.observed(portal)
-    assert not re.search(r"\d{7,}", (catalog.OBSERVED / f"{portal}.json").read_text(encoding="utf-8"))
+    for filename in inventory.get("bundle", ()):
+        assert re.fullmatch(r"(?:main|\d{4})\.[0-9a-f]{16}\.js", filename)
+    inventory_data = json.dumps({key: value for key, value in inventory.items() if key != "bundle"})
+    assert not re.search(r"\d{7,}", inventory_data.replace("0000000-00.2026.5.05.0000", "CNJ fictício"))
     for control in inventory["controls"]:
         assert set(control) <= {
             "screen",
@@ -108,8 +113,9 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
         }
         assert len(control.get("options", [])) <= 40
     classification = catalog.build_catalog(portal)
-    assert set(catalog.FIELD_IDS.values()) == {field.id for field in classification.fields}
-    assert len(classification.fields) == 99
+    field_ids = catalog.FIELD_IDS | catalog.SECOND_DEGREE_FIELDS if portal == TRT5_SECOND_DEGREE else catalog.FIELD_IDS
+    assert set(field_ids.values()) == {field.id for field in classification.fields}
+    assert classification.write_status == "validada"
     assert all(
         field.notes and field.status in {"preenche", "do portal", "bloqueado"} for field in classification.fields
     )
@@ -120,7 +126,7 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
         catalog.build_catalog(portal)
 
 
-@pytest.mark.parametrize("portal", PORTALS)
+@pytest.mark.parametrize("portal", (*PORTALS, TRT5_SECOND_DEGREE))
 def test_committed_guide_is_generated_and_its_example_validates(portal):
     guide_path = Path(__file__).resolve().parents[3] / "docs" / "protocolo" / "guias" / f"{portal}.md"
     guide = guide_path.read_text(encoding="utf-8")
@@ -129,6 +135,70 @@ def test_committed_guide_is_generated_and_its_example_validates(portal):
     payload = generic.to_payload(json.loads(guide.split("```json\n", 1)[1].split("```", 1)[0]))
     assert payload["portal"] == portal
     assert payload["jurisdicao"] == catalog.observed(portal)["capital"]
+
+
+def test_second_degree_requires_observed_write_validation(monkeypatch):
+    inventory = catalog.observed(TRT5_SECOND_DEGREE)
+    del inventory["estado_da_escrita"]
+    monkeypatch.setattr(catalog, "observed", lambda _: inventory)
+    with pytest.raises(InputError, match="Escrita não validada"):
+        generic.to_payload({"portal": TRT5_SECOND_DEGREE, **inventory["exemplo"]})
+
+
+@pytest.mark.parametrize(("act", "code"), [(None, "J"), ("Administrativo", "A")])
+def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkeypatch, act, code):
+    inventory = catalog.observed(TRT5_SECOND_DEGREE)
+    data = {"portal": TRT5_SECOND_DEGREE, **inventory["exemplo"]}
+    data["processo"]["assuntos"] = request()["processo"]["assuntos"][:1]
+    if act is None:
+        data["processo"].pop("tipo_ato")
+    else:
+        data["processo"]["tipo_ato"] = act
+    data["partes"][0].update(nome=AUTHOR["nome"], cpf=AUTHOR["cpf"])
+    data["partes"][1].update(nome=AUTHORITY["nome"], autoridade=AUTHORITY["nome"])
+    data["documentos"][1].update(arquivo="procuracao.pdf", tipo="Procuração")
+    monkeypatch.setitem(JURISDICTIONS[0], "descricao", inventory["capital"])
+    monkeypatch.setattr(
+        "tests.connectors.pje.kz_filing_fake.CLASSES",
+        [
+            *CLASSES,
+            {
+                "id": 105,
+                "codigo": "120",
+                "descricao": "Mandado de Segurança Cível",
+                "requerProcessoReferenciaCodigo": "FC",
+                "podeIncluirAutoridade": True,
+            },
+        ],
+    )
+    portal = FakeKz(auto_lawyer=True)
+    original_get = portal.get
+
+    def get(path, params):
+        if path == "/pessoas/autoridades":
+            assert params["judicial"] == str(code == "J").lower()
+        return original_get(path, params)
+
+    monkeypatch.setattr(portal, "get", get)
+
+    def login(key):
+        assert key == TRT5_SECOND_DEGREE
+        return portal.session()
+
+    result = run.run_stage("create-fill", args("create-fill", data, files), login=login)
+    assert not result["problems"] and result["checks"]["passivo.parte.autoridade"]
+    options = run.options(TRT5_SECOND_DEGREE, inventory["capital"], "105", None, login=login)
+    assert {row["id"]: row["requerProcessoReferenciaCodigo"] for row in options["classes"]}[105] == "FC"
+    assert options["tiposAto"] == ["Judicial", "Administrativo"]
+    writes = portal.writes()
+    assert all("/processos" in path and not {"assinatura", "protocolo"} & set(path.split("/")) for _, path in writes)
+    process = portal.drafts[DRAFT_ID]["process"]
+    assert process["mandadoSeguranca"] == {"tipoAto": code}
+    assert process["numeroProcessoReferencia"] == data["processo"]["processo_referencia"]
+    del process["mandadoSeguranca"], process["numeroProcessoReferencia"]
+    reread = run.run_stage("verify", args("verify", data, files), login=login)
+    assert set(reread["problems"]) == {"processo.processo_referencia", "processo.tipo_ato"}
+    assert portal.writes() == writes
 
 
 def test_validate_refuses_unsupported_fields_without_logging_in(files):

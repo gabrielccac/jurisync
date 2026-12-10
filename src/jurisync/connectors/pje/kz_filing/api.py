@@ -206,6 +206,16 @@ class KzFilingApi:
     def party_types(self, judicial_class: int) -> dict:
         return self.json(f"/dominio/classesjudiciais/{judicial_class}/tipospartedospolos", label="PJe tipos de parte")
 
+    def is_mandamus(self, class_code: str) -> bool:
+        return (
+            self.json(
+                "/dominio/classesjudiciais/mandadoseguranca",
+                label="PJe classe de mandado de segurança",
+                params={"codigoClasseJudicial": class_code},
+            )
+            is True
+        )
+
     def subjects(self, jurisdiction: int, judicial_class: int) -> list[dict]:
         params = {"idJurisdicao": str(jurisdiction), "idClasseJudicial": str(judicial_class)}
         return self.json("/dominio/assuntos", params=params, label="PJe assuntos") or []

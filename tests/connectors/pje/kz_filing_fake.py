@@ -117,6 +117,7 @@ class FakeKz:
                     "segredoDeJustica": False,
                     "juizoDigital": body["juizoDigital"],
                     "numeroProcessoReferencia": body.get("numeroProcessoReferencia"),
+                    **({"mandadoSeguranca": body["mandadoSeguranca"]} if "mandadoSeguranca" in body else {}),
                     # TRT5's read leaves processoJT out (live run, 12/2026); the app sends it on every PUT.
                 },
                 "subjects": [],
@@ -207,6 +208,18 @@ class FakeKz:
             return Response(200, JURISDICTIONS)
         if re.fullmatch(r"/dominio/classesjudiciais/jurisdicao/\d+", path):
             return Response(200, CLASSES)
+        if path == "/dominio/classesjudiciais/mandadoseguranca":
+            return Response(200, params["codigoClasseJudicial"] in {"119", "120"})
+        if path == "/dominio/classesjudiciais/105/tipospartedospolos":
+            return Response(
+                200,
+                {
+                    "idTipoPartePoloAtivo": 35,
+                    "idTipoPartePoloPassivo": 36,
+                    "descricaoTipoPartePoloAtivo": "IMPETRANTE",
+                    "descricaoTipoPartePoloPassivo": "IMPETRADO",
+                },
+            )
         if re.fullmatch(r"/dominio/classesjudiciais/\d+/tipospartedospolos", path):
             return Response(
                 200,
@@ -338,7 +351,10 @@ class FakeKz:
         if rest == "partes/":
             pole = {"A": "ATIVO", "P": "PASSIVO", "T": "OUTROS"}[body["polo"]]
             rows = draft["parties"].setdefault(pole, [])
-            person = AUTHORITY if body.get("autoridade") else (self.people | self.companies)[body["idPessoa"]]
+            authority = body["idPessoa"] == AUTHORITY["id"]
+            if authority:
+                assert "autoridade" not in body and "idEndereco" not in body
+            person = AUTHORITY if authority else (self.people | self.companies)[body["idPessoa"]]
             row = {
                 "id": 9000 + sum(map(len, draft["parties"].values())),
                 "polo": body["polo"],
@@ -346,7 +362,7 @@ class FakeKz:
                 "idTipoParte": body["idTipoParte"],
                 "idEndereco": body.get("idEndereco"),
                 "enderecoDesconhecido": body.get("enderecoDesconhecido"),
-                "autoridade": body.get("autoridade", False),
+                "autoridade": authority,
                 "nome": person["nome"],
                 "documento": person.get("cpf") or person.get("cnpj"),
                 "status": "A",

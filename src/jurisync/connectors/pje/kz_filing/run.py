@@ -33,9 +33,9 @@ from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbi
 from jurisync.connectors.pje.filing.timeline import StepTimeline
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES, KzFilingAdapter, folded
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
-from jurisync.connectors.pje.kz_filing.catalog import DEFAULT_PORTAL, PORTALS
+from jurisync.connectors.pje.kz_filing.catalog import DEFAULT_PORTAL, PORTAL_REQUIRED, PORTALS, build_catalog
 from jurisync.connectors.pje.kz_filing.generic import load_request
-from jurisync.connectors.pje.kz_filing.paths import BINDINGS, PathFields
+from jurisync.connectors.pje.kz_filing.paths import ACT_TYPES, BINDINGS, PathFields
 from jurisync.connectors.pje.kz_filing.plan import check_payload, plan_from_spec, spec_from_payload
 from jurisync.core import credentials, errors, file_lock
 from jurisync.core.errors import InputError, JurisyncError, NotFound
@@ -160,6 +160,8 @@ def _create_fill(payload: dict, base: Path, run_dir: str, *, login: Login) -> di
         local = KzArtifacts(folder / "artifacts", tenant)
         spec = spec_from_payload(payload, base, local.put, tenant=tenant, store_html=local.put_html)
         plan = plan_from_spec(spec)  # every rule of the flow, before any login
+        if problem := build_catalog(plan.portal).write_problem():
+            raise InputError(problem)
         checkpoint = _read_checkpoint(path) or {"runId": folder.name, "createdAt": now()}
         if checkpoint.get("portal", plan.portal) != plan.portal or checkpoint.get("tenant", tenant) != tenant:
             raise InputError("Esta execução pertence a outro portal ou escritório; use uma nova pasta.")
@@ -238,7 +240,7 @@ def delete(run_dir: str | None, draft_id: str | None, portal: str | None, *, log
     if not draft:
         raise InputError("Informe --draft-id ou uma --run-dir com rascunho criado.")
     if key not in PORTALS:
-        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
+        raise InputError(PORTAL_REQUIRED)
     if checkpoint.get("tenant") not in (None, _tenant()):
         raise InputError("O rascunho pertence a outro escritório.")
     if portal and checkpoint.get("portal") not in (None, portal):
@@ -266,7 +268,7 @@ def options(
     """Read-only lists to write a payload: jurisdictions; with one, its classes; with both, the subjects."""
     key = portal or DEFAULT_PORTAL
     if key not in PORTALS:
-        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
+        raise InputError(PORTAL_REQUIRED)
     if (judicial_class and not jurisdiction) or (search is not None and not judicial_class):
         raise InputError("Informe a jurisdição para consultar classes e a classe para buscar assuntos.")
     if offset < 0:
@@ -286,10 +288,15 @@ def options(
             return result
         chosen = _pick(found, jurisdiction, ("descricao",))
         classes = api.classes(chosen["id"])
-        result["classes"] = [{k: i.get(k) for k in ("id", "sigla", "codigo", "descricao")} for i in classes]
+        class_keys = ("id", "sigla", "codigo", "descricao")
+        if api.config.instance == "2g":
+            class_keys += ("requerProcessoReferenciaCodigo", "podeIncluirAutoridade")
+        result["classes"] = [{k: i.get(k) for k in class_keys} for i in classes]
         if judicial_class is None:
             return result
         klass = _pick(classes, judicial_class, ("sigla", "codigo", "descricao"))
+        if api.config.instance == "2g" and api.is_mandamus(str(klass["codigo"])):
+            result["tiposAto"] = list(ACT_TYPES.values())
         subjects = api.subjects(chosen["id"], klass["id"])
         result["tiposParte"] = api.party_types(klass["id"])
         result["tiposTerceiro"] = (
@@ -359,7 +366,7 @@ def run_stage(stage: str, args: argparse.Namespace, *, login: Login = new_login)
                 raise InputError("O campo informado não tem um domínio consultável por --field.")
             key = args.portal or DEFAULT_PORTAL
             if key not in PORTALS:
-                raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
+                raise InputError(PORTAL_REQUIRED)
             with _session(key, login) as session:
                 engine = PathFields(KzFilingApi(session, key))
                 row: dict[str, Any] = {}

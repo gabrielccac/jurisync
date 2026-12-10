@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from jurisync.connectors.pje.kz_filing.paths import (
+    ACT_TYPES,
     BINDINGS,
     DISABILITIES,
     DISABILITY_OPTIONS,
@@ -22,6 +23,7 @@ from jurisync.core.filing.catalog import CatalogField, PortalCatalog, render_gui
 DEFAULT_PORTAL = "trt5-1g"
 OBSERVED = Path(__file__).with_name("observed")
 PORTALS = frozenset(path.stem for path in OBSERVED.glob("*.json"))
+PORTAL_REQUIRED = "Informe um portal PJe-JT com catálogo de autuação."
 
 FIELD_IDS = {
     "processo#jurisdicao": "processo.jurisdicao",
@@ -155,6 +157,11 @@ FILLED = frozenset(
         "documento.formato_principal",
     }
 )
+SECOND_DEGREE_FIELDS = {
+    "processo#tipoAto": "processo.tipo_ato",
+    "processo#processosAssociados": "processo.processos_associados",
+    "processo#orgaoJulgadorColegiado": "processo.orgao_julgador",
+}
 PARTIAL = {
     "documento.arquivo": "PDF, conferido no portal pelo tamanho, título e tipo",
 }
@@ -167,6 +174,8 @@ READ_ONLY_FIELDS = {
     "parte.ramo_atividade": "O cadastro exibe dsRamoAtividade e codigoRamoAtividade obtidos pelo CNPJ.",
     "parte.orgao_vinculacao": "No seletor de autoridade, nomeOrgaoVinculacao vem da consulta e é readonly.",
     "parte.autoridade_judicial": "O seletor exibe o atributo judicial do cadastro com disabled=true.",
+    "processo.orgao_julgador": "O portal determina o órgão na distribuição. O módulo de autuação exibe o órgão "
+    "prevento em Processos Não Distribuídos e não oferece seleção de órgão julgador nos dados iniciais.",
 }
 BLOCKED = {
     "processo.competencia": "O seletor de competência no módulo de autuação envia a escolha no protocolo. "
@@ -179,6 +188,8 @@ BLOCKED = {
     "parte.nome_responsavel": "O formulário de PJ usa readonly quando ehAdministrador é falso.",
     "parte.cpf_responsavel": "O formulário de PJ usa readonly quando ehAdministrador é falso.",
     "parte.data_encerramento": "O formulário de PJ exige ehAdministrador para editar dataFimAtividade.",
+    "processo.processos_associados": "A aba de autuação lista `GET /processos/id/{draft}/associados`. "
+    "No módulo de distribuição, `perfilPodeIncluirProcessosAssociados` reserva a inclusão aos perfis do tribunal.",
 }
 NOTES = {
     "processo.jurisdicao": "GET /dominio/jurisdicoes e POST de autuação. Confira jurisdicao.id na releitura do processo.",
@@ -227,6 +238,7 @@ OPTION_SOURCES = {
     "documento.tipo": "`{command} --draft-id ID` (rascunho existente)",
 }
 FIXED_OPTIONS = {
+    "processo.tipo_ato": tuple(ACT_TYPES.values()),
     "parte.esfera_governamental": tuple(GOVERNMENT_SPHERES),
     "parte.tipo_entidade": tuple(PUBLIC_ENTITY_TYPES),
     "processo.prioridade_deficiencias": tuple(DISABILITY_OPTIONS),
@@ -239,19 +251,20 @@ def control_key(control: dict[str, Any]) -> str:
 
 def observed(portal: str = DEFAULT_PORTAL) -> dict[str, Any]:
     if portal not in PORTALS:
-        raise InputError("Informe um portal PJe-JT de 1º grau com catálogo de autuação.")
+        raise InputError(PORTAL_REQUIRED)
     return json.loads((OBSERVED / f"{portal}.json").read_text(encoding="utf-8"))
 
 
 def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
     inventory = observed(portal)
     keys = [control_key(control) for control in inventory["controls"]]
-    if inventory["portal"] != portal or set(keys) != FIELD_IDS.keys() or len(set(keys)) != len(keys):
+    field_ids = FIELD_IDS | SECOND_DEGREE_FIELDS if portal.endswith("-2g") else FIELD_IDS
+    if inventory["portal"] != portal or set(keys) != field_ids.keys() or len(set(keys)) != len(keys):
         raise ValueError(f"O inventário e a classificação dos controles de {portal} divergem.")
     command = f"kz_filing options --portal {portal}"
     fields = []
     for key, control in zip(keys, inventory["controls"], strict=True):
-        field_id = FIELD_IDS[key]
+        field_id = field_ids[key]
         kind = control["kind"]
         options = FIXED_OPTIONS.get(field_id, tuple(control.get("options", ())))
         binding = BINDINGS.get(field_id)
@@ -321,7 +334,7 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
                 options=options,
                 option_count=control.get("optionCount"),
                 options_from=source,
-                notes=note,
+                notes=" ".join(filter(None, (note, inventory.get("notas_controles", {}).get(field_id)))),
             )
         )
     return PortalCatalog(
@@ -329,6 +342,7 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
         family="pje-jt-kz",
         source=inventory["source"],
         fields=tuple(fields),
+        write_status=inventory.get("estado_da_escrita", "não validada" if portal.endswith("-2g") else "validada"),
         options_help=(
             "",
             "Execute `python -m jurisync.connectors.pje.kz_filing` com os comandos abaixo.",
@@ -345,7 +359,11 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
                 else "Os tipos de anexo aceitos vêm dos parâmetros da minuta de um rascunho já existente."
             ),
             "Informe o valor da causa como texto em reais, maior que zero.",
-            f"Os totais de classes e assuntos referem-se ao recorte {inventory['capital']} e Rito Ordinário.",
+            inventory.get(
+                "nota_recorte",
+                f"Os totais de classes e assuntos referem-se ao recorte {inventory['capital']} e Rito Ordinário.",
+            ),
+            *inventory.get("notas_autuacao", ()),
             "A conferência de classe, assunto, papel e cadastros usa a API do PJe antes da criação do rascunho.",
             "Informe os advogados por CPF, nome, número e UF da OAB. Sem lista, o polo ativo usa o advogado da sessão.",
             "Use objetos `contato`, `documento_identificacao` e `outro_nome` dentro da parte.",
@@ -360,11 +378,9 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
 
 def guide(portal: str = DEFAULT_PORTAL) -> str:
     inventory = observed(portal)
-    return render_guide(
-        build_catalog(portal),
-        subject_options_command=f"kz_filing options --portal {portal} --jurisdicao J --classe C --assunto BUSCA",
-        example={
-            "portal": portal,
+    example = inventory.get(
+        "exemplo",
+        {
             "processo": {
                 "jurisdicao": inventory["capital"],
                 "classe": inventory["classe_recorte"],
@@ -393,4 +409,9 @@ def guide(portal: str = DEFAULT_PORTAL) -> str:
             ],
             "documentos": [{"arquivo": "peticao.pdf", "principal": True, "tipo": "Petição Inicial"}],
         },
+    )
+    return render_guide(
+        build_catalog(portal),
+        subject_options_command=f"kz_filing options --portal {portal} --jurisdicao J --classe C --assunto BUSCA",
+        example={"portal": portal, **example},
     )

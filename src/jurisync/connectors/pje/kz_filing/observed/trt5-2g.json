@@ -1,0 +1,1563 @@
+{
+  "portal": "trt5-2g",
+  "source": "API do TRT5 2º grau e módulo de autuação do pjekz (10/12/2026), com releitura independente de rascunho de teste",
+  "estado_da_escrita": "validada",
+  "capital": "TRT 5ª Região",
+  "classe_recorte": "Mandado de Segurança Cível",
+  "documentos_dominio": 676,
+  "anexos_da_minuta_observados": 92,
+  "nota_recorte": "A API ofereceu 27 classes iniciais na jurisdição TRT 5ª Região e 973 assuntos selecionáveis para Mandado de Segurança Cível. O Agravo de Instrumento não apareceu no domínio de classes iniciais.",
+  "notas_autuacao": [
+    "Escrita de rascunho validada em Mandado de Segurança Cível, com releitura independente e exclusão confirmada.",
+    "Em Mandado de Segurança, o tipo de ato é Judicial por padrão. Para ato administrativo, informe `tipo_ato: \"Administrativo\"` no processo.",
+    "No polo passivo, use o papel indicado pela classe e informe `autoridade` com o nome exato ou o ID de uma autoridade do cadastro do PJe. O seletor do mandado de segurança judicial só lista autoridades judiciais.",
+    "Informe `processo_referencia` com a pontuação CNJ quando a classe aceitar. A API indica referência obrigatória (`OB`), facultativa (`FC`) ou indisponível (`NE`). Ação Rescisória retornou `NE` e Mandado de Segurança Cível retornou `FC`.",
+    "O campo de liminar corresponde a `tutelaOuLiminar`. O módulo de autuação não ofereceu efeito suspensivo, depósito recursal ou valor de custas como campos próprios. O chunk 9688 trata custas no fluxo de resultado de sentença."
+  ],
+  "notas_controles": {
+    "processo.tipo_ato": "O bundle exibe esse controle fora do 1º grau. `GET /dominio/classesjudiciais/mandadoseguranca` verifica se a classe o aceita.",
+    "processo.juizo_100_digital": "No 2º grau, o bundle exibe o seletor em Características, e a API devolve `juizoDigital` na releitura.",
+    "parte.autoridade": "A seleção por nome usa o filtro `judicial=true` no mandado de segurança judicial. A conferência compara `idPessoa` e o marcador `autoridade` no polo.",
+    "processo.processo_referencia": "O bundle renderiza o campo para classes `OB` e `FC`. O portal devolve o número no objeto do rascunho."
+  },
+  "exemplo": {
+    "processo": {
+      "jurisdicao": "TRT 5ª Região",
+      "classe": "Mandado de Segurança Cível",
+      "tipo_ato": "Judicial",
+      "assuntos": [
+        {
+          "codigo": "00000",
+          "busca": "texto da busca",
+          "nome": "NOME QUE O PORTAL MOSTRA"
+        }
+      ],
+      "valor_causa": "1.000,00",
+      "processo_referencia": "0000000-00.2026.5.05.0000"
+    },
+    "partes": [
+      {
+        "polo": "ativo",
+        "papel": "IMPETRANTE",
+        "tipo_pessoa": "Física",
+        "cpf": "123.456.789-09",
+        "nome": "PESSOA FICTÍCIA"
+      },
+      {
+        "polo": "passivo",
+        "papel": "IMPETRADO",
+        "tipo_pessoa": "Jurídica",
+        "autoridade": "AUTORIDADE FICTÍCIA",
+        "nome": "AUTORIDADE FICTÍCIA"
+      }
+    ],
+    "documentos": [
+      {
+        "arquivo": "peticao.pdf",
+        "principal": true,
+        "tipo": "Petição Inicial"
+      },
+      {
+        "arquivo": "anexo.pdf",
+        "tipo": "RÓTULO DE ANEXO DO PORTAL",
+        "descricao": "Anexo fictício"
+      }
+    ]
+  },
+  "dominios": {
+    "jurisdicoes": [
+      {
+        "id": 39,
+        "descricao": "TRT 5ª Região"
+      }
+    ],
+    "classes": [
+      {
+        "id": 533,
+        "codigo": "976",
+        "sigla": "AACC",
+        "descricao": "Ação Anulatória de Cláusulas Convencionais",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 5,
+            "descricao": "AUTOR"
+          },
+          "passivo": {
+            "id": 6,
+            "descricao": "RÉU"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 231,
+        "codigo": "47",
+        "sigla": "AR",
+        "descricao": "Ação Rescisória",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 5,
+            "descricao": "AUTOR"
+          },
+          "passivo": {
+            "id": 6,
+            "descricao": "RÉU"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 535,
+        "codigo": "985",
+        "sigla": "ATOrd",
+        "descricao": "Ação Trabalhista - Rito Ordinário",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 65,
+            "descricao": "RECLAMANTE"
+          },
+          "passivo": {
+            "id": 66,
+            "descricao": "RECLAMADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 14,
+        "codigo": "261",
+        "sigla": "CartPrecCiv",
+        "descricao": "Carta Precatória Cível",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 13,
+            "descricao": "DEPRECANTE"
+          },
+          "passivo": {
+            "id": 14,
+            "descricao": "DEPRECADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 13,
+        "codigo": "258",
+        "sigla": "CartOrdCiv",
+        "descricao": "Carta de Ordem Cível",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 11,
+            "descricao": "ORDENANTE"
+          },
+          "passivo": {
+            "id": 12,
+            "descricao": "ORDENADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 229,
+        "codigo": "221",
+        "sigla": "CCCiv",
+        "descricao": "Conflito de competência cível",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 58,
+            "descricao": "SUSCITANTE"
+          },
+          "passivo": {
+            "id": 59,
+            "descricao": "SUSCITADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 537,
+        "codigo": "987",
+        "sigla": "DC",
+        "descricao": "Dissídio Coletivo",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 58,
+            "descricao": "SUSCITANTE"
+          },
+          "passivo": {
+            "id": 59,
+            "descricao": "SUSCITADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 538,
+        "codigo": "988",
+        "sigla": "DCG",
+        "descricao": "Dissídio Coletivo de Greve",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 58,
+            "descricao": "SUSCITANTE"
+          },
+          "passivo": {
+            "id": 59,
+            "descricao": "SUSCITADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 19,
+        "codigo": "1230",
+        "sigla": "ExcImp",
+        "descricao": "Exceção de Impedimento",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 17,
+            "descricao": "EXCIPIENTE"
+          },
+          "passivo": {
+            "id": 18,
+            "descricao": "EXCEPTO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 21,
+        "codigo": "1231",
+        "sigla": "ExcSusp",
+        "descricao": "Exceção de Suspeição",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 17,
+            "descricao": "EXCIPIENTE"
+          },
+          "passivo": {
+            "id": 18,
+            "descricao": "EXCEPTO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 232,
+        "codigo": "1269",
+        "sigla": "HCCiv",
+        "descricao": "Habeas Corpus Cível",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 202,
+            "descricao": "PACIENTE"
+          },
+          "passivo": {
+            "id": 211,
+            "descricao": "COATOR"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 101,
+        "codigo": "110",
+        "sigla": "HDCiv",
+        "descricao": "Habeas Data Cível",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 35,
+            "descricao": "IMPETRANTE"
+          },
+          "passivo": {
+            "id": 36,
+            "descricao": "IMPETRADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 228,
+        "codigo": "216",
+        "sigla": "ArgIncCiv",
+        "descricao": "Incidente De Arguição de Inconstitucionalidade Cível",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 63,
+            "descricao": "ARGÜENTE"
+          },
+          "passivo": {
+            "id": 22,
+            "descricao": "ARGUÍDO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 61,
+        "codigo": "1709",
+        "sigla": "Interdito",
+        "descricao": "Interdito Proibitório",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 5,
+            "descricao": "AUTOR"
+          },
+          "passivo": {
+            "id": 6,
+            "descricao": "RÉU"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 106,
+        "codigo": "119",
+        "sigla": "MSCol",
+        "descricao": "Mandado de Segurança Coletivo",
+        "requerProcessoReferenciaCodigo": "FC",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 35,
+            "descricao": "IMPETRANTE"
+          },
+          "passivo": {
+            "id": 36,
+            "descricao": "IMPETRADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 105,
+        "codigo": "120",
+        "sigla": "MSCiv",
+        "descricao": "Mandado de Segurança Cível",
+        "requerProcessoReferenciaCodigo": "FC",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 35,
+            "descricao": "IMPETRANTE"
+          },
+          "passivo": {
+            "id": 36,
+            "descricao": "IMPETRADO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 2,
+        "codigo": "1199",
+        "sigla": "PP",
+        "descricao": "Pedido de Providências",
+        "requerProcessoReferenciaCodigo": "FC",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 1,
+            "descricao": "REQUERENTE"
+          },
+          "passivo": {
+            "id": 2,
+            "descricao": "REQUERIDO"
+          }
+        },
+        "assuntosAdicionaveis": 981
+      },
+      {
+        "id": 11,
+        "codigo": "241",
+        "sigla": "PetCiv",
+        "descricao": "Petição Cível",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 1,
+            "descricao": "REQUERENTE"
+          },
+          "passivo": {
+            "id": 2,
+            "descricao": "REQUERIDO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 897,
+        "codigo": "12228",
+        "sigla": "Protes",
+        "descricao": "Protesto",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 1,
+            "descricao": "REQUERENTE"
+          },
+          "passivo": {
+            "id": 2,
+            "descricao": "REQUERIDO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 615,
+        "codigo": "1202",
+        "sigla": "Rcl",
+        "descricao": "Reclamação",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 5,
+            "descricao": "AUTOR"
+          },
+          "passivo": {
+            "id": 6,
+            "descricao": "RÉU"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 902,
+        "codigo": "11875",
+        "sigla": "RPP",
+        "descricao": "Reclamação Pré-processual",
+        "requerProcessoReferenciaCodigo": "FC",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 1,
+            "descricao": "REQUERENTE"
+          },
+          "passivo": {
+            "id": 2,
+            "descricao": "REQUERIDO"
+          }
+        },
+        "assuntosAdicionaveis": 1
+      },
+      {
+        "id": 641,
+        "codigo": "1299",
+        "sigla": "RecAdm",
+        "descricao": "Recurso Administrativo",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 25,
+            "descricao": "RECORRENTE"
+          },
+          "passivo": {
+            "id": 26,
+            "descricao": "RECORRIDO"
+          }
+        },
+        "assuntosAdicionaveis": 7
+      },
+      {
+        "id": 907,
+        "codigo": "15159",
+        "sigla": "RCE",
+        "descricao": "Regime Centralizado de Execuções",
+        "requerProcessoReferenciaCodigo": "FC",
+        "podeIncluirAutoridade": true,
+        "polos": {
+          "ativo": {
+            "id": 1,
+            "descricao": "REQUERENTE"
+          },
+          "passivo": {
+            "id": 2,
+            "descricao": "REQUERIDO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 884,
+        "codigo": "11555",
+        "sigla": "SLS",
+        "descricao": "Suspensão de Liminar e de Sentença",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 5,
+            "descricao": "AUTOR"
+          },
+          "passivo": {
+            "id": 6,
+            "descricao": "RÉU"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 235,
+        "codigo": "144",
+        "sigla": "SLAT",
+        "descricao": "Suspensão de Liminar ou Antecipação de Tutela",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 5,
+            "descricao": "AUTOR"
+          },
+          "passivo": {
+            "id": 6,
+            "descricao": "RÉU"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 885,
+        "codigo": "11556",
+        "sigla": "SSCiv",
+        "descricao": "Suspensão de Segurança Cível",
+        "requerProcessoReferenciaCodigo": "OB",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 5,
+            "descricao": "AUTOR"
+          },
+          "passivo": {
+            "id": 6,
+            "descricao": "RÉU"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      },
+      {
+        "id": 888,
+        "codigo": "12134",
+        "sigla": "TutCautAnt",
+        "descricao": "Tutela Cautelar Antecedente",
+        "requerProcessoReferenciaCodigo": "NE",
+        "podeIncluirAutoridade": false,
+        "polos": {
+          "ativo": {
+            "id": 1,
+            "descricao": "REQUERENTE"
+          },
+          "passivo": {
+            "id": 2,
+            "descricao": "REQUERIDO"
+          }
+        },
+        "assuntosAdicionaveis": 973
+      }
+    ],
+    "prioridades": [
+      {
+        "id": 5,
+        "descricao": "Acidente de Trabalho",
+        "codigo": "P06"
+      },
+      {
+        "id": 11,
+        "descricao": "Aprendizado",
+        "codigo": "P10"
+      },
+      {
+        "id": 16,
+        "descricao": "Assédio Moral ou Sexual",
+        "codigo": "P15"
+      },
+      {
+        "id": 17,
+        "descricao": "Discriminação",
+        "codigo": "P16"
+      },
+      {
+        "id": 4,
+        "descricao": "Falência ou Recuperação Judicial",
+        "codigo": "P05"
+      },
+      {
+        "id": 18,
+        "descricao": "Gestante",
+        "codigo": "P27"
+      },
+      {
+        "id": 1,
+        "descricao": "Idoso",
+        "codigo": "P01"
+      },
+      {
+        "id": 9,
+        "descricao": "Idoso acima de 80 Anos",
+        "codigo": "P02"
+      },
+      {
+        "id": 19,
+        "descricao": "Lactante",
+        "codigo": "P28"
+      },
+      {
+        "id": 7,
+        "descricao": "Lei 13.015/2014",
+        "codigo": "P08"
+      },
+      {
+        "id": 13,
+        "descricao": "Pagamento de Salário",
+        "codigo": "P12"
+      },
+      {
+        "id": 3,
+        "descricao": "Pessoa com Deficiência",
+        "codigo": "P04"
+      },
+      {
+        "id": 2,
+        "descricao": "Pessoa com Doença Grave",
+        "codigo": "P03"
+      },
+      {
+        "id": 21,
+        "descricao": "Pessoa com transtorno do espectro autista (TEA)",
+        "codigo": "P30"
+      },
+      {
+        "id": 14,
+        "descricao": "Pessoa em Situação de Rua",
+        "codigo": "P13"
+      },
+      {
+        "id": 20,
+        "descricao": "Puérpera",
+        "codigo": "P29"
+      },
+      {
+        "id": 12,
+        "descricao": "Trabalho Escravo",
+        "codigo": "P11"
+      },
+      {
+        "id": 6,
+        "descricao": "Trabalho Infantil",
+        "codigo": "P07"
+      },
+      {
+        "id": 15,
+        "descricao": "Violência no Trabalho",
+        "codigo": "P14"
+      }
+    ],
+    "tipos_terceiro": [
+      {
+        "id": 183,
+        "descricao": "AMICUS CURIAE"
+      },
+      {
+        "id": 205,
+        "descricao": "ARREMATANTE"
+      },
+      {
+        "id": 214,
+        "descricao": "CRIANÇA INTERESSADA"
+      },
+      {
+        "id": 206,
+        "descricao": "CUSTOS LEGIS"
+      },
+      {
+        "id": 207,
+        "descricao": "DEPOSITÁRIO"
+      },
+      {
+        "id": 208,
+        "descricao": "LEILOEIRO"
+      },
+      {
+        "id": 75,
+        "descricao": "PERITO"
+      },
+      {
+        "id": 10,
+        "descricao": "TERCEIRO INTERESSADO"
+      },
+      {
+        "id": 184,
+        "descricao": "TESTEMUNHA"
+      }
+    ],
+    "tipo_peticao_inicial": 12
+  },
+  "bundle": [
+    "3576.f7fd61a71eb863f4.js",
+    "9688.eabf586f0c3b483e.js",
+    "main.02898584c68bdebc.js"
+  ],
+  "controls": [
+    {
+      "screen": "processo",
+      "control": "jurisdicao",
+      "kind": "choice",
+      "label": "Jurisdição",
+      "required": true,
+      "optionCount": 1
+    },
+    {
+      "screen": "processo",
+      "control": "classeJudicial",
+      "kind": "choice",
+      "label": "Classe judicial",
+      "required": true,
+      "optionCount": 27
+    },
+    {
+      "screen": "processo",
+      "control": "tipoAto",
+      "kind": "choice",
+      "label": "Tipo de ato do mandado de segurança",
+      "required": false,
+      "conditional": true
+    },
+    {
+      "screen": "processo",
+      "control": "numeroProcessoReferencia",
+      "kind": "text",
+      "label": "Número do processo de referência",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "processo",
+      "control": "assunto",
+      "kind": "lookup",
+      "label": "Assuntos",
+      "required": true,
+      "optionCount": 973
+    },
+    {
+      "screen": "processo",
+      "control": "processosAssociados",
+      "kind": "text",
+      "label": "Processos associados",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "orgaoJulgadorColegiado",
+      "kind": "text",
+      "label": "Órgão julgador",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "competencia",
+      "kind": "choice",
+      "label": "Competência",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "processo",
+      "control": "distribuirNoPlantao",
+      "kind": "boolean",
+      "label": "Distribuir no plantão",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "justicaGratuita",
+      "kind": "boolean",
+      "label": "Justiça gratuita",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "liminarOuTutela",
+      "kind": "boolean",
+      "label": "Pedido de tutela ou liminar",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "segredoDeJustica",
+      "kind": "boolean",
+      "label": "Segredo de justiça",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "juizoDigital",
+      "kind": "boolean",
+      "label": "Juízo 100% Digital",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "perspectivaDeGenero",
+      "kind": "boolean",
+      "label": "Perspectiva de gênero",
+      "required": false
+    },
+    {
+      "screen": "processo",
+      "control": "valorDaCausa",
+      "kind": "money",
+      "label": "Valor da causa",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "processo",
+      "control": "prioridadeProcessual",
+      "kind": "multi_choice",
+      "label": "Prioridades processuais",
+      "required": false,
+      "optionCount": 19,
+      "options": [
+        "Acidente de Trabalho",
+        "Aprendizado",
+        "Assédio Moral ou Sexual",
+        "Discriminação",
+        "Falência ou Recuperação Judicial",
+        "Gestante",
+        "Idoso",
+        "Idoso acima de 80 Anos",
+        "Lactante",
+        "Lei 13.015/2014",
+        "Pagamento de Salário",
+        "Pessoa com Deficiência",
+        "Pessoa com Doença Grave",
+        "Pessoa com transtorno do espectro autista (TEA)",
+        "Pessoa em Situação de Rua",
+        "Puérpera",
+        "Trabalho Escravo",
+        "Trabalho Infantil",
+        "Violência no Trabalho"
+      ]
+    },
+    {
+      "screen": "processo",
+      "control": "prioridade.idPessoa",
+      "kind": "lookup",
+      "label": "Pessoa beneficiária da prioridade",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "processo",
+      "control": "prioridade.deficiencias",
+      "kind": "multi_choice",
+      "label": "Deficiências para a prioridade",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte",
+      "control": "polo",
+      "kind": "choice",
+      "label": "Polo",
+      "required": true,
+      "optionCount": 3,
+      "options": [
+        "ativo",
+        "passivo",
+        "outros"
+      ]
+    },
+    {
+      "screen": "parte",
+      "control": "descricaoTipoPartePoloAtivo",
+      "kind": "choice",
+      "label": "Papel do polo ativo",
+      "required": false,
+      "optionCount": 10,
+      "options": [
+        "ARGÜENTE",
+        "AUTOR",
+        "DEPRECANTE",
+        "EXCIPIENTE",
+        "IMPETRANTE",
+        "ORDENANTE",
+        "PACIENTE",
+        "RECLAMANTE",
+        "RECORRENTE",
+        "REQUERENTE",
+        "SUSCITANTE"
+      ]
+    },
+    {
+      "screen": "parte",
+      "control": "descricaoTipoPartePoloPassivo",
+      "kind": "choice",
+      "label": "Papel do polo passivo",
+      "required": false,
+      "optionCount": 11,
+      "options": [
+        "ARGUÍDO",
+        "COATOR",
+        "DEPRECADO",
+        "EXCEPTO",
+        "IMPETRADO",
+        "ORDENADO",
+        "RECLAMADO",
+        "RECORRIDO",
+        "REQUERIDO",
+        "RÉU",
+        "SUSCITADO"
+      ]
+    },
+    {
+      "screen": "parte",
+      "control": "tipoParteTerceiro",
+      "kind": "choice",
+      "label": "Papel de terceiro",
+      "required": false,
+      "options": [
+        "AMICUS CURIAE",
+        "ARREMATANTE",
+        "CRIANÇA INTERESSADA",
+        "CUSTOS LEGIS",
+        "DEPOSITÁRIO",
+        "LEILOEIRO",
+        "PERITO",
+        "TERCEIRO INTERESSADO",
+        "TESTEMUNHA"
+      ]
+    },
+    {
+      "screen": "parte",
+      "control": "tipoPessoa",
+      "kind": "choice",
+      "label": "Tipo de pessoa",
+      "required": true,
+      "optionCount": 2,
+      "options": [
+        "Física",
+        "Jurídica"
+      ]
+    },
+    {
+      "screen": "parte",
+      "control": "nome",
+      "kind": "text",
+      "label": "Nome do cadastro",
+      "required": true
+    },
+    {
+      "screen": "parte",
+      "control": "autoridade",
+      "kind": "lookup",
+      "label": "Autoridade",
+      "required": false
+    },
+    {
+      "screen": "parte",
+      "control": "autoridadeJudicial",
+      "kind": "lookup",
+      "label": "Autoridade judicial",
+      "required": false
+    },
+    {
+      "screen": "parte",
+      "control": "tipoEntidade",
+      "kind": "choice",
+      "label": "Tipo de entidade",
+      "required": false
+    },
+    {
+      "screen": "parte",
+      "control": "esferaGovernamental",
+      "kind": "choice",
+      "label": "Esfera governamental",
+      "required": false
+    },
+    {
+      "screen": "parte",
+      "control": "orgaoVinculacao",
+      "kind": "lookup",
+      "label": "Órgão de vinculação",
+      "required": false
+    },
+    {
+      "screen": "parte",
+      "control": "motivo",
+      "kind": "long_text",
+      "label": "Motivo da alteração cadastral",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "cpf",
+      "kind": "cpf",
+      "label": "CPF",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "brasileiro",
+      "kind": "boolean",
+      "label": "Nacionalidade brasileira",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "naoPossuiCpf",
+      "kind": "boolean",
+      "label": "Não possui CPF",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "situacaoCpfReceitaFederal",
+      "kind": "text",
+      "label": "Situação do CPF na Receita Federal",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "nomeOuAlcunha",
+      "kind": "text",
+      "label": "Nome ou alcunha",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "nomeSocial",
+      "kind": "text",
+      "label": "Nome social",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "genitor",
+      "kind": "text",
+      "label": "Nome do pai",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "genitora",
+      "kind": "text",
+      "label": "Nome da mãe",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "dataNascimento",
+      "kind": "date",
+      "label": "Data de nascimento",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "dataNascimentoSemCpf",
+      "kind": "date",
+      "label": "Data de nascimento no cadastro sem CPF",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "dataObito",
+      "kind": "date",
+      "label": "Data de óbito",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "escolaridade",
+      "kind": "choice",
+      "label": "Escolaridade",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "estadoCivil",
+      "kind": "choice",
+      "label": "Estado civil",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "sexo",
+      "kind": "choice",
+      "label": "Sexo",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "etnia",
+      "kind": "choice",
+      "label": "Raça ou etnia",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "povoComunidadeEtnia",
+      "kind": "lookup",
+      "label": "Povo, comunidade ou etnia",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "profissao",
+      "kind": "text",
+      "label": "Profissão",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "nacionalidade",
+      "kind": "choice",
+      "label": "Nacionalidade",
+      "required": false,
+      "optionCount": 246
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "ufNascimento",
+      "kind": "choice",
+      "label": "UF de nascimento",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "naturalidade",
+      "kind": "lookup",
+      "label": "Naturalidade",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "passaporte",
+      "kind": "text",
+      "label": "Passaporte",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.pessoa_fisica",
+      "control": "pais",
+      "kind": "choice",
+      "label": "País emissor do passaporte",
+      "required": true,
+      "conditional": true,
+      "optionCount": 246
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "cnpj",
+      "kind": "cnpj",
+      "label": "CNPJ",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "naoPossuiCnpj",
+      "kind": "boolean",
+      "label": "Não possui CNPJ",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "nomeFantasia",
+      "kind": "text",
+      "label": "Nome fantasia",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "nomeResponsavel",
+      "kind": "text",
+      "label": "Nome do responsável",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "numeroCpfResponsavel",
+      "kind": "cpf",
+      "label": "CPF do responsável",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "dataAbertura",
+      "kind": "date",
+      "label": "Data de abertura",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "dataAberturaSemCnpj",
+      "kind": "date",
+      "label": "Data de abertura no cadastro sem CNPJ",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "dataFimAtividade",
+      "kind": "date",
+      "label": "Data de encerramento de atividade",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "situacao",
+      "kind": "choice",
+      "label": "Situação cadastral",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "atividadeEconomica",
+      "kind": "lookup",
+      "label": "Atividade econômica",
+      "required": false
+    },
+    {
+      "screen": "parte.pessoa_juridica",
+      "control": "ramoAtividade",
+      "kind": "lookup",
+      "label": "Ramo de atividade",
+      "required": false,
+      "optionCount": 2366
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "pais",
+      "kind": "choice",
+      "label": "País",
+      "required": true,
+      "conditional": true,
+      "optionCount": 246
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "nroCep",
+      "kind": "cep",
+      "label": "CEP",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "estado",
+      "kind": "choice",
+      "label": "Estado",
+      "required": true,
+      "conditional": true,
+      "optionCount": 28
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "municipio",
+      "kind": "lookup",
+      "label": "Município",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "bairro",
+      "kind": "text",
+      "label": "Bairro",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "logradouro",
+      "kind": "text",
+      "label": "Logradouro",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "numero",
+      "kind": "text",
+      "label": "Número",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "complemento",
+      "kind": "text",
+      "label": "Complemento",
+      "required": false
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "correspondencia",
+      "kind": "boolean",
+      "label": "Endereço para correspondência",
+      "required": false
+    },
+    {
+      "screen": "parte.endereco",
+      "control": "enderecoDesconhecido",
+      "kind": "boolean",
+      "label": "Endereço desconhecido",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "email",
+      "kind": "text",
+      "label": "E-mail",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "dddCelular",
+      "kind": "text",
+      "label": "DDD do celular",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "numeroCelular",
+      "kind": "text",
+      "label": "Celular",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "podeUsarCelularParaMensagem",
+      "kind": "boolean",
+      "label": "Usar celular para mensagens",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "dddResidencial",
+      "kind": "text",
+      "label": "DDD residencial",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "numeroResidencial",
+      "kind": "text",
+      "label": "Telefone residencial",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "dddComercial",
+      "kind": "text",
+      "label": "DDD comercial",
+      "required": false
+    },
+    {
+      "screen": "parte.contato",
+      "control": "numeroComercial",
+      "kind": "text",
+      "label": "Telefone comercial",
+      "required": false
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "possuiOutroDocumento",
+      "kind": "boolean",
+      "label": "Possui outro documento de identificação",
+      "required": false
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "tipoDocumentoIdentificacao",
+      "kind": "choice",
+      "label": "Tipo de documento de identificação",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "numeroDocumento",
+      "kind": "text",
+      "label": "Número do documento de identificação",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "nomeNoDocumento",
+      "kind": "text",
+      "label": "Nome no documento",
+      "required": false
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "orgaoExpedidorDocumento",
+      "kind": "text",
+      "label": "Órgão expedidor",
+      "required": false
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "ufExpedidor",
+      "kind": "choice",
+      "label": "UF expedidora",
+      "required": false,
+      "optionCount": 28
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "dataExpedicaoDoc",
+      "kind": "date",
+      "label": "Data de expedição",
+      "required": false
+    },
+    {
+      "screen": "parte.documento_identificacao",
+      "control": "documentoUtilizadoFalsamente",
+      "kind": "boolean",
+      "label": "Documento utilizado falsamente",
+      "required": false
+    },
+    {
+      "screen": "parte.outro_nome",
+      "control": "outroNome",
+      "kind": "text",
+      "label": "Outro nome",
+      "required": false
+    },
+    {
+      "screen": "parte.outro_nome",
+      "control": "registroComplementar",
+      "kind": "text",
+      "label": "Registro complementar",
+      "required": false
+    },
+    {
+      "screen": "representante",
+      "control": "tipoRepresentante",
+      "kind": "choice",
+      "label": "Tipo de representante",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "representante",
+      "control": "cpf",
+      "kind": "cpf",
+      "label": "CPF do advogado",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "representante",
+      "control": "nomePessoaPesquisada",
+      "kind": "text",
+      "label": "Nome do advogado no cadastro",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "representante",
+      "control": "numeroOab",
+      "kind": "text",
+      "label": "Número da OAB",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "representante",
+      "control": "ufOab",
+      "kind": "choice",
+      "label": "UF da OAB",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "documento",
+      "control": "conteudoBase64",
+      "kind": "file",
+      "label": "Arquivo PDF",
+      "required": true
+    },
+    {
+      "screen": "documento",
+      "control": "idTipo",
+      "kind": "choice",
+      "label": "Tipo de documento",
+      "required": true,
+      "conditional": true,
+      "optionCount": 92
+    },
+    {
+      "screen": "documento",
+      "control": "titulo",
+      "kind": "text",
+      "label": "Título do documento",
+      "required": true,
+      "conditional": true
+    },
+    {
+      "screen": "documento",
+      "control": "tipoArquivo",
+      "kind": "choice",
+      "label": "Formato da petição inicial",
+      "required": true,
+      "optionCount": 2,
+      "options": [
+        "Arquivo PDF",
+        "Editor HTML"
+      ]
+    },
+    {
+      "screen": "documento",
+      "control": "conteudoHtml",
+      "kind": "long_text",
+      "label": "Texto da petição no editor",
+      "required": false
+    },
+    {
+      "screen": "documento",
+      "control": "sigiloso",
+      "kind": "boolean",
+      "label": "Documento sigiloso",
+      "required": false
+    }
+  ]
+}
