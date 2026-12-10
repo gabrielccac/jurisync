@@ -61,6 +61,7 @@ KZ_HASHES = {
     "trt10-1g": "500dac6551474a9aeb05114475965520905e27c2f701d11e57da5ffdf8b4366b",
     "trt10-2g": "2e2bc8aeac86f6571a7a55079568ad1aea0a1e8eac2edab1eaca056d0a1a4f3c",
     "trt20-1g": "93f1960bcd393e6d18a2ea76e7368271663d8f8d85b5cbaafdf9c837e9d4c4af",
+    "trt20-2g": "ccbf8071ba564723b836f8c053b651e4be8bf07d2e84986b7b1b19b9f69859bc",
     "trt5-1g": "6738e139e9e037d8f824c929f0dae185a9a9dac62d1b620aa6c819d0319399b7",
     "trt5-2g": "2c935a40eda4a4a768880f84065149a626ec139dbc5a56c87697e126b70d428d",
     "tst": "23b027d93632f68311b8c4ef0e9fa508f429a55b1100955d9f4c3beb03beb5b5",  # pinned at the merge: TST came after the payload format was removed
