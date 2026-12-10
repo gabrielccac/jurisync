@@ -32,7 +32,7 @@ Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:
 
 | Tipo | Valor |
 |---|---|
-| choice | texto com uma das opções do portal (acentos e maiúsculas não importam) |
+| choice | texto com o rótulo completo de uma das opções, tal como aparece no portal |
 | multi_choice | lista de textos, cada um uma das opções do portal |
 | boolean | `true` ou `false` |
 | text | texto |
@@ -108,8 +108,8 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `processo.materia` | Matéria (área do direito) | choice | sim |  | DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO; DIREITO AMBIENTAL; DIREITO ASSISTENCIAL; DIREITO CIVIL > COISAS; DIREITO CIVIL > EMPRESAS; DIREITO CIVIL > FAMíLIA; DIREITO CIVIL > FATOS JURíDICOS; DIREITO CIVIL > OBRIGAçõES; DIREITO CIVIL > PESSOAS JURíDICAS; DIREITO CIVIL > PESSOAS NATURAIS; DIREITO CIVIL > RESPONSABILIDADE CIVIL; DIREITO CIVIL > SUCESSõES; DIREITO DA CRIANÇA E DO ADOLESCENTE; DIREITO DA SAÚDE; DIREITO DO CONSUMIDOR; DIREITO ELEITORAL; DIREITO INTERNACIONAL; DIREITO MARÍTIMO; DIREITO PENAL; DIREITO PREVIDENCIÁRIO; DIREITO PROCESSUAL CIVIL E DO TRABALHO; DIREITO PROCESSUAL PENAL; DIREITO TRIBUTÁRIO; DIREITO À EDUCAÇÃO; QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO; REGISTROS PÚBLICOS | preenche e confere |
-| `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | 69 opções | preenche e confere |
-| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 55 opções | preenche e confere |
+| `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | 69 opções, consulte Jurisdição em Dados iniciais, após selecionar a matéria (inclua o prefixo, se exibido) | preenche e confere |
+| `processo.classe` | Classe judicial | choice | sim | `processo.jurisdicao` | 55 opções, consulte Classe judicial em Dados iniciais, após selecionar a jurisdição (inclua o código, se exibido) | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte a busca de assuntos do portal, por código CNJ ou texto | preenche e confere |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |

@@ -161,7 +161,7 @@ def _rows(fields: Iterable[CatalogField]) -> list[str]:
 
 
 KIND_FORMATS: dict[str, str] = {
-    "choice": "texto com uma das opções do portal (acentos e maiúsculas não importam)",
+    "choice": "texto com o rótulo completo de uma das opções, tal como aparece no portal",
     "multi_choice": "lista de textos, cada um uma das opções do portal",
     "boolean": "`true` ou `false`",
     "text": "texto",

@@ -40,6 +40,13 @@ def test_the_committed_guide_is_the_one_the_catalog_generates(portal):
     )
 
 
+def test_trf5_guide_points_to_the_complete_labels_for_dependent_classification():
+    guide = render_guide(catalog.build_catalog("trf5-1g"))
+    assert "Jurisdição em Dados iniciais, após selecionar a matéria (inclua o prefixo" in guide
+    assert "Classe judicial em Dados iniciais, após selecionar a jurisdição (inclua o código" in guide
+    assert "rótulo completo de uma das opções, tal como aparece no portal" in guide
+
+
 @pytest.mark.parametrize("portal", PORTALS)
 def test_observed_files_carry_no_values(portal):
     text = (catalog.OBSERVED / f"{portal}.json").read_text(encoding="utf-8")

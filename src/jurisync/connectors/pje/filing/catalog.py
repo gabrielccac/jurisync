@@ -82,6 +82,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("tab:form#jurisdicaoCombo",),
         depends_on=("processo.materia",),
+        options_from="Jurisdição em Dados iniciais, após selecionar a matéria (inclua o prefixo, se exibido)",
     ),
     FieldDef(
         "processo.classe",
@@ -91,6 +92,7 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("tab:form#classeJudicialCombo",),
         depends_on=("processo.jurisdicao",),
+        options_from="Classe judicial em Dados iniciais, após selecionar a jurisdição (inclua o código, se exibido)",
     ),
     FieldDef(
         "processo.assuntos",
