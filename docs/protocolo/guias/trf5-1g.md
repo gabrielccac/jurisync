@@ -78,7 +78,6 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
     "tutela_liminar": false,
     "valor_causa": "1.000,00",
     "segredo_justica": false,
-    "segredo_justica_motivo": "Lei 5.869/73 Art.155 I - Exigência do interesse público.",
     "prioridades": [
       "Doença terminal"
     ]
@@ -244,7 +243,7 @@ Exemplo com dados fictícios (só campos que o Jurisync preenche; os parciais t�
 |---|---|---|---|---|---|---|
 | `documento.arquivo` | Arquivo PDF | file (lista) | sim |  |  | preenche e confere |
 | `documento.tipo` | Tipo de documento | choice (lista) | sim |  | 146 opções, consulte `generic options` com `--run` de um rascunho vinculado (lista da petição principal) | preenche e confere |
-| `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere |
+| `documento.descricao` | Descrição | text (lista) |  |  |  | preenche e confere: no TRF5 e no TRF1, use o nome do arquivo sem `.pdf` na descrição de cada anexo. O PJe guarda assim. |
 | `documento.numero` | Número (opcional) | text (lista) |  |  |  | preenche e confere |
 | `documento.sigiloso` | Documento sigiloso | boolean (lista) |  |  |  | ainda não |
 | `documento.formato_principal` | Petição como arquivo PDF ou pelo editor | choice |  |  | Arquivo PDF; Editor de texto | parcial: arquivo PDF |

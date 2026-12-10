@@ -240,6 +240,11 @@ def example_request(catalog: PortalCatalog) -> dict[str, Any]:
         for field in catalog.fields
         if field.scope == "processo" and field.status != "pendente"
     }
+    for field in catalog.fields:
+        if field.scope == "processo" and any(
+            processo.get(parent.removeprefix("processo.")) is False for parent in field.depends_on
+        ):
+            processo.pop(field.id.split(".", 1)[1], None)
     polo = catalog.field("parte.polo")
     party: dict[str, Any] = {"polo": polo.options[0] if polo is not None and polo.options else "ativo"}
     role = _usable(catalog, ROLE_FIELDS.get(party["polo"], ""))

@@ -720,7 +720,14 @@ FIELDS: tuple[FieldDef, ...] = (
         options_from="`generic options` com `--run` de um rascunho vinculado (lista da petição principal)",
     ),
     FieldDef(
-        "documento.descricao", "documento", "Descrição", "text", "preenche", ("tab:novoAnexo#ipDesc",), repeated=True
+        "documento.descricao",
+        "documento",
+        "Descrição",
+        "text",
+        "preenche",
+        ("tab:novoAnexo#ipDesc",),
+        repeated=True,
+        notes="no TRF5 e no TRF1, use o nome do arquivo sem `.pdf` na descrição de cada anexo. O PJe guarda assim.",
     ),
     FieldDef(
         "documento.numero",

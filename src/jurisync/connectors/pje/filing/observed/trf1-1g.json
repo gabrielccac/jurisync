@@ -1393,6 +1393,18 @@
   },
   {
    "screen": "tab:processoPrioridadeProcesso",
+   "control": "observacaoSegredo",
+   "kind": "radio",
+   "label": "Motivo",
+   "required": true,
+   "optionCount": 2,
+   "options": [
+    "Lei 5.869/73 Art.155 I - Exigência do interesse público.",
+    "Lei 5.869/73 Art.155 II - Casamento, filiação, separação, divórcio, alimentos e guarda de menores."
+   ]
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
    "control": "solicitadoJuizo100PorCentoDigitalSelectOneRadio",
    "kind": "radio",
    "label": "Sim",
