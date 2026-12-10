@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.flat import encoded, flat_of, read_flat, set_flat
+from jurisync.connectors.pje.filing.catalog import FIELD_BY_ID
+from jurisync.connectors.pje.filing.flat import flat_of, set_flat, shows
 from jurisync.connectors.pje.filing.parsing import priority_labels
 from jurisync.connectors.pje.filing.plan import Characteristics
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
@@ -28,7 +29,7 @@ class SavedCharacteristics:
     injunction: str | None
     claim_value: str
     priorities: tuple[str, ...] | None  # None: the priority grid could not be read whole
-    flags: tuple[tuple[str, str | None], ...] = ()  # (catalog id, value shown) of each simple field asked for
+    flags: tuple[tuple[str, bool], ...] = ()  # (catalog id, shows the asked value) of each simple field asked for
 
     def fields_match(self, wanted: Characteristics) -> bool:
         return (self.legal_aid, self.injunction, self.claim_value) == (
@@ -48,7 +49,7 @@ class SavedCharacteristics:
 
     def flags_match(self, wanted: Characteristics) -> bool:
         shown = dict(self.flags)
-        return all(shown.get(field_id) == encoded(value) for field_id, value in wanted.flags)
+        return all(shown.get(field_id) is True for field_id, _ in wanted.flags)
 
 
 class CharacteristicsStep:
@@ -67,8 +68,10 @@ class CharacteristicsStep:
             str(jsf.field(soup, "valorCausaDecoration:valorCausa")["name"]),
         )
 
-    def read(self, draft: DraftRef, html: str | None = None, flags: tuple[str, ...] = ()) -> SavedCharacteristics:
-        """What the draft holds now, with the simple fields ``flags`` names. A read."""
+    def read(
+        self, draft: DraftRef, html: str | None = None, flags: tuple[tuple[str, bool | str], ...] = ()
+    ) -> SavedCharacteristics:
+        """What the draft holds now, and whether each simple field of ``flags`` shows its asked value. A read."""
         html = html if html is not None else self.panel(draft)
         legal_aid, injunction, claim = self._names(html)
         saved = jsf.form_fields(html, FORM)
@@ -78,7 +81,7 @@ class CharacteristicsStep:
             saved.get(injunction),
             claim_amount(saved.get(claim, "")),
             tuple(labels[0]) if labels is not None and labels[1] else None,
-            tuple((field_id, read_flat(html, flat_of(field_id))) for field_id in flags),
+            tuple((field_id, shows(html, flat_of(field_id), value)) for field_id, value in flags),
         )
 
     def ensure(self, draft: DraftRef, wanted: Characteristics) -> dict[str, bool]:
@@ -131,7 +134,16 @@ class CharacteristicsStep:
                 raise RuntimeError("PJe did not retain the requested priority")
             added = True
         # Each simple field (segredo de justiça, Juízo 100% Digital...) by the generic engine, from its catalog place.
+        # A field that another reveals (the segredo's motivo) is set with it, in the same save.
         flags_saved = False
+        asked = dict(wanted.flags)
         for field_id, value in wanted.flags:
-            flags_saved = set_flat(t, draft, flat_of(field_id), value) or flags_saved
+            if any(parent in asked for parent in FIELD_BY_ID[field_id].depends_on):
+                continue
+            dependents = tuple(
+                (flat_of(child), child_value)
+                for child, child_value in wanted.flags
+                if field_id in FIELD_BY_ID[child].depends_on
+            )
+            flags_saved = set_flat(t, draft, flat_of(field_id), value, dependents) or flags_saved
         return {"fieldsSaved": saved_fields, "priorityAdded": added, "flagsSaved": flags_saved}

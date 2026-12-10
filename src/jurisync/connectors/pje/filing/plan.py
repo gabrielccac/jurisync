@@ -121,7 +121,7 @@ class Characteristics:
     injunction: bool
     priorities: tuple[str, ...] = ()
     # Simple fields of the characteristics tab, by catalog id (``catalog.FIELDS``' ``flat``), e.g. segredo de justiça.
-    flags: tuple[tuple[str, bool], ...] = ()
+    flags: tuple[tuple[str, bool | str], ...] = ()
 
 
 @dataclass(frozen=True)

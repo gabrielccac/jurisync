@@ -138,6 +138,18 @@ FIELDS: tuple[FieldDef, ...] = (
         ("tab:processoPrioridadeProcesso#selectOneRadio",),
         flat=Flat("processoPrioridadeProcesso", "frmSegredoSig", "selectOneRadio", "grvSegredo"),
     ),
+    # Revealed only when segredo de justiça is Sim, and then required (TRF5, live run 12/2026): not in a read-only
+    # inventory of a draft without segredo, so observed by hand from that run.
+    FieldDef(
+        "processo.segredo_justica_motivo",
+        "processo",
+        "Motivo do segredo de justiça (obrigatório quando há segredo)",
+        "choice",
+        "preenche",
+        ("tab:processoPrioridadeProcesso#observacaoSegredo",),
+        depends_on=("processo.segredo_justica",),
+        flat=Flat("processoPrioridadeProcesso", "frmSegredoSig", "observacaoSegredo", "grvSegredo"),
+    ),
     FieldDef(
         "processo.prioridades",
         "processo",

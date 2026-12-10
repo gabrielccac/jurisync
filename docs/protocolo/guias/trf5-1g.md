@@ -4,7 +4,7 @@ Guia gerado do catálogo do portal; não edite à mão. Cada campo abaixo foi vi
 próprio portal (inventory of a test draft, read-only (12/2026)). A padronização do escritório (advogados, marcações usuais) fica na skill
 do escritório; o pedido usa os ids desta tabela.
 
-Família: `pje-jsf`. Campos: 77 (16 preenche e confere, 17 parcial, 44 ainda não).
+Família: `pje-jsf`. Campos: 78 (17 preenche e confere, 17 parcial, 44 ainda não).
 
 Um pedido com campo marcado como "ainda não" (ou fora do que um campo parcial cobre) é recusado antes de
 qualquer login, com o motivo: nada é descartado em silêncio. O rascunho nunca é protocolado; o advogado
@@ -22,6 +22,7 @@ revisa e protocola.
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
 | `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | preenche e confere |
+| `processo.segredo_justica_motivo` | Motivo do segredo de justiça (obrigatório quando há segredo) | choice | sim | `processo.segredo_justica` | Lei 5.869/73 Art.155 I - Exigência do interesse público.; Lei 5.869/73 Art.155 II - Casamento, filiação, separação, divórcio, alimentos e guarda de menores. | preenche e confere |
 | `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | Doença terminal; Pessoa com deficiência; Pessoa com transtorno do espectro autista; Pessoa em situação de rua; Pessoa idosa (60+); Pessoa idosa (80+); Quilombola; Ré(éu) presa(o) | preenche e confere |
 
 ## Partes

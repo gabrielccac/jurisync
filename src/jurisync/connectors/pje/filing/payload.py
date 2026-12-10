@@ -82,8 +82,10 @@ def validate_characteristics(characteristics: Any) -> str:
     ):
         raise ValueError("priority must be a PJe option label or false to omit it")
     flags = characteristics.get("flags", {})
-    if not isinstance(flags, dict) or not all(isinstance(value, bool) for value in flags.values()):
-        raise ValueError("characteristics.flags must map simple field ids to booleans")
+    if not isinstance(flags, dict) or not all(
+        isinstance(value, bool) or (isinstance(value, str) and value.strip()) for value in flags.values()
+    ):
+        raise ValueError("characteristics.flags must map simple field ids to a boolean or an option label")
     for field_id in flags:
         if field_id not in FLAG_FIELDS:
             raise ValueError(f"characteristics.flags: {field_id} is not a simple field of the characteristics tab")

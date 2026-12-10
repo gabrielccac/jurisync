@@ -517,7 +517,7 @@ def test_segredo_de_justica_is_filled_and_read_back_by_the_generic_simple_field_
     ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
     wanted = Characteristics("5.000,00", True, False, (), (("processo.segredo_justica", True),))
     step = CharacteristicsStep(transport)
-    flags = ("processo.segredo_justica",)
+    flags = wanted.flags
     assert step.read(ref, flags=flags).matches(wanted) is False
     assert step.ensure(ref, wanted) == {"fieldsSaved": False, "priorityAdded": False, "flagsSaved": True}
     assert draft.secret == "true" and step.read(ref, flags=flags).matches(wanted)
