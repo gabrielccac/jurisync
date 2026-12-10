@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from jurisync import portals
 from jurisync.connectors.pje.kz_filing.paths import (
     ACT_TYPES,
     BINDINGS,
@@ -255,10 +256,25 @@ def observed(portal: str = DEFAULT_PORTAL) -> dict[str, Any]:
     return json.loads((OBSERVED / f"{portal}.json").read_text(encoding="utf-8"))
 
 
+def _class_observations(inventory: dict[str, Any]) -> tuple[str, ...]:
+    domains = inventory.get("dominios", {})
+    notes = []
+    for jurisdiction in domains.get("jurisdicoes", ()):
+        classes = [
+            f"{item['descricao']} ({item['sigla']})"
+            for item in domains.get("classes", ())
+            if item.get("jurisdicao") == jurisdiction["id"]
+        ]
+        if classes:
+            notes.append(f"{jurisdiction['descricao']} oferece {', '.join(classes)}.")
+    return tuple(notes)
+
+
 def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
     inventory = observed(portal)
     keys = [control_key(control) for control in inventory["controls"]]
-    field_ids = FIELD_IDS | SECOND_DEGREE_FIELDS if portal.endswith("-2g") else FIELD_IDS
+    second_degree = portals.pje(portal).instance == "2g"
+    field_ids = FIELD_IDS | SECOND_DEGREE_FIELDS if second_degree else FIELD_IDS
     if inventory["portal"] != portal or set(keys) != field_ids.keys() or len(set(keys)) != len(keys):
         raise ValueError(f"O inventário e a classificação dos controles de {portal} divergem.")
     command = f"kz_filing options --portal {portal}"
@@ -342,7 +358,8 @@ def build_catalog(portal: str = DEFAULT_PORTAL) -> PortalCatalog:
         family="pje-jt-kz",
         source=inventory["source"],
         fields=tuple(fields),
-        write_status=inventory.get("estado_da_escrita", "não validada" if portal.endswith("-2g") else "validada"),
+        write_status=inventory.get("estado_da_escrita", "não validada" if second_degree else "validada"),
+        observations=(*inventory.get("observacoes", ()), *_class_observations(inventory)),
         options_help=(
             "",
             "Execute `python -m jurisync.connectors.pje.kz_filing` com os comandos abaixo.",

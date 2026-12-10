@@ -24,6 +24,7 @@ from tests.connectors.pje.kz_filing_fake import (
 
 PORTALS = ("trt1-1g", "trt5-1g", "trt10-1g", "trt20-1g")
 TRT5_SECOND_DEGREE = "trt5-2g"
+SECOND_DEGREE_PORTALS = (TRT5_SECOND_DEGREE, "tst")
 
 
 @pytest.fixture(name="files")
@@ -93,13 +94,13 @@ def args(stage, payload, folder):
     return run.parser().parse_args([stage, "--request", str(path), "--run", str(folder / "run")])
 
 
-@pytest.mark.parametrize("portal", (*PORTALS, TRT5_SECOND_DEGREE))
+@pytest.mark.parametrize("portal", (*PORTALS, *SECOND_DEGREE_PORTALS))
 def test_inventory_only_contains_classified_controls_and_public_metadata(monkeypatch, portal):
     inventory = catalog.observed(portal)
     for filename in inventory.get("bundle", ()):
         assert re.fullmatch(r"(?:main|\d{4})\.[0-9a-f]{16}\.js", filename)
     inventory_data = json.dumps({key: value for key, value in inventory.items() if key != "bundle"})
-    assert not re.search(r"\d{7,}", inventory_data.replace("0000000-00.2026.5.05.0000", "CNJ fictício"))
+    assert not re.search(r"\d{7,}", re.sub(r"\b\d{7}-00\.\d{4}\.5\.\d{2}\.\d{4}\b", "CNJ fictício", inventory_data))
     for control in inventory["controls"]:
         assert set(control) <= {
             "screen",
@@ -113,7 +114,9 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
         }
         assert len(control.get("options", [])) <= 40
     classification = catalog.build_catalog(portal)
-    field_ids = catalog.FIELD_IDS | catalog.SECOND_DEGREE_FIELDS if portal == TRT5_SECOND_DEGREE else catalog.FIELD_IDS
+    field_ids = (
+        catalog.FIELD_IDS | catalog.SECOND_DEGREE_FIELDS if portal in SECOND_DEGREE_PORTALS else catalog.FIELD_IDS
+    )
     assert set(field_ids.values()) == {field.id for field in classification.fields}
     assert classification.write_status == "validada"
     assert all(
@@ -126,7 +129,7 @@ def test_inventory_only_contains_classified_controls_and_public_metadata(monkeyp
         catalog.build_catalog(portal)
 
 
-@pytest.mark.parametrize("portal", (*PORTALS, TRT5_SECOND_DEGREE))
+@pytest.mark.parametrize("portal", (*PORTALS, *SECOND_DEGREE_PORTALS))
 def test_committed_guide_is_generated_and_its_example_validates(portal):
     guide_path = Path(__file__).resolve().parents[3] / "docs" / "protocolo" / "guias" / f"{portal}.md"
     guide = guide_path.read_text(encoding="utf-8")
@@ -137,18 +140,39 @@ def test_committed_guide_is_generated_and_its_example_validates(portal):
     assert payload["jurisdicao"] == catalog.observed(portal)["capital"]
 
 
-def test_second_degree_requires_observed_write_validation(monkeypatch):
-    inventory = catalog.observed(TRT5_SECOND_DEGREE)
+@pytest.mark.parametrize("portal", SECOND_DEGREE_PORTALS)
+def test_second_degree_requires_observed_write_validation(monkeypatch, portal):
+    inventory = catalog.observed(portal)
     del inventory["estado_da_escrita"]
     monkeypatch.setattr(catalog, "observed", lambda _: inventory)
     with pytest.raises(InputError, match="Escrita não validada"):
-        generic.to_payload({"portal": TRT5_SECOND_DEGREE, **inventory["exemplo"]})
+        generic.to_payload({"portal": portal, **inventory["exemplo"]})
+
+
+def test_tst_initial_classes_depend_on_jurisdiction():
+    domains = catalog.observed("tst")["dominios"]
+    jurisdictions = {row["descricao"]: row["id"] for row in domains["jurisdicoes"]}
+    court = jurisdictions["Tribunal Superior do Trabalho"]
+    council = jurisdictions["Conselho Superior da Justiça do Trabalho"]
+    classes = {(row["jurisdicao"], row["sigla"]): row for row in domains["classes"]}
+    assert len(classes) == len(domains["classes"]) == 39
+    assert classes[court, "MSCiv"]["podeIncluirAutoridade"] is True
+    assert classes[court, "AR"]["requerProcessoReferenciaCodigo"] == "FC"
+    assert classes[court, "PetCiv"]["requerProcessoReferenciaCodigo"] == "NE"
+    assert classes[court, "SSCiv"]["requerProcessoReferenciaCodigo"] == "OB"
+    assert classes[council, "CorPar"]["requerProcessoReferenciaCodigo"] == "FC"
+    assert (court, "CorPar") not in classes
+    statuses = {field.id: field.status for field in catalog.build_catalog("tst").fields}
+    assert statuses["processo.orgao_julgador"] == "do portal"
+    assert statuses["processo.processos_associados"] == "bloqueado"
+    assert statuses["processo.processo_referencia"] == statuses["parte.autoridade"] == "preenche"
 
 
 @pytest.mark.parametrize(("act", "code"), [(None, "J"), ("Administrativo", "A")])
-def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkeypatch, act, code):
-    inventory = catalog.observed(TRT5_SECOND_DEGREE)
-    data = {"portal": TRT5_SECOND_DEGREE, **inventory["exemplo"]}
+@pytest.mark.parametrize("key", SECOND_DEGREE_PORTALS)
+def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkeypatch, act, code, key):
+    inventory = catalog.observed(key)
+    data = {"portal": key, **inventory["exemplo"]}
     data["processo"]["assuntos"] = request()["processo"]["assuntos"][:1]
     if act is None:
         data["processo"].pop("tipo_ato")
@@ -181,13 +205,13 @@ def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkey
 
     monkeypatch.setattr(portal, "get", get)
 
-    def login(key):
-        assert key == TRT5_SECOND_DEGREE
+    def login(portal_key):
+        assert portal_key == key
         return portal.session()
 
     result = run.run_stage("create-fill", args("create-fill", data, files), login=login)
     assert not result["problems"] and result["checks"]["passivo.parte.autoridade"]
-    options = run.options(TRT5_SECOND_DEGREE, inventory["capital"], "105", None, login=login)
+    options = run.options(key, inventory["capital"], "105", None, login=login)
     assert {row["id"]: row["requerProcessoReferenciaCodigo"] for row in options["classes"]}[105] == "FC"
     assert options["tiposAto"] == ["Judicial", "Administrativo"]
     writes = portal.writes()
