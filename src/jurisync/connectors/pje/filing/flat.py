@@ -31,7 +31,7 @@ def _controls(soup: BeautifulSoup | Tag, flat: Flat) -> list[Tag]:
     nodes = [
         node
         for node in soup.find_all(["input", "select", "textarea"])
-        if str(node.get("name") or "").startswith(f"{flat.form}:")
+        if (not flat.form or str(node.get("name") or "").startswith(f"{flat.form}:"))
         and str(node.get("type") or "") != "hidden"
         and (
             str(node.get("name")) == f"{flat.form}:{flat.control}" or str(node.get("name")).endswith(f":{flat.control}")
@@ -191,6 +191,8 @@ def suggested(
     field_id: str,
     *,
     by_label: bool = True,
+    exact_label: bool = False,
+    occurrence: int | None = None,
 ) -> str | None:
     """Use the RichFaces suggestion attached to this control, when it has one."""
     ident = re.escape(str(node.get("id") or ""))
@@ -216,15 +218,35 @@ def suggested(
         {suggestion_id: suggestion_id, "ajaxSingle": suggestion_id, "inputvalue": query},
         read=True,
     )
-    entries = BeautifulSoup(answer, "html.parser").find_all("tr", class_="richfaces_suggestionEntry")
-    indexes = (
-        label_matches([entry.get_text(" ", strip=True) for entry in entries], query)
-        if by_label
-        else list(range(len(entries)))
-    )
-    if len(indexes) != 1:
+    soup = BeautifulSoup(answer, "html.parser")
+    table = soup.find("table", id=f"{suggestion_id}:suggest")
+    entries = (table if isinstance(table, Tag) else soup).find_all("tr", class_="richfaces_suggestionEntry")
+    if exact_label:
+        # A busca de autoridades do PJe repete o nome em duas colunas da mesma linha.
+        wanted = {_folded(query)}
+        indexes = [
+            index
+            for index, entry in enumerate(entries)
+            if {
+                _folded(text)
+                for cell in entry.find_all("td", recursive=False)
+                if (text := cell.get_text(" ", strip=True))
+            }
+            == wanted
+        ]
+    elif by_label:
+        indexes = label_matches([entry.get_text(" ", strip=True) for entry in entries], query)
+    else:
+        indexes = list(range(len(entries)))
+    if occurrence is not None:
+        if not 1 <= occurrence <= len(indexes):
+            raise InputError(f"{field_id}: a ocorrência indicada para o nome completo não apareceu na busca do PJe.")
+        index = indexes[occurrence - 1]
+    elif len(indexes) != 1:
         raise InputError(f"{field_id}: a busca do PJe precisa identificar uma única opção")
-    fields[f"{suggestion_id}_selection"] = str(indexes[0])
+    else:
+        index = indexes[0]
+    fields[f"{suggestion_id}_selection"] = str(index)
     posted.update(fields)
     return t.ajax(
         t.update_url,
@@ -255,10 +277,26 @@ def set_flat(
     nodes = _controls(soup, flat)
     if not nodes:
         raise RuntimeError("PJe did not render the field on its tab")
-    fields = jsf.form_fields(html, flat.form)
-    choice = posted(soup, nodes, value)
-    fields[str(nodes[0]["name"])] = choice
+    try:
+        choice = posted(soup, nodes, value)
+    except ValueError:
+        raise InputError(f"{flat.control}: o seletor do PJe não oferece essa opção para o rascunho atual.") from None
     target = next((node for node in nodes if str(node.get("value")) == choice), nodes[0])
+    if target.has_attr("disabled") or target.has_attr("readonly"):
+        evidence = "disabled" if target.has_attr("disabled") else "readonly"
+        raise InputError(f"{flat.control}: bloqueado no formulário do PJe ({evidence})")
+    form = flat.form or ajax_form(target)
+    fields = jsf.form_fields(html, form)
+    name = str(target["name"])
+    if not name.startswith(f"{form}:"):
+        raise RuntimeError("PJe returned a field outside its Ajax form")
+    fields[name] = choice
+    if not flat.save:
+        t.submit(t.update_url, fields, target, read=False)
+        after = t.open_tab(draft, flat.tab, fresh_view=True)
+        if not shows(after, flat, value):
+            raise RuntimeError("PJe did not retain the field")
+        return True, after
     shown = _inputs(soup, flat.form)
     if target.get("onclick") or target.get("onchange"):
         answer = BeautifulSoup(t.submit(t.update_url, fields, target, read=True), "html.parser")

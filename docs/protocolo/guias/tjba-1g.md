@@ -34,7 +34,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura da tela Cadastro de processo, das seis abas do rascunho e das subabas de edição de pessoa física e jurídica em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 82 (79 preenche e confere, 1 ainda não, 2 do portal, somente leitura).
+Família: `pje-jsf`. Campos: 82 (80 preenche e confere, 2 do portal, somente leitura).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -98,7 +98,8 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
     "valor_causa": "1.000,00",
     "segredo_justica": false,
     "prioridades": [],
-    "juizo_100_digital": false
+    "juizo_100_digital": false,
+    "conflito_competencia": "Fazenda Pública - Tributos"
   },
   "partes": [
     {
@@ -144,7 +145,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | preenche e confere |
 | `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | Criança e Adolescente; Doença Terminal; Doença grave; Idoso acima de 80 anos; Idoso(a); Pessoa com Deficiência (PCD); Pessoa com Transtorno do Espectro Autista (TEA); Pessoa em situação de rua; Portador de Doença Grave; Réu Preso; Violência doméstica e familiar, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` | preenche e confere: A grade é relida após cada inclusão. |
 | `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere |
-| `processo.conflito_competencia` | Conflito de competência | choice |  |  | Fazenda Pública - Tributos; Cível; Vara Empresarial; Relações de Consumo | ainda não |
+| `processo.conflito_competencia` | Conflito de competência | choice |  | `processo.classe`, `processo.assuntos` | Fazenda Pública - Tributos; Cível; Vara Empresarial; Relações de Consumo, consulte o seletor Conflito de competência da aba Informativo | preenche e confere: Consulte a lista após incluir os assuntos. O seletor grava ao alterar e o valor é conferido ao reabrir o Informativo. |
 
 ## Partes
 
@@ -172,8 +173,8 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.documento_alternativo_usado_falsamente` | Documento alternativo usado falsamente? | boolean |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | preenche e confere |
 | `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | preenche e confere: True busca um órgão público no passivo ou em outros. False usa o formulário de CNPJ. |
 | `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | preenche e confere: O CNPJ identifica uma linha da busca. O polo e o papel são conferidos na grade. |
-| `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj | sim | `parte.orgao_publico` |  | preenche e confere: Busca pelo documento principal e conferência de CNPJ, nome e papel na grade. |
-| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | preenche e confere |
+| `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj | sim | `parte.orgao_publico` |  | preenche e confere: Em Procedimento Comum Cível, a busca por CNPJ localizou a PJ e a inclusão foi conferida na grade e em uma sessão independente. |
+| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | preenche e confere: Informe o nome completo. Se o PJe mostrar o mesmo nome em várias linhas, indique a posição entre essas linhas com {"nome": "...", "ocorrencia": "1"}. A grade confirma o nome e o papel no polo escolhido. |
 | `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | 58 opções, consulte os nomes cadastrados da pessoa no portal | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |

@@ -2,6 +2,20 @@
  "source": "Leitura autenticada da autuação de 2º grau, das seis abas e da ficha da pessoa física em 2026-12-10",
  "controls": [
   {
+   "screen": "parte:passivo:tipoA",
+   "control": "pessoaAutoridadeSuggest",
+   "kind": "text",
+   "label": "Ente ou autoridade",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:enderecoUsuario",
+   "control": "cadastroPartePessoaEnderecochbkxIsEnderecoDesconhecido",
+   "kind": "checkbox",
+   "label": "Endereço desconhecido",
+   "required": false
+  },
+  {
    "screen": "parte:ativo:enderecoUsuario",
    "control": "cadastroPartePessoaEnderecoCEP",
    "kind": "text",
@@ -221,9 +235,10 @@
    "required": false,
    "options": [
     "AUTOR",
-    "AGRAVANTE"
+    "AGRAVANTE",
+    "IMPETRANTE"
    ],
-   "optionCount": 2
+   "optionCount": 3
   },
   {
    "screen": "parte:ativo:open",
@@ -693,9 +708,12 @@
    "required": false,
    "options": [
     "REU",
-    "AGRAVADO"
+    "AGRAVADO",
+    "IMPETRADO",
+    "LITISCONSORTE",
+    "ESPÓLIO"
    ],
-   "optionCount": 2
+   "optionCount": 5
   },
   {
    "screen": "parte:passivo:open",
@@ -1466,22 +1484,20 @@
   "DIREITO DO CONSUMIDOR",
   "Tribunal de Justiça"
  ],
- "campos_bloqueados": {
-  "processo.conflito_competencia": "O Informativo oferece um seletor de conflito entre os órgãos do tribunal. A gravação e sua releitura ainda não foram validadas.",
-  "parte.autoridade": "O seletor de tipo de pessoa oferece Ente ou autoridade. A seleção de autoridade coatora e sua releitura não foram validadas para mandado de segurança."
- },
  "somente_evidenciados": true,
  "observacoes": [
   "Tribunal de Justiça oferece Agravo de Instrumento (202), Mandado de Segurança Cível (120) e Ação Rescisória (47).",
   "Dados iniciais pede Processo referência para agravo e ação rescisória. A tela de mandado de segurança mostrou o campo opcional.",
   "O agravo mostrou AGRAVANTE e AGRAVADO nos seletores de tipo de parte. A linha automática de advogado mostrou o CPF da sessão sem OAB.",
+  "No mandado de segurança cível, a busca de autoridade mostrou rótulos repetidos. A autoridade selecionada ficou na grade como IMPETRADO. O PJe aceitou a marca Endereço desconhecido com a grade de endereços vazia.",
   "A autuação mostrou Pedido de tutela ou liminar e Recurso interno no processo principal em Características. Não exibiu campos separados de efeito suspensivo ou de custas e preparo.",
   "A seleção de jurisdição precede a classe. O Informativo mostrou Conflito de competência. A autuação consultada não trouxe seletor geral de órgão julgador.",
   "A conferência independente do agravo confirmou referência, assunto, polos, características e os dois PDFs. A exclusão exigiu o Remover da linha, busca completa sem o rascunho e página de erro no link anterior."
  ],
  "notas_dos_campos": {
   "processo.processo_referencia": "A classe determina se o CNJ é obrigatório. O campo não apresentou ação de consulta ou de cópia de partes. A inclusão e a releitura do número foram confirmadas em um agravo.",
-  "parte.autoridade": "O seletor oferece Ente ou autoridade. O polo e a lista de autoridades dependem da classe.",
+  "parte.cnpj": "A busca por CNPJ localiza o cadastro. No agravo testado, duas PJs chegaram à inclusão com Procuradoria/Defensoria obrigatório e sem opção selecionada. O portal devolveu «campo obrigatório» e manteve a grade vazia.",
+  "parte.procuradoria_defensoria": "O agravo do TJBA pode exigir comboRepresentante antes de Incluir uma PJ. Informe a representação exibida pelo portal quando ela se aplicar à parte.",
   "parte.orgao_publico_nome": "A busca é revelada ao selecionar pessoa jurídica e órgão público. A associação é conferida pelo CNPJ e papel."
  }
 }

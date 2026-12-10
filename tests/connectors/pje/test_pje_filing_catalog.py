@@ -116,7 +116,7 @@ def test_tjba_observations_classify_the_fields_without_overriding_the_portal_gua
     portal = "tjba-1g"
     model = catalog.build_catalog(portal)
     conflict = model.field("processo.conflito_competencia")
-    assert conflict is not None and conflict.status == "pendente"
+    assert conflict is not None and conflict.status == "preenche"
     assert "Relações de Consumo" in conflict.options
     assert model.write_status == "validada"
     assert model.coverage()["preenche"] > 0

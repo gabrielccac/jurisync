@@ -7,7 +7,14 @@ from typing import cast
 from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.catalog import FIELD_BY_ID, PARTY_FORM, PARTY_LISTS, PARTY_SCALARS, PartyForm
+from jurisync.connectors.pje.filing.catalog import (
+    CASE_ADDRESS,
+    FIELD_BY_ID,
+    PARTY_FORM,
+    PARTY_LISTS,
+    PARTY_SCALARS,
+    PartyForm,
+)
 from jurisync.connectors.pje.filing.flat import (
     ajax_form,
     bound_input,
@@ -144,7 +151,10 @@ class PartyFields:
         self.person = person
 
     def _open(self, form: PartyForm) -> str:
-        return open_party_tab(self.t, self.editor(), form.tab)
+        html = self.editor()
+        if form == CASE_ADDRESS and bound_value(html, PARTY_FORM, PARTY_SCALARS["parte.endereco_desconhecido"][1]):
+            return html
+        return open_party_tab(self.t, html, form.tab)
 
     def apply(self, *, write: bool, on_change: Callable[[str], None]) -> bool:
         """Confere todos os campos pedidos, incluindo os itens já existentes no cadastro."""

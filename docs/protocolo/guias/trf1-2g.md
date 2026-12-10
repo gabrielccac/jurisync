@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura autenticada da autuação de 2º grau, das seis abas e da ficha da pessoa física em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 70 (54 preenche e confere, 1 do portal, somente leitura, 15 bloqueado).
+Família: `pje-jsf`. Campos: 70 (56 preenche e confere, 1 do portal, somente leitura, 13 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -100,7 +100,8 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
     "tutela_liminar": false,
     "valor_causa": "1.000,00",
     "segredo_justica": false,
-    "prioridades": []
+    "prioridades": [],
+    "conflito_competencia": "<uma das opções do portal>"
   },
   "partes": [
     {
@@ -131,6 +132,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 - A jurisdição Tribunal Regional Federal da 1ª Região oferece Agravo de Instrumento (202), Mandado de Segurança Cível (120) e Ação Rescisória (47).
 - Dados iniciais exige Processo referência no agravo. As outras duas classes consultadas deixam o campo opcional. No agravo, o PJe guardou o número sem copiar as partes do processo de origem.
 - O agravo mostrou AGRAVANTE e AGRAVADO nos seletores de tipo de parte. Incluiu automaticamente o advogado da sessão com CPF e sem OAB na grade.
+- No mandado de segurança cível, a autoridade da lista aparece como IMPETRADO. O PJe inclui FISCAL DA LEI. Se a grade já mostrar esse participante, inclua no pedido seu nome, CNPJ e papel para conferir a linha que o portal criou.
 - Características oferece Pedido de tutela ou liminar. O agravo consultado não exibiu campo dedicado de efeito suspensivo, custas ou preparo. A lista de documentos oferece comprovantes de recolhimento de custas e de preparo.
 - A jurisdição é escolhida antes da classe. O Informativo mostrou Conflito de competência. A autuação consultada não trouxe seletor geral de órgão julgador.
 - A conferência independente do agravo confirmou referência, assunto, polos, características e os dois PDFs. Após Remover, o link respondeu com a grade residual de assuntos sem o identificador ou o formulário de classificação. A ausência foi confirmada em buscas completas em sessões distintas.
@@ -149,15 +151,15 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
 | `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | preenche e confere |
 | `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | 14 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` | preenche e confere: A grade é relida após cada inclusão. |
-| `processo.conflito_competencia` | Conflito de competência | choice |  |  | 4 opções | bloqueado: O seletor apareceu no Informativo. A gravação e a releitura do conflito não foram validadas. |
+| `processo.conflito_competencia` | Conflito de competência | choice |  | `processo.classe`, `processo.assuntos` | até 4 opções, consulte o seletor Conflito de competência da aba Informativo | preenche e confere: Consulte a lista após incluir os assuntos. O seletor grava ao alterar e o valor é conferido ao reabrir o Informativo. |
 
 ## Partes
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `parte.polo` | Polo da parte | choice | sim |  | ativo; passivo; outros | preenche e confere: Indique o polo de cada parte. A conferência usa a grade daquele polo. |
-| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | ASSISTENTE; ASSISTENTE TÉCNICO; LITISCONSORTE; TERCEIRO INTERESSADO; AGRAVANTE | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
-| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | ASSISTENTE; ASSISTENTE TÉCNICO; LITISCONSORTE; TERCEIRO INTERESSADO; AGRAVADO | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | ASSISTENTE; ASSISTENTE TÉCNICO; LITISCONSORTE; TERCEIRO INTERESSADO; AGRAVANTE; IMPETRANTE | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | ASSISTENTE; ASSISTENTE TÉCNICO; LITISCONSORTE; TERCEIRO INTERESSADO; AGRAVADO; IMPETRADO | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
 | `parte.papel_outros` | Participação (outros participantes) | choice |  | `processo.classe`, `parte.polo` | INTÉRPRETE; AMICUS CURIAE; ASSISTENTE; ASSISTENTE TÉCNICO; LITISCONSORTE; TERCEIRO INTERESSADO; FISCAL DA LEI | preenche e confere: Escolha a participação oferecida para a classe. Ela define os tipos de pessoa disponíveis. |
 | `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica; Ente ou autoridade | preenche e confere: O papel define as opções do seletor. Os campos de identificação são revelados após escolher o tipo. |
 | `parte.cpf` | CPF | cpf |  | `parte.tipo_pessoa` |  | preenche e confere: CPF consultado e conferido na grade do polo escolhido. |
@@ -177,7 +179,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.documento_alternativo_usado_falsamente` | Documento alternativo usado falsamente? | boolean |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | bloqueado: O controle não apareceu nas telas consultadas deste portal. |
 | `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | preenche e confere: True busca um órgão público no passivo ou em outros. False usa o formulário de CNPJ. |
 | `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj |  | `parte.orgao_publico` |  | preenche e confere: Busca pelo documento principal e conferência de CNPJ, nome e papel na grade. |
-| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | bloqueado: O formulário de partes oferece Ente ou autoridade. O papel de autoridade coatora e sua releitura ainda não foram validados para mandado de segurança. |
+| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | preenche e confere: Informe o nome completo. Se o PJe mostrar o mesmo nome em várias linhas, indique a posição entre essas linhas com {"nome": "...", "ocorrencia": "1"}. A grade confirma o nome e o papel no polo escolhido. |
 | `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | consulte os nomes cadastrados da pessoa no portal | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |

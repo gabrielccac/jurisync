@@ -8356,6 +8356,9 @@
   ]
  },
  "estado_da_escrita": "validada",
+ "notas_dos_campos": {
+  "parte.cnpj": "Em Procedimento Comum Cível, a busca por CNPJ localizou a PJ e a inclusão foi conferida na grade e em uma sessão independente."
+ },
  "nao_protocolados": {
   "linhas_primeira_pagina": 20,
   "paginador": "rich:inputNumberSlider"

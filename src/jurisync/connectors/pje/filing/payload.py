@@ -13,7 +13,14 @@ from pathlib import Path
 from typing import Any
 
 from jurisync import portals
-from jurisync.connectors.pje.filing.catalog import FIELDS, PARTY_LISTS, PARTY_SCALARS, PERSON_ENTRY, build_catalog
+from jurisync.connectors.pje.filing.catalog import (
+    AUTHORITY_OCCURRENCE,
+    FIELDS,
+    PARTY_LISTS,
+    PARTY_SCALARS,
+    PERSON_ENTRY,
+    build_catalog,
+)
 from jurisync.connectors.pje.filing.names import same_description
 from jurisync.connectors.pje.filing.plan import (
     Address,
@@ -36,10 +43,8 @@ from jurisync.core.errors import InputError, NotSupported
 from jurisync.core.filing import ArtifactRef
 from jurisync.core.filing.request import value_problem
 
-# The characteristics tab's simple fields a payload may set (``characteristics.flags``).
-FLAG_FIELDS = frozenset(
-    item.id for item in FIELDS if item.flat is not None and item.flat.tab == "processoPrioridadeProcesso"
-)
+# The simple process fields a payload may set (``characteristics.flags``).
+FLAG_FIELDS = frozenset(item.id for item in FIELDS if item.scope == "processo" and item.flat is not None)
 
 
 def address_cep(address: Any) -> str:
@@ -101,7 +106,7 @@ def validate_characteristics(characteristics: Any) -> str:
         raise ValueError("characteristics.flags must map simple field ids to a boolean or an option label")
     for field_id in flags:
         if field_id not in FLAG_FIELDS:
-            raise ValueError(f"characteristics.flags: {field_id} is not a simple field of the characteristics tab")
+            raise ValueError(f"characteristics.flags: {field_id} is not a simple field of the PJe draft")
     return claim_value
 
 
@@ -255,6 +260,17 @@ def _person(item: dict, portal: str) -> Author:
     person_kind = item.get("personKind", "F" if cpf else "J")
     if person_kind not in ("F", "J", "A"):
         raise InputError("parte.tipo_pessoa: tipo inválido.")
+    authority = entry.get("parte.autoridade")
+    occurrence = None
+    if isinstance(authority, dict):
+        occurrence = authority.get("ocorrencia")
+        if (
+            set(authority) != {"nome", "ocorrencia"}
+            or not isinstance(occurrence, str)
+            or not re.fullmatch(r"[1-9]\d?", occurrence)
+        ):
+            raise InputError('parte.autoridade: informe o nome da lista e a ocorrência a partir de "1".')
+        entry = {**entry, "parte.autoridade": authority["nome"]}
     tax_id = _entry_identity(person_kind, entry, cpf, cnpj)
     name = item.get("name")
     pole = item.get("pole", "ativo")
@@ -286,6 +302,10 @@ def _person(item: dict, portal: str) -> Author:
     lists = item.get("lists", {})
     if not isinstance(fields, dict) or not isinstance(lists, dict):
         raise ValueError("Campos e listas da parte devem ser objetos")
+    if address is not None and fields.get("parte.endereco_desconhecido") is True:
+        raise InputError("parte.endereco_desconhecido: já foi informado um endereço para esta parte.")
+    if "parte.endereco_desconhecido" in fields and person_kind not in ("A", "J"):
+        raise InputError("parte.endereco_desconhecido: use com autoridade ou pessoa jurídica.")
     for field_id, value in fields.items():
         binding = PARTY_SCALARS.get(field_id)
         if binding is None or binding[0].person_type not in ("", {"F": "PF", "J": "PJ"}.get(person_kind)):
@@ -310,6 +330,9 @@ def _person(item: dict, portal: str) -> Author:
                 found = catalog.field(f"parte.{key}.{field}")
                 if found is None or found.status != "preenche" or value_problem(found, value):
                     raise ValueError(f"parte.{key}.{field}: valor ou campo incompatível com o catálogo")
+    identification = tuple((key, entry[key]) for key in PERSON_ENTRY if key in entry)
+    if occurrence is not None:
+        identification += ((AUTHORITY_OCCURRENCE, occurrence),)
     return Author(
         name,
         tax_id,
@@ -319,7 +342,7 @@ def _person(item: dict, portal: str) -> Author:
         tuple(sorted(fields.items())),
         tuple((key, tuple(rows)) for key, rows in sorted(lists.items())),
         person_kind if entry else "",
-        tuple((key, entry[key]) for key in PERSON_ENTRY if key in entry),
+        identification,
     )
 
 

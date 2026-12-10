@@ -81,6 +81,7 @@ class Draft:
     claim: str = ""
     priorities: list = field(default_factory=list)
     secret: str = "false"  # segredo de justiça, saved by its own form (frmSegredoSig)
+    conflict: str | None = None
     documents: list = field(default_factory=list)  # {"name", "type", "description", "content"}
     main_name: str = ""
     classification: dict = field(default_factory=dict)  # labels chosen at Incluir
@@ -104,6 +105,8 @@ class FakePortal:
         self.source_lawyers = {}
         self.lawyers: dict[str, tuple[str, str]] = {}  # cpf -> (name, "OAB UF123")
         self.bodies: list[tuple[str, str]] = []  # (name, cnpj)
+        self.authorities = ("VICE DA AUTORIDADE FICTÍCIA", "AUTORIDADE FICTÍCIA")
+        self.authority_asks_address = False
         self.subjects: dict[str, str] = {}  # code -> full path
         self.ceps: set[str] = set()
         self.stale = 0
@@ -466,6 +469,7 @@ class FakeSession:
                 self._characteristics_html(),
                 self._upload_html(),
                 self._documents_html(),
+                self._conflict_html(),
                 self._modal_html(),
             )
         )
@@ -854,11 +858,15 @@ class FakeSession:
         return self._page(url)
 
     def r_authority_search(self, url, fields, files, action):
-        return self._reply(
-            url, '<table><tr class="richfaces_suggestionEntry"><td>AUTORIDADE FICTÍCIA</td></tr></table>'
+        rows = "".join(
+            f'<tr class="richfaces_suggestionEntry"><td>{name}</td><td>{name}</td></tr>'
+            for name in self.server.authorities
         )
+        return self._reply(url, f'<table id="act:r_authority_search:suggest">{rows}</table>')
 
     def r_authority_pick(self, url, fields, files, action):
+        index = int(fields["act:r_authority_search_selection"])
+        self.ctx["entry_name"] = self.server.authorities[index]
         return self._page(url)
 
     def r_person_private(self, url, fields, files, action):
@@ -888,8 +896,12 @@ class FakeSession:
                 or entry.get("dsNomeAlcunha")
                 or entry.get("pessoaAutoridadeSuggest")
             )
-            key = tax_id or f"entry-{len(self.server.people)}"
-            self.server.people.setdefault(key, Person(name, key))
+            if self.modal == "authority":
+                key = "authority-fixture"
+                assert self.server.people[key].name == self.ctx["entry_name"] == name
+            else:
+                key = tax_id or f"entry-{len(self.server.people)}"
+                self.server.people.setdefault(key, Person(name, key))
             self.ctx.update(
                 cpf=key,
                 entry=entry,
@@ -941,6 +953,13 @@ class FakeSession:
                 html += f'<table id="formInserirParteProcesso:{tab}_shifted" onclick="{a4j("act:r_cadastro_tab:" + at)}"></table>'
             if ctx.get("section"):
                 return self._cadastro_html(person, ctx["section"])
+        if ctx["cpf"] == "authority-fixture" and self.server.authority_asks_address:
+            unknown = party.get("unknown_address") if edit else ctx.get("unknown_address")
+            field = "formInserirParteProcesso:cadastroPartePessoaEnderecochbkxIsEnderecoDesconhecido"
+            html += (
+                f'<input type="checkbox" name="{field}" value="on"{" checked" if unknown else ""} '
+                f'onclick="{a4j("act:r_address_unknown", "formInserirParteProcesso")}"/>'
+            )
         if edit:
             html += f'<input type="button" name="formInserirParteProcesso:btnAtualizarParte" onclick="{a4j("act:w_party_update", "formInserirParteProcesso")}"/>'
         else:
@@ -1116,6 +1135,12 @@ class FakeSession:
         self.ctx["selection"] = int(action.rsplit(":", 1)[1])
         return self._page(url)
 
+    def r_address_unknown(self, url, fields, files, action):
+        self.ctx["unknown_address"] = (
+            "formInserirParteProcesso:cadastroPartePessoaEnderecochbkxIsEnderecoDesconhecido" in fields
+        )
+        return self._page(url)
+
     def w_party_insert(self, url, fields, files, action):
         person = self.server.people[self.ctx["cpf"]]
         pole = self.ctx.get("pole", "ativo")
@@ -1133,6 +1158,9 @@ class FakeSession:
             item.pop("cpf", None)
             item.pop("cnpj", None)
             item.update(entry=self.ctx["entry"], entry_key=person.cpf, entry_doc=self.ctx["entry_doc"])
+        if person.cpf == "authority-fixture" and self.server.authority_asks_address:
+            assert self.ctx.get("unknown_address")
+            item["unknown_address"] = True
         rows.append(item)
         holder = self.server.certificate_holder
         if holder is not None and pole == "ativo" and not any(p.get("cpf") == holder[1] for p in self.draft.active):
@@ -1345,6 +1373,21 @@ class FakeSession:
         self.draft.legal_aid = fields[prefix + "justicaGratuitaSelectOneRadio"]
         self.draft.injunction = fields[prefix + "tutelaLiminarSelectOneRadio"]
         self.draft.claim = fields[prefix + "valorCausaDecoration:valorCausa"]
+        return self._page(url)
+
+    def _conflict_html(self):
+        if self.tab != "informativo":
+            return ""
+        form = "j_id2014"
+        return (
+            f'<form id="{form}"><select name="{form}:comboConflitoCompetencia" '
+            f'onchange="{a4j("act:w_conflict", form)}">'
+            f"{option_list(('Câmara Fictícia', 'Órgão Fictício'), self.draft.conflict)}</select></form>"
+        )
+
+    def w_conflict(self, url, fields, files, action):
+        value = fields["j_id2014:comboConflitoCompetencia"]
+        self.draft.conflict = ("Câmara Fictícia", "Órgão Fictício")[int(value[1:])]
         return self._page(url)
 
     def r_priority_pick(self, url, fields, files, action):

@@ -12,8 +12,10 @@ from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import generic, run
+from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.connectors.pje.filing.payload import validate_fill_payload
+from jurisync.connectors.pje.filing.plan import Author
 from jurisync.core.errors import InputError
 from jurisync.core.filing import request as filing_request
 from jurisync.core.filing.request import check_request
@@ -313,10 +315,55 @@ def test_existing_address_correspondence_is_updated_and_read_again(server, run_d
     assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
 
 
-def test_alternative_party_identifications_follow_the_revealed_controls(server, run_dir):
+def test_conflict_saves_in_informativo_and_status_check_reads_that_tab(server, run_dir):
+    path = run_dir / "payload.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["characteristics"]["flags"] = {
+        "processo.conflito_competencia": "Câmara Fictícia",
+        "processo.segredo_justica": False,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    prepared = run.run_stage("create-fill", **paths)
+    draft = server.drafts[prepared["draftId"]]
+    assert draft.conflict == "Câmara Fictícia"
+    writes = server.writes()
+    assert writes.count("act:w_conflict") == 1
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    draft.conflict = "Órgão Fictício"
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["characteristics"] == "missing"
+    assert server.writes() == writes
+
+
+def test_private_company_with_required_representation_uses_the_reviewed_option():
+    name = "formInserirParteProcesso:comboRepresentante"
+    html = (
+        '<form id="formInserirParteProcesso">'
+        f'<label for="{name}">Procuradoria ou Defensoria *</label>'
+        f'<select name="{name}" id="{name}"><option value="">Selecione</option>'
+        '<option value="1">Procuradoria Fictícia</option></select></form>'
+    )
+    fields = jsf.form_fields(html, "formInserirParteProcesso")
+    with pytest.raises(InputError, match=r"parte\.procuradoria_defensoria.*exige"):
+        AuthorStep._pj_representation(html, Author("EMPRESA FICTÍCIA", "11222333000100"), fields)
+    company = Author(
+        "EMPRESA FICTÍCIA", "11222333000100", fields=(("parte.procuradoria_defensoria", "Procuradoria Fictícia"),)
+    )
+    AuthorStep._pj_representation(html, company, fields)
+    assert fields[name] == "1"
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_alternative_party_identifications_follow_the_revealed_controls(server, run_dir, duplicate):
     path = run_dir / "payload.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     server.people["PASS-FICTICIO"] = pje_draft_fake.Person("ESTRANGEIRA FICTÍCIA", "PASS-FICTICIO")
+    server.people["authority-fixture"] = pje_draft_fake.Person("AUTORIDADE FICTÍCIA", "authority-fixture")
+    authority = "AUTORIDADE FICTÍCIA"
+    if duplicate:
+        server.authorities += (authority,)
+        authority = {"nome": authority, "ocorrencia": "2"}
+        server.authority_asks_address = True
     payload.pop("passive")
     payload["people"] = [
         {
@@ -359,9 +406,13 @@ def test_alternative_party_identifications_follow_the_revealed_controls(server, 
             "role": "RÉU",
             "personKind": "A",
             "name": "AUTORIDADE FICTÍCIA",
-            "entry": {"parte.autoridade": "AUTORIDADE FICTÍCIA"},
+            "entry": {"parte.autoridade": authority},
         },
     ]
+    if duplicate:
+        payload["people"] = payload["people"][-1:]
+        payload["people"][-1]["fields"] = {"parte.endereco_desconhecido": True}
+        payload["portal"] = "tjba-2g"
     path.write_text(json.dumps(payload), encoding="utf-8")
     paths = {"payload_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
@@ -369,8 +420,13 @@ def test_alternative_party_identifications_follow_the_revealed_controls(server, 
     assert [row["name"] for row in rows] == [item["name"] for item in payload["people"]]
     writes = server.writes()
     assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
-    rows[0]["entry"]["comboPaises"] = "outro"
-    assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "inconclusive"
+    if duplicate:
+        rows[0]["unknown_address"] = False
+        expected = "missing"
+    else:
+        rows[0]["entry"]["comboPaises"] = "outro"
+        expected = "inconclusive"
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == expected
     assert server.writes() == writes
 
 

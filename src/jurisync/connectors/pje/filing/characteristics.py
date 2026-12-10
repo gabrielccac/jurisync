@@ -17,6 +17,7 @@ from jurisync.connectors.pje.filing.plan import Characteristics
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 
 FORM = "formAdicionarCaracteristicasProcesso"
+TAB = "processoPrioridadeProcesso"
 
 
 def claim_amount(value: str) -> str:
@@ -59,7 +60,7 @@ class CharacteristicsStep:
         self.t = transport
 
     def panel(self, draft: DraftRef) -> str:
-        return self.t.open_tab(draft, "processoPrioridadeProcesso")
+        return self.t.open_tab(draft, TAB)
 
     @classmethod
     def resolve(cls, html: str, wanted: Characteristics, saved: tuple[str, ...]) -> Characteristics:
@@ -88,12 +89,19 @@ class CharacteristicsStep:
         legal_aid, injunction, claim = self._names(html)
         saved = jsf.form_fields(html, FORM)
         labels = priority_labels(html)
+        pages = {TAB: html}
+        shown = []
+        for field_id, value in flags:
+            flat = flat_of(field_id)
+            if flat.tab not in pages:
+                pages[flat.tab] = self.t.open_tab(draft, flat.tab)
+            shown.append((field_id, shows(pages[flat.tab], flat, value)))
         return SavedCharacteristics(
             saved.get(legal_aid),
             saved.get(injunction),
             claim_amount(saved.get(claim, "")),
             tuple(labels[0]) if labels is not None and labels[1] else None,
-            tuple((field_id, shows(html, flat_of(field_id), value)) for field_id, value in flags),
+            tuple(shown),
         )
 
     def ensure(self, draft: DraftRef, wanted: Characteristics) -> tuple[dict[str, bool], str]:
@@ -154,6 +162,7 @@ class CharacteristicsStep:
         # A field that another reveals (the segredo's motivo) is set with it, in the same save.
         flags_saved = False
         asked = dict(wanted.flags)
+        tab, tab_html = TAB, html
         for field_id, value in wanted.flags:
             if any(parent in asked for parent in FIELD_BY_ID[field_id].depends_on):
                 continue
@@ -162,6 +171,12 @@ class CharacteristicsStep:
                 for child, child_value in wanted.flags
                 if field_id in FIELD_BY_ID[child].depends_on
             )
-            saved, html = set_flat(t, draft, html, flat_of(field_id), value, dependents)
+            flat = flat_of(field_id)
+            if tab != flat.tab:
+                tab = flat.tab
+                tab_html = t.open_tab(draft, tab)
+            saved, tab_html = set_flat(t, draft, tab_html, flat, value, dependents)
+            if tab == TAB:
+                html = tab_html
             flags_saved = saved or flags_saved
         return {"fieldsSaved": saved_fields, "priorityAdded": added, "flagsSaved": flags_saved}, html

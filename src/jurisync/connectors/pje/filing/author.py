@@ -14,8 +14,8 @@ from bs4 import BeautifulSoup, Tag
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import diagnostics
-from jurisync.connectors.pje.filing.catalog import PARTY_FORM, PERSON_ENTRY
-from jurisync.connectors.pje.filing.flat import bound_input, bound_matches, suggested
+from jurisync.connectors.pje.filing.catalog import AUTHORITY_OCCURRENCE, PARTY_FORM, PARTY_SCALARS, PERSON_ENTRY
+from jurisync.connectors.pje.filing.flat import bound_input, bound_matches, bound_value, suggested
 from jurisync.connectors.pje.filing.parsing import PartyRow, normalized, party_of, same_name
 from jurisync.connectors.pje.filing.parties import POLES, PartiesStep, masked_cpf, merged
 from jurisync.connectors.pje.filing.plan import Address, Author
@@ -166,8 +166,10 @@ class AuthorStep:
             raise RuntimeError("PJe did not render party details")
         insert = jsf.field(details, "btnInserirParteProcesso")
         detail_fields = jsf.form_fields(html, INSERT_FORM)
+        if author.kind == "J":
+            self._pj_representation(html, author, detail_fields)
         if not author.cpf or author.pole != "ativo":
-            t.submit(t.update_url, detail_fields, insert, read=False)
+            self._insert_with_address_flag(html, detail_fields, insert, author)
             panel = self.parties.panel(draft)
             if not self.present(panel, author):
                 raise RuntimeError("PJe did not render the requested person in the party list")
@@ -200,6 +202,48 @@ class AuthorStep:
         changed = author.address is not None and self.ensure_address(draft, author, panel)
         return {"added": True, "addressChanged": changed}
 
+    @staticmethod
+    def _pj_representation(html: str, author: Author, fields: dict[str, str]) -> None:
+        """No TJBA, a representação da PJ pode ser obrigatória já antes de Incluir."""
+        field_id = "parte.procuradoria_defensoria"
+        _, aliases = PARTY_SCALARS[field_id]
+        wanted = dict(author.fields).get(field_id)
+        if wanted is not None:
+            name, value, _ = bound_input(html, PARTY_FORM, aliases, "choice", wanted, field_id)
+            fields[name] = value
+            return
+        soup = BeautifulSoup(html, "html.parser")
+        control = soup.select_one(f'#{PARTY_FORM} select[name$=":{aliases[0]}"]:not([disabled])')
+        if control is None or fields.get(str(control["name"])) not in (None, "", jsf.NO_SELECTION):
+            return
+        label = soup.find("label", attrs={"for": str(control.get("id") or "")})
+        if control.has_attr("required") or isinstance(label, Tag) and "*" in label.get_text():
+            raise InputError(f"{field_id}: o PJe exige escolher uma opção do cadastro antes de incluir esta PJ.")
+
+    def _insert_with_address_flag(self, html: str, fields: dict[str, str], insert: Tag, person: Author) -> None:
+        field_id = "parte.endereco_desconhecido"
+        wanted = dict(person.fields).get(field_id)
+        if isinstance(wanted, bool):
+            t = self.t
+            _, choices = PARTY_SCALARS[field_id]
+            if bound_value(html, PARTY_FORM, choices) is None:
+                tab = jsf.field(BeautifulSoup(html, "html.parser"), "enderecoUsuario_shifted", tag="table")
+                html = t.submit(t.update_url, fields, tab, read=True)
+                fields.update(insert_form_fields(html))
+            if not bound_matches(html, PARTY_FORM, choices, "boolean", wanted):
+                name, value, action = bound_input(html, PARTY_FORM, choices, "boolean", wanted, field_id)
+                if wanted:
+                    fields[name] = value
+                else:
+                    fields.pop(name, None)
+                answer = t.submit(t.update_url, fields, action, read=True)
+                fields.update(insert_form_fields(answer))
+                if not bound_matches(answer, PARTY_FORM, choices, "boolean", wanted):
+                    raise Inconclusive("O PJe não mostrou a marca de endereço desconhecido antes da inclusão.")
+                if new_form := BeautifulSoup(answer, "html.parser").find("form", id=PARTY_FORM):
+                    insert = jsf.field(new_form, "btnInserirParteProcesso")
+        self.t.submit(self.t.update_url, fields, insert, read=False)
+
     def _ensure_entry(
         self, draft: DraftRef, author: Author, html: str, fields: dict[str, str], form: str
     ) -> dict[str, bool]:
@@ -224,7 +268,17 @@ class AuthorStep:
                 fields[name] = raw
                 requested[name] = raw
             if kind == "lookup":
-                result = suggested(t, html, control, fields, raw, field_id)
+                occurrence = entry.get(AUTHORITY_OCCURRENCE)
+                result = suggested(
+                    t,
+                    html,
+                    control,
+                    fields,
+                    raw,
+                    field_id,
+                    exact_label=True,
+                    occurrence=int(occurrence) if occurrence is not None else None,
+                )
                 if result is None:
                     raise Inconclusive("O PJe não mostrou a seleção da autoridade consultada.")
                 html = result
@@ -249,11 +303,8 @@ class AuthorStep:
         html = t.submit(t.update_url, fields, confirm, read=False)
         details = BeautifulSoup(html, "html.parser").find("form", id=INSERT_FORM)
         if isinstance(details, Tag):
-            t.submit(
-                t.update_url,
-                jsf.form_fields(html, INSERT_FORM),
-                jsf.field(details, "btnInserirParteProcesso"),
-                read=False,
+            self._insert_with_address_flag(
+                html, jsf.form_fields(html, INSERT_FORM), jsf.field(details, "btnInserirParteProcesso"), author
             )
         panel = self.parties.panel(draft)
         if not self.present(panel, author):
@@ -329,6 +380,7 @@ class AuthorStep:
             "parte.passaporte",
             "parte.alcunha",
             "parte.autoridade",
+            AUTHORITY_OCCURRENCE,
             "parte.numero_documento_alternativo",
             "parte.nome_documento_alternativo",
         }

@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura autenticada da autuação de 2º grau, das seis abas e da ficha da pessoa física em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 82 (65 preenche e confere, 1 do portal, somente leitura, 16 bloqueado).
+Família: `pje-jsf`. Campos: 83 (68 preenche e confere, 1 do portal, somente leitura, 14 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -105,7 +105,8 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
     "valor_causa": "1.000,00",
     "segredo_justica": false,
     "prioridades": [],
-    "juizo_100_digital": false
+    "juizo_100_digital": false,
+    "conflito_competencia": "Câmaras Cíveis"
   },
   "partes": [
     {
@@ -136,6 +137,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 - Tribunal de Justiça oferece Agravo de Instrumento (202), Mandado de Segurança Cível (120) e Ação Rescisória (47).
 - Dados iniciais pede Processo referência para agravo e ação rescisória. A tela de mandado de segurança mostrou o campo opcional.
 - O agravo mostrou AGRAVANTE e AGRAVADO nos seletores de tipo de parte. A linha automática de advogado mostrou o CPF da sessão sem OAB.
+- No mandado de segurança cível, a busca de autoridade mostrou rótulos repetidos. A autoridade selecionada ficou na grade como IMPETRADO. O PJe aceitou a marca Endereço desconhecido com a grade de endereços vazia.
 - A autuação mostrou Pedido de tutela ou liminar e Recurso interno no processo principal em Características. Não exibiu campos separados de efeito suspensivo ou de custas e preparo.
 - A seleção de jurisdição precede a classe. O Informativo mostrou Conflito de competência. A autuação consultada não trouxe seletor geral de órgão julgador.
 - A conferência independente do agravo confirmou referência, assunto, polos, características e os dois PDFs. A exclusão exigiu o Remover da linha, busca completa sem o rascunho e página de erro no link anterior.
@@ -156,15 +158,15 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.segredo_justica` | Segredo de justiça (gravado à parte) | boolean |  |  |  | preenche e confere |
 | `processo.prioridades` | Prioridades de tramitação | multi_choice (lista) |  |  | 11 opções, consulte `pje_list_filing_options` com `runId` ou `generic options` com `--run DIR` | preenche e confere: A grade é relida após cada inclusão. |
 | `processo.juizo_100_digital` | Juízo 100% Digital | boolean |  |  |  | preenche e confere |
-| `processo.conflito_competencia` | Conflito de competência | choice |  |  | Câmaras Cíveis; Seção de Direito Público; Órgão Especial; Seção de Direito Privado; Seções Cíveis Reunidas | bloqueado: O Informativo oferece um seletor de conflito entre os órgãos do tribunal. A gravação e sua releitura ainda não foram validadas. |
+| `processo.conflito_competencia` | Conflito de competência | choice |  | `processo.classe`, `processo.assuntos` | Câmaras Cíveis; Seção de Direito Público; Órgão Especial; Seção de Direito Privado; Seções Cíveis Reunidas, consulte o seletor Conflito de competência da aba Informativo | preenche e confere: Consulte a lista após incluir os assuntos. O seletor grava ao alterar e o valor é conferido ao reabrir o Informativo. |
 
 ## Partes
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `parte.polo` | Polo da parte | choice | sim |  | ativo; passivo; outros | preenche e confere: Indique o polo de cada parte. A conferência usa a grade daquele polo. |
-| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR; AGRAVANTE | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
-| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | REU; AGRAVADO | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | AUTOR; AGRAVANTE; IMPETRANTE | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | REU; AGRAVADO; IMPETRADO; LITISCONSORTE; ESPÓLIO | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
 | `parte.papel_outros` | Participação (outros participantes) | choice |  | `processo.classe`, `parte.polo` | LITISCONSORTE; TERCEIRO INTERESSADO; ESPÓLIO | preenche e confere: Escolha a participação oferecida para a classe. Ela define os tipos de pessoa disponíveis. |
 | `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica; Ente ou autoridade | preenche e confere: O papel define as opções do seletor. Os campos de identificação são revelados após escolher o tipo. |
 | `parte.cpf` | CPF | cpf |  | `parte.tipo_pessoa` |  | preenche e confere: CPF consultado e conferido na grade do polo escolhido. |
@@ -184,12 +186,13 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.documento_alternativo_usado_falsamente` | Documento alternativo usado falsamente? | boolean |  | `parte.nao_individualizada`, `parte.tem_documento_alternativo` |  | bloqueado: O controle não apareceu nas telas consultadas deste portal. |
 | `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | preenche e confere: True busca um órgão público no passivo ou em outros. False usa o formulário de CNPJ. |
 | `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | preenche e confere: A busca é revelada ao selecionar pessoa jurídica e órgão público. A associação é conferida pelo CNPJ e papel. |
-| `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj |  | `parte.orgao_publico` |  | preenche e confere: Busca pelo documento principal e conferência de CNPJ, nome e papel na grade. |
-| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | bloqueado: O seletor de tipo de pessoa oferece Ente ou autoridade. A seleção de autoridade coatora e sua releitura não foram validadas para mandado de segurança. |
+| `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj |  | `parte.orgao_publico` |  | preenche e confere: A busca por CNPJ localiza o cadastro. No agravo testado, duas PJs chegaram à inclusão com Procuradoria/Defensoria obrigatório e sem opção selecionada. O portal devolveu «campo obrigatório» e manteve a grade vazia. |
+| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | preenche e confere: Informe o nome completo. Se o PJe mostrar o mesmo nome em várias linhas, indique a posição entre essas linhas com {"nome": "...", "ocorrencia": "1"}. A grade confirma o nome e o papel no polo escolhido. |
 | `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | consulte os nomes cadastrados da pessoa no portal | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
-| `parte.procuradoria_defensoria` | Procuradoria ou Defensoria | choice |  |  | 3 opções | preenche e confere: Grava na edição da parte e confere ao reabrir. |
+| `parte.procuradoria_defensoria` | Procuradoria ou Defensoria | choice |  |  | 3 opções | preenche e confere: O agravo do TJBA pode exigir comboRepresentante antes de Incluir uma PJ. Informe a representação exibida pelo portal quando ela se aplicar à parte. |
+| `parte.endereco_desconhecido` | Endereço desconhecido | boolean |  |  |  | preenche e confere: Informe quando o endereço da parte for desconhecido. A marca pertence ao processo. |
 
 ## Parte: pessoa física
 

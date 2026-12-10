@@ -39,8 +39,10 @@ OPTIONS_COMMAND = "python -m jurisync.connectors.pje.filing.generic"
 
 @dataclass(frozen=True)
 class Flat:
-    """Where a simple field is: its tab, its form, its control (the name after the form's) and the form's save
-    button; ``flat.set_flat`` fills and reads any field so placed."""
+    """Onde está o campo. Formulários gerados pelo PJe são identificados pela ação do próprio controle.
+
+    Sem botão de gravação, a mudança no controle é a ação que salva o campo.
+    """
 
     tab: str
     form: str
@@ -78,6 +80,7 @@ class PartyForm:
 
 
 PARTY_FORM = "formInserirParteProcesso"
+AUTHORITY_OCCURRENCE = "parte.autoridade_ocorrencia"
 PERSON_TYPES = {"fisica": "F", "juridica": "J", "ente ou autoridade": "A"}
 PERSON_ENTRY: dict[str, tuple[str, FieldKind]] = {
     "parte.brasileiro": ("isBrasileiroSelectOneRadio", "boolean"),
@@ -101,11 +104,16 @@ PJ_FORM = PartyForm(
     "idCadastroPPJinformacoesPessoaisPJRichTab", "idCadastroPPJbtnComplementarDadosPJ", person_type="PJ"
 )
 CASE_FORM = PartyForm("", "btnAtualizarParte", global_record=False)
+CASE_ADDRESS = PartyForm("enderecoUsuario", "btnAtualizarParte", global_record=False)
 PARTY_SCALARS: dict[str, tuple[PartyForm, tuple[str, ...]]] = {
     "parte.nome_no_processo": (CASE_FORM, ("nomeParte",)),
     "parte.sigilosa": (CASE_FORM, ("comboParteSigilosaOutros", "comboParteSigilosa")),
     "parte.situacao_rua": (CASE_FORM, ("comboMoradorRuaOutros", "comboMoradorRua")),
     "parte.procuradoria_defensoria": (CASE_FORM, ("comboRepresentante",)),
+    "parte.endereco_desconhecido": (
+        CASE_ADDRESS,
+        ("cadastroPartePessoaEnderecochbkxIsEnderecoDesconhecido", "idCadastroPPJchbkxIsEnderecoDesconhecido"),
+    ),
     "parte.nome_civil": (PF_FORM, ("nome",)),
     "parte.nome_social": (PF_FORM, ("nomeSocial",)),
     "parte.nome_genitora": (PF_FORM, ("nomeGenitora",)),
@@ -363,8 +371,12 @@ FIELDS: tuple[FieldDef, ...] = (
         "processo",
         "Conflito de competência",
         "choice",
-        "pendente",
+        "preenche",
         ("tab:informativo#comboConflitoCompetencia",),
+        notes="Consulte a lista após incluir os assuntos. O seletor grava ao alterar e o valor é conferido ao reabrir o Informativo.",
+        depends_on=("processo.classe", "processo.assuntos"),
+        options_from="o seletor Conflito de competência da aba Informativo",
+        flat=Flat("informativo", "", "comboConflitoCompetencia", ""),
     ),
     # -- parte ---------------------------------------------------------------------------------------------------
     FieldDef(
@@ -547,6 +559,10 @@ FIELDS: tuple[FieldDef, ...] = (
         ("parte:*#pessoaAutoridadeSuggest",),
         depends_on=("parte.tipo_pessoa",),
         options_from="a busca de entes e autoridades do portal",
+        notes=(
+            "Informe o nome completo. Se o PJe mostrar o mesmo nome em várias linhas, indique a posição entre "
+            'essas linhas com {"nome": "...", "ocorrencia": "1"}. A grade confirma o nome e o papel no polo escolhido.'
+        ),
         always=True,
     ),
     FieldDef(
@@ -585,6 +601,15 @@ FIELDS: tuple[FieldDef, ...] = (
         "preenche",
         ("parte:editar:*#comboRepresentante",),
         notes="Grava na edição da parte e confere ao reabrir.",
+    ),
+    FieldDef(
+        "parte.endereco_desconhecido",
+        "parte",
+        "Endereço desconhecido",
+        "boolean",
+        "preenche",
+        _on((ADDRESS,), *PARTY_SCALARS["parte.endereco_desconhecido"][1]),
+        notes="Informe quando o endereço da parte for desconhecido. A marca pertence ao processo.",
     ),
     # -- parte: pessoa física ------------------------------------------------------------------------------------
     FieldDef(

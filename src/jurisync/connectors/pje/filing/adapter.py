@@ -617,7 +617,7 @@ class PjeFilingAdapter:
         assert plan.characteristics is not None  # the phase only exists with them
         step = CharacteristicsStep(t)
         saved, html = step.ensure(draft, plan.characteristics)
-        changed = saved["fieldsSaved"] or saved["priorityAdded"]
+        changed = any(saved.values())
         context.emit_event(
             "characteristics", "field_set" if changed else "item_skipped", status="ok" if changed else "skipped"
         )
