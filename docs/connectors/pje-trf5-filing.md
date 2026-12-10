@@ -27,8 +27,10 @@ src/jurisync/connectors/pje/filing/
 
 The adapter runs six phases: `create_draft`, `subjects`, `parties`, `characteristics`, `documents` and `verify`.
 Each phase acts only on what the draft lacks and is recorded with a fingerprint of the plan slice it used; a resume
-skips a phase whose fingerprint still matches. `verify` re-reads everything with the transport in read-only mode (a
-write raises) and is the only way to `ready`. Capabilities are `draft_only`: no send, signature or receipt.
+skips a phase whose fingerprint still matches. `verify` checks every area and is the only way to `ready`. A full
+TRF5 creation reuses the portal reads made after the last write to the parties, characteristics and documents tabs.
+The independent status check reads all areas from the portal in read-only mode. Capabilities are `draft_only`:
+no send, signature or receipt.
 
 Rules the steps keep:
 
@@ -81,6 +83,8 @@ Rules the steps keep:
   `processoPrioridadeProcesso`, `novoAnexo`, `informativo`, `form`. A Não Protocolados link (`tab=form`, with the
   `cid` of the session that listed it) opens "Dados iniciais", without the subject list (live run, 12/2026); the
   Incluir link opens `assunto`. So subjects are never read from the page a link opens.
+  A full TRF5 creation switches tabs with the current ViewState of the proven editor. A transient read failure
+  reopens the editor from its verified link. Uploads still start with a fresh upload view for each PDF.
 - **Resume.** A full run re-reads a draft it resumes, reopens each recorded phase the draft no longer satisfies (a
   subject removed by hand, say), stops before any write on a conflict, and always ends with `verify`.
 - **Identity.** Each party row is read field by field (`NAME - [OAB UF000 -] CPF|CNPJ: number (ROLE)`): the author
