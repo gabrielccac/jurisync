@@ -158,12 +158,9 @@ def test_r2_4_the_get_listing_is_never_handed_to_the_grid_parser(server):
 
     drafts_of_the_author(server, 2)
     foreign(server, 5)
-    seen = []
-    original = pending.pending_page
-    with mock.patch.object(
-        pending, "pending_page", side_effect=lambda html, path: seen.append(html) or original(html, path)
-    ):
+    with mock.patch.object(pending, "pending_page", wraps=pending.pending_page) as parse:
         PendingStep(transport(server)).search(cpf=AUTHOR_CPF)
+    seen = [call.args[0] for call in parse.call_args_list]
     assert seen and not any("OUTRA PESSOA" in html for html in seen)
 
 

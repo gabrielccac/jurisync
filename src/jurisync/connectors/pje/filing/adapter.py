@@ -36,7 +36,7 @@ from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMa
 from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, remote_classification
 from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, POLES, PartiesStep, representative_matches
 from jurisync.connectors.pje.filing.party_fields import PartyFields
-from jurisync.connectors.pje.filing.pending import PendingStep
+from jurisync.connectors.pje.filing.pending import CheckpointDraft, PendingStep
 from jurisync.connectors.pje.filing.plan import MAX_DOCUMENT_BYTES, DraftPlan, plan_from_legacy_snapshot
 from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
 from jurisync.connectors.pje.filing.projection import catalog_of, plan_from_request
@@ -918,7 +918,9 @@ class PjeFilingAdapter:
 
     # -- deletion ------------------------------------------------------------------------------------------------
 
-    def delete(self, draft_id: str, *, name: str, cpf: str) -> None:
+    def delete(
+        self, draft_id: str, *, name: str = "", cpf: str = "", checkpoint: CheckpointDraft | None = None
+    ) -> None:
         """Delete the draft from Não Protocolados under the column guards; see ``PendingStep.delete``.
 
         ``FilingRejected`` means nothing was posted (a typed refusal before the Remover keeps its own code and next
@@ -929,6 +931,9 @@ class PjeFilingAdapter:
         def gone(link: str) -> bool:
             with ExitStack() as stack:
                 fresh = self._fresh_transport(stack, "Confirmar a exclusão exige uma sessão nova do portal.")
+                if checkpoint is not None:
+                    result = PendingStep(fresh, profile=self.profile).search_checkpoint(checkpoint)
+                    return result.complete and not result.with_id(draft_id)
                 status = fresh.deletion_link_status(
                     link, shell_keeps_subjects=self.profile.deletion_shell_keeps_subjects
                 )
@@ -942,7 +947,13 @@ class PjeFilingAdapter:
         try:
             with self.transport() as t:
                 step = PendingStep(t, profile=self.profile)
-                step.delete(draft_id, name=name, cpf=cpf, gone=gone if self._fresh_sessions is not None else None)
+                step.delete(
+                    draft_id,
+                    name=name,
+                    cpf=cpf,
+                    checkpoint=checkpoint,
+                    gone=gone if self._fresh_sessions is not None else None,
+                )
         except FilingRejected:
             raise
         except JurisyncError as error:

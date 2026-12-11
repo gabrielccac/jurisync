@@ -2,31 +2,31 @@
 
 TRF5 1G (captured 12/2026) lists the account's drafts on the GET itself, 20 per page (the profile's
 ``page_capacity``), with no result count; the pages come from a ``rich:inputNumberSlider`` in its own form after the
-grid. That listing holds drafts that are not ours and is never read: every search filters by the author's name and/or
-CPF, and pages only through the filtered result (a search without a filter is refused before any request). A search
+grid. Public searches always filter by the author's name and/or CPF. For a draft bound to a local checkpoint the
+office listing is scanned for that exact ID without filtering by party. A search
 reads every page the slider announces for it (up to ``MAX_PAGES``) and keeps every row as listed, a repeated ID
 included. It is *complete* only when every page was read, each answer is the page asked for with the same number of
 pages, every page but the last holds the portal's page capacity (20 on TRF5) and no row was unreadable. A partial
 search never proves a draft absent, nor is it ground for a deletion.
 
-A deletion needs a complete search by the author's CPF with exactly one row of the draft, whose link names exactly its
-ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of
-that row and takes the row, its Remover and the ViewState from that one answer, right before posting. Two independent
-proofs confirm the deletion: a complete search without the draft, and the draft's own link (its row's, with the
-portal's ``ca`` token, kept before the Remover) landing on the portal's error page in a new session. When a TRF1
-profile allows it and the link is inconclusive, a second complete search in the new session confirms the absence.
+Both paths require exactly one row and recheck it immediately before posting its own Remover. For checkpoint
+deletion, the row must show the recorded class and creation date. Both paths confirm absence in a complete list
+and independently in a new session.
 """
 
 import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from datetime import date
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing.parsing import (
+    INCIDENT_EDITOR,
+    PendingPage,
     PendingRow,
     digits,
     messages,
@@ -39,6 +39,7 @@ from jurisync.connectors.pje.filing.parties import masked_cpf
 from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
 from jurisync.connectors.pje.filing.transport import DraftMismatch, DraftRef, Inconclusive, PjeTransport
 from jurisync.core.filing import FilingRejected
+from jurisync.core.http import UnsafeUrlError, require_url
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,13 @@ MAX_PAGES = 50
 
 class DeleteUnconfirmed(RuntimeError):
     """The Remover was posted but the checks could not confirm the draft is gone."""
+
+
+@dataclass(frozen=True)
+class CheckpointDraft:
+    id: str
+    judicial_class: str
+    created_on: date
 
 
 @dataclass(frozen=True)
@@ -91,7 +99,7 @@ class PendingStep:
         self.grid_only_pagination = profile.pending_grid_only_pagination
         self.unassigned_active_label = profile.unassigned_active_label
         self.posted = False  # whether a Remover was sent (from then on, a failure leaves the outcome uncertain)
-        self._filter: tuple[str, str] = ("", "")
+        self._filter: tuple[str, str] | None = None
 
     def _first_page(self, name: str | None, cpf: str | None) -> str:
         """The first page of a search by the author's name and/or CPF. Without either it is refused before any
@@ -137,7 +145,7 @@ class PendingStep:
             if (
                 paginated
                 and self.grid_only_pagination
-                and any(self._filter)
+                and self._filter is not None
                 and self.t.answer_state
                 and soup.find("meta", attrs={"name": "Ajax-Response", "content": "true"})
                 and soup.find(
@@ -165,10 +173,27 @@ class PendingStep:
         self._check_filter(answer, paginated=True)
         return answer
 
-    def _page(self, name: str | None, cpf: str | None, page: int) -> str:
-        """The answer that shows ``page`` of the search, reached from its first page."""
-        html = self._first_page(name, cpf)
-        return html if page == 1 else self._goto(html, page)
+    def _office_page(self) -> str:
+        html = self.t.get(self.t.pending_url)
+        self._filter = ("", "")
+        self._check_filter(html)
+        return html
+
+    def _rows(self, page: PendingPage, exact_id: str | None) -> tuple[PendingRow, ...]:
+        if exact_id is None:
+            return page.rows
+        return tuple(row for row in (*page.rows, *page.incidents) if row.draft_id == exact_id)
+
+    def _row_url(self, row: PendingRow) -> str:
+        url = urljoin(self.t.update_url, row.href)
+        incident_path = self.update_path.removesuffix("update.seam") + INCIDENT_EDITOR
+        if urlsplit(url).path == incident_path:
+            try:
+                require_url(url, hosts={self.t.portal.host}, path_prefix=incident_path, label="PJe incidental draft")
+            except UnsafeUrlError:
+                raise DraftMismatch("PJe linked an incidental draft outside this portal") from None
+            return url
+        return self.t.draft_ref(row.href, row.draft_id, issued=True).url
 
     def search(self, *, name: str | None = None, cpf: str | None = None) -> PendingSearch:
         """Every result of the filtered search, through all the pages its slider announces.
@@ -178,16 +203,22 @@ class PendingStep:
         one page holds fewer rows than the capacity (a full page without a slider could hide a second one); and no
         row was unreadable. Anything else is partial.
         """
-        html = self._first_page(name, cpf)
+        return self._scan(self._first_page(name, cpf))
+
+    def search_checkpoint(self, draft: CheckpointDraft) -> PendingSearch:
+        """Scan the office list for a checkpoint ID, without exposing the other rows."""
+        return self._scan(self._office_page(), exact_id=draft.id)
+
+    def _scan(self, html: str, *, exact_id: str | None = None) -> PendingSearch:
         rows: list[FoundRow] = []
         unreadable, pages, read = 0, 1, 0
         for page in range(1, MAX_PAGES + 1):
-            parsed = pending_page(html, self.update_path)
+            parsed = pending_page(html, self.update_path, read_parties=exact_id is None)
             read = page
             unreadable += parsed.unreadable
-            for row in parsed.rows:
+            for row in self._rows(parsed, exact_id):
                 try:
-                    rows.append(FoundRow(row, page, self.t.draft_ref(row.href, row.draft_id, issued=True).url))
+                    rows.append(FoundRow(row, page, self._row_url(row)))
                 except DraftMismatch:
                     unreadable += 1  # a link outside this portal's draft pages is not a row we can act on
             size = len(parsed.rows) + parsed.incident_rows + parsed.unreadable
@@ -237,7 +268,15 @@ class PendingStep:
         found = self.find(draft_id, cpf=cpf, name=name, allow_unassigned=allow_unassigned)
         return None if found is None else DraftRef(draft_id, found.url, issued=True)
 
-    def delete(self, draft_id: str, *, name: str, cpf: str, gone: Callable[[str], bool] | None = None) -> None:
+    def delete(
+        self,
+        draft_id: str,
+        *,
+        name: str = "",
+        cpf: str = "",
+        checkpoint: CheckpointDraft | None = None,
+        gone: Callable[[str], bool] | None = None,
+    ) -> None:
         """Remove one draft with its row's own Remover. Irreversible.
 
         Every guard runs before the Remover is posted; a guard that fails raises ``FilingRejected`` (nothing was sent).
@@ -247,35 +286,50 @@ class PendingStep:
         """
         if not re.fullmatch(r"\d{1,12}", draft_id or ""):
             raise ValueError("draft_id must be the numeric draft number")
-        if not (name or "").strip() or len(re.sub(r"\D", "", cpf or "")) != 11:
+        if checkpoint is not None and checkpoint.id != draft_id:
+            raise ValueError("The draft ID differs from the checkpoint")
+        if checkpoint is None and (not (name or "").strip() or len(digits(cpf)) != 11):
             raise ValueError("The author's name and CPF are required to delete a draft")
-        result = self.search(cpf=cpf)
+
+        def matches(row: PendingRow) -> bool:
+            if checkpoint is not None:
+                return row.matches_creation(checkpoint.judicial_class, checkpoint.created_on)
+            return same_name(row.active, name)
+
+        def search() -> PendingSearch:
+            return self.search_checkpoint(checkpoint) if checkpoint is not None else self.search(cpf=cpf)
+
+        result = search()
         if not result.complete:
             raise FilingRejected("A busca em Não Protocolados não pôde ser lida por inteiro; nada foi excluído.")
         rows = result.with_id(draft_id)
         if len(rows) != 1:
             raise FilingRejected("O rascunho não aparece uma única vez em Não Protocolados; nada foi excluído.")
-        if not same_name(rows[0].row.active, name):
+        if not matches(rows[0].row):
+            if checkpoint is not None:
+                raise FilingRejected("A classe ou a data do rascunho diverge do checkpoint; nada foi excluído.")
             raise FilingRejected("O polo ativo do rascunho não mostra o autor; nada foi excluído.")
         # Back to the row's own page: the row, its Remover and the ViewState all come from this one answer.
-        html = self._page(None, cpf, rows[0].page)
-        parsed = pending_page(html, self.update_path)
-        fresh = [row for row in parsed.rows if row.draft_id == draft_id]
-        if parsed.unreadable or len(fresh) != 1 or not same_name(fresh[0].active, name):
+        html = self._office_page() if checkpoint is not None else self._first_page(None, cpf)
+        if rows[0].page > 1:
+            html = self._goto(html, rows[0].page)
+        parsed = pending_page(html, self.update_path, read_parties=checkpoint is None)
+        fresh = [row for row in self._rows(parsed, checkpoint.id if checkpoint else None) if row.draft_id == draft_id]
+        page = parsed.slider.page if parsed.slider else 1
+        if page != rows[0].page or parsed.unreadable or len(fresh) != 1 or not matches(fresh[0]):
             raise FilingRejected("A página do rascunho mudou antes da exclusão; nada foi excluído.")
         try:
-            self.t.draft_ref(fresh[0].href, draft_id, issued=True)
+            link = self._row_url(fresh[0])
         except DraftMismatch:
             raise FilingRejected("O rascunho não é deste portal; nada foi excluído.") from None
         if self.t.answer_state is None:
             raise FilingRejected("A página do rascunho veio sem estado próprio; nada foi excluído.")
         if gone is None:
             raise FilingRejected("Confirmar a exclusão exige uma sessão nova do portal; nada foi excluído.")
-        link = self.t.draft_ref(fresh[0].href, draft_id, issued=True).url  # with its ca token, kept for the proof
         form, container, action = remover_action(fresh[0].row)
         self.posted = True
         self.t.ajax(self.t.pending_url, jsf.form_fields(str(form), str(form["id"])), container, action, read=False)
-        after = self.search(cpf=cpf)
+        after = search()
         if after.with_id(draft_id) or not after.complete:
             raise DeleteUnconfirmed("PJe did not confirm the draft is gone from Não Protocolados")
         if not gone(link):
