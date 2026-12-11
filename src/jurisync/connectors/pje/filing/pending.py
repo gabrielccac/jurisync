@@ -9,9 +9,9 @@ included. It is *complete* only when every page was read, each answer is the pag
 pages, every page but the last holds the portal's page capacity (20 on TRF5) and no row was unreadable. A partial
 search never proves a draft absent, nor is it ground for a deletion.
 
-Both paths require exactly one row and recheck it immediately before posting its own Remover. For checkpoint
-deletion, the row must show the recorded class and creation date. Both paths confirm absence in a complete list
-and independently in a new session.
+Both paths require exactly one row and recheck it immediately before posting its own Remover. A checkpoint pins the
+class and date in the regular flow, and the class and incidental editor in the incidental flow. Both paths confirm
+absence in a complete list and independently in a new session.
 """
 
 import logging
@@ -56,7 +56,8 @@ class DeleteUnconfirmed(RuntimeError):
 class CheckpointDraft:
     id: str
     judicial_class: str
-    created_on: date
+    created_on: date | None
+    incidental: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,7 @@ class PendingStep:
         if capacity is not None and capacity < 1:
             raise ValueError("A page holds at least one row")
         self.t = transport
-        self.update_path = urlsplit(transport.update_url).path
+        self.update_path = urlsplit(transport.regular_update_url).path
         self.capacity = capacity if capacity is not None else profile.page_capacity
         self.grid_only_pagination = profile.pending_grid_only_pagination
         self.unassigned_active_label = profile.unassigned_active_label
@@ -179,13 +180,13 @@ class PendingStep:
         self._check_filter(html)
         return html
 
-    def _rows(self, page: PendingPage, exact_id: str | None) -> tuple[PendingRow, ...]:
-        if exact_id is None:
+    def _rows(self, page: PendingPage, exact_id: str | None, include_incidents: bool = False) -> tuple[PendingRow, ...]:
+        if exact_id is None and not include_incidents:
             return page.rows
-        return tuple(row for row in (*page.rows, *page.incidents) if row.draft_id == exact_id)
+        return tuple(row for row in (*page.rows, *page.incidents) if exact_id is None or row.draft_id == exact_id)
 
     def _row_url(self, row: PendingRow) -> str:
-        url = urljoin(self.t.update_url, row.href)
+        url = urljoin(self.t.regular_update_url, row.href)
         incident_path = self.update_path.removesuffix("update.seam") + INCIDENT_EDITOR
         if urlsplit(url).path == incident_path:
             try:
@@ -209,14 +210,35 @@ class PendingStep:
         """Scan the office list for a checkpoint ID, without exposing the other rows."""
         return self._scan(self._office_page(), exact_id=draft.id)
 
-    def _scan(self, html: str, *, exact_id: str | None = None) -> PendingSearch:
+    def office_class(self, judicial_class: str) -> tuple[FoundRow, ...]:
+        result = self._scan(self._office_page(), judicial_class=judicial_class)
+        if not result.complete:
+            raise Inconclusive("PJe showed only part of Não Protocolados")
+        return result.rows
+
+    def incidental_draft(self, draft_id: str, judicial_class: str) -> DraftRef | None:
+        result = self._scan(self._office_page(), exact_id=draft_id)
+        if not result.complete:
+            raise Inconclusive("PJe showed only part of Não Protocolados")
+        if not result.rows:
+            return None
+        if len(result.rows) != 1 or not result.rows[0].row.matches_class(judicial_class):
+            raise DraftMismatch("PJe did not list one draft with the expected ID and class")
+        draft = self.t.draft_ref(result.rows[0].url, draft_id, issued=True)
+        if not draft.incidental:
+            raise DraftMismatch("PJe did not list the draft with an incidental editor")
+        return draft
+
+    def _scan(self, html: str, *, exact_id: str | None = None, judicial_class: str | None = None) -> PendingSearch:
         rows: list[FoundRow] = []
         unreadable, pages, read = 0, 1, 0
         for page in range(1, MAX_PAGES + 1):
-            parsed = pending_page(html, self.update_path, read_parties=exact_id is None)
+            parsed = pending_page(html, self.update_path, read_parties=exact_id is None and judicial_class is None)
             read = page
             unreadable += parsed.unreadable
-            for row in self._rows(parsed, exact_id):
+            for row in self._rows(parsed, exact_id, include_incidents=judicial_class is not None):
+                if judicial_class is not None and not row.matches_class(judicial_class):
+                    continue
                 try:
                     rows.append(FoundRow(row, page, self._row_url(row)))
                 except DraftMismatch:
@@ -293,7 +315,11 @@ class PendingStep:
 
         def matches(row: PendingRow) -> bool:
             if checkpoint is not None:
-                return row.matches_creation(checkpoint.judicial_class, checkpoint.created_on)
+                if checkpoint.incidental:
+                    return DraftRef(row.draft_id, row.href).incidental and row.matches_class(checkpoint.judicial_class)
+                return checkpoint.created_on is not None and row.matches_creation(
+                    checkpoint.judicial_class, checkpoint.created_on
+                )
             return same_name(row.active, name)
 
         def search() -> PendingSearch:
@@ -307,7 +333,11 @@ class PendingStep:
             raise FilingRejected("O rascunho não aparece uma única vez em Não Protocolados; nada foi excluído.")
         if not matches(rows[0].row):
             if checkpoint is not None:
-                raise FilingRejected("A classe ou a data do rascunho diverge do checkpoint; nada foi excluído.")
+                raise FilingRejected(
+                    "A classe ou o editor do incidente diverge do checkpoint; nada foi excluído."
+                    if checkpoint.incidental
+                    else "A classe ou a data do rascunho diverge do checkpoint; nada foi excluído."
+                )
             raise FilingRejected("O polo ativo do rascunho não mostra o autor; nada foi excluído.")
         # Back to the row's own page: the row, its Remover and the ViewState all come from this one answer.
         html = self._office_page() if checkpoint is not None else self._first_page(None, cpf)

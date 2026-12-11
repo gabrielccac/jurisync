@@ -318,8 +318,16 @@ def party_row(value: str) -> PartyRow | None:
 
 
 def party_of(row: Any) -> PartyRow | None:
-    """A party grid row read from its data cell (the last one; the first holds its actions)."""
-    return party_row(last_text(row))
+    """Read the party's identity and role, together or in the editor's two data cells."""
+    last = last_text(row)
+    if found := party_row(last):
+        return found
+    cells = row.find_all("td", recursive=False)
+    if len(cells) != 3 or not re.fullmatch(r"[^\W\d_]+(?:[ /-][^\W\d_]+)*", last):
+        return None
+    identity = text(cells[1])
+    found = party_row(identity) or party_row(f"{identity} ({last})")
+    return found if found is not None and same_name(found.role, last) else None
 
 
 def party_grid(html: str, panel_id: str) -> PartyGrid | None:
@@ -349,11 +357,11 @@ def party_grid(html: str, panel_id: str) -> PartyGrid | None:
 # -- characteristics -------------------------------------------------------------------------------------------
 
 
-def priority_labels(html: str) -> tuple[list[str], bool] | None:
+def priority_labels(html: str, *, incidental: bool = False) -> tuple[list[str], bool] | None:
     """The priorities saved on the draft, read from their own grid (never from the selector or the page text), and
     whether every row of it could be read. None when neither the grid nor the priority form is rendered."""
     soup = BeautifulSoup(html, "html.parser")
-    grid = soup.find(id="processoPrioridadeProcessoAbaList")
+    grid = soup.find(id="processoPrioridadeProcessoGridTabList" if incidental else "processoPrioridadeProcessoAbaList")
     if grid is None:
         if soup.find("form", id="formAddPrioridadeProcesso") is None:
             return None
@@ -386,10 +394,11 @@ def document_columns(table: Any) -> tuple[int, int, int]:
     return 0, 6, 7
 
 
-def document_listing(html: str) -> Listing:
+def document_listing(html: str, *, incidental: bool = False) -> Listing:
     """The rows of the Informativo document grid: stored name, type and description."""
     soup = BeautifulSoup(html, "html.parser")
-    table = soup.find(id="processoDocumentoGridList")
+    grid = "processoDocumentoGridTabList" if incidental else "processoDocumentoGridList"
+    table = soup.find(id=grid)
     if table is None:
         raise RuntimeError("PJe did not render the draft document list")
     # TRF5 1G: Id, Id na origem, Número, Origem, Juntado em, Juntado por, Documento, Tipo... TRF1 1G (live run,
@@ -414,7 +423,7 @@ def document_listing(html: str) -> Listing:
     # with the order the documents were added, which their numeric IDs keep.
     if rows and all(row.remote_id.isdigit() for row in rows):
         rows.sort(key=lambda row: int(row.remote_id))
-    paged = pager(html, "processoDocumentoGridList")
+    paged = pager(html, grid)
     complete = not unreadable and paged.scroller is None and (paged.total is None or paged.total == len(rows))
     return Listing(tuple(rows), complete)
 
@@ -444,15 +453,17 @@ class PendingRow:
     summary: str
     row: Any  # the parsed <tr>, for its actions
 
-    def matches_creation(self, judicial_class: str, created_on: date) -> bool:
-        classes = self.row.select("td b")
-        if len(classes) != 1:
-            return False
-        label = text(classes[0])
+    def matches_class(self, judicial_class: str) -> bool:
         code_suffix = r"\s*\(\d+\)$"
-        # The incidental list may show only the class label, although the selection includes its code.
-        expected = judicial_class if re.search(code_suffix, label) else re.sub(code_suffix, "", judicial_class)
-        if not same_name(label, expected):
+        # The incidental list can prefix the class with its acronym and omit its code.
+        title = re.sub(code_suffix, "", judicial_class)
+        labels = [re.sub(r"^[A-Za-z][A-Za-z0-9]{1,23}\s+-\s+", "", text(node)) for node in self.row.select("td b")]
+        return (
+            sum(same_name(label, judicial_class if re.search(code_suffix, label) else title) for label in labels) == 1
+        )
+
+    def matches_creation(self, judicial_class: str, created_on: date) -> bool:
+        if len(self.row.select("td b")) != 1 or not self.matches_class(judicial_class):
             return False
         dates = set()
         for cell in self.row.find_all("td", recursive=False):

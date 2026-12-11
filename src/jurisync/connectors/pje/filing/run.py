@@ -412,9 +412,18 @@ def _checkpoint_draft(checkpoint: dict[str, Any], draft_id: str | None) -> Check
         raise InputError("O ID indicado diverge do rascunho no checkpoint.")
     selected = checkpoint.get("selectedClassification")
     judicial_class = selected.get("judicial_class") if isinstance(selected, dict) else None
+    if not isinstance(judicial_class, str) or not judicial_class.strip():
+        raise InputError("O checkpoint precisa identificar a classe do rascunho.")
+    if (
+        isinstance(selected, dict)
+        and selected.get("flow") == "incidental"
+        and checkpoint.get("portal") == "trf1-1g"
+        and profile_for("trf1-1g").incidental_class(judicial_class) is not None
+    ):
+        return CheckpointDraft(bound, judicial_class, None, incidental=True)
     created_at = checkpoint.get("draftCreatedAt", checkpoint.get("createdAt"))
-    if not isinstance(judicial_class, str) or not judicial_class.strip() or not isinstance(created_at, str):
-        raise InputError("O checkpoint precisa identificar a classe e a data de criação do rascunho.")
+    if not isinstance(created_at, str):
+        raise InputError("O checkpoint precisa identificar a data de criação do rascunho.")
     try:
         created = datetime.fromisoformat(created_at)
     except ValueError:
@@ -579,7 +588,14 @@ def filing_options(
         t.read_only = True
         options = ClassificationStep(t).available(area, jurisdiction)
         if checkpoint is not None and plan is not None:
-            draft = PendingStep(t).draft(str(checkpoint["draftId"]), cpf=plan.author.cpf or None, name=plan.author.name)
+            pending = PendingStep(t)
+            draft_id = str(checkpoint["draftId"])
+            selected = checkpoint.get("selectedClassification")
+            incidental_class = profile_for(key).incidental_class(plan.classification.judicial_class)
+            if incidental_class and isinstance(selected, dict) and selected.get("flow") == "incidental":
+                draft = pending.incidental_draft(draft_id, incidental_class)
+            else:
+                draft = pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
             if draft is None:
                 raise NotFound("O rascunho indicado não foi encontrado em Não Protocolados.")
             for field, html, suffix in (
@@ -735,26 +751,30 @@ def _read_stage(
         adapter = _adapter(portal, _given(live), checkpoint_path, fresh)
         with adapter.transport() as t, translated():
             pending = PendingStep(t)
-            if stage == "pending":
+            incidental_class = adapter.incidental_class(plan, known) if plan else None
+
+            def find_draft():
                 assert plan is not None
-                found = pending.find(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
-                return {"draftId": draft_id, "inNaoProtocolados": found is not None}
+                if incidental_class:
+                    return pending.incidental_draft(draft_id, incidental_class)
+                return pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
+
+            if stage == "pending":
+                return {"draftId": draft_id, "inNaoProtocolados": find_draft() is not None}
             if stage == "subject-options":
                 # Only lists the portal's subject choices (nothing of the draft is read or written).
                 t.read_only = True
                 if tokened:
                     draft = t.draft_ref(str(known), draft_id, issued=True)
                 else:
-                    assert plan is not None  # refused above otherwise
-                    draft = pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
+                    draft = find_draft()
                 if draft is None:
                     raise NotFound("The draft was not found in Não Protocolados")
                 return SubjectsStep(t).search(draft, str(search), page)
             assert plan is not None
-            # The check reports on the draft: it is opened only by its row in a complete search by its author.
-            draft = pending.draft(draft_id, cpf=plan.author.cpf or None, name=plan.author.name)
+            draft = find_draft()
             if draft is None:
-                raise NotFound("The draft is not listed by its author in Não Protocolados; check it in PJe")
+                raise NotFound("The draft is not listed in Não Protocolados; check it in PJe")
             manifest = adapter.manifest(plan) if plan.documents else None
             selected = (
                 checkpoint.get("selectedClassification")

@@ -31,9 +31,10 @@ from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.characteristics import CharacteristicsStep
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.documents import DocumentsNeedReview, DocumentsStep
+from jurisync.connectors.pje.filing.incidental import IncidentalStep, editor_origin, origin_tabs
 from jurisync.connectors.pje.filing.local import CheckpointContext, CreationAmbiguous
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch
-from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, remote_classification
+from jurisync.connectors.pje.filing.parsing import ATTORNEY_ROLES, PartyRow, digits, remote_classification
 from jurisync.connectors.pje.filing.parties import ACTIVE, OTHERS, PASSIVE, POLES, PartiesStep, representative_matches
 from jurisync.connectors.pje.filing.party_fields import PartyFields
 from jurisync.connectors.pje.filing.pending import CheckpointDraft, PendingStep
@@ -82,6 +83,7 @@ log = logging.getLogger(__name__)
 
 SessionOpener = Callable[[Portal], AbstractContextManager[Any]]
 Status = Literal["verified", "missing", "needs_review", "inconclusive"]
+OriginEvidence = Literal["editor", "confirmed_at_creation", "not_shown", "mismatch"]
 CERTIFICATE_STEP = "não repita; confira o arquivo do certificado A1 e o PIN configurados e a validade do certificado."
 LOGIN_UNREADABLE_STEP = (
     "não repita; confira o login configurado deste portal (o arquivo do certificado A1 e o PIN, ou o autenticador)."
@@ -140,6 +142,7 @@ class Inspection:
     characteristics: Status
     documents: Status
     match: DocumentMatch | None
+    origin: OriginEvidence | None = None
 
     @property
     def areas(self) -> dict[str, Status]:
@@ -297,7 +300,11 @@ class PjeFilingAdapter:
 
     def delete_remote_draft(self, spec: StoredFilingInput, remote_draft_id: str) -> None:
         plan = self.plan(spec)
-        self.delete(remote_draft_id, name=plan.author.name, cpf=plan.author.cpf)
+        incidental_class = self.profile.incidental_class(plan.classification.judicial_class)
+        if incidental_class:
+            self.delete(remote_draft_id, checkpoint=CheckpointDraft(remote_draft_id, incidental_class, None, True))
+        else:
+            self.delete(remote_draft_id, name=plan.author.name, cpf=plan.author.cpf)
 
     # -- the work ------------------------------------------------------------------------------------------------
 
@@ -354,6 +361,12 @@ class PjeFilingAdapter:
         recorded = context.completed("create_draft")
         checkpoint = context.checkpoint if isinstance(context, CheckpointContext) else {}
         fingerprint = plan.fingerprint("create_draft")
+        if (
+            context.remote_draft_id is None
+            and self.profile.incidental_class(plan.classification.judicial_class)
+            and plan.classification.reference_process is None
+        ):
+            raise InputError("processo.processo_referencia: informe o CNJ do processo de origem do incidente.")
         if context.remote_draft_id is not None and (
             recorded not in (None, fingerprint)
             or checkpoint.get("classificationFingerprint") not in (None, fingerprint)
@@ -378,7 +391,9 @@ class PjeFilingAdapter:
                 t = stack.enter_context(self.transport(context=context))
                 draft, t = self._resume(plan, t, context, stack, selected)
                 with _phase(context, "classification", t):
-                    self._check_classification(plan, t, draft, selected)
+                    self._check_classification(
+                        plan, t, draft, selected, locator=context.remote_draft_locator if draft.incidental else None
+                    )
             if record and recorded is None:
                 context.record_phase_done("create_draft", fingerprint)
             phases = [phase for phase in plan.phases[1:-1] if only is None or phase in only]
@@ -433,9 +448,22 @@ class PjeFilingAdapter:
         return [phase for phase in phases if phase in pending or phase in missing]
 
     def _check_classification(
-        self, plan: DraftPlan, t: PjeTransport, draft: DraftRef, selected: dict[str, str] | None
+        self,
+        plan: DraftPlan,
+        t: PjeTransport,
+        draft: DraftRef,
+        selected: dict[str, str] | None,
+        *,
+        locator: str | None = None,
     ) -> None:
         """A draft bound before this run must show the reviewed area, jurisdiction and class before any write."""
+        if draft.incidental:
+            evidence = self._origin_evidence(plan, t, draft, selected, locator=locator)
+            if evidence == "not_shown":
+                raise Inconclusive("PJe did not show the origin of the incidental draft")
+            if evidence == "mismatch":
+                raise FilingNeedsHuman("O processo de origem no editor incidental diverge do protocolo revisado.")
+            return
         shown = self._shown_classification(t, draft)  # the "Dados iniciais" tab
         if shown is None:
             raise Inconclusive("PJe did not show the draft's classification")
@@ -458,11 +486,18 @@ class PjeFilingAdapter:
 
         def reserve() -> None:
             nonlocal reserved
+            if isinstance(step, IncidentalStep) and isinstance(context, CheckpointContext):
+                context.checkpoint["incidentalPriorIds"] = sorted(step.prior_ids)
             context.reserve_remote_creation()
             reserved = True
 
         context.emit_event("create_draft", "creating")
-        step = ClassificationStep(t, profile=self.profile)
+        incidental_class = self.profile.incidental_class(plan.classification.judicial_class)
+        step = (
+            IncidentalStep(t, self.profile, incidental_class)
+            if incidental_class
+            else ClassificationStep(t, profile=self.profile)
+        )
 
         def bind(draft_id: str, url: str) -> None:
             locator = url if locator_shape(t, url, draft_id) else None
@@ -496,7 +531,7 @@ class PjeFilingAdapter:
                 ) from None
             context.emit_event("create_draft", "item_done", item_ref="draft-01")
             t.open_draft(draft)
-            if self.profile.reference_control:
+            if self.profile.reference_control or draft.incidental:
                 self._check_classification(plan, t, draft, step.selected)
         return draft, step.selected
 
@@ -519,12 +554,21 @@ class PjeFilingAdapter:
         assert remote is not None  # only a bound run resumes
         with _phase(context, "reopen_draft", t):
             t.bind(remote)
-            draft = PendingStep(t, profile=self.profile).draft(
-                remote,
-                cpf=plan.author.cpf or None,
-                name=plan.author.name,
-                allow_unassigned=context.completed("parties") is None,
-            )
+            pending = PendingStep(t, profile=self.profile)
+            incidental_class = self.incidental_class(plan)
+            if incidental_class:
+                incidental_class = self.incidental_class(plan, context.remote_draft_locator)
+            if incidental_class:
+                draft = pending.incidental_draft(remote, incidental_class)
+                if draft is None:
+                    raise FilingNeedsHuman("O rascunho incidental vinculado não aparece em Não Protocolados.")
+            else:
+                draft = pending.draft(
+                    remote,
+                    cpf=plan.author.cpf or None,
+                    name=plan.author.name,
+                    allow_unassigned=context.completed("parties") is None,
+                )
             if draft is not None:
                 t.open_draft(draft)
                 return draft, t
@@ -594,8 +638,18 @@ class PjeFilingAdapter:
         *,
         check: bool = False,
     ) -> Status | None:
-        parts = parts or frozenset({"author", "attorneys", "bodies"})
         parties = PartiesStep(t)
+        panel = parties.panel(draft)
+        if draft.incidental and parts is None:
+            with t.reading():
+                current = self._parties_status(plan, t, draft, panel)
+            if current == "needs_review":
+                raise FilingNeedsHuman("As partes trazidas pelo PJe divergem das partes revisadas do incidente.")
+            if current == "inconclusive":
+                raise Inconclusive("PJe did not show all the parties of the incidental draft")
+            if current == "verified":
+                panel = parties.panel(draft)
+        parts = parts or frozenset({"author", "attorneys", "bodies"})
         people = (plan.author, *plan.people) if "author" in parts else ()
         attorneys = plan.attorneys if "attorneys" in parts else ()
         bodies = plan.bodies if "bodies" in parts else ()
@@ -609,8 +663,6 @@ class PjeFilingAdapter:
                 "parties", "party_added" if added else "item_skipped", item_ref=ref, status="ok" if added else "skipped"
             )
             context.update_items("parties", done=done, total=total)
-
-        panel = parties.panel(draft)
 
         def changed(field_id: str) -> None:
             if isinstance(context, CheckpointContext):
@@ -706,6 +758,42 @@ class PjeFilingAdapter:
             t.open_tab(draft, "form"), self.profile.remote_combos, reference_control=self.profile.reference_control
         )
 
+    def incidental_class(self, plan: DraftPlan, locator: str | None = None) -> str | None:
+        if locator and not DraftRef("", locator).incidental:
+            return None  # a draft from before the incidental flow can still use the regular editor
+        return self.profile.incidental_class(plan.classification.judicial_class)
+
+    def _origin_evidence(
+        self,
+        plan: DraftPlan,
+        t: PjeTransport,
+        draft: DraftRef,
+        selected: dict[str, str] | None,
+        *,
+        locator: str | None = None,
+    ) -> OriginEvidence:
+        expected = digits(plan.classification.reference_process or "")
+        html = t.open_draft(draft)
+        found = editor_origin(html)
+        found.update(editor_origin(t.open_tab(draft, "form")))
+        for tab in sorted(origin_tabs(html) - {"form"}):
+            found.update(editor_origin(t.open_tab(draft, tab)))
+        if not found:
+            found.update(editor_origin(t.open_tab(draft, "informativo")))
+        if found:
+            return "editor" if found == {expected} else "mismatch"
+        confirmed = (
+            selected is not None
+            and selected.get("flow") == "incidental"
+            and digits(selected.get("reference_process", "")) == expected
+        )
+        # Hosted jobs bind the locator to their immutable request in the same transaction as the ID.
+        if expected and (
+            confirmed or locator and DraftRef(draft.id, locator).incidental and locator_shape(t, locator, draft.id)
+        ):
+            return "confirmed_at_creation"
+        return "not_shown"
+
     def _classification_labels(self, plan: DraftPlan) -> dict[str, str]:
         """The reviewed choice of each of the profile's combos, keyed as ``remote_classification`` keys them."""
         labels = {attribute: getattr(plan.classification, attribute) for attribute, _ in self.profile.remote_combos}
@@ -753,16 +841,25 @@ class PjeFilingAdapter:
         manifest: DocumentManifest | None,
         selected: dict[str, str] | None,
         reads: PhaseReads,
+        *,
+        locator: str | None = None,
     ) -> Inspection:
         """Every area compared whole: what the spec asks for, nothing else, from grids read entirely."""
-        shown = self._shown_classification(t, draft)
-        classification: Status = (
-            "inconclusive"
-            if shown is None
-            else "verified"
-            if self._classification_matches(plan, t, shown, selected)
-            else "needs_review"
-        )
+        origin = None
+        if draft.incidental:
+            origin = self._origin_evidence(plan, t, draft, selected, locator=locator)
+            classification: Status = (
+                "needs_review" if origin == "mismatch" else "inconclusive" if origin == "not_shown" else "verified"
+            )
+        else:
+            shown = self._shown_classification(t, draft)
+            classification = (
+                "inconclusive"
+                if shown is None
+                else "verified"
+                if self._classification_matches(plan, t, shown, selected)
+                else "needs_review"
+            )
         codes, complete = SubjectsStep(t).read(draft)
         wanted = {subject.code for subject in plan.subjects}
         subjects: Status = (
@@ -791,15 +888,20 @@ class PjeFilingAdapter:
             )
         # The search leaves the draft editor and replaces its ViewState.
         try:
-            found_row = PendingStep(t, profile=self.profile).find(
-                draft.id, cpf=plan.author.cpf or None, name=plan.author.name
-            )
+            pending = PendingStep(t, profile=self.profile)
+            if draft.incidental:
+                judicial_class = self.profile.incidental_class(plan.classification.judicial_class)
+                if judicial_class is None:
+                    raise DraftMismatch("Unexpected incidental class")
+                found_row = pending.incidental_draft(draft.id, judicial_class)
+            else:
+                found_row = pending.find(draft.id, cpf=plan.author.cpf or None, name=plan.author.name)
             listed: Status = "verified" if found_row else "missing"
         except Inconclusive:
             listed = "inconclusive"
         except DraftMismatch:
             listed = "needs_review"
-        return Inspection(listed, classification, subjects, parties, characteristics, documents, match)
+        return Inspection(listed, classification, subjects, parties, characteristics, documents, match, origin)
 
     @staticmethod
     def _characteristics_status(
@@ -852,7 +954,9 @@ class PjeFilingAdapter:
                     row
                     for row in extra
                     if is_certificate_holder(
-                        row, logged_in_holder(t.session), omits_oab=self.profile.automatic_attorney_omits_oab
+                        row,
+                        logged_in_holder(t.session),
+                        omits_oab=self.profile.automatic_attorney_omits_oab or draft.incidental,
                     )
                 ]
                 extra = [row for row in extra if row not in holder] + holder[1:]
@@ -901,7 +1005,15 @@ class PjeFilingAdapter:
         reads: PhaseReads,
     ) -> None:
         with t.reading():
-            found = self._inspect(plan, t, draft, manifest, selected, reads)
+            found = self._inspect(
+                plan,
+                t,
+                draft,
+                manifest,
+                selected,
+                reads,
+                locator=context.remote_draft_locator if draft.incidental else None,
+            )
         for area, status in found.areas.items():
             if status != "verified":
                 log.info("PJe draft check: %s is %s", area, status)

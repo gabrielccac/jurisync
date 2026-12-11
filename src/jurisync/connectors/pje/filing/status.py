@@ -43,6 +43,8 @@ def pje_check(found: Inspection, manifest: DocumentManifest | None, documents_ex
         "areas": found.areas,
         "verified": found.status == "verified",
     }
+    if found.origin is not None:
+        check["originEvidence"] = found.origin
     if manifest is not None and found.match is not None:
         match = found.match
         refs = {item.index: item.ref for item in manifest.items}

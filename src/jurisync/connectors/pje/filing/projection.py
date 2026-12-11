@@ -398,8 +398,11 @@ def plan_from_request(
         raise InputError(" | ".join(problems))
     request = parse_request(data)
     classification, subjects, characteristics = _process(catalog, request.processo)
+    profile = profile or profile_for(portal)
+    if profile.incidental_class(classification.judicial_class) and classification.reference_process is None:
+        raise InputError("processo.processo_referencia: informe o CNJ do processo de origem do incidente.")
     author, people, bodies, attorneys = _parties(catalog, request.partes, classification.judicial_class)
-    documents = _documents(request, profile or profile_for(portal), base, resolve or (lambda path: None))
+    documents = _documents(request, profile, base, resolve or (lambda path: None))
     return DraftPlan(
         portal, classification, subjects, author, attorneys, bodies, characteristics, documents, tenant, people=people
     )
