@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -23,8 +23,10 @@ from jurisync.connectors.eproc.filing.client import _PARTY_COLUMNS, DraftSession
 from jurisync.connectors.eproc.filing.profile import profile_for as eproc_profile
 from jurisync.connectors.eproc.server import sessions as eproc_sessions
 from jurisync.connectors.pje import jsf
+from jurisync.connectors.pje.auth.certificate import CertificateChallengeMissing
 from jurisync.connectors.pje.auth.record import logged_in_holder
 from jurisync.connectors.pje.filing import catalog as jsf_catalog
+from jurisync.connectors.pje.filing.author import RADIO
 from jurisync.connectors.pje.filing.characteristics import FORM, TAB, claim_amount
 from jurisync.connectors.pje.filing.flat import flat_of, read_flat
 from jurisync.connectors.pje.filing.parsing import (
@@ -49,10 +51,10 @@ from jurisync.connectors.pje.kz_filing import catalog as kz_catalog
 from jurisync.connectors.pje.kz_filing.adapter import _rows, _tax_id
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
 from jurisync.connectors.pje.server import sessions as pje_sessions
-from jurisync.core.errors import PortalError
+from jurisync.core.errors import NotFound, PortalError, describe
 from jurisync.core.filing import FilingNeedsHuman
 from jurisync.core.filing.catalog import PortalCatalog
-from jurisync.core.session_pool import LoginDeferred, SessionExpired, login_reason
+from jurisync.core.session_pool import EXPLANATIONS, LoginDeferred, SessionExpired, login_reason
 from jurisync.hosted import access
 from jurisync.hosted.cli import open_store, open_vault, require_existing
 
@@ -103,6 +105,7 @@ PARTY_ROLES = frozenset(
 DOC_TYPES = frozenset(
     {
         "Petição Inicial",
+        "Inicial",
         "Outros",
         "Procuração",
         "Documento de Identificação",
@@ -126,6 +129,46 @@ DOC_TYPES = frozenset(
         "Outros Documentos",
     }
 )
+UFS = frozenset(
+    [
+        "AC",
+        "AL",
+        "AM",
+        "AP",
+        "BA",
+        "CE",
+        "DF",
+        "ES",
+        "GO",
+        "MA",
+        "MG",
+        "MS",
+        "MT",
+        "PA",
+        "PB",
+        "PE",
+        "PI",
+        "PR",
+        "RJ",
+        "RN",
+        "RO",
+        "RR",
+        "RS",
+        "SC",
+        "SE",
+        "SP",
+        "TO",
+    ]
+)
+UF_NAMES = {
+    "bahia": "BA",
+    "ceara": "CE",
+    "distrito federal": "DF",
+    "pernambuco": "PE",
+    "rio grande do norte": "RN",
+    "tocantins": "TO",
+}
+INITIAL = re.compile(r"(?:peticao )?inicial(?:\s*[-–(].*)?")
 PRIORITIES = frozenset({"Idoso", "Pessoa com Deficiência", "Doença Grave", "Idoso acima de 80 anos"})
 # Prefixes used by the local preparation experiments. Match the whole prefix at the start of document metadata.
 TEST_DOCUMENT = re.compile(r"^(?:jurisync[-_ ]teste|teste[-_ ]jurisync|teste[-_ ]fict[ií]cio)(?:\b|[_-])", re.I)
@@ -283,17 +326,34 @@ def amount_band(value: object) -> str:
     return "acima de R$ 100 mil"
 
 
+def jurisdiction_uf(value: object, *, fallback: str = UNKNOWN) -> str:
+    label = str(value or "").strip()
+    if label in UFS:
+        return label
+    suffix = re.search(r"(?:[-/(]\s*([A-Z]{2})\)?$|^([A-Z]{2})\s*/)", label)
+    if suffix:
+        uf = suffix[1] or suffix[2]
+        if uf in UFS:
+            return uf
+    return UF_NAMES.get(normalized(label).removeprefix("secao judiciaria da "), fallback)
+
+
+def draft_date(value: object) -> str | None:
+    value = str(value or "").strip()
+    try:
+        if re.fullmatch(r"\d{2}/\d{2}/\d{4}(?: \d{2}:\d{2}(?::\d{2})?)?", value):
+            return datetime.fromisoformat(f"{value[6:10]}-{value[3:5]}-{value[:2]}{value[10:]}").isoformat()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[ T][\d:.+Z-]+)?", value):
+            return datetime.fromisoformat(value).replace(tzinfo=None).isoformat()
+    except ValueError:
+        pass
+    return None
+
+
 def shown_date(node: Any) -> str | None:
-    # Date only in a dedicated cell/attribute, never from a name, description or document title.
-    for cell in node.select("time[datetime], td[data-label], td[headers], td[title], td"):
-        value = str(cell.get("datetime") or cell.get_text(strip=True)).strip()
-        try:
-            if re.fullmatch(r"\d{2}/\d{2}/\d{4}(?: \d{2}:\d{2}(?::\d{2})?)?", value):
-                return datetime.strptime(value[:10], "%d/%m/%Y").date().isoformat()
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T[\d:.+Z-]+)?", value):
-                return date.fromisoformat(value[:10]).isoformat()
-        except ValueError:
-            continue
+    for cell in node.select("time[datetime], td[data-label], td[headers], td"):
+        if found := draft_date(cell.get("datetime") or cell.get_text(strip=True)):
+            return found
     return None
 
 
@@ -371,33 +431,45 @@ def jsf_parties(sample: Sample, html: str, categories: Categories, holder: str |
 
 
 def jsf_addresses(t: SurveyPje, draft: DraftRef, html: str, sample: Sample) -> None:
+    current = html
     for pole, (panel, _, _, _, edit) in POLES.items():
         count = next((v for k, v in sample.patterns if k == f"{pole}.partes"), UNKNOWN)
         if not count.isdigit() or count == "0":
             continue
         selector = f'#{panel} a[id$=":{edit}"][onclick]'
-        links = BeautifulSoup(html, "html.parser").select(selector)
+        links = [
+            link
+            for link in BeautifulSoup(html, "html.parser").select(selector)
+            if (row := link.find_parent("tr")) is not None
+            and (party := party_of(row)) is not None
+            and normalized(party.role) not in REPRESENTATIVES
+        ]
         if len(links) < int(count):
             sample.add(f"{pole}.endereço", None)
-        for index in range(len(links)):
-            current = t.open_tab(draft, "tabPartes", fresh_view=True)
-            link = BeautifulSoup(current, "html.parser").find(id=links[index]["id"])
-            if link is None:
+        for link in links:
+            if not current:
+                current = t.open_tab(draft, "tabPartes", fresh_view=True)
+            control = BeautifulSoup(current, "html.parser").find(id=link["id"])
+            if control is None:
                 sample.add(f"{pole}.endereço", None)
                 continue
+            current = ""
             try:
-                modal = BeautifulSoup(t.read_component(link, expected=edit), "html.parser")
-                tab = modal.select_one('table[id$=":enderecoUsuario_shifted"][onclick]')
-                if tab is None:
-                    sample.add(f"{pole}.endereço", None)
-                    continue
-                address = BeautifulSoup(t.read_component(tab, expected="enderecoUsuario_shifted"), "html.parser")
+                address = BeautifulSoup(t.read_component(control, expected=edit), "html.parser")
+                tab = address.select_one('table[id$=":enderecoUsuario_shifted"][onclick]')
+                if tab is not None:
+                    address = BeautifulSoup(t.read_component(tab, expected="enderecoUsuario_shifted"), "html.parser")
             except ReadOnlyViolation:
                 sample.add(f"{pole}.endereço", None)
                 continue
             grid = address.select_one('table[id$="enderecoGridTabList"]')
-            selected = grid.select_one('img[src$="/radio-button_16x16.png"]') if grid else None
-            sample.add(f"{pole}.endereço", "sim" if selected else "não" if grid else None)
+            if grid is None:
+                sample.add(f"{pole}.endereço", None)
+                continue
+            rows = data_rows(grid)
+            markers = [row.find("img", src=RADIO) for row in rows]
+            selected = any(img is not None and "uncheck" not in str(img.get("src")) for img in markers)
+            sample.add(f"{pole}.endereço", "sim" if selected else "não" if all(markers) else None)
 
 
 def jsf_sample(t: SurveyPje, draft: DraftRef, categories: Categories, listed_date: str | None) -> Sample:
@@ -416,7 +488,13 @@ def jsf_sample(t: SurveyPje, draft: DraftRef, categories: Categories, listed_dat
         found = remote_classification(initial, ((key, suffix),)) or {}
         value = found.get(key)
         code = re.search(r"\(([0-9]{1,6})\)$", value or "") if field_id == "classe" else None
-        result.add(f"processo.{field_id}", code[1] if code else categories.label(f"processo.{field_id}", value))
+        if field_id == "jurisdicao":
+            result.add(
+                "processo.jurisdicao",
+                jurisdiction_uf(value, fallback={"tjba": "BA", "tjdft": "DF"}.get(t.portal.key.split("-")[0], UNKNOWN)),
+            )
+        else:
+            result.add(f"processo.{field_id}", code[1] if code else categories.label(f"processo.{field_id}", value))
     subjects = t.open_tab(draft, "assunto")
     if BeautifulSoup(subjects, "html.parser").find(id="l_processoAssuntoListList") is None:
         result.add("processo.assuntos", None)
@@ -428,8 +506,7 @@ def jsf_sample(t: SurveyPje, draft: DraftRef, categories: Categories, listed_dat
         result.add("processo.assuntos", len(codes) if complete else None)
     parties = t.open_tab(draft, "tabPartes")
     jsf_parties(result, parties, categories, logged_in_holder(t.session))
-    if not result.test_candidate:
-        jsf_addresses(t, draft, parties, result)
+    jsf_addresses(t, draft, parties, result)
     jsf_characteristics(result, t.open_tab(draft, TAB, fresh_view=True), categories)
     documents = t.open_tab(draft, "informativo")
     if BeautifulSoup(documents, "html.parser").find(id="processoDocumentoGridList") is None:
@@ -437,23 +514,28 @@ def jsf_sample(t: SurveyPje, draft: DraftRef, categories: Categories, listed_dat
         result.add("documento principal", None)
         return result
     listing = document_listing(documents)
-    result.is_test = bool(listing.rows) and all(
-        TEST_DOCUMENT.match(row.name or row.description) for row in listing.rows
+    result.is_test = (
+        listing.complete
+        and bool(listing.rows)
+        and all(TEST_DOCUMENT.match(row.name or row.description) for row in listing.rows)
     )
     result.add("documentos", len(listing.rows) if listing.complete else None)
     types = [categories.label("documento.tipo", row.doc_type, DOC_TYPES) for row in listing.rows]
     for kind, count in Counter(types).items():
         result.add("documento.tipo", f"{kind} × {count}")
-    result.add("documento principal", "sim" if "Petição Inicial" in types else "não" if listing.complete else None)
+    principal = any(INITIAL.fullmatch(normalized(doc.doc_type)) for doc in listing.rows)
+    result.add("documento principal", "sim" if principal else "não" if listing.complete else None)
     return result
 
 
-def kz_sample(api: KzFilingApi, draft: str, categories: Categories, initial_type: int | None = None) -> Sample:
-    result = Sample()
+def kz_sample(api: KzFilingApi, listed: dict, categories: Categories, initial_type: int | None = None) -> Sample:
+    draft = str(listed["id"])
     process = api.process(draft)
-    for field_id, key in (("materia", "materia"), ("classe", "classeJudicial"), ("jurisdicao", "jurisdicao")):
-        entry = process.get(key) or {}
-        result.add(f"processo.{field_id}", domain_code(entry.get("codigo" if field_id == "classe" else "id")))
+    result = Sample(listed_date=kz_date(listed) or draft_date(process.get("dataInicio")))
+    area = process.get("materia") or listed.get("materia")
+    result.add("processo.materia", domain_code(area.get("id") if isinstance(area, dict) else area))
+    result.add("processo.classe", domain_code((process.get("classeJudicial") or {}).get("codigo")))
+    result.add("processo.jurisdicao", jurisdiction_uf((process.get("jurisdicao") or {}).get("estado")))
     for field_id, key in zip(
         FLAGS, ("justicaGratuita", "tutelaOuLiminar", "segredoDeJustica", "juizoDigital"), strict=True
     ):
@@ -490,27 +572,34 @@ def kz_sample(api: KzFilingApi, draft: str, categories: Categories, initial_type
             )
             role = domain_code(row.get("idTipoParte"), maximum=5)
             result.add(f"{pole}.tipo e papel", f"{kind} · {role or UNKNOWN}")
-            reps = row.get("representantes")
-            for rep in reps or []:
+            reps = row.get("representantes", [])
+            active = (
+                [rep for rep in reps if isinstance(rep, dict) and rep.get("status", "A") == "A"]
+                if isinstance(reps, list)
+                else []
+            )
+            for rep in active:
                 result.add(f"{pole}.representante", REPRESENTATIVES.get(normalized(str(rep.get("tipo"))), OTHER))
-            if not reps:
-                result.add(f"{pole}.representante", "nenhum" if reps == [] else None)
-            address = row.get("idEndereco")
-            address_known = "idEndereco" in row
-            if "idEndereco" not in row and (party_id := row.get("id")) and str(party_id).isdigit():
+            if not active:
+                result.add(f"{pole}.representante", "nenhum" if isinstance(reps, list) else None)
+            address = row.get("idEndereco") or (row.get("endereco") or {}).get("id")
+            address_known = bool(address) or "idEndereco" in row or row.get("enderecoDesconhecido") is True
+            if not address_known and (party_id := row.get("id")) and str(party_id).isdigit():
                 address = api.party_address(draft, int(party_id))
                 address_known = True
             result.add(f"{pole}.endereço", "sim" if address else "não" if address_known else None)
-    main = api.main_draft_document(draft)
-    docs = [*api.documents(draft), *((main or {}).get("anexos") or [])]
-    if main:
-        docs.append(main)
+    main = api.main_draft_document(draft) or listed.get("peticaoInicial")
+    docs = api.documents(draft)
+    if isinstance(main, dict) and main:
+        docs = [*docs, *(main.get("anexos") or []), main]
+    else:
+        main = None
     seen = set()
     unique = []
     for doc in docs:
         if not isinstance(doc, dict) or doc.get("ativo") is False:
             continue
-        ident = doc.get("id")
+        ident = str(doc["id"]) if doc.get("id") is not None else None
         if ident is None or ident not in seen:
             unique.append(doc)
         if ident is not None:
@@ -519,20 +608,30 @@ def kz_sample(api: KzFilingApi, draft: str, categories: Categories, initial_type
     result.is_test = bool(docs) and all(TEST_DOCUMENT.match(str(doc.get("titulo") or "")) for doc in docs)
     result.add("documentos", len(docs))
     types = Counter(domain_code(doc.get("idTipoDocumento") or doc.get("idTipo")) for doc in docs)
-    result.add("documento principal", "sim" if main or str(initial_type) in types else "não" if initial_type else None)
+    principal = (
+        bool(main and main.get("ativo") is not False)
+        or str(initial_type) in types
+        or any(
+            INITIAL.fullmatch(normalized(str(doc.get("tipo") or ""))) or doc.get("idDocumentoPrincipal") for doc in docs
+        )
+    )
+    result.add("documento principal", "sim" if principal else "não" if initial_type or not docs else None)
     for kind, count in types.items():
         result.add("documento.tipo", f"{kind or UNKNOWN} × {count}")
     return result
 
 
 def eproc_sample(session: DraftSession, pending: Pending, categories: Categories) -> Sample:
-    result = Sample()
+    result = Sample(listed_date=shown_date(pending.row) if pending else None)
     page = session.open_pending(pending)
     for field_id, control in session.profile.classification:
         node = page.soup.select_one(f"#{control} option[selected]")
         picked = node.get_text(" ", strip=True) if node else None
         key = f"processo.{field_id}"
-        result.add(key, categories.label(key, picked))
+        if field_id == "jurisdicao":
+            result.add(key, jurisdiction_uf(picked, fallback=session.profile.portal.rsplit("-", 1)[-1].upper()))
+        else:
+            result.add(key, categories.label(key, picked))
         if field_id == "sigilo":
             level = normalized(picked or "")
             result.add(
@@ -599,10 +698,11 @@ def eproc_parties(sample: Sample, page: Page | None, session: DraftSession, pole
             sample.add("ativo.gratuidade", bool_label(row[16]))
 
 
-def jsf_list(t: SurveyPje, limit: int) -> tuple[list[tuple[DraftRef, str | None]], int, bool]:
+def jsf_list(t: SurveyPje, limit: int | None) -> tuple[list[tuple[DraftRef, str | None]], int, bool]:
     rows, seen, skipped = [], set(), 0
     html = t.get(t.pending_url)
-    for page in range(1, limit + 1):
+    page = 1
+    while True:
         parsed = pending_page(html, urlsplit(t.update_url).path)
         slider = parsed.slider
         if slider is not None and slider.page != page:
@@ -612,16 +712,49 @@ def jsf_list(t: SurveyPje, limit: int) -> tuple[list[tuple[DraftRef, str | None]
             if row.draft_id not in seen:
                 seen.add(row.draft_id)
                 rows.append((t.draft_ref(row.href, row.draft_id, issued=True), shown_date(row.row)))
-        if len(rows) >= limit or slider is None or page == slider.pages:
-            return rows[:limit], skipped, len(rows) <= limit and (slider is None or page == slider.pages)
-        html = t.next_page(html, page + 1)
-    return rows[:limit], skipped, False
+        complete = slider is None or page == slider.pages
+        if complete or limit is not None and len(rows) >= limit:
+            rows.sort(key=lambda row: row[1] or "", reverse=True)
+            return rows[:limit], skipped, complete and (limit is None or len(rows) <= limit)
+        page += 1
+        html = t.next_page(html, page)
+
+
+def kz_date(row: dict) -> str | None:
+    return draft_date(row.get("dataInicio") or row.get("dataCriacao") or row.get("criadoEm"))
+
+
+def kz_list(api: KzFilingApi, limit: int | None) -> tuple[list[dict], int, bool]:
+    rows: dict[str, dict] = {}
+    skipped = 0
+    size = limit or MAX_DRAFTS
+    page = 1
+    while True:
+        listing = api.pending_page(page, size)
+        before = len(rows)
+        for row in listing.rows:
+            ident = str(row.get("id"))
+            if ident.isdigit():
+                rows.setdefault(ident, row)
+            else:
+                skipped += 1
+        complete = page >= listing.pages if listing.pages is not None else len(listing.rows) < size
+        # Some installations may ignore pagina. Do not loop or mark a repeated page as complete.
+        if listing.rows and len(rows) == before:
+            complete = False
+            break
+        if complete or limit is not None and len(rows) >= limit:
+            break
+        page += 1
+    found = sorted(rows.values(), key=lambda row: kz_date(row) or "", reverse=True)
+    return found[:limit], skipped, complete and (limit is None or len(found) <= limit)
 
 
 def aggregate(rows: Iterable[Callable[[], Sample]], *, complete: bool, skipped: int = 0, special: bool = False) -> dict:
     patterns: Counter[tuple[str, str]] = Counter()
     errors: Counter[str] = Counter()
-    test, read, dates = 0, 0, []
+    test, read = 0, 0
+    dates, confirmed = [], []
     for read_row in rows:
         try:
             sample = read_row()
@@ -633,10 +766,13 @@ def aggregate(rows: Iterable[Callable[[], Sample]], *, complete: bool, skipped: 
             errors[type(error).__name__] += 1
             continue
         read += 1
-        if sample.is_test or sample.test_candidate:
+        if special and sample.test_candidate:
+            when = sample.listed_date[:10] if sample.listed_date else None
+            dates.append(when)
+            if sample.is_test:
+                confirmed.append(when)
+        if sample.is_test:
             test += 1
-            if special and sample.test_candidate:
-                dates.append(sample.listed_date)
         else:
             patterns.update(sample.patterns)
     return {
@@ -646,61 +782,70 @@ def aggregate(rows: Iterable[Callable[[], Sample]], *, complete: bool, skipped: 
         "lista_exaurida": complete,
         "falhas_leitura": dict(errors),
         "padrões": [[field, value, count] for (field, value), count in sorted(patterns.items())],
-        **({"datas_candidatos_pr_190": dates} if special else {}),
+        **({"datas_candidatos_pr_190": dates, "datas_teste_pr_190": confirmed} if special else {}),
     }
 
 
-def portal_report(tenant: str, key: str, limit: int, *, source: Any) -> dict:
+def read_portal(tenant: str, key: str, session: Any, limit: int | None, opened_eproc=None) -> dict:
     config = portals.get(key)
-    if config.system == "eproc":
+    if opened_eproc is not None:
         categories = Categories(eproc_catalog.catalog_of(key))
-    elif config.kz:
+        transport = DraftSession(eproc_profile(key), *opened_eproc, read_only=True)
+        rows, complete = transport.pending_sample(limit)
+        rows = sorted(rows, key=lambda row: shown_date(row.row) or "", reverse=True)
+        return aggregate(
+            (lambda row=row: eproc_sample(transport, row, categories) for row in rows),
+            complete=complete,
+        )
+    if config.kz:
         categories = Categories(kz_catalog.build_catalog(key))
-    else:
-        categories = Categories(jsf_catalog.build_catalog(key))
+        api = KzFilingApi(session, key, read_only=True)
+        rows, skipped, complete = kz_list(api, limit)
+        initial_type = None
+        if rows:
+            try:
+                initial_type = api.initial_petition_type()
+            except (NotFound, PortalError):
+                pass  # The saved document metadata can confirm the principal independently.
+        return aggregate(
+            (lambda row=row: kz_sample(api, row, categories, initial_type) for row in rows),
+            complete=complete,
+            skipped=skipped,
+        )
+    categories = Categories(jsf_catalog.build_catalog(key))
+    t = SurveyPje(config, session)
+    rows, skipped, complete = jsf_list(t, limit)
+    return aggregate(
+        (lambda ref=ref, when=when: jsf_sample(t, ref, categories, when) for ref, when in rows),
+        complete=complete,
+        skipped=skipped,
+        special=(tenant, key) == ("wesley", "trf1-1g"),
+    )
+
+
+def portal_report(tenant: str, key: str, limit: int | None, *, source: Any) -> dict:
+    config = portals.get(key)
     try:
         opened_eproc = eproc_sessions.fresh_login(key, eproc_client.authenticate) if config.system == "eproc" else None
         session = opened_eproc[0] if opened_eproc is not None else pje_sessions.fresh_login(key, new_login)
-    except LoginDeferred:
-        return {"login": "cota de recusas"}
+    except LoginDeferred as error:
+        return {"login": "cota de recusas", "codigo": login_reason(error)}
     except Exception as error:  # noqa: BLE001 - classificar a falha sem registrar dados do login
-        return {"login": login_reason(error), "classe_erro": type(error).__name__}
+        problem = describe(error)
+        reason = login_reason(error)
+        return {
+            "login": reason,
+            "codigo": problem.code if problem else "unexpected",
+            "mensagem": str(error) if isinstance(error, CertificateChallengeMissing) else EXPLANATIONS[reason],
+            **({"proximo_passo": problem.next_step} if problem else {}),
+        }
     try:
         with redirect_stdout(source), redirect_stderr(source):
-            if opened_eproc is not None:
-                transport = DraftSession(eproc_profile(key), *opened_eproc, read_only=True)
-                rows, complete = transport.pending_sample(limit)
-                summary = aggregate(
-                    (lambda row=row: eproc_sample(transport, row, categories) for row in rows),
-                    complete=complete,
-                )
-            elif config.kz:
-                api = KzFilingApi(session, key, read_only=True)
-                rows = api.pending_page(1, limit)
-                ids = list(dict.fromkeys(str(row.get("id")) for row in rows[:limit] if str(row.get("id")).isdigit()))
-                initial_type = None
-                if ids:
-                    try:
-                        initial_type = api.initial_petition_type()
-                    except PortalError:
-                        pass  # the metadata endpoint still confirms drafts with an editor or primary PDF
-                summary = aggregate(
-                    (lambda draft=draft: kz_sample(api, draft, categories, initial_type) for draft in ids),
-                    complete=len(rows) < limit,
-                    skipped=len(rows[:limit]) - len(ids),
-                )
-            else:
-                t = SurveyPje(config, session)
-                rows, skipped, complete = jsf_list(t, limit)
-                summary = aggregate(
-                    (lambda ref=ref, when=when: jsf_sample(t, ref, categories, when) for ref, when in rows),
-                    complete=complete,
-                    skipped=skipped,
-                    special=(tenant, key) == ("wesley", "trf1-1g"),
-                )
+            summary = read_portal(tenant, key, session, limit, opened_eproc)
         return {"login": "ok", **summary}
     except Exception as error:  # noqa: BLE001 - erro sanitizado e isolado por portal
-        return {"login": "ok", "erro_leitura": type(error).__name__}
+        problem = describe(error)
+        return {"login": "ok", "erro_leitura": problem.code if problem else "unexpected"}
     finally:
         session.close()
 
@@ -709,7 +854,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tenant")
     parser.add_argument("portais", nargs="+")
-    parser.add_argument("--limite", type=int, choices=range(1, MAX_DRAFTS + 1), default=MAX_DRAFTS)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--limite", type=int, choices=range(1, MAX_DRAFTS + 1), default=MAX_DRAFTS)
+    selection.add_argument("--todos", action="store_true", help="Percorre toda a lista de Não Protocolados.")
     options = parser.parse_args()
     logging.disable(sys.maxsize)
     for key in options.portais:
@@ -722,7 +869,9 @@ def main() -> None:
             for key in dict.fromkeys(options.portais):
                 with redirect_stdout(sink), redirect_stderr(sink):
                     try:
-                        result = portal_report(options.tenant, key, options.limite, source=sink)
+                        result = portal_report(
+                            options.tenant, key, None if options.todos else options.limite, source=sink
+                        )
                     except Exception as error:  # noqa: BLE001 - falha na configuração ou no fechamento da sessão
                         result = {"erro_operador": type(error).__name__}
                 sys.stdout.write(

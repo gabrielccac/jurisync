@@ -17,6 +17,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from jurisync import portals
@@ -77,6 +78,12 @@ def created_id(response: Any) -> str:
     if match is None:
         raise PortalError("O PJe criou o rascunho sem devolver o número; confira em Não Protocolados.")
     return match.group(1)
+
+
+@dataclass(frozen=True)
+class PendingPage:
+    rows: list[dict]
+    pages: int | None = None
 
 
 class KzFilingApi:
@@ -328,21 +335,31 @@ class KzFilingApi:
 
     def pending(self, draft: str) -> list[dict]:
         """Não Protocolados rows of this draft (empty once it is removed)."""
-        return [row for row in self.pending_page(1, 10, draft=draft) if str(row.get("id")) == str(draft)]
+        page = self.pending_page(1, 10, draft=draft)
+        return [row for row in page.rows if str(row.get("id")) == str(draft)]
 
-    def pending_page(self, page: int, size: int, *, draft: str | None = None) -> list[dict]:
+    def pending_page(self, page: int, size: int, *, draft: str | None = None) -> PendingPage:
         params = {"pagina": str(page), "tamanhoPagina": str(size)}
         if draft is not None:
             params["idProcesso"] = draft
         found = self.json("/processos/naoprotocolados", params=params, label="PJe não protocolados")
-        rows = (found or {}).get("resultado") if isinstance(found, dict) else found
-        if rows is None and (
-            draft is not None or found is None or isinstance(found, dict) and found.get("totalRegistros") == 0
-        ):
-            return []
+        if found is None:
+            return PendingPage([], 0)
+        pages = None
+        rows = found
+        if isinstance(found, dict):
+            count = found.get("qtdPaginas")
+            pages = count if type(count) is int and count >= 0 else None
+            rows = found.get("resultado")
+            # KZ omits resultado on empty and out-of-range pages. The filtered filing read also accepts
+            # older envelopes without pagination metadata, as it did before the survey shared this parser.
+            if rows is None and (found.get("totalRegistros") == 0 or pages is not None and page > pages):
+                return PendingPage([], pages)
+        if draft is not None and not rows:
+            return PendingPage([], pages)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise PortalError("O PJe não apresentou a lista de Não Protocolados.")
-        return rows
+        return PendingPage(rows, pages)
 
     # -- writes (never repeated here) ----------------------------------------------------------------------------
 

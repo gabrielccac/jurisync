@@ -209,3 +209,26 @@ def test_delete_refuses_mismatched_or_partial_listing(html, error):
     with pytest.raises(error):
         connect(http).delete("12345")
     assert http.calls == [("GET", LIST, None)]
+
+
+def test_read_only_pending_pager_posts_only_the_page_to_the_list():
+    def paged(draft, page, action=LIST):
+        return pending_html(draft=draft, total=2).replace(
+            '<form id="frmPeticaoInicial">',
+            f'<form id="frmPeticaoInicial" action="controlador.php?acao={action}">'
+            f'<input name="hdnInfraPaginaAtual" value="{page}">'
+            '<select id="selInfraPaginacaoSuperior"><option value="0">1</option><option value="1">2</option></select>',
+        )
+
+    http = Transport((200, paged("11", 0)), (200, paged("22", 1)))
+    panel = f'<a href="controlador.php?acao={LIST}">Pendentes</a>'
+    session = DraftSession(profile_for(PORTAL), http, panel, BASE, read_only=True)
+    rows, complete = session.pending_sample(None)
+    assert complete and len(rows) == 2
+    assert http.calls == [("GET", LIST, None), ("POST", LIST, "hdnInfraPaginaAtual=1")]
+
+    http = Transport((200, paged("11", 0, action=DELETE)))
+    session = DraftSession(profile_for(PORTAL), http, panel, BASE, read_only=True)
+    with pytest.raises(PortalUnavailable, match="paginador"):
+        session.pending_sample(None)
+    assert http.calls == [("GET", LIST, None)]

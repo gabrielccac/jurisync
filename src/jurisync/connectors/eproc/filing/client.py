@@ -194,22 +194,35 @@ class DraftSession:
         multipart: CurlMime | None = None,
         encoding: str = "latin-1",
     ) -> Response:
-        if self.read_only and (
-            method != "GET"
-            or action
-            not in {
-                self.profile.pending,
-                self.profile.reopen,
-                self.profile.entry,
-                self.profile.subjects,
-                self.profile.authors,
-                self.profile.defendants,
-                self.profile.documents,
-            }
-            or data is not None
-            or multipart is not None
+        paging = (
+            method == "POST"
+            and action == self.profile.pending
+            and isinstance(data, dict)
+            and set(data) == {"hdnInfraPaginaAtual"}
+            and data["hdnInfraPaginaAtual"].isdigit()
+            and not ajax
+            and multipart is None
+        )
+        if (
+            self.read_only
+            and not paging
+            and (
+                method != "GET"
+                or action
+                not in {
+                    self.profile.pending,
+                    self.profile.reopen,
+                    self.profile.entry,
+                    self.profile.subjects,
+                    self.profile.authors,
+                    self.profile.defendants,
+                    self.profile.documents,
+                }
+                or data is not None
+                or multipart is not None
+            )
         ):
-            raise ValueError("A leitura de iniciais pendentes no Eproc só aceita a listagem e a abertura por GET.")
+            raise ValueError("A leitura no Eproc só aceita GET de consulta e o POST do paginador de iniciais.")
         try:
             return client.send(
                 self.session,
@@ -501,13 +514,19 @@ class DraftSession:
     def _pending_page(self) -> tuple[Page, list[Tag], bool]:
         p = self.profile
         page = self._get(self._menu(p.pending), p.pending)
-        form = _node(page.soup, p.pending_form)
-        parsed = listas.parse_header_table(str(page.soup), p.pending_form)
-        rows = form.select("table.infraTable tr.infraTrClara, table.infraTable tr.infraTrEscura")
-        pages = form.select(":is(#selInfraPaginacaoSuperior, #selInfraPaginacaoInferior) option:nth-of-type(2)")
+        _, rows, pages, total = self._pending_rows(page)
+        return page, rows, len(pages) <= 1 and total == len(rows)
+
+    def _pending_rows(self, page: Page) -> tuple[Tag, list[Tag], list[Tag], int]:
+        selector = self.profile.pending_form
+        form = _node(page.soup, selector)
+        parsed = listas.parse_header_table(str(page.soup), selector)
         if parsed is None or parsed["mismatched"]:
             raise PortalUnavailable("O Eproc não apresentou uma lista legível de iniciais pendentes.")
-        return page, rows, not pages and parsed["total"] == len(rows)
+        rows = form.select("table.infraTable tr.infraTrClara, table.infraTable tr.infraTrEscura")
+        pager = form.select_one("#selInfraPaginacaoSuperior, #selInfraPaginacaoInferior")
+        pages = pager.select("option") if pager is not None else []
+        return form, rows, pages, parsed["total"]
 
     def _pending_links(self, page: Page, rows: list[Tag]) -> dict[str, Pending]:
         p = self.profile
@@ -530,9 +549,26 @@ class DraftSession:
             raise PortalUnavailable("O Eproc não apresentou a lista completa de iniciais pendentes.")
         return page, self._pending_links(page, rows)
 
-    def pending_sample(self, limit: int) -> tuple[tuple[Pending, ...], bool]:
-        page, rows, complete = self._pending_page()
-        return tuple(self._pending_links(page, rows[:limit]).values()), complete and len(rows) <= limit
+    def pending_sample(self, limit: int | None) -> tuple[tuple[Pending, ...], bool]:
+        p = self.profile
+        page = self._get(self._menu(p.pending), p.pending)
+        form, rows, pages, total = self._pending_rows(page)
+        drafts = self._pending_links(page, rows)
+        for index in range(1, len(pages)):
+            if limit is not None and len(drafts) >= limit:
+                return tuple(drafts.values())[:limit], False
+            url = urljoin(page.url, str(form.get("action", "")))
+            if _action(url) != p.pending:
+                raise PortalUnavailable("O Eproc não apresentou o paginador da lista de iniciais pendentes.")
+            response = self._request("POST", url, p.pending, {"hdnInfraPaginaAtual": str(index)})
+            page = self._read_page(response, url)
+            form, rows, _, current_total = self._pending_rows(page)
+            current = _value(form, 'input[name="hdnInfraPaginaAtual"]')
+            found = self._pending_links(page, rows)
+            if current != str(index) or current_total != total or not found or drafts.keys() & found.keys():
+                raise PortalUnavailable("A página de iniciais pendentes no Eproc divergiu da solicitada.")
+            drafts.update(found)
+        return tuple(drafts.values())[:limit], len(drafts) == total and (limit is None or len(drafts) <= limit)
 
     def save(self, plan: DraftPlan, reserve: Callable[[], None]) -> str:
         p = self.profile

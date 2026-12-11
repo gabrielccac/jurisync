@@ -4,7 +4,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from jurisync import portals
 from jurisync.connectors.pje.auth import certificate as cert_login
+from jurisync.core.errors import describe
 
 
 class CertificateLoginChecks(unittest.TestCase):
@@ -109,6 +111,25 @@ class CertificateLoginChecks(unittest.TestCase):
         self.assertIs(cert_login._follow(session, redirect), final)
         called_url = session.get.call_args.args[0]
         self.assertTrue(called_url.startswith("https://pje.trt7.jus.br/pjekz/"))
+
+    def test_missing_tst_certificate_challenge_names_the_sso_http_status(self):
+        config = portals.pje("tst")
+        session = Mock()
+        session.get.side_effect = [
+            SimpleNamespace(status_code=200, url=config.login_url, text="<html></html>", headers={}),
+            SimpleNamespace(status_code=404, url=config.url("authenticateSSO.seam"), text="erro fictício", headers={}),
+        ]
+        signer = Mock()
+        with self.assertRaisesRegex(cert_login.CertificateChallengeMissing, "HTTP 404") as caught:
+            cert_login._login(session, config, None, signer)
+        problem = describe(caught.exception)
+        assert problem is not None
+        self.assertEqual(problem.code, "portal_error")
+        self.assertIn("desafio do certificado", problem.message)
+        self.assertNotIn("erro fictício", problem.message)
+        self.assertEqual(session.get.call_count, 2)
+        session.post.assert_not_called()
+        signer.sign.assert_not_called()
 
     def test_legacy_challenge_extraction(self):
         html = (
