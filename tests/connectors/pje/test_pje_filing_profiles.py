@@ -36,6 +36,7 @@ from jurisync.connectors.pje.auth.record import (
 )
 from jurisync.connectors.pje.filing import PjeFilingAdapter, StoredArtifacts, profiles
 from jurisync.connectors.pje.filing.adapter import is_certificate_holder
+from jurisync.connectors.pje.filing.catalog import observed
 from jurisync.connectors.pje.filing.classification import ClassificationStep
 from jurisync.connectors.pje.filing.manifest import DocumentManifest
 from jurisync.connectors.pje.filing.parsing import PartyRow, PendingRow, remote_classification
@@ -89,7 +90,7 @@ def no_profile_transport(session=None):
 def test_profile_registry_contains_the_portals_validated_live():
     assert (
         supported_portals()
-        == frozenset({"tjba-1g", "tjba-2g", "tjdft-1g", "trf1-1g", "trf1-2g", "trf5-1g", "trf5-tru"})
+        == frozenset({"tjba-1g", "tjba-2g", "tjdft-1g", "tjdft-2g", "trf1-1g", "trf1-2g", "trf5-1g", "trf5-tru"})
         == run.WRITE_PORTALS
     )
     tjba = profile_for("tjba-1g")
@@ -116,6 +117,40 @@ def test_profile_registry_contains_the_portals_validated_live():
     assert tribunal.classification_combos == TRF5_COMBOS
     assert tribunal.supporting_description_mode == "filename_stem"
     assert not has_profile("trf5-2g")
+
+
+def test_tjdft_2g_projects_the_impetrante_and_optional_reference_from_the_request():
+    portal = "tjdft-2g"
+    matter, jurisdiction = observed(portal)["exemplo_classificacao"]
+    reference = "0000001-00.2026.8.07.0001"
+    plan = plan_from_request(
+        {
+            "portal": portal,
+            "processo": {
+                "materia": matter,
+                "jurisdicao": jurisdiction,
+                "classe": "MANDADO DE SEGURANÇA CÍVEL (120)",
+                "processo_referencia": reference,
+                "assuntos": [
+                    {
+                        "codigo": "7769",
+                        "busca": "Abatimento proporcional do preço",
+                        "nome": "Abatimento proporcional do preço",
+                    }
+                ],
+                "valor_causa": "25,00",
+            },
+            "partes": [
+                {"polo": "ativo", "papel": "IMPETRANTE", "tipo_pessoa": "Física", "nome": AUTHOR, "cpf": AUTHOR_CPF}
+            ],
+            "documentos": [
+                {"arquivo": "peticao.pdf", "principal": True, "tipo": "Petição Inicial", "descricao": "Petição Inicial"}
+            ],
+        }
+    )
+    assert plan.classification.reference_process == reference
+    assert plan.author.role == "IMPETRANTE"
+    assert profile_for(portal).reference_control == "processoReferenciaInput"
 
 
 @pytest.mark.parametrize("key", [UNPROFILED, "trf3-1g", "nowhere", ""])

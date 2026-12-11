@@ -21,7 +21,7 @@ PORTALS = catalog.catalog_portals()
 
 
 def test_trf5_trf1_and_tjba_have_catalogs():
-    assert {"trf5-1g", "trf5-tru", "trf1-1g", "tjba-1g", "tjba-2g", "trf1-2g", "tjdft-1g"} <= set(PORTALS)
+    assert {"trf5-1g", "trf5-tru", "trf1-1g", "tjba-1g", "tjba-2g", "trf1-2g", "tjdft-1g", "tjdft-2g"} <= set(PORTALS)
 
 
 @pytest.mark.parametrize("portal", PORTALS)
@@ -83,7 +83,7 @@ def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
     assert set(snapshot["jurisdicoes_por_materia"]) == set(matter.options)
     for choices in snapshot["jurisdicoes_por_materia"].values():
         assert all(0 <= index < len(snapshot["listas_de_classes"]) for index in choices.values() if index is not None)
-        if portal not in {"tjba-1g", "tjdft-1g", "trf5-tru"}:
+        if portal not in {"tjba-1g", "tjdft-1g", "tjdft-2g", "trf5-tru"}:
             assert None not in choices.values()
     if model.write_problem() is None:
         assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
