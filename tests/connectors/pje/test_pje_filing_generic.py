@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 from jurisync import portals
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing import generic, projection, run
+from jurisync.connectors.pje.filing import generic, run
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.connectors.pje.filing.parties import REPRESENTATIVE_FORM, PartiesStep
@@ -269,13 +269,7 @@ def test_editor_and_confidential_attachment_are_read_from_a_new_session(server, 
 
 
 @pytest.mark.parametrize("kind", ("REPRESENTANTE", "TUTOR", "CURADOR"))
-def test_representation_is_checked_against_individual_parties(server, run_dir, monkeypatch, kind):
-    model = projection.catalog_of("trf5-1g")
-    fields = tuple(
-        field.model_copy(update={"options": (*field.options, kind)}) if field.id == "representante.tipo" else field
-        for field in model.fields
-    )
-    monkeypatch.setattr(projection, "catalog_of", lambda _: model.model_copy(update={"fields": fields}))
+def test_representation_is_checked_against_individual_parties(server, run_dir, kind):
     path = run_dir / "pedido.json"
     payload = _legacy(run_dir)
     second_cpf, representative_cpf = "22233344400", "33344455500"
@@ -313,12 +307,6 @@ def test_representation_is_checked_against_individual_parties(server, run_dir, m
 @pytest.mark.parametrize("outcome", ("linked", "editable_name", "no_link_form"))
 def test_legal_representative_cpf_fragment_only_confirms_an_existing_person(server, run_dir, monkeypatch, outcome):
     kind = "REPRESENTANTE"
-    model = projection.catalog_of("trf5-1g")
-    fields = tuple(
-        field.model_copy(update={"options": (*field.options, kind)}) if field.id == "representante.tipo" else field
-        for field in model.fields
-    )
-    monkeypatch.setattr(projection, "catalog_of", lambda _: model.model_copy(update={"fields": fields}))
     payload = _legacy(run_dir)
     payload.pop("attorney")
     cpf, name = "33344455500", "REPRESENTANTE FICTÍCIO"

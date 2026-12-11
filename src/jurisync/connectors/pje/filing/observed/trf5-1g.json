@@ -1,9 +1,9 @@
 {
  "portal": "trf5-1g",
  "source": "inventory of a test draft, read-only (12/2026)",
- "tipos_representacao_verificados": ["ADVOGADO"],
+ "tipos_representacao_verificados": ["ADVOGADO", "CURADOR", "REPRESENTANTE", "TUTOR"],
  "notas_dos_campos": {
-  "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. A ficha do representante mostra as partes vinculadas. No Juizado Especial Cível (436), CURADOR, PROCURADOR, REPRESENTANTE, TESTEMUNHA e TUTOR abriram a busca de pessoa física e mostraram Confirmar após localizar um cadastro. Em CURADOR, Confirmar atualizou passo3AssociarRepresentante sem renderizar btnInserirRepresentante nem Partes vinculadas. Falta gravar e reler esses tipos. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
+  "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. No Juizado Especial Cível (436), CURADOR, REPRESENTANTE e TUTOR foram vinculados a uma parte pessoa física do polo ativo. A releitura em outra sessão confirmou os três tipos na grade e a parte marcada em cada ficha. A classe e o polo definem as opções do seletor."
  },
  "observacoes": [
   "A classe Cumprimento de Sentença contra a Fazenda Pública (12078) não apareceu em Novo Processo nas combinações de matéria e jurisdição consultadas. Em Direito Previdenciário, Recife/Jaboatão dos Guararapes, a classe 156 apareceu sem o campo Processo referência.",

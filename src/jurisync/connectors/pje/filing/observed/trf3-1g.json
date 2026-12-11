@@ -3,10 +3,23 @@
  "source": "Leitura autenticada de Dados iniciais e das seis abas na classe PROCEDIMENTO COMUM CÍVEL (7) em 2026-12-10",
  "estado_da_escrita": "validada",
  "somente_evidenciados": true,
+ "tipos_representacao_verificados": ["CURADOR", "REPRESENTANTE", "TUTOR"],
  "notas_dos_campos": {
-  "representante.tipo": "No Juizado Especial Cível (436), REPRESENTANTE abriu a busca por CPF e localizou o cadastro existente. A confirmação não mostrou a ficha com a ação de vincular e a lista de partes representadas. O preenchimento segue pendente de validação."
+  "representante.tipo": "No Juizado Especial Cível (436), CURADOR, REPRESENTANTE e TUTOR foram vinculados a uma parte pessoa física do polo ativo. O botão Confirmar abriu a ficha de vínculo após a busca por CPF. A releitura em outra sessão confirmou os três tipos na grade e a parte marcada em cada ficha. A classe e o polo definem as opções do seletor."
  },
  "controls": [
+  {
+   "screen": "representante:rep_open",
+   "control": "comboRepresentacao",
+   "kind": "select",
+   "label": "Tipo de representação"
+  },
+  {
+   "screen": "representante:rep_person",
+   "control": "preCadastroPessoaFisicaRepresentante_nrCPF",
+   "kind": "text",
+   "label": "CPF"
+  },
   {
    "screen": "parte:ativo:open",
    "control": "isOrgaoPublico1SelectOneRadio",

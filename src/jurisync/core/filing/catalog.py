@@ -292,7 +292,11 @@ def example_request(catalog: PortalCatalog) -> dict[str, Any]:
         party["endereco"] = address
     representative = _example_fields(catalog, "representante", EXAMPLE_FIELDS["representante"])
     if representative:
-        party["representantes"] = [{**representative, "nome": "NOME FICTÍCIO DO ADVOGADO"}]
+        if representative.get("tipo") in {"REPRESENTANTE", "TUTOR", "CURADOR"}:
+            representative.update(cpf="333.444.555-00", nome="NOME FICTÍCIO DO REPRESENTANTE")
+        else:
+            representative["nome"] = "NOME FICTÍCIO DO ADVOGADO"
+        party["representantes"] = [representative]
     request: dict[str, Any] = {"portal": catalog.portal, "processo": processo, "partes": [party]}
     if catalog.field("documento.arquivo") is not None:
         document = _example_fields(catalog, "documento", EXAMPLE_FIELDS["documento"])
