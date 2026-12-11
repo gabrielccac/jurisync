@@ -16,8 +16,10 @@ import os
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
@@ -47,7 +49,7 @@ from jurisync.connectors.pje.filing.local import (
     pinned_refs,
 )
 from jurisync.connectors.pje.filing.parties import PartiesStep
-from jurisync.connectors.pje.filing.pending import PendingStep
+from jurisync.connectors.pje.filing.pending import CheckpointDraft, PendingStep
 from jurisync.connectors.pje.filing.plan import DraftPlan
 from jurisync.connectors.pje.filing.profiles import READ_CLASSIFICATION, profile_for, supported_portals
 from jurisync.connectors.pje.filing.projection import classification_from_request, plan_from_request
@@ -396,6 +398,32 @@ def _read_checkpoint(checkpoint_path: str) -> dict[str, Any] | None:
     return migrate(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
 
 
+def _checkpoint_draft(checkpoint: dict[str, Any], draft_id: str | None) -> CheckpointDraft:
+    bound = checkpoint.get("draftId")
+    if (
+        not isinstance(bound, str)
+        or len(bound) > 12
+        or not bound.isascii()
+        or not bound.isdecimal()
+        or checkpoint.get("creating")
+    ):
+        raise InputError("O checkpoint não tem um rascunho confirmado.")
+    if draft_id is not None and draft_id != bound:
+        raise InputError("O ID indicado diverge do rascunho no checkpoint.")
+    selected = checkpoint.get("selectedClassification")
+    judicial_class = selected.get("judicial_class") if isinstance(selected, dict) else None
+    created_at = checkpoint.get("draftCreatedAt", checkpoint.get("createdAt"))
+    if not isinstance(judicial_class, str) or not judicial_class.strip() or not isinstance(created_at, str):
+        raise InputError("O checkpoint precisa identificar a classe e a data de criação do rascunho.")
+    try:
+        created = datetime.fromisoformat(created_at)
+    except ValueError:
+        raise InputError("O checkpoint tem uma data de criação inválida.") from None
+    if created.tzinfo is None:
+        raise InputError("O checkpoint tem uma data de criação sem fuso horário.")
+    return CheckpointDraft(bound, judicial_class, created.astimezone(ZoneInfo("America/Sao_Paulo")).date())
+
+
 def _context(checkpoint: dict, checkpoint_path: str, stage: str) -> CheckpointContext:
     timeline = StepTimeline(Path(checkpoint_path).with_name("filing-steps.json"), stage)
     return CheckpointContext(checkpoint, lambda data: write_checkpoint(checkpoint_path, data), timeline)
@@ -614,6 +642,18 @@ def run_stage(
         with _owned_session(key, session, sessions) as live, translated():
             return search_pending(PjeTransport(portals.pje(key), live), name, cpf, offset)
     if stage == "delete-draft":
+        if checkpoint_path is not None:
+            with _run_lock(checkpoint_path):
+                checkpoint = _read_checkpoint(checkpoint_path) or {}
+                if checkpoint.get("tenant") != _tenant() or not checkpoint.get("portal"):
+                    raise InputError("O checkpoint precisa identificar o escritório e o portal da execução.")
+                key = draft_portal(stage, run_portal(checkpoint, None))
+                if portal is not None and portal != key:
+                    raise InputError("O portal indicado diverge do portal no checkpoint.")
+                target = _checkpoint_draft(checkpoint, draft_id)
+                opener = _run_sessions(key, session, sessions)
+                _adapter(key, opener, None, fresh_sessions).delete(target.id, checkpoint=target)
+                return {"draftId": target.id, "deleted": True}
         if not (draft_id and name and cpf):
             raise ValueError("delete-draft requires the draft number, the author's name and the author's CPF")
         key = draft_portal(stage, portal)
@@ -812,7 +852,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare a PJe draft (never protocolled) via direct requests")
     parser.add_argument("--request")
     parser.add_argument("--stage", choices=STAGES, default="classification")
-    parser.add_argument("--checkpoint")
+    parser.add_argument("--checkpoint", help="Arquivo da execução, inclusive para excluir seu próprio rascunho")
     parser.add_argument("--search", help="Assunto text for the read-only subject-options stage")
     parser.add_argument("--name", help="Parte name for the read-only pending-search stage")
     parser.add_argument("--cpf", help="Parte CPF for the read-only pending-search stage")

@@ -139,6 +139,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 ## Observações da autuação
 
+- A classe Cumprimento de Sentença contra a Fazenda Pública (12078) não apareceu em Novo Processo nas combinações de matéria e jurisdição consultadas. Em Direito Previdenciário, Recife/Jaboatão dos Guararapes, a classe 156 apareceu sem o campo Processo referência.
 - No Mandado de Segurança Cível (120), escolha IMPETRANTE para a pessoa física do polo ativo e IMPETRADO no polo passivo. O INSS aparece na grade de um rascunho da classe como IMPETRADO com CNPJ. O seletor oferece Jurídica, com a opção Órgão público, e Ente ou autoridade. Em Ente ou autoridade, use o nome completo exibido pelo PJe e indique a ocorrência quando ele se repetir.
 
 ## Processo
