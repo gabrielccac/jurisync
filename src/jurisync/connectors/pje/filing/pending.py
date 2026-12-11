@@ -133,7 +133,7 @@ class PendingStep:
         soup = BeautifulSoup(html, "html.parser")
         form = soup.find("form", id=FORM)
         if form is None:
-            # TJBA's RichFaces slider replaces only the grid in the previously checked filtered view.
+            # Some RichFaces sliders replace only the grid in the previously checked filtered view.
             if (
                 paginated
                 and self.grid_only_pagination
