@@ -27,20 +27,17 @@ from jurisync.core.errors import PortalError
 from jurisync.core.http import IMPERSONATE, follow_redirects, log, log_request, same_endpoint
 from jurisync.core.keycloak import alert_text
 from jurisync.core.redaction import url_shape
-from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin, require_up
+from jurisync.core.session_pool import RATE_LIMITED, LoginFailed, LoginRejected, MissingLogin, require_up
 from jurisync.core.totp import configured_account, fresh_code, next_code
 
 
 def _require_available(page, config=None):
-    """Outages and request limits stop login before challenge detection."""
-    if page.status_code in (429, 430):
-        name = config.tribunal if config else "PJe"
-        raise LoginFailed(
-            f"{name} limitou as requisições de login (HTTP {page.status_code}). Aguarde o portal liberar o acesso.",
-            reason="portal_unavailable",
-        )
+    """A 5xx login page means the portal is down, and 429/430 that it blocks this server for too many requests: not
+    that the login flow changed."""
+    name = f"{config.tribunal} PJe" if config else "PJe"
+    if page.status_code in RATE_LIMITED:
+        require_up(page, name)
     if page.status_code >= 500:
-        name = f"{config.tribunal} PJe" if config else "PJe"
         raise LoginFailed(
             f"{name} is unavailable (HTTP {page.status_code}); try again later", reason="portal_unavailable"
         )
