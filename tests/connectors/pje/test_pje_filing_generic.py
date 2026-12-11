@@ -149,6 +149,9 @@ def test_mandado_de_seguranca_rele_os_papeis_e_os_dois_tipos_de_impetrado(portal
             "autoridade": {"nome": label, "ocorrencia": "2"},
         }
     )
+    if portal == "trf1-1g":
+        monkeypatch.setattr(pje_draft_fake, "TYPES", (*TYPES, "Documentos Diversos"))
+        request["documentos"][1]["tipo"] = "Documento Diverso"
     path = run_dir / "pedido.json"
     path.write_text(json.dumps(request), encoding="utf-8")
     paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
@@ -158,6 +161,8 @@ def test_mandado_de_seguranca_rele_os_papeis_e_os_dois_tipos_de_impetrado(portal
     assert draft.active[0]["role"] == "IMPETRANTE"
     assert [party["role"] for party in draft.passive] == ["IMPETRADO", "IMPETRADO"]
     assert draft.passive[0]["name"] == label and draft.passive[1]["cnpj"] == body["cnpj"]
+    expected_attachment = "Documentos Diversos" if portal == "trf1-1g" else "Documento Comprobatório"
+    assert [doc["type"] for doc in draft.documents] == ["Petição inicial", expected_attachment]
     writes = server.writes()
     assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
     draft.passive[0]["role"] = "RÉU"
