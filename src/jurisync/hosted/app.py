@@ -273,7 +273,8 @@ class Office(MCPServer):
             lines.append(
                 "Portals of your office (a portal argument takes one of its system's keys; 1g/2g are the degrees): "
                 + "; ".join(portals)
-                + ". A court that is not here has no login configured: say so instead of calling."
+                + ". A court that is not here is not on this office's list: say so instead of calling. A listed portal "
+                "whose login is incomplete, expired or refused answers that reason with its next step: tell the user."
             )
         tools = [tool for name in served for tool in self.servers[name]._tool_manager.list_tools()]
         return "\n".join(filter(None, [*lines, guide.rules(tools)]))
