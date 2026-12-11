@@ -1,7 +1,7 @@
 {
  "portal": "trf3-1g",
  "source": "Leitura autenticada de Dados iniciais e das seis abas na classe PROCEDIMENTO COMUM CÍVEL (7) em 2026-12-10",
- "estado_da_escrita": "não validada",
+ "estado_da_escrita": "validada",
  "somente_evidenciados": true,
  "controls": [
   {
@@ -47,9 +47,23 @@
   },
   {
    "screen": "parte:ativo:tipoF",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "Brasileiro?",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
    "control": "isOrgaoPublico1SelectOneRadio",
    "kind": "radio",
    "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "CPF",
    "required": false
   },
   {
@@ -2881,7 +2895,6 @@
  "observacoes": [
   "O catálogo de classes cobre a combinação de Direito Previdenciário com as Varas Previdenciárias de São Paulo. Use a consulta ao vivo para outras combinações.",
   "A aba de documentos anuncia o limite de 50 MB por arquivo.",
-  "Uma sessão independente confirmou a classificação e dois PDFs fictícios no rascunho de teste.",
-  "A busca por CPF retornou um fragmento AJAX sem a tag do formulário. A confirmação voltou à identificação sem abrir a ficha de inclusão. A vinculação de parte segue sem validação."
+  "Uma sessão independente confirmou classificação, assunto, parte ativa, características e as impressões digitais dos dois PDFs fictícios. A exclusão foi confirmada em Não Protocolados nas duas sessões."
  ]
 }

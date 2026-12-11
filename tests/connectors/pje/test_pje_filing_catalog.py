@@ -118,17 +118,18 @@ def test_tjdft_1g_capture_uses_the_forum_and_document_labels_of_the_instance():
 def test_trf3_1g_captures_its_classification_and_refuses_unvalidated_health_fields():
     portal = "trf3-1g"
     model = catalog.build_catalog(portal)
-    assert model.write_problem() and not has_profile(portal)
+    assert model.write_problem() is None and has_profile(portal)
+    cpf = model.field("parte.cpf")
+    assert cpf is not None and cpf.status == "preenche"
     classes = model.field("processo.classe")
     assert classes is not None and classes.observed_options is not None
     matter, jurisdiction = catalog.observed(portal)["exemplo_classificacao"]
     assert "PROCEDIMENTO COMUM CÍVEL (7)" in classes.observed_options.by_dependency[(matter, jurisdiction)]
-    writable = model.model_copy(update={"write_status": "validada"})
     for key in ("pedido_medicamento", "doenca_grave"):
         field = model.field(f"processo.{key}")
         assert field is not None and field.status == "pendente"
         request = {"portal": portal, "processo": {key: True}, "partes": [{"polo": "ativo"}]}
-        assert any(problem.startswith(f"processo.{key} ") for problem in check_request(writable, request))
+        assert any(problem.startswith(f"processo.{key} ") for problem in check_request(model, request))
 
 
 @pytest.mark.parametrize("portal", ["tjba-2g", "trf1-2g"])
