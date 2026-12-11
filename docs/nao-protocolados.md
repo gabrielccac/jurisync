@@ -49,11 +49,11 @@ O teste offline cobre lista direta, envelope com `resultado`, envelope vazio, p�
 
 No KZ, a petição principal pode aparecer em `peticaoInicial` ou na listagem de documentos mesmo quando `minuta/U/metadados` responde HTTP 204. O leitor usa esses metadados e agrupa os vínculos devolvidos em `representantes`. As respostas abertas para diagnóstico não apresentaram matéria processual. Em duas instalações, a lista expôs competências, enquanto a ficha expôs data de início. A matéria ficou desconhecida quando ausente.
 
-No TRF1 1G do escritório B, as 197 grades lidas mostraram o polo passivo vazio. Em cinco fichas, a abertura direta da aba de partes reproduziu a leitura com reuso da aba. Para verificar endereços no JSF, o leitor abriu a ficha da parte e a aba de endereço por A4J. O filtro final, testado offline, evita atribuir ao polo endereços lidos em fichas de representantes. A regra da petição principal passou a reconhecer `Inicial`, `Petição Inicial` e as variações de sufixo. A cobertura de preenchimento por portal consta nos guias de protocolo. [Guias de protocolo](protocolo/guias/)
+No TRF1 1G do escritório B, as 197 grades lidas mostraram o polo passivo vazio. A abertura direta da aba de partes nos 197 rascunhos confirmou esse resultado e encontrou endereço selecionado nas duas fichas com parte ativa. Para verificar endereços no JSF, o leitor abriu a ficha da parte e a aba de endereço por A4J. O filtro de endereços considera somente as fichas das partes e foi confirmado na releitura do TRF1 1G. A regra da petição principal passou a reconhecer `Inicial`, `Petição Inicial` e as variações de sufixo. A cobertura de preenchimento por portal consta nos guias de protocolo. [Guias de protocolo](protocolo/guias/)
 
 ## Rascunho do PR #190
 
-Foram lidos todos os **197 rascunhos** do TRF1 1G do escritório B. O leitor encontrou **0 candidatos** pelo padrão de partes e **0 confirmações** pelos marcadores dos PDFs fictícios. O rascunho do PR #190 não apareceu na lista atual e a data de criação não pôde ser verificada.
+Foram lidos todos os **197 rascunhos** do TRF1 1G do escritório B. O titular do login foi identificado. Nenhuma das 197 grades abertas diretamente apresentou o titular como autor, e o leitor não encontrou marcadores dos PDFs fictícios. O rascunho do PR #190 não apareceu na lista atual e a data de criação não pôde ser verificada.
 
 O rascunho foi procurado somente por leitura.
 
@@ -228,7 +228,7 @@ As jurisdições aparecem somente por UF. Os códigos de classe, assunto, papel 
 | Outros participantes | 0 (197) |
 | Tipo e papel no ativo | pessoa física · AUTOR (2) |
 | Representante no ativo | advogado (197) |
-| Endereço no ativo | desconhecido (2), sim (2) |
+| Endereço no ativo | sim (2) |
 | Quantidade de documentos | 0 (174), 1 (6), 6 (5), 2 (2), 5 (2), 7 (2), 10 (1), 11 (1), 13 (1), 16 (1), 3 (1), 8 (1) |
 | Tipo e quantidade de documentos | Petição Inicial × 1 (22), Comprovante de Residência × 1 (14), Documento de Identificação × 1 (13), Inicial × 1 (13), Procuração × 1 (13), Processo administrativo × 1 (9), outra opção × 2 (3), Declaração de hipossuficiência/pobreza × 1 (2), outra opção × 3 (2), Substabelecimento × 1 (2), Declaração de hipossuficiência/pobreza × 2 (1), Declaração de hipossuficiência/pobreza × 3 (1), Documento de Identificação × 2 (1), Documento de Identificação × 9 (1), Documentos Diversos × 1 (1), Documentos Diversos × 2 (1), Exame médico × 3 (1), outra opção × 1 (1), Procuração × 2 (1) |
 | Petição principal | não (175), sim (22) |
@@ -255,7 +255,7 @@ As jurisdições aparecem somente por UF. Os códigos de classe, assunto, papel 
 | Tipo e papel no passivo | ente/autoridade · IMPETRADO (1), ente/autoridade · REU (1) |
 | Representante no ativo | advogado (6) |
 | Representante no passivo | procuradoria (2) |
-| Endereço no ativo | desconhecido (2), sim (2) |
+| Endereço no ativo | sim (2) |
 | Endereço no passivo | desconhecido (2) |
 | Quantidade de documentos | 0 (6) |
 | Petição principal | não (6) |
