@@ -699,20 +699,19 @@ class PartiesStep:
 
         answer = save(fields)
         if ADDRESS_REQUIRED in normalized(BeautifulSoup(answer, "html.parser").get_text(" ", strip=True)):
-            # TRF1 1G asks for a registered address for this case. With none or several, a person decides.
-            _, fields = self._only_address(html, fields)
-            save(fields)
+            save(self._representative_address(html, fields))
 
-    def _only_address(self, html: str, fields: dict[str, str]) -> tuple[str, dict[str, str]]:
-        """Open the representative's address tab and choose its only registered address for the case."""
+    def _representative_address(self, html: str, fields: dict[str, str]) -> dict[str, str]:
+        """Keep the address PJe marked for this case, or select the sole registered address."""
         t = self.t
         tab = jsf.field(BeautifulSoup(html, "html.parser"), "enderecoUsuario_shifted", tag="table")
         html = t.submit(t.update_url, fields, tab, read=True)
         rows = representative_addresses(html)
-        if len(rows) != 1:
+        selected = [link for link, checked in rows if checked]
+        if len(selected) > 1 or not selected and len(rows) != 1:
             raise FilingNeedsHuman("O PJe exige escolher um endereço do representante na ficha. Confira a aba Partes.")
-        link, selected = rows[0]
         if not selected:
+            link = rows[0][0]
             form = link.find_parent("form")
             if not isinstance(form, Tag) or not form.get("id"):
                 raise RuntimeError("PJe did not render the address selection action")
@@ -729,7 +728,7 @@ class PartiesStep:
                 if key.startswith(f"{REPRESENTATIVE_FORM}:") and "enderecoGridTabList" not in key and "btn" not in key
             }
         )
-        return html, fields
+        return fields
 
     @staticmethod
     def author_present(html: str, cpf: str, name: str, role: str) -> tuple[bool, bool]:

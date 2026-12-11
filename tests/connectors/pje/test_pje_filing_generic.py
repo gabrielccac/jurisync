@@ -15,8 +15,10 @@ from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import generic, projection, run
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.catalog import build_catalog
+from jurisync.connectors.pje.filing.parties import REPRESENTATIVE_FORM, PartiesStep
 from jurisync.connectors.pje.filing.plan import Author
 from jurisync.connectors.pje.filing.projection import plan_from_request
+from jurisync.connectors.pje.filing.transport import PjeTransport
 from jurisync.core.errors import InputError
 from jurisync.core.filing import FilingNeedsHuman
 from jurisync.core.filing import request as filing_request
@@ -365,6 +367,37 @@ def test_legal_representative_cpf_fragment_only_confirms_an_existing_person(serv
         writes = server.writes()
         assert "act:w_rep_insert" not in writes
         assert ("act:w_rep_confirm" in writes) == (outcome == "no_link_form")
+
+
+@pytest.mark.parametrize("icons", [("", "-uncheck"), ("-uncheck", "-uncheck")])
+def test_representative_address_uses_the_portals_selection(monkeypatch, icons):
+    form = REPRESENTATIVE_FORM
+    editor = f'<table id="{form}:enderecoUsuario_shifted"></table>'
+    rows = "".join(
+        f'<tr class="rich-table-row"><td><a onclick="selecao"><img src="/radio-button{icon}_16x16.png"/></a></td></tr>'
+        for icon in icons
+    )
+    addresses = (
+        f'<table id="{form}:cadastroPartePessoaEnderecoenderecoGridTabList">{rows}</table>'
+        f'<input type="hidden" name="{form}:endereco_selection" value="1"/>'
+    )
+    transport = PjeTransport(portals.get("trf1-1g"), None)
+
+    def open_address_tab(url, fields, control, *, read):
+        assert control["id"] == f"{form}:enderecoUsuario_shifted"
+        assert read
+        return addresses
+
+    monkeypatch.setattr(transport, "submit", open_address_tab)
+    step = PartiesStep(transport)
+    if "" in icons:
+        assert step._representative_address(editor, {form: form}) == {
+            form: form,
+            f"{form}:endereco_selection": "1",
+        }
+    else:
+        with pytest.raises(FilingNeedsHuman, match="escolher um endereço"):
+            step._representative_address(editor, {form: form})
 
 
 def test_social_name_and_reused_lawyer_are_read_again(server, run_dir):
