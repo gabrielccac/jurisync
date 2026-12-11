@@ -75,7 +75,7 @@ from tests.connectors.pje.filing_support import (
 from tests.connectors.pje.pje_draft_fake import AREAS, CLASSES, JURISDICTIONS
 from tests.connectors.pje.test_pje_filing_generic import REQUEST
 
-UNPROFILED = "trf3-1g"  # a JSF PJe portal with the draft flow and no filing profile (no live capture yet)
+UNPROFILED = "trf3-2g"
 HOLDER = "Sicrano Inventado Titular"
 HOLDER_CPF = "22233344405"
 
@@ -90,7 +90,9 @@ def no_profile_transport(session=None):
 def test_profile_registry_contains_the_portals_validated_live():
     assert (
         supported_portals()
-        == frozenset({"tjba-1g", "tjba-2g", "tjdft-1g", "tjdft-2g", "trf1-1g", "trf1-2g", "trf5-1g", "trf5-tru"})
+        == frozenset(
+            {"tjba-1g", "tjba-2g", "tjdft-1g", "tjdft-2g", "trf1-1g", "trf1-2g", "trf3-1g", "trf5-1g", "trf5-tru"}
+        )
         == run.WRITE_PORTALS
     )
     tjba = profile_for("tjba-1g")
@@ -98,6 +100,7 @@ def test_profile_registry_contains_the_portals_validated_live():
     assert tjba.pending_grid_only_pagination
     assert not tjba.allow_delete_confirmation_by_second_search
     assert profile_for("trf1-1g").classification_combos == TRF5_COMBOS
+    assert profile_for("trf3-1g").max_document_bytes == 50_000_000
     assert has_profile("trf5-1g") and not has_profile(UNPROFILED)
     profile = profile_for("trf5-1g")
     assert profile is TRF5_1G
@@ -153,7 +156,7 @@ def test_tjdft_2g_projects_the_impetrante_and_optional_reference_from_the_reques
     assert profile_for(portal).reference_control == "processoReferenciaInput"
 
 
-@pytest.mark.parametrize("key", [UNPROFILED, "trf3-1g", "nowhere", ""])
+@pytest.mark.parametrize("key", [UNPROFILED, "trf5-2g", "nowhere", ""])
 def test_a_portal_without_a_profile_fails_closed(key):
     with pytest.raises(NotSupported):
         profile_for(key)
@@ -573,14 +576,15 @@ def opener(server, opened):
     return sessions
 
 
-def test_the_tjba_classification_options_work_before_write_validation(monkeypatch):
-    server = make_server(portals.pje("tjba-1g"))
-    catalog = profiles.build_catalog("tjba-1g").model_copy(update={"write_status": "não validada"})
+@pytest.mark.parametrize("portal", ["tjba-1g", "trf3-1g"])
+def test_classification_options_work_before_write_validation(monkeypatch, portal):
+    server = make_server(portals.pje(portal))
+    catalog = profiles.build_catalog(portal).model_copy(update={"write_status": "não validada"})
     monkeypatch.setattr(profiles, "build_catalog", lambda _portal: catalog)
     opened = []
-    options = run.filing_options("tjba-1g", AREAS[0], JURISDICTIONS[0], sessions=opener(server, opened))
+    options = run.filing_options(portal, AREAS[0], JURISDICTIONS[0], sessions=opener(server, opened))
     assert options["processo.classe"] == list(CLASSES)
-    assert opened == ["tjba-1g"]
+    assert opened == [portal]
     assert not server.drafts
 
 
@@ -784,7 +788,7 @@ def test_the_tools_refuse_a_portal_without_a_profile_before_any_login(mcp_pool, 
 DRAFT_TOOLS = ("pje_search_pending_drafts", "pje_delete_draft")
 
 
-@pytest.mark.parametrize("keys", [["trf3-1g"], ["trf3-1g", "tjap-1g"]])
+@pytest.mark.parametrize("keys", [[UNPROFILED], [UNPROFILED, "tjap-1g"]])
 def test_an_office_without_a_draft_portal_is_not_offered_the_draft_tools(keys):
     from jurisync.connectors.pje import server as pje_server
 
@@ -800,7 +804,7 @@ def test_an_office_with_the_draft_portal_keeps_its_const_and_default():
     from jurisync.connectors.pje import server as pje_server
 
     srv = pje_server.create_server()
-    offer_portals(srv, ["trf3-1g", "trf5-1g"])  # trf3-1g has no profile: only trf5-1g is left
+    offer_portals(srv, [UNPROFILED, "trf5-1g"])
     for name in DRAFT_TOOLS:
         tool = srv._tool_manager.get_tool(name)
         assert tool is not None

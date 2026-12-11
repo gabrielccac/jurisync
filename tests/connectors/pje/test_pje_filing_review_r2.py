@@ -338,7 +338,7 @@ def test_r2_m_a_write_tool_refuses_another_portal_before_any_login(tmp_path, mon
     monkeypatch.setenv("PJE_ALLOW_DRAFT_WRITES", "true")
     run = tmp_path / "run1"
     run.mkdir()
-    payload = {"portal": "trf3-1g", "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
+    payload = {"portal": "trf3-2g", "classification": {"area": "A", "jurisdiction": "J", "judicialClass": "C"},
                "subject": {"search": "s", "code": "1", "name": "S"}, "authorCpf": AUTHOR_CPF, "author": {"name": AUTHOR}}  # fmt: skip
     (run / "pedido.json").write_text(json.dumps(payload), encoding="utf-8")
     sessions = mock.MagicMock()

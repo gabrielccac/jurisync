@@ -78,13 +78,19 @@ def node_text(node):
     return " ".join(node.get_text(" ", strip=True).replace("\xa0", " ").split())
 
 
-def form_fields(html, form_id):
-    """The form's submittable fields, minus buttons and JS-only link helpers."""
-    form = BeautifulSoup(html, "html.parser").find("form", id=form_id)
+def form_fields(html, form_id, *, previous=None):
+    """The form's submittable fields, optionally refreshing a previous snapshot from an A4J fragment."""
+    soup = BeautifulSoup(html, "html.parser")
+    form = soup.find("form", id=form_id)
     if form is None:
-        raise RuntimeError(f"PJe form {form_id} was not rendered")
-    _, fields = jsf_data(str(form))
-    for button in form.find_all("input", attrs={"type": re.compile(r"^(button|submit|reset|image)$", re.I)}):
+        if previous is None:
+            raise RuntimeError(f"PJe form {form_id} was not rendered")
+        _, shown = jsf_data(html)
+        fields = {**previous, **{key: value for key, value in shown.items() if key.startswith(f"{form_id}:")}}
+    else:
+        _, fields = jsf_data(str(form))
+    area = form if form is not None else soup
+    for button in area.find_all("input", attrs={"type": re.compile(r"^(button|submit|reset|image)$", re.I)}):
         fields.pop(button.get("name"), None)
     for name in list(fields):
         if name.endswith((":j_idcl", ":_link_hidden_")):

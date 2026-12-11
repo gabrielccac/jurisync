@@ -154,7 +154,7 @@ class AuthorStep:
         name_control = "dsNomeCivil" if author.cpf else "dsNomePJ"
         if not same_name(str(jsf.field(soup, name_control).get("value", "")), author.name):
             raise RuntimeError("Person lookup did not match the expected name")
-        fields = jsf.form_fields(html, form)
+        fields = jsf.form_fields(html, form, previous=fields)
         html = t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
         soup = BeautifulSoup(html, "html.parser")
         details = soup.find("form", id=INSERT_FORM)

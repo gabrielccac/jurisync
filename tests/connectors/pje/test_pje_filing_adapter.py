@@ -30,7 +30,7 @@ from tests.connectors.pje.filing_support import (
     run_to_end,
     runner_for,
 )
-from tests.connectors.pje.pje_draft_fake import Person
+from tests.connectors.pje.pje_draft_fake import FakeSession, Person, a4j, cpf_text
 
 
 def test_the_runner_prepares_a_complete_draft_end_to_end(server, artifacts, store, caplog):
@@ -255,6 +255,52 @@ def test_a_login_that_does_not_go_through_keeps_its_reason(server, artifacts, st
 
 
 # -- identity in the grids -----------------------------------------------------------------------------------------
+
+
+def test_cpf_lookup_fragment_keeps_the_identification_fields_without_posting_other_buttons(
+    server, artifacts, monkeypatch
+):
+    from jurisync.connectors.pje.filing.author import AuthorStep
+    from jurisync.connectors.pje.filing.parties import PartiesStep
+    from jurisync.connectors.pje.filing.plan import Author
+
+    form = "preCadastroPessoaFisicaForm"
+    cpf = f"{form}:preCadastroPessoaFisica_nrCPF"
+    search = FakeSession.r_person_search
+    confirm = FakeSession.w_person_confirm
+
+    def partial_lookup(session, url, fields, files, action):
+        search(session, url, fields, files, action)
+        return session._reply(
+            url,
+            f'<div id="{form}:divDocumentoPrincipal"><input name="{cpf}" value="{cpf_text(AUTHOR_CPF)}"/>'
+            f'<input type="button" name="{form}:pesquisarDocumentoPrincipal" value="Pesquisar"/>'
+            f'<input type="button" name="{form}:btnLimpar" value="Limpar"/></div>'
+            f'<div id="{form}:divResultadoPesquisaPessoa"><input name="{form}:dsNomeCivil" value="{AUTHOR}" readonly/></div>'
+            f'<input type="button" name="{form}:btnConfirmarCadastro" onclick="{a4j("act:w_person_confirm", form)}"/>',
+        )
+
+    def checked_confirmation(session, url, fields, files, action):
+        assert fields[form] == form
+        assert fields[f"{form}:tipoPessoa"] == "F"
+        assert fields[f"{form}:isBrasileiroSelectOneRadio"] == "true"
+        assert fields[cpf] == cpf_text(AUTHOR_CPF)
+        assert fields[f"{form}:dsNomeCivil"] == AUTHOR
+        assert not any(
+            key.endswith((":btnLimpar", ":pesquisarDocumentoPrincipal", ":btnConfirmarCadastro")) for key in fields
+        )
+        return confirm(session, url, fields, files, action)
+
+    monkeypatch.setattr(FakeSession, "r_person_search", partial_lookup)
+    monkeypatch.setattr(FakeSession, "w_person_confirm", checked_confirmation)
+    draft = server.new_draft()
+    _, transport = bound_transport(server, artifacts, draft.id)
+    ref = transport.draft_ref(draft_link(transport, draft), draft.id, issued=True)
+
+    result = AuthorStep(transport, PartiesStep(transport)).ensure(ref, Author(AUTHOR, AUTHOR_CPF))
+
+    assert result["added"] is True
+    assert [party["cpf"] for party in draft.active] == [AUTHOR_CPF]
 
 
 def test_a_homonym_with_another_cpf_is_not_the_author(server, artifacts):
