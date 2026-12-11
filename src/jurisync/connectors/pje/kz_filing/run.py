@@ -325,9 +325,9 @@ def options(
             return result
         chosen = _pick(found, jurisdiction, ("descricao",))
         classes = api.classes(chosen["id"])
-        class_keys = ("id", "sigla", "codigo", "descricao")
+        class_keys = ("id", "sigla", "codigo", "descricao", "requerProcessoReferenciaCodigo")
         if api.config.instance == "2g":
-            class_keys += ("requerProcessoReferenciaCodigo", "podeIncluirAutoridade")
+            class_keys += ("podeIncluirAutoridade",)
         result["classes"] = [{k: i.get(k) for k in class_keys} for i in classes]
         if judicial_class is None:
             return result

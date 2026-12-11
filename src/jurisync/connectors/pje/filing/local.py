@@ -45,7 +45,7 @@ FIELDS = frozenset(
     {
         "schema", "runId", "portal", "tenant", "draftId", "draftUrl", "creating", "completed", "stage", "status",
         "pid", "createdAt", "startedAt", "updatedAt", "error", "items", "documentStates", "currentPhase", "manifest",
-        "classificationFingerprint", "selectedClassification",
+        "classificationFingerprint", "selectedClassification", "draftCreatedAt",
     }
 )  # fmt: skip
 
@@ -169,7 +169,10 @@ class CheckpointContext:
         *,
         classification: tuple[str, dict[str, str]] | None = None,
     ) -> None:
-        self.checkpoint.update(draftId=remote_draft_id, draftUrl=locator, creating=False, stage="created")
+        self.checkpoint.pop("incidentalPriorIds", None)
+        self.checkpoint.update(
+            draftId=remote_draft_id, draftUrl=locator, creating=False, stage="created", draftCreatedAt=now()
+        )
         if classification is not None:
             self.checkpoint["classificationFingerprint"], self.checkpoint["selectedClassification"] = classification
         self.save()

@@ -4,6 +4,7 @@ Every person, CPF, CNPJ and file here is invented.
 """
 
 import json
+from contextlib import nullcontext
 from itertools import count
 
 import pytest
@@ -13,7 +14,8 @@ from jurisync import portals
 from jurisync.connectors.pje.auth import sso
 from jurisync.connectors.pje.filing import run, run_stage, timeline
 from jurisync.connectors.pje.filing.local import CreationAmbiguous
-from jurisync.core.filing import FilingNeedsHuman
+from jurisync.core.errors import InputError, PortalError
+from jurisync.core.filing import FilingNeedsHuman, FilingRejected
 from tests.connectors.pje.filing_support import AUTHOR, AUTHOR_CPF, LAWYER, make_server
 from tests.connectors.pje.pje_draft_fake import FakeSession
 
@@ -94,6 +96,104 @@ def test_a_local_run_creates_fills_checks_and_deletes_through_the_adapter(run_di
     assert server.removed == ["9001"] and server.stale == 0
 
 
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "delete",
+        "incidental_without_date",
+        "wrong_class",
+        "wrong_date",
+        "missing_date",
+        "unrelated_date",
+        "wrong_id",
+        "wrong_tenant",
+        "incomplete_proof",
+    ],
+)
+def test_delete_uses_the_checkpoint_id_and_checks_the_office_row(tmp_path, mode):
+    server = make_server(portals.pje("trf1-1g"))
+    for _ in range(21):
+        server.new_draft()
+    other_drafts = set(server.drafts)
+    draft = server.new_draft()
+    draft.active.append({"kind": "author", "name": "Parte da Origem Fictícia", "cpf": "98765432100"})
+    checkpoint = {
+        "tenant": run._tenant(),
+        "portal": server.portal.key,
+        "draftId": draft.id,
+        "creating": False,
+        "draftCreatedAt": "2026-01-02T02:00:00+00:00",
+        "createdAt": "2025-12-25T10:00:00+00:00",
+        "selectedClassification": {"judicial_class": "PROCEDIMENTO FICTÍCIO (000)"},
+    }
+    if mode == "incidental_without_date":
+        del checkpoint["draftCreatedAt"], checkpoint["createdAt"]
+        checkpoint["selectedClassification"] = {
+            "flow": "incidental",
+            "judicial_class": "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA (12078)",
+        }
+    if mode == "wrong_tenant":
+        checkpoint["tenant"] = "outro-escritorio-ficticio"
+    path = tmp_path / "checkpoint.json"
+    path.write_text(json.dumps(checkpoint), encoding="utf-8")
+
+    def row_for(listed, html):
+        if listed is not draft:
+            return html
+        html = html.replace("Processo/update.seam", "Processo/CadastroProcessoIncidente/listView.seam")
+        if mode == "wrong_class":
+            html = html.replace("PROCEDIMENTO FICTÍCIO (000)", "PROCEDIMENTO FICTÍCIO (001)")
+        else:
+            html = html.replace("PROCEDIMENTO FICTÍCIO (000)", "PROCEDIMENTO FICTÍCIO")
+        if mode == "incidental_without_date":
+            html = html.replace("PROCEDIMENTO FICTÍCIO", "CumSenFaz - CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA")
+            html = html.replace("</tr>", "<td><b>Informativo</b></td></tr>")
+        if mode not in ("missing_date", "incidental_without_date"):
+            when = "02/01/2026" if mode == "wrong_date" else "01/01/2026"
+            field = "Última alteração" if mode == "unrelated_date" else "Data de criação"
+            html = html.replace("</tr>", f'<td data-label="{field}">{when} 23:00</td></tr>')
+        return html
+
+    server.pending_row_override = row_for
+
+    def fresh(_):
+        if mode == "incomplete_proof":
+            server.pending_extra_rows = "<tr><td>Linha fictícia ilegível</td></tr>"
+        return nullcontext(server.session())
+
+    def delete():
+        return run_stage(
+            "delete-draft",
+            checkpoint_path=str(path),
+            draft_id="123" if mode == "wrong_id" else None,
+            sessions=lambda _: nullcontext(server.session()),
+            fresh_sessions=fresh,
+        )
+
+    if mode in ("wrong_id", "wrong_tenant"):
+        with pytest.raises(InputError):
+            delete()
+        assert not server.sessions
+    elif mode in ("wrong_class", "wrong_date", "missing_date", "unrelated_date"):
+        with pytest.raises(FilingRejected, match="classe ou a data"):
+            delete()
+    elif mode == "incomplete_proof":
+        with pytest.raises(PortalError, match="não confirmou"):
+            delete()
+        assert len(server.sessions) == 2
+    else:
+        assert delete() == {"draftId": draft.id, "deleted": True}
+        original, proof = server.sessions
+        assert original.filter == proof.filter == ("", "")
+
+    if mode in ("delete", "incidental_without_date", "incomplete_proof"):
+        assert server.removed == [draft.id]
+        assert set(server.drafts) == other_drafts
+    else:
+        assert not server.remove_posts and draft.id in server.drafts
+    assert not any(action == "act:r_pending_search" for _, _, action in server.requests)
+
+
 def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
     server = make_server()
     server.fault("act:w_incluir", "lose_after")
@@ -110,6 +210,46 @@ def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
     status = run_stage("status", request_path=payload, checkpoint_path=checkpoint)
     assert status["creationAmbiguous"] is True and status["next"].startswith("needsHuman")
     assert server.created == 1
+
+
+def test_trf1_explains_same_installation_reference_rejection_without_repeating_incluir(run_dir, monkeypatch):
+    portal = "trf1-1g"
+    judicial_class = "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"
+    reference = "0000001-00.2026.4.01.0001"
+    monkeypatch.setattr("tests.connectors.pje.pje_draft_fake.CLASSES", (judicial_class,))
+    server = make_server(portals.pje(portal))
+    payload = run_dir / "pedido.json"
+    checkpoint = run_dir / "checkpoint.json"
+    data = json.loads(payload.read_text(encoding="utf-8"))
+    data["portal"] = portal
+    data["processo"].update(classe=judicial_class, processo_referencia=reference)
+    payload.write_text(json.dumps(data), encoding="utf-8")
+    form = FakeSession._register_page
+    control = "processoTrfForm:processoReferenciaInput"
+
+    def register_page(session):
+        return form(session).replace("</form>", f'<input name="{control}"></form>')
+
+    def incluir(session, url, fields, _files, _action):
+        assert fields[control] == reference
+        return session._reply(
+            url,
+            register_page(session)
+            + "<p>O campo Processo de referência não pode indicar um processo cadastrado aqui nesta mesma "
+            + f"instalação do PJe. Processo de teste: {reference}</p>",
+        )
+
+    monkeypatch.setattr(FakeSession, "_register_page", register_page)
+    monkeypatch.setattr(FakeSession, "w_incluir", incluir)
+    with pytest.raises(CreationAmbiguous, match="da mesma instalação") as raised:
+        run_stage("create", request_path=str(payload), checkpoint_path=str(checkpoint), session=server.session())
+    assert "Novo processo incidental" in raised.value.next_step and not raised.value.retryable
+    saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+    assert saved["creating"] is True and "draftId" not in saved
+    assert reference not in saved["error"] and reference not in str(raised.value)
+    with pytest.raises(CreationAmbiguous):
+        run_stage("create", request_path=str(payload), checkpoint_path=str(checkpoint), session=server.session())
+    assert sum(action == "act:w_incluir" for _, _, action in server.requests) == 1
 
 
 @pytest.mark.parametrize("portal", ["trf5-1g", "trf1-1g"])

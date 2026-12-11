@@ -240,6 +240,70 @@ def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkey
     assert portal.writes() == writes
 
 
+def test_trt20_cumsen_checks_reference_and_uses_attachment_types_from_its_draft(files, monkeypatch):
+    key = "trt20-1g"
+    data = request()
+    data["portal"] = key
+    data["processo"]["classe"] = "CumSen"
+    data["partes"][0].pop("endereco")
+    data["partes"][0]["papel"] = "EXEQUENTE"
+    data["partes"][1]["papel"] = "EXECUTADO"
+    attachment_type = {"id": 115, "nomeTipoProcessoDocumento": "Documento Diverso"}
+    data["documentos"][1]["tipo"] = attachment_type["nomeTipoProcessoDocumento"]
+    monkeypatch.setattr(
+        "tests.connectors.pje.kz_filing_fake.CLASSES",
+        [{"id": 86, "codigo": "156", "sigla": "CumSen", "requerProcessoReferenciaCodigo": "OB"}],
+    )
+    portal = FakeKz(auto_lawyer=True)
+    original_get = portal.get
+    minuta = f"/processos/id/{DRAFT_ID}/documentos/minuta/U/parametros"
+
+    def get(path, params):
+        if path == "/dominio/classesjudiciais/86/tipospartedospolos":
+            return Response(
+                200,
+                {
+                    "idTipoPartePoloAtivo": 2,
+                    "idTipoPartePoloPassivo": 3,
+                    "descricaoTipoPartePoloAtivo": "EXEQUENTE",
+                    "descricaoTipoPartePoloPassivo": "EXECUTADO",
+                },
+            )
+        if path == minuta:
+            return Response(
+                200,
+                {
+                    "estruturasDocumento": [{"id": 82, "titulo": "Anexar Documentos"}],
+                    "tiposDocumentoProcessoRecurso": [{"tipo": attachment_type, "documentoAnexo": True}],
+                },
+            )
+        return original_get(path, params)
+
+    monkeypatch.setattr(portal, "get", get)
+
+    def login(portal_key):
+        assert portal_key == key
+        return portal.session()
+
+    options = run.options(key, "Salvador", "CumSen", None, login=login)
+    assert options["classes"][0]["requerProcessoReferenciaCodigo"] == "OB"
+    with pytest.raises(InputError, match="exige um processo de referência"):
+        run.run_stage("create-fill", args("create-fill", data, files), login=login)
+    assert not portal.writes()
+
+    reference = "0000001-00.2026.5.20.0001"
+    data["processo"]["processo_referencia"] = reference
+    # The checkpoint pins the first request even when validation stops before creation.
+    (files / "run" / "checkpoint.json").unlink()
+    run.run_stage("create-fill", args("create-fill", data, files), login=login)
+    assert portal.drafts[DRAFT_ID]["process"]["numeroProcessoReferencia"] == reference
+    options = run.options(key, None, None, None, draft_id=str(DRAFT_ID), login=login)
+    assert options["tiposAnexo"] == [{"id": attachment_type["id"], "nome": data["documentos"][1]["tipo"]}]
+    result = run.run_stage("verify", args("verify", data, files), login=login)
+    assert result["checks"]["processo.processo_referencia"] and result["checks"]["anexos"]
+    assert result["counts"]["anexos"] == 1 and not result["problems"]
+
+
 def test_validate_refuses_unsupported_fields_without_logging_in(files):
     data = request()
     data["processo"]["competencia"] = "Competência fictícia"

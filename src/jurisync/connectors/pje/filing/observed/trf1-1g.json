@@ -3,9 +3,23 @@
  "source": "inventory of a test draft, read-only (12/2026)",
  "tipos_representacao_verificados": ["ADVOGADO"],
  "notas_dos_campos": {
+  "processo.processo_referencia": "Obrigatório para Cumprimento de Sentença contra a Fazenda Pública (12078). Informe o CNJ completo da origem neste PJe. O Jurisync usa Novo processo incidental e escolhe a classe na competência da origem.",
   "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. No Juizado Especial Cível (436), o seletor do polo ativo ofereceu CURADOR, REPRESENTANTE e TUTOR. PROCURADOR e TESTEMUNHA ficaram fora desse seletor. Com REPRESENTANTE, a confirmação do cadastro abriu a ficha com as partes vinculadas. O fluxo parou na seleção de endereço e a releitura não encontrou a linha do representante. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
  },
+ "observacoes": [
+  "No Mandado de Segurança Cível (120), escolha IMPETRANTE para a pessoa física do polo ativo e IMPETRADO no polo passivo. Após escolher IMPETRADO, o PJe oferece Jurídica, com a opção Órgão público, e Ente ou autoridade. Em Ente ou autoridade, use o nome completo exibido pelo PJe e indique a ocorrência quando ele se repetir.",
+  "O PJe incluiu FISCAL DA LEI ao criar o rascunho da classe 120. Se aparecer na grade, inclua o nome, o CNPJ e o papel em outros participantes para conferir a linha criada pelo portal.",
+  "Para a classe 12078, informe a matéria e a jurisdição da origem e use o rótulo completo da classe. Descreva no pedido as partes já trazidas pelo PJe para que o Jurisync as confira e complete as que estiverem faltando.",
+  "No incidente, se Incluir vier sem ID, o Jurisync vincula apenas um novo ID da classe em Não Protocolados. O status-check confere Processo originário no resumo da aba Protocolar Inicial. Ele informa editor quando encontra o vínculo e confirmed_at_creation quando a evidência vem da confirmação da origem antes de Incluir."
+ ],
  "controls": [
+  {
+   "screen": "tab:form",
+   "control": "processoReferenciaInput",
+   "kind": "text",
+   "label": "Processo referência",
+   "required": false
+  },
   {
    "screen": "parte:ativo:enderecoUsuario",
    "control": "cadastroPartePessoaEnderecoCEP",
@@ -1456,6 +1470,46 @@
     "Nome da parte",
     "Número do processo"
    ]
+  },
+  {
+   "screen": "parte:ativo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "options": [
+    "IMPETRANTE"
+   ]
+  },
+  {
+   "screen": "parte:passivo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "options": [
+    "IMPETRADO"
+   ]
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_A",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "Física",
+   "required": false,
+   "optionCount": 3,
+   "options": [
+    "Física",
+    "Jurídica",
+    "Ente ou autoridade"
+   ]
+  },
+  {
+   "screen": "parte:passivo:tipoPessoa_A",
+   "control": "pessoaAutoridadeSuggest",
+   "kind": "text",
+   "label": "Ente ou autoridade",
+   "required": false
   }
  ],
  "opcoes": {

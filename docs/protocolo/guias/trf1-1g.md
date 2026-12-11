@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (inventory of a test draft, read-only (12/2026)). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 78 (73 preenche e confere, 1 parcial, 2 do portal, somente leitura, 2 bloqueado).
+Família: `pje-jsf`. Campos: 79 (75 preenche e confere, 1 parcial, 2 do portal, somente leitura, 1 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -98,6 +98,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
         "nome": "NOME QUE O PORTAL MOSTRA"
       }
     ],
+    "processo_referencia": "0000001-00.2026.8.05.0001",
     "justica_gratuita": false,
     "tutela_liminar": false,
     "valor_causa": "1.000,00",
@@ -138,6 +139,13 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 }
 ```
 
+## Observações da autuação
+
+- No Mandado de Segurança Cível (120), escolha IMPETRANTE para a pessoa física do polo ativo e IMPETRADO no polo passivo. Após escolher IMPETRADO, o PJe oferece Jurídica, com a opção Órgão público, e Ente ou autoridade. Em Ente ou autoridade, use o nome completo exibido pelo PJe e indique a ocorrência quando ele se repetir.
+- O PJe incluiu FISCAL DA LEI ao criar o rascunho da classe 120. Se aparecer na grade, inclua o nome, o CNPJ e o papel em outros participantes para conferir a linha criada pelo portal.
+- Para a classe 12078, informe a matéria e a jurisdição da origem e use o rótulo completo da classe. Descreva no pedido as partes já trazidas pelo PJe para que o Jurisync as confira e complete as que estiverem faltando.
+- No incidente, se Incluir vier sem ID, o Jurisync vincula apenas um novo ID da classe em Não Protocolados. O status-check confere Processo originário no resumo da aba Protocolar Inicial. Ele informa editor quando encontra o vínculo e confirmed_at_creation quando a evidência vem da confirmação da origem antes de Incluir.
+
 ## Processo
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
@@ -146,6 +154,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | até 69 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
 | `processo.classe` | Classe judicial | choice | sim | `processo.materia`, `processo.jurisdicao` | até 96 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte `pje_search_filing_subjects` ou `generic options --run DIR --assunto` | preenche e confere: Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ. |
+| `processo.processo_referencia` | Processo referência (CNJ) | text |  | `processo.classe` |  | preenche e confere: Obrigatório para Cumprimento de Sentença contra a Fazenda Pública (12078). Informe o CNJ completo da origem neste PJe. O Jurisync usa Novo processo incidental e escolhe a classe na competência da origem. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |
@@ -159,10 +168,10 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
 | `parte.polo` | Polo da parte | choice | sim |  | ativo; passivo; outros | preenche e confere: Indique o polo de cada parte. A conferência usa a grade daquele polo. |
-| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | ASSISTENTE; TESTEMUNHA; TERCEIRO INTERESSADO; AUTOR; LITISCONSORTE | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
-| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | TERCEIRO INTERESSADO; REU; LITISCONSORTE; TESTEMUNHA | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_polo_ativo` | Tipo da parte no polo ativo | choice |  | `processo.classe`, `parte.polo` | ASSISTENTE; TESTEMUNHA; TERCEIRO INTERESSADO; AUTOR; LITISCONSORTE; IMPETRANTE | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
+| `parte.papel_polo_passivo` | Tipo da parte no polo passivo | choice |  | `processo.classe`, `parte.polo` | TERCEIRO INTERESSADO; REU; LITISCONSORTE; TESTEMUNHA; IMPETRADO | preenche e confere: Escolha o rótulo oferecido para a classe do processo. |
 | `parte.papel_outros` | Participação (outros participantes) | choice |  | `processo.classe`, `parte.polo` | TESTEMUNHA; TERCEIRO INTERESSADO; FISCAL DA LEI; LITISCONSORTE; PERITO; AMICUS CURIAE | preenche e confere: Escolha a participação oferecida para a classe. Ela define os tipos de pessoa disponíveis. |
-| `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica | preenche e confere: O papel define as opções do seletor. Os campos de identificação são revelados após escolher o tipo. |
+| `parte.tipo_pessoa` | Tipo de pessoa | choice |  | `parte.polo` | Física; Jurídica; Ente ou autoridade | preenche e confere: O papel define as opções do seletor. Os campos de identificação são revelados após escolher o tipo. |
 | `parte.cpf` | CPF | cpf | sim | `parte.tipo_pessoa` |  | preenche e confere: CPF consultado e conferido na grade do polo escolhido. |
 | `parte.brasileiro` | Brasileiro? (não: estrangeiro, sem CPF) | boolean |  | `parte.tipo_pessoa` |  | preenche e confere |
 | `parte.passaporte` | Número do passaporte | text |  | `parte.brasileiro` |  | preenche e confere |
@@ -181,7 +190,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `parte.orgao_publico` | Órgão público? | boolean |  | `parte.tipo_pessoa` |  | preenche e confere: True busca um órgão público no passivo ou em outros. False usa o formulário de CNPJ. |
 | `parte.orgao_publico_nome` | Órgão público (busca pelo nome) | lookup |  | `parte.orgao_publico` | consulte a busca de órgãos públicos do portal | preenche e confere: O CNPJ identifica uma linha da busca. O polo e o papel são conferidos na grade. |
 | `parte.cnpj` | CNPJ (pessoa jurídica que não é órgão público) | cnpj | sim | `parte.orgao_publico` |  | preenche e confere: Busca pelo documento principal e conferência de CNPJ, nome e papel na grade. |
-| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | bloqueado: No TRF1 as opções capturadas de tipoPessoa são Física e Jurídica. Ente ou autoridade não aparece no seletor. |
+| `parte.autoridade` | Ente ou autoridade (busca) | lookup |  | `parte.tipo_pessoa` | consulte a busca de entes e autoridades do portal | preenche e confere: Informe o nome completo. Se o PJe mostrar o mesmo nome em várias linhas, indique a posição entre essas linhas com {"nome": "...", "ocorrencia": "1"}. A grade confirma o nome e o papel no polo escolhido. |
 | `parte.nome_no_processo` | Nome da parte no processo (entre os nomes cadastrados) | choice |  |  | 2 opções, consulte os nomes cadastrados da pessoa no portal | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.sigilosa` | Parte sigilosa | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |
 | `parte.situacao_rua` | Parte em situação de rua (Res. 425) | boolean |  |  |  | preenche e confere: Grava na edição da parte e confere ao reabrir. |

@@ -11,6 +11,7 @@ a subset of the words of a row.
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,6 +23,7 @@ from jurisync.core import cnj
 
 TOTAL = re.compile(r"(\d+)\s+resultados?\s+encontrados?", re.I)
 EMPTY = re.compile(r"nenhum\s+(?:registro|resultado|processo)\s+encontrado", re.I)
+INCIDENT_EDITOR = "CadastroProcessoIncidente/listView.seam"
 AUTHOR_ROLES = frozenset({"AUTOR", "AUTORA", "REQUERENTE", "EXEQUENTE", "IMPETRANTE", "RECLAMANTE"})
 ATTORNEY_ROLES = frozenset({"ADVOGADO", "ADVOGADA"})
 # "NAME - CPF: 000.000.000-00 (AUTOR)", "NAME - OAB PE12345 - CPF: ... (ADVOGADO)", "INSTITUTO ... - INSS - CNPJ: ...
@@ -316,8 +318,16 @@ def party_row(value: str) -> PartyRow | None:
 
 
 def party_of(row: Any) -> PartyRow | None:
-    """A party grid row read from its data cell (the last one; the first holds its actions)."""
-    return party_row(last_text(row))
+    """Read the party's identity and role, together or in the editor's two data cells."""
+    last = last_text(row)
+    if found := party_row(last):
+        return found
+    cells = row.find_all("td", recursive=False)
+    if len(cells) != 3 or not re.fullmatch(r"[^\W\d_]+(?:[ /-][^\W\d_]+)*", last):
+        return None
+    identity = text(cells[1])
+    found = party_row(identity) or party_row(f"{identity} ({last})")
+    return found if found is not None and same_name(found.role, last) else None
 
 
 def party_grid(html: str, panel_id: str) -> PartyGrid | None:
@@ -347,11 +357,11 @@ def party_grid(html: str, panel_id: str) -> PartyGrid | None:
 # -- characteristics -------------------------------------------------------------------------------------------
 
 
-def priority_labels(html: str) -> tuple[list[str], bool] | None:
+def priority_labels(html: str, *, incidental: bool = False) -> tuple[list[str], bool] | None:
     """The priorities saved on the draft, read from their own grid (never from the selector or the page text), and
     whether every row of it could be read. None when neither the grid nor the priority form is rendered."""
     soup = BeautifulSoup(html, "html.parser")
-    grid = soup.find(id="processoPrioridadeProcessoAbaList")
+    grid = soup.find(id="processoPrioridadeProcessoGridTabList" if incidental else "processoPrioridadeProcessoAbaList")
     if grid is None:
         if soup.find("form", id="formAddPrioridadeProcesso") is None:
             return None
@@ -384,10 +394,11 @@ def document_columns(table: Any) -> tuple[int, int, int]:
     return 0, 6, 7
 
 
-def document_listing(html: str) -> Listing:
+def document_listing(html: str, *, incidental: bool = False) -> Listing:
     """The rows of the Informativo document grid: stored name, type and description."""
     soup = BeautifulSoup(html, "html.parser")
-    table = soup.find(id="processoDocumentoGridList")
+    grid = "processoDocumentoGridTabList" if incidental else "processoDocumentoGridList"
+    table = soup.find(id=grid)
     if table is None:
         raise RuntimeError("PJe did not render the draft document list")
     # TRF5 1G: Id, Id na origem, Número, Origem, Juntado em, Juntado por, Documento, Tipo... TRF1 1G (live run,
@@ -412,7 +423,7 @@ def document_listing(html: str) -> Listing:
     # with the order the documents were added, which their numeric IDs keep.
     if rows and all(row.remote_id.isdigit() for row in rows):
         rows.sort(key=lambda row: int(row.remote_id))
-    paged = pager(html, "processoDocumentoGridList")
+    paged = pager(html, grid)
     complete = not unreadable and paged.scroller is None and (paged.total is None or paged.total == len(rows))
     return Listing(tuple(rows), complete)
 
@@ -442,6 +453,35 @@ class PendingRow:
     summary: str
     row: Any  # the parsed <tr>, for its actions
 
+    def matches_class(self, judicial_class: str) -> bool:
+        code_suffix = r"\s*\(\d+\)$"
+        # The incidental list can prefix the class with its acronym and omit its code.
+        title = re.sub(code_suffix, "", judicial_class)
+        labels = [re.sub(r"^[A-Za-z][A-Za-z0-9]{1,23}\s+-\s+", "", text(node)) for node in self.row.select("td b")]
+        return (
+            sum(same_name(label, judicial_class if re.search(code_suffix, label) else title) for label in labels) == 1
+        )
+
+    def matches_creation(self, judicial_class: str, created_on: date) -> bool:
+        if len(self.row.select("td b")) != 1 or not self.matches_class(judicial_class):
+            return False
+        dates = set()
+        for cell in self.row.find_all("td", recursive=False):
+            value = text(cell)
+            field = cell.get("data-label") or ""
+            if not field:
+                field, _, value = value.partition(":")
+            if normalized(field) not in {"data de criacao", "criado em", "data de cadastro", "cadastrado em"}:
+                continue
+            timestamp = cell.find("time", attrs={"datetime": True})
+            if timestamp is not None:
+                value = str(timestamp["datetime"])
+            value = value.strip()
+            match = re.fullmatch(r"(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2})?)?", value)
+            if match is not None:
+                dates.add(match[1])
+        return bool(dates) and dates <= {created_on.isoformat(), created_on.strftime("%d/%m/%Y")}
+
 
 @dataclass(frozen=True)
 class PendingPage:
@@ -449,10 +489,14 @@ class PendingPage:
     unreadable: int  # data rows whose link, ID or parties could not be told apart
     slider: Slider | None  # None: the results fit one page
     grid: bool  # the grid itself was rendered (with no rows: positive evidence of an empty page)
-    incident_rows: int = 0  # incident drafts occupy the same grid, but have a different editor
+    incidents: tuple[PendingRow, ...] = ()
+
+    @property
+    def incident_rows(self) -> int:
+        return len(self.incidents)
 
 
-def pending_page(html: str, update_path: str) -> PendingPage:
+def pending_page(html: str, update_path: str, *, read_parties: bool = True) -> PendingPage:
     """Each row of the Não Protocolados grid and what could not be read.
 
     TRF5 1G (captured 12/2026): the columns are actions (open link and Remover), a checkbox, the process (class in
@@ -464,22 +508,22 @@ def pending_page(html: str, update_path: str) -> PendingPage:
     table = soup.find(id="consultaProcessoNaoProtocoladoGridList")
     if table is None:
         raise RuntimeError("PJe did not render the unfiled-process results")
-    found, unreadable, incidents = [], 0, 0
-    incident_path = update_path.removesuffix("update.seam") + "CadastroProcessoIncidente/listView.seam"
+    found, incidents, unreadable = [], [], 0
+    incident_path = update_path.removesuffix("update.seam") + INCIDENT_EDITOR
     for row in data_rows(table):
-        parsed = _pending_row(row, update_path)
+        parsed = _pending_row(row, update_path, read_parties=read_parties)
         if parsed is not None:
             found.append(parsed)
-        elif _pending_row(row, incident_path) is not None:
-            incidents += 1
+        elif (incident := _pending_row(row, incident_path, read_parties=read_parties)) is not None:
+            incidents.append(incident)
         else:
             unreadable += 1
     return PendingPage(
-        tuple(found), unreadable, page_slider(html, "consultaProcessoNaoProtocoladoGridList"), True, incidents
+        tuple(found), unreadable, page_slider(html, "consultaProcessoNaoProtocoladoGridList"), True, tuple(incidents)
     )
 
 
-def _pending_row(row: Any, update_path: str) -> PendingRow | None:
+def _pending_row(row: Any, update_path: str, *, read_parties: bool = True) -> PendingRow | None:
     links = [link for link in row.find_all("a", href=True) if urlsplit(cast(str, link["href"])).path == update_path]
     if len(links) != 1:
         return None
@@ -487,6 +531,8 @@ def _pending_row(row: Any, update_path: str) -> PendingRow | None:
     ids, others, tokens = query.get("idProcesso", []), query.get("id", []), query.get("ca", [])
     if len(ids) != 1 or not ids[0].isdigit() or others not in ([], ids) or len(tokens) != 1 or not tokens[0]:
         return None
+    if not read_parties:
+        return PendingRow(ids[0], cast(str, links[0]["href"]), "", "", "", row)
     poles = [
         node
         for node in row.find_all(["div", "span", "td"])

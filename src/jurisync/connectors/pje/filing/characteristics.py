@@ -17,6 +17,7 @@ from jurisync.connectors.pje.filing.plan import Characteristics
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 
 FORM = "formAdicionarCaracteristicasProcesso"
+INCIDENTAL_FORM = "caracteristicaProcessoForm"
 TAB = "processoPrioridadeProcesso"
 
 
@@ -87,8 +88,8 @@ class CharacteristicsStep:
         """What the draft holds now, and whether each simple field of ``flags`` shows its asked value. A read."""
         html = html if html is not None else self.panel(draft)
         legal_aid, injunction, claim = self._names(html)
-        saved = jsf.form_fields(html, FORM)
-        labels = priority_labels(html)
+        saved = jsf.form_fields(html, INCIDENTAL_FORM if draft.incidental else FORM)
+        labels = priority_labels(html, incidental=draft.incidental)
         pages = {TAB: html}
         shown = []
         for field_id, value in flags:
@@ -119,7 +120,7 @@ class CharacteristicsStep:
             str(wanted.injunction).lower(),
             wanted.claim_value,
         ):
-            fields = jsf.form_fields(html, FORM)
+            fields = jsf.form_fields(html, INCIDENTAL_FORM if draft.incidental else FORM)
             fields.update(
                 {
                     legal_aid: str(wanted.legal_aid).lower(),
@@ -148,9 +149,10 @@ class CharacteristicsStep:
             selector, value, shown = jsf.select_option(soup, self.PRIORITY_CONTROL, label)
             if shown != label:
                 raise Inconclusive("PJe changed the priority options during preparation")
-            fields = jsf.form_fields(html, "formAddPrioridadeProcesso")
+            form = "processoPrioridadeProcessoForm" if draft.incidental else "formAddPrioridadeProcesso"
+            fields = jsf.form_fields(html, form)
             fields[str(selector["name"])] = value
-            save_priority = jsf.field(soup, "formAddPrioridadeProcesso:save")
+            save_priority = jsf.field(soup, f"{form}:save")
             t.submit(t.update_url, fields, selector, read=True)
             t.submit(t.update_url, fields, save_priority, read=False)
             html = self.panel(draft)

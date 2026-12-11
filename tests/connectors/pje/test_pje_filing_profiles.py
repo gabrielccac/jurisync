@@ -9,6 +9,7 @@ import datetime
 import hashlib
 import io
 import json
+import re
 import sys
 from contextlib import contextmanager
 from dataclasses import replace
@@ -162,10 +163,10 @@ def test_a_portal_without_a_profile_fails_closed(key):
         profile_for(key)
 
 
-def test_grid_only_pagination_requires_a_filtered_view_and_the_expected_ajax_update():
-    transport = PjeTransport(TRF5, None)
-    profile = replace(TRF5_1G, pending_grid_only_pagination=True)
-    step = PendingStep(transport, profile=profile)
+@pytest.mark.parametrize("portal", ["tjba-1g", "trf1-1g"])
+def test_grid_only_pagination_requires_a_filtered_view_and_the_expected_ajax_update(portal):
+    transport = PjeTransport(portals.pje(portal), None)
+    step = PendingStep(transport)
     html = (
         '<meta name="Ajax-Response" content="true">'
         '<meta name="Ajax-Update-Ids" content="consultaProcessoNaoProtocoladoGrid">'
@@ -494,16 +495,23 @@ def test_the_reread_uses_the_profiles_combos(artifacts):
     assert set(adapter._classification_labels(plan)) == {"area", "jurisdiction", "judicial_class"}
 
 
-def test_reference_is_posted_only_with_incluir_and_checked_in_dados_iniciais():
-    reference = "0000001-00.2026.8.05.0001"
-    input_name = "processoTrfForm:processoReferenciaInput"
-    reference_html = f'<label for="ref">Processo referência *</label><input id="ref" name="{input_name}">'
-    initial = """<form id="processoTrfForm">
+@pytest.mark.parametrize(
+    ("portal", "class_label", "reference", "required"),
+    [
+        ("tjba-2g", "Agravo", "0000001-00.2026.8.05.0001", True),
+        ("trf1-1g", "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA (12078)", "0000001-00.2026.4.01.0001", False),
+    ],
+)
+def test_reference_is_posted_only_with_incluir_and_checked_in_dados_iniciais(portal, class_label, reference, required):
+    input_name = "processoTrfForm:classeJudicial:processoReferenciaInputDecoration:processoReferenciaInput"
+    label = "Processo referência *" if required else "Processo referência"
+    reference_html = f'<label for="ref">{label}</label><input id="ref" name="{input_name}">'
+    initial = f"""<form id="processoTrfForm">
       <select name="processoTrfForm:areaDireitoCombo"><option value="1">Área</option></select>
       <select name="processoTrfForm:jurisdicaoCombo"><option value="2">Tribunal</option></select>
-      <select name="processoTrfForm:classeJudicialCombo"><option value="3">Agravo</option></select>
+      <select name="processoTrfForm:classeJudicialCombo"><option value="3">{class_label}</option></select>
       <input name="processoTrfForm:incluiProcessoButton"></form>"""
-    transport = mock.Mock(fresh=True, touched_draft=False, born_of=None, read_only=False, portal=TRF5)
+    transport = mock.Mock(fresh=True, touched_draft=False, born_of=None, read_only=False, portal=portals.pje(portal))
     transport.get.return_value = initial
     responses = iter([initial, initial, reference_html] * 2)
     posts = []
@@ -513,14 +521,15 @@ def test_reference_is_posted_only_with_incluir_and_checked_in_dados_iniciais():
         return next(responses)
 
     transport.submit.side_effect = submit
-    profile = replace(TRF5_1G, reference_control="processoReferenciaInput")
+    profile = profile_for(portal)
     step = ClassificationStep(transport, profile=profile)
-    classification = Classification(area="Área", jurisdiction="Tribunal", judicial_class="Agravo")
+    classification = Classification(area="Área", jurisdiction="Tribunal", judicial_class=class_label)
     reserve, bind = mock.Mock(), mock.Mock()
-    with pytest.raises(InputError, match="exige o CNJ"):
-        step.create(classification, reserve=reserve, bind=bind)
-    reserve.assert_not_called()
-    transport.incluir.assert_not_called()
+    if required:
+        with pytest.raises(InputError, match="exige o CNJ"):
+            step.create(classification, reserve=reserve, bind=bind)
+        reserve.assert_not_called()
+        transport.incluir.assert_not_called()
 
     classification = classification.model_copy(update={"reference_process": reference})
     step.create(classification, reserve=reserve, bind=bind)
@@ -529,7 +538,7 @@ def test_reference_is_posted_only_with_incluir_and_checked_in_dados_iniciais():
     assert step.selected["reference_process"] == reference
 
     saved = initial.replace("<option value=", "<option selected value=")
-    saved_ref = f'<input name="formProcessoTrf:{profile.reference_control}" value="00000010020268050001">'
+    saved_ref = f'<input name="formProcessoTrf:{profile.reference_control}" value="{re.sub(r"\D", "", reference)}">'
     assert remote_classification(saved + saved_ref, reference_control=profile.reference_control) == step.selected
     assert remote_classification(saved + saved_ref * 2, reference_control=profile.reference_control) is None
 

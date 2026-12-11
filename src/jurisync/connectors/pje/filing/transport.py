@@ -28,7 +28,13 @@ from curl_cffi.const import CurlHttpVersion
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.auth.record import login_record
 from jurisync.connectors.pje.filing import diagnostics
-from jurisync.connectors.pje.filing.parsing import associated_codes, draft_identity, remote_classification
+from jurisync.connectors.pje.filing.parsing import (
+    INCIDENT_EDITOR,
+    associated_codes,
+    draft_identity,
+    normalized,
+    remote_classification,
+)
 from jurisync.connectors.pje.filing.retry import is_transient, retrying
 from jurisync.core.http import UnsafeUrlError, require_url
 from jurisync.core.jsf import response_html
@@ -50,6 +56,10 @@ class ReadOnlyViolation(RuntimeError):
 
 class Inconclusive(RuntimeError):
     """PJe showed only part of a list (a paged or partial grid): an absence there proves nothing."""
+
+
+class IncidentalReferenceRequired(RuntimeError):
+    """The Novo processo form refused a reference from this installation."""
 
 
 # Set on every session a transport ran on: such a session is never offered as a new login again.
@@ -84,6 +94,10 @@ class DraftRef:
     url: str = field(repr=False)  # carries the portal's ca token: never in a repr or a log
     issued: bool = False  # the portal itself gave this link (Incluir's answer, a Não Protocolados row)
 
+    @property
+    def incidental(self) -> bool:
+        return urlsplit(self.url).path.endswith(f"/{INCIDENT_EDITOR}")
+
 
 def has_draft_flow(portal: Portal) -> bool:
     """Whether the draft flow (JSF ``Processo/cadastrar.seam``) exists on this portal."""
@@ -114,12 +128,17 @@ class PjeTransport:
         self.session = session
         self.sleep = sleep
         self.register_url = portal.url("Processo/cadastrar.seam")
-        self.update_url = portal.url("Processo/update.seam")
+        self.regular_update_url = self.update_url = portal.url("Processo/update.seam")
+        self.incidental_url = portal.url(f"Processo/{INCIDENT_EDITOR}")
         self.pending_url = portal.url("Processo/ConsultaProcessoNaoProtocolado/listView.seam")
         self.upload_url = portal.url("seam/resource/upload")
         self._paths = {urlsplit(url).path for url in (self.register_url, self.update_url, self.pending_url)}
         # Writes on these paths change a draft: they need the bound draft open.
         self._draft_paths = {urlsplit(self.update_url).path, urlsplit(self.upload_url).path}
+        if portal.key == "trf1-1g":
+            incidental_path = urlsplit(self.incidental_url).path
+            self._paths.add(incidental_path)
+            self._draft_paths.add(incidental_path)
         self.state: str | None = None
         self.answer_state: str | None = None
         self.referer: str | None = None
@@ -131,6 +150,8 @@ class PjeTransport:
         self.reuse_draft_view = False
         self.fresh = fresh
         self.touched_draft = False  # a draft page or Não Protocolados was requested in this conversation
+        self.visited_editor = False
+        self.incidental_include_sent = False
         self.born_of: str | None = None  # the draft Incluir created in this conversation, if it did
         self.redirect_target: str | None = None  # Incluir's checked redirect target
 
@@ -149,13 +170,14 @@ class PjeTransport:
 
     def draft_ref(self, url: str, expected_id: str | None = None, *, issued: bool = False) -> DraftRef:
         """A validated draft URL: ``update.seam`` of this portal with exactly one numeric ``idProcesso``."""
-        absolute = urljoin(self.update_url, url)
+        absolute = urljoin(self.regular_update_url, url)
         self.check_url(absolute)
         parts = urlsplit(absolute)
         ids = parse_qs(parts.query).get("idProcesso", [])
-        if parts.path != urlsplit(self.update_url).path or len(ids) != 1 or not ids[0].isdigit():
+        editor_paths = {urlsplit(self.regular_update_url).path, urlsplit(self.incidental_url).path}
+        if parts.path not in editor_paths or len(ids) != 1 or not ids[0].isascii() or not ids[0].isdecimal():
             raise DraftMismatch("PJe did not link a draft page with one numeric ID")
-        if expected_id is not None and ids[0] != expected_id:
+        if parse_qs(parts.query).get("id", ids) != ids or expected_id is not None and ids[0] != expected_id:
             raise DraftMismatch("The draft page is not the draft bound to this filing")
         return DraftRef(ids[0], absolute, issued)
 
@@ -208,10 +230,9 @@ class PjeTransport:
                     raise RuntimeError("PJe redirected the draft action to an error page")
             if header_target != meta_target:
                 raise RuntimeError("PJe named two different pages for the new draft")
-            ref = self.draft_ref(header_target)
-            if parse_qs(urlsplit(header_target).query).get("id", [ref.id]) != [ref.id]:
-                raise DraftMismatch("PJe linked a draft page whose ids disagree")
-            self.redirect_target = header_target
+            if not self._incidental_redirect_without_id(url, header_target):
+                self.draft_ref(header_target)
+                self.redirect_target = header_target
         else:
             jsf.check_page(response, url, "PJe draft page")
         if any(marker in html.lower() for marker in jsf.LOGIN_MARKERS):
@@ -229,6 +250,14 @@ class PjeTransport:
         self.answer_state = jsf.latest_state(html, None)  # this answer's own ViewState, None when it carried none
         self.state = self.answer_state or self.state
         return html
+
+    def _incidental_redirect_without_id(self, url: str, target: str) -> bool:
+        if url != self.incidental_url:
+            return False
+        parts = urlsplit(self.check_url(target))
+        return parts.path == urlsplit(url).path and not {"idProcesso", "id"}.intersection(
+            parse_qs(parts.query, keep_blank_values=True)
+        )
 
     def get(self, url: str) -> str:
         """Open a page (a read, repeated after a transient failure). The page's ViewState starts a new conversation."""
@@ -250,11 +279,12 @@ class PjeTransport:
 
     def deletion_link_status(
         self, url: str, *, shell_keeps_subjects: bool = False
-    ) -> Literal["error_page", "missing_editor", "unconfirmed"]:
-        """Read the draft's own link once. A live page that shows no trace of the draft (``missing_editor``) needs
-        separate confirmation. TRF1 1G (live runs, 12/2026) answers a removed draft's link with an empty editor
-        shell: its tabs render, but no form, link, input or visible text carries the draft's number. In TRF1 2G,
-        that shell can still render the subject grid while the classification form is gone."""
+    ) -> Literal["error_page", "present", "inconclusive"]:
+        """Read the draft's own link once. An empty editor or unusable response needs separate confirmation.
+
+        A draft number, a populated classification or a populated subject grid is evidence against deletion.
+        In TRF1 2G the empty shell can still render the subject grid while the classification form is gone.
+        """
         draft = self.draft_ref(url)
         self._touch(url)
         self.requests += 1
@@ -264,14 +294,14 @@ class PjeTransport:
         if 300 <= response.status_code < 400:
             if jsf.LOGIN_LOCATION.search(location):
                 raise SessionExpired("PJe sent the draft link to the login page")
-            return "error_page" if self._error_target(urljoin(url, location)) else "unconfirmed"
+            return "error_page" if self._error_target(urljoin(url, location)) else "inconclusive"
         if response.status_code != 200:
-            return "unconfirmed"
+            return "inconclusive"
         html = response_html(response)
         if any(marker in html.lower() for marker in jsf.LOGIN_MARKERS):
             raise SessionExpired("PJe answered the draft link with the login page")
         soup = BeautifulSoup(html, "html.parser")
-        update_path = urlsplit(self.update_url).path
+        update_path = urlsplit(draft.url).path
         editor = soup.select_one(
             '[id$="tabPanel:_form"], [id$="form_shifted"], [id$="assunto_shifted"], [id$="tabPartes_shifted"], '
             '[id$="processoPrioridadeProcesso_shifted"], [id$="novoAnexo_shifted"], [id$="informativo_shifted"], '
@@ -281,26 +311,16 @@ class PjeTransport:
         if draft.id in draft_identity(html, update_path) or re.search(
             rf"(?<!\d){re.escape(draft.id)}(?!\d)", soup.get_text(" ")
         ):
-            return "unconfirmed"
+            return "present"
         meta = soup.find("meta", attrs={"name": "Location"})
         if meta is not None and self._error_target(urljoin(url, str(meta.get("content", "")))):
             return "error_page"
-        if (
-            location
-            or meta is not None
-            or soup.select_one('meta[http-equiv="refresh" i]') is not None
-            or str(headers.get("Ajax-Response", "")).lower() == "redirect"
-            or not jsf.same_endpoint(response.url, url)
-            or soup.body is None
-        ):
-            return "unconfirmed"
         if editor is not None:
             if remote_classification(html) is not None:
-                return "unconfirmed"
+                return "present"
             if _subject_codes(html) and (not shell_keeps_subjects or soup.find("form", id="formProcessoTrf")):
-                return "unconfirmed"
-            # The profile still requires a complete author search in this separate session.
-        return "missing_editor"
+                return "present"
+        return "inconclusive"
 
     def open_draft(self, draft: DraftRef) -> str:
         """GET the draft page and take it as open only with evidence that it is that draft.
@@ -311,9 +331,9 @@ class PjeTransport:
         that names another one is a mismatch; one opened by a built URL without any evidence is inconclusive, and in
         both cases nothing can be written.
         """
-        self.draft_ref(draft.url, draft.id)
+        ref = self.draft_ref(draft.url, draft.id)
         html = self.get(draft.url)
-        shown = draft_identity(html, urlsplit(self.update_url).path)
+        shown = draft_identity(html, urlsplit(ref.url).path)
         if shown and shown != {draft.id}:
             raise DraftMismatch("The page PJe opened shows another draft")
         if not shown and not draft.issued and draft.id != self.born_of:
@@ -321,6 +341,7 @@ class PjeTransport:
             # nothing else selected, says which draft is on screen.
             raise Inconclusive("PJe opened a draft page that does not prove which draft it is")
         self.opened = draft.id
+        self.update_url = self.incidental_url if ref.incidental else self.regular_update_url
         return html
 
     def _guard(self, url: str, read: bool, *, upload: bool = False) -> None:
@@ -329,10 +350,24 @@ class PjeTransport:
             return
         if self.read_only:
             raise ReadOnlyViolation("A write was attempted during a read-only verification")
-        if urlsplit(url).path in self._draft_paths and (self.bound is None or self.opened != self.bound):
+        path = urlsplit(url).path
+        if path not in self._draft_paths:
+            return
+        if (
+            url == self.incidental_url
+            and self.incidental_include_sent
+            and self.bound is None
+            and not self.visited_editor
+        ):
+            return
+        if self.bound is None or self.opened != self.bound:
             raise DraftMismatch("The open draft is not the draft bound to this filing")
+        if path not in {urlsplit(self.update_url).path, urlsplit(self.upload_url).path}:
+            raise DraftMismatch("The write does not target the editor of the bound draft")
 
     def _touch(self, url: str) -> None:
+        if urlsplit(url).path in self._draft_paths and url != self.incidental_url:
+            self.visited_editor = True
         if urlsplit(url).path != urlsplit(self.register_url).path:
             self.touched_draft = True
 
@@ -343,11 +378,44 @@ class PjeTransport:
         if not self.fresh or self.touched_draft or self.born_of is not None:
             raise RuntimeError("Incluir needs a new session in which no draft was selected")
         self.redirect_target = None
-        self.ajax(self.register_url, fields, "_viewRoot", {}, read=False, redirect=True)
+        html = self.ajax(self.register_url, fields, "_viewRoot", {}, read=False, redirect=True)
         if not self.redirect_target:
+            if self.portal.key == "trf1-1g" and any(name.endswith(":processoReferenciaInput") for name in fields):
+                soup = BeautifulSoup(html, "html.parser")
+                if soup.find("form", id="processoTrfForm") is not None and re.search(
+                    r"\bo campo processo de referencia nao (?:\w+ ){2}um processo cadastrado \w+ nesta mesma\b",
+                    normalized(soup.get_text(" ", strip=True)),
+                ):
+                    raise IncidentalReferenceRequired
             raise RuntimeError("PJe did not return a new draft URL after Incluir")
         tokens = parse_qs(urlsplit(self.redirect_target).query).get("ca", [])
         draft = self.draft_ref(self.redirect_target, issued=len(tokens) == 1 and bool(tokens[0].strip()))
+        self.born_of = draft.id
+        return draft
+
+    def incluir_incidental(self, fields: Mapping[str, str]) -> DraftRef | None:
+        if (
+            not self.fresh
+            or self.visited_editor
+            or self.bound is not None
+            or self.born_of is not None
+            or self.incidental_include_sent
+            or self.referer != self.incidental_url
+        ):
+            raise RuntimeError("Incluir incidental needs a fresh conversation at the creation form")
+        self.incidental_include_sent = True
+        self.redirect_target = None
+        try:
+            self.ajax(
+                self.incidental_url, fields, "form0Region", {"form0:save": "form0:save"}, read=False, redirect=True
+            )
+        finally:
+            self.visited_editor = True
+        if not self.redirect_target:
+            return None
+        draft = self.draft_ref(self.redirect_target)
+        if not draft.incidental:
+            raise DraftMismatch("PJe linked a regular draft after Incluir incidental")
         self.born_of = draft.id
         return draft
 
@@ -407,9 +475,14 @@ class PjeTransport:
 
     def open_tab(self, draft: DraftRef, tab: str, *, fresh_view: bool = False) -> str:
         """Read a tab; a verified open editor may switch tabs with its current ViewState."""
+        if draft.incidental:
+            tab = {"assunto": "assuntoTab", "form": "formTab", "informativo": "processoTab"}.get(tab, tab)
 
         def read_tab() -> str:
-            return self.ajax(self.update_url, {}, "_viewRoot", {tab: tab, "ajaxSingle": tab}, read=True)
+            action = {tab: tab}
+            if not draft.incidental:
+                action["ajaxSingle"] = tab
+            return self.ajax(self.update_url, {}, "_viewRoot", action, read=True)
 
         if (
             self.reuse_draft_view

@@ -4,7 +4,24 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from jurisync import portals
+from jurisync.connectors.pje import kz
 from jurisync.connectors.pje.auth import certificate as cert_login
+from jurisync.core.errors import describe
+from jurisync.core.session_pool import LoginFailed, LoginRejected
+
+TST_LOCAL_HTML = """
+<button id="btnCertificadoPJeOffice"
+    onclick="habilitaBotaoCertificado(false); PJeOffice.logar('desafio-ficticio', onSucessoLogin)">Certificado Digital</button>
+<script>
+    var CONVERSATION_ID = '12345';
+    var URL_LOGIN_CID = "/logarSC.seam?cid=" + CONVERSATION_ID;
+</script>
+"""
+
+
+def page(url: str, text: str = "", status: int = 200, *, location: str = "") -> SimpleNamespace:
+    return SimpleNamespace(url=url, text=text, status_code=status, headers={"Location": location} if location else {})
 
 
 class CertificateLoginChecks(unittest.TestCase):
@@ -109,6 +126,125 @@ class CertificateLoginChecks(unittest.TestCase):
         self.assertIs(cert_login._follow(session, redirect), final)
         called_url = session.get.call_args.args[0]
         self.assertTrue(called_url.startswith("https://pje.trt7.jus.br/pjekz/"))
+
+    def test_missing_tst_certificate_challenge_names_the_sso_http_status(self):
+        config = portals.pje("tst")
+        session = Mock()
+        session.get.side_effect = [
+            SimpleNamespace(status_code=200, url=config.login_url, text="<html></html>", headers={}),
+            SimpleNamespace(status_code=404, url=config.url("authenticateSSO.seam"), text="erro fictício", headers={}),
+        ]
+        signer = Mock()
+        with self.assertRaisesRegex(cert_login.CertificateChallengeMissing, "HTTP 404") as caught:
+            cert_login._login(session, config, None, signer)
+        problem = describe(caught.exception)
+        assert problem is not None
+        self.assertEqual(problem.code, "portal_error")
+        self.assertIn("desafio do certificado", problem.message)
+        self.assertNotIn("erro fictício", problem.message)
+        self.assertEqual(session.get.call_count, 2)
+        session.post.assert_not_called()
+        signer.sign.assert_not_called()
+
+    def test_tst_uses_its_certificate_button_and_checks_the_kz_session(self):
+        config = portals.pje("tst")
+        session, signer = Mock(), Mock()
+        panel = f"https://{config.host}/pjekz/"
+        session.get.side_effect = [
+            page(config.login_url, TST_LOCAL_HTML),
+            page(panel.rstrip("/"), status=301, location="/pjekz/"),
+            page(panel),
+        ]
+        session.post.return_value = page(config.url("logarSC.seam"), status=302, location="/pjekz")
+        signer.sign.return_value = b"sig"
+        signer.pkipath64.return_value = "CHAIN"
+
+        with patch.object(kz, "is_authenticated", return_value=True) as authenticated:
+            self.assertIs(cert_login._login(session, config, None, signer), session)
+
+        signer.sign.assert_called_once_with("desafio-ficticio")
+        session.post.assert_called_once()
+        self.assertEqual(session.post.call_args.args[0], config.url("logarSC.seam?cid=12345"))
+        self.assertEqual(session.post.call_args.kwargs["data"], {"assinatura": "c2ln", "cadeiaCertificado": "CHAIN"})
+        self.assertEqual(
+            [call.args[0] for call in session.get.call_args_list], [config.login_url, panel.rstrip("/"), panel]
+        )
+        authenticated.assert_called_once_with(session, config.key)
+
+    def test_tst_refused_certificate_stops_without_fallback_or_response_body(self):
+        config = portals.pje("tst")
+        session, signer = Mock(), Mock()
+        session.get.return_value = page(config.login_url, TST_LOCAL_HTML)
+        session.post.return_value = page(config.url("logarSC.seam"), "Erro: detalhe fictício")
+        signer.sign.return_value = b"sig"
+
+        with self.assertRaises(LoginRejected) as caught:
+            cert_login._login(session, config, None, signer)
+
+        self.assertEqual(caught.exception.reason, "certificate_refused")
+        self.assertNotIn("detalhe fictício", str(caught.exception))
+        session.get.assert_called_once()
+        session.post.assert_called_once()
+
+    def test_tst_local_captcha_requires_the_holder(self):
+        config = portals.pje("tst")
+        session, signer = Mock(), Mock()
+        session.get.return_value = page(config.login_url, TST_LOCAL_HTML + '<div class="g-recaptcha"></div>')
+
+        with self.assertRaisesRegex(cert_login.PortalError, "CAPTCHA"):
+            cert_login._login(session, config, None, signer)
+
+        signer.sign.assert_not_called()
+        session.post.assert_not_called()
+
+    def test_trt5_keeps_the_pdpj_certificate_flow(self):
+        config = portals.pje("trt5-1g")
+        entry = config.url("authenticateSSO.seam")
+        sso_url = "https://sso.cloud.pje.jus.br/auth/realms/pje/protocol/openid-connect/auth"
+        action = "https://sso.cloud.pje.jus.br/auth/realms/pje/login-actions/authenticate"
+        button = '<button id="btnSsoPdpj" onclick="onLoginSSO()">PDPJ</button>'
+        sso_page = page(
+            sso_url,
+            f"""<form id="kc-form-login" action="{action}"></form>
+            <button onclick="autenticar('id-ficticio', 'desafio-sso-ficticio')">Certificado</button>""",
+        )
+        session, signer = Mock(), Mock()
+        session.get.side_effect = [
+            page(config.login_url, TST_LOCAL_HTML + button),
+            page(entry, status=302, location=sso_url),
+            sso_page,
+        ]
+        session.post.side_effect = [
+            page(cert_login.native_signer.SSO_CALLBACK),
+            page(f"https://{config.host}/pjekz/", "Painel do advogado"),
+        ]
+        signer.sign.return_value = b"sig"
+
+        self.assertIs(cert_login._login(session, config, None, signer), session)
+
+        self.assertEqual([call.args[0] for call in session.get.call_args_list], [config.login_url, entry, sso_url])
+        self.assertEqual(
+            [call.args[0] for call in session.post.call_args_list], [cert_login.native_signer.SSO_CALLBACK, action]
+        )
+        signer.sign.assert_called_once_with("desafio-sso-ficticio")
+
+    def test_trt1_rate_limit_stops_before_the_sso_or_certificate(self):
+        for key in ("trt1-1g", "trt1-2g"):
+            with self.subTest(key=key):
+                config = portals.pje(key)
+                session, signer = Mock(), Mock()
+                session.get.return_value = page(config.login_url, "<title>Muitas Requisições</title>", 430)
+
+                with self.assertRaisesRegex(LoginFailed, "HTTP 430") as caught:
+                    cert_login._login(session, config, None, signer)
+
+                problem = describe(caught.exception)
+                assert problem is not None
+                self.assertEqual(problem.code, "portal_unavailable")
+                self.assertTrue(problem.retryable)
+                session.get.assert_called_once()
+                session.post.assert_not_called()
+                signer.sign.assert_not_called()
 
     def test_legacy_challenge_extraction(self):
         html = (

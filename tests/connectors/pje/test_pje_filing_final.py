@@ -102,15 +102,22 @@ def test_trf1_confirms_deletion_with_an_editorless_link_and_a_second_search():
     assert original.filter == proof.filter == ("", masked_cpf(AUTHOR_CPF))
 
 
-def test_trf1_confirms_deletion_when_the_link_shows_an_empty_editor_and_a_second_search_lacks_it(artifacts):
-    """TRF1 1G (live runs, 12/2026): the removed draft's link renders the editor's tabs without the draft's number."""
+@pytest.mark.parametrize("editor_status", [200, 404])
+def test_trf1_confirms_deletion_by_a_second_search_when_the_link_lacks_evidence(artifacts, editor_status):
     portal = "trf1-1g"
     server = make_server(portals.pje(portal))
     [draft] = listed_drafts(server, 1)
 
     def fresh(_):
         proof = server.session()
-        proof._draft_page = lambda: '<div id="tabPanel:_form"><table id="tabPartes_shifted"></table></div>'
+        original_get = proof.get
+
+        def get(url, **kwargs):
+            if url.startswith(portals.pje(portal).url("Processo/update.seam")):
+                return proof._reply(url, '<div id="tabPanel:_form"></div>', status=editor_status)
+            return original_get(url, **kwargs)
+
+        proof.get = get
         return nullcontext(proof)
 
     adapter = PjeFilingAdapter(
@@ -122,7 +129,8 @@ def test_trf1_confirms_deletion_when_the_link_shows_an_empty_editor_and_a_second
     )
     adapter.delete(draft.id, name=AUTHOR, cpf=AUTHOR_CPF)
     assert server.removed == [draft.id]
-    assert len(server.sessions) == 2
+    _, proof = server.sessions
+    assert proof.filter == ("", masked_cpf(AUTHOR_CPF))
 
 
 def test_trf5_still_requires_an_error_page_after_a_complete_search(server, artifacts, caplog):
@@ -453,6 +461,7 @@ def test_status_without_a_manifest_reports_the_documents_area_as_inconclusive():
         listed="verified",
         status="verified",
         match=None,
+        origin=None,
         areas={
             "listed": "verified",
             "classification": "verified",
