@@ -161,12 +161,15 @@ class Pending:
 
 
 class DraftSession:
-    def __init__(self, profile: FilingProfile, session: Session, panel_html: str, panel_url: str) -> None:
+    def __init__(
+        self, profile: FilingProfile, session: Session, panel_html: str, panel_url: str, *, read_only: bool = False
+    ) -> None:
         self.profile = profile
         self.session = session
         self.panel_url = panel_url
         self.host: str = portals.eproc(profile.portal).host
         self.panel = BeautifulSoup(panel_html, "html.parser")
+        self.read_only = read_only
         self.page: Page | None = None
         self._staged: tuple[str, ...] = ()
 
@@ -191,6 +194,22 @@ class DraftSession:
         multipart: CurlMime | None = None,
         encoding: str = "latin-1",
     ) -> Response:
+        if self.read_only and (
+            method != "GET"
+            or action
+            not in {
+                self.profile.pending,
+                self.profile.reopen,
+                self.profile.entry,
+                self.profile.subjects,
+                self.profile.authors,
+                self.profile.defendants,
+                self.profile.documents,
+            }
+            or data is not None
+            or multipart is not None
+        ):
+            raise ValueError("A leitura de iniciais pendentes no Eproc só aceita a listagem e a abertura por GET.")
         try:
             return client.send(
                 self.session,
@@ -479,15 +498,19 @@ class DraftSession:
             raise PortalUnavailable("O Eproc apresentou anexos sem identificação única.")
         return ids
 
-    def _pending(self) -> tuple[Page, dict[str, Pending]]:
+    def _pending_page(self) -> tuple[Page, list[Tag], bool]:
         p = self.profile
         page = self._get(self._menu(p.pending), p.pending)
         form = _node(page.soup, p.pending_form)
         parsed = listas.parse_header_table(str(page.soup), p.pending_form)
         rows = form.select("table.infraTable tr.infraTrClara, table.infraTable tr.infraTrEscura")
         pages = form.select(":is(#selInfraPaginacaoSuperior, #selInfraPaginacaoInferior) option:nth-of-type(2)")
-        if pages or parsed is None or parsed["total"] != len(rows) or parsed["mismatched"]:
-            raise PortalUnavailable("O Eproc não apresentou a lista completa de iniciais pendentes.")
+        if parsed is None or parsed["mismatched"]:
+            raise PortalUnavailable("O Eproc não apresentou uma lista legível de iniciais pendentes.")
+        return page, rows, not pages and parsed["total"] == len(rows)
+
+    def _pending_links(self, page: Page, rows: list[Tag]) -> dict[str, Pending]:
+        p = self.profile
         drafts = {}
         for row in rows:
             links = [str(a["href"]) for a in row.select("a[href]") if _action(str(a["href"])) == p.reopen]
@@ -499,7 +522,17 @@ class DraftSession:
                 raise PortalUnavailable("O Eproc retornou uma identificação ambígua na lista de pendências.")
             client.require_route(link, {p.reopen}, portal=p.portal)
             drafts[ident] = Pending(link, row)
-        return page, drafts
+        return drafts
+
+    def _pending(self) -> tuple[Page, dict[str, Pending]]:
+        page, rows, complete = self._pending_page()
+        if not complete:
+            raise PortalUnavailable("O Eproc não apresentou a lista completa de iniciais pendentes.")
+        return page, self._pending_links(page, rows)
+
+    def pending_sample(self, limit: int) -> tuple[tuple[Pending, ...], bool]:
+        page, rows, complete = self._pending_page()
+        return tuple(self._pending_links(page, rows[:limit]).values()), complete and len(rows) <= limit
 
     def save(self, plan: DraftPlan, reserve: Callable[[], None]) -> str:
         p = self.profile
@@ -568,13 +601,27 @@ class DraftSession:
             raise FilingNeedsHuman("Os anexos não identificam a inicial gravada nesta tentativa.")
         return ident
 
-    def _inspect(self, pending: Pending, plan: DraftPlan) -> Page:
+    def open_pending(self, pending: Pending) -> Page:
         p = self.profile
         response = self._request("GET", pending.link, p.reopen)
         location = response.headers.get("Location")
         if response.status_code not in (302, 303) or not location:
             raise PortalUnavailable("O Eproc não abriu a inicial pendente pelo link da lista.")
-        page = self._get(urljoin(pending.link, location), p.entry)
+        return self._get(urljoin(pending.link, location), p.entry)
+
+    def pending_section(self, page: Page, action: str) -> Page | None:
+        """Follow a rendered wizard link by GET. Some installs expose the next step only in a form."""
+        p = self.profile
+        if action not in {p.subjects, p.authors, p.defendants, p.documents}:
+            raise ValueError("A etapa solicitada não é uma leitura da inicial pendente.")
+        links = {
+            urljoin(page.url, str(a["href"])) for a in page.soup.select("a[href]") if _action(str(a["href"])) == action
+        }
+        return self._get(links.pop(), action) if len(links) == 1 else None
+
+    def _inspect(self, pending: Pending, plan: DraftPlan) -> Page:
+        p = self.profile
+        page = self.open_pending(pending)
         form = _node(page.soup, p.process_form)
         for key, field in p.classification:
             option = _node(form, f"#{field} option[selected]")

@@ -82,7 +82,9 @@ def created_id(response: Any) -> str:
 class KzFilingApi:
     """One portal's REST API on an authenticated session, for the draft flow only."""
 
-    def __init__(self, session: Any, portal: str, *, timeout: float = TIMEOUT, draft_only: bool = False) -> None:
+    def __init__(
+        self, session: Any, portal: str, *, timeout: float = TIMEOUT, draft_only: bool = False, read_only: bool = False
+    ) -> None:
         self.session = session
         self.config = portals.pje(portal)
         if not self.config.kz:
@@ -90,6 +92,7 @@ class KzFilingApi:
         self.origin = f"https://{self.config.host}"
         self.timeout = timeout
         self.draft_only = draft_only
+        self.read_only = read_only
         self._user: int | None = None
         self.requests = 0
 
@@ -110,6 +113,8 @@ class KzFilingApi:
         return headers
 
     def _send(self, method: str, url: str, params: dict | None, data: str | None, timeout: float) -> Any:
+        if self.read_only and (method != "GET" or data is not None):
+            raise ValueError("A leitura de Não Protocolados no KZ aceita apenas GET sem corpo.")
         call: Callable[..., Any] = getattr(self.session, method.lower())
         self.requests += 1
         response = call(
@@ -323,10 +328,21 @@ class KzFilingApi:
 
     def pending(self, draft: str) -> list[dict]:
         """Não Protocolados rows of this draft (empty once it is removed)."""
-        params = {"pagina": "1", "tamanhoPagina": "10", "idProcesso": draft}
+        return [row for row in self.pending_page(1, 10, draft=draft) if str(row.get("id")) == str(draft)]
+
+    def pending_page(self, page: int, size: int, *, draft: str | None = None) -> list[dict]:
+        params = {"pagina": str(page), "tamanhoPagina": str(size)}
+        if draft is not None:
+            params["idProcesso"] = draft
         found = self.json("/processos/naoprotocolados", params=params, label="PJe não protocolados")
         rows = (found or {}).get("resultado") if isinstance(found, dict) else found
-        return [row for row in rows or [] if str(row.get("id")) == str(draft)]
+        if rows is None and (
+            draft is not None or found is None or isinstance(found, dict) and found.get("totalRegistros") == 0
+        ):
+            return []
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise PortalError("O PJe não apresentou a lista de Não Protocolados.")
+        return rows
 
     # -- writes (never repeated here) ----------------------------------------------------------------------------
 
