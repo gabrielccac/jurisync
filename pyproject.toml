@@ -70,6 +70,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "jurisync.core.filing" = ["assuntos_tpu.json"]
 "jurisync.connectors.djen" = ["calendars/*.json"]
+"jurisync.connectors.eproc.filing" = ["observed/*.json"]
 "jurisync.connectors.pje.filing" = ["observed/*.json"]
 "jurisync.connectors.pje.kz_filing" = ["observed/*.json"]
 

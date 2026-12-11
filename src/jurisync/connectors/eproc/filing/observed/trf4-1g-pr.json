@@ -1,0 +1,449 @@
+{
+  "portal": "trf4-1g-pr",
+  "family": "eproc",
+  "source": "Inspeção autenticada no Eproc da Justiça Federal do Paraná em 10/12/2026",
+  "write_status": "não validada",
+  "observations": [
+    "O inventário cobre os controles observados na sessão do portal. A lista inicial de classes antecede o filtro por localidade, rito e área.",
+    "A árvore e a busca de assuntos dependem do contexto da autuação. Os códigos selecionáveis são os retornados pelo Eproc.",
+    "No recorte Curitiba, rito ordinário, área cível e Procedimento Comum, o portal apresentou DPVAT (022004) como selecionável para assunto principal e Responsabilidade Civil (0220) como selecionável para assunto complementar.",
+    "O inventário ao vivo alcançou a tela de autores. O Eproc documenta a etapa Documentos com seleção de arquivo, tipo e sigilo. Os tipos disponíveis para uma inicial e o limite por PDF da instalação federal do Paraná ainda exigem conferência na tela."
+  ],
+  "fields": [
+    {
+      "id": "processo.jurisdicao",
+      "scope": "processo",
+      "label": "Localidade judicial",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Apucarana",
+        "Arapongas",
+        "Astorga - Londrina",
+        "Astorga - Maringá",
+        "Campo Mourão",
+        "Cascavel",
+        "Curitiba",
+        "Foz do Iguaçu",
+        "Francisco Beltrão",
+        "Guaíra",
+        "Guarapuava",
+        "Ibaiti - Jacarezinho",
+        "Ibaiti - Londrina",
+        "Ibaiti - Telêmaco Borba",
+        "Ivaiporã",
+        "Jacarezinho",
+        "Londrina",
+        "Maringá",
+        "Paranaguá",
+        "Paranavaí",
+        "Pato Branco",
+        "Pitanga",
+        "Ponta Grossa",
+        "Telêmaco Borba",
+        "Toledo",
+        "Umuarama",
+        "União da Vitória",
+        "Wenceslau Braz"
+      ],
+      "status": "pendente"
+    },
+    {
+      "id": "processo.rito",
+      "scope": "processo",
+      "label": "Rito do processo",
+      "kind": "choice",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao"
+      ],
+      "options": [
+        "JUIZADO ESPECIAL FEDERAL",
+        "RITO ORDINÁRIO (COMUM)"
+      ],
+      "status": "pendente"
+    },
+    {
+      "id": "processo.competencia",
+      "scope": "processo",
+      "label": "Área",
+      "kind": "choice",
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito"
+      ],
+      "options": [
+        "Cível",
+        "Criminal",
+        "Execução Fiscal",
+        "Habitacional",
+        "Previdenciária",
+        "Saúde",
+        "Tributária"
+      ],
+      "status": "pendente"
+    },
+    {
+      "id": "processo.classe",
+      "scope": "processo",
+      "label": "Classe processual",
+      "kind": "choice",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito",
+        "processo.competencia"
+      ],
+      "options": [
+        "AÇÃO CIVIL COLETIVA",
+        "AÇÃO CIVIL DE IMPROBIDADE ADMINISTRATIVA",
+        "AÇÃO CIVIL PÚBLICA",
+        "AÇÃO DE EXIGIR CONTAS",
+        "AÇÃO DE EXPROPRIAÇÃO DA LEI 8.257/91",
+        "AÇÃO PENAL",
+        "AÇÃO POPULAR",
+        "ACORDO DE NÃO PERSECUÇÃO CÍVEL",
+        "ACORDO DE NÃO PERSECUÇÃO PENAL",
+        "AGRAVO DE EXECUÇÃO PENAL",
+        "ALIENAÇÃO JUDICIAL DE BENS",
+        "ALIMENTOS - LEI ESPECIAL Nº 5.478/68",
+        "ARRESTO / HIPOTECA LEGAL - MEDIDAS ASSECURATÓRIAS",
+        "BUSCA E APREENSÃO EM ALIENAÇÃO FIDUCIÁRIA",
+        "CANCELAMENTO DE NATURALIZAÇÃO",
+        "CARTA ROGATÓRIA CRIMINAL",
+        "CARTA TESTEMUNHÁVEL",
+        "CAUTELAR FISCAL",
+        "COBRANÇA DE CÉDULA DE CRÉDITO INDUSTRIAL",
+        "COMPROMISSO ARBITRAL",
+        "COMUNICADO DE MANDADO DE PRISÃO",
+        "CONSIGNAÇÃO EM PAGAMENTO",
+        "CONSIGNATÓRIA DE ALUGUÉIS",
+        "CRIMES AMBIENTAIS",
+        "CUMPRIMENTO COLETIVO DE SENTENÇA EM AÇÕES COLETIVAS",
+        "CUMPRIMENTO COLETIVO PROVISÓRIO DE SENTENÇA EM AÇÕES COLETIVAS",
+        "CUMPRIMENTO DE SENTENÇA",
+        "CUMPRIMENTO DE SENTENÇA - RECLAMAÇÃO PRÉ-PROCESSUAL",
+        "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA",
+        "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA MEDIANTE EXECUÇÃO INVERTIDA",
+        "CUMPRIMENTO INDIVIDUAL DE SENTENÇA DE AÇÕES COLETIVAS",
+        "CUMPRIMENTO INDIVIDUAL PROVISÓRIO DE SENTENÇA DE AÇÕES COLETIVAS",
+        "CUMPRIMENTO PROVISÓRIO DE DECISÃO",
+        "CUMPRIMENTO PROVISÓRIO DE SENTENÇA",
+        "DECLARAÇÃO DE AUSÊNCIA",
+        "DECLARAÇÃO DE DÚVIDA NO REGISTRO",
+        "DEMARCAÇÃO / DIVISÃO",
+        "DEPÓSITO DA LEI 8.866/94",
+        "DESAPROPRIAÇÃO",
+        "DESAPROPRIAÇÃO IMÓVEL RURAL POR INTERESSE SOCIAL",
+        "DESPEJO",
+        "DESPEJO P/FALTA DE PAGAMENTO CUMULADO C/COBRANÇA",
+        "DESPEJO POR FALTA DE PAGAMENTO",
+        "DISCRIMINATÓRIA",
+        "DISSOLUÇÃO PARCIAL DE SOCIEDADE",
+        "EMBARGOS À EXECUÇÃO",
+        "EMBARGOS À EXECUÇÃO FISCAL",
+        "EMBARGOS DE TERCEIRO",
+        "EMBARGOS DE TERCEIRO CRIMINAL",
+        "EMBARGOS DO ACUSADO",
+        "EXCEÇÃO DA VERDADE",
+        "EXCEÇÃO DE COISA JULGADA",
+        "EXCEÇÃO DE ILEGITIMIDADE DE PARTE",
+        "EXCEÇÃO DE IMPEDIMENTO CRIMINAL",
+        "EXCEÇÃO DE INCOMPETÊNCIA DE JUÍZO",
+        "EXCEÇÃO DE LITISPENDÊNCIA",
+        "EXCEÇÃO DE SUSPEIÇÃO CRIMINAL",
+        "EXECUÇÃO DE ACORDO DE NÃO PERSECUÇÃO PENAL",
+        "EXECUÇÃO DE PENA DE MULTA",
+        "EXECUÇÃO DE TÍTULO EXTRAJUDICIAL",
+        "EXECUÇÃO DE TÍTULO EXTRAJUDICIAL CONTRA FAZENDA PÚBLICA",
+        "EXECUÇÃO FISCAL",
+        "EXECUÇÃO HIPOTECÁRIA DO SISTEMA FINANCEIRO DA HABITAÇÃO",
+        "EXIBIÇÃO DE DOCUMENTO OU COISA",
+        "HABEAS CORPUS",
+        "HABEAS DATA",
+        "HABILITAÇÃO",
+        "HOMOLOGAÇÃO DE PENHOR LEGAL",
+        "IMISSÃO NA POSSE",
+        "INCIDENTE DE AVALIAÇÃO DE DEPENDÊNCIA DE DROGAS",
+        "INCIDENTE DE DESCONSIDERAÇÃO DE PERSONALIDADE JURÍDICA",
+        "INCIDENTE DE FALSIDADE CRIMINAL",
+        "INCIDENTE DE IMPEDIMENTO",
+        "INCIDENTE DE INSANIDADE MENTAL",
+        "INCIDENTE DE RESTITUIÇÃO DE COISAS APREENDIDAS",
+        "INCIDENTE DE SUSPEIÇÃO",
+        "INTERDITO PROIBITÓRIO",
+        "INTERPELAÇÃO",
+        "LIQUIDAÇÃO PELO PROCEDIMENTO COMUM",
+        "LIQUIDAÇÃO POR ARBITRAMENTO",
+        "LIQUIDAÇÃO PROVISÓRIA PELO PROCEDIMENTO COMUM",
+        "LIQUIDAÇÃO PROVISÓRIA POR ARBITRAMENTO",
+        "MANDADO DE SEGURANÇA",
+        "MANDADO DE SEGURANÇA COLETIVO",
+        "MONITÓRIA",
+        "NATURALIZAÇÃO",
+        "NOMEAÇÃO DE ADVOGADO",
+        "NOTIFICAÇÃO",
+        "NOTIFICAÇÃO PARA EXPLICAÇÕES",
+        "NOTIFICAÇÃO PARA EXPLICAÇÕES (LEI DE IMPRENSA)",
+        "OPÇÃO DE NACIONALIDADE",
+        "OPOSIÇÃO",
+        "ORGANIZAÇÃO E FISCALIZAÇÃO DE FUNDAÇÃO",
+        "OUTROS PROCEDIMENTOS DE JURISDIÇÃO VOLUNTÁRIA",
+        "PEDIDO DE LIBERDADE PROVISÓRIA COM OU SEM FIANÇA",
+        "PEDIDO DE RESPOSTA OU RETIFICAÇÃO DA LEI DE IMPRENSA",
+        "PETIÇÃO",
+        "PETIÇÃO - COMUNICAÇÃO",
+        "PETIÇÃO - EXECUÇÃO PENAL",
+        "PETIÇÃO CÍVEL - INCIDENTE EM EXECUÇÃO FISCAL",
+        "PETIÇÃO CÍVEL - INDISPONIBILIDADE DE BENS (IMPROBIDADE ADMINISTRATIVA)",
+        "PROCED.INVESTIGATÓRIO DO MP (PEÇAS DE INFORMAÇÃO)",
+        "PROCEDIMENTO COMUM",
+        "PROCEDIMENTO DE ATENÇÃO À VÍTIMA",
+        "PROCEDIMENTO DE ATENÇÃO À VÍTIMA PRÉ-PROCESSUAL",
+        "PROCEDIMENTO DE JUSTIÇA RESTAURATIVA ADMINISTRATIVO",
+        "PROCEDIMENTO DE JUSTIÇA RESTAURATIVA EM EXECUÇÃO PENAL",
+        "PROCEDIMENTO DE JUSTIÇA RESTAURATIVA PRÉ-PROCESSUAL",
+        "PROCEDIMENTO ESP.DA LEI DE COMBATE ÀS ORGANIZAÇÕES",
+        "PROCEDIMENTO ESP.DA LEI DE IMPRENSA",
+        "PROCEDIMENTO ESP.DOS CRIMES CONTRA A PROPRIEDADE I",
+        "PROCEDIMENTO ESP.DOS CRIMES DE CALÚNIA E INJÚRIA",
+        "PROCEDIMENTO ESP.DOS CRIMES DE COMPETÊNCIA DO JÚRI",
+        "PROCEDIMENTO ESP.DOS CRIMES DE RESPONSABILIDADE",
+        "PROCEDIMENTO ESPECIAL DA LEI ANTITÓXICOS",
+        "PROCEDIMENTO ESPECIAL DOS CRIMES DE ABUSO DE AUTORIDADE",
+        "PROCESSO ADMINISTRATIVO - DESTINAÇÃO DE VALORES",
+        "PROCESSO ADMINISTRATIVO - TRIBUNAL DO JÚRI",
+        "PRODUÇÃO ANTECIPADA DE PROVAS",
+        "PRODUÇÃO ANTECIPADA DE PROVAS CRIMINAL",
+        "PROTESTO",
+        "PROTESTO FORMADO A BORDO",
+        "REABILITAÇÃO",
+        "RECLAMAÇÃO PRÉ-PROCESSUAL",
+        "RECURSO EM SENTIDO ESTRITO",
+        "REGULAÇÃO DE AVARIA GROSSA",
+        "REINTEGRAÇÃO / MANUTENÇÃO DE POSSE",
+        "REMIÇÃO DO IMÓVEL HIPOTECADO",
+        "RENOVATÓRIA DE LOCAÇÃO",
+        "RESTAURAÇÃO DE AUTOS",
+        "RETIFICAÇÃO DE REGISTRO DE IMÓVEL",
+        "REVISIONAL DE ALUGUEL",
+        "SEQUESTRO - MEDIDAS ASSECURATÓRIAS",
+        "TUTELA ANTECIPADA ANTECEDENTE",
+        "TUTELA CAUTELAR ANTECEDENTE",
+        "USUCAPIÃO"
+      ],
+      "option_count": 136,
+      "options_from": "a etapa Informações do processo no Eproc",
+      "status": "pendente",
+      "notes": "Opções iniciais da tela. O portal filtra a elegibilidade conforme localidade, rito e área."
+    },
+    {
+      "id": "processo.sigilo",
+      "scope": "processo",
+      "label": "Nível de sigilo do processo",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Sem Sigilo (Nível 0)",
+        "Segredo de Justiça (Nível 1)"
+      ],
+      "status": "pendente"
+    },
+    {
+      "id": "processo.valor_causa",
+      "scope": "processo",
+      "label": "Valor da causa",
+      "kind": "money",
+      "status": "pendente",
+      "notes": "A tela oferece também Não se aplica, Renúncia e Valor de alçada, conforme o rito."
+    },
+    {
+      "id": "processo.valor_nao_aplicavel",
+      "scope": "processo",
+      "label": "Não se aplica valor da causa",
+      "kind": "boolean",
+      "status": "pendente"
+    },
+    {
+      "id": "processo.renuncia_valor",
+      "scope": "processo",
+      "label": "Renúncia de valor",
+      "kind": "boolean",
+      "depends_on": [
+        "processo.rito"
+      ],
+      "status": "pendente"
+    },
+    {
+      "id": "processo.valor_alcada",
+      "scope": "processo",
+      "label": "Valor de alçada",
+      "kind": "boolean",
+      "depends_on": [
+        "processo.rito"
+      ],
+      "status": "pendente"
+    },
+    {
+      "id": "processo.assuntos",
+      "scope": "processo",
+      "label": "Assunto principal e assuntos adicionais",
+      "kind": "lookup",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.rito",
+        "processo.competencia",
+        "processo.classe"
+      ],
+      "status": "pendente",
+      "notes": "A etapa Assuntos usa busca por assunto ou glossário, com árvore filtrada pelo contexto da autuação."
+    },
+    {
+      "scope": "parte",
+      "id": "parte.polo",
+      "label": "Polo da parte",
+      "kind": "choice",
+      "options": [
+        "ativo",
+        "passivo"
+      ],
+      "required": true,
+      "notes": "O formulário abre a etapa de autores primeiro. O avanço para réus depende do preenchimento do polo ativo.",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.tipo_pessoa",
+      "label": "Tipo de pessoa",
+      "kind": "choice",
+      "options": [
+        "Entidade",
+        "Pessoa Física",
+        "Pessoa Jurídica"
+      ],
+      "required": true,
+      "notes": "Opções observadas na consulta do polo ativo.",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.nome",
+      "label": "Pesquisar pelo nome",
+      "kind": "lookup",
+      "notes": "Localiza uma pessoa cadastrada para associação ao polo.",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.pessoa_fisica",
+      "id": "parte.cpf",
+      "label": "CPF",
+      "kind": "cpf",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.pessoa_fisica",
+      "id": "parte.sem_cpf",
+      "label": "Motivo para consulta sem CPF",
+      "kind": "choice",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "options": [
+        "ESTRANGEIRO SEM CPF",
+        "MENOR DE IDADE"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.pessoa_juridica",
+      "id": "parte.cnpj",
+      "label": "CNPJ",
+      "kind": "cnpj",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.pessoa_juridica",
+      "id": "parte.sem_cnpj",
+      "label": "Motivo para consulta sem CNPJ",
+      "kind": "choice",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "options": [
+        "SEM DOCUMENTOS"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.documento_identificacao",
+      "id": "parte.documento_identificacao.tipo",
+      "label": "Tipo de outro documento para consulta",
+      "kind": "choice",
+      "options": [
+        "Certidão de Nascimento",
+        "Carteira Nacional de Habilitação",
+        "Conselho Regional de Administração",
+        "Carteira de Trabalho e Previdência Social",
+        "Inscrição Estadual",
+        "Inscrição Municipal",
+        "Ordem dos Advogados do Brasil",
+        "Passaporte",
+        "PIS/PASEP",
+        "Registro Geral",
+        "Registro Nacional de Estrangeiro",
+        "Identificação dos Procuradores",
+        "Título de Eleitor"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.documento_identificacao",
+      "id": "parte.documento_identificacao.numero",
+      "label": "Número do outro documento para consulta",
+      "kind": "text",
+      "depends_on": [
+        "parte.documento_identificacao.tipo"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.papel_polo_ativo",
+      "label": "Tipo de parte no polo ativo",
+      "kind": "choice",
+      "options_from": "a grade de autores após incluir uma parte",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.principal",
+      "label": "Parte principal",
+      "kind": "boolean",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.tipo_representacao",
+      "label": "Tipo de representação",
+      "kind": "choice",
+      "options_from": "a grade de autores após incluir uma parte",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.justica_gratuita",
+      "label": "Justiça gratuita",
+      "kind": "choice",
+      "options_from": "a grade de autores após incluir uma parte",
+      "notes": "Campo por autor observado no cabeçalho da grade. As opções dependem da inclusão de uma parte.",
+      "status": "pendente"
+    }
+  ]
+}
