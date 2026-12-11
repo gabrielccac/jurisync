@@ -21,7 +21,7 @@ PORTALS = catalog.catalog_portals()
 
 
 def test_trf5_trf1_and_tjba_have_catalogs():
-    assert {"trf5-1g", "trf5-tru", "trf1-1g", "tjba-1g", "tjba-2g", "trf1-2g"} <= set(PORTALS)
+    assert {"trf5-1g", "trf5-tru", "trf1-1g", "tjba-1g", "tjba-2g", "trf1-2g", "tjdft-1g"} <= set(PORTALS)
 
 
 @pytest.mark.parametrize("portal", PORTALS)
@@ -83,7 +83,7 @@ def test_capture_covers_all_observed_matters_and_their_jurisdictions(portal):
     assert set(snapshot["jurisdicoes_por_materia"]) == set(matter.options)
     for choices in snapshot["jurisdicoes_por_materia"].values():
         assert all(0 <= index < len(snapshot["listas_de_classes"]) for index in choices.values() if index is not None)
-        if portal not in {"tjba-1g", "trf5-tru"}:
+        if portal not in {"tjba-1g", "tjdft-1g", "trf5-tru"}:
             assert None not in choices.values()
     if model.write_problem() is None:
         assert snapshot["tipos_de_documento"] and snapshot["prioridades"]
@@ -99,6 +99,20 @@ def test_trf5_tru_capture_preserves_the_distinct_jurisdictions_and_main_document
     documents = model.field("documento.tipo")
     assert documents is not None and documents.observed_options is not None
     assert {"Petição inicial", "Petição Inicial"} <= set(documents.observed_options.by_dependency[()])
+
+
+def test_tjdft_1g_capture_uses_the_forum_and_document_labels_of_the_instance():
+    instance = "tjdft-1g"
+    model = catalog.build_catalog(instance)
+    matter, forum = catalog.observed(instance)["exemplo_classificacao"]
+    classes = model.field("processo.classe")
+    assert classes is not None and classes.observed_options is not None
+    assert forum.startswith("Brasília - Fórum ")
+    assert "PROCEDIMENTO COMUM CÍVEL (7)" in classes.observed_options.by_dependency[(matter, forum)]
+    documents = model.field("documento.tipo")
+    assert documents is not None and documents.observed_options is not None
+    assert {"Petição Inicial", "Comprovante"} <= set(documents.observed_options.by_dependency[()])
+    assert has_profile(instance)
 
 
 @pytest.mark.parametrize("portal", ["tjba-2g", "trf1-2g"])

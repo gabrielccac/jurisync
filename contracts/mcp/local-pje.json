@@ -43,6 +43,7 @@
             "enum": [
               "tjba-1g",
               "tjba-2g",
+              "tjdft-1g",
               "trf1-1g",
               "trf1-2g",
               "trf5-1g",
@@ -102,6 +103,7 @@
             "enum": [
               "tjba-1g",
               "tjba-2g",
+              "tjdft-1g",
               "trf1-1g",
               "trf1-2g",
               "trf5-1g",
@@ -427,6 +429,7 @@
             "enum": [
               "tjba-1g",
               "tjba-2g",
+              "tjdft-1g",
               "trf1-1g",
               "trf1-2g",
               "trf5-1g",
@@ -827,6 +830,7 @@
             "enum": [
               "tjba-1g",
               "tjba-2g",
+              "tjdft-1g",
               "trf1-1g",
               "trf1-2g",
               "trf5-1g",
@@ -1707,6 +1711,7 @@
             "enum": [
               "tjba-1g",
               "tjba-2g",
+              "tjdft-1g",
               "trf1-1g",
               "trf1-2g",
               "trf5-1g",
@@ -1851,6 +1856,7 @@
             "enum": [
               "tjba-1g",
               "tjba-2g",
+              "tjdft-1g",
               "trf1-1g",
               "trf1-2g",
               "trf5-1g",
