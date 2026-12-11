@@ -173,7 +173,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representação | choice (lista) |  | `processo.classe`, `parte.polo` | consulte o seletor correspondente na autuação do PJe | ainda não |
+| `representante.tipo` | Tipo de representação | choice (lista) |  | `processo.classe`, `parte.polo` | consulte o seletor correspondente na autuação do PJe | ainda não: No Juizado Especial Cível (436), REPRESENTANTE abriu a busca por CPF e localizou o cadastro existente. A confirmação não mostrou a ficha com a ação de vincular e a lista de partes representadas. O preenchimento segue pendente de validação. |
 | `representante.nome_social` | Nome social do advogado | boolean (lista) |  | `representante.tipo` |  | bloqueado: O controle não apareceu nas telas consultadas deste portal. |
 | `representante.aproveitar_de_processo` | Aproveitar advogados de outro processo | lookup |  |  | consulte o número CNJ do processo de origem | preenche e confere: A busca deve identificar o advogado solicitado. A ficha confirma o vínculo com a parte. |
 

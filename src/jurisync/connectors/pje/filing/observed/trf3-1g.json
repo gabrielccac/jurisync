@@ -3,6 +3,9 @@
  "source": "Leitura autenticada de Dados iniciais e das seis abas na classe PROCEDIMENTO COMUM CÍVEL (7) em 2026-12-10",
  "estado_da_escrita": "validada",
  "somente_evidenciados": true,
+ "notas_dos_campos": {
+  "representante.tipo": "No Juizado Especial Cível (436), REPRESENTANTE abriu a busca por CPF e localizou o cadastro existente. A confirmação não mostrou a ficha com a ação de vincular e a lista de partes representadas. O preenchimento segue pendente de validação."
+ },
  "controls": [
   {
    "screen": "parte:ativo:open",

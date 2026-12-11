@@ -23,6 +23,7 @@ from jurisync.connectors.pje.filing.parsing import (
 from jurisync.connectors.pje.filing.plan import Attorney, PublicBody, RepresentedParty, digits
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.errors import InputError
+from jurisync.core.filing import FilingNeedsHuman
 from jurisync.core.jsf import jsf_data
 
 ACTIVE = "poloAtivoDatalistDiv"
@@ -489,16 +490,23 @@ class PartiesStep:
             read=True,
         )
         soup = BeautifulSoup(html, "html.parser")
-        role, value, _ = jsf.select_option(soup, "comboRepresentacao", attorney.kind)
+        role, value, shown = jsf.select_option(soup, "comboRepresentacao", attorney.kind)
+        if not attorney.uses_oab and (role.has_attr("disabled") or normalized(shown) != normalized(attorney.kind)):
+            raise InputError("representante.tipo: o seletor do PJe não oferece o tipo solicitado para esta classe.")
         fields = jsf.form_fields(html, "formTipoRepresentacao")
         fields[str(role["name"])] = value
         html = t.submit(t.update_url, fields, role, read=True)
         html = self._representative_lookup(html, attorney)
-        self._link_representative(html, attorney)
+        if attorney.uses_oab or BeautifulSoup(html, "html.parser").select_one(
+            f'form#{REPRESENTATIVE_FORM} [name$=":btnInserirRepresentante"]:not([disabled])'
+        ):
+            self._link_representative(html, attorney)
         panel = self.panel(draft)
         if not attorney_present(self.grid(panel, panel_id), attorney) or not self.representative_linked(
             panel, attorney
         ):
+            if not attorney.uses_oab:
+                raise FilingNeedsHuman("O PJe não confirmou o vínculo do representante legal. Confira a aba Partes.")
             raise RuntimeError("PJe did not associate the representative with the requested parties")
         return True, self.panel(draft) if attorney.targets else panel
 
@@ -511,10 +519,11 @@ class PartiesStep:
             cpf, search = "preCadastroPessoaFisicaRepresentante_nrCPF", "pesquisarDocumentoPrincipal"
         soup = BeautifulSoup(html, "html.parser")
         fields = jsf.form_fields(html, form)
-        fields[str(jsf.field(soup, cpf)["name"])] = masked_cpf(representative.cpf)
+        cpf_field = str(jsf.field(soup, cpf)["name"])
+        fields[cpf_field] = masked_cpf(representative.cpf)
         html = t.submit(t.update_url, fields, jsf.field(soup, search), read=True)
         soup = BeautifulSoup(html, "html.parser")
-        fields = merged(fields, html, form)
+        fields = merged(fields, html, form) if representative.uses_oab else jsf.form_fields(html, form, previous=fields)
         name_control = "dsNomeAdvogadoCivil" if representative.uses_oab else "dsNomeCivil"
         if representative.social_name:
             civil = str(jsf.field(soup, name_control).get("value", ""))
@@ -535,10 +544,18 @@ class PartiesStep:
                 raise RuntimeError("PJe attorney lookup did not list exactly the expected attorney")
         else:
             name = jsf.field(soup, name_control)
+            if not representative.uses_oab and (
+                not (name.has_attr("readonly") or name.has_attr("disabled"))
+                or digits(fields.get(cpf_field, "")) != representative.cpf
+            ):
+                raise FilingNeedsHuman("O PJe não confirmou um cadastro existente para o CPF do representante legal.")
             if not same_name(str(name.get("value", "")), representative.name):
                 raise RuntimeError("PJe attorney lookup did not match the expected name")
             fields[str(name["name"])] = str(name["value"])
-        return t.submit(t.update_url, fields, jsf.field(soup, "btnConfirmarCadastro"), read=False)
+        confirm = jsf.field(soup, "btnConfirmarCadastro")
+        if not representative.uses_oab and confirm.has_attr("disabled"):
+            raise FilingNeedsHuman("O PJe não disponibilizou a confirmação do cadastro do representante legal.")
+        return t.submit(t.update_url, fields, confirm, read=False)
 
     def _reuse_attorney(self, html: str, attorney: Attorney, target: RepresentedParty) -> None:
         panel = BeautifulSoup(html, "html.parser").find(id=POLES[attorney.pole][0])
@@ -682,9 +699,7 @@ class PartiesStep:
 
         answer = save(fields)
         if ADDRESS_REQUIRED in normalized(BeautifulSoup(answer, "html.parser").get_text(" ", strip=True)):
-            # TRF1 1G (live run, 12/2026) refuses Vincular until one of the attorney's registered addresses is chosen
-            # to be used in the case; TRF5 does not ask. Only an attorney with exactly one registered address has it
-            # chosen here: with none or several, which one to use is a person's call.
+            # TRF1 1G asks for a registered address for this case. With none or several, a person decides.
             _, fields = self._only_address(html, fields)
             save(fields)
 
@@ -695,7 +710,7 @@ class PartiesStep:
         html = t.submit(t.update_url, fields, tab, read=True)
         rows = representative_addresses(html)
         if len(rows) != 1:
-            raise RuntimeError("PJe asks an address for the attorney, who has none or several registered")
+            raise FilingNeedsHuman("O PJe exige escolher um endereço do representante na ficha. Confira a aba Partes.")
         link, selected = rows[0]
         if not selected:
             form = link.find_parent("form")

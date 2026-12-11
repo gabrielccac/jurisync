@@ -26,6 +26,7 @@ NO = "org.jboss.seam.ui.NoSelectionConverter.noSelectionValue"
 TYPES = ("Petição inicial", "Documento Comprobatório", "Procuração", "Outros Documentos")
 PRIORITIES = ("Idoso(a)", "Juízo 100% Digital", "Pessoa com deficiência")
 ROLES = ("FISCAL DA LEI", "ÓRGÃO DE CUMPRIMENTO")
+REPRESENTATIVE_TYPES = ("ADVOGADO", "PROCURADOR", "CURADOR", "REPRESENTANTE", "TUTOR")
 AREAS = ("DIREITO PREVIDENCIÁRIO", "DIREITO CIVIL")
 JURISDICTIONS = ("Cidade Fictícia", "Outra Cidade")
 CLASSES = ("PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)", "PROCEDIMENTO COMUM CÍVEL (7)")
@@ -694,7 +695,7 @@ class FakeSession:
         if modal == "rep_type":
             return (
                 '<form id="formTipoRepresentacao"><select name="formTipoRepresentacao:comboRepresentacao" '
-                f'onchange="{a4j("act:r_rep_type")}">{option_list(("ADVOGADO", "PROCURADOR", "CURADOR"))}</select></form>'
+                f'onchange="{a4j("act:r_rep_type")}">{option_list(REPRESENTATIVE_TYPES)}</select></form>'
             )
         if modal == "rep_cpf":
             return (
@@ -722,8 +723,9 @@ class FakeSession:
         if modal in ("rep_person", "rep_person_found"):
             form = "preCadastroPessoaFisicaRepresentanteForm"
             name = self.server.people[ctx["cpf"]].name if modal == "rep_person_found" else ""
+            cpf = cpf_text(ctx["cpf"]) if modal == "rep_person_found" else ""
             return (
-                f'<form id="{form}"><input name="{form}:preCadastroPessoaFisicaRepresentante_nrCPF"/>'
+                f'<form id="{form}"><input name="{form}:preCadastroPessoaFisicaRepresentante_nrCPF" value="{cpf}"/>'
                 f'<input type="button" name="{form}:pesquisarDocumentoPrincipal" onclick="{a4j("act:r_rep_search")}"/>'
                 f'<input name="{form}:dsNomeCivil" value="{name}" readonly/>'
                 f'<input type="button" name="{form}:btnConfirmarCadastro" onclick="{a4j("act:w_rep_confirm")}"/></form>'
@@ -1184,7 +1186,7 @@ class FakeSession:
     # attorney
 
     def r_rep_type(self, url, fields, files, action):
-        role = ("ADVOGADO", "PROCURADOR", "CURADOR")[int(fields["formTipoRepresentacao:comboRepresentacao"][1:])]
+        role = REPRESENTATIVE_TYPES[int(fields["formTipoRepresentacao:comboRepresentacao"][1:])]
         self.modal = "rep_cpf" if role == "ADVOGADO" else "rep_person"
         self.ctx["rep_role"] = role
         return self._page(url)

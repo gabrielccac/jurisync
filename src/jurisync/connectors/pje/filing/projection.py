@@ -295,6 +295,12 @@ def _parties(
         multiple = sum(other.polo == party.polo for other in parties) > 1
         for representative in party.representantes:
             rep = _representative(representative, where, party.polo, RepresentedParty(name, role, tax_id), multiple)
+            if rep.kind in {"REPRESENTANTE", "TUTOR", "CURADOR"} and (
+                party.polo != "ativo" or kind != "F" or len(tax_id) != 11
+            ):
+                raise InputError(
+                    f"representante.tipo: a representação legal exige uma parte pessoa física com CPF no polo ativo ({where})."
+                )
             key = (rep.pole, rep.cpf, normalized_role(rep.kind))
             if previous := attorneys.get(key):
                 if (
