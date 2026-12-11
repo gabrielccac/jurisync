@@ -1166,7 +1166,6 @@ FIELDS: tuple[FieldDef, ...] = (
 
 FIELD_BY_ID: dict[str, FieldDef] = {item.id: item for item in FIELDS}
 TRF1_BLOCKED = {
-    "parte.autoridade": "No TRF1 as opções capturadas de tipoPessoa são Física e Jurídica. Ente ou autoridade não aparece no seletor.",
     "representante.nome_social": "No TRF1 a busca do advogado por CPF devolve a tabela preCadastroAdvogadoForm:table, sem o controle verificarNomeSocialAdvogado.",
 }
 

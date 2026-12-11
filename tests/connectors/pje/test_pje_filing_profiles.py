@@ -162,10 +162,10 @@ def test_a_portal_without_a_profile_fails_closed(key):
         profile_for(key)
 
 
-def test_grid_only_pagination_requires_a_filtered_view_and_the_expected_ajax_update():
-    transport = PjeTransport(TRF5, None)
-    profile = replace(TRF5_1G, pending_grid_only_pagination=True)
-    step = PendingStep(transport, profile=profile)
+@pytest.mark.parametrize("portal", ["tjba-1g", "trf1-1g"])
+def test_grid_only_pagination_requires_a_filtered_view_and_the_expected_ajax_update(portal):
+    transport = PjeTransport(portals.pje(portal), None)
+    step = PendingStep(transport)
     html = (
         '<meta name="Ajax-Response" content="true">'
         '<meta name="Ajax-Update-Ids" content="consultaProcessoNaoProtocoladoGrid">'

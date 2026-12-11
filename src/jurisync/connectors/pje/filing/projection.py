@@ -41,6 +41,7 @@ from jurisync.core.filing.request import (
     FilingRequest,
     Party,
     check_request,
+    label_matches,
     option_of,
     parse_request,
 )
@@ -241,7 +242,7 @@ def _representative(data: dict[str, Any], where: str, pole: str, target: Represe
 
 
 def _parties(
-    catalog: PortalCatalog, parties: list[Party]
+    catalog: PortalCatalog, parties: list[Party], judicial_class: str
 ) -> tuple[Author, tuple[Author, ...], tuple[PublicBody, ...], tuple[Attorney, ...]]:
     author = None
     people = []
@@ -262,6 +263,16 @@ def _parties(
         if role is None:
             raise InputError(f"{ROLE_FIELDS[party.polo]}: obrigatório ({where})")
         role = ((option_of(field, role) if field is not None else None) or role).strip()
+        if (
+            catalog.portal == "trf1-1g"
+            and kind == "A"
+            and not (
+                party.polo == "passivo"
+                and normalized_role(role) == "impetrado"
+                and label_matches(("MANDADO DE SEGURANÇA CÍVEL (120)",), judicial_class)
+            )
+        ):
+            raise InputError("parte.autoridade: no TRF1 1G, use IMPETRADO no polo passivo da classe 120.")
         if public:
             if kind != "J" or party.polo == "ativo" or party.endereco:
                 raise InputError("parte.orgao_publico: a associação direta exige polo passivo ou outros.")
@@ -387,7 +398,7 @@ def plan_from_request(
         raise InputError(" | ".join(problems))
     request = parse_request(data)
     classification, subjects, characteristics = _process(catalog, request.processo)
-    author, people, bodies, attorneys = _parties(catalog, request.partes)
+    author, people, bodies, attorneys = _parties(catalog, request.partes, classification.judicial_class)
     documents = _documents(request, profile or profile_for(portal), base, resolve or (lambda path: None))
     return DraftPlan(
         portal, classification, subjects, author, attorneys, bodies, characteristics, documents, tenant, people=people

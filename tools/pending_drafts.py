@@ -504,7 +504,8 @@ def jsf_sample(t: SurveyPje, draft: DraftRef, categories: Categories, listed_dat
         for _, code, _, principal in subject_rows(table):
             result.add("assunto principal" if principal else "assunto adicional", domain_code(code))
         result.add("processo.assuntos", len(codes) if complete else None)
-    parties = t.open_tab(draft, "tabPartes")
+    # TRF1 can return only the lawyer after a tab switch from Assuntos.
+    parties = t.open_tab(draft, "tabPartes", fresh_view=True)
     jsf_parties(result, parties, categories, logged_in_holder(t.session))
     jsf_addresses(t, draft, parties, result)
     jsf_characteristics(result, t.open_tab(draft, TAB, fresh_view=True), categories)

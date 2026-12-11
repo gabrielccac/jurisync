@@ -148,6 +148,7 @@ TRF1_1G = PjeFilingProfile(
     page_capacity=20,
     supporting_description_mode="filename_stem",
     classification_combos=TRF5_COMBOS,
+    pending_grid_only_pagination=True,
     allow_delete_confirmation_by_second_search=True,
     reuse_draft_view=True,
 )

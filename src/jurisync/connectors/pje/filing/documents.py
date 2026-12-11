@@ -21,10 +21,11 @@ from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import diagnostics
 from jurisync.connectors.pje.filing.manifest import DocumentManifest, DocumentMatch, Listing, ManifestItem
 from jurisync.connectors.pje.filing.names import same_stored_name
-from jurisync.connectors.pje.filing.parsing import document_listing, refused
+from jurisync.connectors.pje.filing.parsing import document_listing, normalized, refused
 from jurisync.connectors.pje.filing.retry import DELAYS
 from jurisync.connectors.pje.filing.transport import DraftRef, Inconclusive, PjeTransport
 from jurisync.core.errors import InputError
+from jurisync.core.filing.request import label_matches
 from jurisync.core.jsf import jsf_data
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,15 @@ def one_to_one(uploads: list[str], listed: list[str]) -> bool:
     return not left
 
 
+def supporting_type(select: Tag, label: str) -> tuple[str, str]:
+    """Accept the singular spelling of the generic annex type when PJe only offers the plural."""
+    if normalized(label) == "documento diverso":
+        labels = jsf.option_labels(select)
+        if "Documentos Diversos" in labels and not label_matches(labels, label):
+            label = "Documentos Diversos"
+    return jsf.choose_option(select, label)
+
+
 class DocumentsStep:
     TYPE_CONTROL = "cbTDDecoration:cbTD"
 
@@ -108,6 +118,7 @@ class DocumentsStep:
             if match.states[item.index] == "wrong_type":
                 if item.role == "main":
                     controls = [jsf.select_field(soup, self.TYPE_CONTROL)]
+                    choose = jsf.choose_option
                 else:
                     controls = [
                         select
@@ -115,9 +126,10 @@ class DocumentsStep:
                         if str(select.get("name") or "").endswith(":tipoDoc")
                         and same_stored_name(self._row_name(select) or "", item.upload_name)
                     ]
+                    choose = supporting_type
                 if len(controls) == 1:
                     try:
-                        shown, _ = jsf.choose_option(controls[0], item.doc_type)
+                        shown, _ = choose(controls[0], item.doc_type)
                     except InputError:
                         pass  # the existing row does not prove the requested type
                     else:
@@ -460,7 +472,7 @@ class DocumentsStep:
         if set(rows) != set(by_name):
             raise RuntimeError("PJe did not register one row for each missing supporting document")
         cid_value = str(cid["value"])
-        kinds = {item.upload_name: jsf.choose_option(rows[item.upload_name], item.doc_type)[1] for item in items}
+        kinds = {item.upload_name: supporting_type(rows[item.upload_name], item.doc_type)[1] for item in items}
         for item in items:
             self._save_row(
                 base, registered, registered_fields, cid_value, rows[item.upload_name], item, kinds[item.upload_name]
