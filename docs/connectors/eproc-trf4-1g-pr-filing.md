@@ -1,75 +1,74 @@
 # Preparo de petição inicial no Eproc da Justiça Federal do Paraná
 
-O piloto usa `trf4-1g-pr`. Foi a instalação de primeiro grau em que a sessão hospedada chegou ao
-Painel do Advogado e abriu as listas de processos e de petições preparadas. Nas instalações de
-Santa Catarina e do Rio Grande do Sul, a entrada SSO retornou à página pública sem apresentar a
-opção de certificado. A escolha se baseou no acesso disponível.
-
-## Rascunho e distribuição
-
-1. **Salvar.** A etapa Documentos do Eproc oferece **Salvar para Distribuição Futura**. A
-   inicial preparada fica vinculada ao perfil do advogado e aparece na lista de pendências.
-   [Manual de distribuição de inicial do Eproc](https://www.tjsp.jus.br/download/EPROC/ManuaisPublicoExterno/1-3-EPROC-ADVOGADO-Da-distribuicao-de-inicial.pdf#page=12).
-2. **Listar.** No Painel do Advogado, abra **Processos pendentes do advogado** para chegar a
-   **Petições Iniciais pendentes de distribuição**. A lista também está acessível pelo menu
-   autenticado. Na Justiça Federal do Paraná, a leitura retornou HTTP 200 em `peticao_inicial_preparada_listar`,
-   com o formulário `frmPeticaoInicial`. O Jurisync já lê essa lista pela tool
-   `eproc_list_peticoes_preparadas` com `kind=iniciais`.
-3. **Excluir.** O Eproc apresenta **Excluir Petição** na coluna Ações. O código da lista do
-   Paraná confirma a operação, informa o item em `hdnInfraItemId` e envia o formulário para
-   `peticao_inicial_preparada_desativar`. A conferência precisa reler a lista e verificar a
-   ausência do mesmo identificador.
-   [Manual do Painel do Advogado do Eproc](https://www.tjse.jus.br/portal/arquivos/documentos/eproc/manuais/advogados/painel_advogado.pdf#page=10).
-4. **Distribuir.** Na etapa Documentos, **Finalizar** leva ao resumo de **Confirmar ajuizamento**.
-   Na lista de iniciais preparadas, **Distribuir** envia para
-   `peticao_inicial_preparada_distribuir`. Cada botão pertence ao fluxo de ajuizamento.
-   [Manual de distribuição de inicial do Eproc](https://www.tjsp.jus.br/download/EPROC/ManuaisPublicoExterno/1-3-EPROC-ADVOGADO-Da-distribuicao-de-inicial.pdf#page=12).
-
-## Catálogo observado
-
-| Etapa | Evidência no portal |
-| --- | --- |
-| Informações do processo | 28 localidades, 2 ritos, 7 áreas, 136 classes na lista inicial, 2 níveis de sigilo e campos de valor da causa. A lista de classes muda conforme localidade, rito e área. |
-| Assuntos | Árvore, busca e consulta de elegibilidade do assunto. No recorte cível de Curitiba para Procedimento Comum, o portal apresentou DPVAT (022004) como assunto principal elegível e Responsabilidade Civil (0220) como complementar. |
-| Autores | Consulta por tipo de pessoa, CPF/CNPJ, nome ou outro documento. A grade tem tipo de parte, indicação de parte principal, representação e justiça gratuita por autor. |
-| Réus e documentos | Dependem de avançar com uma parte autora. O menu geral de associações de evento, petição e documento abriu, mas a lista específica da inicial exige a etapa Documentos. |
-
-O manual do Eproc mostra seleção de tipo de documento (incluindo petição inicial), sigilo por
-documento e limite de 11 MB por PDF na tela que usa como exemplo. O limite e as opções da
-instalação federal do Paraná ainda precisam ser lidos no formulário de Documentos.
+O perfil de `trf4-1g-pr` prepara iniciais com **Salvar para Distribuição Futura**. A
+confirmação desse caminho exibe **Finalizar preparação**. O advogado revisa a inicial
+em **Petições Iniciais pendentes de distribuição** e decide pelo ajuizamento no portal.
 [Manual de distribuição de inicial do Eproc](https://www.tjsp.jus.br/download/EPROC/ManuaisPublicoExterno/1-3-EPROC-ADVOGADO-Da-distribuicao-de-inicial.pdf#page=12).
 
-O [guia gerado](../protocolo/guias/trf4-1g-pr.md) apresenta os campos observados e suas
-dependências.
+## Adapter
 
-## Limites da investigação
+O perfil registra as rotas de navegação, os formulários, os seletores de classificação,
+a confirmação de distribuição futura, a lista e a exclusão. Também declara os tipos de
+PDF cobertos e o limite de 10.000.000 bytes por arquivo adotado pelo Jurisync. O catálogo
+descreve o pedido e a cobertura de cada campo. O
+[guia de iniciais](../protocolo/guias/trf4-1g-pr.md) é gerado a partir dele.
 
-A investigação abriu o assistente e preencheu as seleções de autuação na sessão. O
-Procedimento Comum exigiu um autor principal para avançar. A opção **Novo** abre um
-cadastro de pessoa. A consulta pelo marcador genérico `A APURAR` não encontrou uma parte
-no polo ativo. O avanço depende de uma parte fictícia já cadastrada e autorizada para
-testes, ou de um ambiente de homologação com dados fictícios.
+O adapter abre a sessão de preparo pela cota de login do conector e resolve os PDFs
+pelo tenant. Classificação, assunto, polos e documentos ficam na sessão do assistente
+até a gravação. Os eventos registram o avanço, e os checkpoints de conclusão são
+persistidos após o vínculo do rascunho. O `FilingRunner` reserva a criação imediatamente
+antes do POST de distribuição futura. Como o POST não devolve o identificador, a
+diferença da lista de pendências e os IDs dos PDFs vinculados identificam a nova
+inicial. Uma gravação ambígua requer conciliação antes de outra tentativa.
 
-Em uma execução com sessão autenticada, a navegação até Autores levou 1,46 s. A leitura
-final da lista de pendências levou 0,12 s e confirmou que continuava vazia. A gravação,
-a conferência de um rascunho em sessão independente e a exclusão ainda precisam do teste
-completo. Nenhum cadastro, assinatura ou protocolo ocorreu.
+Somente a conferência em uma sessão independente completa `verify` e permite
+`ready`. Ela reabre a inicial, compara classificação, valor, assunto, autor, réu,
+tipo e sigilo dos PDFs e observação. Os downloads são comparados pelo SHA-256. A
+retomada de um job vinculado repete a conferência sem gravar outra inicial.
 
-## Contrato para o adapter
+A exclusão exige a lista completa, a linha do identificador vinculado e o controle
+**Excluir Petição** dessa mesma linha. O adapter relê a lista para confirmar a
+ausência. A lista é considerada inconclusiva quando há paginação.
+[Manual do Painel do Advogado do Eproc](https://www.tjse.jus.br/portal/arquivos/documentos/eproc/manuais/advogados/painel_advogado.pdf#page=10).
 
-- Planejar pelo catálogo, validar os PDFs no armazenamento por tenant e abrir uma sessão de
-  preparo sob a cota de login já usada pelo conector.
-- Preencher as fases do assistente e registrar o checkpoint de cada fase. Reservar a criação no
-  `FilingRunner` antes de salvar. Vincular o retorno ao identificador da inicial preparada.
-- Usar outra sessão para localizar o identificador na lista e conferir os dados, os polos e os
-  dois PDFs. Uma resposta ambígua depois de salvar exige localizar o rascunho antes de repetir.
-- Excluir pelo identificador vinculado e confirmar a ausência na lista. Manter o diagnóstico
-  sanitizado e usar os erros e envelopes do núcleo.
-- Declarar em perfil as rotas e controles observados, as dependências entre campos e os limites de
-  documentos. Repetir o inventário e o teste de ciclo completo para os outros portais do TRF4 e
-  para TRF6, TRF2, TJSE e TJRJ.
+## Validação hospedada
 
-Para regenerar o guia a partir do catálogo:
+Em 11/12/2026, a inicial temporária usou Procedimento Comum em Curitiba, rito ordinário
+e área cível. A parte autora foi o titular da sessão, localizado pelo `<CPF>` do
+certificado. A entidade ré foi União – Advocacia-Geral da União. Os dois PDFs
+continham apenas texto de teste. O ciclo final usou duas sessões autenticadas
+separadamente, abertas antes de gravar.
+
+| Operação | Tempo |
+| --- | --- |
+| Login de preparo | 25,20 s |
+| Preencher e conferir os anexos na sessão de preparo | 4,31 s |
+| Gravar e vincular pela lista de pendências | 3,19 s |
+| Login independente | 21,20 s |
+| Conferir a inicial e os dois PDFs na sessão independente | 3,14 s |
+| Excluir e confirmar ausência na lista | 0,61 s |
+
+A lista ficou vazia após cada tentativa que chegou a gravar. As rodadas anteriores
+identificaram a codificação do formulário, a restauração da grade de partes pelo
+JavaScript e um timeout do SSO durante o login de conferência. A validação final
+conferiu os dois hashes e confirmou a exclusão. Nenhum cadastro foi alterado e não
+houve assinatura ou ajuizamento.
+
+## Santa Catarina, Rio Grande do Sul e demais instalações
+
+Em `trf4-1g-sc` e `trf4-1g-rs`, uma passagem de leitura pela entrada SSO de cada
+portal retornou HTTP 302 para o intermediário nacional, depois HTTP 303 ao SSO do
+TRF4 e HTTP 303 de volta à página pública da seção. A página final respondeu HTTP
+200 com o formulário clássico. O fluxo parou antes da opção de certificado, sem
+envio de credenciais. A cadeia de redirecionamentos respeitou as guardas do
+conector. A origem da decisão dentro do SSO não ficou visível.
+
+Para liberar os outros TRF4, TRF6, TRF2, TJSE e TJRJ, é preciso confirmar a entrada
+autenticada, observar os seletores, as dependências, os tipos e limites de PDF e as
+ações da lista. Cada instalação precisa de um ciclo completo de gravação,
+conferência independente e exclusão antes de validar a escrita no catálogo.
+
+Para regenerar o guia a partir do catálogo, execute na raiz.
 
 ```sh
 uv run python -m jurisync.connectors.eproc.filing.catalog trf4-1g-pr docs/protocolo/guias/trf4-1g-pr.md

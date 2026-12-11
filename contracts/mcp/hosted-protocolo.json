@@ -1,5 +1,5 @@
 {
-  "instructions": "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. Crie um link com protocolo_create_link_upload e entregue ao advogado para enviar os PDFs. Consulte protocolo_get_link_upload até receber os IDs e passe-os a protocolo_create_inicial na ordem de pedido.documentos. Acompanhe o job até o rascunho ficar em Não Protocolados. O advogado revisa e protocola a inicial no PJe. Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal.",
+  "instructions": "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. Crie um link com protocolo_create_link_upload e entregue ao advogado para enviar os PDFs. Consulte protocolo_get_link_upload até receber os IDs e passe-os a protocolo_create_inicial na ordem de pedido.documentos. Acompanhe o job até o rascunho ficar em Não Protocolados no PJe ou nas iniciais pendentes de distribuição no Eproc. O advogado revisa e protocola a inicial no tribunal. Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal.",
   "tools": [
     {
       "annotations": {
@@ -66,7 +66,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Inicie o preparo em segundo plano e receba um jobId. Inclua um PDF por documento e um principal.\n            Use protocolo_create_link_upload para receber os PDFs do advogado e protocolo_get_link_upload para ler os IDs.\n            O rascunho fica em Não Protocolados. O advogado revisa e protocola no PJe.",
+      "description": "Inicie o preparo em segundo plano e receba um jobId. Inclua um PDF por documento e um principal.\n            Use protocolo_create_link_upload para receber os PDFs do advogado e protocolo_get_link_upload para ler os IDs.\n            O rascunho fica em Não Protocolados no PJe ou nas iniciais pendentes de distribuição no Eproc.",
       "inputSchema": {
         "$defs": {
           "Document": {
@@ -325,7 +325,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Exclua o rascunho vinculado em Não Protocolados. O protocolo de iniciais é feito pelo advogado no PJe.",
+      "description": "Exclua o rascunho vinculado em Não Protocolados no PJe ou nas iniciais pendentes no Eproc.",
       "inputSchema": {
         "properties": {
           "job_id": {
@@ -392,7 +392,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Leia o formato do pedido e os campos do rascunho. O advogado protocola no PJe. Siga truncated.nextOffset.",
+      "description": "Leia o formato do pedido e os campos do rascunho. Siga truncated.nextOffset.",
       "inputSchema": {
         "properties": {
           "offset": {
@@ -468,7 +468,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Leia o status salvo e o ID do rascunho sem consultar o PJe. O advogado revisa e protocola no portal.",
+      "description": "Leia o status salvo e o ID do rascunho sem consultar o tribunal. O advogado revisa e protocola no portal.",
       "inputSchema": {
         "properties": {
           "job_id": {
@@ -918,7 +918,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Consulte opções para o rascunho. Copie o rótulo da opção. Siga next.offset. O advogado protocola no PJe.",
+      "description": "Consulte opções para o rascunho. Copie o rótulo da opção. Siga next.offset.",
       "inputSchema": {
         "properties": {
           "campo": {
@@ -1038,7 +1038,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Liste portais com preparo de rascunho autorizado para esta conta. O advogado protocola no PJe.",
+      "description": "Liste portais com preparo de rascunho autorizado para esta conta. O advogado protocola no tribunal.",
       "inputSchema": {
         "properties": {},
         "title": "protocolo_list_portais_inicialArguments",
@@ -1070,7 +1070,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Retome o preparo seguro pelo jobId e pelo checkpoint. Confira antes o próximo passo no status.\n            O advogado protocola o rascunho no PJe.",
+      "description": "Retome o preparo seguro pelo jobId e pelo checkpoint. Confira antes o próximo passo no status.\n            O advogado protocola o rascunho no portal.",
       "inputSchema": {
         "properties": {
           "job_id": {
@@ -1113,7 +1113,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Busque assuntos para o rascunho. PJe-JT exige jurisdição e classe. PJe JSF usa a TPU/CNJ como referência.\n            Siga next.offset. O advogado protocola no PJe.",
+      "description": "Busque assuntos para o rascunho. PJe-JT exige jurisdição e classe. No Eproc, consulte o guia para\n            entender a cobertura dos códigos observados. Siga next.offset.",
       "inputSchema": {
         "properties": {
           "busca": {
