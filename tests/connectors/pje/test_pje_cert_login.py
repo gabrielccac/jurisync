@@ -436,6 +436,19 @@ class OtpClassification(unittest.TestCase):
             self.assertEqual(caught.exception.reason, "portal_unavailable")
             self.assertEqual(sso.otp_posts, ["111111"])
 
+    def test_a_login_page_blocked_for_too_many_requests_is_the_portal_unavailable(self):
+        from types import SimpleNamespace
+
+        from jurisync.core.session_pool import LoginRejected
+
+        config = SimpleNamespace(tribunal="TRTX")
+        for status in (429, 430):
+            with self.subTest(status=status), self.assertRaises(cert_login.LoginFailed) as caught:
+                cert_login._require_available(SimpleNamespace(status_code=status), config)
+            self.assertNotIsInstance(caught.exception, LoginRejected)
+            self.assertEqual(caught.exception.reason, "portal_unavailable")
+            self.assertIn("too many requests", str(caught.exception))
+
     def test_no_otp_form_after_the_certificate_is_unexpected_with_the_page(self):
         sso = FakeSso([])
         sso.post = lambda url, data=None, **kwargs: FakeSso.page(
