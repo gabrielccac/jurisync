@@ -3,15 +3,88 @@
   "tools": [
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Open one Não Protocolados draft (draftId + authorCpf) logged in, in the user's own browser, for a person to review. Hands over the lawyer's authenticated PJe session, able to protocolar: never press Protocolar or edit the draft yourself. Needs PJE_ALLOW_DRAFT_WRITES=true and the hosted Jurisync.\nCost: one dedicated PJe login and a search by CPF; up to 3 pending codes per office.\nAnswer: snippet (carries the one-use code in its POST body, valid expiresInSeconds), exchangeUrl, openFirst, steps, aviso; never a cookie.",
+      "inputSchema": {
+        "properties": {
+          "authorCpf": {
+            "description": "The author's CPF.",
+            "maxLength": 14,
+            "minLength": 11,
+            "title": "Authorcpf",
+            "type": "string"
+          },
+          "authorName": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The author's full name, checked in the active pole.",
+            "title": "Authorname"
+          },
+          "draftId": {
+            "pattern": "^\\d{1,12}$",
+            "title": "Draftid",
+            "type": "string"
+          },
+          "portal": {
+            "default": "trf5-1g",
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "tjba-1g",
+              "tjba-2g",
+              "trf1-1g",
+              "trf1-2g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draftId",
+          "authorCpf"
+        ],
+        "title": "draft_handoffArguments",
+        "type": "object"
+      },
+      "name": "pje_create_draft_handoff",
+      "outputSchema": {
+        "additionalProperties": true,
+        "title": "draft_handoffDictOutput",
+        "type": "object"
+      },
+      "title": "Open a PJe draft logged in, in the user's browser"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Delete one draft from Não Protocolados by its draft number. The row must show the author's name, otherwise nothing is deleted. Uses the portal's own Remover action and confirms the draft is gone from a fresh search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
+      "description": "Delete one draft from Não Protocolados of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
       "inputSchema": {
         "properties": {
+          "authorCpf": {
+            "description": "The author's CPF.",
+            "maxLength": 14,
+            "minLength": 11,
+            "title": "Authorcpf",
+            "type": "string"
+          },
           "authorName": {
+            "description": "The author's full name.",
             "maxLength": 200,
             "minLength": 3,
             "title": "Authorname",
@@ -21,11 +94,25 @@
             "pattern": "^\\d{1,12}$",
             "title": "Draftid",
             "type": "string"
+          },
+          "portal": {
+            "default": "trf5-1g",
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "tjba-1g",
+              "tjba-2g",
+              "trf1-1g",
+              "trf1-2g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
           }
         },
         "required": [
           "draftId",
-          "authorName"
+          "authorName",
+          "authorCpf"
         ],
         "title": "draft_deleteArguments",
         "type": "object"
@@ -45,7 +132,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Create or fill a TRF5 1G draft from the reviewed payload.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
+      "description": "Create or fill a TRF5 1G draft from the reviewed pedido.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
       "inputSchema": {
         "properties": {
           "runId": {
@@ -225,7 +312,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses payload.json and checkpoint.json in a named local filing run. No draft mutation.",
+      "description": "Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses pedido.json and checkpoint.json in a named local filing run. No draft mutation.",
       "inputSchema": {
         "properties": {
           "page": {
@@ -288,7 +375,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Report where a filing run stands: running, interrupted, failed or complete; which phases are recorded; the current step and the latest steps with durations. checkPje=true also reads the draft in PJe and compares its documents with the payload, which is the real test that a draft is complete. Read only.",
+      "description": "Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the request, which is the real test that a draft is complete. Read only.",
       "inputSchema": {
         "properties": {
           "checkPje": {
@@ -315,6 +402,90 @@
         "type": "object"
       },
       "title": "TRF5 PJe draft run status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read the portal's generated initial filing guide as Markdown. Use truncated.nextOffset to continue.",
+      "inputSchema": {
+        "properties": {
+          "offset": {
+            "default": 0,
+            "description": "Characters to skip, from truncated.nextOffset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "tjba-1g",
+              "tjba-2g",
+              "trf1-1g",
+              "trf1-2g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal"
+        ],
+        "title": "get_filing_guideArguments",
+        "type": "object"
+      },
+      "name": "pje_get_filing_guide",
+      "outputSchema": {
+        "$defs": {
+          "Truncated": {
+            "properties": {
+              "nextOffset": {
+                "title": "Nextoffset",
+                "type": "integer"
+              },
+              "shown": {
+                "title": "Shown",
+                "type": "integer"
+              },
+              "total": {
+                "title": "Total",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "shown",
+              "total"
+            ],
+            "title": "Truncated",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "$ref": "#/$defs/Truncated"
+          }
+        },
+        "required": [
+          "portal",
+          "text"
+        ],
+        "title": "FilingGuide",
+        "type": "object"
+      },
+      "title": "Get the PJe initial filing guide"
     },
     {
       "annotations": {
@@ -608,6 +779,126 @@
         "type": "object"
       },
       "title": "List the lawyer's PJe hearings (Pauta de audiência)"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read the portal's current jurisdictions for a matéria and classes for a selected jurisdiction. A linked local run also gives priorities, document types of the main petition, and other party roles from its draft. Copy the rotulo for each campo. Paged: returned, total, next (the arguments that read more; null at the end).",
+      "inputSchema": {
+        "properties": {
+          "jurisdicao": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Jurisdiction for listing its classes.",
+            "title": "Jurisdicao"
+          },
+          "materia": {
+            "description": "Matéria (area of law).",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Materia",
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Items to skip, from next.offset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "tjba-1g",
+              "tjba-2g",
+              "trf1-1g",
+              "trf1-2g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runid"
+          }
+        },
+        "required": [
+          "portal",
+          "materia"
+        ],
+        "title": "list_filing_optionsArguments",
+        "type": "object"
+      },
+      "name": "pje_list_filing_options",
+      "outputSchema": {
+        "description": "One page of filing option labels.",
+        "properties": {
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "returned",
+          "total",
+          "next",
+          "items"
+        ],
+        "title": "FilingOptionsPage",
+        "type": "object"
+      },
+      "title": "List PJe initial filing options"
     },
     {
       "annotations": {
@@ -1389,7 +1680,129 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from the first results page. Read only; does not require a filing run.",
+      "description": "Search selectable assuntos in a linked draft of this portal and office using its local runId. Copy codigo and nome from the same row. PJe omits assuntos already associated with this draft. The total is PJe's count before filtering selectable rows. Refine searches that span more than 50 pages. Paged: returned, total, next (the arguments that read more; null at the end).",
+      "inputSchema": {
+        "properties": {
+          "offset": {
+            "default": 0,
+            "description": "Items to skip on this page, from next.offset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "page": {
+            "default": 1,
+            "description": "PJe results page, from next.page.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Page",
+            "type": "integer"
+          },
+          "portal": {
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "tjba-1g",
+              "tjba-2g",
+              "trf1-1g",
+              "trf1-2g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
+          },
+          "rowsBeforePage": {
+            "default": 0,
+            "description": "Portal rows on earlier pages, from next.rowsBeforePage.",
+            "minimum": 0,
+            "title": "Rowsbeforepage",
+            "type": "integer"
+          },
+          "runId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "title": "Runid",
+            "type": "string"
+          },
+          "search": {
+            "description": "Assunto text to search in PJe.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Search",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal",
+          "runId",
+          "search"
+        ],
+        "title": "search_filing_subjectsArguments",
+        "type": "object"
+      },
+      "name": "pje_search_filing_subjects",
+      "outputSchema": {
+        "properties": {
+          "busca": {
+            "title": "Busca",
+            "type": "string"
+          },
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "pagina": {
+            "title": "Pagina",
+            "type": "integer"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "returned",
+          "total",
+          "next",
+          "items",
+          "busca",
+          "pagina"
+        ],
+        "title": "FilingSubjectPage",
+        "type": "object"
+      },
+      "title": "Search selectable PJe filing assuntos"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Search the authenticated Não Protocolados list of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
       "inputSchema": {
         "properties": {
           "cpf": {
@@ -1419,6 +1832,26 @@
             "default": null,
             "description": "Party name, up to 200 characters. Give name, cpf, or both.",
             "title": "Name"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Drafts already read to skip, from next.offset.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "default": "trf5-1g",
+            "description": "Portal key; see the enum.",
+            "enum": [
+              "tjba-1g",
+              "tjba-2g",
+              "trf1-1g",
+              "trf1-2g",
+              "trf5-1g"
+            ],
+            "title": "Portal",
+            "type": "string"
           }
         },
         "title": "search_pending_draftsArguments",

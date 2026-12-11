@@ -32,9 +32,9 @@ class Profile:
     description: str = ""
 
     def defaults(self):
-        """The office defaults for a payload, with the attorney's CPF taken from the environment."""
+        """The office defaults for a request, with the attorney's CPF taken from the environment."""
         defaults = copy.deepcopy(self.defaults_template)
-        attorney = defaults["attorney"]
+        attorney = defaults["representante"]
         names = attorney.pop("cpfEnv", [])
         attorney["cpf"] = next((credentials.env(name) for name in names if credentials.env(name)), "")
         return {"portal": self.portal, **defaults}
@@ -94,9 +94,11 @@ def load_profile(name):
         raise ValueError(f"No filing profile named {name}; available: {', '.join(profile_names()) or 'none'}")
     data = json.loads(path.read_text(encoding="utf-8"))
     defaults = data.get("defaults") or {}
-    for key in ("attorney", "passive"):
+    for key in ("representante", "processo"):
         if not isinstance(defaults.get(key), dict):
             raise ValueError(f"Profile {name} needs defaults.{key}")
+    if not isinstance(defaults.get("partes"), list):
+        raise ValueError(f"Profile {name} needs defaults.partes")
     if not data.get("portal"):
         raise ValueError(f"Profile {name} needs a portal")
     rules = data.get("documentRules")

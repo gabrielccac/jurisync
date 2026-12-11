@@ -83,7 +83,7 @@ class DraftWriteGateTest(PjeServerCase):
         calls = [
             ("pje_fill_draft", {"runId": "run1", "stage": stage}) for stage in typing.get_args(server.DraftWriteStage)
         ]
-        calls.append(("pje_delete_draft", {"draftId": "123", "authorName": "EXAMPLE"}))
+        calls.append(("pje_delete_draft", {"draftId": "123", "authorName": "EXAMPLE", "authorCpf": "12345678909"}))
         jobs = dict(server.fill_jobs)
         # Locally the flag is unset; hosted, an office without it does not inherit the server's own "true".
         for server_flag, office in (
@@ -112,7 +112,9 @@ class DraftWriteGateTest(PjeServerCase):
         self.run_stage.reset_mock()
         self.run_stage.side_effect = SessionExpired("expired mid-write")
         with mock.patch.dict(os.environ, {"PJE_ALLOW_DRAFT_WRITES": "true"}):
-            text, error = call("pje_delete_draft", {"draftId": "123", "authorName": "EXAMPLE"})
+            text, error = call(
+                "pje_delete_draft", {"draftId": "123", "authorName": "EXAMPLE", "authorCpf": "12345678909"}
+            )
         self.assertTrue(error, text)
         self.assertEqual(self.run_stage.call_count, 1)
         self.assertEqual(self.run_stage.call_args.args[0], "delete-draft")

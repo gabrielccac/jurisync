@@ -16,6 +16,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, ValidationError
 from starlette.testclient import TestClient
 
+from contracts.export import ROOT
 from jurisync import registry
 from jurisync.core import ciencia, intimacao, responses
 from jurisync.core.mcp import JurisyncServer
@@ -27,7 +28,7 @@ from .test_signin_security import BASE, PASSWORD
 
 # Characters of compact JSON (about four per token).
 CONNECTOR_CEILINGS = {
-    "pje": 14582,
+    "pje": 15913,  # + pje_create_draft_handoff, listed only with PJE_ALLOW_DRAFT_WRITES
     "eproc": 16991,
     "esaj": 14730,
     "projudi": 13311,
@@ -79,8 +80,8 @@ class ProtocoloToolSurfaceTest(OfficeCase):
             with TestClient(self.app, base_url=BASE) as client:
                 token = self.token(client, "user@office-p.test", resource=f"{BASE}{path}")
                 tools = self.mcp(client, token, path)("tools/list")["result"]["tools"]
-        snapshot = Path(__file__).with_name("protocolo_tools.json").read_text(encoding="utf-8")
-        self.assertEqual(tools, json.loads(snapshot))
+        snapshot = (ROOT / "mcp" / "hosted-protocolo.json").read_text(encoding="utf-8")
+        self.assertEqual(sorted(tools, key=lambda tool: tool["name"]), json.loads(snapshot)["tools"])
 
 
 class RetiredArgumentTest(OfficeCase):

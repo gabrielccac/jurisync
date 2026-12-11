@@ -785,6 +785,119 @@
         "summary": "Iniciar autorização OAuth por formulário"
       }
     },
+    "/handoff": {
+      "post": {
+        "description": "Sem token: o código é a credencial, vai só no corpo (nunca na URL, que proxies e logs de acesso guardam) e é gasto na primeira chamada que chega ao registro, qualquer que seja o resultado. Só HTTPS efetivo (X-Forwarded-Proto só do proxy local): em HTTP, 404 sem consultar nem gastar o código. CORS só para a origem do tribunal do código; o snippet envia o corpo como text/plain (requisição simples, sem preflight). Resposta no-store; a auditoria registra escritório, portal, rascunho, hora e resultado, sem valores.",
+        "parameters": [
+          {
+            "description": "Origem da página do tribunal (https://<host do tribunal>); sem ela, 404 e o código não é gasto.",
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "description": "Código de uso único entregue por pje_create_draft_handoff (256 bits, 120 s).",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            },
+            "text/plain": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "description": "Código de uso único entregue por pje_create_draft_handoff (256 bits, 120 s).",
+                    "pattern": "^[A-Za-z0-9_-]{43}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cookies": {
+                      "items": {
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "secure": {
+                            "type": "boolean"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "value",
+                          "path",
+                          "secure"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "draftUrl": {
+                      "format": "uri",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "draftUrl",
+                    "cookies"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Cookies do host do tribunal e link do rascunho",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "description": "A origem do tribunal do código",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Código inválido, já usado, expirado, de outra origem ou de escritório não atendido; corpo malformado; requisição sem Origin ou fora de HTTPS; sem corpo"
+          }
+        },
+        "summary": "Trocar o código de revisão pelos cookies do tribunal e o link do rascunho (uso único)"
+      }
+    },
     "/healthz": {
       "get": {
         "responses": {

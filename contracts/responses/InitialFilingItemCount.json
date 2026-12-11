@@ -1,0 +1,28 @@
+{
+  "properties": {
+    "done": {
+      "title": "Done",
+      "type": "integer"
+    },
+    "failed": {
+      "title": "Failed",
+      "type": "integer"
+    },
+    "needs_review": {
+      "title": "Needs Review",
+      "type": "integer"
+    },
+    "total": {
+      "title": "Total",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "done",
+    "total",
+    "failed",
+    "needs_review"
+  ],
+  "title": "InitialFilingItemCount",
+  "type": "object"
+}

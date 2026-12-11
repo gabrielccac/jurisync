@@ -1,133 +1,283 @@
-"""Não Protocolados: find drafts and confirm one is listed."""
+"""Não Protocolados: find drafts, page by page, and delete one under column guards.
 
+TRF5 1G (captured 12/2026) lists the account's drafts on the GET itself, 20 per page (the profile's
+``page_capacity``), with no result count; the pages come from a ``rich:inputNumberSlider`` in its own form after the
+grid. That listing holds drafts that are not ours and is never read: every search filters by the author's name and/or
+CPF, and pages only through the filtered result (a search without a filter is refused before any request). A search
+reads every page the slider announces for it (up to ``MAX_PAGES``) and keeps every row as listed, a repeated ID
+included. It is *complete* only when every page was read, each answer is the page asked for with the same number of
+pages, every page but the last holds the portal's page capacity (20 on TRF5) and no row was unreadable. A partial
+search never proves a draft absent, nor is it ground for a deletion.
+
+A deletion needs a complete search by the author's CPF with exactly one row of the draft, whose link names exactly its
+ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of
+that row and takes the row, its Remover and the ViewState from that one answer, right before posting. Two independent
+proofs confirm the deletion: a complete search without the draft, and the draft's own link (its row's, with the
+portal's ``ca`` token, kept before the Remover) landing on the portal's error page in a new session. On TRF1 1G,
+the link can still return a page without the editor. That answer requires a second complete search in the new session.
+"""
+
+import logging
 import re
-from typing import TYPE_CHECKING, cast
-from urllib.parse import parse_qs, urljoin, urlsplit
+from collections.abc import Callable
+from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing.constants import PENDING_URL
-from jurisync.connectors.pje.filing.parsing import name_matches
-from jurisync.connectors.pje.filing.payload import masked_cpf
+from jurisync.connectors.pje.filing.parsing import (
+    PendingRow,
+    digits,
+    messages,
+    page_slider,
+    pending_page,
+    remover_action,
+    same_name,
+)
+from jurisync.connectors.pje.filing.parties import masked_cpf
+from jurisync.connectors.pje.filing.profiles import PjeFilingProfile, profile_for
+from jurisync.connectors.pje.filing.transport import DraftMismatch, DraftRef, Inconclusive, PjeTransport
+from jurisync.core.filing import FilingRejected
 
-if TYPE_CHECKING:
-    from jurisync.connectors.pje.filing.client import DraftClient
+log = logging.getLogger(__name__)
+
+FORM = "consultaProcessoNaoProtocoladoForm"
+GRID = "consultaProcessoNaoProtocoladoGridList"
+MAX_PAGES = 50
 
 
-class PendingMixin:
-    def _pending_results(self, name=None, cpf=None):
-        """Run the Não Protocolados search and return the page that lists the results."""
-        client = cast("DraftClient", self)
+class DeleteUnconfirmed(RuntimeError):
+    """The Remover was posted but the checks could not confirm the draft is gone."""
+
+
+@dataclass(frozen=True)
+class FoundRow:
+    row: PendingRow
+    page: int
+    url: str  # the row's own link, checked: this portal's update.seam of this ID
+
+    @property
+    def draft_id(self) -> str:
+        return self.row.draft_id
+
+
+@dataclass(frozen=True)
+class PendingSearch:
+    rows: tuple[FoundRow, ...]  # every row as listed, repeated IDs kept
+    complete: bool
+    total: int | None
+
+    def with_id(self, draft_id: str) -> list[FoundRow]:
+        return [found for found in self.rows if found.draft_id == draft_id]
+
+
+class PendingStep:
+    def __init__(
+        self, transport: PjeTransport, *, capacity: int | None = None, profile: PjeFilingProfile | None = None
+    ) -> None:
+        """The profile is ``profile``, else the transport portal's own, resolved before anything else: a portal
+        without one is refused here (``NotSupported``), before any search or deletion, and a profile of another portal
+        too (``ValueError``), whatever ``capacity`` says. ``capacity``: the rows of a full Não Protocolados page (a full
+        page is the only evidence that a page before the last lost no row), by default the profile's."""
+        profile = profile or profile_for(transport.portal.key)
+        if profile.portal != transport.portal.key:
+            raise ValueError("The filing profile is another portal's")
+        if capacity is not None and capacity < 1:
+            raise ValueError("A page holds at least one row")
+        self.t = transport
+        self.update_path = urlsplit(transport.update_url).path
+        self.capacity = capacity if capacity is not None else profile.page_capacity
+        self.grid_only_pagination = profile.pending_grid_only_pagination
+        self.unassigned_active_label = profile.unassigned_active_label
+        self.posted = False  # whether a Remover was sent (from then on, a failure leaves the outcome uncertain)
+        self._filter: tuple[str, str] = ("", "")
+
+    def _first_page(self, name: str | None, cpf: str | None) -> str:
+        """The first page of a search by the author's name and/or CPF. Without either it is refused before any
+        request: the unfiltered listing holds the account's other drafts and is never read. Of the GET only the search
+        form is taken (its grid, the account's whole listing, is never parsed), and the answer must echo the filter."""
+        t = self.t
         name = (name or "").strip()
         if not (name or cpf):
-            raise ValueError("Name or CPF is required to search Não Protocolados")
-        html = client.get(PENDING_URL)
+            raise ValueError("Não Protocolados is only searched by the author's name or CPF")
+        page = t.get(t.pending_url)
+        form = BeautifulSoup(page, "html.parser").find("form", id=FORM)
+        if form is None:
+            raise RuntimeError("PJe did not render the Não Protocolados search form")
+        html = str(form)  # the search form alone
         soup = BeautifulSoup(html, "html.parser")
-        fields = jsf.form_fields(html, "consultaProcessoNaoProtocoladoForm")
-        if name:
-            fields[jsf.field(soup, "nomeParteDecoration:nomeParte")["name"]] = name
+        fields = jsf.form_fields(html, FORM)
+        masked = masked_cpf(cpf) if cpf else ""
+        fields[str(jsf.field(soup, "nomeParteDecoration:nomeParte")["name"])] = name
+        fields[str(jsf.field(soup, "numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF")["name"])] = masked
         if cpf:
-            fields[jsf.field(soup, "numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF")["name"]] = masked_cpf(cpf)
             radios = [
                 radio
                 for radio in soup.find_all("input", attrs={"type": "radio"})
-                if "numeroCPFCNPJRadioCPFCNPJ" in (radio.get("name") or "") and radio.get("value") == "false"
+                if "numeroCPFCNPJRadioCPFCNPJ" in str(radio.get("name") or "") and radio.get("value") == "false"
             ]
             if len(radios) != 1:
                 raise RuntimeError("PJe did not render the CPF selection")
-            fields[radios[0]["name"]] = "false"
-        search = jsf.field(soup, "consultaProcessoNaoProtocoladoForm:consulta")
-        return client.submit(PENDING_URL, html, fields, search)
+            fields[str(radios[0]["name"])] = "false"
+        self._filter = (name, digits(masked))
+        answer = t.submit(t.pending_url, fields, jsf.field(soup, f"{FORM}:consulta"), read=True)
+        self._check_filter(answer)
+        return answer
 
-    def search_pending_drafts(self, *, name=None, cpf=None):
-        html = self._pending_results(name, cpf)
-        table = BeautifulSoup(html, "html.parser").find(id="consultaProcessoNaoProtocoladoGridList")
-        if table is None:
-            raise RuntimeError("PJe did not render the unfiled-process results")
-        results = []
-        for row in table.find_all("tr"):
-            links = [
-                a for a in row.find_all("a", href=True) if cast(str, a["href"]).startswith("/pje/Processo/update.seam?")
-            ]
-            if not links:
-                continue
-            if len(links) != 1:
-                raise RuntimeError("PJe returned multiple opening links for one draft")
-            url = urljoin(PENDING_URL, cast(str, links[0]["href"]))
-            draft_ids = parse_qs(urlsplit(url).query).get("idProcesso", [])
-            if len(draft_ids) != 1 or not draft_ids[0].isdigit():
-                raise RuntimeError("PJe returned a draft without one numeric ID")
-            cells = row.find_all("td", recursive=False)
-            results.append(
-                {
-                    "draftId": draft_ids[0],
-                    "draftUrl": url,
-                    "summary": cells[2].get_text(" ", strip=True) if len(cells) > 2 else "",
-                }
-            )
-        return results
-
-    def _pending_row(self, draft_id, author_name):
-        matches = [
-            row
-            for row in self.search_pending_drafts(name=author_name.split()[0][:4])
-            if row["draftId"] == str(draft_id)
-        ]
-        if len(matches) > 1:
-            raise RuntimeError("PJe returned multiple rows for one draft ID")
-        return matches[0] if matches else None
-
-    def pending_draft(self, draft_id, author_name):
-        return {"draftId": draft_id, "inNaoProtocolados": self._pending_row(draft_id, author_name) is not None}
-
-    def pending_draft_url(self, draft_id, author_name):
-        row = self._pending_row(draft_id, author_name)
-        if row is None:
-            raise RuntimeError("The draft was not found in Não Protocolados")
-        return row["draftUrl"]
-
-    @staticmethod
-    def _draft_rows(html, draft_id):
-        table = BeautifulSoup(html, "html.parser").find(id="consultaProcessoNaoProtocoladoGridList")
-        if table is None:
-            raise RuntimeError("PJe did not render the unfiled-process results")
-        rows = []
-        for row in table.find_all("tr"):
-            for link in row.find_all("a", href=True):
-                if parse_qs(urlsplit(cast(str, link["href"])).query).get("idProcesso") == [str(draft_id)]:
-                    rows.append(row)
-                    break
-        return rows
-
-    def delete_draft(self, draft_id, author_name):
-        """Remove one draft from Não Protocolados with the row's own Remover link. This cannot be undone.
-
-        The row is found by draft number, must show the given author, and the draft must be gone from a fresh search.
-        """
-        client = cast("DraftClient", self)
-        draft_id = str(draft_id)
-        if not draft_id.isdigit():
-            raise ValueError("draft_id must be the numeric draft number")
-        if not author_name or not author_name.strip():
-            raise ValueError("The author's name is required to delete a draft")
-        search_term = author_name.split()[0][:4]
-        html = self._pending_results(name=search_term)
-        rows = self._draft_rows(html, draft_id)
-        if len(rows) != 1:
-            raise RuntimeError(f"Expected one draft {draft_id} in Não Protocolados, found {len(rows)}")
-        row = rows[0]
-        if not name_matches(row.get_text(" ", strip=True), author_name):
-            raise RuntimeError(f"Draft {draft_id} does not belong to {author_name}; nothing was deleted")
-        links = [link for link in row.find_all("a") if (link.get("title") or "").strip() == "Remover"]
-        form = links[0].find_parent("form") if len(links) == 1 else None
+    def _check_filter(self, html: str, *, paginated: bool = False) -> None:
+        """An answer is the filtered result only if it echoes the filter it was asked for and carries no message
+        (a validation answer can come back with the account's whole listing)."""
+        if messages(html):
+            raise Inconclusive("PJe answered the Não Protocolados search with a message")
+        soup = BeautifulSoup(html, "html.parser")
+        form = soup.find("form", id=FORM)
         if form is None:
-            raise RuntimeError("PJe did not render one Remover action for this draft")
-        container, action = jsf.ajax_event(links[0])
-        # The paging values are unquoted numbers in the link, which ajax_event does not read.
-        parameters = re.search(r"'parameters':\{([^}]*)\}", links[0].get("onclick", ""))
-        action.update(dict(re.findall(r"'(\w+)':(\d+)", parameters.group(1) if parameters else "")))
-        client.ajax(PENDING_URL, jsf.view_state(html), jsf.form_fields(html, form["id"]), container, action)
-        if self._draft_rows(self._pending_results(name=search_term), draft_id):
-            raise RuntimeError(f"PJe still lists draft {draft_id} after the delete")
-        return {"draftId": draft_id, "deleted": True}
+            # TJBA's RichFaces slider replaces only the grid in the previously checked filtered view.
+            if (
+                paginated
+                and self.grid_only_pagination
+                and any(self._filter)
+                and self.t.answer_state
+                and soup.find("meta", attrs={"name": "Ajax-Response", "content": "true"})
+                and soup.find(
+                    "meta", attrs={"name": "Ajax-Update-Ids", "content": "consultaProcessoNaoProtocoladoGrid"}
+                )
+                and soup.find(id=GRID)
+            ):
+                return
+            raise Inconclusive("PJe did not show which filter its Não Protocolados answer applied")
+        soup = BeautifulSoup(str(form), "html.parser")
+        shown_name = str(jsf.field(soup, "nomeParteDecoration:nomeParte").get("value") or "").strip()
+        shown_cpf = digits(str(jsf.field(soup, "numeroCPFCNPJRadioCPFCNPJ:numeroCPFCNPJCPF").get("value") or ""))
+        if (shown_name, shown_cpf) != self._filter:
+            raise Inconclusive("PJe answered Não Protocolados with another filter")
+
+    def _goto(self, html: str, page: int) -> str:
+        """Move the page slider to ``page`` (its form's fields, the page number and the action its change submits)."""
+        t = self.t
+        slider = page_slider(html, GRID)
+        if slider is None or not 1 <= page <= slider.pages:
+            raise Inconclusive("PJe no longer shows the page of the draft")
+        fields = jsf.form_fields(html, slider.form)
+        fields[slider.field] = str(page)
+        answer = t.ajax(t.pending_url, fields, "_viewRoot", {slider.action: slider.action}, read=True)
+        self._check_filter(answer, paginated=True)
+        return answer
+
+    def _page(self, name: str | None, cpf: str | None, page: int) -> str:
+        """The answer that shows ``page`` of the search, reached from its first page."""
+        html = self._first_page(name, cpf)
+        return html if page == 1 else self._goto(html, page)
+
+    def search(self, *, name: str | None = None, cpf: str | None = None) -> PendingSearch:
+        """Every result of the filtered search, through all the pages its slider announces.
+
+        Complete only on positive evidence: the first answer is page 1; every page before the last holds exactly the
+        portal's capacity; the last holds 1 to capacity rows and its slider says it is the last; with no slider the
+        one page holds fewer rows than the capacity (a full page without a slider could hide a second one); and no
+        row was unreadable. Anything else is partial.
+        """
+        html = self._first_page(name, cpf)
+        rows: list[FoundRow] = []
+        unreadable, pages, read = 0, 1, 0
+        for page in range(1, MAX_PAGES + 1):
+            parsed = pending_page(html, self.update_path)
+            read = page
+            unreadable += parsed.unreadable
+            for row in parsed.rows:
+                try:
+                    rows.append(FoundRow(row, page, self.t.draft_ref(row.href, row.draft_id, issued=True).url))
+                except DraftMismatch:
+                    unreadable += 1  # a link outside this portal's draft pages is not a row we can act on
+            size = len(parsed.rows) + parsed.incident_rows + parsed.unreadable
+            slider = parsed.slider
+            if page == 1:
+                pages = slider.pages if slider is not None else 1
+                if (slider is not None and slider.page != 1) or (slider is None and size >= self.capacity):
+                    unreadable += 1  # not page 1, or a full page whose next page would not be announced
+                    break
+            elif slider is None or slider.pages != pages or slider.page != page:
+                unreadable += 1  # not the page asked for, or the number of pages changed while paging
+                break
+            if (page < pages and size != self.capacity) or (
+                page == pages and pages > 1 and not 0 < size <= self.capacity
+            ):
+                unreadable += 1  # a page before the last lost rows, or the last one is not a last page
+            if page >= pages:
+                break
+            html = self._goto(html, page + 1)
+        complete = not unreadable and read == pages
+        return PendingSearch(tuple(rows), complete, len(rows) if complete else None)
+
+    def find(
+        self, draft_id: str, *, cpf: str | None, name: str | None, allow_unassigned: bool = False
+    ) -> FoundRow | None:
+        """The draft's one row in a complete search by the author's CPF (or, without one, by name), with the author in
+        its active pole when ``name`` is given. A partial search raises even when the row is in it: a second row of the
+        same ID could be in the part not read. Raises too when the row is repeated or names someone else."""
+        result = self.search(cpf=cpf) if cpf else self.search(name=name)
+        if not result.complete:
+            raise Inconclusive("PJe showed only part of Não Protocolados")
+        rows = result.with_id(draft_id)
+        if len(rows) > 1:
+            raise DraftMismatch("PJe listed one draft ID more than once")
+        expected_names = (name, self.unassigned_active_label) if allow_unassigned else (name,)
+        if (
+            rows
+            and name is not None
+            and not any(expected and same_name(rows[0].row.active, expected) for expected in expected_names)
+        ):
+            raise DraftMismatch("The draft's active pole does not show the author")
+        return rows[0] if rows else None
+
+    def draft(
+        self, draft_id: str, *, cpf: str | None, name: str | None, allow_unassigned: bool = False
+    ) -> DraftRef | None:
+        found = self.find(draft_id, cpf=cpf, name=name, allow_unassigned=allow_unassigned)
+        return None if found is None else DraftRef(draft_id, found.url, issued=True)
+
+    def delete(self, draft_id: str, *, name: str, cpf: str, gone: Callable[[str], bool] | None = None) -> None:
+        """Remove one draft with its row's own Remover. Irreversible.
+
+        Every guard runs before the Remover is posted; a guard that fails raises ``FilingRejected`` (nothing was sent).
+        ``gone(link)`` checks the draft's own link in a new session and can require a second search there. Without
+        that check nothing is sent. After the post, the deletion is confirmed only by a complete search without
+        the draft *and* ``gone``; otherwise ``DeleteUnconfirmed``.
+        """
+        if not re.fullmatch(r"\d{1,12}", draft_id or ""):
+            raise ValueError("draft_id must be the numeric draft number")
+        if not (name or "").strip() or len(re.sub(r"\D", "", cpf or "")) != 11:
+            raise ValueError("The author's name and CPF are required to delete a draft")
+        result = self.search(cpf=cpf)
+        if not result.complete:
+            raise FilingRejected("A busca em Não Protocolados não pôde ser lida por inteiro; nada foi excluído.")
+        rows = result.with_id(draft_id)
+        if len(rows) != 1:
+            raise FilingRejected("O rascunho não aparece uma única vez em Não Protocolados; nada foi excluído.")
+        if not same_name(rows[0].row.active, name):
+            raise FilingRejected("O polo ativo do rascunho não mostra o autor; nada foi excluído.")
+        # Back to the row's own page: the row, its Remover and the ViewState all come from this one answer.
+        html = self._page(None, cpf, rows[0].page)
+        parsed = pending_page(html, self.update_path)
+        fresh = [row for row in parsed.rows if row.draft_id == draft_id]
+        if parsed.unreadable or len(fresh) != 1 or not same_name(fresh[0].active, name):
+            raise FilingRejected("A página do rascunho mudou antes da exclusão; nada foi excluído.")
+        try:
+            self.t.draft_ref(fresh[0].href, draft_id, issued=True)
+        except DraftMismatch:
+            raise FilingRejected("O rascunho não é deste portal; nada foi excluído.") from None
+        if self.t.answer_state is None:
+            raise FilingRejected("A página do rascunho veio sem estado próprio; nada foi excluído.")
+        if gone is None:
+            raise FilingRejected("Confirmar a exclusão exige uma sessão nova do portal; nada foi excluído.")
+        link = self.t.draft_ref(fresh[0].href, draft_id, issued=True).url  # with its ca token, kept for the proof
+        form, container, action = remover_action(fresh[0].row)
+        self.posted = True
+        self.t.ajax(self.t.pending_url, jsf.form_fields(str(form), str(form["id"])), container, action, read=False)
+        after = self.search(cpf=cpf)
+        if after.with_id(draft_id) or not after.complete:
+            raise DeleteUnconfirmed("PJe did not confirm the draft is gone from Não Protocolados")
+        if not gone(link):
+            raise DeleteUnconfirmed("The draft's own link did not confirm the draft is gone")
+        log.info("PJe draft removed from Não Protocolados")

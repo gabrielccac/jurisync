@@ -11,6 +11,7 @@ next time an A1 is loaded (``remove_stale_pems``).
 
 import base64
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -93,6 +94,10 @@ def credential_names(prefix: str = "") -> tuple[str, str]:
     return DEFAULT_FILE, DEFAULT_PIN
 
 
+class CertificateUnreadable(ValueError):
+    """The A1 file could not be opened with its PIN (a wrong PIN, or not a PKCS#12 file); nothing was sent anywhere."""
+
+
 def load_a1(
     p12_path: str | Path | None, pin: str | None, *, name: str = DEFAULT_FILE
 ) -> tuple[PrivateKeyTypes, Certificate, list[Certificate]]:
@@ -102,9 +107,14 @@ def load_a1(
     remove_stale_pems()
 
     data = Path(p12_path).read_bytes() if p12_path else credentials.read_file(name)
-    key, cert, chain = pkcs12.load_key_and_certificates(data, (pin or "").encode("utf-8"))
+    try:
+        key, cert, chain = pkcs12.load_key_and_certificates(data, (pin or "").encode("utf-8"))
+    except ValueError:
+        raise CertificateUnreadable(
+            "The A1 file could not be opened with its PIN (wrong PIN or not a PKCS#12 file)"
+        ) from None
     if key is None or cert is None:
-        raise ValueError("A1 file has no private key/certificate (wrong PIN?)")
+        raise CertificateUnreadable("A1 file has no private key/certificate (wrong PIN?)")
     return key, cert, list(chain or [])
 
 
@@ -122,6 +132,146 @@ def load_configured(
     if not pin:
         raise MissingLogin(f"Set {pin_name} to the A1 certificate password")
     return load_a1(p12_path, pin, name=file_name)
+
+
+# ICP-Brasil e-CPF: the holder's common name ends in ``:<CPF>``.
+ICP_CPF = re.compile(r":(\d{11})$")
+
+
+def holder_cpf(cert: Certificate) -> str | None:
+    """The CPF of an ICP-Brasil e-CPF (the digits after ``:`` in its common name); None for any other certificate."""
+    from cryptography.x509.oid import NameOID
+
+    names = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    match = ICP_CPF.search(str(names[0].value).strip()) if names else None
+    return match.group(1) if match else None
+
+
+# ICP-Brasil SAN otherName with a natural person's data (DOC-ICP-04, 7.1.2.2 c and f): birth date (DDMMAAAA), CPF
+# (11 digits), NIS (11 digits), RG (15 positions), then the RG's issuer and its state in up to 10 positions, only
+# the ones needed, and left out when there is no RG; a value the holder lacks is filled with zeros.
+ICP_BRASIL_PERSON = "2.16.76.1.3.1"
+ICP_PERSON_FIELD = re.compile(
+    r"(?P<birth>\d{8})(?P<cpf>\d{11})(?P<nis>\d{11})(?P<rg>[0-9A-Za-z ./-]{15})(?P<issuer>[0-9A-Za-z ./-]{0,10})"
+)
+# An issuer and its state: the issuing body in letters (two or more, possibly split by one separator), then the
+# state's two letters, optionally after one separator ("SSPPE", "SSP/PE", "SDS-PE", "SSP PE"); padding after it in
+# spaces or zeros. Never punctuation alone, a lone letter nor a body without its state.
+ICP_ISSUER = re.compile(r"(?P<body>[A-Za-z]{2,}(?:[ ./-][A-Za-z]+)*?)[ ./-]?(?P<state>[A-Za-z]{2})[ 0]*")
+BRAZIL_STATES = frozenset(
+    [
+        "AC",
+        "AL",
+        "AP",
+        "AM",
+        "BA",
+        "CE",
+        "DF",
+        "ES",
+        "GO",
+        "MA",
+        "MT",
+        "MS",
+        "MG",
+        "PA",
+        "PB",
+        "PR",
+        "PE",
+        "PI",
+        "RJ",
+        "RN",
+        "RS",
+        "RO",
+        "RR",
+        "SC",
+        "SP",
+        "SE",
+        "TO",
+    ]
+)
+# The string types the otherName's value is encoded as (OCTET STRING, UTF8String, PrintableString, IA5String).
+_ICP_STRING_TAGS = frozenset({0x04, 0x0C, 0x13, 0x16})
+
+
+def _der_text(value: bytes) -> str | None:
+    """The text of one DER string TLV (short or long length); None for anything else."""
+    if len(value) < 2 or value[0] not in _ICP_STRING_TAGS:
+        return None
+    length, start = value[1], 2
+    if length & 0x80:
+        size = length & 0x7F
+        if not 1 <= size <= 2 or len(value) < 2 + size:
+            return None
+        length, start = int.from_bytes(value[2 : 2 + size], "big"), 2 + size
+    if len(value) != start + length:
+        return None
+    try:
+        return value[start:].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+
+
+def _person_field_cpf(value: bytes) -> str | None:
+    """The CPF of one well-formed natural person's field: the whole layout matches, the birth date is a real date,
+    the issuer agrees with the RG (left out without one, letters with one) and the CPF's check digits are right.
+    None otherwise."""
+    import datetime
+
+    text = _der_text(value)
+    match = ICP_PERSON_FIELD.fullmatch(text) if text is not None else None
+    if match is None:
+        return None
+    birth = match["birth"]
+    try:
+        datetime.date(int(birth[4:]), int(birth[2:4]), int(birth[:2]))
+    except ValueError:
+        return None
+    rg, issuer = match["rg"].strip(" 0"), match["issuer"]
+    if not rg and issuer.strip():
+        return None  # no RG: its issuer is left out
+    if rg and not re.search(r"[0-9A-Za-z]", rg):
+        return None  # an RG of punctuation alone: malformed
+    issued = ICP_ISSUER.fullmatch(issuer) if rg else None
+    if rg and (issued is None or issued["state"].upper() not in BRAZIL_STATES):
+        return None  # an RG: its issuing body and a real state, in letters
+    cpf = match["cpf"]
+    return cpf if cpf_valid(cpf) else None
+
+
+def cpf_valid(cpf: str) -> bool:
+    """Whether ``cpf`` is 11 digits, not all the same, whose two check digits are right."""
+    if not re.fullmatch(r"\d{11}", cpf) or len(set(cpf)) == 1:
+        return False
+    digits = [int(char) for char in cpf]
+    for size in (9, 10):
+        total = sum(digit * weight for digit, weight in zip(digits[:size], range(size + 1, 1, -1), strict=True))
+        if (total * 10) % 11 % 10 != digits[size]:
+            return False
+    return True
+
+
+def person_cpf(cert: Certificate) -> str | None:
+    """The CPF an ICP-Brasil certificate of a natural person carries in its own field: the one otherName
+    ``2.16.76.1.3.1`` of its Subject Alternative Name, well formed (``ICP_PERSON_FIELD``). None, never a guess from the
+    common name, when the certificate has no such field (an e-CNPJ, a self-signed or any other certificate), has more
+    than one (identical or not), or the field is malformed; and when the certificate's extensions cannot be read
+    (a duplicated extension, a name type the library does not know, bad DER)."""
+    from cryptography import x509
+
+    try:
+        names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        fields = [
+            name.value
+            for name in names.get_values_for_type(x509.OtherName)
+            if name.type_id.dotted_string == ICP_BRASIL_PERSON
+        ]
+    except x509.ExtensionNotFound:
+        return None
+    except (ValueError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
+        return None
+    if len(fields) != 1:
+        return None
+    return _person_field_cpf(fields[0])
 
 
 def write_pem(

@@ -68,7 +68,10 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
+"jurisync.core.filing" = ["assuntos_tpu.json"]
 "jurisync.connectors.djen" = ["calendars/*.json"]
+"jurisync.connectors.pje.filing" = ["observed/*.json"]
+"jurisync.connectors.pje.kz_filing" = ["observed/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -113,6 +116,7 @@ ignore = ["E501", "SIM105", "SIM108", "SIM117"]
 "src/jurisync/connectors/juridiq/api.py" = ["TID251"]
 "src/jurisync/connectors/eproc/client.py" = ["TID251", "T201"]
 "src/jurisync/connectors/pje/filing/run.py" = ["TID251", "T201"]
+"src/jurisync/connectors/pje/kz_filing/run.py" = ["T201"]
 # Apply print lint to the package. The AST guard checks the exact CLI functions in these files.
 "!src/jurisync/**" = ["T201"]
 "src/jurisync/connectors/djen/{client,deadlines}.py" = ["T201"]

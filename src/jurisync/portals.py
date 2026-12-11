@@ -674,17 +674,52 @@ def with_portal_note(description, keys):
 def offer_portals(server, keys):
     """List only ``keys`` as the ``portal`` choices of the server's tools, and the portals once, in its first tool.
 
-    An agent shown every wired portal tries the ones the account has no login for.
+    An agent shown every wired portal tries the ones the account has no login for. A tool's own choices (a ``const``,
+    or an enum such as the PJe draft tools' portals with a filing profile) are never widened: it offers the ones the
+    account has, and a tool none of whose own choices the account has is left out of the server. A default the account
+    cannot use is dropped, so the caller names the portal. Whenever the choices shrink, the call itself is validated as
+    the schema says (``_narrow``): the SDK validates with the function's own argument model, not with the schema.
     """
     keys, noted = list(keys), False
     for tool in server._tool_manager.list_tools():
         field = tool.parameters.get("properties", {}).get("portal")
-        if field is None or "const" in field:
+        if field is None:
             continue
-        field["enum"] = [key for key in field.get("enum", keys) if key in keys] or keys
+        own = [field["const"]] if "const" in field else field.get("enum")
+        choices = [key for key in own if key in keys] if own else keys
+        if not choices:
+            server._tool_manager.remove_tool(tool.name)
+            continue
+        if "default" in field and field["default"] not in choices:
+            del field["default"]
+            required = tool.parameters.setdefault("required", [])
+            if "portal" not in required:
+                required.append("portal")
+        _narrow(tool, "portal", choices, field)
+        if "const" in field:
+            continue  # its one portal is the account's: kept as it is
+        field["enum"] = choices
         field["description"] = PORTAL_HELP
         if not noted:
             tool.description, noted = with_portal_note(tool.description, keys), True
+
+
+def _narrow(tool, name, choices, field):
+    """The tool's argument model takes ``name`` as its schema ``field`` now says: one of ``choices``, with the
+    schema's default if it kept one, else required."""
+    from typing import Any, Literal, get_args
+
+    from pydantic import Field, create_model
+    from pydantic_core import PydanticUndefined
+
+    model = tool.fn_metadata.arg_model
+    info = model.model_fields[name]
+    if set(get_args(info.annotation)) == set(choices) and ("default" in field) == (not info.is_required()):
+        return  # already what the schema says
+    default = field.get("default", PydanticUndefined)
+    typed = Field(default, description=info.description, alias=info.alias)
+    fields: dict[str, Any] = {name: (Literal[tuple(choices)], typed)}
+    tool.fn_metadata.arg_model = create_model(model.__name__, __base__=model, **fields)
 
 
 # The count of refused logins belongs to the credentials that portal logs in with, not to all of the office's, and its

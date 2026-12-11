@@ -153,16 +153,16 @@ class FilingServerTests(unittest.TestCase):
         self.assertTrue(bad.is_error)
         self.assertIn("nope:9", bad.content[0].text)
 
-        payload = {
-            "classification": {"area": "X"},
-            "subjects": [{"code": "6101", "name": "Auxílio"}],
-            "authorCpf": "12345678909",
-            "author": {"name": "EXAMPLE", "address": {"cep": "56800-000", "numero": "15"}},
-            "documents": {"main": {"path": "/secret/dir/p.pdf", "type": "Petição inicial", "description": "Petição"}},
+        pedido = {
+            "processo": {"materia": "X", "assuntos": [{"codigo": "6101", "nome": "Assunto fictício"}]},
+            "partes": [{"polo": "ativo", "cpf": "12345678909", "nome": "PESSOA FICTÍCIA"}],
+            "documentos": [
+                {"principal": True, "arquivo": "/secret/dir/p.pdf", "tipo": "Petição inicial", "descricao": "Petição"}
+            ],
         }
 
         def finalize(review_path, facts, overrides=None, *, profile):
-            Path(review_path).with_name("payload.json").write_text(json.dumps(payload), encoding="utf-8")
+            Path(review_path).with_name("pedido.json").write_text(json.dumps(pedido), encoding="utf-8")
             return {"ready": True}
 
         with mock.patch.object(filing, "finalize_review", finalize):
@@ -170,9 +170,9 @@ class FilingServerTests(unittest.TestCase):
                 "filing_finalize",
                 {"profile": "victor", "runId": "run1", "overrides": {"bbb:1": {"role": "main"}}},
             )
-        view = ok.structured_content["payload"]
-        self.assertEqual(view["author"]["cpf"], "123.***.***-09")
-        self.assertEqual(view["documents"][0]["name"], "p.pdf")
+        view = ok.structured_content["pedido"]
+        self.assertEqual(view["autor"]["cpf"], "123.***.***-09")
+        self.assertEqual(view["documentos"][0]["nome"], "p.pdf")
         self.assertNotIn("/secret", json.dumps(ok.structured_content))
 
     def test_subjects_come_from_the_profiles_own_reference_files(self):
@@ -184,27 +184,27 @@ class FilingServerTests(unittest.TestCase):
 
     def test_prepare_that_ends_in_review_does_not_report_an_earlier_payload(self):
         self.run_dir.mkdir()
-        self.run_dir.joinpath("payload.json").write_text('{"stale": true}', encoding="utf-8")
+        self.run_dir.joinpath("pedido.json").write_text('{"stale": true}', encoding="utf-8")
         with self.fake_prepare([]):
             result = call(
                 "filing_prepare", {"profile": "victor", "runId": "run1", "sourceFolder": "docs1", "facts": {}}
             )
-        self.assertFalse(result.structured_content["payloadReady"])
-        self.assertFalse(self.run_dir.joinpath("payload.json").exists())
-        self.assertFalse(call("filing_review", {"runId": "run1"}).structured_content["payloadReady"])
+        self.assertFalse(result.structured_content["pedidoReady"])
+        self.assertFalse(self.run_dir.joinpath("pedido.json").exists())
+        self.assertFalse(call("filing_review", {"runId": "run1"}).structured_content["pedidoReady"])
 
     def test_prepare_that_fails_leaves_no_payload(self):
         self.run_dir.mkdir()
-        self.run_dir.joinpath("payload.json").write_text('{"stale": true}', encoding="utf-8")
+        self.run_dir.joinpath("pedido.json").write_text('{"stale": true}', encoding="utf-8")
         result = call("filing_prepare", {"profile": "victor", "runId": "run1", "sourceFolder": "nope", "facts": {}})
         self.assertTrue(result.is_error)
-        self.assertFalse(self.run_dir.joinpath("payload.json").exists())
+        self.assertFalse(self.run_dir.joinpath("pedido.json").exists())
 
     def test_finalize_that_raises_leaves_no_payload(self):
         self.run_dir.mkdir()
         self.run_dir.joinpath("review.json").write_text(json.dumps(REVIEW), encoding="utf-8")
         self.run_dir.joinpath("facts.json").write_text("{}", encoding="utf-8")
-        self.run_dir.joinpath("payload.json").write_text('{"stale": true}', encoding="utf-8")
+        self.run_dir.joinpath("pedido.json").write_text('{"stale": true}', encoding="utf-8")
 
         def finalize(review_path, facts, overrides=None, *, profile):
             raise ValueError("Expected one main petition, found 2")
@@ -213,8 +213,8 @@ class FilingServerTests(unittest.TestCase):
             result = call("filing_finalize", {"profile": "victor", "runId": "run1"})
         self.assertTrue(result.is_error)
         self.assertIn("Expected one main petition", result.content[0].text)
-        self.assertFalse(self.run_dir.joinpath("payload.json").exists())
-        self.assertFalse(call("filing_review", {"runId": "run1"}).structured_content["payloadReady"])
+        self.assertFalse(self.run_dir.joinpath("pedido.json").exists())
+        self.assertFalse(call("filing_review", {"runId": "run1"}).structured_content["pedidoReady"])
 
     def test_finalize_overrides_cannot_replace_a_documents_path(self):
         self.run_dir.mkdir()
@@ -248,7 +248,7 @@ class OfficeScopeTests(unittest.TestCase):
                 "portal": "trf5-1g",
                 "description": f"Office {name}",
                 "folderPatterns": ["PROTOCOLAR$"],
-                "defaults": {"attorney": {"cpfEnv": []}, "passive": {}},
+                "defaults": {"representante": {"cpfEnv": []}, "processo": {}, "partes": []},
                 "references": {"history": "notes.md"},
             }
             folder.joinpath("filing-profile.json").write_text(json.dumps(profile), encoding="utf-8")

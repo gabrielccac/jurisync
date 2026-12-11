@@ -629,6 +629,21 @@ def test_a_local_server_offers_and_logs_in_only_where_the_account_has_a_login(mo
             for t in srv._tool_manager.list_tools()
             if "portal" in t.parameters.get("properties", {})
         }
+        # The draft tools take only the portals with a filing profile that the office has (TRF1 and TRF5 1G here).
+        drafts = {
+            name: schema.pop(name)
+            for name in (
+                "pje_search_pending_drafts",
+                "pje_delete_draft",
+                "pje_create_draft_handoff",
+                "pje_get_filing_guide",
+                "pje_list_filing_options",
+                "pje_search_filing_subjects",
+            )
+        }
+        assert all(
+            set(field.get("enum") or [field.get("const")]) == {"trf1-1g", "trf5-1g"} for field in drafts.values()
+        )
         assert all(field["enum"] == list(keys) for field in schema.values())
         assert all(field["description"] == PORTAL_HELP for field in schema.values())
         noted = [t.description for t in srv._tool_manager.list_tools() if "Portals: " in t.description]

@@ -292,3 +292,47 @@ def test_a_failed_login_gives_back_its_slot_and_the_session_lock(monkeypatch):
             with pool.session("tjx"):
                 pass
     assert attempts == ["tjx"] * 3
+
+
+def test_a_login_queued_behind_a_refused_one_waits_instead_of_sending(monkeypatch):
+    """Two jobs of one office and portal, one login slot: the second passed the first check while the first was
+    logging in; the first is refused and spends the budget, and the second, given its turn, sees that and sends
+    nothing."""
+    from jurisync.core import login_refusals
+
+    monkeypatch.setitem(login_refusals.BUDGETS, "tjx", login_refusals.Budget(1))
+    monkeypatch.setenv("JURISYNC_MAX_LOGINS", "1")
+    monkeypatch.setattr(session_pool, "_login_slots", None)
+    monkeypatch.setattr(session_pool, "refusals", login_refusals.Memory())
+    inside, refuse = threading.Event(), threading.Event()
+    calls = []
+
+    def refused(portal):
+        calls.append(portal)
+        inside.set()
+        refuse.wait(5)
+        raise LoginRejected("wrong password", reason="credentials_refused")
+
+    # Two pools (a fill and a resume, say): the turn belongs to the office and the portal, not to a pool.
+    pools = [SessionPool(refused, lambda portal, value: value, lambda value: None, login_wait=5) for _ in range(2)]
+    failures = {}
+
+    def job(index):
+        try:
+            pools[index].fresh_login("tjx", refused)
+        except Exception as error:  # noqa: BLE001 - kept for the assertions below
+            failures[index] = error
+
+    first = threading.Thread(target=job, args=(0,))
+    first.start()
+    assert inside.wait(5)
+    second = threading.Thread(target=job, args=(1,))
+    second.start()
+    time.sleep(0.3)  # the second is past the first check, queued for its turn
+    assert second.is_alive() and calls == ["tjx"]
+    refuse.set()
+    first.join(5)
+    second.join(5)
+    assert calls == ["tjx"]  # the authenticator ran once
+    assert type(failures[0]) is LoginRejected
+    assert isinstance(failures[1], LoginDeferred) and failures[1].reason == "credentials_refused"

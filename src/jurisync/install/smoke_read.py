@@ -88,8 +88,13 @@ TOOL_CODES = frozenset(
         # default, captcha, password, receipt, access limit, timeout, rate) and the PJe ciência check.
         "flow_required", "captcha_required", "password_required", "receipt_required", "access_limit",
         "portal_timeout", "rate_limited", "results_changed", "ciencia_unchecked",
+        # The background filing core (``core.filing``): its issue codes.
+        "filing_needs_human", "filing_interrupted", "filing_lease_lost", "filing_creation_ambiguous",
+        "filing_ambiguous", "filing_incomplete", "filing_delete_uncertain", "filing_snapshot_mismatch",
         # The Certisign cloud A3 the server signs (``core.remoteid``): no session open, or a refused authorisation.
         "a3_code_required", "a3_refused",
+        # A draft login whose A1 file does not open with its PIN (``connectors.pje.filing.adapter``).
+        "certificate_unreadable",
     }
 )  # fmt: skip
 OWN_CODES = frozenset(

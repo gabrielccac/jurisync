@@ -1,4 +1,4 @@
-"""Prepare a filing payload from a folder of documents already pulled, driven by a filing profile.
+"""Prepare a filing request from a folder of documents already pulled, driven by a filing profile.
 
     python -m jurisync.workflows.filing prepare --profile NAME --source-dir DIR --facts case-facts.json --out RUN_DIR
     python -m jurisync.workflows.filing finalize --profile NAME --review RUN_DIR/review.json --facts case-facts.json [--overrides overrides.json]
@@ -6,8 +6,8 @@
 Where the documents come from is not this module's business: each office keeps them somewhere else (ADVBOX, Google
 Drive, another CRM), and the agent pulls them with that system's connector tools into a folder (for ADVBOX,
 ``advbox_save_folder``). From that folder this converts DOC/DOCX to PDF, classifies documents, splits oversized
-supporting PDFs, and writes review.json (plus payload.json once no blocker remains). The portal connector receives that
-explicit payload; it never runs customer policy.
+supporting PDFs, and writes review.json (plus pedido.json once no blocker remains). The portal connector receives that
+explicit request; it never runs customer policy.
 """
 
 import argparse
@@ -22,6 +22,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from jurisync.connectors.pje.filing.projection import plan_from_request
 from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.pdf import analyze_document, available_path
 from jurisync.core.word_to_pdf import convert_word_to_pdf
@@ -49,7 +50,7 @@ def _sha256(content):
 
 
 OVERRIDE_ROLES = ("main", "supporting", "skip")
-PAYLOAD_FILE = "payload.json"
+REQUEST_FILE = "pedido.json"
 
 
 def write_private(path, value):
@@ -65,9 +66,9 @@ def write_private(path, value):
         raise
 
 
-def discard_payload(directory):
-    """Drop the run's payload before a step that will rebuild it, so a failed step never leaves an older one to file."""
-    (Path(directory) / PAYLOAD_FILE).unlink(missing_ok=True)
+def discard_request(directory):
+    """Drop the run's request before a step that will rebuild it, so a failed step never leaves an older one to file."""
+    (Path(directory) / REQUEST_FILE).unlink(missing_ok=True)
 
 
 def _failure(error):
@@ -88,96 +89,70 @@ def _same_amount(first, second):
         return False
 
 
-def petition_mismatches(facts, claim_values, cpfs):
-    """What stops a filing: a claim value or CPF the petition states that differs from the case facts.
+def active_author(facts):
+    parties = facts.get("partes")
+    if not isinstance(parties, list):
+        return {}
+    return next((party for party in parties if isinstance(party, dict) and party.get("polo") == "ativo"), {})
 
-    Petitions do not always state them, so finding none is not a problem.
-    """
+
+def petition_mismatches(facts, claim_values, cpfs):
     problems = []
-    claim_value = (facts.get("characteristics") or {}).get("claimValue")
+    process = facts.get("processo")
+    claim_value = process.get("valor_causa") if isinstance(process, dict) else None
+    cpf = active_author(facts).get("cpf")
     if claim_values and claim_value and not any(_same_amount(claim_value, candidate) for candidate in claim_values):
-        problems.append(("claimValue", "Case claimValue differs from the petition's stated claim value"))
-    if cpfs and facts.get("authorCpf") and digits(facts["authorCpf"]) not in cpfs:
-        problems.append(("authorCpf", "Author CPF was not found among the petition's formatted CPFs"))
+        problems.append(("processo.valor_causa", "O valor da causa diverge do valor informado na petição."))
+    if cpfs and cpf and digits(cpf) not in cpfs:
+        problems.append(("parte.cpf", "O CPF do autor diverge dos CPFs encontrados na petição."))
     return problems
 
 
-def require_facts(facts, defaults):
-    if facts.get("subject") and facts.get("subjects"):
-        raise ValueError("Use subject or subjects, not both")
-    subjects = facts.get("subjects") or ([facts["subject"]] if facts.get("subject") else [])
-    if not isinstance(subjects, list) or not subjects:
-        raise ValueError("subjects must be a nonempty list")
-    for index, subject in enumerate(subjects):
-        for field in ("search", "code", "name"):
-            if not isinstance((subject or {}).get(field), str) or not subject[field].strip():
-                raise ValueError(f"subjects[{index}].{field} is required")
-    if len({subject["code"] for subject in subjects}) != len(subjects):
-        raise ValueError("subjects must have unique codes")
-    author = facts.get("author") or {}
-    classification = facts.get("classification") or {}
-    characteristics = facts.get("characteristics") or {}
-    required = {
-        "authorCpf": facts.get("authorCpf"),
-        "author.name": author.get("name"),
-        "classification.jurisdiction": classification.get("jurisdiction"),
-        "classification.judicialClass": classification.get("judicialClass"),
-        "characteristics.claimValue": characteristics.get("claimValue"),
-        "attorney.cpf (office setting)": defaults["attorney"]["cpf"],
+def build_request(facts, documents, defaults):
+    template = defaults["partes"]
+    extra_fields = set(facts) - {"processo", "partes", *(item["when"] for item in template if item.get("when"))}
+    if extra_fields:
+        raise ValueError(f"Campos desconhecidos em facts: {', '.join(sorted(extra_fields))}")
+    process, parties = facts.get("processo", {}), facts.get("partes", [])
+    if (
+        not isinstance(process, dict)
+        or not isinstance(parties, list)
+        or not all(isinstance(party, dict) for party in parties)
+    ):
+        raise ValueError("Informe facts.processo como objeto e facts.partes como lista de objetos.")
+    author = active_author(facts)
+    if not author.get("cpf"):
+        raise ValueError("parte.cpf: informe o CPF do autor para conferência na petição.")
+    rep = defaults["representante"]
+    if not rep.get("cpf"):
+        raise ValueError("representante.cpf: confira a configuração do escritório.")
+    if "numero" in (address := author.get("endereco") or {}) and (
+        not isinstance(address["numero"], str) or not address["numero"].strip()
+    ):
+        raise ValueError("parte.endereco.numero: informe um texto não vazio.")
+    case_parties = [
+        {**party, "representantes": [rep, *party.get("representantes", [])]}
+        if party is author and isinstance(party.get("representantes", []), list)
+        else party
+        for party in parties
+    ]
+    for item in template:
+        if condition := item.get("when"):
+            if not isinstance(facts.get(condition), bool):
+                raise ValueError(f"{condition}: informe true ou false.")
+            if not facts[condition]:
+                continue
+        case_parties.append({key: value for key, value in item.items() if key != "when"})
+    request = {
+        "portal": defaults["portal"],
+        "processo": {**defaults["processo"], **process},
+        "partes": case_parties,
+        "documentos": documents,
     }
-    missing = [name for name, value in required.items() if not value]
-    if missing:
-        raise ValueError(f"Missing case facts or office setting: {', '.join(missing)}")
-    if not re.fullmatch(r"\d{11}", digits(facts["authorCpf"])):
-        raise ValueError("authorCpf must have 11 digits")
-    if "address" in author:
-        address = author["address"]
-        if not address or not re.fullmatch(r"\d{5}-?\d{3}", str(address.get("cep") or "")):
-            raise ValueError("author.address.cep must have 8 digits")
-        if "numero" in address and (not isinstance(address["numero"], str) or not address["numero"].strip()):
-            raise ValueError("author.address.numero must be a nonempty string")
-    if not re.fullmatch(r"\d+(?:\.\d{3})*,\d{2}", str(characteristics["claimValue"])):
-        raise ValueError("claimValue must be Brazilian currency, e.g. 5.000,00")
-    for key in ("legalAid", "injunction"):
-        if key in characteristics and not isinstance(characteristics[key], bool):
-            raise ValueError(f"characteristics.{key} must be a boolean")
-
-
-def select_other_participants(participants, facts):
-    """Keep fixed bodies; keep a conditional body only when its case fact is true (e.g. fiscalDaLei)."""
-    selected = []
-    for participant in participants:
-        body = {key: value for key, value in participant.items() if key != "when"}
-        condition = participant.get("when")
-        if not condition:
-            selected.append(body)
-            continue
-        if not isinstance(facts.get(condition), bool):
-            raise ValueError(f"{condition} (true or false) is required to decide {participant['name']}")
-        if facts[condition]:
-            selected.append(body)
-    return selected
-
-
-def build_payload(facts, documents, defaults):
-    require_facts(facts, defaults)
-    author = facts["author"]
-    payload = {
-        **defaults,
-        "classification": {"area": "DIREITO PREVIDENCIÁRIO", **facts["classification"]},
-        "subjects": facts.get("subjects") or [facts["subject"]],
-        "authorCpf": digits(facts["authorCpf"]),
-        "author": {"name": author["name"], **({"address": author["address"]} if author.get("address") else {})},
-        "characteristics": {
-            **defaults["characteristics"],
-            **facts["characteristics"],
-            "priority": defaults["characteristics"]["priority"],
-        },
-        "documents": documents,
-    }
-    if "otherParticipants" in defaults:
-        payload["otherParticipants"] = select_other_participants(defaults["otherParticipants"], facts)
-    return payload
+    if "prioridades" in defaults["processo"]:
+        request["processo"]["prioridades"] = defaults["processo"]["prioridades"]
+    plan_from_request(request)
+    return request
 
 
 def apply_supporting_fallback(classification, uncertain_type="Outros Documentos"):
@@ -201,29 +176,28 @@ def supporting_documents(rows):
     for row in rows:
         if row["role"] != "supporting":
             continue
-        stem = Path(row["name"]).stem
         parts = row.get("parts")
         if not parts:
-            documents.append({"path": row["path"], "type": row["type"], "description": stem})
+            documents.append({"arquivo": row["path"], "tipo": row["type"], "descricao": Path(row["path"]).stem})
             continue
         for index, part in enumerate(parts, 1):
             documents.append(
                 {
-                    "path": part["path"],
-                    "type": row["type"],
-                    "description": f"{stem} - volume {index}/{len(parts)}",
-                    "number": f"{index}/{len(parts)}",
+                    "arquivo": part["path"],
+                    "tipo": row["type"],
+                    "descricao": Path(part["path"]).stem,
+                    "numero": f"{index}/{len(parts)}",
                 }
             )
     return documents
 
 
-def _main_document(rows):
+def _documents(rows):
     main = next(row for row in rows if row["role"] == "main")
-    return {
-        "main": {"path": main["path"], "type": "Petição inicial", "description": "Petição inicial"},
-        "supporting": supporting_documents(rows),
-    }
+    return [
+        {"principal": True, "arquivo": main["path"], "tipo": "Petição inicial", "descricao": "Petição inicial"},
+        *supporting_documents(rows),
+    ]
 
 
 def _petition_candidates(path):
@@ -347,13 +321,13 @@ def prepare_folder(files, facts, out_dir, *, profile, source="", jev=False):
     """Convert, split and classify the pulled documents. Document text stays off the network unless ``jev`` is true.
 
     ``files`` are paths of the documents to prepare (a folder the agent filled from the office's own system);
-    ``source`` is a label for the review (the folder name). The review and payload of an earlier prepare in the same
+    ``source`` is a label for the review (the folder name). The review and request of an earlier prepare in the same
     folder are removed first: whatever this call leaves behind is its own result.
     """
     jev_options = {} if jev else {"jev": False}
     directory = Path(out_dir).resolve()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    discard_payload(directory)
+    discard_request(directory)
     (directory / "review.json").unlink(missing_ok=True)
     entries = [{"name": Path(path).name, "path": str(path)} for path in files]
     if not entries:
@@ -382,18 +356,15 @@ def prepare_folder(files, facts, out_dir, *, profile, source="", jev=False):
             {"name": name, "reason": reason}
             for name, reason in petition_mismatches(facts, candidates["claimValues"], candidates["cpfs"])
         ]
+    request_path = None
     try:
-        require_facts(facts, profile.defaults())
+        request = build_request(facts, [] if review else _documents(rows), profile.defaults())
+        if not review:
+            destination = directory / REQUEST_FILE
+            write_private(destination, request)
+            request_path = destination
     except ValueError as error:
         review.append({"name": "case facts", "reason": str(error)})
-    payload_path = None
-    if not review:
-        try:
-            payload = build_payload(facts, _main_document(rows), profile.defaults())
-            payload_path = directory / PAYLOAD_FILE
-            write_private(payload_path, payload)
-        except ValueError as error:
-            review.append({"name": "case facts", "reason": str(error)})
     fallbacks = [
         {
             "id": row["id"],
@@ -421,7 +392,7 @@ def prepare_folder(files, facts, out_dir, *, profile, source="", jev=False):
         "fileCount": len(rows),
         "fallbackCount": len(fallbacks),
         "reviewPath": str(directory / "review.json"),
-        "payloadPath": str(payload_path) if payload_path else None,
+        "pedidoPath": str(request_path) if request_path else None,
     }
 
 
@@ -470,13 +441,13 @@ def validate_overrides(overrides, known_ids):
 
 
 def finalize_review(review_path, facts, overrides=None, *, profile):
-    """Apply the reviewer's explicit choices and write payload.json next to review.json.
+    """Apply the reviewer's explicit choices and write pedido.json next to review.json.
 
-    The payload of an earlier step is removed first, so a refusal here never leaves an older payload to be filed.
+    The request of an earlier step is removed first, so a refusal here never leaves an older request to be filed.
     """
     overrides = overrides or {}
-    destination = Path(review_path).resolve().parent / PAYLOAD_FILE
-    discard_payload(destination.parent)
+    destination = Path(review_path).resolve().parent / REQUEST_FILE
+    discard_request(destination.parent)
     report = json.loads(Path(review_path).read_text(encoding="utf-8"))
     validate_overrides(overrides, [row["id"] for row in report["files"]])
     rows = []
@@ -492,16 +463,16 @@ def finalize_review(review_path, facts, overrides=None, *, profile):
     mains = [row for row in rows if row["role"] == "main"]
     if len(mains) != 1:
         raise ValueError(f"Expected one main petition, found {len(mains)}")
-    payload = build_payload(facts, _main_document(rows), profile.defaults())
+    request = build_request(facts, _documents(rows), profile.defaults())
     mismatches = petition_mismatches(facts, *_petition_candidates(mains[0]["path"]))
     if mismatches:
         raise ValueError("; ".join(reason for _, reason in mismatches))
-    write_private(destination, payload)
-    return {"ready": True, "payloadPath": str(destination), "documentCount": len(rows)}
+    write_private(destination, request)
+    return {"ready": True, "pedidoPath": str(destination), "documentCount": len(rows)}
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Prepare a filing payload from a folder of pulled documents")
+    parser = argparse.ArgumentParser(description="Prepare a filing request from a folder of pulled documents")
     commands = parser.add_subparsers(dest="command", required=True)
     prepare = commands.add_parser("prepare")
     prepare.add_argument("--source-dir", required=True, type=Path, help="Folder with the documents to file")

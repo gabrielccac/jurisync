@@ -17,24 +17,8 @@ TRANSIENT_MARKERS = (
 )
 
 
-class DocumentsNeedReview(RuntimeError):
-    """The draft holds documents a rerun cannot fix; the message names each one and what PJe has."""
-
-    def __init__(self, problems):
-        self.problems = problems
-        lines = [
-            f"{p['name']}: PJe has {p['found']!r}, the payload asks for {p['expected']!r}"
-            if p["kind"] == "wrongType"
-            else f"{p['name']}: {p['found']} copies on the draft"
-            for p in problems
-        ]
-        super().__init__("These documents need review in PJe: " + "; ".join(lines))
-
-
 def is_transient(error):
     """Whether repeating the same request can succeed: timeouts, dropped connections, PJe 5xx and error pages."""
-    if isinstance(error, DocumentsNeedReview):
-        return False
     if isinstance(error, (TimeoutError, ConnectionError, RequestException)):
         return True
     text = str(error).lower()

@@ -47,7 +47,6 @@ BLOCKED = re.compile(
     re.I,
 )
 RENEW_BEFORE = 10 * 60  # seconds left on the JWT below which the pool logs in again
-ICP_CPF = re.compile(r":(\d{11})$")
 
 
 class StjError(RuntimeError):
@@ -88,14 +87,11 @@ def config():
 
 
 def holder_cpf(cert):
-    """The CPF of an ICP-Brasil e-CPF: the digits after ``:`` in its common name."""
-    from cryptography.x509.oid import NameOID
-
-    names = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
-    match = ICP_CPF.search(str(names[0].value).strip()) if names else None
-    if not match:
+    """The CPF of an ICP-Brasil e-CPF (``core.certificate.holder_cpf``); the STJ CPE needs one."""
+    cpf = certificate.holder_cpf(cert)
+    if cpf is None:
         raise RuntimeError("The A1 is not an e-CPF (no CPF in its common name); the STJ CPE needs a lawyer's e-CPF")
-    return match.group(1)
+    return cpf
 
 
 def token_expiry(token, now=None):

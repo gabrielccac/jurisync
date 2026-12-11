@@ -4,14 +4,20 @@ with a fixed set of portals, serialized as on the wire. Shared by the size guard
 import asyncio
 import functools
 import json
+import tempfile
 from contextlib import suppress
+from pathlib import Path
 from unittest import mock
 
 from mcp.server.mcpserver.exceptions import ToolError
 
 from jurisync import portals, registry
-from jurisync.core import credentials
+from jurisync.core import artifacts, credentials
+from jurisync.hosted import access, oauth, protocolo
 from jurisync.hosted import app as hosted
+from jurisync.hosted.initial_drafts import InitialDrafts
+from jurisync.hosted.store import Store
+from jurisync.hosted.vault import Vault
 
 COURTS = registry.GROUPS[registry.COURTS]
 # Fictional offices: registry portal keys only, no customer profile. Fixed lists, so registering a new portal does
@@ -104,6 +110,35 @@ def connector(name):
     """One connector alone, every write granted (the largest list an office can get from it)."""
     grant = registry.CONNECTORS[name].write_grant
     return shown([name], [name], SAMPLE.get(name, ()), grants={grant: "true"} if grant else None)[0]
+
+
+def protocolo_tools():
+    async def read(server):
+        return [
+            hosted.announced(tool).model_dump(by_alias=True, exclude_none=True, mode="json")
+            for tool in await server.list_tools()
+        ]
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        store = Store(root / "store.sqlite")
+        try:
+            vault = Vault(root / "vault", b"\x00" * 32)
+            files = artifacts.ArtifactStore(root / "artifacts")
+            offices = access.OfficeCache(vault)
+            initial = InitialDrafts(store, vault, files, hosted.caller, offices)
+            server, _ = protocolo.create_server(
+                store,
+                vault,
+                files,
+                hosted.caller,
+                oauth.Provider(store, "https://api.example.test"),
+                offices=offices,
+                initial=initial,
+            )
+            return asyncio.run(read(server)), server.instructions
+        finally:
+            store.close()
 
 
 def size(tools, instructions=""):

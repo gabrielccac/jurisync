@@ -226,8 +226,41 @@ jurisync-hosted protocolo revoke escritorio-teste usuario@example.test trf5-1g
 ```
 
 Each change records the portal and an opaque user reference, including automatic revocations when the user moves
-or is removed. Permissions default to denied. The OAuth identity owns the drafts. This release registers no court
-adapters. A portal without an adapter returns `[not_supported]`.
+or is removed. Permissions default to denied. The OAuth identity owns the drafts.
+
+### Initial petitions in PJe
+
+1. Call `protocolo_list_portais_inicial` for the portals available to this user. The server intersects the JSF
+   writing profiles and PJe-JT inventories with validated writing, the office's logins configured in the vault,
+   and the user's portal grants. A portal outside that intersection fails before any portal request.
+2. Read `protocolo_get_guia_inicial` for the generic `pedido`. Use `protocolo_list_opcoes_inicial` to look up
+   option labels by field ID. For dependent options, pass `dependencias` in order. PJe JSF classes use matter
+   and jurisdiction, and PJe-JT classes use jurisdiction. The tool uses observed options when available and
+   reads the portal's routing selectors when needed. Use `protocolo_search_assuntos_inicial` to look up subjects.
+   PJe-JT requires a jurisdiction and class. PJe JSF searches the TPU/CNJ as a reference and verifies the
+   selection in the portal during preparation.
+3. Send the PDFs to `POST /artifacts` or use the office's document upload link. Call
+   `protocolo_create_inicial` with `pedido`, one artifact ID per entry in `pedido.documentos` in the same order,
+   and a random 32-character lowercase hex idempotency key. Mark the petition with `principal: true`.
+   The server gets file names from the uploads. Reuse the key for the same request and IDs.
+   PJe-JT uses existing party registrations. A registration that needs to change is handled by the lawyer.
+4. The create call returns a `jobId` immediately. Poll `protocolo_get_inicial` with `job_id` and advance
+   `since_seq` with `nextSinceSeq` to read more events. When the job is `ready`, the lawyer opens the
+   `remoteDraftId` in **Não Protocolados**, reviews the draft, and files it in PJe. To remove the linked
+   draft, call `protocolo_delete_inicial` with `job_id`.
+
+The hosted worker uses a dedicated login through the office's session pool. It saves the encrypted request and the
+checkpoint in the hosted store. After restart, an interrupted run's lease can remain visible for up to two minutes.
+When it expires before creation was reserved or after the remote draft ID was saved, the job becomes
+`preparing_failed`. Call `protocolo_resume_inicial` to continue that job while its uploads are still valid.
+A creation reserved without a saved remote ID becomes `creation_ambiguous`. The lawyer checks **Não Protocolados**
+before starting anything new. If a draft already exists, the lawyer can finish it there. An uncertain deletion
+also requires checking the portal. Keep the same job ID to follow an interrupted preparation.
+
+### Existing-process petitions
+
+The existing-process submission workflow requires a separate submission adapter. Currently this surface has no
+submission adapter enabled.
 
 1. Upload the PDFs to `POST /artifacts`, then pass their ordered IDs with the process number and filing type to
    `protocolo_create_rascunho`. Use `protocolo_get_capacidades` for portal limits and supported types.

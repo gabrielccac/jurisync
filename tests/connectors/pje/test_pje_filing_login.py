@@ -14,8 +14,9 @@ from jurisync.core.session_pool import LoginRejected
 @pytest.fixture
 def portal(monkeypatch):
     login = Mock(side_effect=lambda portal: Mock(name=f"session-{credentials.tenant()}"))
-    monkeypatch.setattr(run, "cert_login", login)
-    monkeypatch.setattr(run, "DraftClient", lambda session: Mock(search_pending_drafts=Mock(return_value=session)))
+    monkeypatch.setattr(run, "read_login", login)
+    monkeypatch.setattr(run, "PjeTransport", lambda portal, session: session)
+    monkeypatch.setattr(run, "search_pending", lambda transport, name, cpf, offset=0: transport)
     monkeypatch.setattr(session_pool, "_login_slots", None)
     yield login
     run.logins.forget("trf5-1g")

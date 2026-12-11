@@ -36,11 +36,15 @@ from jurisync.core.filing import (
 )
 from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_error, tool_errors
 from jurisync.hosted import access, limits, oauth
+from jurisync.hosted.initial_drafts import InitialDrafts
 from jurisync.hosted.store import Store, Tenant, digest
 from jurisync.hosted.vault import Vault
 
 LABEL = "Jurisync Protocolo"
 INSTRUCTIONS = (
+    "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. "
+    "Envie os PDFs a /artifacts e acompanhe o job até o rascunho ficar em Não Protocolados. "
+    "O advogado revisa e protocola a inicial no PJe. "
     "Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. "
     "Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. "
     "Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte "
@@ -73,12 +77,14 @@ def create_server(
     provider: oauth.Provider,
     *,
     offices: access.OfficeCache,
+    initial: InitialDrafts,
     adapters: Mapping[str, FilingAdapter] | None = None,
 ) -> tuple[ProtocoloServer, Route]:
     available = dict(ADAPTERS if adapters is None else adapters)
     # The service passes this same Vault back to the Store for snapshot encryption.
     filing = FilingService(cast(_FilingStore, store), vault, available, can_file=store.can_file)
     server = ProtocoloServer(f"jurisync-{registry.PROTOCOLO}", instructions=INSTRUCTIONS)
+    initial.register(server)
 
     def identity():
         found = caller.get()

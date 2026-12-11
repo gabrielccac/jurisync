@@ -1,0 +1,302 @@
+{
+  "$defs": {
+    "InitialFilingAction": {
+      "properties": {
+        "action": {
+          "title": "Action",
+          "type": "string"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "poll_after_seconds": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Poll After Seconds"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "poll_after_seconds",
+        "owner",
+        "reason"
+      ],
+      "title": "InitialFilingAction",
+      "type": "object"
+    },
+    "InitialFilingEvent": {
+      "properties": {
+        "at": {
+          "title": "At",
+          "type": "string"
+        },
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Duration Ms"
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Code"
+        },
+        "item_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Item Ref"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string"
+        },
+        "seq": {
+          "title": "Seq",
+          "type": "integer"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "phase",
+        "code",
+        "item_ref",
+        "status",
+        "duration_ms",
+        "error_code"
+      ],
+      "title": "InitialFilingEvent",
+      "type": "object"
+    },
+    "InitialFilingIssue": {
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "next_step": {
+          "title": "Next Step",
+          "type": "string"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ref"
+        },
+        "retryable": {
+          "title": "Retryable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "retryable",
+        "owner",
+        "next_step",
+        "ref"
+      ],
+      "title": "InitialFilingIssue",
+      "type": "object"
+    },
+    "InitialFilingItemCount": {
+      "properties": {
+        "done": {
+          "title": "Done",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "needs_review": {
+          "title": "Needs Review",
+          "type": "integer"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "done",
+        "total",
+        "failed",
+        "needs_review"
+      ],
+      "title": "InitialFilingItemCount",
+      "type": "object"
+    },
+    "InitialFilingProgress": {
+      "properties": {
+        "completed_phases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Completed Phases",
+          "type": "array"
+        },
+        "current_phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Current Phase"
+        },
+        "elapsed_seconds": {
+          "title": "Elapsed Seconds",
+          "type": "number"
+        },
+        "heartbeat_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Heartbeat At"
+        },
+        "items": {
+          "additionalProperties": {
+            "$ref": "#/$defs/InitialFilingItemCount"
+          },
+          "title": "Items",
+          "type": "object"
+        },
+        "remaining_phases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Remaining Phases",
+          "type": "array"
+        }
+      },
+      "required": [
+        "current_phase",
+        "completed_phases",
+        "remaining_phases",
+        "items",
+        "elapsed_seconds",
+        "heartbeat_at"
+      ],
+      "title": "InitialFilingProgress",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "events": {
+      "items": {
+        "$ref": "#/$defs/InitialFilingEvent"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "issue": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InitialFilingIssue"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "jobId": {
+      "title": "Jobid",
+      "type": "string"
+    },
+    "nextAction": {
+      "$ref": "#/$defs/InitialFilingAction"
+    },
+    "nextSinceSeq": {
+      "title": "Nextsinceseq",
+      "type": "integer"
+    },
+    "portal": {
+      "title": "Portal",
+      "type": "string"
+    },
+    "progress": {
+      "$ref": "#/$defs/InitialFilingProgress"
+    },
+    "remoteDraftId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Remotedraftid"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "jobId",
+    "status",
+    "portal",
+    "remoteDraftId",
+    "progress",
+    "events",
+    "nextSinceSeq",
+    "issue",
+    "nextAction"
+  ],
+  "title": "InitialFilingStatus",
+  "type": "object"
+}

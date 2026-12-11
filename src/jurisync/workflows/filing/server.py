@@ -1,9 +1,9 @@
-"""Filing MCP server: prepare and finalize a PJe draft payload without a shell.
+"""Filing MCP server: prepare and finalize a PJe draft request without a shell.
 
-The PJe MCP fills a draft from `payload.json` in a filing run, but something has to build that file from the ADVBOX
+The PJe MCP fills a draft from `pedido.json` in a filing run, but something has to build that file from the ADVBOX
 `00-PROTOCOLAR` folder. That used to be a command-line step; these tools make it callable by an agent that only has
 MCP access. They wrap `prepare.py`, so the agent never passes file paths and never writes
-`review.json` or `payload.json` itself.
+`review.json` or `pedido.json` itself.
 """
 
 import json
@@ -22,8 +22,9 @@ from jurisync.customers import load_env_file
 from jurisync.paths import REPO_ROOT
 from jurisync.workflows.filing.calc import digits
 from jurisync.workflows.filing.prepare import (
-    PAYLOAD_FILE,
-    discard_payload,
+    REQUEST_FILE,
+    active_author,
+    discard_request,
     finalize_review,
     prepare_folder,
     validate_overrides,
@@ -45,13 +46,13 @@ def _file_view(row):
     return view
 
 
-def _review_view(run_id, report, payload_ready):
+def _review_view(run_id, report, request_ready):
     """The review without local paths or hashes: the agent needs ids, names, types and problems."""
     return {
         "runId": run_id,
         "source": report.get("source"),
         "ready": bool(report.get("ready")),
-        "payloadReady": payload_ready,
+        "pedidoReady": request_ready,
         "files": [_file_view(row) for row in report.get("files", [])],
         "review": report.get("review", []),
         "candidates": report.get("candidates", {}),
@@ -64,26 +65,20 @@ def _mask_cpf(value):
     return f"{cpf[:3]}.***.***-{cpf[-2:]}" if len(cpf) == 11 else None
 
 
-def _payload_view(payload):
-    documents = payload.get("documents") or {}
-    items = [documents["main"], *documents.get("supporting", [])] if documents.get("main") else []
+def _request_view(request):
+    author = active_author(request)
     return {
-        "classification": payload.get("classification"),
-        "subjects": [{"code": item["code"], "name": item["name"]} for item in payload.get("subjects", [])],
-        "author": {
-            "name": (payload.get("author") or {}).get("name"),
-            "cpf": _mask_cpf(payload.get("authorCpf")),
-            "address": (payload.get("author") or {}).get("address"),
-        },
-        "characteristics": payload.get("characteristics"),
-        "documents": [
+        "processo": request["processo"],
+        "autor": {"nome": author.get("nome"), "cpf": _mask_cpf(author.get("cpf"))},
+        "documentos": [
             {
-                "name": Path(item["path"]).name,
-                "type": item.get("type"),
-                "description": item.get("description"),
-                **({"volume": item["number"]} if item.get("number") else {}),
+                "nome": Path(document["arquivo"]).name,
+                "tipo": document.get("tipo"),
+                "descricao": document.get("descricao"),
+                "principal": document.get("principal", False),
+                **({"numero": document["numero"]} if document.get("numero") else {}),
             }
-            for item in items
+            for document in request.get("documentos", [])
         ],
     }
 
@@ -94,16 +89,16 @@ def _read_json(path, missing):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _payload_ready(directory):
-    """True only for a payload the latest prepare or finalize wrote: both remove the earlier one before they start."""
-    return (directory / PAYLOAD_FILE).is_file()
+def _request_ready(directory):
+    """True only for a request the latest prepare or finalize wrote: both remove the earlier one before they start."""
+    return (directory / REQUEST_FILE).is_file()
 
 
 def _require_no_draft(directory):
     if (directory / "checkpoint.json").exists():
         raise tool_error(
             "Filing",
-            InputError("This run already has a PJe draft, so its payload can no longer change; use a new runId"),
+            InputError("This run already has a PJe draft, so its request can no longer change; use a new runId"),
         )
 
 
@@ -157,7 +152,7 @@ def create_server():
         facts: Annotated[
             dict[str, Any],
             Field(
-                description="Partial JSON object with what is known: authorCpf (11 digits), subject or subjects (benefit labels from filing_subjects), author (object), classification (object), characteristics (object, e.g. claimValue and boolean flags). Anything missing becomes a review item."
+                description="Partial pedido.json fields processo and partes plus any office-specific conditions. Use processo.assuntos with codigo, busca and nome, processo.valor_causa and the active party's cpf and nome. The profile supplies defaults and this tool adds documentos."
             ),
         ],
         useJev: Annotated[
@@ -168,20 +163,20 @@ def create_server():
         _require_no_draft(directory)
         with tool_errors("Filing"):
             selected = load_profile(profile)
-            # From here the run is being rebuilt: an earlier payload must not survive a prepare that fails or needs review.
-            discard_payload(directory)
+            # From here the run is being rebuilt: an earlier request must not survive a prepare that fails or needs review.
+            discard_request(directory)
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             write_private(directory / "facts.json", facts)
             _, files = resolve_saved_folder(sourceFolder)
             prepare_folder(files, facts, directory, profile=selected, source=sourceFolder, jev=useJev)
         # prepare returns a short summary; the review file holds the files and the petition's candidates.
         report = _read_json(directory / "review.json", "Prepare did not write a review")
-        return _review_view(runId, report, bool(report.get("ready")) and _payload_ready(directory))
+        return _review_view(runId, report, bool(report.get("ready")) and _request_ready(directory))
 
     @server.tool(
         name="filing_review",
         title="Read a prepared filing review",
-        description="Return the review of a prepared run again: files with their ids, roles, PJe types and problems, the petition's candidates, and whether a payload exists. Reads local files only.",
+        description="Return the review of a prepared run again: files with their ids, roles, PJe types and problems, the petition's candidates, and whether pedido.json exists. Reads local files only.",
         annotations=READ_ONLY,
     )
     def review(
@@ -189,12 +184,12 @@ def create_server():
     ) -> dict[str, Any]:
         directory = run_directory(runId)
         report = _read_json(directory / "review.json", "This run has no review yet; call filing_prepare first")
-        return _review_view(runId, report, _payload_ready(directory))
+        return _review_view(runId, report, _request_ready(directory))
 
     @server.tool(
         name="filing_finalize",
-        title="Write the filing payload for a prepared run",
-        description="Apply the reviewed choices and write payload.json for pje_fill_draft. Refuses unless every file is classified, exactly one main petition remains, and the claim value and author CPF appear in the petition's text. `overrides` maps a file id from the review to {role, type} and nothing else (role is main, supporting or skip; {role: 'skip'} leaves a file out). Omit `facts` to reuse the facts given to prepare. A refusal removes any payload written earlier for this run. Returns a summary of what the draft will contain.",
+        title="Write the filing request for a prepared run",
+        description="Apply the reviewed choices and write pedido.json for pje_fill_draft. Refuses unless every file is classified, exactly one main petition remains, and the reviewed claim value and author CPF agree with any values found in the petition. `overrides` maps a file id from the review to {role, type} and nothing else (role is main, supporting or skip; {role: 'skip'} leaves a file out). Omit `facts` to reuse the facts given to prepare. A refusal removes any request written earlier for this run. Returns a summary of what the draft will contain.",
         annotations=SAVES_FILE,
     )
     def finalize(
@@ -215,8 +210,8 @@ def create_server():
     ) -> dict[str, Any]:
         directory = run_directory(runId)
         _require_no_draft(directory)
-        # Whatever this call ends in, the payload of an earlier step is gone: only a finalize that succeeds leaves one.
-        discard_payload(directory)
+        # Whatever this call ends in, the request of an earlier step is gone: only a finalize that succeeds leaves one.
+        discard_request(directory)
         report = _read_json(directory / "review.json", "This run has no review yet; call filing_prepare first")
         with tool_errors("Filing"):
             selected = load_profile(profile)
@@ -226,11 +221,11 @@ def create_server():
             else:
                 write_private(directory / "facts.json", facts)
             result = finalize_review(directory / "review.json", facts, overrides or {}, profile=selected)
-        payload = _read_json(directory / PAYLOAD_FILE, "The payload was not written")
+        request = _read_json(directory / REQUEST_FILE, "The request was not written")
         return {
             "runId": runId,
             "ready": bool(result.get("ready")),
-            "payload": _payload_view(payload),
+            "pedido": _request_view(request),
             "next": "Show this to the user. When they approve, call pje_fill_draft with stage create-fill, then follow it with pje_get_draft_status.",
         }
 

@@ -13,12 +13,15 @@ import uuid
 from typing import cast
 
 from bs4 import BeautifulSoup
+from cryptography import x509
 from curl_cffi import requests
 
 from jurisync import portals
 from jurisync.connectors.pje.auth import signer as native_signer
+from jurisync.connectors.pje.auth.metrics import track_login_session
+from jurisync.connectors.pje.auth.record import record
 from jurisync.connectors.pje.auth.sso import https_pje, require_allowed_url
-from jurisync.core import a3, awswaf, credentials, keycloak
+from jurisync.core import a3, awswaf, certificate, credentials, keycloak
 from jurisync.core.certificate import credential_names, load_configured
 from jurisync.core.http import IMPERSONATE, follow_redirects, log, log_request
 from jurisync.core.keycloak import alert_text
@@ -232,7 +235,8 @@ def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None
     config = portals.pje(portal)
     account = _twofa(portal, twofa_data)
     try:
-        signer = native_signer.A1Signer(*load_configured(pin=pin, p12_path=p12_path))
+        loaded = load_configured(pin=pin, p12_path=p12_path)
+        signer = native_signer.A1Signer(*loaded)
     except MissingLogin:
         file_name, pin_name = credential_names()
         if p12_path is not None or credentials.has(file_name):
@@ -244,7 +248,83 @@ def cert_login(portal, twofa_data=None, session=None, *, pin=None, p12_path=None
             f"the password login, or {file_name} and {pin_name} for the A1 certificate"
         ) from None
     # ``sleep``/``clock`` stay for callers of the earlier whole-login retry; the code wait lives in ``_answer_otp``.
-    return _login(session or requests.Session(), config, account, signer)
+    logged = _login(track_login_session(session or requests.Session()), config, account, signer)
+    return record(logged, "certificate_totp", _holder(loaded))
+
+
+def _holder(loaded):
+    """The e-CPF holder's CPF of the loaded ``(key, cert, chain)``; None when it cannot be read (not proven)."""
+    try:
+        return holder_of(loaded[1])
+    except IndexError:
+        return None
+
+
+def holder_of(cert):
+    """The CPF of the e-CPF that signed a login, from positive evidence only: the ICP-Brasil natural person's field
+    (``certificate.person_cpf``). None for a CA, an e-CNPJ (``a3.is_company``), a certificate without that field (a
+    self-signed one, whatever its common name says) or one that cannot be read: the extra row is then left to a
+    person. Never guessed from the common name, and never an error: the login it follows has already gone through."""
+    try:
+        if not isinstance(cert, x509.Certificate) or _is_ca(cert) or a3.is_company(cert):
+            return None
+        return certificate.person_cpf(cert)
+    except Exception:  # noqa: BLE001 - an unreadable certificate proves no holder; it never undoes a finished login
+        return None
+
+
+def _is_ca(cert):
+    try:
+        return cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    except x509.ExtensionNotFound:
+        return False
+
+
+def _keyed_leaf(token, leaf):
+    """Whether the token proves that ``leaf`` is the certificate of the key it signs with.
+
+    ``A3Signer``: its certificates by key (``certs``) hold ``leaf``, alone, under the chosen key (``ident``).
+    ``RemoteIDSigner``: it checked each signature it made against ``chain[0]`` and made at least one. A token that only
+    shows a ``chain`` proves nothing."""
+    from jurisync.core.remoteid import RemoteIDSigner
+
+    if isinstance(token, RemoteIDSigner):
+        return token.chain[0] is leaf and token.signatures > 0
+    certs, ident = getattr(token, "certs", None), getattr(token, "ident", None)
+    if certs is None or ident is None:
+        return False
+    keyed = [cert for found, cert in certs if found == ident]
+    return len(keyed) == 1 and keyed[0] == leaf
+
+
+def signing_leaf(token):
+    """The certificate whose key signed with ``token``, proven, or None.
+
+    The token's ``chain`` must start at that certificate and climb its issuers: ``chain[0]`` is not a CA and each
+    next certificate is a CA that issued the one before (a chain given root first, or in any other order, proves no
+    leaf); and the token must tie ``chain[0]`` to the key it signed with (``_keyed_leaf``)."""
+    try:
+        chain = getattr(token, "chain", None)
+        if not isinstance(chain, (list, tuple)) or not chain:
+            return None
+        if not all(isinstance(cert, x509.Certificate) for cert in chain):
+            return None
+        leaf = chain[0]
+        if _is_ca(leaf):
+            return None
+        for child, parent in zip(chain, chain[1:], strict=False):
+            if child.issuer != parent.subject or not _is_ca(parent):
+                return None
+        return leaf if _keyed_leaf(token, leaf) else None
+    except Exception:  # noqa: BLE001 - an unreadable token proves no leaf; it never undoes a finished login
+        return None
+
+
+def _token_holder(token):
+    """The e-CPF holder of the A3 that just signed the login: the proven leaf of its chain (``signing_leaf``). None
+    when the token shows no such leaf, or the leaf is an e-CNPJ or carries no ICP-Brasil person's CPF."""
+    leaf = signing_leaf(token)
+    return holder_of(leaf) if leaf is not None else None
 
 
 def a3_cert_login(portal, session=None, *, signer=None):
@@ -254,7 +334,7 @@ def a3_cert_login(portal, session=None, *, signer=None):
     using the same A3) never interleave PIN logins. The TOTP account is read only if the SSO asks for it.
     """
     config = portals.pje(portal)
-    session = session or requests.Session()
+    session = track_login_session(session or requests.Session())
 
     def account():
         found = _twofa(portal)
@@ -263,7 +343,9 @@ def a3_cert_login(portal, session=None, *, signer=None):
         return found
 
     with a3.held_token(signer) as token:
-        return _login(session, config, account, token)
+        logged = _login(session, config, account, token)
+        # The holder of the certificate that signed this login, in memory only (never in the cookie cache).
+        return record(logged, "a3_totp", _token_holder(token))
 
 
 def _page_shape(response):

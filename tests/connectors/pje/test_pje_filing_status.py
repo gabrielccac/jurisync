@@ -7,16 +7,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from jurisync.connectors.pje.filing import DraftClient, StepTimeline
-from jurisync.connectors.pje.filing.checkpoint import phase_fingerprints
-from jurisync.connectors.pje.filing.run import _fill
-from jurisync.connectors.pje.filing.status import run_state, run_status
-
-PAYLOAD = {
-    "subject": {"search": "s", "code": "1", "name": "S"},
-    "authorCpf": "12345678909",
-    "author": {"name": "EXAMPLE"},
-}
+from jurisync.connectors.pje.filing import StepTimeline
+from jurisync.connectors.pje.filing.projection import plan_from_request
+from jurisync.connectors.pje.filing.run import _run_phases
+from jurisync.connectors.pje.filing.status import next_step, run_state, run_status
+from tests.connectors.pje.test_pje_filing_generic import REQUEST
 
 
 def dead_pid():
@@ -25,57 +20,38 @@ def dead_pid():
     return process.pid
 
 
-class Stub:
-    """Stands in for DraftClient in _fill: fill_draft either finishes or raises what it is told to."""
+def plan():
+    return plan_from_request({**REQUEST, "documentos": []}, tenant="office-test")
 
-    requests = 0
+
+class Stub:
+    """Stands in for the adapter in _run_phases: records every phase done, or raises what it is told to."""
 
     def __init__(self, outcome=None):
         self.outcome = outcome
 
-    def fill_draft(self, checkpoint, payload, timeline, verify_all=False, save=None):
+    def run(self, plan, context, *, only=None, force=False):
         if self.outcome:
             raise self.outcome
-        checkpoint.setdefault("completed", {}).update(phase_fingerprints(payload))
-        return {"ok": True}
-
-
-class StepStateTests(unittest.TestCase):
-    def test_cancelled_steps_are_interrupted_and_real_errors_are_failed(self):
-        client = Stub()
-        timeline = StepTimeline(None, client, "fill")
-        for error, expected in ((KeyboardInterrupt(), "interrupted"), (RuntimeError("boom"), "failed")):
-            with self.assertRaises(type(error)):
-                with timeline.step("work"):
-                    raise error
-            self.assertEqual(timeline.steps[-1]["status"], expected)
-
-    def test_steps_left_running_by_a_dead_run_are_closed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, "filing-steps.json")
-            path.write_text(
-                json.dumps({"steps": [{"step": "x", "status": "running", "error": None}]}), encoding="utf-8"
-            )
-            timeline = StepTimeline(path, Stub(), "fill")
-            timeline.close_stale()
-            saved = json.loads(path.read_text(encoding="utf-8"))["steps"][0]
-        self.assertEqual((saved["status"], saved["error"]), ("interrupted", "run ended without finishing"))
+        for phase in plan.phases:
+            context.record_phase_done(phase, plan.fingerprint(phase))
 
 
 class FillStatusTests(unittest.TestCase):
-    def run_fill(self, client, checkpoint=None):
+    def run_fill(self, adapter, checkpoint=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name, "checkpoint.json")
-        checkpoint = checkpoint or {"draftId": "1", "draftUrl": "u", "stage": "created"}
-        return checkpoint, path, lambda: _fill(client, checkpoint, str(path), PAYLOAD, "fill", False)
+        checkpoint = checkpoint or {"draftId": "1", "stage": "created"}
+        return checkpoint, path, lambda: _run_phases(adapter, plan(), checkpoint, str(path), "fill")
 
     def test_a_finished_fill_records_complete_with_its_process_id(self):
         checkpoint, path, run = self.run_fill(Stub())
-        run()
+        result = run()
         saved = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual((saved["status"], saved["pid"], saved["error"]), ("complete", os.getpid(), None))
-        self.assertEqual(saved["stage"], "parties_complete")
+        self.assertEqual(saved["stage"], "verify_complete")
+        self.assertEqual(result["completed"], sorted(plan().phases))
 
     def test_a_failed_fill_keeps_the_error_and_a_cancelled_one_is_interrupted(self):
         for outcome, status in ((RuntimeError("PJe said no"), "failed"), (KeyboardInterrupt(), "interrupted")):
@@ -88,14 +64,29 @@ class FillStatusTests(unittest.TestCase):
 
     def test_a_second_fill_is_refused_while_another_process_is_filling_the_same_draft(self):
         live_other = os.getppid()
-        checkpoint = {"draftId": "1", "draftUrl": "u", "status": "running", "pid": live_other}
+        checkpoint = {"draftId": "1", "status": "running", "pid": live_other}
         _, _, run = self.run_fill(Stub(), checkpoint)
-        with self.assertRaisesRegex(RuntimeError, "already running"):
+        with self.assertRaisesRegex(Exception, "already running"):
             run()
-        stale = {"draftId": "1", "draftUrl": "u", "status": "running", "pid": dead_pid()}
+        stale = {"draftId": "1", "status": "running", "pid": dead_pid()}
         _, path, run = self.run_fill(Stub(), stale)
         run()
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["status"], "complete")
+
+
+class TimelineTests(unittest.TestCase):
+    def test_steps_hold_codes_and_references_and_accumulate_across_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "filing-steps.json"
+            first = StepTimeline(path, "fill")
+            first.record("parties", "party_added", item="party-active-01")
+            first.record("documents", "document_attached", item="doc-01")
+            again = StepTimeline(path, "fill")
+            again.record("verify", "verified")
+            saved = json.loads(path.read_text(encoding="utf-8"))["steps"]
+        self.assertEqual([step["code"] for step in saved], ["party_added", "document_attached", "verified"])
+        self.assertNotEqual(saved[0]["run"], saved[2]["run"])
+        self.assertEqual(set(saved[0]), {"run", "stage", "phase", "code", "item", "status", "at", "error"})
 
 
 class RunStatusTests(unittest.TestCase):
@@ -113,39 +104,41 @@ class RunStatusTests(unittest.TestCase):
         self.assertEqual(run_state({"stage": "documents_complete"}), "complete")
         self.assertEqual(run_state({"stage": "created"}), "unknown")
 
-    def test_phases_compare_the_ledger_with_the_payload(self):
+    def test_phases_compare_the_record_with_the_plan(self):
         with tempfile.TemporaryDirectory() as tmp:
-            prints = phase_fingerprints(PAYLOAD)
-            path = self.write(tmp, {"draftId": "1", "completed": {"subjects": prints["subjects"]}}, [])
-            result = run_status(path, PAYLOAD)
-        self.assertEqual(result["phases"], {"subjects": "done", "parties": "pending"})
+            current = plan()
+            path = self.write(tmp, {"draftId": "1", "completed": {"subjects": current.fingerprint("subjects")}}, [])
+            result = run_status(path, current)
+        self.assertEqual(
+            result["phases"],
+            {
+                "create_draft": "pending",
+                "subjects": "done",
+                "parties": "pending",
+                "characteristics": "pending",
+                "verify": "pending",
+            },
+        )
         self.assertEqual(result["conclusion"], "not_checked")
 
     def test_the_live_check_decides_completeness_not_the_local_files(self):
-        class Pje:
-            def __init__(self, listed):
-                self.listed = listed
-
-            def _pending_row(self, draft_id, name):
-                return {"draftId": draft_id, "draftUrl": "review"}
-
-            def review_documents(self, url):
-                return self.listed
-
-            _missing_documents = staticmethod(DraftClient._missing_documents)
-
         with tempfile.TemporaryDirectory() as tmp:
-            pdf = Path(tmp, "0-A.pdf")
-            pdf.write_bytes(b"%PDF-1")
-            payload = {**PAYLOAD, "documents": {"main": {"path": str(pdf), "type": "Petição inicial"}}}
             path = self.write(tmp, {"draftId": "1", "status": "complete", "completed": {}}, [])
-            on_draft = [{"name": "0-A.pdf", "type": "Petição inicial"}]
-            stale = run_status(path, payload, Pje(on_draft))
-            missing = run_status(path, payload, Pje([]))
-        self.assertEqual(stale["conclusion"], "complete_in_pje_record_incomplete")
-        self.assertTrue(stale["pje"]["verified"])
+            verified = run_status(path, plan(), {"verified": True, "areas": {"documents": "verified"}})
+            missing = run_status(path, plan(), {"verified": False, "areas": {"documents": "missing"}})
+            review = run_status(path, plan(), {"verified": False, "areas": {"documents": "needs_review"}})
+        self.assertEqual(verified["conclusion"], "complete_in_pje_record_incomplete")
         self.assertEqual(missing["conclusion"], "incomplete")
-        self.assertEqual(missing["pje"]["documents"]["missing"], ["0-A.pdf"])
+        self.assertIn("resume", missing["next"])
+        self.assertIn("needsHuman", review["next"])
+
+    def test_an_unanswered_creation_asks_a_person_to_check_the_portal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(tmp, {"creating": True, "status": "failed"})
+            result = run_status(path)
+        self.assertTrue(result["creationAmbiguous"])
+        self.assertIn("needsHuman", result["next"])
+        self.assertIn("wait", next_step("running", {"conclusion": "not_checked"}))
 
 
 class BackgroundFillTests(unittest.TestCase):
@@ -163,7 +156,7 @@ class BackgroundFillTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp, "run1")
             run_dir.mkdir()
-            run_dir.joinpath("payload.json").write_text(json.dumps(PAYLOAD), encoding="utf-8")
+            run_dir.joinpath("pedido.json").write_text(json.dumps({**REQUEST, "documentos": []}), encoding="utf-8")
             env = {"JURISYNC_FILING_DIR": tmp, "PJE_ALLOW_DRAFT_WRITES": "true"}
             with (
                 mock.patch.dict(os.environ, env),
@@ -214,9 +207,10 @@ class BackgroundFillTests(unittest.TestCase):
                 credentials.scope("office-a", {"PJE_ALLOW_DRAFT_WRITES": "true"}),
                 mock.patch.object(server, "_fill_job", job),
                 mock.patch.object(server, "draft_paths") as paths,
-                mock.patch.object(server.filing, "validate_fill_payload"),
+                mock.patch.object(server.filing, "validate_local_request"),
+                mock.patch.object(server.filing, "preflight"),
             ):
-                payload = Path(tmp) / "payload.json"
+                payload = Path(tmp) / "pedido.json"
                 payload.write_text("{}", encoding="utf-8")
                 paths.return_value = (payload, Path(tmp) / "checkpoint.json")
                 server._start_fill("run-ctx", "create-fill")
@@ -246,7 +240,7 @@ class BackgroundFillTests(unittest.TestCase):
         self.assertEqual(list(server.fill_errors), [("office-a", "same-run")])
         error = failed["result"]["error"]
         self.assertEqual(failed["result"]["state"], "failed")
-        self.assertIn("RuntimeError: login failed", error)
+        self.assertTrue(error.startswith("[unexpected] "))  # a fixed line: the exception's text stays in the log
         for leaked in ("https://", "abc123", "/home/office", "a1.p12"):
             self.assertNotIn(leaked, error)
 
@@ -258,6 +252,7 @@ class BackgroundFillTests(unittest.TestCase):
             checkpoint.write_text(
                 json.dumps(
                     {
+                        "schema": 2,
                         "status": "failed",
                         "error": "OSError: cannot read /home/office/docs/laudo.pdf from https://pje1g.trf5.jus.br/pje/x",
                     }

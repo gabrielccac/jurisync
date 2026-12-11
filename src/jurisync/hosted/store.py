@@ -25,6 +25,8 @@ from cryptography.exceptions import InvalidTag
 
 from jurisync.core.errors import InputError, NotEnabled
 from jurisync.core.filing import filing_author_message
+from jurisync.core.filing.store import SCHEMA as PREPARATION_SCHEMA
+from jurisync.core.filing.store import preparation_context
 from jurisync.hosted.throttle import WINDOW
 from jurisync.hosted.vault import Vault, require_tenant_id
 
@@ -263,6 +265,8 @@ FILING_PREVIOUS_STATE = {
     "ambiguous": "sending",
     "failed": "sending",
 }
+# The audit actor of a transition the server makes on its own (a submit that never recorded its outcome).
+FILING_SYSTEM_ACTOR = "0" * 32
 FILING_CONFLICTS = (
     "select distinct state from filing_jobs where tenant = ? and portal = ? and draft_hash = ? "
     "and idempotency_key <> ? and state in ('confirmed', 'sending', 'ambiguous', 'submitted')"
@@ -358,7 +362,7 @@ class Store:
         self._db.execute("pragma foreign_keys = on")
         self._lock = threading.RLock()
         with self._db:
-            self._db.executescript("begin immediate;\n" + SCHEMA)
+            self._db.executescript("begin immediate;\n" + SCHEMA + PREPARATION_SCHEMA)
             scrub_codes = self._migrate()
         if scrub_codes:
             # Rebuild free pages that may still contain legacy codes, then flush the clean pages and discard old frames.
@@ -741,6 +745,16 @@ class Store:
                 return self._filing_summary(job)
             if reconciliation == "portal_receipt" and job["state"] == "ambiguous":
                 previous = "ambiguous"
+            if (
+                reconciliation == "portal_receipt"
+                and job["state"] == "failed"
+                and db.execute(
+                    "select 1 from filing_audit where job_id = ? and event = 'failed' and detail = 'human_not_submitted'",
+                    (job_id,),
+                ).fetchone()
+            ):
+                # A receipt arriving after the lawyer attested no filing: positive evidence wins over the attestation.
+                previous = "failed"
             event = state
             if state == "confirmed" and confirmation_ref is not None:
                 at = clock()
@@ -802,6 +816,53 @@ class Store:
                 )
             return self._filing_summary(saved[0])
 
+    def mark_sending_ambiguous(
+        self, tenant: str, job_id: str, *, actor: str, stale_before: float
+    ) -> dict[str, Any] | None:
+        """Move a job left in ``sending`` since before ``stale_before`` to ``ambiguous``, audited as ``stale_sending``.
+
+        Returns the updated job, or None when it is not (or no longer) a stale ``sending``: a live submit keeps its state.
+        """
+        if not FILING_REFERENCE.fullmatch(actor):
+            raise ValueError("Filing actor reference must be a vault seal")
+        with self._filing_write() as db:
+            saved = db.execute(
+                "update filing_jobs set state = 'ambiguous', updated = ? "
+                "where tenant = ? and id = ? and state = 'sending' and updated <= ? returning *",
+                (time.time(), tenant, job_id, stale_before),
+            ).fetchall()
+            if not saved:
+                return None
+            db.execute(
+                "insert into filing_audit (job_id, event, actor, at, detail) "
+                "values (?, 'ambiguous', ?, ?, 'stale_sending')",
+                (job_id, actor, saved[0]["updated"]),
+            )
+            return self._filing_summary(saved[0])
+
+    def touch_sending(self, tenant: str, job_id: str) -> bool:
+        """Mark a submit still in flight: a live ``sending`` job is never swept as stale. False once it left sending."""
+        with self._filing_write() as db:
+            return bool(
+                db.execute(
+                    "update filing_jobs set updated = ? where tenant = ? and id = ? and state = 'sending'",
+                    (time.time(), tenant, job_id),
+                ).rowcount
+            )
+
+    def recover_stale_sending(self, stale_before: float) -> list[tuple[str, str]]:
+        """Sweep every office for submits that never recorded an outcome. Returns ``(tenant, job_id)`` of each one moved."""
+        rows = self._read(
+            "select tenant, id from filing_jobs where state = 'sending' and updated <= ? order by updated", stale_before
+        )
+        return [
+            (row["tenant"], row["id"])
+            for row in rows
+            if self.mark_sending_ambiguous(
+                row["tenant"], row["id"], actor=FILING_SYSTEM_ACTOR, stale_before=stale_before
+            )
+        ]
+
     def filing_audit(self, tenant: str, job_id: str) -> list[dict[str, Any]]:
         rows = self._read(
             "select a.* from filing_audit a join filing_jobs j on j.id = a.job_id "
@@ -814,7 +875,12 @@ class Store:
     # Master key rotation
 
     def vault_tenants(self) -> set[str]:
-        return {row[0] for row in self._read("select id from tenants union select tenant from filing_jobs")}
+        return {
+            row[0]
+            for row in self._read(
+                "select id from tenants union select tenant from filing_jobs union select tenant from preparation_jobs"
+            )
+        }
 
     def rotate_vault_tenant(
         self, vault: Vault, tenant: str, process_map: Mapping[str, str], *, author_map: Mapping[str, str] | None = None
@@ -829,6 +895,7 @@ class Store:
             with self._filing_write() as db:
                 self._rotate_filing_processes(db, vault, tenant, process_map, prefix)
                 self._rotate_filing_authors(db, vault, tenant, author_map or {}, prefix)
+                self._rotate_preparations(db, vault, tenant, prefix)
                 for snapshot in db.execute(
                     "select job_id, ciphertext from filing_snapshots where tenant = ?", (tenant,)
                 ):
@@ -856,6 +923,28 @@ class Store:
                     db.execute("insert into vault_rotations (id, tenant) values (?, ?)", (rotation, tenant))
             if current is not None:
                 vault.finish_rotation(tenant, current)
+
+    @staticmethod
+    def _rotate_preparations(db: sqlite3.Connection, vault: Vault, tenant: str, prefix: str) -> None:
+        for row in db.execute("select job_id, payload_json from preparation_snapshots where tenant = ?", (tenant,)):
+            job_id, ciphertext = row
+            if not ciphertext.startswith(prefix):
+                context = preparation_context(tenant, job_id, "snapshot")
+                db.execute(
+                    "update preparation_snapshots set payload_json = ? where job_id = ? and tenant = ?",
+                    (vault.encrypt_secret(context, vault.decrypt_secret(context, ciphertext)), job_id, tenant),
+                )
+        for row in db.execute(
+            "select id, remote_draft_locator from preparation_jobs where tenant = ? and remote_draft_locator is not null",
+            (tenant,),
+        ):
+            job_id, ciphertext = row
+            if not ciphertext.startswith(prefix):
+                context = preparation_context(tenant, job_id, "locator")
+                db.execute(
+                    "update preparation_jobs set remote_draft_locator = ? where id = ? and tenant = ?",
+                    (vault.encrypt_secret(context, vault.decrypt_secret(context, ciphertext)), job_id, tenant),
+                )
 
     def _rotate_filing_processes(self, db, vault, tenant, process_map, prefix):
         for job in db.execute("select * from filing_jobs where tenant = ?", (tenant,)).fetchall():
@@ -907,9 +996,13 @@ class Store:
                 "select 1 from user_mfa where secret not like ? "
                 "union all select 1 from filing_jobs where process_key_id is null or process_key_id != ? "
                 "or process_ciphertext not like ? or author_ciphertext is null or author_ciphertext not like ? "
-                "union all select 1 from filing_snapshots where ciphertext not like ? limit 1",
+                "union all select 1 from filing_snapshots where ciphertext not like ? "
+                "union all select 1 from preparation_snapshots where payload_json not like ? "
+                "union all select 1 from preparation_jobs where remote_draft_locator not like ? limit 1",
                 prefix,
                 vault.key_id,
+                prefix,
+                prefix,
                 prefix,
                 prefix,
                 prefix,
@@ -1010,6 +1103,8 @@ class Store:
             self._run("delete from tokens where tenant = ?", tenant)
             self._run("delete from codes where tenant = ?", tenant)
             self._run("delete from oauth_pending where verified_tenant = ?", tenant)
+            self._run("delete from preparation_snapshots where tenant = ?", tenant)
+            self._run("update preparation_jobs set remote_draft_locator = null where tenant = ?", tenant)
             self._run("delete from tenants where id = ?", tenant)
 
     def add_user(

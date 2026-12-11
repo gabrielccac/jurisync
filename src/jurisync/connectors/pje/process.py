@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from jurisync import portals
 from jurisync.connectors.pje import search
+from jurisync.connectors.pje.auth.record import record, username_cpf
 from jurisync.connectors.pje.auth.sessions import auth_method, load_session, save_session
 from jurisync.connectors.pje.auth.sso import login_session
 from jurisync.connectors.pje.documents import read_selected_documents, validate_document_ids
@@ -77,8 +78,11 @@ def portal_session(portal, session=None):
         session.close()
 
 
-def authenticate(portal):
-    """A new login with the method assigned to this portal, ignoring and not touching the saved session."""
+def authenticate(portal, *, retry_flow=True):
+    """A new login with the method assigned to this portal, ignoring and not touching the saved session.
+
+    ``retry_flow=False`` sends a password login's credentials once, even after a Keycloak flow error (a dedicated
+    login under the pool's rules: the pool decides whether to try again)."""
     config = portals.pje(portal)
     method = auth_method(portal)
     if method == "a3_totp":
@@ -92,8 +96,23 @@ def authenticate(portal):
 
         session, response = cert_login(portal), None
     else:
-        session, response = login_session(*credentials(portal), config.login_url, config.host, portal=portal)
+        session, response = _password_login(portal, config, retry_flow=retry_flow)
     return session, response
+
+
+def password_login(portal):
+    """A new password + TOTP login of the portal (its configured account), recorded as such on the session."""
+    return _password_login(portal, portals.pje(portal))[0]
+
+
+def _password_login(portal, config, *, retry_flow=True):
+    """A password + TOTP login. The holder's CPF is recorded (in memory, never in the cookie cache) only when the
+    username sent is exactly a CPF (``auth.record.username_cpf``); any other username proves no CPF."""
+    username, password, account = credentials(portal)
+    session, response = login_session(
+        username, password, account, config.login_url, config.host, portal=portal, retry_flow=retry_flow
+    )
+    return record(session, "password_totp", username_cpf(username)), response
 
 
 def fetch_process(

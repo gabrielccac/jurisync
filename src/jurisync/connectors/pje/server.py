@@ -6,6 +6,7 @@ so consecutive calls skip the password/certificate + TOTP login.
 
 import contextvars
 import json
+import logging
 import threading
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -17,6 +18,10 @@ from jurisync.connectors.pje import filing, legacy
 from jurisync.connectors.pje.acervo import read_acervo
 from jurisync.connectors.pje.audiencias import read_pauta
 from jurisync.connectors.pje.auth.sessions import auth_method, is_authenticated
+from jurisync.connectors.pje.filing import diagnostics as filing_diagnostics
+from jurisync.connectors.pje.filing import run as filing_run
+from jurisync.connectors.pje.filing.generic import catalog_of
+from jurisync.connectors.pje.filing.local import CreationAmbiguous
 from jurisync.connectors.pje.inbox import bucket_situation, read_counters, read_inbox
 from jurisync.connectors.pje.parsers import iso_pt, parties_of_sides, party_entries
 from jurisync.connectors.pje.process import (
@@ -27,9 +32,11 @@ from jurisync.connectors.pje.process import (
     require_own_number,
 )
 from jurisync.connectors.pje.push import read_push
-from jurisync.core import a3, certificate, ciencia, credentials, intimacao, remoteid
+from jurisync.core import a3, calls, certificate, ciencia, credentials, errors, handoff, intimacao, remoteid
+from jurisync.core.contracts import FilingGuide, FilingOption, FilingOptionsPage, FilingSubject, FilingSubjectPage
 from jurisync.core.documents import validate_document_ids
-from jurisync.core.errors import InputError, NotFound, WritesDisabled
+from jurisync.core.errors import InputError, JurisyncError, NotFound, NotSupported, PortalError, WritesDisabled
+from jurisync.core.filing.catalog import render_guide
 from jurisync.core.mcp import (
     DESTRUCTIVE,
     MAY_GIVE_CIENCIA,
@@ -46,6 +53,7 @@ from jurisync.core.redaction import mask_email
 from jurisync.core.responses import (
     BUDGET,
     ENVELOPE,
+    MARGIN,
     TEXT_BUDGET,
     camel,
     compact,
@@ -60,10 +68,20 @@ from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 from jurisync.portals import PORTAL_HELP, offer_portals
 
+DRAFT_PORTAL_HELP = (
+    f"PJe portal of the drafts (default {filing.DEFAULT_PORTAL}): only a portal with a filing profile, today "
+    + ", ".join(sorted(filing.supported_portals()))
+    + "."
+)
 if TYPE_CHECKING:
     type Portal = str
+    type DraftPortal = str
 else:
     Portal = Annotated[Literal[portals.keys("pje")], Field(description=PORTAL_HELP)]
+    # Only the portals with a filing profile, never every PJe court. With one profile the schema is a "const", which
+    # ``offer_portals`` keeps as it is (never widened to the office's other portals); an office without that portal is
+    # refused by the pool before any login.
+    DraftPortal = Annotated[Literal[tuple(sorted(filing.supported_portals()))], Field(description=DRAFT_PORTAL_HELP)]
 RunId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 DraftReadStage = Literal["classification", "subject-options", "pending"]
 DraftWriteStage = Literal[
@@ -80,6 +98,8 @@ DraftWriteStage = Literal[
     "supporting-documents",
     "documents",
 ]
+
+log = logging.getLogger(__name__)
 
 
 def configured_portals():
@@ -233,7 +253,7 @@ def _window(date_from, date_to):
 
 def draft_paths(run_id):
     directory = run_directory(run_id)
-    return directory / "payload.json", directory / "checkpoint.json"
+    return directory / "pedido.json", directory / "checkpoint.json"
 
 
 BACKGROUND_STAGES = frozenset({"create-fill", "fill", "resume"})
@@ -248,17 +268,38 @@ def _job_key(run_id):
     return (credentials.tenant(), run_id)
 
 
+MAX_BACKGROUND_ERROR = 800
+
+
+def _background_error(error: BaseException) -> str:
+    """What a background fill keeps for pje_get_draft_status: an anticipated error as the core renders it (code, fixed
+    text and next step, e.g. until when a refused login waits), sanitized and bounded, or a fixed line with a
+    reference for anything else. Its text and traceback are never logged (they may name a file or a party); the log
+    gets its class, and in the local diagnostic mode its code locations (``filing.diagnostics``)."""
+    if isinstance(error, JurisyncError) and (problem := errors.describe(error)) is not None:
+        return errors.render("PJe draft", problem, sanitize_diagnostics)[:MAX_BACKGROUND_ERROR]
+    ref = calls.current() or calls.new_id()
+    filing_diagnostics.stopped(log, f"background draft fill failed (ref={ref})", error, logging.ERROR)
+    return f"[unexpected] A preparação parou por um erro inesperado (ref={ref})."
+
+
+def _pooled():
+    """What a draft write runs on: the pooled session, opened only when the run needs it (a fill reuses and refreshes
+    it, so a fill and its retries do not log in again each time), and dedicated logins under the same pool's rules
+    (``filing.fresh_opener``): creating a draft opens exactly one of those, never the pooled session first."""
+    return {"sessions": sessions.session, "fresh_sessions": filing.fresh_opener(sessions)}
+
+
 def _fill_job(run_id, stage):
     key = _job_key(run_id)  # the job runs in a copy of the caller's context, so this is the caller's tenant
-    payload, checkpoint = draft_paths(run_id)
+    request, checkpoint = draft_paths(run_id)
     try:
-        # The pooled session is reused and refreshed, so a fill and its retries do not log in again each time.
-        with sessions.session("trf5-1g") as session:
-            filing.run_stage(stage, payload_path=str(payload), checkpoint_path=str(checkpoint), session=session)
+        # The guards (portal allowed, run pinned to this portal and office) run before any login.
+        filing.preflight(stage, str(request), str(checkpoint))
+        filing.run_stage(stage, request_path=str(request), checkpoint_path=str(checkpoint), **_pooled())
         fill_errors.pop(key, None)
     except BaseException as error:  # noqa: BLE001 - background job boundary: the error is kept for pje_get_draft_status
-        # The text goes to the calling agent: no URLs, local paths or session tokens.
-        fill_errors[key] = sanitize_diagnostics(f"{type(error).__name__}: {error}")[:300]
+        fill_errors[key] = _background_error(error)
 
 
 def _start_fill(run_id, requested):
@@ -271,12 +312,20 @@ def _start_fill(run_id, requested):
     running = fill_jobs.get(key)
     if running is not None and running.is_alive():
         return {"runId": run_id, "success": True, "stage": requested, "state": "already-running"}
-    payload, checkpoint = draft_paths(run_id)
+    request, checkpoint = draft_paths(run_id)
     with tool_errors("PJe draft"):
-        filing.validate_fill_payload(json.loads(payload.read_text(encoding="utf-8")))
-        if stage == "create-fill" and checkpoint.exists():
+        filing.preflight(stage, str(request), str(checkpoint))
+        filing.validate_local_request(str(request))
+        # A checkpoint whose creation never got as far as the reservation (a login that did not go through, a busy
+        # login slot) is created again in the same run; the run itself checks its office, portal and documents.
+        saved = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.exists() else {}
+        if stage == "create-fill" and saved.get("draftId"):
             raise tool_error("PJe draft", InputError("This run already has a draft; use stage fill to continue it"))
-        if stage == "fill" and not checkpoint.exists():
+        if saved.get("creating") and not saved.get("draftId"):
+            raise tool_error(
+                "PJe draft", CreationAmbiguous("Uma criação anterior desta execução ficou sem resposta do PJe.")
+            )
+        if stage == "fill" and not saved.get("draftId"):
             raise tool_error("PJe draft", InputError("This run has no draft yet; use stage create-fill"))
     fill_errors.pop(key, None)
     # A new thread starts with an empty context: carry the caller's credential scope (the office, when hosted).
@@ -297,21 +346,99 @@ def _draft_stage(label, stage, run_id=None, **options):
     if stage in filing.WRITE_STAGES and not draft_writes_enabled():
         raise tool_error("PJe draft", DRAFTS_DISABLED)
     if run_id is not None:
-        payload, checkpoint = draft_paths(run_id)
+        request, checkpoint = draft_paths(run_id)
         options["checkpoint_path"] = str(checkpoint)
-        if stage != "subject-options":
-            options["payload_path"] = str(payload)
+        options["request_path"] = str(request)
     if stage == "status":  # reads local files only: no login needed
         with tool_errors(label):
             result = filing.run_stage(stage, **options)
     elif stage in filing.WRITE_STAGES:
-        # A write is never repeated on its own: a second create would leave two drafts.
-        with tool_errors(label), sessions.session("trf5-1g") as session:
-            result = filing.run_stage(stage, session=session, **options)
+        # A write is never repeated on its own: a second create would leave two drafts. Its guards run before login.
+        with tool_errors(label):
+            filing.preflight(
+                stage, options.get("request_path"), options.get("checkpoint_path"), portal=options.get("portal")
+            )
+            result = filing.run_stage(stage, **options, **_pooled())
     else:
         with tool_errors(label):
-            result = sessions.run("trf5-1g", lambda session: filing.run_stage(stage, session=session, **options))
+            # The portal is checked (draft flow, filing profile) before the pool is asked for a session of it.
+            target = filing.preflight(
+                stage, options.get("request_path"), options.get("checkpoint_path"), portal=options.get("portal")
+            )
+            fresh = filing.fresh_opener(sessions)
+            result = sessions.run(
+                target or filing.DEFAULT_PORTAL,
+                lambda session: filing.run_stage(stage, session=session, fresh_sessions=fresh, **options),
+            )
     return {**({"runId": run_id} if run_id is not None else {}), "success": True, "stage": stage, "result": result}
+
+
+HANDOFF_UNAVAILABLE = NotSupported(
+    "Abrir o rascunho logado no navegador precisa do endpoint de troca do Jurisync hospedado; este servidor local "
+    "não tem um.",
+    next_step=(
+        "não repita aqui; use o conector hospedado do Jurisync para esta tool, ou peça ao usuário para abrir o rascunho "
+        "em Não Protocolados no próprio PJe (pje_search_pending_drafts acha o número)."
+    ),
+)
+HANDOFF_WARNING = (
+    "Este código entrega uma sessão autenticada do PJe do advogado, equivalente ao certificado dele: quem a tiver pode "
+    "protocolar em nome dele enquanto ela durar. Não compartilhe o link nem o código, e nada é protocolado sem o "
+    "advogado."
+)
+
+
+def _handoff_steps(open_first: str) -> list[str]:
+    return [
+        "Abra uma janela anônima ou um perfil limpo do navegador (ou o navegador embutido), sem sessão do PJe aberta.",
+        f"Nessa janela, abra {open_first}.",
+        "Rode o snippet no console dessa página, uma vez: o código vale só para essa origem e por 2 minutos.",
+        "O rascunho abre logado: mostre-o ao usuário para revisão (a aba Protocolar inicial traz o resumo).",
+        "Nunca clique em Protocolar nem altere o rascunho por conta própria: só o advogado decide o protocolo.",
+        "Terminada a revisão, feche a janela anônima.",
+    ]
+
+
+def _draft_handoff(draft_id: str, cpf: str, name: str | None, portal: str | None) -> dict[str, Any]:
+    """Every guard before the one dedicated login: the office's draft-write grant, the draft's number and the author's
+    CPF, a portal with a filing profile, an exchange endpoint in this process and room for one more pending code. The
+    login is not ended (the browser goes on with it); its HTTP client is closed (``fresh_opener``). The answer carries
+    the exchange URL and the code (in the snippet), never a cookie."""
+    if not draft_writes_enabled():
+        raise tool_error("PJe draft handoff", DRAFTS_DISABLED)
+    tenant = credentials.tenant() or "local"
+    with tool_errors("PJe draft handoff"):
+        filing.check_identity(draft_id, cpf)
+        key = filing.handoff_portal(portal)
+        exchange = handoff.active()
+        if exchange is None:
+            raise HANDOFF_UNAVAILABLE
+        exchange.require_room(tenant)
+        name = (name or "").strip() or None
+        with filing.fresh_opener(sessions)(portals.pje(key)) as live:
+            found = filing.review_session(key, live, draft_id, cpf=cpf, name=name)
+        code, expires_at = exchange.issue(
+            tenant=tenant,
+            portal=key,
+            origin=found.origin,
+            subject=found.draft_id,
+            target=found.url,
+            cookies=found.cookies,
+        )
+    open_first = f"{found.origin}/robots.txt"
+    exchange_url = exchange.exchange_url
+    return {
+        "success": True,
+        "portal": key,
+        "draftId": found.draft_id,
+        "exchangeUrl": exchange_url,
+        "openFirst": open_first,
+        "snippet": handoff.snippet(exchange_url, code, found.origin),
+        "expiresAt": expires_at,
+        "expiresInSeconds": exchange.ttl,
+        "steps": _handoff_steps(open_first),
+        "aviso": HANDOFF_WARNING,
+    }
 
 
 def create_server():
@@ -693,9 +820,103 @@ def create_server():
         return _pauta_envelope(result, maxPages, offset)
 
     @server.tool(
+        name="pje_get_filing_guide",
+        title="Get the PJe initial filing guide",
+        description="Read the portal's generated initial filing guide as Markdown. Use truncated.nextOffset to continue.",
+        annotations=READ_ONLY,
+    )
+    def get_filing_guide(
+        portal: DraftPortal,
+        offset: Annotated[int, Field(ge=0, description="Characters to skip, from truncated.nextOffset.")] = 0,
+    ) -> FilingGuide:
+        with tool_errors("PJe"):
+            answer: dict[str, Any] = {"portal": portal, "text": render_guide(catalog_of(portal))}
+            fit_texts([answer], offset=offset, budget=BUDGET // 2 - MARGIN)
+            return FilingGuide(**answer)
+
+    @server.tool(
+        name="pje_list_filing_options",
+        title="List PJe initial filing options",
+        description=(
+            "Read the portal's current jurisdictions for a matéria and classes for a selected jurisdiction. "
+            "A linked local run also gives priorities, document types of the main petition, and other party roles "
+            "from its draft. Copy the rotulo for each campo. " + ENVELOPE
+        ),
+        annotations=READ_ONLY,
+    )
+    def list_filing_options(
+        portal: DraftPortal,
+        materia: Annotated[str, Field(min_length=1, max_length=200, description="Matéria (area of law).")],
+        jurisdicao: Annotated[
+            str | None, Field(min_length=1, max_length=200, description="Jurisdiction for listing its classes.")
+        ] = None,
+        runId: RunId | None = None,
+        offset: Annotated[int, Field(ge=0, description="Items to skip, from next.offset.")] = 0,
+    ) -> FilingOptionsPage:
+        with tool_errors("PJe"):
+            directory = run_directory(runId) if runId is not None else None
+            options = filing_run.filing_options(portal, materia, jurisdicao, directory, sessions=sessions.session)
+            items = [FilingOption(campo=field, rotulo=label) for field, labels in options.items() for label in labels]
+            shown = slice_budget(items, offset=offset)
+            end = offset + len(shown)
+            answer = FilingOptionsPage(
+                items=shown, returned=len(shown), total=len(items), next={"offset": end} if end < len(items) else None
+            )
+            if len(compact(answer)) > BUDGET:
+                raise PortalError("O PJe retornou um rótulo acima do limite da resposta.")
+            return answer
+
+    @server.tool(
+        name="pje_search_filing_subjects",
+        title="Search selectable PJe filing assuntos",
+        description=(
+            "Search selectable assuntos in a linked draft of this portal and office using its local runId. "
+            "Copy codigo and nome from the same row. PJe omits assuntos already associated with this draft. "
+            "The total is PJe's count before filtering selectable rows. Refine searches that span more than 50 pages. "
+            + ENVELOPE
+        ),
+        annotations=READ_ONLY,
+    )
+    def search_filing_subjects(
+        portal: DraftPortal,
+        runId: RunId,
+        search: Annotated[str, Field(min_length=1, max_length=200, description="Assunto text to search in PJe.")],
+        page: Annotated[int, Field(ge=1, le=MAX_LIST_PAGES, description="PJe results page, from next.page.")] = 1,
+        offset: Annotated[int, Field(ge=0, description="Items to skip on this page, from next.offset.")] = 0,
+        rowsBeforePage: Annotated[
+            int, Field(ge=0, description="Portal rows on earlier pages, from next.rowsBeforePage.")
+        ] = 0,
+    ) -> FilingSubjectPage:
+        with tool_errors("PJe"):
+            result = filing_run.filing_subject_options(
+                portal, run_directory(runId), search, page, sessions=sessions.session
+            )
+            items = [
+                FilingSubject(
+                    codigo=row["code"], nome=row["name"], caminho=row["path"], complementar=row["complementary"]
+                )
+                for row in result["results"]
+            ]
+            shown = slice_budget(items, offset=offset, reserve=len(compact(result["search"])))
+            end = offset + len(shown)
+            total, rows = result["total"], result["rows"]
+            seen = rowsBeforePage + rows
+            more: dict[str, object] | None = None
+            if end < len(items):
+                more = {"offset": end}
+            elif page < MAX_LIST_PAGES and rows and (total is None or seen < total):
+                more = {"page": page + 1, "offset": 0, "rowsBeforePage": seen}
+            answer = FilingSubjectPage(
+                items=shown, returned=len(shown), total=total, next=more, busca=result["search"], pagina=page
+            )
+            if len(compact(answer)) > BUDGET:
+                raise PortalError("O PJe retornou um assunto acima do limite da resposta.")
+            return answer
+
+    @server.tool(
         name="pje_get_draft",
         title="Inspect TRF5 PJe draft",
-        description="Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses payload.json and checkpoint.json in a named local filing run. No draft mutation.",
+        description="Read current TRF5 1G classification choices, subject search results, or whether an existing draft appears in Não Protocolados. Uses pedido.json and checkpoint.json in a named local filing run. No draft mutation.",
         annotations=READ_ONLY,
     )
     def draft_inspect(
@@ -718,7 +939,7 @@ def create_server():
     @server.tool(
         name="pje_search_pending_drafts",
         title="Search TRF5 PJe drafts in Não Protocolados",
-        description="Search the authenticated TRF5 1G Não Protocolados list by party name, CPF, or both. Returns matching draft IDs, opening links, and summaries from the first results page. Read only; does not require a filing run.",
+        description="Search the authenticated Não Protocolados list of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by party name, CPF, or both. Read-only; does not require a filing run.\nCost: reads every results page; offset continues a long answer.\nAnswer: drafts [{draftId, draftUrl (absolute, checked), summary}], returned, total, next, complete (false when a page or a row could not be read: an absence then proves nothing).",
         annotations=READ_ONLY,
     )
     def search_pending_drafts(
@@ -729,16 +950,18 @@ def create_server():
             str | None,
             Field(max_length=30, description="Party CPF, with or without punctuation. Give name, cpf, or both."),
         ] = None,
+        offset: Annotated[int, Field(ge=0, description="Drafts already read to skip, from next.offset.")] = 0,
+        portal: DraftPortal = filing.DEFAULT_PORTAL,
     ) -> dict[str, Any]:
         name, cpf = (name or "").strip() or None, (cpf or "").strip() or None
         if not (name or cpf):
             raise tool_error("PJe", InputError("Name or CPF is required"))
-        return _draft_stage("PJe pending search", "pending-search", name=name, cpf=cpf)
+        return _draft_stage("PJe pending search", "pending-search", name=name, cpf=cpf, offset=offset, portal=portal)
 
     @server.tool(
         name="pje_fill_draft",
         title="Create or fill TRF5 PJe draft",
-        description="Create or fill a TRF5 1G draft from the reviewed payload.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
+        description="Create or fill a TRF5 1G draft from the reviewed pedido.json of a named filing run; it stays in Não Protocolados and is never protocolled. Requires PJE_ALLOW_DRAFT_WRITES=true. create-fill, fill and resume run in the background and return at once: follow them with pje_get_draft_status. After a failed or interrupted run use resume: it continues the same draft and uploads only the documents PJe still lacks (never create-fill again). Single stages run within the call and can time out on a slow portal, so prefer resume.",
         annotations=WRITE,
     )
     def draft_write(runId: RunId, stage: DraftWriteStage) -> dict[str, Any]:
@@ -749,19 +972,47 @@ def create_server():
     @server.tool(
         name="pje_delete_draft",
         title="Delete a TRF5 PJe draft",
-        description="Delete one draft from Não Protocolados by its draft number. The row must show the author's name, otherwise nothing is deleted. Uses the portal's own Remover action and confirms the draft is gone from a fresh search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
+        description="Delete one draft from Não Protocolados of a PJe portal with a filing profile (portal, default trf5-1g: TRF5 1G) by its draft number. Searches by the author's CPF through every page; the draft must be listed once, with exactly that number and the author's full name in the active pole, otherwise nothing is deleted. Uses the row's own Remover on its page and confirms the draft is gone from a complete new search. Irreversible. Requires PJE_ALLOW_DRAFT_WRITES=true.",
         annotations=DESTRUCTIVE,
     )
     def draft_delete(
         draftId: Annotated[str, StringConstraints(pattern=r"^\d{1,12}$")],
-        authorName: Annotated[str, Field(min_length=3, max_length=200)],
+        authorName: Annotated[str, Field(min_length=3, max_length=200, description="The author's full name.")],
+        authorCpf: Annotated[str, Field(min_length=11, max_length=14, description="The author's CPF.")],
+        portal: DraftPortal = filing.DEFAULT_PORTAL,
     ) -> dict[str, Any]:
-        return _draft_stage("PJe draft delete", "delete-draft", name=authorName, draft_id=draftId)
+        return _draft_stage(
+            "PJe draft delete", "delete-draft", name=authorName, cpf=authorCpf, draft_id=draftId, portal=portal
+        )
+
+    @server.tool(
+        name="pje_create_draft_handoff",
+        title="Open a PJe draft logged in, in the user's browser",
+        description=(
+            "Open one Não Protocolados draft (draftId + authorCpf) logged in, in the user's own browser, for a "
+            "person to review. Hands over the lawyer's authenticated PJe session, able to protocolar: never press "
+            "Protocolar or edit the draft yourself. Needs PJE_ALLOW_DRAFT_WRITES=true and the hosted Jurisync.\n"
+            "Cost: one dedicated PJe login and a search by CPF; up to 3 pending codes per office.\n"
+            "Answer: snippet (carries the one-use code in its POST body, valid expiresInSeconds), exchangeUrl, "
+            "openFirst, steps, aviso; never a cookie."
+        ),
+        annotations=WRITE,
+    )
+    def draft_handoff(
+        draftId: Annotated[str, StringConstraints(pattern=r"^\d{1,12}$")],
+        authorCpf: Annotated[str, Field(min_length=11, max_length=14, description="The author's CPF.")],
+        authorName: Annotated[
+            str | None,
+            Field(max_length=200, description="The author's full name, checked in the active pole."),
+        ] = None,
+        portal: DraftPortal = filing.DEFAULT_PORTAL,
+    ) -> dict[str, Any]:
+        return _draft_handoff(draftId, authorCpf, authorName, portal)
 
     @server.tool(
         name="pje_get_draft_status",
         title="TRF5 PJe draft run status",
-        description="Report where a filing run stands: running, interrupted, failed or complete; which phases are recorded; the current step and the latest steps with durations. checkPje=true also reads the draft in PJe and compares its documents with the payload, which is the real test that a draft is complete. Read only.",
+        description="Report where a filing run stands: running, interrupted, failed, partial or complete; which phases are recorded; the current phase and the latest steps (phase, code, item, status, time). checkPje=true also reads the whole draft in PJe and compares it with the request, which is the real test that a draft is complete. Read only.",
         annotations=READ_ONLY,
     )
     def draft_status(runId: RunId, checkPje: bool = False) -> dict[str, Any]:

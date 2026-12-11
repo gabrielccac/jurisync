@@ -349,6 +349,10 @@ def test_every_fixed_code_is_known():
     assert smoke_read.code("[busy] outra chamada", "tool_error") == "busy"
 
 
+# Calls whose ``reason`` keyword is free text for the reader, never a code.
+TEXT_REASONS = frozenset({"NextAction"})
+
+
 def fixed_codes_in_the_code():
     """Every code the connectors of the planned systems (and ``core``) raise with, read from their source: a
     ``code=``/``reason=`` keyword, a ``code`` class attribute, the ``reason``/``code`` default of an ``__init__``, the reason given to
@@ -366,8 +370,10 @@ def fixed_codes_in_the_code():
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             values = []
             if isinstance(node, ast.Call):
-                values += [item.value for item in node.keywords if item.arg in ("code", "reason")]
                 name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                # ``NextAction(reason=...)`` (core.filing) is text for the agent, not an error code.
+                keys = ("code",) if name in TEXT_REASONS else ("code", "reason")
+                values += [item.value for item in node.keywords if item.arg in keys]
                 if name == "EsajBlocked" and len(node.args) > 1:
                     values.append(node.args[1])
             elif isinstance(node, ast.Assign) and any(getattr(item, "id", "") == "code" for item in node.targets):
