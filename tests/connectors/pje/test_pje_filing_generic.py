@@ -642,6 +642,17 @@ def test_exact_normalized_label_precedes_excerpts_and_ambiguous_errors_list_at_m
     assert labels[9] in str(error.value) and labels[10] not in str(error.value)
 
 
+def test_exact_spelling_distinguishes_document_types_that_normalize_to_the_same_label():
+    labels = ["Petição inicial", "Petição Inicial", "Apelação", "Apelação"]
+    soup = BeautifulSoup(f"<select>{pje_draft_fake.option_list(labels)}</select>", "html.parser")
+    select = soup.select_one("select")
+    assert jsf.choose_option(select, labels[0]) == (labels[0], "v0")
+    assert jsf.choose_option(select, labels[1]) == (labels[1], "v1")
+    for label in ("peticao inicial", "Apelação"):
+        with pytest.raises(InputError, match="ambígua"):
+            jsf.choose_option(select, label)
+
+
 def test_an_unmatched_subject_is_reported_without_selecting_another(server, run_dir):
     path = run_dir / "pedido.json"
     payload = _legacy(run_dir)

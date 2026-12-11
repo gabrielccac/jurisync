@@ -45,7 +45,8 @@
               "tjba-2g",
               "trf1-1g",
               "trf1-2g",
-              "trf5-1g"
+              "trf5-1g",
+              "trf5-tru"
             ],
             "title": "Portal",
             "type": "string"
@@ -103,7 +104,8 @@
               "tjba-2g",
               "trf1-1g",
               "trf1-2g",
-              "trf5-1g"
+              "trf5-1g",
+              "trf5-tru"
             ],
             "title": "Portal",
             "type": "string"
@@ -427,7 +429,8 @@
               "tjba-2g",
               "trf1-1g",
               "trf1-2g",
-              "trf5-1g"
+              "trf5-1g",
+              "trf5-tru"
             ],
             "title": "Portal",
             "type": "string"
@@ -826,7 +829,8 @@
               "tjba-2g",
               "trf1-1g",
               "trf1-2g",
-              "trf5-1g"
+              "trf5-1g",
+              "trf5-tru"
             ],
             "title": "Portal",
             "type": "string"
@@ -1705,7 +1709,8 @@
               "tjba-2g",
               "trf1-1g",
               "trf1-2g",
-              "trf5-1g"
+              "trf5-1g",
+              "trf5-tru"
             ],
             "title": "Portal",
             "type": "string"
@@ -1848,7 +1853,8 @@
               "tjba-2g",
               "trf1-1g",
               "trf1-2g",
-              "trf5-1g"
+              "trf5-1g",
+              "trf5-tru"
             ],
             "title": "Portal",
             "type": "string"

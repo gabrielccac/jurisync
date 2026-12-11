@@ -88,7 +88,9 @@ def no_profile_transport(session=None):
 
 def test_profile_registry_contains_the_portals_validated_live():
     assert (
-        supported_portals() == frozenset({"tjba-1g", "tjba-2g", "trf1-1g", "trf1-2g", "trf5-1g"}) == run.WRITE_PORTALS
+        supported_portals()
+        == frozenset({"tjba-1g", "tjba-2g", "trf1-1g", "trf1-2g", "trf5-1g", "trf5-tru"})
+        == run.WRITE_PORTALS
     )
     tjba = profile_for("tjba-1g")
     assert tjba.supporting_description_mode == "filename_stem"
@@ -110,6 +112,10 @@ def test_profile_registry_contains_the_portals_validated_live():
         ("judicial_class", "classeJudicialCombo"),
     )
     assert profile.max_document_bytes == MAX_DOCUMENT_BYTES and profile.size_text == "10 MB"
+    tribunal = profile_for("trf5-tru")
+    assert tribunal.classification_combos == TRF5_COMBOS
+    assert tribunal.supporting_description_mode == "filename_stem"
+    assert not has_profile("trf5-2g")
 
 
 @pytest.mark.parametrize("key", [UNPROFILED, "trf3-1g", "nowhere", ""])
