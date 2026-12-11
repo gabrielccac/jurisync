@@ -1,0 +1,57 @@
+"""Controles do assistente e da lista de pendências observados por instalação."""
+
+from dataclasses import dataclass
+
+from jurisync.core.errors import NotSupported
+
+
+@dataclass(frozen=True)
+class FilingProfile:
+    portal: str
+    classification: tuple[tuple[str, str], ...]
+    entry: str = "processo_cadastrar"
+    subjects: str = "processo_cadastrar_2"
+    authors: str = "processo_cadastrar_3_autor"
+    defendants: str = "processo_cadastrar_3_reu"
+    documents: str = "processo_cadastrar_4"
+    pending: str = "peticao_inicial_preparada_listar"
+    reopen: str = "peticao_inicial_preparada_carregar"
+    delete: str = "peticao_inicial_preparada_desativar"
+    draft_param: str = "id_peticao_pendente"
+    process_form: str = "#frmProcessoCadastro"
+    parties_form: str = "#frmPartes"
+    pending_form: str = "#frmPeticaoInicial"
+    submit_classification: str = "sbmProcessoEtapa1"
+    submit_subjects: str = "sbmProcessoEtapa2"
+    subject_info: str = "consultar_info_assunto_judicial"
+    subject_areas: str = "buscar_competencias_assunto"
+    future_dialog: str = "processo_confirmacao_finalizar_subfrm"
+    future_validation: str = "validar_peticao_inicial_sessao"
+    future_flag: str = "confirmacaoParaFinalizarProcessoAdvogado"
+    upload_path: str = "controlador_upload_documento_ajax.php"
+    attach: str = "cadastra_documento"
+    document_types: tuple[tuple[str, str], ...] = (("PETIÇÃO INICIAL", "1"), ("OUTROS", "11"))
+    max_document_bytes: int = 10_000_000
+    subject_options: tuple[tuple[str, str], ...] = ()
+
+
+PROFILES = {
+    "trf4-1g-pr": FilingProfile(
+        portal="trf4-1g-pr",
+        subject_options=(("01110502", "Responsabilidade Civil do Servidor Público / Indenização ao Erário"),),
+        classification=(
+            ("jurisdicao", "selLocalidadeJudicial"),
+            ("rito", "selRitoProcesso"),
+            ("competencia", "selIdGrupoCompetencia"),
+            ("classe", "selIdClasseJudicial"),
+            ("sigilo", "selIdSigilo"),
+        ),
+    ),
+}
+
+
+def profile_for(portal: str) -> FilingProfile:
+    try:
+        return PROFILES[portal]
+    except KeyError:
+        raise NotSupported("Este Eproc ainda não tem perfil para preparo de iniciais.") from None

@@ -9,6 +9,11 @@ from typing import Annotated, Any, Literal, Protocol, cast
 from pydantic import Field, ValidationError
 
 from jurisync import customers, portals
+from jurisync.connectors.eproc.client import authenticate as eproc_login
+from jurisync.connectors.eproc.filing import catalog as eproc_catalog
+from jurisync.connectors.eproc.filing.adapter import EprocFilingAdapter
+from jurisync.connectors.eproc.filing.profile import PROFILES as EPROC_PROFILES
+from jurisync.connectors.eproc.server import sessions as eproc_sessions
 from jurisync.connectors.pje.filing.adapter import PjeFilingAdapter, StoredArtifacts
 from jurisync.connectors.pje.filing.profiles import supported_portals
 from jurisync.connectors.pje.filing.projection import catalog_of
@@ -109,6 +114,11 @@ def catalogues() -> dict[str, PortalCatalog]:
             for key in sorted(kz_catalog.PORTALS)
             if (catalog := kz_catalog.build_catalog(key)).write_problem() is None
         },
+        **{
+            key: catalog
+            for key in sorted(eproc_catalog.PORTALS & EPROC_PROFILES.keys())
+            if (catalog := eproc_catalog.catalog_of(key)).write_problem() is None
+        },
     }
 
 
@@ -123,6 +133,8 @@ def adapters_for(
     for key, catalog in catalogs.items():
         if catalog.family == "pje-jt-kz":
             adapters[key] = KzDraftAdapter(key, source.bounded(MAX_DOCUMENT_BYTES), opened)
+        elif catalog.family == "eproc":
+            adapters[key] = EprocFilingAdapter(key, opened, files)
         else:
             adapters[key] = PjeFilingAdapter(key, open_jsf, source, fresh_sessions=open_jsf)
     return adapters
@@ -182,7 +194,11 @@ class InitialDrafts:
         raise NotEnabled("O preparo de iniciais exige uma conta com Protocolo habilitado no escritório.")
 
     def _configured(self) -> tuple[str, ...]:
-        return self.offices.offered("pje", access.offered_portals) or ()
+        return tuple(
+            portal
+            for family in ("pje", "eproc")
+            for portal in self.offices.offered(family, access.offered_portals) or ()
+        )
 
     def _grant(self, office: Tenant, subject: str, portal: str) -> bool:
         return self.store.can_file(tenant=office["id"], user=subject, portal=portal)
@@ -201,14 +217,30 @@ class InitialDrafts:
     def _opened(self, portal: str) -> Iterator[Any]:
         office, subject = self._identity()
         with self.offices.scope(office):
-            self._authorized(office, subject, portal)
+            catalog = self._authorized(office, subject, portal)
 
-            def login(key: str) -> Any:
+            def check(key: str) -> None:
                 current, user = self._identity()
                 if not self._grant(current, user, key):
                     raise NotEnabled("A permissão de Protocolo para este portal foi revogada.")
                 if credentials.current_signature() != credentials.signature():
                     raise NotConfigured("As credenciais do escritório mudaram. Consulte o status antes de retomar.")
+
+            if catalog.family == "eproc":
+
+                def open_eproc(key: str) -> Any:
+                    check(key)
+                    return eproc_login(key)
+
+                value = eproc_sessions.fresh_login(portal, open_eproc)
+                try:
+                    yield value
+                finally:
+                    value[0].close()
+                return
+
+            def login(key: str) -> Any:
+                check(key)
                 return new_login(key)
 
             session = sessions.fresh_login(portal, login)
@@ -246,7 +278,7 @@ class InitialDrafts:
     def register(self, server: JurisyncServer) -> None:
         @server.tool(title="Listar portais para preparo de iniciais", annotations=READ_ONLY)
         def protocolo_list_portais_inicial() -> InitialFilingPortals:
-            """Liste portais com preparo de rascunho autorizado para esta conta. O advogado protocola no PJe."""
+            """Liste portais com preparo de rascunho autorizado para esta conta. O advogado protocola no tribunal."""
             with tool_errors(LABEL):
                 office, subject = self._identity()
                 with self.offices.scope(office):
@@ -259,16 +291,17 @@ class InitialDrafts:
 
         @server.tool(title="Ler guia de preparo de inicial", annotations=READ_ONLY)
         def protocolo_get_guia_inicial(portal: str, offset: Offset = 0) -> FilingGuide:
-            """Leia o formato do pedido e os campos do rascunho. O advogado protocola no PJe. Siga truncated.nextOffset."""
+            """Leia o formato do pedido e os campos do rascunho. Siga truncated.nextOffset."""
             with tool_errors(LABEL):
                 catalog = self._catalog(portal)
                 remote = catalog.model_copy(
                     update={
                         "options_help": (
                             "   Use protocolo_list_opcoes_inicial para consultar opções por campo e suas dependências.",
-                            "   Use PDFs e confira previamente os cadastros das partes no PJe.",
+                            "   Use PDFs e confira previamente os cadastros das partes no portal.",
                         ),
-                        "subject_help": (
+                        "subject_help": catalog.subject_help
+                        or (
                             (
                                 "   No PJe-JT, informe jurisdição e classe. No PJe JSF, a TPU/CNJ orienta a busca e "
                                 "o portal confirma a seleção durante o preparo."
@@ -292,7 +325,7 @@ class InitialDrafts:
             | None = None,
             offset: Offset = 0,
         ) -> InitialFilingOptionsPage:
-            """Consulte opções para o rascunho. Copie o rótulo da opção. Siga next.offset. O advogado protocola no PJe."""
+            """Consulte opções para o rascunho. Copie o rótulo da opção. Siga next.offset."""
             with tool_errors(LABEL):
                 catalog = self._catalog(portal)
                 field = catalog.field(campo)
@@ -319,8 +352,8 @@ class InitialDrafts:
             classe: Label | None = None,
             offset: Offset = 0,
         ) -> InitialFilingSubjectsPage:
-            """Busque assuntos para o rascunho. PJe-JT exige jurisdição e classe. PJe JSF usa a TPU/CNJ como referência.
-            Siga next.offset. O advogado protocola no PJe."""
+            """Busque assuntos para o rascunho. PJe-JT exige jurisdição e classe. No Eproc, consulte o guia para
+            entender a cobertura dos códigos observados. Siga next.offset."""
             with tool_errors(LABEL):
                 catalog = self._catalog(portal)
                 items, source = self._subjects(catalog, busca, jurisdicao, classe)
@@ -342,7 +375,7 @@ class InitialDrafts:
         ) -> InitialFilingJob:
             """Inicie o preparo em segundo plano e receba um jobId. Inclua um PDF por documento e um principal.
             Use protocolo_create_link_upload para receber os PDFs do advogado e protocolo_get_link_upload para ler os IDs.
-            O rascunho fica em Não Protocolados. O advogado revisa e protocola no PJe."""
+            O rascunho fica em Não Protocolados no PJe ou nas iniciais pendentes de distribuição no Eproc."""
             with tool_errors(LABEL):
                 return self._create(pedido, artifact_ids, idempotency_key)
 
@@ -351,7 +384,7 @@ class InitialDrafts:
             job_id: OpaqueId,
             since_seq: Annotated[int, Field(ge=0, description="Use nextSinceSeq para ler eventos seguintes.")] = 0,
         ) -> InitialFilingStatus:
-            """Leia o status salvo e o ID do rascunho sem consultar o PJe. O advogado revisa e protocola no portal."""
+            """Leia o status salvo e o ID do rascunho sem consultar o tribunal. O advogado revisa e protocola no portal."""
             with tool_errors(LABEL):
                 tenant, _ = self._job(job_id)
                 _, runner = self.runtime
@@ -360,7 +393,7 @@ class InitialDrafts:
         @server.tool(title="Retomar preparo de inicial", annotations=WRITE_IDEMPOTENT)
         def protocolo_resume_inicial(job_id: OpaqueId) -> InitialFilingJob:
             """Retome o preparo seguro pelo jobId e pelo checkpoint. Confira antes o próximo passo no status.
-            O advogado protocola o rascunho no PJe."""
+            O advogado protocola o rascunho no portal."""
             with tool_errors(LABEL):
                 tenant, catalog = self._job(job_id)
                 jobs, runner = self.runtime
@@ -379,7 +412,7 @@ class InitialDrafts:
 
         @server.tool(title="Excluir rascunho de inicial", annotations=DESTRUCTIVE)
         def protocolo_delete_inicial(job_id: OpaqueId) -> InitialFilingJob:
-            """Exclua o rascunho vinculado em Não Protocolados. O protocolo de iniciais é feito pelo advogado no PJe."""
+            """Exclua o rascunho vinculado em Não Protocolados no PJe ou nas iniciais pendentes no Eproc."""
             with tool_errors(LABEL):
                 tenant, _ = self._job(job_id)
                 _, runner = self.runtime
@@ -424,7 +457,7 @@ class InitialDrafts:
             spec = FilingRequestSnapshot(
                 tenant=tenant,
                 user=subject,
-                court=portals.pje(request.portal).tribunal,
+                court=portals.get(request.portal).tribunal,
                 request=pedido,
                 artifacts=tuple(refs),
             )
@@ -451,14 +484,14 @@ class InitialDrafts:
             for selection, labels in observed.by_dependency.items():
                 if tuple(map(folded, selection)) == tuple(map(folded, deps)):
                     return labels, "catalogo", "Opções observadas no portal. O preparo confirma a escolha."
-        if catalog.family != "pje-jt-kz" and campo in {"processo.jurisdicao", "processo.classe"}:
+        if catalog.family not in {"pje-jt-kz", "eproc"} and campo in {"processo.jurisdicao", "processo.classe"}:
             expected = 1 if campo == "processo.jurisdicao" else 2
             if len(deps) != expected:
                 raise InputError("Informe matéria e, para listar classes, a jurisdição em dependencias, nessa ordem.")
             choices = filing_options(portal, deps[0], deps[1] if expected == 2 else None, sessions=self._opened)
             return choices[campo], "portal", ""
 
-        note = "" if field.options else "O catálogo não tem os rótulos deste campo. Consulte o seletor no PJe."
+        note = "" if field.options else "O catálogo não tem os rótulos deste campo. Consulte o seletor no portal."
         return field.options, "catalogo", note
 
     def _subjects(
@@ -482,6 +515,12 @@ class InitialDrafts:
                 for row in rows
                 if row.get("podeAdicionarAoProcesso") is True
                 and (wanted in str(row["codigo"]) or wanted in folded(row["descricao"]))
+            ], "portal"
+        if catalog.family == "eproc":
+            return [
+                InitialFilingSubject(codigo=code, nome=name, caminho="")
+                for code, name in EPROC_PROFILES[catalog.portal].subject_options
+                if wanted in code or wanted in folded(name)
             ], "portal"
 
         subjects = tpu_subjects()

@@ -1,0 +1,211 @@
+from collections import deque
+from contextlib import contextmanager
+from io import BytesIO
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from curl_cffi.requests import Response
+from pypdf import PdfWriter
+
+from jurisync.connectors.eproc.filing.adapter import PHASES, EprocFilingAdapter
+from jurisync.connectors.eproc.filing.client import DraftSession
+from jurisync.connectors.eproc.filing.profile import profile_for
+from jurisync.core.artifacts import ArtifactStore
+from jurisync.core.errors import PortalUnavailable
+from jurisync.core.filing import ArtifactRef, FilingNeedsHuman, FilingRequestSnapshot
+
+PORTAL = "trf4-1g-pr"
+BASE = "https://eproc.jfpr.jus.br/eprocV2/"
+LIST = "peticao_inicial_preparada_listar"
+LOAD = "peticao_inicial_preparada_carregar"
+DELETE = "peticao_inicial_preparada_desativar"
+
+
+@pytest.fixture
+def request_and_files(tmp_path):
+    files = ArtifactStore(tmp_path)
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    buffer = BytesIO()
+    writer.write(buffer)
+    buffer.seek(0)
+    pdf = files.put("escritorio-teste", "inicial-teste.pdf", buffer)
+    spec = FilingRequestSnapshot(
+        tenant="escritorio-teste",
+        user="usuario-teste",
+        court="TRF4",
+        request={
+            "portal": PORTAL,
+            "processo": {
+                "jurisdicao": "Curitiba",
+                "rito": "RITO ORDINÁRIO (COMUM)",
+                "competencia": "Cível",
+                "classe": "PROCEDIMENTO COMUM",
+                "sigilo": "Sem Sigilo (Nível 0)",
+                "valor_causa": "1000,00",
+                "assuntos": [
+                    {
+                        "codigo": "01110502",
+                        "nome": "Responsabilidade Civil do Servidor Público / Indenização ao Erário",
+                        "busca": "Responsabilidade Civil do Servidor Público",
+                    }
+                ],
+            },
+            "partes": [
+                {
+                    "polo": "ativo",
+                    "tipo_pessoa": "Pessoa Física",
+                    "cpf": "123.456.789-09",
+                    "nome": "Célia de Exemplo",
+                    "principal": True,
+                },
+                {"polo": "passivo", "tipo_pessoa": "Entidade", "nome": "Entidade Fictícia", "principal": True},
+            ],
+            "documentos": [
+                {"arquivo": pdf.name, "principal": True, "tipo": "Peticao Inicial", "sigilo": "Sem Sigilo (Nível 0)"},
+            ],
+        },
+        artifacts=(ArtifactRef(artifact_id=pdf.id, sha256=pdf.sha256, size_bytes=pdf.size, pages=1),),
+    )
+    return spec, files
+
+
+class Checkpoint:
+    def __init__(self):
+        self.remote_draft_id = None
+        self.phases = {}
+        self.reservations = 0
+
+    def completed(self, phase):
+        return self.phases.get(phase)
+
+    def reserve_remote_creation(self):
+        self.reservations += 1
+
+    def bind_remote_draft(self, draft):
+        assert self.reservations == 1
+        self.remote_draft_id = draft
+
+    def record_phase_done(self, phase, fingerprint):
+        self.phases[phase] = fingerprint
+
+    def heartbeat(self): ...
+
+    def emit_event(self, *args, **kwargs): ...
+
+    def update_items(self, *args, **kwargs): ...
+
+
+@pytest.mark.parametrize("same_session", [False, True])
+def test_resume_checks_a_bound_draft_without_saving_it_again(request_and_files, monkeypatch, same_session):
+    spec, files = request_and_files
+    context = Checkpoint()
+    opened = []
+    fail_verify = True
+
+    class Remote:
+        def __init__(self):
+            opened.append(self)
+
+        def session_identity(self):
+            idx = opened.index(self)
+            return "0" if same_session and idx == 1 else str(idx)
+
+        def classification(self, plan):
+            assert plan.amount == "1.000,00"
+            assert plan.documents[0].kind == "PETIÇÃO INICIAL"
+
+        def subjects(self, plan): ...
+
+        def parties(self, plan): ...
+
+        def documents(self, pdfs):
+            assert pdfs[0][1] == "inicial-teste.pdf"
+
+        def save(self, plan, reserve):
+            assert len(opened) == 1 and not context.phases
+            reserve()
+            return "12345"
+
+        def verify(self, draft, plan):
+            assert len(opened) > 1 and draft == "12345"
+            if fail_verify:
+                raise PortalUnavailable("Sessão independente indisponível.")
+
+    @contextmanager
+    def fresh():
+        yield Remote()
+
+    adapter = EprocFilingAdapter(PORTAL, None, files)
+    monkeypatch.setattr(adapter, "_session", fresh)
+    assert adapter.phases(spec) == PHASES
+    with pytest.raises(FilingNeedsHuman if same_session else PortalUnavailable):
+        adapter.prepare(spec, context)
+    assert tuple(context.phases) == PHASES[:-1]
+    assert context.remote_draft_id == "12345"
+    fail_verify = False
+    adapter.prepare(spec, context)
+    assert tuple(context.phases) == PHASES
+    assert len(opened) == 3 and context.reservations == 1
+
+
+def pending_html(*, draft=None, delete_id="12345", total=1):
+    if draft is None:
+        return '<form id="frmPeticaoInicial"><div id="divInfraAreaTabela"></div></form>'
+    return f"""
+        <form id="frmPeticaoInicial"><input type="hidden" name="hdnInfraItemId" id="hdnInfraItemId">
+          <table class="infraTable"><caption>Iniciais ({total} registros)</caption><tr><th>Ações</th></tr>
+            <tr class="infraTrClara"><td>
+              <a href="controlador.php?acao={LOAD}&amp;id_peticao_pendente={draft}">Carregar</a>
+              <a onclick="acaoDesativar('{delete_id}','Petição Inicial')">Excluir</a>
+            </td></tr>
+          </table>
+        </form>
+        <script>
+          document.getElementById('frmPeticaoInicial').action='controlador.php?acao={DELETE}&acao_origem={LIST}';
+        </script>
+    """
+
+
+class Transport:
+    def __init__(self, *pages):
+        self.pages = deque(pages)
+        self.calls = []
+
+    def request(self, method, url, **options):
+        self.calls.append((method, parse_qs(urlsplit(url).query)["acao"][0], options.get("data")))
+        status, html = self.pages.popleft()
+        response = Response()
+        response.status_code = status
+        response.content = html.encode("latin-1")
+        return response
+
+
+def connect(http):
+    panel = f'<a href="controlador.php?acao={LIST}">Pendentes</a>'
+    return DraftSession(profile_for(PORTAL), http, panel, BASE)
+
+
+def test_delete_posts_only_the_linked_row_and_confirms_absence():
+    http = Transport((200, pending_html(draft="12345")), (302, ""), (200, pending_html()))
+    connect(http).delete("12345")
+    assert [(method, action) for method, action, _ in http.calls] == [
+        ("GET", LIST),
+        ("POST", DELETE),
+        ("GET", LIST),
+    ]
+    assert parse_qs(http.calls[1][2]) == {"acao": [DELETE], "hdnInfraItemId": ["12345"]}
+
+
+@pytest.mark.parametrize(
+    ("html", "error"),
+    [
+        (pending_html(draft="12345", delete_id="22222"), FilingNeedsHuman),
+        (pending_html(draft="12345", total=2), PortalUnavailable),
+    ],
+)
+def test_delete_refuses_mismatched_or_partial_listing(html, error):
+    http = Transport((200, html))
+    with pytest.raises(error):
+        connect(http).delete("12345")
+    assert http.calls == [("GET", LIST, None)]

@@ -187,7 +187,9 @@ def _response_error(response, body=""):
     return None
 
 
-def send(session, method, url, *, data=None, ajax=False, portal, headers=None, stream=False, actions=None):
+def send(
+    session, method, url, *, data=None, ajax=False, portal, headers=None, stream=False, actions=None, multipart=None
+):
     """The one guarded request to the portal: allowlisted route, no redirects, shared fingerprint and timeout.
 
     The route must be one of ``actions`` when the caller names them (the Consulta Processual search does, and only it
@@ -205,6 +207,7 @@ def send(session, method, url, *, data=None, ajax=False, portal, headers=None, s
             impersonate=IMPERSONATE,
             timeout=TIMEOUT,
             **({"stream": True} if stream else {}),
+            **({"multipart": multipart} if multipart is not None else {}),
         )
     except RequestException:
         raise RuntimeError("eproc request failed") from None
