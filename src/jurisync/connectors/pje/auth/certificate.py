@@ -2,8 +2,8 @@
 """Certificate + TOTP login on the national PJe SSO, with a native signer (A1 file or A3 token).
 
 The SSO login page carries a PJeOffice challenge; the signer signs it, the result goes to the SSO's
-``pjeoffice-rest`` callback, and the login form is submitted with the callback's code. Every PJe portal
-registered in ``jurisync.portals`` shares this SSO, so the flow is the same for all of them.
+``pjeoffice-rest`` callback, and the login form is submitted with the callback's code. Portals that
+offer PJeOffice on their own login page receive the signature directly.
 """
 
 import re
@@ -24,7 +24,7 @@ from jurisync.connectors.pje.auth.sso import https_pje, require_allowed_url
 from jurisync.core import a3, awswaf, certificate, credentials, keycloak
 from jurisync.core.certificate import credential_names, load_configured
 from jurisync.core.errors import PortalError
-from jurisync.core.http import IMPERSONATE, follow_redirects, log, log_request
+from jurisync.core.http import IMPERSONATE, follow_redirects, log, log_request, same_endpoint
 from jurisync.core.keycloak import alert_text
 from jurisync.core.redaction import url_shape
 from jurisync.core.session_pool import LoginFailed, LoginRejected, MissingLogin, require_up
@@ -32,7 +32,13 @@ from jurisync.core.totp import configured_account, fresh_code, next_code
 
 
 def _require_available(page, config=None):
-    """A 5xx login page means the portal is down, not that the login flow changed."""
+    """Outages and request limits stop login before challenge detection."""
+    if page.status_code in (429, 430):
+        name = config.tribunal if config else "PJe"
+        raise LoginFailed(
+            f"{name} limitou as requisições de login (HTTP {page.status_code}). Aguarde o portal liberar o acesso.",
+            reason="portal_unavailable",
+        )
     if page.status_code >= 500:
         name = f"{config.tribunal} PJe" if config else "PJe"
         raise LoginFailed(
@@ -64,6 +70,28 @@ def _legacy_challenge(html):
     return match.group(1), cid.group(1)
 
 
+def _local_kz_challenge(html: str) -> tuple[str, str] | None:
+    """The local PJeOffice button in KZ uses logarSC.seam and its JSF conversation."""
+    soup = BeautifulSoup(html, "html.parser")
+    button = soup.select_one("button#btnCertificadoPJeOffice:not([disabled])")
+    if button is None or soup.select_one("#btnSsoPdpj") is not None:
+        return None
+    onclick = button.get("onclick")
+    if not isinstance(onclick, str):
+        return None
+    message = re.search(r"""\bPJeOffice\.logar\(\s*(['"])([^'"\\]+)\1\s*,\s*onSucessoLogin\b""", onclick)
+    cid = re.search(r"""\bCONVERSATION_ID\s*=\s*['"]([0-9]+)['"]""", html)
+    callback = re.search(r"""\bURL_LOGIN_CID\s*=\s*['"]/logarSC\.seam\?cid=['"]\s*\+\s*CONVERSATION_ID\b""", html)
+    if not (message and cid and callback):
+        return None
+    if soup.select_one(".g-recaptcha, [data-sitekey]") is not None:
+        raise PortalError(
+            "O login local por certificado pede CAPTCHA.",
+            next_step="peça ao titular do certificado para resolver o CAPTCHA no portal.",
+        )
+    return message.group(2), cid.group(1)
+
+
 # The PJeOffice version string sent in the ``versao`` header, as PJeOffice Pro does.
 PJEOFFICE_VERSION = "2.5.16"
 
@@ -79,12 +107,14 @@ def _legacy_login(session, config, page, signer):
     """
     import base64
 
-    found = _legacy_challenge(page.text)
+    local = _local_kz_challenge(page.text) if config.kz and same_endpoint(page.url, config.login_url) else None
+    found = local or _legacy_challenge(page.text)
     if not found:
         return None
     mensagem, cid = found
     root = config.base_url.rstrip("/")
-    action = f"{root}/logarPJeOffice.seam?cid={cid}"
+    callback = "logarSC.seam" if local else "logarPJeOffice.seam"
+    action = f"{root}/{callback}?cid={cid}"
     require_allowed_url(action)
     response = session.post(
         action,
@@ -98,10 +128,21 @@ def _legacy_login(session, config, page, signer):
         timeout=60,
     )
     log_request("POST", action, response.status_code)
+    _require_available(response, config)
     answer = (response.text or "").strip()
     home = _legacy_redirect(response, config)
     if home is None:
         if not answer.startswith("Sucesso"):
+            if local:
+                if response.status_code in (401, 403) or answer.startswith("Erro:"):
+                    reason = (
+                        "not_registered" if re.search(r"Certificado n[ãa]o encont", answer) else "certificate_refused"
+                    )
+                    raise LoginRejected(f"{config.key}: o PJeOffice recusou o login por certificado.", reason=reason)
+                raise PortalError(
+                    f"{config.key}: o PJeOffice não confirmou o login por certificado (HTTP {response.status_code}).",
+                    next_step="peça ao suporte para conferir a resposta do PJeOffice antes de tentar outro login.",
+                )
             reason = answer[len("Erro:") :] if answer.startswith("Erro:") else f"HTTP {response.status_code}"
             reason = " ".join(BeautifulSoup(reason, "html.parser").get_text(" ").split())[:500]
             if re.search(r"Certificado n[ãa]o encont", reason):
@@ -112,7 +153,8 @@ def _legacy_login(session, config, page, signer):
                     reason="not_registered",
                 )
             raise RuntimeError(f"{config.key}: the PJeOffice callback refused the certificate login: {reason}")
-        home = f"{root}/homePJeOffice.seam?cid={cid}"
+        # KZ's onSucessoLogin navigates back to the login entry with the session now authenticated.
+        home = config.login_url if local else f"{root}/homePJeOffice.seam?cid={cid}"
     require_allowed_url(home)
     landing = _follow(session, session.get(home, impersonate=IMPERSONATE, allow_redirects=False, timeout=60))
     log_request("GET", home, landing.status_code)
@@ -456,10 +498,17 @@ def _login(session, config, account, signer, *, sleep=time.sleep, clock=time.tim
         # PJe 1.x-style pages (TJRJ 2G): sign ASSINATURA_MENSAGEM like PJeOffice.
         legacy = _legacy_login(session, config, page, signer)
         if legacy is not None:
+            _require_available(legacy, config)
             _require_registered(legacy, config)
-            if not _authenticated(legacy, config.host, config.root):
-                raise RuntimeError(
-                    f"{config.key}: the PJeOffice login was accepted but no authenticated page followed"
+            authenticated = _authenticated(legacy, config.host, config.root)
+            if config.kz and not authenticated:
+                from jurisync.connectors.pje import kz
+
+                authenticated = kz.is_authenticated(session, config.key)
+            if not authenticated:
+                raise PortalError(
+                    f"{config.key}: o PJeOffice aceitou o certificado, mas a sessão não chegou ao painel.",
+                    next_step="peça ao suporte para conferir no portal se o login exige uma ação do titular.",
                 ) from None
             log.info("%s legacy certificate login complete -> %s", config.key, url_shape(legacy.url))
             return session
