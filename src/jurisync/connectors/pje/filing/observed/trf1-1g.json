@@ -4,7 +4,7 @@
  "tipos_representacao_verificados": ["ADVOGADO"],
  "notas_dos_campos": {
   "processo.processo_referencia": "Obrigatório para Cumprimento de Sentença contra a Fazenda Pública (12078). Informe o CNJ completo da origem neste PJe. O Jurisync usa Novo processo incidental e escolhe a classe na competência da origem.",
-  "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. No Juizado Especial Cível (436), o seletor do polo ativo ofereceu CURADOR, REPRESENTANTE e TUTOR. PROCURADOR e TESTEMUNHA ficaram fora desse seletor. No Procedimento Comum Cível (7), o rascunho sem partes não chegou ao seletor. Falta gravar e reler os cinco tipos. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
+  "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. No Juizado Especial Cível (436), o seletor do polo ativo ofereceu CURADOR, REPRESENTANTE e TUTOR. O PJe exigiu selecionar um endereço de REPRESENTANTE, e a rodada parou diante de mais de um endereço cadastrado. A releitura não encontrou a linha de REPRESENTANTE. O reaproveitamento do endereço já marcado na ficha foi coberto em teste offline. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
  },
  "observacoes": [
   "No Mandado de Segurança Cível (120), escolha IMPETRANTE para a pessoa física do polo ativo e IMPETRADO no polo passivo. Após escolher IMPETRADO, o PJe oferece Jurídica, com a opção Órgão público, e Ente ou autoridade. Em Ente ou autoridade, use o nome completo exibido pelo PJe e indique a ocorrência quando ele se repetir.",

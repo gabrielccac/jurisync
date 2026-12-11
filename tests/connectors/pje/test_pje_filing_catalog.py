@@ -52,11 +52,11 @@ def test_trf5_guide_points_to_the_complete_labels_for_dependent_classification()
     assert "rótulo completo de uma das opções, tal como aparece no portal" in guide
 
 
-def test_trf5_guide_explains_how_to_confirm_subjects_and_attorneys():
+def test_trf5_guide_explains_how_to_confirm_subjects_and_representatives():
     guide = render_guide(catalog.build_catalog("trf5-1g"))
     assert "Em `processo.assuntos`, use `generic options --run DIR --assunto` para obter `codigo` e `nome`" in guide
     assert "Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ." in guide
-    assert "A ficha do representante mostra as partes vinculadas." in guide
+    assert "a parte marcada em cada ficha" in guide
     assert "readonly na aba de informações pessoais" in guide
     steps = guide.split("## Como montar o pedido", 1)[1].split("## Campos do portal", 1)[0]
     assert re.findall(r"^[1-4]\.", steps, re.M) == ["1.", "2.", "3.", "4."]
@@ -169,22 +169,29 @@ def test_representative_types_without_live_write_and_readback_are_refused(portal
     field = model.field("representante.tipo")
     assert field is not None
     assert field.depends_on == ("processo.classe", "parte.polo")
-    validated_attorney = portal in {"trf1-1g", "trf5-1g"}
-    assert field.status == ("parcial" if validated_attorney else "pendente")
-    assert field.options == (("ADVOGADO",) if validated_attorney else ())
+    validated = {
+        "trf1-1g": ("ADVOGADO",),
+        "trf3-1g": ("CURADOR", "REPRESENTANTE", "TUTOR"),
+        "trf5-1g": ("ADVOGADO", "CURADOR", "REPRESENTANTE", "TUTOR"),
+    }.get(portal, ())
+    assert field.status == ("parcial" if validated else "pendente")
+    assert field.options == validated
 
     for kind in ("CURADOR", "PROCURADOR", "REPRESENTANTE", "TESTEMUNHA", "TUTOR", "ADVOGADO"):
-        request = {"portal": portal, "processo": {}, "partes": [{"polo": "ativo", "representantes": [{"tipo": kind}]}]}
+        representative = {"tipo": kind, "cpf": "33344455500", "nome": "Representante Fictício"}
+        request = {"portal": portal, "processo": {}, "partes": [{"polo": "ativo", "representantes": [representative]}]}
         if problem := model.write_problem():
             assert check_request(model, request) == [f"portal: {problem}"]
             continue
-        problems = [problem for problem in check_request(model, request) if problem.startswith("representante.tipo ")]
-        if validated_attorney and kind == "ADVOGADO":
-            assert not problems
+        problems = check_request(model, request)
+        type_problems = [problem for problem in problems if problem.startswith("representante.tipo ")]
+        if kind in validated:
+            assert not type_problems
+            assert not any(problem.startswith("representante.cpf ") for problem in problems)
         else:
-            assert len(problems) == 1
-            reason = "preenchimento validado" if validated_attorney else "ainda não validou"
-            assert reason in problems[0]
+            assert len(type_problems) == 1
+            reason = "preenchimento validado" if validated else "ainda não validou"
+            assert reason in type_problems[0]
 
 
 def test_tjba_observations_classify_the_fields_without_overriding_the_portal_guard(monkeypatch):

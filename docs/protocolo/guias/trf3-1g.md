@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (Leitura autenticada de Dados iniciais e das seis abas na classe PROCEDIMENTO COMUM CÍVEL (7) em 2026-12-10). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 41 (24 preenche e confere, 3 ainda não, 14 bloqueado).
+Família: `pje-jsf`. Campos: 42 (25 preenche e confere, 1 parcial, 2 ainda não, 14 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -107,7 +107,14 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
       "papel": "SUCESSOR",
       "tipo_pessoa": "<uma das opções do portal>",
       "cpf": "123.456.789-09",
-      "nome": "NOME FICTÍCIO DA PARTE"
+      "nome": "NOME FICTÍCIO DA PARTE",
+      "representantes": [
+        {
+          "tipo": "CURADOR",
+          "cpf": "333.444.555-00",
+          "nome": "NOME FICTÍCIO DO REPRESENTANTE"
+        }
+      ]
     }
   ],
   "documentos": [
@@ -173,7 +180,8 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |
 |---|---|---|---|---|---|---|
-| `representante.tipo` | Tipo de representação | choice (lista) |  | `processo.classe`, `parte.polo` | consulte o seletor correspondente na autuação do PJe | ainda não |
+| `representante.tipo` | Tipo de representação | choice (lista) |  | `processo.classe`, `parte.polo` | CURADOR; REPRESENTANTE; TUTOR | parcial: No Juizado Especial Cível (436), CURADOR, REPRESENTANTE e TUTOR foram vinculados a uma parte pessoa física do polo ativo. O botão Confirmar abriu a ficha de vínculo após a busca por CPF. A releitura em outra sessão confirmou os três tipos na grade e a parte marcada em cada ficha. A classe e o polo definem as opções do seletor. Fora dessa cobertura, o Jurisync ainda não preenche e o pedido é recusado com o motivo. |
+| `representante.cpf` | CPF do representante | cpf (lista) |  |  |  | preenche e confere |
 | `representante.nome_social` | Nome social do advogado | boolean (lista) |  | `representante.tipo` |  | bloqueado: O controle não apareceu nas telas consultadas deste portal. |
 | `representante.aproveitar_de_processo` | Aproveitar advogados de outro processo | lookup |  |  | consulte o número CNJ do processo de origem | preenche e confere: A busca deve identificar o advogado solicitado. A ficha confirma o vínculo com a parte. |
 

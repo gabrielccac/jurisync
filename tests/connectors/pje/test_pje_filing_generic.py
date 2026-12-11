@@ -12,12 +12,15 @@ from bs4 import BeautifulSoup
 
 from jurisync import portals
 from jurisync.connectors.pje import jsf
-from jurisync.connectors.pje.filing import generic, projection, run
+from jurisync.connectors.pje.filing import generic, run
 from jurisync.connectors.pje.filing.author import AuthorStep
 from jurisync.connectors.pje.filing.catalog import build_catalog
+from jurisync.connectors.pje.filing.parties import REPRESENTATIVE_FORM, PartiesStep
 from jurisync.connectors.pje.filing.plan import Author
 from jurisync.connectors.pje.filing.projection import plan_from_request
+from jurisync.connectors.pje.filing.transport import PjeTransport
 from jurisync.core.errors import InputError
+from jurisync.core.filing import FilingNeedsHuman
 from jurisync.core.filing import request as filing_request
 from jurisync.core.filing.request import check_request
 from tests.connectors.pje import pje_draft_fake
@@ -265,18 +268,13 @@ def test_editor_and_confidential_attachment_are_read_from_a_new_session(server, 
     assert server.writes() == writes
 
 
-def test_representation_is_checked_against_individual_parties(server, run_dir, monkeypatch):
-    model = projection.catalog_of("trf5-1g")
-    fields = tuple(
-        field.model_copy(update={"options": (*field.options, "CURADOR")}) if field.id == "representante.tipo" else field
-        for field in model.fields
-    )
-    monkeypatch.setattr(projection, "catalog_of", lambda _: model.model_copy(update={"fields": fields}))
+@pytest.mark.parametrize("kind", ("REPRESENTANTE", "TUTOR", "CURADOR"))
+def test_representation_is_checked_against_individual_parties(server, run_dir, kind):
     path = run_dir / "pedido.json"
     payload = _legacy(run_dir)
-    second_cpf, curator_cpf = "22233344400", "33344455500"
+    second_cpf, representative_cpf = "22233344400", "33344455500"
     server.people[second_cpf] = pje_draft_fake.Person("SEGUNDA AUTORA FICTÍCIA", second_cpf)
-    server.people[curator_cpf] = pje_draft_fake.Person("CURADOR FICTÍCIO", curator_cpf)
+    server.people[representative_cpf] = pje_draft_fake.Person("REPRESENTANTE FICTÍCIO", representative_cpf)
     payload["people"] = [{"cpf": second_cpf, "name": server.people[second_cpf].name}]
     lawyer = payload.pop("attorney")
     payload["attorneys"] = [
@@ -285,9 +283,9 @@ def test_representation_is_checked_against_individual_parties(server, run_dir, m
             "target": {"taxId": second_cpf, "name": server.people[second_cpf].name, "role": "AUTOR"},
         },
         {
-            "cpf": curator_cpf,
-            "name": server.people[curator_cpf].name,
-            "kind": "CURADOR",
+            "cpf": representative_cpf,
+            "name": server.people[representative_cpf].name,
+            "kind": kind,
             "target": {"taxId": AUTHOR_CPF, "name": server.people[AUTHOR_CPF].name, "role": "AUTOR"},
         },
     ]
@@ -295,14 +293,99 @@ def test_representation_is_checked_against_individual_parties(server, run_dir, m
     paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
     prepared = run.run_stage("create-fill", **paths)
     rows = server.drafts[prepared["draftId"]].active
-    assert next(row for row in rows if row.get("role") == "CURADOR")["links"] == [AUTHOR_CPF]
+    legal = next(row for row in rows if row.get("role") == kind)
+    assert legal["links"] == [AUTHOR_CPF]
     representative = next(row for row in rows if row.get("role") == "ADVOGADO")
     assert representative["links"] == [second_cpf]
     writes = server.writes()
     assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
-    representative["links"] = [AUTHOR_CPF]
+    legal["links"] = [second_cpf]
     assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "needs_review"
     assert server.writes() == writes
+
+
+@pytest.mark.parametrize("outcome", ("linked", "editable_name", "no_link_form"))
+def test_legal_representative_cpf_fragment_only_confirms_an_existing_person(server, run_dir, monkeypatch, outcome):
+    kind = "REPRESENTANTE"
+    payload = _legacy(run_dir)
+    payload.pop("attorney")
+    cpf, name = "33344455500", "REPRESENTANTE FICTÍCIO"
+    server.people[cpf] = pje_draft_fake.Person(name, cpf)
+    payload["attorneys"] = [{"cpf": cpf, "name": name, "kind": kind}]
+    path = run_dir / "pedido.json"
+    _write_request(path, payload)
+    fake = pje_draft_fake.FakeSession
+    search, confirm = fake.r_rep_search, fake.w_rep_confirm
+    form = "preCadastroPessoaFisicaRepresentanteForm"
+
+    def partial_lookup(session, url, fields, files, action):
+        search(session, url, fields, files, action)
+        readonly = "" if outcome == "editable_name" else " readonly"
+        return session._reply(
+            url,
+            f'<input name="{form}:dsNomeCivil" value="{name}"{readonly}/>'
+            f'<input type="button" name="{form}:pesquisarDocumentoPrincipal"/>'
+            f'<input type="button" name="{form}:btnLimpar"/>'
+            f'<input type="button" name="{form}:btnConfirmarCadastro" '
+            f'onclick="{pje_draft_fake.a4j("act:w_rep_confirm", form)}"/>',
+        )
+
+    def w_rep_confirm(session, url, fields, files, action):
+        assert fields[form] == form
+        assert fields[f"{form}:preCadastroPessoaFisicaRepresentante_nrCPF"] == pje_draft_fake.cpf_text(cpf)
+        assert fields[f"{form}:dsNomeCivil"] == name
+        assert not any(
+            key.endswith((":btnLimpar", ":pesquisarDocumentoPrincipal", ":btnConfirmarCadastro")) for key in fields
+        )
+        if outcome == "no_link_form":
+            return session._reply(url, '<div id="passo3AssociarRepresentante"></div>')
+        return confirm(session, url, fields, files, action)
+
+    monkeypatch.setattr(fake, "r_rep_search", partial_lookup)
+    monkeypatch.setattr(fake, "w_rep_confirm", w_rep_confirm)
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+    if outcome == "linked":
+        result = run.run_stage("create-fill", **paths)
+        assert any(row.get("role") == kind for row in server.drafts[result["draftId"]].active)
+        assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "verified"
+    else:
+        message = "cadastro existente" if outcome == "editable_name" else "vínculo do representante legal"
+        with pytest.raises(FilingNeedsHuman, match=message):
+            run.run_stage("create-fill", **paths)
+        writes = server.writes()
+        assert "act:w_rep_insert" not in writes
+        assert ("act:w_rep_confirm" in writes) == (outcome == "no_link_form")
+
+
+@pytest.mark.parametrize("icons", [("", "-uncheck"), ("-uncheck", "-uncheck")])
+def test_representative_address_uses_the_portals_selection(monkeypatch, icons):
+    form = REPRESENTATIVE_FORM
+    editor = f'<table id="{form}:enderecoUsuario_shifted"></table>'
+    rows = "".join(
+        f'<tr class="rich-table-row"><td><a onclick="selecao"><img src="/radio-button{icon}_16x16.png"/></a></td></tr>'
+        for icon in icons
+    )
+    addresses = (
+        f'<table id="{form}:cadastroPartePessoaEnderecoenderecoGridTabList">{rows}</table>'
+        f'<input type="hidden" name="{form}:endereco_selection" value="1"/>'
+    )
+    transport = PjeTransport(portals.get("trf1-1g"), None)
+
+    def open_address_tab(url, fields, control, *, read):
+        assert control["id"] == f"{form}:enderecoUsuario_shifted"
+        assert read
+        return addresses
+
+    monkeypatch.setattr(transport, "submit", open_address_tab)
+    step = PartiesStep(transport)
+    if "" in icons:
+        assert step._representative_address(editor, {form: form}) == {
+            form: form,
+            f"{form}:endereco_selection": "1",
+        }
+    else:
+        with pytest.raises(FilingNeedsHuman, match="escolher um endereço"):
+            step._representative_address(editor, {form: form})
 
 
 def test_social_name_and_reused_lawyer_are_read_again(server, run_dir):
