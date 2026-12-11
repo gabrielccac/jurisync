@@ -10,7 +10,7 @@ from jurisync.connectors.eproc.filing.catalog import catalog_of as eproc_catalog
 from jurisync.connectors.eproc.filing.client import DraftSession, Page
 from jurisync.connectors.eproc.filing.profile import profile_for
 from jurisync.connectors.pje.filing.catalog import build_catalog
-from jurisync.connectors.pje.filing.transport import ReadOnlyViolation
+from jurisync.connectors.pje.filing.transport import DraftRef, ReadOnlyViolation
 from jurisync.connectors.pje.kz_filing.api import KzFilingApi
 from jurisync.core.errors import PortalError
 from tools.pending_drafts import (
@@ -22,6 +22,7 @@ from tools.pending_drafts import (
     jsf_addresses,
     jsf_list,
     jsf_parties,
+    jsf_sample,
     jurisdiction_uf,
     kz_list,
     kz_sample,
@@ -78,6 +79,34 @@ def test_jsf_candidate_and_privacy_in_aggregate():
     report = aggregate([lambda: sample], complete=True)
     assert ["ativo.tipo e papel", "pessoa física · AUTOR", 1] in report["padrões"]
     assert "Fulana" not in json.dumps(report)
+
+
+def test_jsf_survey_reopens_parties_and_keeps_both_roles_for_the_same_cpf(monkeypatch):
+    portal = portals.pje("trf1-1g")
+    transport = SurveyPje(portal, SimpleNamespace())
+    draft = DraftRef("99", "https://pje.example.invalid/draft")
+    lawyer = """<tr class="rich-table-row"><td></td>
+      <td>Fulana Fictícia - CPF: 000.000.000-00 (ADVOGADA)</td></tr>"""
+    petitioner = lawyer.replace("ADVOGADA", "IMPETRANTE")
+
+    def open_tab(ref, tab, *, fresh_view=False):
+        assert ref == draft
+        if tab != "tabPartes":
+            return ""
+        rows = petitioner + lawyer if fresh_view else lawyer
+        return f"""<div id="poloAtivoDatalistDiv">
+          <table id="gridPartesPoloAtivoList">{rows}</table></div>
+          <div id="poloPassivoDatalistDiv">Nenhum registro encontrado</div>
+          <div id="outrosParticipantesDatalistDiv">Nenhum registro encontrado</div>"""
+
+    monkeypatch.setattr(transport, "open_tab", open_tab)
+    sample = jsf_sample(transport, draft, Categories(build_catalog(portal.key)), None)
+
+    assert {
+        ("ativo.partes", "1"),
+        ("ativo.tipo e papel", "pessoa física · IMPETRANTE"),
+        ("ativo.representante", "advogado"),
+    } <= sample.patterns
 
 
 def test_kz_reads_json_without_exposing_party_or_document_fields():
