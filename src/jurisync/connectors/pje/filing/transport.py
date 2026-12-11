@@ -28,7 +28,7 @@ from curl_cffi.const import CurlHttpVersion
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.auth.record import login_record
 from jurisync.connectors.pje.filing import diagnostics
-from jurisync.connectors.pje.filing.parsing import associated_codes, draft_identity, remote_classification
+from jurisync.connectors.pje.filing.parsing import associated_codes, draft_identity, normalized, remote_classification
 from jurisync.connectors.pje.filing.retry import is_transient, retrying
 from jurisync.core.http import UnsafeUrlError, require_url
 from jurisync.core.jsf import response_html
@@ -50,6 +50,10 @@ class ReadOnlyViolation(RuntimeError):
 
 class Inconclusive(RuntimeError):
     """PJe showed only part of a list (a paged or partial grid): an absence there proves nothing."""
+
+
+class IncidentalReferenceRequired(RuntimeError):
+    """The Novo processo form refused a reference from this installation."""
 
 
 # Set on every session a transport ran on: such a session is never offered as a new login again.
@@ -334,8 +338,15 @@ class PjeTransport:
         if not self.fresh or self.touched_draft or self.born_of is not None:
             raise RuntimeError("Incluir needs a new session in which no draft was selected")
         self.redirect_target = None
-        self.ajax(self.register_url, fields, "_viewRoot", {}, read=False, redirect=True)
+        html = self.ajax(self.register_url, fields, "_viewRoot", {}, read=False, redirect=True)
         if not self.redirect_target:
+            if self.portal.key == "trf1-1g" and any(name.endswith(":processoReferenciaInput") for name in fields):
+                soup = BeautifulSoup(html, "html.parser")
+                if soup.find("form", id="processoTrfForm") is not None and re.search(
+                    r"\bo campo processo de referencia nao (?:\w+ ){2}um processo cadastrado \w+ nesta mesma\b",
+                    normalized(soup.get_text(" ", strip=True)),
+                ):
+                    raise IncidentalReferenceRequired
             raise RuntimeError("PJe did not return a new draft URL after Incluir")
         tokens = parse_qs(urlsplit(self.redirect_target).query).get("ca", [])
         draft = self.draft_ref(self.redirect_target, issued=len(tokens) == 1 and bool(tokens[0].strip()))

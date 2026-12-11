@@ -45,6 +45,7 @@ from jurisync.connectors.pje.filing.subjects import SubjectsStep
 from jurisync.connectors.pje.filing.transport import (
     DraftMismatch,
     DraftRef,
+    IncidentalReferenceRequired,
     Inconclusive,
     PjeTransport,
     ReadOnlyViolation,
@@ -481,6 +482,11 @@ class PjeFilingAdapter:
 
             try:
                 draft = step.create(plan.classification, reserve=reserve, bind=bind, classified=classified)
+            except IncidentalReferenceRequired:
+                raise CreationAmbiguous(
+                    "O TRF1 recusou o processo de referência da mesma instalação em Novo processo.",
+                    next_step="Confira Não Protocolados e use Novo processo incidental no PJe para essa referência.",
+                ) from None
             except Exception as error:
                 if not reserved or context.remote_draft_id is not None or isinstance(error, CreationAmbiguous):
                     raise

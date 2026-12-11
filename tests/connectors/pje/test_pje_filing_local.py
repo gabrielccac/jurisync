@@ -112,6 +112,46 @@ def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
     assert server.created == 1
 
 
+def test_trf1_explains_same_installation_reference_rejection_without_repeating_incluir(run_dir, monkeypatch):
+    portal = "trf1-1g"
+    judicial_class = "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA (12078)"
+    reference = "0000001-00.2026.4.01.0001"
+    monkeypatch.setattr("tests.connectors.pje.pje_draft_fake.CLASSES", (judicial_class,))
+    server = make_server(portals.pje(portal))
+    payload = run_dir / "pedido.json"
+    checkpoint = run_dir / "checkpoint.json"
+    data = json.loads(payload.read_text(encoding="utf-8"))
+    data["portal"] = portal
+    data["processo"].update(classe=judicial_class, processo_referencia=reference)
+    payload.write_text(json.dumps(data), encoding="utf-8")
+    form = FakeSession._register_page
+    control = "processoTrfForm:processoReferenciaInput"
+
+    def register_page(session):
+        return form(session).replace("</form>", f'<input name="{control}"></form>')
+
+    def incluir(session, url, fields, _files, _action):
+        assert fields[control] == reference
+        return session._reply(
+            url,
+            register_page(session)
+            + "<p>O campo Processo de referência não pode indicar um processo cadastrado aqui nesta mesma "
+            + f"instalação do PJe. Processo de teste: {reference}</p>",
+        )
+
+    monkeypatch.setattr(FakeSession, "_register_page", register_page)
+    monkeypatch.setattr(FakeSession, "w_incluir", incluir)
+    with pytest.raises(CreationAmbiguous, match="da mesma instalação") as raised:
+        run_stage("create", request_path=str(payload), checkpoint_path=str(checkpoint), session=server.session())
+    assert "Novo processo incidental" in raised.value.next_step and not raised.value.retryable
+    saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+    assert saved["creating"] is True and "draftId" not in saved
+    assert reference not in saved["error"] and reference not in str(raised.value)
+    with pytest.raises(CreationAmbiguous):
+        run_stage("create", request_path=str(payload), checkpoint_path=str(checkpoint), session=server.session())
+    assert sum(action == "act:w_incluir" for _, _, action in server.requests) == 1
+
+
 @pytest.mark.parametrize("portal", ["trf5-1g", "trf1-1g"])
 def test_creation_reuses_tabs_only_after_reading_the_last_save(run_dir, monkeypatch, portal):
     server = make_server(portals.pje(portal))
