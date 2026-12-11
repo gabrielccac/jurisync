@@ -255,7 +255,7 @@ As jurisdições aparecem somente por UF. Os códigos de classe, assunto, papel 
 | Tipo e papel no passivo | ente/autoridade · IMPETRADO (1), ente/autoridade · REU (1) |
 | Representante no ativo | advogado (6) |
 | Representante no passivo | procuradoria (2) |
-| Endereço no ativo | sim (2) |
+| Endereço no ativo | desconhecido (2), sim (2) |
 | Endereço no passivo | desconhecido (2) |
 | Quantidade de documentos | 0 (6) |
 | Petição principal | não (6) |
