@@ -804,12 +804,12 @@ def test_an_office_with_the_draft_portal_keeps_its_const_and_default():
     from jurisync.connectors.pje import server as pje_server
 
     srv = pje_server.create_server()
-    offer_portals(srv, [UNPROFILED, "trf3-1g"])
+    offer_portals(srv, [UNPROFILED, "trf5-1g"])
     for name in DRAFT_TOOLS:
         tool = srv._tool_manager.get_tool(name)
         assert tool is not None
         field = tool.parameters["properties"]["portal"]
-        assert field["enum"] == ["trf3-1g"] and field["default"] == "trf3-1g"
+        assert field["enum"] == ["trf5-1g"] and field["default"] == "trf5-1g"
 
 
 class FakeTools:

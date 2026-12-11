@@ -147,9 +147,9 @@ def test_3_a_local_run_bound_in_one_portal_is_refused_in_another(run_dir):
     assert len(server.urls) == requests
 
 
-def test_3_local_writes_are_only_for_trf5_first_instance(run_dir):
+def test_3_local_writes_require_a_validated_profile(run_dir):
     server = make_server()
-    edit_payload(run_dir, lambda data: data.update(portal="trf3-1g"))
+    edit_payload(run_dir, lambda data: data.update(portal="trf3-2g"))
     payload, checkpoint = paths(run_dir)
     with pytest.raises(InputError):
         run_stage(
