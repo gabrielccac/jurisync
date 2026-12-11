@@ -2,12 +2,13 @@
   "portal": "trf4-1g-pr",
   "family": "eproc",
   "source": "Inspeção autenticada no Eproc da Justiça Federal do Paraná em 10/12/2026",
-  "write_status": "não validada",
+  "write_status": "validada",
   "observations": [
-    "O inventário cobre os controles observados na sessão do portal. A lista inicial de classes antecede o filtro por localidade, rito e área.",
-    "A árvore e a busca de assuntos dependem do contexto da autuação. Os códigos selecionáveis são os retornados pelo Eproc.",
-    "No recorte Curitiba, rito ordinário, área cível e Procedimento Comum, o portal apresentou DPVAT (022004) como selecionável para assunto principal e Responsabilidade Civil (0220) como selecionável para assunto complementar.",
-    "O inventário ao vivo alcançou a tela de autores. O Eproc documenta a etapa Documentos com seleção de arquivo, tipo e sigilo. Os tipos disponíveis para uma inicial e o limite por PDF da instalação federal do Paraná ainda exigem conferência na tela."
+    "O Eproc filtra o contexto de autuação por localidade, rito, área, classe e assunto. As opções de classe incluem a lista inicial da tela.",
+    "O preparo usa um autor pessoa física e uma entidade ré já cadastrados. Informe principal=true em ambos e copie a grafia do cadastro.",
+    "Informe um valor de causa em reais e um assunto principal. Classes com etapas ou representações adicionais exigem preparo manual.",
+    "Os PDFs aceitos pelo perfil são Petição Inicial e Outros, com descrição obrigatória em Outros. O Jurisync limita cada PDF a 10.000.000 bytes.",
+    "O rascunho fica nas iniciais pendentes de distribuição. A conferência reabre a inicial em outra sessão e compara o conteúdo de cada PDF."
   ],
   "fields": [
     {
@@ -46,7 +47,7 @@
         "União da Vitória",
         "Wenceslau Braz"
       ],
-      "status": "pendente"
+      "status": "preenche"
     },
     {
       "id": "processo.rito",
@@ -61,7 +62,7 @@
         "JUIZADO ESPECIAL FEDERAL",
         "RITO ORDINÁRIO (COMUM)"
       ],
-      "status": "pendente"
+      "status": "preenche"
     },
     {
       "id": "processo.competencia",
@@ -81,7 +82,8 @@
         "Saúde",
         "Tributária"
       ],
-      "status": "pendente"
+      "status": "preenche",
+      "required": true
     },
     {
       "id": "processo.classe",
@@ -234,7 +236,7 @@
       ],
       "option_count": 136,
       "options_from": "a etapa Informações do processo no Eproc",
-      "status": "pendente",
+      "status": "preenche",
       "notes": "Opções iniciais da tela. O portal filtra a elegibilidade conforme localidade, rito e área."
     },
     {
@@ -247,15 +249,16 @@
         "Sem Sigilo (Nível 0)",
         "Segredo de Justiça (Nível 1)"
       ],
-      "status": "pendente"
+      "status": "preenche"
     },
     {
       "id": "processo.valor_causa",
       "scope": "processo",
       "label": "Valor da causa",
       "kind": "money",
-      "status": "pendente",
-      "notes": "A tela oferece também Não se aplica, Renúncia e Valor de alçada, conforme o rito."
+      "status": "preenche",
+      "notes": "A tela oferece também Não se aplica, Renúncia e Valor de alçada, conforme o rito.",
+      "required": true
     },
     {
       "id": "processo.valor_nao_aplicavel",
@@ -287,7 +290,7 @@
     {
       "id": "processo.assuntos",
       "scope": "processo",
-      "label": "Assunto principal e assuntos adicionais",
+      "label": "Assunto principal",
       "kind": "lookup",
       "required": true,
       "depends_on": [
@@ -296,8 +299,9 @@
         "processo.competencia",
         "processo.classe"
       ],
-      "status": "pendente",
-      "notes": "A etapa Assuntos usa busca por assunto ou glossário, com árvore filtrada pelo contexto da autuação."
+      "status": "parcial",
+      "notes": "Uma linha selecionável como principal, no formato codigo, nome e busca. A competência precisa ser unívoca para o pedido.",
+      "repeated": true
     },
     {
       "scope": "parte",
@@ -310,7 +314,7 @@
       ],
       "required": true,
       "notes": "O formulário abre a etapa de autores primeiro. O avanço para réus depende do preenchimento do polo ativo.",
-      "status": "pendente"
+      "status": "preenche"
     },
     {
       "scope": "parte",
@@ -318,21 +322,21 @@
       "label": "Tipo de pessoa",
       "kind": "choice",
       "options": [
-        "Entidade",
         "Pessoa Física",
-        "Pessoa Jurídica"
+        "Entidade"
       ],
       "required": true,
-      "notes": "Opções observadas na consulta do polo ativo.",
-      "status": "pendente"
+      "notes": "Pessoa Física no polo ativo e Entidade no polo passivo. O Eproc deve localizar os cadastros existentes.",
+      "status": "parcial"
     },
     {
       "scope": "parte",
       "id": "parte.nome",
-      "label": "Pesquisar pelo nome",
+      "label": "Nome registrado no Eproc",
       "kind": "lookup",
-      "notes": "Localiza uma pessoa cadastrada para associação ao polo.",
-      "status": "pendente"
+      "notes": "Nome exato do autor encontrado por CPF e da entidade ré escolhida da lista do portal.",
+      "status": "preenche",
+      "required": true
     },
     {
       "scope": "parte.pessoa_fisica",
@@ -342,7 +346,8 @@
       "depends_on": [
         "parte.tipo_pessoa"
       ],
-      "status": "pendente"
+      "status": "preenche",
+      "notes": "Identifica o autor pessoa física já cadastrado no Eproc."
     },
     {
       "scope": "parte.pessoa_fisica",
@@ -426,7 +431,9 @@
       "id": "parte.principal",
       "label": "Parte principal",
       "kind": "boolean",
-      "status": "pendente"
+      "status": "parcial",
+      "required": true,
+      "notes": "Informe true para as duas partes."
     },
     {
       "scope": "parte",
@@ -444,6 +451,54 @@
       "options_from": "a grade de autores após incluir uma parte",
       "notes": "Campo por autor observado no cabeçalho da grade. As opções dependem da inclusão de uma parte.",
       "status": "pendente"
+    },
+    {
+      "id": "documento.arquivo",
+      "scope": "documento",
+      "label": "PDF",
+      "kind": "file",
+      "required": true,
+      "status": "preenche"
+    },
+    {
+      "id": "documento.tipo",
+      "scope": "documento",
+      "label": "Tipo de documento",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "PETIÇÃO INICIAL",
+        "OUTROS"
+      ],
+      "status": "parcial",
+      "notes": "Marque principal=true apenas na PETIÇÃO INICIAL."
+    },
+    {
+      "id": "documento.sigilo",
+      "scope": "documento",
+      "label": "Nível de sigilo do PDF",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Sem Sigilo (Nível 0)",
+        "Segredo de Justiça (Nível 1)"
+      ],
+      "status": "preenche"
+    },
+    {
+      "id": "documento.descricao",
+      "scope": "documento",
+      "label": "Observação do PDF",
+      "kind": "text",
+      "depends_on": [
+        "documento.tipo"
+      ],
+      "status": "parcial",
+      "notes": "Obrigatória para OUTROS."
     }
+  ],
+  "subject_help": [
+    "   O Eproc usa códigos próprios. Copie codigo, nome e busca em uma lista com um único assunto principal.",
+    "   No hospedado, a busca mostra os códigos observados. O Eproc confirma a elegibilidade durante o preparo."
   ]
 }

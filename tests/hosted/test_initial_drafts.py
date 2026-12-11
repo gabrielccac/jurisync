@@ -561,8 +561,10 @@ def test_factory_uses_writable_profiles_and_kz_catalogues(tmp_path):
     assert initial_drafts.supported_portals() <= catalogs.keys()
     kz = initial_drafts.kz_catalog
     assert catalogs.keys() & kz.PORTALS == {key for key in kz.PORTALS if not kz.build_catalog(key).write_problem()}
+    assert {key for key, catalog in catalogs.items() if catalog.family == "eproc"} == {"trf4-1g-pr"}
     adapters = initial_drafts.adapters_for(catalogs, ArtifactStore(tmp_path), mock.Mock(side_effect=AssertionError))
     assert adapters.keys() == catalogs.keys()
+    assert isinstance(adapters["trf4-1g-pr"], initial_drafts.EprocFilingAdapter)
     assert all(item.capabilities.modes == ("draft_only",) for item in adapters.values())
     assert all(item.capabilities.supports_draft_delete for item in adapters.values())
 
