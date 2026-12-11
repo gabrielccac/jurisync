@@ -1,0 +1,1169 @@
+{
+  "instructions": "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. Envie os PDFs a /artifacts e acompanhe o job até o rascunho ficar em Não Protocolados. O advogado revisa e protocola a inicial no PJe. Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal.",
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Submit the confirmed rascunho only after the lawyer explicitly approves the displayed summary.\n\n        Cost: Consumes the token and attempts submission once; check the receipt if uncertain.\n        Answer: Submitted status, protocol number and opaque receipt reference.",
+      "inputSchema": {
+        "properties": {
+          "confirmation_token": {
+            "description": "One-time token supplied by the approving lawyer.",
+            "format": "password",
+            "title": "Confirmation Token",
+            "type": "string",
+            "writeOnly": true
+          },
+          "draft_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Draft Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id",
+          "confirmation_token"
+        ],
+        "title": "protocolo_complete_envioArguments",
+        "type": "object"
+      },
+      "name": "protocolo_complete_envio",
+      "title": "Enviar protocolo confirmado"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Get the draft summary and a link where the lawyer signs in and approves submission.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and approval link.",
+      "inputSchema": {
+        "properties": {
+          "draft_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Draft Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id"
+        ],
+        "title": "protocolo_create_confirmacaoArguments",
+        "type": "object"
+      },
+      "name": "protocolo_create_confirmacao",
+      "title": "Solicitar aprovação de rascunho de protocolo"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Inicie o preparo em segundo plano e receba um jobId. Inclua um PDF por documento e um principal.\n            O rascunho fica em Não Protocolados. O advogado revisa e protocola no PJe.",
+      "inputSchema": {
+        "$defs": {
+          "Document": {
+            "additionalProperties": true,
+            "description": "A document: its PDF (``arquivo``) and whether it is the petition (``principal``); any other key is a\n``documento.*`` field.",
+            "properties": {
+              "arquivo": {
+                "default": "",
+                "minLength": 1,
+                "title": "Arquivo",
+                "type": "string"
+              },
+              "principal": {
+                "default": false,
+                "title": "Principal",
+                "type": "boolean"
+              }
+            },
+            "title": "Document",
+            "type": "object"
+          },
+          "FilingRequest": {
+            "additionalProperties": false,
+            "description": "The generic request of an initial filing; its fields are checked against the portal's catalog\n(``check_request``), never against a fixed list here.",
+            "properties": {
+              "documentos": {
+                "items": {
+                  "$ref": "#/$defs/Document"
+                },
+                "title": "Documentos",
+                "type": "array"
+              },
+              "partes": {
+                "items": {
+                  "$ref": "#/$defs/Party"
+                },
+                "minItems": 1,
+                "title": "Partes",
+                "type": "array"
+              },
+              "portal": {
+                "minLength": 1,
+                "title": "Portal",
+                "type": "string"
+              },
+              "processo": {
+                "additionalProperties": true,
+                "title": "Processo",
+                "type": "object"
+              }
+            },
+            "required": [
+              "portal",
+              "partes"
+            ],
+            "title": "FilingRequest",
+            "type": "object"
+          },
+          "Party": {
+            "additionalProperties": true,
+            "description": "A party: ``polo``, its ``endereco`` and ``representantes``; any other key is a ``parte.*`` field.",
+            "properties": {
+              "endereco": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Endereco"
+              },
+              "polo": {
+                "enum": [
+                  "ativo",
+                  "passivo",
+                  "outros"
+                ],
+                "title": "Polo",
+                "type": "string"
+              },
+              "representantes": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "title": "Representantes",
+                "type": "array"
+              }
+            },
+            "required": [
+              "polo"
+            ],
+            "title": "Party",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "artifact_ids": {
+            "description": "IDs dos PDFs na ordem de documentos.",
+            "items": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Artifact Ids",
+            "type": "array"
+          },
+          "idempotency_key": {
+            "description": "Chave aleatória em hex. Reuse para o mesmo pedido.",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "pedido": {
+            "$ref": "#/$defs/FilingRequest"
+          }
+        },
+        "required": [
+          "pedido",
+          "artifact_ids",
+          "idempotency_key"
+        ],
+        "title": "protocolo_create_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_create_inicial",
+      "outputSchema": {
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status"
+        ],
+        "title": "InitialFilingJob",
+        "type": "object"
+      },
+      "title": "Criar preparo de rascunho de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Prepare a rascunho for an existing process using uploaded PDFs. Does not submit.\n\n        Cost: Prepares the portal draft and attaches the PDFs in order.\n        Answer: Draft ID to inspect and confirm.",
+      "inputSchema": {
+        "properties": {
+          "artifact_ids": {
+            "description": "Ordered PDF IDs.",
+            "items": {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Artifact Ids",
+            "type": "array"
+          },
+          "filing_type": {
+            "description": "One of the portal's supported petição or juntada types.",
+            "title": "Filing Type",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Random 32-digit lowercase hex ID. Reuse for retries.",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "portal": {
+            "description": "Court portal key.",
+            "title": "Portal",
+            "type": "string"
+          },
+          "process_number": {
+            "description": "CNJ process number, with or without punctuation.",
+            "title": "Process Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "process_number",
+          "portal",
+          "filing_type",
+          "artifact_ids",
+          "idempotency_key"
+        ],
+        "title": "protocolo_create_rascunhoArguments",
+        "type": "object"
+      },
+      "name": "protocolo_create_rascunho",
+      "title": "Preparar rascunho de protocolo"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Exclua o rascunho vinculado em Não Protocolados. O protocolo de iniciais é feito pelo advogado no PJe.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "protocolo_delete_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_delete_inicial",
+      "outputSchema": {
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status"
+        ],
+        "title": "InitialFilingJob",
+        "type": "object"
+      },
+      "title": "Excluir rascunho de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read-only. Check whether the portal can receive petições and juntadas before preparing.\n\n        Cost: Local lookup.\n        Answer: Supported types, PDF limits and required signatures.",
+      "inputSchema": {
+        "properties": {
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal"
+        ],
+        "title": "protocolo_get_capacidadesArguments",
+        "type": "object"
+      },
+      "name": "protocolo_get_capacidades",
+      "title": "Consultar capacidades de protocolo"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Leia o formato do pedido e os campos do rascunho. O advogado protocola no PJe. Siga truncated.nextOffset.",
+      "inputSchema": {
+        "properties": {
+          "offset": {
+            "default": 0,
+            "description": "Use next.offset para ler a página seguinte.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal"
+        ],
+        "title": "protocolo_get_guia_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_get_guia_inicial",
+      "outputSchema": {
+        "$defs": {
+          "Truncated": {
+            "properties": {
+              "nextOffset": {
+                "title": "Nextoffset",
+                "type": "integer"
+              },
+              "shown": {
+                "title": "Shown",
+                "type": "integer"
+              },
+              "total": {
+                "title": "Total",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "shown",
+              "total"
+            ],
+            "title": "Truncated",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "$ref": "#/$defs/Truncated"
+          }
+        },
+        "required": [
+          "portal",
+          "text"
+        ],
+        "title": "FilingGuide",
+        "type": "object"
+      },
+      "title": "Ler guia de preparo de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Leia o status salvo e o ID do rascunho sem consultar o PJe. O advogado revisa e protocola no portal.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "since_seq": {
+            "default": 0,
+            "description": "Use nextSinceSeq para ler eventos seguintes.",
+            "minimum": 0,
+            "title": "Since Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "protocolo_get_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_get_inicial",
+      "outputSchema": {
+        "$defs": {
+          "InitialFilingAction": {
+            "properties": {
+              "action": {
+                "title": "Action",
+                "type": "string"
+              },
+              "owner": {
+                "title": "Owner",
+                "type": "string"
+              },
+              "poll_after_seconds": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Poll After Seconds"
+              },
+              "reason": {
+                "title": "Reason",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "poll_after_seconds",
+              "owner",
+              "reason"
+            ],
+            "title": "InitialFilingAction",
+            "type": "object"
+          },
+          "InitialFilingEvent": {
+            "properties": {
+              "at": {
+                "title": "At",
+                "type": "string"
+              },
+              "code": {
+                "title": "Code",
+                "type": "string"
+              },
+              "duration_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Duration Ms"
+              },
+              "error_code": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Error Code"
+              },
+              "item_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Item Ref"
+              },
+              "phase": {
+                "title": "Phase",
+                "type": "string"
+              },
+              "seq": {
+                "title": "Seq",
+                "type": "integer"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "seq",
+              "at",
+              "phase",
+              "code",
+              "item_ref",
+              "status",
+              "duration_ms",
+              "error_code"
+            ],
+            "title": "InitialFilingEvent",
+            "type": "object"
+          },
+          "InitialFilingIssue": {
+            "properties": {
+              "code": {
+                "title": "Code",
+                "type": "string"
+              },
+              "next_step": {
+                "title": "Next Step",
+                "type": "string"
+              },
+              "owner": {
+                "title": "Owner",
+                "type": "string"
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Ref"
+              },
+              "retryable": {
+                "title": "Retryable",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "retryable",
+              "owner",
+              "next_step",
+              "ref"
+            ],
+            "title": "InitialFilingIssue",
+            "type": "object"
+          },
+          "InitialFilingItemCount": {
+            "properties": {
+              "done": {
+                "title": "Done",
+                "type": "integer"
+              },
+              "failed": {
+                "title": "Failed",
+                "type": "integer"
+              },
+              "needs_review": {
+                "title": "Needs Review",
+                "type": "integer"
+              },
+              "total": {
+                "title": "Total",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done",
+              "total",
+              "failed",
+              "needs_review"
+            ],
+            "title": "InitialFilingItemCount",
+            "type": "object"
+          },
+          "InitialFilingProgress": {
+            "properties": {
+              "completed_phases": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Completed Phases",
+                "type": "array"
+              },
+              "current_phase": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Current Phase"
+              },
+              "elapsed_seconds": {
+                "title": "Elapsed Seconds",
+                "type": "number"
+              },
+              "heartbeat_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Heartbeat At"
+              },
+              "items": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/InitialFilingItemCount"
+                },
+                "title": "Items",
+                "type": "object"
+              },
+              "remaining_phases": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Remaining Phases",
+                "type": "array"
+              }
+            },
+            "required": [
+              "current_phase",
+              "completed_phases",
+              "remaining_phases",
+              "items",
+              "elapsed_seconds",
+              "heartbeat_at"
+            ],
+            "title": "InitialFilingProgress",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/$defs/InitialFilingEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/InitialFilingIssue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "nextAction": {
+            "$ref": "#/$defs/InitialFilingAction"
+          },
+          "nextSinceSeq": {
+            "title": "Nextsinceseq",
+            "type": "integer"
+          },
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/$defs/InitialFilingProgress"
+          },
+          "remoteDraftId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remotedraftid"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status",
+          "portal",
+          "remoteDraftId",
+          "progress",
+          "events",
+          "nextSinceSeq",
+          "issue",
+          "nextAction"
+        ],
+        "title": "InitialFilingStatus",
+        "type": "object"
+      },
+      "title": "Consultar preparo e rascunho de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read-only. Inspect a rascunho and its recorded status.\n\n        Cost: Local lookup.\n        Answer: Draft summary, status and opaque receipt reference if recorded.",
+      "inputSchema": {
+        "properties": {
+          "draft_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Draft Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id"
+        ],
+        "title": "protocolo_get_rascunhoArguments",
+        "type": "object"
+      },
+      "name": "protocolo_get_rascunho",
+      "title": "Consultar rascunho e status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Consulte opções para o rascunho. Copie o rótulo da opção. Siga next.offset. O advogado protocola no PJe.",
+      "inputSchema": {
+        "properties": {
+          "campo": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Campo",
+            "type": "string"
+          },
+          "dependencias": {
+            "anyOf": [
+              {
+                "description": "Rótulos na ordem das dependências do campo.",
+                "items": {
+                  "maxLength": 300,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dependencias"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Use next.offset para ler a página seguinte.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal",
+          "campo"
+        ],
+        "title": "protocolo_list_opcoes_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_list_opcoes_inicial",
+      "outputSchema": {
+        "properties": {
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "fonte": {
+            "enum": [
+              "catalogo",
+              "portal"
+            ],
+            "title": "Fonte",
+            "type": "string"
+          },
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "orientacao": {
+            "title": "Orientacao",
+            "type": "string"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "returned",
+          "total",
+          "next",
+          "items",
+          "campo",
+          "fonte",
+          "orientacao"
+        ],
+        "title": "InitialFilingOptionsPage",
+        "type": "object"
+      },
+      "title": "Listar opções de campo de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Liste portais com preparo de rascunho autorizado para esta conta. O advogado protocola no PJe.",
+      "inputSchema": {
+        "properties": {},
+        "title": "protocolo_list_portais_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_list_portais_inicial",
+      "outputSchema": {
+        "properties": {
+          "portals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Portals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "portals"
+        ],
+        "title": "InitialFilingPortals",
+        "type": "object"
+      },
+      "title": "Listar portais para preparo de iniciais"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Retome o preparo seguro pelo jobId e pelo checkpoint. Confira antes o próximo passo no status.\n            O advogado protocola o rascunho no PJe.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "protocolo_resume_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_resume_inicial",
+      "outputSchema": {
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status"
+        ],
+        "title": "InitialFilingJob",
+        "type": "object"
+      },
+      "title": "Retomar preparo de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Busque assuntos para o rascunho. PJe-JT exige jurisdição e classe. PJe JSF usa a TPU/CNJ como referência.\n            Siga next.offset. O advogado protocola no PJe.",
+      "inputSchema": {
+        "properties": {
+          "busca": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Busca",
+            "type": "string"
+          },
+          "classe": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Classe"
+          },
+          "jurisdicao": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Jurisdicao"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Use next.offset para ler a página seguinte.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal",
+          "busca"
+        ],
+        "title": "protocolo_search_assuntos_inicialArguments",
+        "type": "object"
+      },
+      "name": "protocolo_search_assuntos_inicial",
+      "outputSchema": {
+        "properties": {
+          "fonte": {
+            "enum": [
+              "tpu_cnj",
+              "portal"
+            ],
+            "title": "Fonte",
+            "type": "string"
+          },
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "returned",
+          "total",
+          "next",
+          "items",
+          "fonte"
+        ],
+        "title": "InitialFilingSubjectsPage",
+        "type": "object"
+      },
+      "title": "Buscar assuntos de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Get a review link for the lawyer to approve a replacement for a lost or expired token.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and renewal link.",
+      "inputSchema": {
+        "properties": {
+          "draft_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Draft Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id"
+        ],
+        "title": "protocolo_update_confirmacaoArguments",
+        "type": "object"
+      },
+      "name": "protocolo_update_confirmacao",
+      "title": "Solicitar renovação da aprovação de protocolo"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Get the link where the lawyer signs in to attest they checked the portal.\n\n        Cost: Local lookup.\n        Answer: Draft hash, complete summary and attestation link.",
+      "inputSchema": {
+        "properties": {
+          "draft_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Draft Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id"
+        ],
+        "title": "protocolo_update_envio_incertoArguments",
+        "type": "object"
+      },
+      "name": "protocolo_update_envio_incerto",
+      "title": "Solicitar liberação após envio incerto"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Look for a receipt in the portal after an attempted submission.\n\n        Cost: Portal lookup; persists a validated receipt for a job in sending or ambiguous state.\n        Answer: Recorded status and receipt if found.",
+      "inputSchema": {
+        "properties": {
+          "draft_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Draft Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id"
+        ],
+        "title": "protocolo_verify_reciboArguments",
+        "type": "object"
+      },
+      "name": "protocolo_verify_recibo",
+      "title": "Conferir recibo de protocolo"
+    }
+  ]
+}

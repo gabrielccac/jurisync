@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "InitialFilingItemCount": {
+      "properties": {
+        "done": {
+          "title": "Done",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "needs_review": {
+          "title": "Needs Review",
+          "type": "integer"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "done",
+        "total",
+        "failed",
+        "needs_review"
+      ],
+      "title": "InitialFilingItemCount",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "completed_phases": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Completed Phases",
+      "type": "array"
+    },
+    "current_phase": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Current Phase"
+    },
+    "elapsed_seconds": {
+      "title": "Elapsed Seconds",
+      "type": "number"
+    },
+    "heartbeat_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Heartbeat At"
+    },
+    "items": {
+      "additionalProperties": {
+        "$ref": "#/$defs/InitialFilingItemCount"
+      },
+      "title": "Items",
+      "type": "object"
+    },
+    "remaining_phases": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Remaining Phases",
+      "type": "array"
+    }
+  },
+  "required": [
+    "current_phase",
+    "completed_phases",
+    "remaining_phases",
+    "items",
+    "elapsed_seconds",
+    "heartbeat_at"
+  ],
+  "title": "InitialFilingProgress",
+  "type": "object"
+}

@@ -18,7 +18,7 @@ progress, the audit and the status, as sensitive data. A database created before
 
 Rows hold no personal data: the user is an opaque reference, the idempotency key a digest, audit actors are hex
 references, and events only carry codes from fixed vocabularies, declared phases, counts and item references such as
-``doc-01``. Only ``filing_snapshots`` keeps the spec, which a resume needs; it is immutable.
+``doc-01``. Only ``preparation_snapshots`` keeps the spec, which a resume needs; it is immutable.
 """
 
 import hashlib
@@ -33,8 +33,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Literal, Protocol, Self
 
+from cryptography.exceptions import InvalidTag
 from pydantic import TypeAdapter, ValidationError
 
 from jurisync.core.errors import InputError, NotFound, PortalError
@@ -84,7 +85,7 @@ _EXPIRED = {
 }
 
 SCHEMA = f"""
-create table if not exists filing_jobs (
+create table if not exists preparation_jobs (
     id text primary key check (length(id) = 32),
     tenant text not null,
     user text not null,
@@ -108,30 +109,22 @@ create table if not exists filing_jobs (
     updated real not null,
     unique (tenant, idempotency_key)
 );
-create unique index if not exists filing_jobs_active_remote on filing_jobs (tenant, portal, remote_draft_id)
+create unique index if not exists preparation_jobs_active_remote on preparation_jobs (tenant, portal, remote_draft_id)
     where remote_draft_id is not null and state not in ('deleted', 'failed');
-create index if not exists filing_jobs_by_lease on filing_jobs (lease_until) where lease_until is not null;
-create table if not exists filing_snapshots (
-    job_id text primary key references filing_jobs(id),
+create index if not exists preparation_jobs_by_lease on preparation_jobs (lease_until) where lease_until is not null;
+create table if not exists preparation_snapshots (
+    job_id text primary key references preparation_jobs(id),
     tenant text not null,
     payload_json text not null
 ) without rowid;
-create trigger if not exists filing_snapshots_no_update before update on filing_snapshots
-begin
-    select raise(abort, 'filing snapshots are immutable');
-end;
-create trigger if not exists filing_snapshots_no_delete before delete on filing_snapshots
-begin
-    select raise(abort, 'filing snapshots are immutable');
-end;
-create trigger if not exists filing_snapshots_no_replace before insert on filing_snapshots
-when exists (select 1 from filing_snapshots where job_id = new.job_id)
+create trigger if not exists preparation_snapshots_no_replace before insert on preparation_snapshots
+when exists (select 1 from preparation_snapshots where job_id = new.job_id)
 begin
     select raise(abort, 'filing snapshots are immutable');
 end;
 create table if not exists filing_events (
     id integer primary key autoincrement,
-    job_id text not null references filing_jobs(id),
+    job_id text not null references preparation_jobs(id),
     seq integer not null,
     at real not null,
     phase text not null,
@@ -142,25 +135,25 @@ create table if not exists filing_events (
     error_code text,
     unique (job_id, seq)
 );
-create table if not exists filing_audit (
+create table if not exists preparation_audit (
     id integer primary key autoincrement check (id > 0),
-    job_id text not null references filing_jobs(id),
+    job_id text not null references preparation_jobs(id),
     event text not null,
     actor text not null,
     at real not null,
     detail text not null
 );
-create index if not exists filing_audit_by_job on filing_audit (job_id, id);
-create trigger if not exists filing_audit_no_update before update on filing_audit
+create index if not exists preparation_audit_by_job on preparation_audit (job_id, id);
+create trigger if not exists preparation_audit_no_update before update on preparation_audit
 begin
     select raise(abort, 'filing audit is append-only');
 end;
-create trigger if not exists filing_audit_no_delete before delete on filing_audit
+create trigger if not exists preparation_audit_no_delete before delete on preparation_audit
 begin
     select raise(abort, 'filing audit is append-only');
 end;
-create trigger if not exists filing_audit_no_replace before insert on filing_audit
-when exists (select 1 from filing_audit where id = new.id)
+create trigger if not exists preparation_audit_no_replace before insert on preparation_audit
+when exists (select 1 from preparation_audit where id = new.id)
 begin
     select raise(abort, 'filing audit is append-only');
 end;
@@ -177,7 +170,7 @@ create index if not exists remote_draft_locks_by_token on remote_draft_locks (te
 -- another job). The audit only names them by digest.
 create table if not exists remote_draft_candidates (
     id integer primary key autoincrement,
-    job_id text not null references filing_jobs(id),
+    job_id text not null references preparation_jobs(id),
     tenant text not null,
     kind text not null check (kind in ('late_remote_draft', 'remote_conflict')),
     remote_draft_id text not null,
@@ -186,6 +179,28 @@ create table if not exists remote_draft_candidates (
 );
 create index if not exists remote_draft_candidates_by_job on remote_draft_candidates (tenant, job_id, id);
 """
+
+
+_IMMUTABLE_PLAINTEXT = """
+create trigger if not exists preparation_snapshots_no_update before update on preparation_snapshots
+begin
+    select raise(abort, 'filing snapshots are immutable');
+end;
+create trigger if not exists preparation_snapshots_no_delete before delete on preparation_snapshots
+begin
+    select raise(abort, 'filing snapshots are immutable');
+end;
+"""
+
+
+class PreparationCipher(Protocol):
+    def encrypt_secret(self, context: str, text: str) -> str: ...
+
+    def decrypt_secret(self, context: str, encrypted: str) -> str: ...
+
+
+def preparation_context(tenant: str, job_id: str, field: Literal["snapshot", "locator"]) -> str:
+    return f"filing-preparation:{tenant}:{job_id}:{field}"
 
 
 class FilingBusy(PortalError):
@@ -339,10 +354,11 @@ def _dump(value: object) -> str:
 class LocalFilingStore:
     """Jobs, snapshots, events, audit and remote-draft locks. Thread-safe: one connection behind a lock."""
 
-    def __init__(self, path: str | Path, *, clock: Clock = time.time) -> None:
+    def __init__(self, path: str | Path, *, clock: Clock = time.time, cipher: PreparationCipher | None = None) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._clock = clock
+        self._cipher = cipher
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("pragma busy_timeout = 5000")
@@ -350,13 +366,44 @@ class LocalFilingStore:
         self._db.execute("pragma synchronous = normal")
         self._db.execute("pragma foreign_keys = on")
         self._lock = threading.RLock()
+        if cipher is None:
+            self._migrate_local_names()
+        schema = SCHEMA + (_IMMUTABLE_PLAINTEXT if cipher is None else "")
         with self._db:
-            self._db.executescript("begin immediate;\n" + SCHEMA)
+            self._db.executescript("begin immediate;\n" + schema)
         with self._db:
             self._db.execute("begin immediate")
-            columns = {row["name"] for row in self._db.execute("pragma table_info(filing_jobs)")}
+            columns = {row["name"] for row in self._db.execute("pragma table_info(preparation_jobs)")}
             if "remote_draft_locator" not in columns:  # a database from before the column: add it, once
-                self._db.execute("alter table filing_jobs add column remote_draft_locator text")
+                self._db.execute("alter table preparation_jobs add column remote_draft_locator text")
+
+    def _migrate_local_names(self) -> None:
+        """Older standalone databases used the names reserved for the hosted submission workflow."""
+        with self._write() as db:
+            columns = {row["name"] for row in db.execute("pragma table_info(filing_jobs)")}
+            if "completed_phases_json" in columns:
+                for old, new in (
+                    ("filing_jobs", "preparation_jobs"),
+                    ("filing_snapshots", "preparation_snapshots"),
+                    ("filing_audit", "preparation_audit"),
+                ):
+                    db.execute(f"alter table {old} rename to {new}")
+
+    def _protect(self, tenant: str, job_id: str, field: Literal["snapshot", "locator"], text: str) -> str:
+        if self._cipher is None:
+            return text
+        return self._cipher.encrypt_secret(preparation_context(tenant, job_id, field), text)
+
+    def _unprotect(self, tenant: str, job_id: str, field: Literal["snapshot", "locator"], text: str) -> str:
+        if self._cipher is None:
+            return text
+        try:
+            return self._cipher.decrypt_secret(preparation_context(tenant, job_id, field), text)
+        except (InvalidTag, ValueError):
+            raise FilingSnapshotMismatch("Não foi possível abrir os dados salvos do rascunho.") from None
+
+    def open_locator(self, tenant: str, job_id: str, locator: str) -> str:
+        return self._unprotect(tenant, job_id, "locator", locator)
 
     def close(self) -> None:
         with self._lock:
@@ -391,7 +438,7 @@ class LocalFilingStore:
 
     @staticmethod
     def _row(db: sqlite3.Connection, tenant: str, job_id: str) -> sqlite3.Row:
-        row = db.execute("select * from filing_jobs where tenant = ? and id = ?", (tenant, job_id)).fetchone()
+        row = db.execute("select * from preparation_jobs where tenant = ? and id = ?", (tenant, job_id)).fetchone()
         if row is None:
             raise NotFound("Protocolo não encontrado.")
         return row
@@ -420,7 +467,7 @@ class LocalFilingStore:
     def _audit(db: sqlite3.Connection, job_id: str, event: str, actor: str, at: float, detail: str = "") -> None:
         _check_actor(actor)
         db.execute(
-            "insert into filing_audit (job_id, event, actor, at, detail) values (?, ?, ?, ?, ?)",
+            "insert into preparation_audit (job_id, event, actor, at, detail) values (?, ?, ?, ?, ?)",
             (job_id, event, actor, at, detail),
         )
 
@@ -463,7 +510,7 @@ class LocalFilingStore:
     def _update(db: sqlite3.Connection, job_id: str, at: float, **values: object) -> FilingJob:
         columns = ", ".join(f"{name} = ?" for name in values)
         row = db.execute(
-            f"update filing_jobs set {columns}, updated = ? where id = ? returning *",
+            f"update preparation_jobs set {columns}, updated = ? where id = ? returning *",
             (*values.values(), at, job_id),
         ).fetchone()
         return FilingJob.from_row(row)
@@ -582,18 +629,30 @@ class LocalFilingStore:
 
     # Jobs and snapshots
 
+    @staticmethod
+    def _key_digest(tenant: str, key: str) -> str:
+        return hashlib.sha256(f"{tenant}:{key}".encode()).hexdigest()
+
+    def job_for_key(self, tenant: str, key: str) -> FilingJob | None:
+        rows = self._read(
+            "select * from preparation_jobs where tenant = ? and idempotency_key = ?",
+            tenant,
+            self._key_digest(tenant, key),
+        )
+        return FilingJob.from_row(rows[0]) if rows else None
+
     def create_or_get_job(self, spec: FilingInput, *, idempotency_key: str, clock: Clock | None = None) -> FilingJob:
         """Queue the spec once per office and key. Reusing a key for other content, portal or kind is refused."""
         if not isinstance(spec, (FilingDraft, FilingRequestSnapshot)):
             raise InputError("Use um snapshot de pedido para criar um protocolo inicial.")
         if not idempotency_key:
             raise InputError("Informe a chave de idempotência.")
-        key = hashlib.sha256(f"{spec.tenant}:{idempotency_key}".encode()).hexdigest()
+        key = self._key_digest(spec.tenant, idempotency_key)
         user = actor_ref(spec.tenant, spec.user)
         with self._write() as db:
             now = self._now(clock)
             row = db.execute(
-                "select * from filing_jobs where tenant = ? and idempotency_key = ?", (spec.tenant, key)
+                "select * from preparation_jobs where tenant = ? and idempotency_key = ?", (spec.tenant, key)
             ).fetchone()
             if row is not None:
                 if (row["portal"], row["kind"], row["draft_hash"], row["user"]) != (
@@ -603,10 +662,14 @@ class LocalFilingStore:
                     user,
                 ):
                     raise InputError("A chave de idempotência já está vinculada a outro conteúdo.")
+                if self._cipher is not None and isinstance(spec, FilingRequestSnapshot):
+                    saved = self._spec(db, spec.tenant, row["id"])
+                    if not isinstance(saved, FilingRequestSnapshot) or saved.artifacts != spec.artifacts:
+                        raise InputError("A chave de idempotência já está vinculada a outros PDFs.")
                 return FilingJob.from_row(row)
             job_id = secrets.token_hex(16)
             row = db.execute(
-                "insert into filing_jobs (id, tenant, user, portal, kind, idempotency_key, state, draft_hash, "
+                "insert into preparation_jobs (id, tenant, user, portal, kind, idempotency_key, state, draft_hash, "
                 "progress_json, created, updated) values (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?) returning *",
                 (
                     job_id,
@@ -622,15 +685,15 @@ class LocalFilingStore:
                 ),
             ).fetchone()
             db.execute(
-                "insert into filing_snapshots (job_id, tenant, payload_json) values (?, ?, ?)",
-                (job_id, spec.tenant, spec.model_dump_json()),
+                "insert into preparation_snapshots (job_id, tenant, payload_json) values (?, ?, ?)",
+                (job_id, spec.tenant, self._protect(spec.tenant, job_id, "snapshot", spec.model_dump_json())),
             )
             self._audit(db, job_id, "queued", user, now)
             self._event(db, job_id, now, "lifecycle", "queued")
             return FilingJob.from_row(row)
 
     def job(self, tenant: str, job_id: str) -> FilingJob | None:
-        rows = self._read("select * from filing_jobs where tenant = ? and id = ?", tenant, job_id)
+        rows = self._read("select * from preparation_jobs where tenant = ? and id = ?", tenant, job_id)
         return FilingJob.from_row(rows[0]) if rows else None
 
     def require_job(self, tenant: str, job_id: str) -> FilingJob:
@@ -638,28 +701,28 @@ class LocalFilingStore:
             raise NotFound("Protocolo não encontrado.")
         return job
 
-    @staticmethod
-    def _spec(db: sqlite3.Connection, tenant: str, job_id: str) -> StoredFilingInput:
+    def _spec(self, db: sqlite3.Connection, tenant: str, job_id: str) -> StoredFilingInput:
         """The snapshot, refused unless it still hashes to the job's draft hash."""
         row = db.execute(
-            "select s.payload_json, j.kind, j.draft_hash, j.user, j.portal from filing_snapshots s join filing_jobs j on j.id = s.job_id "
+            "select s.payload_json, j.kind, j.draft_hash, j.user, j.portal from preparation_snapshots s join preparation_jobs j on j.id = s.job_id "
             "where s.tenant = ? and s.job_id = ? and j.tenant = s.tenant",
             (tenant, job_id),
         ).fetchone()
         if row is None:
             raise NotFound("Protocolo não encontrado.")
         try:
+            payload = self._unprotect(tenant, job_id, "snapshot", row["payload_json"])
             if row["kind"] == "inicial":
-                data = json.loads(row["payload_json"])
+                data = json.loads(payload)
                 if not isinstance(data, dict):
                     raise ValueError("snapshot inválido")
                 spec = (
-                    FilingRequestSnapshot.model_validate_json(row["payload_json"])
+                    FilingRequestSnapshot.model_validate_json(payload)
                     if "version" in data
                     else LegacyFilingSnapshot(data=data)
                 )
             else:
-                spec = FilingDraft.model_validate_json(row["payload_json"])
+                spec = FilingDraft.model_validate_json(payload)
             found = (spec.draft_hash, spec.tenant, actor_ref(tenant, spec.user), spec.portal)
         except (KeyError, ValueError, TypeError):
             raise FilingSnapshotMismatch("Não foi possível ler o snapshot salvo do protocolo.") from None
@@ -674,7 +737,7 @@ class LocalFilingStore:
     def events(self, tenant: str, job_id: str, *, since_seq: int = 0, limit: int = 20) -> list[FilingEvent]:
         limit = max(1, min(limit, MAX_EVENT_PAGE))
         rows = self._read(
-            "select e.* from filing_events e join filing_jobs j on j.id = e.job_id "
+            "select e.* from filing_events e join preparation_jobs j on j.id = e.job_id "
             "where j.tenant = ? and e.job_id = ? and e.seq > ? order by e.seq limit ?",
             tenant,
             job_id,
@@ -697,7 +760,7 @@ class LocalFilingStore:
 
     def audit(self, tenant: str, job_id: str) -> list[dict[str, Any]]:
         rows = self._read(
-            "select a.* from filing_audit a join filing_jobs j on j.id = a.job_id "
+            "select a.* from preparation_audit a join preparation_jobs j on j.id = a.job_id "
             "where j.tenant = ? and a.job_id = ? order by a.id",
             tenant,
             job_id,
@@ -765,7 +828,7 @@ class LocalFilingStore:
                 return False
             db.execute("delete from remote_draft_locks where tenant = ? and lock_token = ?", (tenant, token))
             db.execute(
-                "update filing_jobs set lease_owner = null, lease_token = null, lease_until = null where id = ?",
+                "update preparation_jobs set lease_owner = null, lease_token = null, lease_until = null where id = ?",
                 (job_id,),
             )
             return True
@@ -780,6 +843,7 @@ class LocalFilingStore:
         ttl_seconds: float,
         *,
         phases: Sequence[str] = (),
+        queued_only: bool = False,
         clock: Clock | None = None,
     ) -> FilingJob:
         """Take a ``queued`` or ``preparing_failed`` job for a new run, with a new fencing token. A bound draft resumes
@@ -790,6 +854,8 @@ class LocalFilingStore:
             now = self._now(clock)
             row = self._row(db, tenant, job_id)
             state = row["state"]
+            if queued_only and state != "queued":
+                raise FilingBusy("A preparação deste protocolo já foi iniciada.")
             if state == "creation_ambiguous":
                 raise InputError(
                     "Não se sabe se o rascunho foi criado no portal.",
@@ -870,7 +936,7 @@ class LocalFilingStore:
                 if isinstance(token, str) and (
                     row["creation_token"] == token
                     or db.execute(
-                        "select 1 from filing_audit where job_id = ? and event = 'creating_remote' and actor = ? limit 1",
+                        "select 1 from preparation_audit where job_id = ? and event = 'creating_remote' and actor = ? limit 1",
                         (job_id, token),
                     ).fetchone()
                     is not None
@@ -878,7 +944,7 @@ class LocalFilingStore:
                     self._candidate(db, row, "late_remote_draft", remote_draft_id, now)
                 late = True
             elif db.execute(
-                "select 1 from filing_jobs where tenant = ? and portal = ? and remote_draft_id = ? and id <> ? "
+                "select 1 from preparation_jobs where tenant = ? and portal = ? and remote_draft_id = ? and id <> ? "
                 "and state not in ('deleted', 'failed')",
                 (tenant, row["portal"], remote_draft_id, job_id),
             ).fetchone():
@@ -889,7 +955,12 @@ class LocalFilingStore:
                 self._audit(db, job_id, "remote_bound", token, now, "creating_remote")
                 self._event(db, job_id, now, "lifecycle", "remote_bound")
                 return self._update(
-                    db, job_id, now, state="preparing", remote_draft_id=remote_draft_id, remote_draft_locator=locator
+                    db,
+                    job_id,
+                    now,
+                    state="preparing",
+                    remote_draft_id=remote_draft_id,
+                    remote_draft_locator=self._protect(tenant, job_id, "locator", locator) if locator else None,
                 )
         if late or not conflict:
             raise LeaseLost("Esta execução perdeu o protocolo antes de registrar o rascunho criado.")
@@ -948,7 +1019,7 @@ class LocalFilingStore:
             )
             if phase not in json.loads(row["completed_phases_json"]):
                 db.execute(
-                    "update filing_jobs set progress_json = ? where id = ?",
+                    "update preparation_jobs set progress_json = ? where id = ?",
                     (self._progress(row, current_phase=phase), job_id),
                 )
             return seq
@@ -1181,7 +1252,8 @@ class LocalFilingStore:
         with self._write() as db:
             now = self._now(clock)
             rows = db.execute(
-                "select * from filing_jobs where lease_until is not null and lease_until <= ? order by updated", (now,)
+                "select * from preparation_jobs where lease_until is not null and lease_until <= ? order by updated",
+                (now,),
             ).fetchall()
             for row in rows:
                 job_id, state = row["id"], row["state"]
@@ -1192,7 +1264,7 @@ class LocalFilingStore:
                 target = _EXPIRED.get(state)
                 if target is None:
                     db.execute(
-                        "update filing_jobs set lease_owner = null, lease_token = null, lease_until = null "
+                        "update preparation_jobs set lease_owner = null, lease_token = null, lease_until = null "
                         "where id = ?",
                         (job_id,),
                     )

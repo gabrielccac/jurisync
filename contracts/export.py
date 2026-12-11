@@ -66,6 +66,7 @@ def mcp_snapshots():
             snapshots[f"hosted-{name}.json"] = mcp_snapshot(tools, instructions)
         for profile in surface.PROFILES:
             snapshots[f"hosted-tribunais-{profile}.json"] = mcp_snapshot(*surface.tribunais(profile))
+        snapshots["hosted-protocolo.json"] = mcp_snapshot(*surface.protocolo_tools())
     return snapshots
 
 

@@ -1,0 +1,69 @@
+{
+  "properties": {
+    "at": {
+      "title": "At",
+      "type": "string"
+    },
+    "code": {
+      "title": "Code",
+      "type": "string"
+    },
+    "duration_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Duration Ms"
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Error Code"
+    },
+    "item_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Item Ref"
+    },
+    "phase": {
+      "title": "Phase",
+      "type": "string"
+    },
+    "seq": {
+      "title": "Seq",
+      "type": "integer"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "seq",
+    "at",
+    "phase",
+    "code",
+    "item_ref",
+    "status",
+    "duration_ms",
+    "error_code"
+  ],
+  "title": "InitialFilingEvent",
+  "type": "object"
+}

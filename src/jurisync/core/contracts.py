@@ -74,6 +74,83 @@ class FilingSubjectPage(Listing[FilingSubject]):
     pagina: int
 
 
+class InitialFilingPortals(TypedDict):
+    portals: list[str]
+
+
+class InitialFilingOptionsPage(FilingOptionsPage):
+    campo: str
+    fonte: Literal["catalogo", "portal"]
+    orientacao: str
+
+
+class InitialFilingSubject(TypedDict):
+    codigo: str
+    nome: str
+    caminho: str
+
+
+class InitialFilingSubjectsPage(Listing[InitialFilingSubject]):
+    fonte: Literal["tpu_cnj", "portal"]
+
+
+class InitialFilingJob(TypedDict):
+    jobId: str
+    status: str
+
+
+class InitialFilingItemCount(TypedDict):
+    done: int
+    total: int
+    failed: int
+    needs_review: int
+
+
+class InitialFilingProgress(TypedDict):
+    current_phase: str | None
+    completed_phases: list[str]
+    remaining_phases: list[str]
+    items: dict[str, InitialFilingItemCount]
+    elapsed_seconds: float
+    heartbeat_at: str | None
+
+
+class InitialFilingEvent(TypedDict):
+    seq: int
+    at: str
+    phase: str
+    code: str
+    item_ref: str | None
+    status: str
+    duration_ms: int | None
+    error_code: str | None
+
+
+class InitialFilingIssue(TypedDict):
+    code: str
+    retryable: bool
+    owner: str
+    next_step: str
+    ref: str | None
+
+
+class InitialFilingAction(TypedDict):
+    action: str
+    poll_after_seconds: int | None
+    owner: str
+    reason: str
+
+
+class InitialFilingStatus(InitialFilingJob):
+    portal: str
+    remoteDraftId: str | None
+    progress: InitialFilingProgress
+    events: list[InitialFilingEvent]
+    nextSinceSeq: int
+    issue: InitialFilingIssue | None
+    nextAction: InitialFilingAction
+
+
 class JuridiqRead(TypedDict, total=False):
     """A projected record, page, or a resumable slice of an oversized JSON answer."""
 

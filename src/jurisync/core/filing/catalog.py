@@ -300,7 +300,9 @@ def example_request(catalog: PortalCatalog) -> dict[str, Any]:
     return request
 
 
-def _request_format(catalog: PortalCatalog, example: dict[str, Any], subject_options_command: str) -> list[str]:
+def _request_format(
+    catalog: PortalCatalog, example: dict[str, Any], subject_options_command: str, *, hosted: bool
+) -> list[str]:
     order = list(KIND_FORMATS)
     kinds = sorted({field.kind for field in catalog.fields}, key=order.index)
     roles = ", ".join(f"`{polo}`: `{field_id}`" for polo, field_id in ROLE_FIELDS.items() if catalog.field(field_id))
@@ -346,7 +348,11 @@ def _request_format(catalog: PortalCatalog, example: dict[str, Any], subject_opt
             if catalog.field("parte.orgao_publico_nome")
             else []
         ),
-        "- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento.",
+        (
+            "- Marque `principal: true` na petição. Passe um ID de PDF em `artifact_ids` por documento, na mesma ordem."
+            if hosted
+            else "- `arquivo` (o PDF, relativo à pasta do pedido) e `principal` (`true` na petição; um só) de cada documento."
+        ),
         "",
         'Um valor vazio (`null`, `""` ou `[]`) conta como ausente. Formato de cada tipo:',
         "",
@@ -367,6 +373,7 @@ def render_guide(
     *,
     example: dict[str, Any] | None = None,
     subject_options_command: str = "generic options --run DIR --assunto",
+    hosted: bool = False,
 ) -> str:
     """The agent's guide of one portal: every field by scope, with what the Jurisync fills today."""
     counts = catalog.coverage()
@@ -394,14 +401,18 @@ def render_guide(
         "",
         "## Como montar o pedido",
         "",
-        "1. Consulte ao vivo cada campo de lista longa do pedido e copie o rótulo completo da opção aplicável.",
-        "   Use a fonte indicada na coluna Opções de cada campo.",
+        "1. Consulte cada campo de lista longa do pedido e copie o rótulo completo da opção aplicável."
+        if hosted
+        else "1. Consulte ao vivo cada campo de lista longa do pedido e copie o rótulo completo da opção aplicável.",
+        *(() if hosted else ("   Use a fonte indicada na coluna Opções de cada campo.",)),
         *catalog.options_help,
         "2. Para cada assunto, consulte a busca de assuntos do portal. Copie `codigo` e `nome` da linha selecionável",
         "   e registre em `busca` o texto consultado. Nunca presuma o código.",
         *catalog.subject_help,
         "3. Monte o JSON conforme o formato abaixo, com todos os campos que o caso pede.",
-        "4. Valide o pedido offline. Corrija os problemas, confira os avisos e repita até obter `ok: true`.",
+        "4. Envie os PDFs a /artifacts e chame `protocolo_create_inicial`. Acompanhe com `protocolo_get_inicial`."
+        if hosted
+        else "4. Valide o pedido offline. Corrija os problemas, confira os avisos e repita até obter `ok: true`.",
         *(("", f"   `{catalog.validate_command}`", "") if catalog.validate_command else ()),
         "",
         "## Campos do portal",
@@ -425,7 +436,10 @@ def render_guide(
             ]
         ),
         *_request_format(
-            catalog, example if example is not None else example_request(catalog), subject_options_command
+            catalog,
+            example if example is not None else example_request(catalog),
+            subject_options_command,
+            hosted=hosted,
         ),
     ]
     return _guide_fields(catalog, lines)
