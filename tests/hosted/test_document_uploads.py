@@ -140,15 +140,16 @@ class DocumentUploadsTest(OfficeCase):
 
 
 def test_uvicorn_access_log_redacts_link_query():
-    record = logging.LogRecord(
-        "uvicorn.access",
-        logging.INFO,
-        "",
-        0,
-        "%s %s %s %s %d",
-        ("127.0.0.1", "GET", f"{document_uploads.PATH}?token=ficticio", "1.1", 200),
-        None,
-    )
-    assert document_uploads.redact_access_log(record)
-    assert document_uploads.PATH in record.getMessage()
-    assert "ficticio" not in record.getMessage()
+    for path in (document_uploads.PATH, document_uploads.FILING_PATH):
+        record = logging.LogRecord(
+            "uvicorn.access",
+            logging.INFO,
+            "",
+            0,
+            "%s %s %s %s %d",
+            ("127.0.0.1", "GET", f"{path}?token=ficticio", "1.1", 200),
+            None,
+        )
+        assert document_uploads.redact_access_log(record)
+        assert path in record.getMessage()
+        assert "ficticio" not in record.getMessage()

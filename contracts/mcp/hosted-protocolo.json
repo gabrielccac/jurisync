@@ -1,5 +1,5 @@
 {
-  "instructions": "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. Envie os PDFs a /artifacts e acompanhe o job até o rascunho ficar em Não Protocolados. O advogado revisa e protocola a inicial no PJe. Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal.",
+  "instructions": "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. Crie um link com protocolo_create_link_upload e entregue ao advogado para enviar os PDFs. Consulte protocolo_get_link_upload até receber os IDs e passe-os a protocolo_create_inicial na ordem de pedido.documentos. Acompanhe o job até o rascunho ficar em Não Protocolados. O advogado revisa e protocola a inicial no PJe. Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal.",
   "tools": [
     {
       "annotations": {
@@ -66,7 +66,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Inicie o preparo em segundo plano e receba um jobId. Inclua um PDF por documento e um principal.\n            O rascunho fica em Não Protocolados. O advogado revisa e protocola no PJe.",
+      "description": "Inicie o preparo em segundo plano e receba um jobId. Inclua um PDF por documento e um principal.\n            Use protocolo_create_link_upload para receber os PDFs do advogado e protocolo_get_link_upload para ler os IDs.\n            O rascunho fica em Não Protocolados. O advogado revisa e protocola no PJe.",
       "inputSchema": {
         "$defs": {
           "Document": {
@@ -169,7 +169,7 @@
         },
         "properties": {
           "artifact_ids": {
-            "description": "IDs dos PDFs na ordem de documentos.",
+            "description": "IDs dos PDFs na ordem de pedido.documentos.",
             "items": {
               "pattern": "^[0-9a-f]{32}$",
               "type": "string"
@@ -217,6 +217,50 @@
         "type": "object"
       },
       "title": "Criar preparo de rascunho de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Crie um link HTTPS de uso único e entregue a URL ao advogado para enviar os PDFs na ordem de\n        pedido.documentos. Guarde linkId e consulte protocolo_get_link_upload após o advogado enviar os arquivos.",
+      "inputSchema": {
+        "properties": {},
+        "title": "protocolo_create_link_uploadArguments",
+        "type": "object"
+      },
+      "name": "protocolo_create_link_upload",
+      "outputSchema": {
+        "properties": {
+          "expiresInSeconds": {
+            "title": "Expiresinseconds",
+            "type": "integer"
+          },
+          "linkId": {
+            "title": "Linkid",
+            "type": "string"
+          },
+          "maxFiles": {
+            "title": "Maxfiles",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expiresInSeconds",
+          "maxFiles",
+          "linkId"
+        ],
+        "title": "FilingUploadLink",
+        "type": "object"
+      },
+      "title": "Criar link para enviar PDFs de protocolo"
     },
     {
       "annotations": {
@@ -750,6 +794,97 @@
         "type": "object"
       },
       "title": "Consultar preparo e rascunho de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Consulte pelo linkId. Se estiver pendente, aguarde o envio do advogado e consulte de novo.\n        Se estiver recebido, passe os IDs de artifacts a protocolo_create_inicial na ordem de pedido.documentos.\n        Se estiver expirado, crie outro link.",
+      "inputSchema": {
+        "properties": {
+          "link_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Link Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link_id"
+        ],
+        "title": "protocolo_get_link_uploadArguments",
+        "type": "object"
+      },
+      "name": "protocolo_get_link_upload",
+      "outputSchema": {
+        "$defs": {
+          "PDFArtifactMetadata": {
+            "properties": {
+              "expiresAt": {
+                "title": "Expiresat",
+                "type": "string"
+              },
+              "id": {
+                "title": "Id",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "pages": {
+                "title": "Pages",
+                "type": "integer"
+              },
+              "sha256": {
+                "title": "Sha256",
+                "type": "string"
+              },
+              "size": {
+                "title": "Size",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "size",
+              "pages",
+              "sha256",
+              "expiresAt"
+            ],
+            "title": "PDFArtifactMetadata",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "artifacts": {
+            "items": {
+              "$ref": "#/$defs/PDFArtifactMetadata"
+            },
+            "title": "Artifacts",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "pendente",
+              "recebido",
+              "expirado"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "artifacts"
+        ],
+        "title": "FilingUploadStatus",
+        "type": "object"
+      },
+      "title": "Consultar upload de PDFs de protocolo"
     },
     {
       "annotations": {

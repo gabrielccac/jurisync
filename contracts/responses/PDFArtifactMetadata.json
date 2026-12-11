@@ -1,0 +1,38 @@
+{
+  "properties": {
+    "expiresAt": {
+      "title": "Expiresat",
+      "type": "string"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "pages": {
+      "title": "Pages",
+      "type": "integer"
+    },
+    "sha256": {
+      "title": "Sha256",
+      "type": "string"
+    },
+    "size": {
+      "title": "Size",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "size",
+    "pages",
+    "sha256",
+    "expiresAt"
+  ],
+  "title": "PDFArtifactMetadata",
+  "type": "object"
+}

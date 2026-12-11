@@ -63,6 +63,7 @@ from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, document_uploads, limits, protocolo
 from jurisync.hosted import handoff as handoff_routes
 from jurisync.hosted.access import offered_portals
+from jurisync.hosted.filing_uploads import FilingUploads
 from jurisync.hosted.initial_drafts import InitialDrafts
 from jurisync.hosted.monitor import Monitor
 from jurisync.hosted.oauth import (
@@ -824,13 +825,24 @@ def build_app(
         None,
     )
     files = artifacts.ArtifactStore()
+    slot = upload_slots()
     initial = None
     if open_tenant is None:
         initial = InitialDrafts(store, vault, files, caller, kept)
+        uploads = FilingUploads(base_url, store, files)
         server, approval = protocolo.create_server(
-            store, vault, files, caller, provider, offices=kept, initial=initial, adapters=filing_adapters
+            store,
+            vault,
+            files,
+            caller,
+            provider,
+            offices=kept,
+            initial=initial,
+            uploads=uploads,
+            adapters=filing_adapters,
         )
         routes.append(approval)
+        routes.append(uploads.route(slot, UPLOAD_BODY_TIMEOUT))
         office = Office(
             {registry.PROTOCOLO: server},
             store,
@@ -874,7 +886,6 @@ def build_app(
         endpoint = gate if open_tenant else RequireAuthMiddleware(gate, [SCOPE], metadata)
         routes.append(Mount(f"/{name}", app=endpoint) if name else Route("/mcp", endpoint=endpoint))
 
-    slot = upload_slots()
     routes += artifact_routes(base_url, store, files, audiences, require_resource, slot)
     routes += document_uploads.routes(store, slot, UPLOAD_BODY_TIMEOUT)
     exchange = (

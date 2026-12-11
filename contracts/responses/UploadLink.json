@@ -1,0 +1,23 @@
+{
+  "properties": {
+    "expiresInSeconds": {
+      "title": "Expiresinseconds",
+      "type": "integer"
+    },
+    "maxFiles": {
+      "title": "Maxfiles",
+      "type": "integer"
+    },
+    "url": {
+      "title": "Url",
+      "type": "string"
+    }
+  },
+  "required": [
+    "url",
+    "expiresInSeconds",
+    "maxFiles"
+  ],
+  "title": "UploadLink",
+  "type": "object"
+}

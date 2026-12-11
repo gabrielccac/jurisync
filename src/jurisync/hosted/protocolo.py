@@ -24,6 +24,7 @@ from starlette.routing import Route, request_response
 from jurisync import customers, portals, registry
 from jurisync.core import cnj
 from jurisync.core.artifacts import ArtifactStore
+from jurisync.core.contracts import FilingUploadLink, FilingUploadStatus
 from jurisync.core.errors import InputError, NotEnabled, NotFound, NotSupported
 from jurisync.core.filing import (
     FilingAdapter,
@@ -34,8 +35,9 @@ from jurisync.core.filing import (
     _FilingStore,
     filing_author_message,
 )
-from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_error, tool_errors
+from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE, WRITE_IDEMPOTENT, JurisyncServer, tool_error, tool_errors
 from jurisync.hosted import access, limits, oauth
+from jurisync.hosted.filing_uploads import FilingUploads
 from jurisync.hosted.initial_drafts import InitialDrafts
 from jurisync.hosted.store import Store, Tenant, digest
 from jurisync.hosted.vault import Vault
@@ -43,7 +45,9 @@ from jurisync.hosted.vault import Vault
 LABEL = "Jurisync Protocolo"
 INSTRUCTIONS = (
     "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. "
-    "Envie os PDFs a /artifacts e acompanhe o job até o rascunho ficar em Não Protocolados. "
+    "Crie um link com protocolo_create_link_upload e entregue ao advogado para enviar os PDFs. Consulte "
+    "protocolo_get_link_upload até receber os IDs e passe-os a protocolo_create_inicial na ordem de pedido.documentos. "
+    "Acompanhe o job até o rascunho ficar em Não Protocolados. "
     "O advogado revisa e protocola a inicial no PJe. "
     "Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. "
     "Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. "
@@ -78,6 +82,7 @@ def create_server(
     *,
     offices: access.OfficeCache,
     initial: InitialDrafts,
+    uploads: FilingUploads,
     adapters: Mapping[str, FilingAdapter] | None = None,
 ) -> tuple[ProtocoloServer, Route]:
     available = dict(ADAPTERS if adapters is None else adapters)
@@ -91,6 +96,21 @@ def create_server(
         if found is None or not found[1]:
             raise NotEnabled("Entre com a sua conta do escritório para protocolar.")
         return found[0]["id"], found[1]
+
+    @server.tool(title="Criar link para enviar PDFs de protocolo", annotations=WRITE)
+    def protocolo_create_link_upload() -> FilingUploadLink:
+        """Crie um link HTTPS de uso único e entregue a URL ao advogado para enviar os PDFs na ordem de
+        pedido.documentos. Guarde linkId e consulte protocolo_get_link_upload após o advogado enviar os arquivos."""
+        with tool_errors(LABEL):
+            return uploads.issue(*identity())
+
+    @server.tool(title="Consultar upload de PDFs de protocolo", annotations=READ_ONLY)
+    def protocolo_get_link_upload(link_id: OpaqueId) -> FilingUploadStatus:
+        """Consulte pelo linkId. Se estiver pendente, aguarde o envio do advogado e consulte de novo.
+        Se estiver recebido, passe os IDs de artifacts a protocolo_create_inicial na ordem de pedido.documentos.
+        Se estiver expirado, crie outro link."""
+        with tool_errors(LABEL):
+            return uploads.status(*identity(), link_id)
 
     def adapter_for(tenant, subject, portal):
         adapter = available.get(portal)

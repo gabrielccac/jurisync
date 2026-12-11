@@ -233,6 +233,12 @@
         "name": "token",
         "type": "apiKey"
       },
+      "FilingUploadLink": {
+        "description": "Token de 30 minutos para um envio de PDFs, vinculado ao escritório e ao usuário OAuth que criou o link em /protocolo/mcp.",
+        "in": "query",
+        "name": "token",
+        "type": "apiKey"
+      },
       "MonitorBearer": {
         "description": "Token do operador do serviço.",
         "scheme": "bearer",
@@ -2166,6 +2172,127 @@
           }
         ],
         "summary": "Salvar um lote de documentos no escritório"
+      }
+    },
+    "/upload/protocolo": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Formulário para ordenar e enviar PDFs"
+          },
+          "404": {
+            "description": "Link inválido, expirado, já usado ou sem permissão vigente"
+          }
+        },
+        "security": [
+          {
+            "FilingUploadLink": []
+          }
+        ],
+        "summary": "Abrir formulário de upload de PDFs para protocolo"
+      },
+      "head": {
+        "responses": {
+          "200": {
+            "description": "Cabeçalhos do formulário"
+          },
+          "404": {
+            "description": "Link inválido, expirado, já usado ou sem permissão vigente"
+          }
+        },
+        "security": [
+          {
+            "FilingUploadLink": []
+          }
+        ],
+        "summary": "Consultar cabeçalhos do formulário de upload de PDFs"
+      },
+      "post": {
+        "description": "Envia um lote ordenado de PDFs ao armazenamento temporário do escritório, com a mesma validação, limite por arquivo e cota de POST /artifacts. Cada campo file é um PDF. O usuário que criou o link consulta os IDs em protocolo_get_link_upload.",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "items": {
+                      "format": "binary",
+                      "type": "string"
+                    },
+                    "maxItems": 10,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "const": "recebido"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              },
+              "text/html": {}
+            },
+            "description": "Confirmação de recebimento dos PDFs"
+          },
+          "400": {
+            "description": "PDF inválido, multipart inválido ou quantidade de arquivos acima do limite"
+          },
+          "403": {
+            "description": "Origem do envio recusada"
+          },
+          "404": {
+            "description": "Link inválido, expirado, já usado ou sem permissão vigente"
+          },
+          "408": {
+            "description": "Tempo de envio excedido"
+          },
+          "413": {
+            "description": "Arquivo ou corpo acima do limite"
+          },
+          "415": {
+            "description": "Tipo de conteúdo diferente de multipart/form-data"
+          },
+          "422": {
+            "description": "Falha na validação de PDF"
+          },
+          "429": {
+            "description": "Limite de uploads simultâneos"
+          },
+          "503": {
+            "description": "Armazenamento de PDFs indisponível"
+          },
+          "507": {
+            "description": "Cota de PDFs do escritório excedida"
+          }
+        },
+        "security": [
+          {
+            "FilingUploadLink": []
+          }
+        ],
+        "summary": "Receber um lote ordenado de PDFs para protocolo"
       }
     }
   }

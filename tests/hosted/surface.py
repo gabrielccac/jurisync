@@ -15,6 +15,7 @@ from jurisync import portals, registry
 from jurisync.core import artifacts, credentials
 from jurisync.hosted import access, oauth, protocolo
 from jurisync.hosted import app as hosted
+from jurisync.hosted.filing_uploads import FilingUploads
 from jurisync.hosted.initial_drafts import InitialDrafts
 from jurisync.hosted.store import Store
 from jurisync.hosted.vault import Vault
@@ -135,6 +136,7 @@ def protocolo_tools():
                 oauth.Provider(store, "https://api.example.test"),
                 offices=offices,
                 initial=initial,
+                uploads=FilingUploads("https://api.example.test", store, files),
             )
             return asyncio.run(read(server)), server.instructions
         finally:

@@ -1,18 +1,25 @@
-"""Connector API for a one-time link into the office's shared documents folder."""
+"""Issue short-lived browser upload links and expose document uploads to connectors."""
 
+import re
+import secrets
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TypedDict
+from urllib.parse import urlsplit
 
 from jurisync.core import credentials
+from jurisync.core.contracts import UploadLink as UploadLink
 from jurisync.core.errors import NotEnabled
 
+TTL = 30 * 60
+TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
-class UploadLink(TypedDict):
-    url: str
-    expiresInSeconds: int
-    maxFiles: int
+
+def new_link(base_url: str, path: str, max_files: int) -> tuple[str, UploadLink]:
+    if urlsplit(base_url).scheme != "https":
+        raise NotEnabled("O link de upload exige um endereço HTTPS no servidor hospedado.")
+    token = secrets.token_urlsafe(32)
+    return token, {"url": f"{base_url}{path}?token={token}", "expiresInSeconds": TTL, "maxFiles": max_files}
 
 
 type Issuer = Callable[[str, str, Collection[str], int], UploadLink]

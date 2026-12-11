@@ -106,6 +106,21 @@ create table if not exists document_upload_links (
     expires real not null
 );
 create index if not exists document_upload_links_by_expiry on document_upload_links (expires);
+create table if not exists filing_upload_links (
+    id text primary key,
+    token_digest text unique,
+    tenant text not null,
+    email text not null,
+    expires real not null,
+    artifact_ids text,
+    foreign key (tenant, email) references users(tenant, email) on delete cascade
+);
+create index if not exists filing_upload_links_by_expiry on filing_upload_links (expires);
+create trigger if not exists remove_filing_upload_links_on_move before update of tenant on users
+when old.tenant <> new.tenant
+begin
+    delete from filing_upload_links where tenant = old.tenant and email = old.email;
+end;
 drop table if exists web_sessions;
 create table if not exists audit (
     id integer primary key autoincrement,
@@ -247,6 +262,13 @@ create index if not exists filing_snapshots_by_tenant on filing_snapshots (tenan
 
 # Tool calls and logins are kept this long, then dropped by ``purge``.
 CALLS_KEPT = 90 * 24 * 3600
+FILING_UPLOAD_HISTORY = 24 * 3600
+FILING_UPLOAD_MAX_FILES = 10
+_ACTIVE_FILING_UPLOAD = (
+    "l.token_digest = ? and l.expires > ? "
+    "and exists (select 1 from filing_permissions p join tenants t on t.id = p.tenant "
+    "where p.tenant = l.tenant and p.email = l.email and t.mode = 'hosted')"
+)
 SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
 MIN_PASSWORD = 12
 MFA_REQUEST_FAILURES = 5
@@ -344,6 +366,14 @@ class DocumentUploadLink:
     tenant: str
     extensions: tuple[str, ...]
     max_files: int
+
+
+@dataclass(frozen=True)
+class FilingUpload:
+    tenant: str
+    expires: float
+    artifact_ids: tuple[str, ...] | None
+    max_files: int = FILING_UPLOAD_MAX_FILES
 
 
 class Store:
@@ -495,6 +525,56 @@ class Store:
                 return False
             self._run("delete from document_upload_links where digest = ?", digest(token))
             return True
+
+    def save_filing_upload_link(self, link_id: str, token: str, tenant: str, email: str, expires: float) -> None:
+        self._run(
+            "insert into filing_upload_links (id, token_digest, tenant, email, expires) values (?, ?, ?, ?, ?)",
+            link_id,
+            digest(token),
+            tenant,
+            email,
+            expires,
+        )
+
+    @staticmethod
+    def _filing_upload(rows: Sequence[sqlite3.Row]) -> FilingUpload | None:
+        if not rows:
+            return None
+        row = rows[0]
+        ids = row["artifact_ids"]
+        return FilingUpload(row["tenant"], row["expires"], tuple(json.loads(ids)) if ids else None)
+
+    def filing_upload_status(self, link_id: str, tenant: str, email: str) -> FilingUpload | None:
+        return self._filing_upload(
+            self._read(
+                "select tenant, expires, artifact_ids from filing_upload_links where id = ? and tenant = ? and email = ?",
+                link_id,
+                tenant,
+                email,
+            )
+        )
+
+    def filing_upload_for_token(self, token: str) -> FilingUpload | None:
+        return self._filing_upload(
+            self._read(
+                "select l.tenant, l.expires, l.artifact_ids from filing_upload_links l where " + _ACTIVE_FILING_UPLOAD,
+                digest(token),
+                time.time(),
+            )
+        )
+
+    def finish_filing_upload(self, token: str, ids: list[str], expires: float) -> bool:
+        return bool(
+            self._run(
+                "update filing_upload_links as l set token_digest = null, artifact_ids = ?, expires = ? where "
+                + _ACTIVE_FILING_UPLOAD
+                + " returning 1",
+                json.dumps(ids),
+                expires,
+                digest(token),
+                time.time(),
+            )
+        )
 
     # Court filing jobs and their append-only history
 
@@ -1945,6 +2025,7 @@ class Store:
         now = time.time()
         self._run("delete from oauth_pending where expires < ?", now)
         self._run("delete from document_upload_links where expires <= ?", now)
+        self._run("delete from filing_upload_links where expires <= ?", now - FILING_UPLOAD_HISTORY)
         self._run("delete from mfa_failures where until <= ?", now)
         self._run("delete from codes where expires < ?", now)
         self._run("delete from tokens where expires < ?", int(now))
@@ -1963,6 +2044,9 @@ class Store:
                 portal,
             )
         )
+
+    def can_file_any(self, tenant: str, user: str) -> bool:
+        return bool(self._read("select 1 from filing_permissions where tenant = ? and email = ? limit 1", tenant, user))
 
     def set_filing_permission(self, tenant: str, user: str, portal: str, *, allow: bool, user_ref: str) -> None:
         if not FILING_REFERENCE.fullmatch(user_ref):

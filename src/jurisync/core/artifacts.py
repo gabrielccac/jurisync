@@ -359,39 +359,71 @@ class ArtifactStore:
             yield StagedUpload(directory, payload, self.max_bytes, self.tenant_bytes)
 
     def commit(self, upload: StagedUpload, name: str, *, pdf: bool = True) -> Artifact:
-        if not upload.size:
-            if pdf:
-                raise InvalidPDF("Invalid PDF document")
-            raise ValueError("Artifact is empty")
-        pages = _pdf_pages(upload.payload) if pdf else None
-        directory = upload.directory
-        office = directory.parent
+        return self._commit_batch([(upload, name)], pdf=pdf)[0]
+
+    def _commit_batch(
+        self,
+        uploads: list[tuple[StagedUpload, str]],
+        *,
+        pdf: bool,
+        record: Callable[[list[Artifact]], None] | None = None,
+    ) -> list[Artifact]:
+        office = uploads[0][0].directory.parent
+        pages = []
+        for upload, _ in uploads:
+            if not upload.size:
+                if pdf:
+                    raise InvalidPDF("Invalid PDF document")
+                raise ValueError("Artifact is empty")
+            pages.append(_pdf_pages(upload.payload) if pdf else None)
         _check_root(self.root)
-        with _locked(office):
-            if upload.size + self._prune(office) > self.tenant_bytes:
+        with _locked(office), ExitStack() as rollback:
+            if sum(upload.size for upload, _ in uploads) + self._prune(office) > self.tenant_bytes:
                 raise QuotaExceeded("Office artifact quota exceeded")
-            artifact = Artifact(
-                uuid4().hex,
-                _safe_name(name, pdf),
-                upload.size,
-                pages,
-                upload.digest.hexdigest(),
-                self._clock() + self.ttl,
-            )
-            metadata = asdict(artifact)
-            del metadata["id"]
-            with open(directory / "metadata.json", "x", encoding="utf-8", opener=_private_open) as handle:
-                json.dump(metadata, handle)
-            upload.payload.close()
-            directory.rename(office / artifact.id)
-        return artifact
+            expires = self._clock() + self.ttl
+            result = []
+            for (upload, name), count in zip(uploads, pages, strict=True):
+                artifact = Artifact(
+                    uuid4().hex, _safe_name(name, pdf), upload.size, count, upload.digest.hexdigest(), expires
+                )
+                directory = upload.directory
+                metadata = asdict(artifact)
+                del metadata["id"]
+                with open(directory / "metadata.json", "x", encoding="utf-8", opener=_private_open) as handle:
+                    json.dump(metadata, handle)
+                upload.payload.close()
+                published = directory.rename(office / artifact.id)
+                rollback.callback(_discard, published)
+                result.append(artifact)
+            if record is not None:
+                record(result)
+            rollback.pop_all()
+            return result
+
+    @staticmethod
+    def _copy(upload: StagedUpload, source: BinaryIO) -> None:
+        for chunk in iter(lambda: source.read(CHUNK_SIZE), b""):
+            upload.write(chunk)
 
     def put(self, tenant: str, name: str, source: BinaryIO, *, pdf: bool = True) -> Artifact:
         """Copy a stream from its current position. Trusted download producers may store opaque bytes with pdf=False."""
         with self.stage(tenant) as upload:
-            for chunk in iter(lambda: source.read(CHUNK_SIZE), b""):
-                upload.write(chunk)
+            self._copy(upload, source)
             return self.commit(upload, name, pdf=pdf)
+
+    def put_pdfs(
+        self, tenant: str, sources: list[tuple[str, BinaryIO]], *, record: Callable[[list[Artifact]], None]
+    ) -> None:
+        """Publish an ordered PDF batch within the office quota, rolling it back if recording fails."""
+        if not sources:
+            raise InvalidPDF("Expected at least one PDF")
+        with ExitStack() as cleanup:
+            uploads = []
+            for name, source in sources:
+                upload = cleanup.enter_context(self.stage(tenant))
+                self._copy(upload, source)
+                uploads.append((upload, name))
+            self._commit_batch(uploads, pdf=True, record=record)
 
     def get(self, tenant: str, artifact_id: str) -> tuple[Artifact, BinaryIO]:
         """Open the payload while it is live. The caller owns and closes the returned file."""

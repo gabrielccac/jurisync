@@ -78,6 +78,30 @@ class InitialFilingPortals(TypedDict):
     portals: list[str]
 
 
+class UploadLink(TypedDict):
+    url: str
+    expiresInSeconds: int
+    maxFiles: int
+
+
+class FilingUploadLink(UploadLink):
+    linkId: str
+
+
+class PDFArtifactMetadata(TypedDict):
+    id: str
+    name: str
+    size: int
+    pages: int
+    sha256: str
+    expiresAt: str
+
+
+class FilingUploadStatus(TypedDict):
+    status: Literal["pendente", "recebido", "expirado"]
+    artifacts: list[PDFArtifactMetadata]
+
+
 class InitialFilingOptionsPage(FilingOptionsPage):
     campo: str
     fonte: Literal["catalogo", "portal"]
