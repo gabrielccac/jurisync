@@ -169,6 +169,7 @@ class CheckpointContext:
         *,
         classification: tuple[str, dict[str, str]] | None = None,
     ) -> None:
+        self.checkpoint.pop("incidentalPriorIds", None)
         self.checkpoint.update(
             draftId=remote_draft_id, draftUrl=locator, creating=False, stage="created", draftCreatedAt=now()
         )

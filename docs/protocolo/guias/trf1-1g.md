@@ -143,6 +143,8 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 
 - No Mandado de Segurança Cível (120), escolha IMPETRANTE para a pessoa física do polo ativo e IMPETRADO no polo passivo. Após escolher IMPETRADO, o PJe oferece Jurídica, com a opção Órgão público, e Ente ou autoridade. Em Ente ou autoridade, use o nome completo exibido pelo PJe e indique a ocorrência quando ele se repetir.
 - O PJe incluiu FISCAL DA LEI ao criar o rascunho da classe 120. Se aparecer na grade, inclua o nome, o CNPJ e o papel em outros participantes para conferir a linha criada pelo portal.
+- Para a classe 12078, informe a matéria e a jurisdição da origem e use o rótulo completo da classe. Descreva no pedido as partes já trazidas pelo PJe para que o Jurisync as confira e complete as que estiverem faltando.
+- No incidente, se Incluir vier sem ID, o Jurisync vincula apenas um novo ID da classe em Não Protocolados. O status-check confere Processo originário no resumo da aba Protocolar Inicial. Ele informa editor quando encontra o vínculo e confirmed_at_creation quando a evidência vem da confirmação da origem antes de Incluir.
 
 ## Processo
 
@@ -152,7 +154,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | até 69 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
 | `processo.classe` | Classe judicial | choice | sim | `processo.materia`, `processo.jurisdicao` | até 96 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte `pje_search_filing_subjects` ou `generic options --run DIR --assunto` | preenche e confere: Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ. |
-| `processo.processo_referencia` | Processo referência (CNJ) | text |  | `processo.classe` |  | preenche e confere: A classe Cumprimento de Sentença contra a Fazenda Pública (12078) mostra Processo referência em Dados iniciais, sem botão de busca. Informe o CNJ completo, com pontuação. Novo processo recusou referências a processos da mesma instalação. Para esses casos, use Novo processo incidental no PJe. |
+| `processo.processo_referencia` | Processo referência (CNJ) | text |  | `processo.classe` |  | preenche e confere: Obrigatório para Cumprimento de Sentença contra a Fazenda Pública (12078). Informe o CNJ completo da origem neste PJe. O Jurisync usa Novo processo incidental e escolhe a classe na competência da origem. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |

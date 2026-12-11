@@ -461,6 +461,7 @@ def test_status_without_a_manifest_reports_the_documents_area_as_inconclusive():
         listed="verified",
         status="verified",
         match=None,
+        origin=None,
         areas={
             "listed": "verified",
             "classification": "verified",

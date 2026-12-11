@@ -18,6 +18,7 @@ from typing import Literal
 
 from jurisync.connectors.pje.filing.catalog import build_catalog
 from jurisync.core.errors import NotSupported
+from jurisync.core.filing.request import folded
 
 DescriptionMode = Literal["filename_stem", "free_text"]
 # (plan attribute, combo suffix, key of the answer, key of its option count): the answer keeps the payload's own keys.
@@ -82,6 +83,16 @@ class PjeFilingProfile:
     automatic_attorney_omits_oab: bool = False
     additional_active_roles: frozenset[str] = frozenset()
     additional_passive_roles: frozenset[str] = frozenset()
+    incidental_classes: tuple[str, ...] = ()
+
+    def incidental_class(self, label: str) -> str | None:
+        wanted = folded(label)
+        for option in self.incidental_classes:
+            full = folded(option)
+            title, _, code = full.rpartition(" (")
+            if wanted in {full, title, code.removesuffix(")")}:
+                return option
+        return None
 
     def __post_init__(self) -> None:
         if not self.portal or self.max_document_bytes <= 0 or self.page_capacity <= 0:
@@ -152,6 +163,9 @@ TRF1_1G = PjeFilingProfile(
     allow_delete_confirmation_by_second_search=True,
     reuse_draft_view=True,
     reference_control="processoReferenciaInput",
+    additional_active_roles=frozenset({"exequente"}),
+    additional_passive_roles=frozenset({"executado", "executada"}),
+    incidental_classes=("CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA (12078)",),
 )
 
 # TJBA 1G (10/12/2026): PDFs anunciados até 10 MB, descrição do anexo pelo nome do arquivo,

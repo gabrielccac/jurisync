@@ -100,6 +100,7 @@ def test_a_local_run_creates_fills_checks_and_deletes_through_the_adapter(run_di
     "mode",
     [
         "delete",
+        "incidental_without_date",
         "wrong_class",
         "wrong_date",
         "missing_date",
@@ -125,6 +126,12 @@ def test_delete_uses_the_checkpoint_id_and_checks_the_office_row(tmp_path, mode)
         "createdAt": "2025-12-25T10:00:00+00:00",
         "selectedClassification": {"judicial_class": "PROCEDIMENTO FICTÍCIO (000)"},
     }
+    if mode == "incidental_without_date":
+        del checkpoint["draftCreatedAt"], checkpoint["createdAt"]
+        checkpoint["selectedClassification"] = {
+            "flow": "incidental",
+            "judicial_class": "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA (12078)",
+        }
     if mode == "wrong_tenant":
         checkpoint["tenant"] = "outro-escritorio-ficticio"
     path = tmp_path / "checkpoint.json"
@@ -138,7 +145,10 @@ def test_delete_uses_the_checkpoint_id_and_checks_the_office_row(tmp_path, mode)
             html = html.replace("PROCEDIMENTO FICTÍCIO (000)", "PROCEDIMENTO FICTÍCIO (001)")
         else:
             html = html.replace("PROCEDIMENTO FICTÍCIO (000)", "PROCEDIMENTO FICTÍCIO")
-        if mode != "missing_date":
+        if mode == "incidental_without_date":
+            html = html.replace("PROCEDIMENTO FICTÍCIO", "CumSenFaz - CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA")
+            html = html.replace("</tr>", "<td><b>Informativo</b></td></tr>")
+        if mode not in ("missing_date", "incidental_without_date"):
             when = "02/01/2026" if mode == "wrong_date" else "01/01/2026"
             field = "Última alteração" if mode == "unrelated_date" else "Data de criação"
             html = html.replace("</tr>", f'<td data-label="{field}">{when} 23:00</td></tr>')
@@ -176,7 +186,7 @@ def test_delete_uses_the_checkpoint_id_and_checks_the_office_row(tmp_path, mode)
         original, proof = server.sessions
         assert original.filter == proof.filter == ("", "")
 
-    if mode in ("delete", "incomplete_proof"):
+    if mode in ("delete", "incidental_without_date", "incomplete_proof"):
         assert server.removed == [draft.id]
         assert set(server.drafts) == other_drafts
     else:
@@ -204,7 +214,7 @@ def test_a_local_creation_without_an_answer_is_never_repeated(run_dir):
 
 def test_trf1_explains_same_installation_reference_rejection_without_repeating_incluir(run_dir, monkeypatch):
     portal = "trf1-1g"
-    judicial_class = "CUMPRIMENTO DE SENTENÇA CONTRA A FAZENDA PÚBLICA (12078)"
+    judicial_class = "PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)"
     reference = "0000001-00.2026.4.01.0001"
     monkeypatch.setattr("tests.connectors.pje.pje_draft_fake.CLASSES", (judicial_class,))
     server = make_server(portals.pje(portal))

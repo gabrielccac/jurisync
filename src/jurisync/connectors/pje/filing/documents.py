@@ -98,7 +98,9 @@ class DocumentsStep:
 
     def listing(self, draft: DraftRef, *, fresh_view: bool = False) -> Listing:
         """The Informativo grid. A read."""
-        return document_listing(self.t.open_tab(draft, "informativo", fresh_view=fresh_view))
+        return document_listing(
+            self.t.open_tab(draft, "informativo", fresh_view=fresh_view), incidental=draft.incidental
+        )
 
     def match(self, draft: DraftRef, manifest: DocumentManifest, listing: Listing | None = None) -> DocumentMatch:
         listing = self.listing(draft) if listing is None else listing
