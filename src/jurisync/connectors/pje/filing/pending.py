@@ -13,8 +13,8 @@ A deletion needs a complete search by the author's CPF with exactly one row of t
 ID and whose active pole (its own element in the row) is the author's whole name. It then goes back to the page of
 that row and takes the row, its Remover and the ViewState from that one answer, right before posting. Two independent
 proofs confirm the deletion: a complete search without the draft, and the draft's own link (its row's, with the
-portal's ``ca`` token, kept before the Remover) landing on the portal's error page in a new session. On TRF1 1G,
-the link can still return a page without the editor. That answer requires a second complete search in the new session.
+portal's ``ca`` token, kept before the Remover) landing on the portal's error page in a new session. When a TRF1
+profile allows it and the link is inconclusive, a second complete search in the new session confirms the absence.
 """
 
 import logging

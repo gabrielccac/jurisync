@@ -5,6 +5,10 @@
   "classe_recorte": "Ação Trabalhista - Rito Ordinário",
   "documentos_dominio": 647,
   "anexos_da_minuta_observados": 95,
+  "observacoes": [
+    "Para Cumprimento de sentença (CumSen, 156), o comando options retorna requerProcessoReferenciaCodigo igual a OB. Informe processo.processo_referencia com a pontuação CNJ. O envio usa numeroProcessoReferencia nos dados iniciais.",
+    "No CumSen, os papéis são EXEQUENTE e EXECUTADO. A relação de tipos de anexo depende da minuta da classe. Consulte as opções do rascunho antes de escolher o tipo."
+  ],
   "controls": [
     {
       "screen": "processo",

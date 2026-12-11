@@ -928,7 +928,7 @@ class PjeFilingAdapter:
                 )
                 if status == "error_page":
                     return True
-                if status != "missing_editor" or not self.profile.allow_delete_confirmation_by_second_search:
+                if status != "inconclusive" or not self.profile.allow_delete_confirmation_by_second_search:
                     return False
                 result = PendingStep(fresh, profile=self.profile).search(cpf=cpf)
                 return result.complete and not result.with_id(draft_id)

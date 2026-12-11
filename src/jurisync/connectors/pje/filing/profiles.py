@@ -151,6 +151,7 @@ TRF1_1G = PjeFilingProfile(
     pending_grid_only_pagination=True,
     allow_delete_confirmation_by_second_search=True,
     reuse_draft_view=True,
+    reference_control="processoReferenciaInput",
 )
 
 # TJBA 1G (10/12/2026): PDFs anunciados até 10 MB, descrição do anexo pelo nome do arquivo,

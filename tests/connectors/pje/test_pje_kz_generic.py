@@ -240,6 +240,56 @@ def test_second_degree_mandamus_checks_reference_act_and_authority(files, monkey
     assert portal.writes() == writes
 
 
+def test_trt20_cumsen_requires_reference_and_checks_it_after_creation(files, monkeypatch):
+    key = "trt20-1g"
+    data = request()
+    data["portal"] = key
+    data["processo"]["classe"] = "CumSen"
+    data["partes"][0].pop("endereco")
+    data["partes"][0]["papel"] = "EXEQUENTE"
+    data["partes"][1]["papel"] = "EXECUTADO"
+    monkeypatch.setattr(
+        "tests.connectors.pje.kz_filing_fake.CLASSES",
+        [{"id": 86, "codigo": "156", "sigla": "CumSen", "requerProcessoReferenciaCodigo": "OB"}],
+    )
+    portal = FakeKz(auto_lawyer=True)
+    original_get = portal.get
+
+    def get(path, params):
+        if path == "/dominio/classesjudiciais/86/tipospartedospolos":
+            return Response(
+                200,
+                {
+                    "idTipoPartePoloAtivo": 2,
+                    "idTipoPartePoloPassivo": 3,
+                    "descricaoTipoPartePoloAtivo": "EXEQUENTE",
+                    "descricaoTipoPartePoloPassivo": "EXECUTADO",
+                },
+            )
+        return original_get(path, params)
+
+    monkeypatch.setattr(portal, "get", get)
+
+    def login(portal_key):
+        assert portal_key == key
+        return portal.session()
+
+    options = run.options(key, "Salvador", "CumSen", None, login=login)
+    assert options["classes"][0]["requerProcessoReferenciaCodigo"] == "OB"
+    with pytest.raises(InputError, match="exige um processo de referência"):
+        run.run_stage("create-fill", args("create-fill", data, files), login=login)
+    assert not portal.writes()
+
+    reference = "0000001-00.2026.5.20.0001"
+    data["processo"]["processo_referencia"] = reference
+    # The checkpoint pins the first request even when validation stops before creation.
+    (files / "run" / "checkpoint.json").unlink()
+    run.run_stage("create-fill", args("create-fill", data, files), login=login)
+    assert portal.drafts[DRAFT_ID]["process"]["numeroProcessoReferencia"] == reference
+    result = run.run_stage("verify", args("verify", data, files), login=login)
+    assert result["checks"]["processo.processo_referencia"] and not result["problems"]
+
+
 def test_validate_refuses_unsupported_fields_without_logging_in(files):
     data = request()
     data["processo"]["competencia"] = "Competência fictícia"

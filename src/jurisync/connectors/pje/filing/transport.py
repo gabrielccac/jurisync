@@ -250,11 +250,12 @@ class PjeTransport:
 
     def deletion_link_status(
         self, url: str, *, shell_keeps_subjects: bool = False
-    ) -> Literal["error_page", "missing_editor", "unconfirmed"]:
-        """Read the draft's own link once. A live page that shows no trace of the draft (``missing_editor``) needs
-        separate confirmation. TRF1 1G (live runs, 12/2026) answers a removed draft's link with an empty editor
-        shell: its tabs render, but no form, link, input or visible text carries the draft's number. In TRF1 2G,
-        that shell can still render the subject grid while the classification form is gone."""
+    ) -> Literal["error_page", "present", "inconclusive"]:
+        """Read the draft's own link once. An empty editor or unusable response needs separate confirmation.
+
+        A draft number, a populated classification or a populated subject grid is evidence against deletion.
+        In TRF1 2G the empty shell can still render the subject grid while the classification form is gone.
+        """
         draft = self.draft_ref(url)
         self._touch(url)
         self.requests += 1
@@ -264,9 +265,9 @@ class PjeTransport:
         if 300 <= response.status_code < 400:
             if jsf.LOGIN_LOCATION.search(location):
                 raise SessionExpired("PJe sent the draft link to the login page")
-            return "error_page" if self._error_target(urljoin(url, location)) else "unconfirmed"
+            return "error_page" if self._error_target(urljoin(url, location)) else "inconclusive"
         if response.status_code != 200:
-            return "unconfirmed"
+            return "inconclusive"
         html = response_html(response)
         if any(marker in html.lower() for marker in jsf.LOGIN_MARKERS):
             raise SessionExpired("PJe answered the draft link with the login page")
@@ -281,26 +282,16 @@ class PjeTransport:
         if draft.id in draft_identity(html, update_path) or re.search(
             rf"(?<!\d){re.escape(draft.id)}(?!\d)", soup.get_text(" ")
         ):
-            return "unconfirmed"
+            return "present"
         meta = soup.find("meta", attrs={"name": "Location"})
         if meta is not None and self._error_target(urljoin(url, str(meta.get("content", "")))):
             return "error_page"
-        if (
-            location
-            or meta is not None
-            or soup.select_one('meta[http-equiv="refresh" i]') is not None
-            or str(headers.get("Ajax-Response", "")).lower() == "redirect"
-            or not jsf.same_endpoint(response.url, url)
-            or soup.body is None
-        ):
-            return "unconfirmed"
         if editor is not None:
             if remote_classification(html) is not None:
-                return "unconfirmed"
+                return "present"
             if _subject_codes(html) and (not shell_keeps_subjects or soup.find("form", id="formProcessoTrf")):
-                return "unconfirmed"
-            # The profile still requires a complete author search in this separate session.
-        return "missing_editor"
+                return "present"
+        return "inconclusive"
 
     def open_draft(self, draft: DraftRef) -> str:
         """GET the draft page and take it as open only with evidence that it is that draft.

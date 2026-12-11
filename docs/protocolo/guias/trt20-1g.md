@@ -121,6 +121,11 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 }
 ```
 
+## Observações da autuação
+
+- Para Cumprimento de sentença (CumSen, 156), o comando options retorna requerProcessoReferenciaCodigo igual a OB. Informe processo.processo_referencia com a pontuação CNJ. O envio usa numeroProcessoReferencia nos dados iniciais.
+- No CumSen, os papéis são EXEQUENTE e EXECUTADO. A relação de tipos de anexo depende da minuta da classe. Consulte as opções do rascunho antes de escolher o tipo.
+
 ## Processo
 
 | Campo | O que é | Tipo | Obrigatório | Depende de | Opções | Jurisync |

@@ -39,7 +39,7 @@ O catálogo gera este guia com os campos observados na tela de autuação do por
 O catálogo usa esta fonte do portal (inventory of a test draft, read-only (12/2026)). A skill do escritório orienta sobre advogados e marcações usuais.
 Use os ids das tabelas para montar o pedido.
 
-Família: `pje-jsf`. Campos: 78 (74 preenche e confere, 1 parcial, 2 do portal, somente leitura, 1 bloqueado).
+Família: `pje-jsf`. Campos: 79 (75 preenche e confere, 1 parcial, 2 do portal, somente leitura, 1 bloqueado).
 
 Campos "do portal" podem ser conferidos na tela. O pedido recusa esses campos e os bloqueados
 antes do login, com o motivo. A execução prepara um rascunho para revisão do advogado.
@@ -98,6 +98,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
         "nome": "NOME QUE O PORTAL MOSTRA"
       }
     ],
+    "processo_referencia": "0000001-00.2026.8.05.0001",
     "justica_gratuita": false,
     "tutela_liminar": false,
     "valor_causa": "1.000,00",
@@ -151,6 +152,7 @@ Exemplo de estrutura com dados fictícios. Substitua os marcadores pelas opçõe
 | `processo.jurisdicao` | Jurisdição | choice | sim | `processo.materia` | até 69 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` | preenche e confere |
 | `processo.classe` | Classe judicial | choice | sim | `processo.materia`, `processo.jurisdicao` | até 96 opções, consulte `pje_list_filing_options` ou `generic options` com `--materia` e `--jurisdicao` | preenche e confere |
 | `processo.assuntos` | Assuntos (o primeiro é o principal) | lookup (lista) | sim | `processo.classe` | consulte `pje_search_filing_subjects` ou `generic options --run DIR --assunto` | preenche e confere: Copie `codigo` e `nome` da consulta de assuntos. Nunca presuma o código CNJ. |
+| `processo.processo_referencia` | Processo referência (CNJ) | text |  | `processo.classe` |  | preenche e confere: A classe Cumprimento de Sentença contra a Fazenda Pública (12078) mostra Processo referência em Dados iniciais, sem botão de busca. Informe o CNJ completo. O fluxo envia o campo com Incluir e confere o número salvo em Dados iniciais. Na tentativa ao vivo, a inclusão não devolveu um ID de rascunho. |
 | `processo.justica_gratuita` | Justiça gratuita | boolean |  |  |  | preenche e confere |
 | `processo.tutela_liminar` | Pedido de tutela ou liminar | boolean |  |  |  | preenche e confere |
 | `processo.valor_causa` | Valor da causa (R$) | money | sim |  |  | preenche e confere |

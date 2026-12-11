@@ -3,6 +3,7 @@
  "source": "inventory of a test draft, read-only (12/2026)",
  "tipos_representacao_verificados": ["ADVOGADO"],
  "notas_dos_campos": {
+  "processo.processo_referencia": "A classe Cumprimento de Sentença contra a Fazenda Pública (12078) mostra Processo referência em Dados iniciais, sem botão de busca. Informe o CNJ completo. O fluxo envia o campo com Incluir e confere o número salvo em Dados iniciais. Na tentativa ao vivo, a inclusão não devolveu um ID de rascunho.",
   "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. No Juizado Especial Cível (436), o seletor do polo ativo ofereceu CURADOR, REPRESENTANTE e TUTOR. PROCURADOR e TESTEMUNHA ficaram fora desse seletor. No Procedimento Comum Cível (7), o rascunho sem partes não chegou ao seletor. Falta gravar e reler os cinco tipos. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
  },
  "observacoes": [
@@ -10,6 +11,13 @@
   "O PJe incluiu FISCAL DA LEI ao criar o rascunho da classe 120. Se aparecer na grade, inclua o nome, o CNPJ e o papel em outros participantes para conferir a linha criada pelo portal."
  ],
  "controls": [
+  {
+   "screen": "tab:form",
+   "control": "processoReferenciaInput",
+   "kind": "text",
+   "label": "Processo referência",
+   "required": false
+  },
   {
    "screen": "parte:ativo:enderecoUsuario",
    "control": "cadastroPartePessoaEnderecoCEP",
