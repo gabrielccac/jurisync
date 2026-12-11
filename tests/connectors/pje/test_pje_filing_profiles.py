@@ -75,7 +75,7 @@ from tests.connectors.pje.filing_support import (
 from tests.connectors.pje.pje_draft_fake import AREAS, CLASSES, JURISDICTIONS
 from tests.connectors.pje.test_pje_filing_generic import REQUEST
 
-UNPROFILED = "trf3-1g"  # a JSF PJe portal with the draft flow and no filing profile (no live capture yet)
+UNPROFILED = "trf3-1g"  # a JSF portal with an observed catalog and unvalidated draft preparation
 HOLDER = "Sicrano Inventado Titular"
 HOLDER_CPF = "22233344405"
 
@@ -573,14 +573,15 @@ def opener(server, opened):
     return sessions
 
 
-def test_the_tjba_classification_options_work_before_write_validation(monkeypatch):
-    server = make_server(portals.pje("tjba-1g"))
-    catalog = profiles.build_catalog("tjba-1g").model_copy(update={"write_status": "não validada"})
+@pytest.mark.parametrize("portal", ["tjba-1g", "trf3-1g"])
+def test_classification_options_work_before_write_validation(monkeypatch, portal):
+    server = make_server(portals.pje(portal))
+    catalog = profiles.build_catalog(portal).model_copy(update={"write_status": "não validada"})
     monkeypatch.setattr(profiles, "build_catalog", lambda _portal: catalog)
     opened = []
-    options = run.filing_options("tjba-1g", AREAS[0], JURISDICTIONS[0], sessions=opener(server, opened))
+    options = run.filing_options(portal, AREAS[0], JURISDICTIONS[0], sessions=opener(server, opened))
     assert options["processo.classe"] == list(CLASSES)
-    assert opened == ["tjba-1g"]
+    assert opened == [portal]
     assert not server.drafts
 
 

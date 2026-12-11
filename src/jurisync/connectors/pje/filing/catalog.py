@@ -284,6 +284,22 @@ FIELDS: tuple[FieldDef, ...] = (
         "O Jurisync envia o número com Incluir e confere em Dados iniciais.",
     ),
     FieldDef(
+        "processo.pedido_medicamento",
+        "processo",
+        "Pedido de medicamento",
+        "boolean",
+        "pendente",
+        ("tab:form#pedidoMedicamento",),
+    ),
+    FieldDef(
+        "processo.doenca_grave",
+        "processo",
+        "Doença grave",
+        "boolean",
+        "pendente",
+        ("tab:form#doencasGraves",),
+    ),
+    FieldDef(
         "processo.justica_gratuita",
         "processo",
         "Justiça gratuita",
@@ -1217,10 +1233,20 @@ def _snapshots(data: dict[str, Any]) -> dict[str, ObservedOptions]:
     return {key: ObservedOptions(captured_on=captured_on, by_dependency=lists) for key, lists in by_field.items()}
 
 
-def _options_help(portal: str, example: tuple[str, str] | None) -> tuple[str, ...]:
+def _options_help(portal: str, example: tuple[str, str] | None, *, write_validated: bool) -> tuple[str, ...]:
     jurisdiction = "PE / Recife/Jaboatão dos Guararapes" if portal == "trf5-1g" else "Seção Judiciária da Bahia"
     matter, jurisdiction = example or ("DIREITO PREVIDENCIÁRIO", jurisdiction)
     command = f'{OPTIONS_COMMAND} options --portal {portal} --materia "{matter}"'
+    if not write_validated:
+        return (
+            "",
+            "Consulte as jurisdições da matéria e as classes da jurisdição no terminal.",
+            "",
+            "```sh",
+            f"   {command}",
+            f'   {command} --jurisdicao "{jurisdiction}"',
+            "```",
+        )
     return (
         "   No MCP, use `pje_list_filing_options` com `portal` e `materia`. Passe `jurisdicao` para listar suas",
         "   classes e `runId` de um rascunho vinculado para ler também as prioridades, os tipos da petição principal",
@@ -1300,12 +1326,13 @@ def build_catalog(portal: str) -> PortalCatalog:
                 notes=notes,
             )
         )
+    write_status = data.get("estado_da_escrita", "validada")
     return PortalCatalog(
         portal=portal,
         family=FAMILY,
         source=data["source"],
         fields=tuple(fields),
-        write_status=data.get("estado_da_escrita", "validada"),
+        write_status=write_status,
         observations=tuple(data.get("observacoes", ())),
         options_help=(
             (
@@ -1318,7 +1345,7 @@ def build_catalog(portal: str) -> PortalCatalog:
                 "   ```",
             )
             if portal == "tjba-1g"
-            else _options_help(portal, data.get("exemplo_classificacao"))
+            else _options_help(portal, data.get("exemplo_classificacao"), write_validated=write_status == "validada")
         ),
         subject_help=(
             "   Use um rascunho já vinculado da mesma classificação. No MCP, chame `pje_search_filing_subjects` com",
