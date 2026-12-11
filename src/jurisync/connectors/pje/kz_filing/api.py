@@ -17,6 +17,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from jurisync import portals
@@ -79,10 +80,18 @@ def created_id(response: Any) -> str:
     return match.group(1)
 
 
+@dataclass(frozen=True)
+class PendingPage:
+    rows: list[dict]
+    pages: int | None = None
+
+
 class KzFilingApi:
     """One portal's REST API on an authenticated session, for the draft flow only."""
 
-    def __init__(self, session: Any, portal: str, *, timeout: float = TIMEOUT, draft_only: bool = False) -> None:
+    def __init__(
+        self, session: Any, portal: str, *, timeout: float = TIMEOUT, draft_only: bool = False, read_only: bool = False
+    ) -> None:
         self.session = session
         self.config = portals.pje(portal)
         if not self.config.kz:
@@ -90,6 +99,7 @@ class KzFilingApi:
         self.origin = f"https://{self.config.host}"
         self.timeout = timeout
         self.draft_only = draft_only
+        self.read_only = read_only
         self._user: int | None = None
         self.requests = 0
 
@@ -110,6 +120,8 @@ class KzFilingApi:
         return headers
 
     def _send(self, method: str, url: str, params: dict | None, data: str | None, timeout: float) -> Any:
+        if self.read_only and (method != "GET" or data is not None):
+            raise ValueError("A leitura de Não Protocolados no KZ aceita apenas GET sem corpo.")
         call: Callable[..., Any] = getattr(self.session, method.lower())
         self.requests += 1
         response = call(
@@ -323,10 +335,31 @@ class KzFilingApi:
 
     def pending(self, draft: str) -> list[dict]:
         """Não Protocolados rows of this draft (empty once it is removed)."""
-        params = {"pagina": "1", "tamanhoPagina": "10", "idProcesso": draft}
+        page = self.pending_page(1, 10, draft=draft)
+        return [row for row in page.rows if str(row.get("id")) == str(draft)]
+
+    def pending_page(self, page: int, size: int, *, draft: str | None = None) -> PendingPage:
+        params = {"pagina": str(page), "tamanhoPagina": str(size)}
+        if draft is not None:
+            params["idProcesso"] = draft
         found = self.json("/processos/naoprotocolados", params=params, label="PJe não protocolados")
-        rows = (found or {}).get("resultado") if isinstance(found, dict) else found
-        return [row for row in rows or [] if str(row.get("id")) == str(draft)]
+        if found is None:
+            return PendingPage([], 0)
+        pages = None
+        rows = found
+        if isinstance(found, dict):
+            count = found.get("qtdPaginas")
+            pages = count if type(count) is int and count >= 0 else None
+            rows = found.get("resultado")
+            # KZ omits resultado on empty and out-of-range pages. The filtered filing read also accepts
+            # older envelopes without pagination metadata, as it did before the survey shared this parser.
+            if rows is None and (found.get("totalRegistros") == 0 or pages is not None and page > pages):
+                return PendingPage([], pages)
+        if draft is not None and not rows:
+            return PendingPage([], pages)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise PortalError("O PJe não apresentou a lista de Não Protocolados.")
+        return PendingPage(rows, pages)
 
     # -- writes (never repeated here) ----------------------------------------------------------------------------
 

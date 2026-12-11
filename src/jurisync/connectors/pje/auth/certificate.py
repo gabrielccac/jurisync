@@ -23,6 +23,7 @@ from jurisync.connectors.pje.auth.record import record
 from jurisync.connectors.pje.auth.sso import https_pje, require_allowed_url
 from jurisync.core import a3, awswaf, certificate, credentials, keycloak
 from jurisync.core.certificate import credential_names, load_configured
+from jurisync.core.errors import PortalError
 from jurisync.core.http import IMPERSONATE, follow_redirects, log, log_request
 from jurisync.core.keycloak import alert_text
 from jurisync.core.redaction import url_shape
@@ -39,10 +40,14 @@ def _require_available(page, config=None):
         )
 
 
+class CertificateChallengeMissing(PortalError):
+    """The portal supplied no PJeOffice challenge before any certificate was submitted."""
+
+
 def _challenge(html, config):
     match = re.search(r"autenticar\('([^']+)',\s*'([^']+)'\)", html)
     if not match:
-        raise RuntimeError(f"{config.tribunal} login page has no certificate challenge")
+        raise CertificateChallengeMissing(f"{config.tribunal} não apresentou o desafio do certificado PJeOffice.")
     return match.group(1), match.group(2)
 
 
@@ -447,7 +452,7 @@ def _login(session, config, account, signer, *, sleep=time.sleep, clock=time.tim
     _require_available(page, config)
     try:
         _, mensagem = _challenge(page.text, config)
-    except RuntimeError:
+    except CertificateChallengeMissing:
         # PJe 1.x-style pages (TJRJ 2G): sign ASSINATURA_MENSAGEM like PJeOffice.
         legacy = _legacy_login(session, config, page, signer)
         if legacy is not None:
@@ -466,7 +471,14 @@ def _login(session, config, account, signer, *, sleep=time.sleep, clock=time.tim
         require_allowed_url(page.url)
         log_request("GET", entry, page.status_code)
         _require_available(page, config)
-        _, mensagem = _challenge(page.text, config)
+        try:
+            _, mensagem = _challenge(page.text, config)
+        except CertificateChallengeMissing:
+            raise CertificateChallengeMissing(
+                f"{config.tribunal} não apresentou o desafio do certificado PJeOffice. "
+                f"A entrada pelo SSO respondeu HTTP {page.status_code}.",
+                next_step="peça ao suporte para conferir o endereço e o fluxo de login por certificado do tribunal.",
+            ) from None
     response = _follow(session, _submit_certificate(session, page, config, signer, mensagem))
     _require_registered(response, config)
     if _authenticated(response, config.host, config.root):
