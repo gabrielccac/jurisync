@@ -63,6 +63,7 @@ from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, document_uploads, limits, protocolo
 from jurisync.hosted import handoff as handoff_routes
 from jurisync.hosted.access import offered_portals
+from jurisync.hosted.initial_drafts import InitialDrafts
 from jurisync.hosted.monitor import Monitor
 from jurisync.hosted.oauth import (
     MAX_REGISTRATIONS,
@@ -823,9 +824,11 @@ def build_app(
         None,
     )
     files = artifacts.ArtifactStore()
+    initial = None
     if open_tenant is None:
+        initial = InitialDrafts(store, vault, files, caller, kept)
         server, approval = protocolo.create_server(
-            store, vault, files, caller, provider, offices=kept, adapters=filing_adapters
+            store, vault, files, caller, provider, offices=kept, initial=initial, adapters=filing_adapters
         )
         routes.append(approval)
         office = Office(
@@ -889,12 +892,18 @@ def build_app(
             for sub in apps.values():
                 await stack.enter_async_context(sub.router.lifespan_context(sub))
             await stack.enter_async_context(monitor.running())
-            async with anyio.create_task_group() as background:
-                background.start_soon(expire_artifacts, files)
-                try:
-                    yield
-                finally:
-                    background.cancel_scope.cancel()
+            if initial is not None:
+                await limits.in_control(initial.start)
+            try:
+                async with anyio.create_task_group() as background:
+                    background.start_soon(expire_artifacts, files)
+                    try:
+                        yield
+                    finally:
+                        background.cancel_scope.cancel()
+            finally:
+                if initial is not None:
+                    await limits.in_control(initial.stop)
 
     middleware = [
         Middleware(AuthenticationMiddleware, backend=BearerAuthBackend(verifier)),

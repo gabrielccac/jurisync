@@ -353,7 +353,7 @@ def test_a_remote_id_owned_by_another_job_is_creation_ambiguous_not_needs_human(
     assert [item["kind"] for item in candidates] == ["remote_conflict"]
     conflict_row = store.audit("office-a", other_id)[-2]
     assert conflict_row["detail"] == candidates[0]["digest"]
-    assert all("9001" not in str(row["detail"]) for row in store._read("select detail from filing_audit"))
+    assert all("9001" not in str(row["detail"]) for row in store._read("select detail from preparation_audit"))
     with pytest.raises(InputError):
         store.resolve_needs_human("office-a", other_id, REVIEWER)
 
@@ -389,16 +389,16 @@ def test_snapshots_and_audit_are_append_only(store, spec):
     job = store.create_or_get_job(spec, idempotency_key="key-1")
     with closing(sqlite3.connect(store.path, autocommit=True)) as connection:
         for sql in (
-            "update filing_audit set detail = 'P2'",
-            "delete from filing_audit",
-            "insert or replace into filing_audit select id, job_id, event, actor, at, 'P2' from filing_audit",
+            "update preparation_audit set detail = 'P2'",
+            "delete from preparation_audit",
+            "insert or replace into preparation_audit select id, job_id, event, actor, at, 'P2' from preparation_audit",
         ):
             with pytest.raises(sqlite3.IntegrityError, match="append-only"):
                 connection.execute(sql)
         for sql in (
-            "update filing_snapshots set payload_json = '{}'",
-            "delete from filing_snapshots",
-            "insert or replace into filing_snapshots select job_id, tenant, '{}' from filing_snapshots",
+            "update preparation_snapshots set payload_json = '{}'",
+            "delete from preparation_snapshots",
+            "insert or replace into preparation_snapshots select job_id, tenant, '{}' from preparation_snapshots",
         ):
             with pytest.raises(sqlite3.IntegrityError, match="immutable"):
                 connection.execute(sql)
@@ -406,14 +406,14 @@ def test_snapshots_and_audit_are_append_only(store, spec):
     assert store.spec("office-a", job.id) == spec
     with closing(sqlite3.connect(store.path)) as connection:
         with pytest.raises(sqlite3.OperationalError, match="rowid"):
-            connection.execute("select rowid from filing_snapshots")
+            connection.execute("select rowid from preparation_snapshots")
 
 
 def test_a_snapshot_that_no_longer_matches_the_draft_hash_is_refused(store, spec):
     job_id, token = bound(store, spec)
     for phase in PHASES:
         store.record_phase("office-a", job_id, token, phase, "x")
-    store._db.execute("update filing_jobs set draft_hash = ? where id = ?", ("0" * 64, job_id))
+    store._db.execute("update preparation_jobs set draft_hash = ? where id = ?", ("0" * 64, job_id))
     with pytest.raises(FilingSnapshotMismatch):
         store.spec("office-a", job_id)
     with pytest.raises(FilingSnapshotMismatch):
@@ -465,7 +465,7 @@ def test_issues_keep_only_fixed_codes_and_next_steps(store, spec):
         FilingIssue(code="busy", retryable=True, owner="agent", ref=CPF)
     job_id, _ = started(store, spec)
     store.recover_expired_leases(clock=lambda: time.time() + 60)
-    store._db.execute("update filing_jobs set state = 'needs_human' where id = ?", (job_id,))
+    store._db.execute("update preparation_jobs set state = 'needs_human' where id = ?", (job_id,))
     for actor in ("11144477735", CPF, "reviewer:1", PARTY_NAMES[0]):
         with pytest.raises(InputError, match="opaca"):
             store.resolve_needs_human("office-a", job_id, actor)
@@ -540,7 +540,7 @@ def test_expired_leases_settle_each_in_flight_state(store, spec):
     jobs["queued"], _ = started(store, spec.model_copy(update={"court": "c3"}), "k3", now=now)
     # A submit and a deletion in progress, as the PR 3 flow and ``begin_delete`` leave them.
     jobs["sending"], _ = bound(store, spec.model_copy(update={"court": "c4"}), "k4", "9002", now=now)
-    store._db.execute("update filing_jobs set state = 'sending' where id = ?", (jobs["sending"],))
+    store._db.execute("update preparation_jobs set state = 'sending' where id = ?", (jobs["sending"],))
     deleting, token = bound(store, spec.model_copy(update={"court": "c5"}), "k5", "9003", now=now)
     store.mark_preparing_failed("office-a", deleting, token, issue("portal_error"), clock=lambda: now)
     jobs["deleting"] = deleting
@@ -587,7 +587,7 @@ def test_a_remote_id_arriving_after_recovery_is_kept_as_evidence_only(store, spe
     candidate = store.remote_candidates("office-a", job_id)
     assert [(item["kind"], item["remote_draft_id"]) for item in candidate] == [("late_remote_draft", "9001")]
     assert (last["event"], last["actor"], last["detail"]) == ("late_remote_draft", SYSTEM_ACTOR, candidate[0]["digest"])
-    assert all("9001" not in str(row["detail"]) for row in store._read("select detail from filing_audit"))
+    assert all("9001" not in str(row["detail"]) for row in store._read("select detail from preparation_audit"))
     assert store.remote_lock_holder("office-a", "portal-a", "9001") is None
     assert store.remote_candidates("office-b", job_id) == []
 
@@ -854,7 +854,7 @@ def test_unknown_portal_and_kind_are_refused_before_any_job(store, spec, portal)
             runner.enqueue(spec, idempotency_key="key-1")
         with pytest.raises(NotSupported):
             runner.enqueue(other_portal(spec, "portal-z"), idempotency_key="key-1")
-        assert store._read("select id from filing_jobs") == []
+        assert store._read("select id from preparation_jobs") == []
     finally:
         assert runner.shutdown(timeout=5)
 
@@ -876,7 +876,7 @@ def test_no_personal_data_reaches_events_issues_logs_or_job_rows(runner, spec, s
     assert snapshot.issue.next_step == ISSUE_NEXT_STEPS[snapshot.issue.code]
     stored = [
         str(tuple(row))
-        for table in ("filing_jobs", "filing_events", "filing_audit", "remote_draft_locks")
+        for table in ("preparation_jobs", "filing_events", "preparation_audit", "remote_draft_locks")
         for row in store._read(f"select * from {table}")
     ]
     texts = [snapshot.model_dump_json(), *stored, *(record.getMessage() for record in caplog.records)]

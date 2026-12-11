@@ -1,0 +1,23 @@
+{
+  "properties": {
+    "caminho": {
+      "title": "Caminho",
+      "type": "string"
+    },
+    "codigo": {
+      "title": "Codigo",
+      "type": "string"
+    },
+    "nome": {
+      "title": "Nome",
+      "type": "string"
+    }
+  },
+  "required": [
+    "codigo",
+    "nome",
+    "caminho"
+  ],
+  "title": "InitialFilingSubject",
+  "type": "object"
+}

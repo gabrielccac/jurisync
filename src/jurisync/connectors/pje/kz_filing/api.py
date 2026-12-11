@@ -22,6 +22,7 @@ from typing import Any
 from jurisync import portals
 from jurisync.connectors.pje.kz import API, TOKEN
 from jurisync.core.errors import NotFound, PortalError, PortalUnavailable
+from jurisync.core.filing import FilingNeedsHuman
 from jurisync.core.http import IMPERSONATE, TIMEOUT, log_request
 from jurisync.core.mcp import sanitize_diagnostics
 from jurisync.core.session_pool import SessionExpired
@@ -81,13 +82,14 @@ def created_id(response: Any) -> str:
 class KzFilingApi:
     """One portal's REST API on an authenticated session, for the draft flow only."""
 
-    def __init__(self, session: Any, portal: str, *, timeout: float = TIMEOUT) -> None:
+    def __init__(self, session: Any, portal: str, *, timeout: float = TIMEOUT, draft_only: bool = False) -> None:
         self.session = session
         self.config = portals.pje(portal)
         if not self.config.kz:
             raise ValueError("This portal is not a PJe-JT (KZ) portal")
         self.origin = f"https://{self.config.host}"
         self.timeout = timeout
+        self.draft_only = draft_only
         self._user: int | None = None
         self.requests = 0
 
@@ -145,6 +147,8 @@ class KzFilingApi:
         timeout: float | None = None,
     ) -> Any:
         """One call; a 401 renews the token and repeats it once. ``allow`` lists statuses returned, not raised."""
+        if self.draft_only and method != "GET" and not path.startswith("/processos/"):
+            raise FilingNeedsHuman("O preparo hospedado exige que o advogado atualize o cadastro da parte no PJe.")
         url = self.origin + API + path
         data = None if body is None else json.dumps(body, ensure_ascii=False)
         wait = timeout or self.timeout

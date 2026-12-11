@@ -51,10 +51,10 @@ def test_request_snapshot_pins_owned_content_and_is_idempotent(tmp_path, request
         with pytest.raises(NotFound):
             store.spec("outro-tenant", job.id)
     with closing(sqlite3.connect(db)) as conn, conn:
-        conn.execute("drop trigger filing_snapshots_no_update")
+        conn.execute("drop trigger preparation_snapshots_no_update")
         edited = saved.model_dump()
         edited["version"] = 3
-        conn.execute("update filing_snapshots set payload_json = ?", (json.dumps(edited),))
+        conn.execute("update preparation_snapshots set payload_json = ?", (json.dumps(edited),))
     with LocalFilingStore(db) as store, pytest.raises(FilingSnapshotMismatch):
         store.spec(saved.tenant, job.id)
 
@@ -75,8 +75,8 @@ def test_request_hash_refuses_a_changed_snapshot(tmp_path, request_data, what):
     else:
         data["artifacts"][0]["sha256"] = "b" * 64
     with closing(sqlite3.connect(db)) as conn, conn:
-        conn.execute("drop trigger filing_snapshots_no_update")
-        conn.execute("update filing_snapshots set payload_json = ?", (json.dumps(data),))
+        conn.execute("drop trigger preparation_snapshots_no_update")
+        conn.execute("update preparation_snapshots set payload_json = ?", (json.dumps(data),))
     with LocalFilingStore(db) as store, pytest.raises(FilingSnapshotMismatch):
         store.spec(saved.tenant, job.id)
 

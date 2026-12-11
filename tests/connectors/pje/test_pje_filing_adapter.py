@@ -214,7 +214,7 @@ def test_a_failure_before_the_author_resumes_the_same_draft_by_its_locator(serve
 def test_a_missing_or_useless_locator_leaves_the_draft_to_a_person(server, artifacts, store, locator):
     spec, runner, failed = failed_before_the_author(server, artifacts, store)
     value = locator.format(id=failed.remote_draft_id) if locator else None
-    store._db.execute("update filing_jobs set remote_draft_locator = ? where id = ?", (value, failed.job_id))
+    store._db.execute("update preparation_jobs set remote_draft_locator = ? where id = ?", (value, failed.job_id))
     writes = len(server.writes())
     status = resume(runner, spec, failed.job_id)
     assert (status.state, status.issue.code) == ("needs_human", "filing_needs_human")
@@ -385,7 +385,7 @@ def test_a_delete_is_refused_without_the_exact_id_and_the_author_in_the_active_p
 def test_the_runner_deletes_the_prepared_draft_under_the_guards(server, artifacts, store):
     spec, remote = ready_draft(server, artifacts, store)
     runner = runner_for(store, adapter_for(server, artifacts))
-    [job] = list(store._read("select id from filing_jobs"))  # the test's only job
+    [job] = list(store._read("select id from preparation_jobs"))  # the test's only job
     status = runner.delete(spec.tenant, job["id"])
     assert status.state == "deleted" and server.removed == [remote]
     runner.shutdown()
@@ -558,9 +558,9 @@ def test_runner_resumes_a_verified_v1_snapshot_after_reopening_db(server, artifa
     with LocalFilingStore(path) as store:
         job = store.create_or_get_job(spec, idempotency_key="k1")
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("drop trigger filing_snapshots_no_update")
-        db.execute("update filing_snapshots set payload_json = ?", (json.dumps(thaw_json(legacy.data)),))
-        db.execute("update filing_jobs set draft_hash = ?", (legacy.draft_hash,))
+        db.execute("drop trigger preparation_snapshots_no_update")
+        db.execute("update preparation_snapshots set payload_json = ?", (json.dumps(thaw_json(legacy.data)),))
+        db.execute("update preparation_jobs set draft_hash = ?", (legacy.draft_hash,))
     server.refuse_bytes = {"Laudo"}
     with LocalFilingStore(path) as store:
         runner = runner_for(store, adapter_for(server, artifacts))

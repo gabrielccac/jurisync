@@ -390,7 +390,7 @@ def _check_observed_options(
 
 
 @cache
-def _tpu_subjects() -> dict[str, tuple[str, str | None]]:
+def tpu_subjects() -> dict[str, tuple[str, str | None]]:
     data = json.loads(files(__package__).joinpath("assuntos_tpu.json").read_text(encoding="utf-8"))
     return {code: (name, parent) for code, name, parent in data["assuntos"]}
 
@@ -398,7 +398,7 @@ def _tpu_subjects() -> dict[str, tuple[str, str | None]]:
 def _check_subjects(catalog: PortalCatalog, value: Any, problems: list[str]) -> None:
     if not catalog.checks_tpu_subjects or not isinstance(value, list):
         return
-    subjects = _tpu_subjects()
+    subjects = tpu_subjects()
     for index, item in enumerate(value, 1):
         if (
             not isinstance(item, dict)

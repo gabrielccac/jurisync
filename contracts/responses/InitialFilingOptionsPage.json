@@ -1,0 +1,63 @@
+{
+  "properties": {
+    "campo": {
+      "title": "Campo",
+      "type": "string"
+    },
+    "fonte": {
+      "enum": [
+        "catalogo",
+        "portal"
+      ],
+      "title": "Fonte",
+      "type": "string"
+    },
+    "items": {
+      "items": {},
+      "title": "Items",
+      "type": "array"
+    },
+    "next": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Next"
+    },
+    "orientacao": {
+      "title": "Orientacao",
+      "type": "string"
+    },
+    "returned": {
+      "title": "Returned",
+      "type": "integer"
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Total"
+    }
+  },
+  "required": [
+    "returned",
+    "total",
+    "next",
+    "items",
+    "campo",
+    "fonte",
+    "orientacao"
+  ],
+  "title": "InitialFilingOptionsPage",
+  "type": "object"
+}

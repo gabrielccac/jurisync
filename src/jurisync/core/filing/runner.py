@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+from jurisync.core import calls
 from jurisync.core.errors import JurisyncError, NotSupported
 from jurisync.core.filing.models import (
     AsyncPreparationAdapter,
@@ -155,7 +156,9 @@ class _JobContext:
 
     @property
     def remote_draft_locator(self) -> str | None:
-        return self._locator
+        if self._locator is None:
+            return None
+        return self._store.open_locator(self._tenant, self._job_id, self._locator)
 
     def _check(self) -> None:
         if self._lost.is_set():
@@ -174,11 +177,11 @@ class _JobContext:
 
     def bind_remote_draft(self, remote_draft_id: str, locator: str | None = None) -> None:
         self._creating = False
-        self._store.bind_remote_draft(
+        job = self._store.bind_remote_draft(
             self._tenant, self._job_id, self._token, remote_draft_id, locator=locator, clock=self._clock
         )
         self._remote = remote_draft_id
-        self._locator = locator
+        self._locator = job.remote_draft_locator
 
     def record_phase_done(self, phase: str, fingerprint: str) -> None:
         self._store.record_phase(self._tenant, self._job_id, self._token, phase, fingerprint, clock=self._clock)
@@ -291,12 +294,18 @@ class FilingRunner:
             raise NotSupported("Este tipo de protocolo ainda não é atendido neste portal.")
         job = self._store.create_or_get_job(spec, idempotency_key=idempotency_key, clock=self._clock)
         if start and job.state == "queued" and job.lease_token is None:
-            return self.start_or_resume(job.tenant, job.id)
+            try:
+                return self._start(job.tenant, job.id, queued_only=True)
+            except FilingBusy:
+                pass  # A concurrent call may have already started the same idempotent job.
         return self.status(job.tenant, job.id)
 
     def start_or_resume(self, tenant: str, job_id: str) -> FilingStatusSnapshot:
         """Start a ``queued`` job or resume a ``preparing_failed`` one. ``creation_ambiguous`` and ``needs_human`` are
         refused until a person reconciles the portal."""
+        return self._start(tenant, job_id, queued_only=False)
+
+    def _start(self, tenant: str, job_id: str, *, queued_only: bool) -> FilingStatusSnapshot:
         job = self._store.require_job(tenant, job_id)
         adapter = self._adapter(job.portal)
         spec = self._store.spec(tenant, job_id)
@@ -304,7 +313,13 @@ class FilingRunner:
             if self._stopping.is_set():
                 raise FilingBusy("O executor de protocolos está encerrando.")
             job = self._store.start_preparation(
-                tenant, job_id, self.owner, self._lease_seconds, phases=adapter.phases(spec), clock=self._clock
+                tenant,
+                job_id,
+                self.owner,
+                self._lease_seconds,
+                phases=adapter.phases(spec),
+                queued_only=queued_only,
+                clock=self._clock,
             )
             token = str(job.lease_token)
             done = threading.Event()
@@ -335,6 +350,7 @@ class FilingRunner:
         self, job: FilingJob, adapter: AsyncPreparationAdapter, spec: StoredFilingInput, done: threading.Event
     ) -> None:
         tenant, job_id = job.tenant, job.id
+        ref = calls.current() or job_id
         lost, beat_stop = threading.Event(), threading.Event()
         context = _JobContext(self._store, job, self._stopping, lost, self._lease_seconds, self._clock)
         beat = threading.Thread(
@@ -347,12 +363,12 @@ class FilingRunner:
         except LeaseLost:
             log.warning("filing job %s lost its lease", job_id)
         except FilingNeedsHuman as error:
-            self._settle(self._store.mark_needs_human, tenant, job_id, context.token, issue_from(error))
+            self._settle(self._store.mark_needs_human, tenant, job_id, context.token, issue_from(error, ref=ref))
         except JurisyncError as error:
-            self._settle(self._store.mark_preparing_failed, tenant, job_id, context.token, issue_from(error))
+            self._settle(self._store.mark_preparing_failed, tenant, job_id, context.token, issue_from(error, ref=ref))
         except Exception as error:  # noqa: BLE001 - background job boundary: the job records it; the text may quote the portal
             log.warning("filing job %s failed unexpectedly (%s)", job_id, type(error).__name__)
-            self._settle(self._store.mark_preparing_failed, tenant, job_id, context.token, issue_from(error))
+            self._settle(self._store.mark_preparing_failed, tenant, job_id, context.token, issue_from(error, ref=ref))
         finally:
             # No lease release here: a recorded outcome already released it, and an unrecorded one must leave the
             # lease to expire so the recovery settles the job.

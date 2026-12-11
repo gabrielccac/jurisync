@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "portals": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Portals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "portals"
+  ],
+  "title": "InitialFilingPortals",
+  "type": "object"
+}
