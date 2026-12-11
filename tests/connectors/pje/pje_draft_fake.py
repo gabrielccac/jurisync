@@ -29,6 +29,8 @@ ROLES = ("FISCAL DA LEI", "ÓRGÃO DE CUMPRIMENTO")
 AREAS = ("DIREITO PREVIDENCIÁRIO", "DIREITO CIVIL")
 JURISDICTIONS = ("Cidade Fictícia", "Outra Cidade")
 CLASSES = ("PROCEDIMENTO DO JUIZADO ESPECIAL CÍVEL (436)", "PROCEDIMENTO COMUM CÍVEL (7)")
+MS_CLASS = "MANDADO DE SEGURANÇA CÍVEL (120)"
+MS_ROLES = {"ativo": "IMPETRANTE", "passivo": "IMPETRADO"}
 
 
 def digits(value):
@@ -382,7 +384,8 @@ class FakeSession:
         return self._page(url)
 
     def r_body_open_passive(self, url, fields, files, action):
-        self.modal, self.ctx = "body_lookup", {"role": None, "pole": "passivo"}
+        modal = "party_role" if self.draft.classification.get("judicialClass") == MS_CLASS else "body_lookup"
+        self.modal, self.ctx = modal, {"role": None, "pole": "passivo"}
         return self._page(url)
 
     def r_body_open_other(self, url, fields, files, action):
@@ -622,6 +625,14 @@ class FakeSession:
 
     def _modal_html(self):
         modal, ctx = self.modal, self.ctx
+        if modal == "party_role":
+            form = "formTipoParte"
+            role = MS_ROLES[ctx["pole"]]
+            return (
+                f'<div id="regionAssociarParte"><form id="{form}">'
+                f'<select name="{form}:j_id1" onchange="{a4j("act:r_party_role", form)}">'
+                f"{option_list((role,))}</select></form></div>"
+            )
         if modal in ("person_type", "body_lookup", "pf_cpf", "pj_cnpj", "pf_found", "pj_found"):
             form = self._lookup_form()
             html = (
@@ -830,7 +841,14 @@ class FakeSession:
         return html + "</div>"
 
     def r_add_author(self, url, fields, files, action):
-        self.modal, self.ctx = "person_type", {}
+        modal = "party_role" if self.draft.classification.get("judicialClass") == MS_CLASS else "person_type"
+        self.modal, self.ctx = modal, {"pole": "ativo"}
+        return self._page(url)
+
+    def r_party_role(self, url, fields, files, action):
+        assert fields["formTipoParte:j_id1"] == "v0"
+        self.ctx["role"] = MS_ROLES[self.ctx["pole"]]
+        self.modal = "person_type"
         return self._page(url)
 
     def r_person_f(self, url, fields, files, action):
@@ -1152,8 +1170,7 @@ class FakeSession:
             "address": self.ctx.get("selection"),
             "cpf" if len(person.cpf) == 11 else "cnpj": person.cpf,
         }
-        if pole != "ativo":
-            item["role"] = role
+        item["role"] = role
         if "entry" in self.ctx:
             item.pop("cpf", None)
             item.pop("cnpj", None)
@@ -1317,8 +1334,9 @@ class FakeSession:
 
     def w_body_insert(self, url, fields, files, action):
         name = next(n for n, c in self.server.bodies if c == self.ctx["cnpj"])
-        if self.ctx.get("role") is None:
-            self.draft.passive.append({"name": name, "cnpj": self.ctx["cnpj"], "role": self.server.passive_role})
+        if self.ctx["pole"] == "passivo":
+            role = self.ctx.get("role") or self.server.passive_role
+            self.draft.passive.append({"name": name, "cnpj": self.ctx["cnpj"], "role": role})
         else:
             self.draft.others.append({"name": name, "cnpj": self.ctx["cnpj"], "role": self.ctx["role"]})
         self.modal, self.ctx = None, {}

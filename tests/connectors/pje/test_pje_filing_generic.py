@@ -10,6 +10,7 @@ from datetime import date
 import pytest
 from bs4 import BeautifulSoup
 
+from jurisync import portals
 from jurisync.connectors.pje import jsf
 from jurisync.connectors.pje.filing import generic, projection, run
 from jurisync.connectors.pje.filing.author import AuthorStep
@@ -20,7 +21,7 @@ from jurisync.core.errors import InputError
 from jurisync.core.filing import request as filing_request
 from jurisync.core.filing.request import check_request
 from tests.connectors.pje import pje_draft_fake
-from tests.connectors.pje.filing_support import AUTHOR_CPF
+from tests.connectors.pje.filing_support import AUTHOR_CPF, make_server
 from tests.connectors.pje.pje_draft_fake import CLASSES, JURISDICTIONS, PRIORITIES, ROLES, TYPES
 
 REQUEST = {
@@ -120,6 +121,52 @@ def _write_request(path, payload):
     from jurisync.connectors.pje.filing.migrate import jsf_request
 
     path.write_text(json.dumps(jsf_request(payload)), encoding="utf-8")
+
+
+@pytest.mark.parametrize("portal", ["trf1-1g", "trf5-1g"])
+def test_mandado_de_seguranca_rele_os_papeis_e_os_dois_tipos_de_impetrado(portal, run_dir, monkeypatch):
+    server = make_server(portals.pje(portal))
+    monkeypatch.setattr(pje_draft_fake, "CLASSES", (*CLASSES, pje_draft_fake.MS_CLASS))
+    label = "AUTORIDADE FICTÍCIA"
+    server.authorities = (label, label)
+    server.people["authority-fixture"] = pje_draft_fake.Person(label, "authority-fixture")
+    payload = _legacy(run_dir)
+    payload["portal"] = portal
+    payload["classification"]["judicialClass"] = pje_draft_fake.MS_CLASS
+    payload.pop("attorney")
+    payload.pop("otherParticipants")
+    _write_request(run_dir / "pedido.json", payload)
+    request = json.loads((run_dir / "pedido.json").read_text(encoding="utf-8"))
+    author, body = request["partes"]
+    author["papel"] = "IMPETRANTE"
+    body["papel"] = "IMPETRADO"
+    request["partes"].append(
+        {
+            "polo": "passivo",
+            "papel": "IMPETRADO",
+            "tipo_pessoa": "Ente ou autoridade",
+            "nome": label,
+            "autoridade": {"nome": label, "ocorrencia": "2"},
+        }
+    )
+    path = run_dir / "pedido.json"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    paths = {"request_path": str(path), "checkpoint_path": str(run_dir / "checkpoint.json")}
+
+    prepared = run.run_stage("create-fill", **paths)
+    draft = server.drafts[prepared["draftId"]]
+    assert draft.active[0]["role"] == "IMPETRANTE"
+    assert [party["role"] for party in draft.passive] == ["IMPETRADO", "IMPETRADO"]
+    assert draft.passive[0]["name"] == label and draft.passive[1]["cnpj"] == body["cnpj"]
+    writes = server.writes()
+    assert run.run_stage("status-check", **paths)["conclusion"] == "verified"
+    draft.passive[0]["role"] = "RÉU"
+    assert run.run_stage("status-check", **paths)["pje"]["areas"]["parties"] == "needs_review"
+    assert server.writes() == writes
+    if portal == "trf1-1g":
+        request["processo"]["classe"] = CLASSES[0]
+        with pytest.raises(InputError, match=r"parte\.autoridade:.*classe 120"):
+            plan_from_request(request)
 
 
 def test_a_valid_trf5_request_has_no_problem():

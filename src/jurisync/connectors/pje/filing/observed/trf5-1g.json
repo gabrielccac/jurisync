@@ -5,6 +5,9 @@
  "notas_dos_campos": {
   "representante.tipo": "ADVOGADO foi vinculado e conferido na grade. A ficha do representante mostra as partes vinculadas. No Juizado Especial Cível (436), CURADOR, PROCURADOR, REPRESENTANTE, TESTEMUNHA e TUTOR abriram a busca de pessoa física e mostraram Confirmar após localizar um cadastro. Em CURADOR, Confirmar atualizou passo3AssociarRepresentante sem renderizar btnInserirRepresentante nem Partes vinculadas. Falta gravar e reler esses tipos. A classe e o polo definem as opções e a parte principal precisa estar vinculada (RN313, RN355 e RN444 do PJe)."
  },
+ "observacoes": [
+  "No Mandado de Segurança Cível (120), escolha IMPETRANTE para a pessoa física do polo ativo e IMPETRADO no polo passivo. O INSS aparece na grade de um rascunho da classe como IMPETRADO com CNPJ. O seletor oferece Jurídica, com a opção Órgão público, e Ente ou autoridade. Em Ente ou autoridade, use o nome completo exibido pelo PJe e indique a ocorrência quando ele se repetir."
+ ],
  "controls": [
   {
    "screen": "parte:ativo:enderecoUsuario",
@@ -2186,6 +2189,26 @@
    "kind": "select",
    "label": "Usado falsamente",
    "required": false
+  },
+  {
+   "screen": "parte:ativo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "options": [
+    "IMPETRANTE"
+   ]
+  },
+  {
+   "screen": "parte:passivo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "options": [
+    "IMPETRADO"
+   ]
   }
  ],
  "opcoes": {
