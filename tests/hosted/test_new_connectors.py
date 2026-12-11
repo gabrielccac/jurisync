@@ -9,6 +9,9 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlsplit
 
+from jurisync.connectors.eproc import server as eproc_server
+from jurisync.connectors.jpe import server as jpe_server
+from jurisync.connectors.pje import server as pje_server
 from jurisync.connectors.tjnet import client as tjnet
 from jurisync.core import a3, credentials, errors
 from jurisync.hosted import access, cli, provision
@@ -47,28 +50,35 @@ class JpeCertificateTest(OfficeFolders):
     BY_A1 = f'[{JPE}]\nmethod = "certificate_challenge"\nsecrets = ["PJE_A1_P12", "PJE_A1_PIN"]\n'
     BY_PASSWORD = f'[{JPE}]\nmethod = "password_totp"\nsecrets = []\n'
 
-    def test_a_profile_that_declares_the_a1_is_offered_with_the_certificate_alone(self):
+    def test_a_declared_portal_is_offered_with_or_without_its_login(self):
+        # The office's list wins: a portal it declares is offered while its login is incomplete, and the call answers
+        # what is missing, never "not configured".
         office = self.office("alfa", self.BY_A1)
-        self.assertEqual(self.offered("jpe", office, *A1), (JPE,))
-        self.assertEqual(self.offered("jpe", office), ())
-        self.assertEqual(self.offered("jpe", office, A1[0]), ())  # the PIN without the file
-        # The login takes the A1 route here, so a password it would never send does not make the portal ready.
-        own = {"TJMG_JPE_2G_LOGIN": "login-ficticio", "TJMG_JPE_2G_LOGIN_PASSWORD": "senha-ficticia"}
-        self.assertEqual(self.offered("jpe", office, own), ())
+        for values, files in (A1, ({}, {}), (A1[0], {})):
+            self.assertEqual(self.offered("jpe", office, values, files), (JPE,))
+        with access.tenant_scope(office, {}, {}):
+            self.assertEqual(jpe_server.configured_portals(), ())  # ready: still the login alone
+        self.assertEqual(self.offered("jpe", self.office("vazio", '[trf1-1g]\nmethod = "password_totp"\n')), ())
 
-    def test_the_route_switch_decides_and_the_password_routes_stay_offered(self):
+    def test_the_route_switch_decides_which_login_is_ready(self):
+        def ready(values, files=None):
+            with access.tenant_scope(office, values, files or {}):
+                return jpe_server.configured_portals()
+
         office = self.office("beta", self.BY_PASSWORD)
         switch = {"TJMG_JPE_2G_AUTH": "certificado"}
-        self.assertEqual(self.offered("jpe", office, {**A1[0], **switch}, A1[1]), (JPE,))
-        self.assertEqual(self.offered("jpe", office, switch), ())
+        self.assertEqual(ready({**A1[0], **switch}, A1[1]), (JPE,))
+        self.assertEqual(ready(switch), ())
         own = {"TJMG_JPE_2G_LOGIN": "login-ficticio", "TJMG_JPE_2G_LOGIN_PASSWORD": "senha-ficticia"}
-        self.assertEqual(self.offered("jpe", office, own), (JPE,))
+        self.assertEqual(ready(own), (JPE,))
         pdpj = {"TJMG_JPE_2G_USERNAME": "12345678909", "TJMG_JPE_2G_PASSWORD": "senha-ficticia"}
-        self.assertEqual(self.offered("jpe", office, pdpj), ())
-        self.assertEqual(self.offered("jpe", office, {**pdpj, "TJMG_JPE_2G_2FA_DATA": "JBSWY3DPEHPK3PXP"}), (JPE,))
-        # A configuration the login refuses before sending anything is "not offered", never an error of the listing.
-        self.assertEqual(self.offered("jpe", office, {**pdpj, "TJMG_JPE_2G_USERNAME": "login-ficticio"}), ())
-        self.assertEqual(self.offered("jpe", office, {**A1[0], "TJMG_JPE_2G_AUTH": "token"}, A1[1]), ())
+        self.assertEqual(ready(pdpj), ())
+        self.assertEqual(ready({**pdpj, "TJMG_JPE_2G_2FA_DATA": "JBSWY3DPEHPK3PXP"}), (JPE,))
+        # A configuration the login refuses before sending anything is not ready, never an error of the listing.
+        self.assertEqual(ready({**pdpj, "TJMG_JPE_2G_USERNAME": "login-ficticio"}), ())
+        self.assertEqual(ready({**A1[0], "TJMG_JPE_2G_AUTH": "token"}, A1[1]), ())
+        # Offered either way: the office declares it.
+        self.assertEqual(self.offered("jpe", office, switch), (JPE,))
 
     def test_the_route_switch_reaches_the_vault_and_the_a3_switch_does_not(self):
         local = {"TJMG_JPE_2G_AUTH": "certificado", "TJPE_1G_AUTH": "A3", "PJE_AUTH": "a3", "EPROC_AUTH": " a3 "}
@@ -82,6 +92,32 @@ class JpeCertificateTest(OfficeFolders):
         self.assertEqual(values, {"TJMG_JPE_2G_AUTH": "certificado", **A1[0]})
         self.assertEqual(files, A1[1])
         self.assertEqual(self.offered("jpe", {"id": "gama", "customer": "gama"}, values, files), (JPE,))
+
+
+class DeclaredWithoutLoginTest(OfficeFolders):
+    """A portal on the office's list with its login incomplete: listed, and its call names what is missing."""
+
+    PROFILE = (
+        '[tjpa-1g]\nmethod = "password_totp"\nsecrets = ["TJPA_1G_USERNAME", "TJPA_1G_PASSWORD", "TJPA_1G_2FA_DATA"]\n'
+    )
+
+    def test_the_call_answers_login_missing_and_sends_nothing(self):
+        from curl_cffi import requests
+
+        from jurisync.connectors.pje import process as pje
+
+        office = self.office("para", self.PROFILE)
+        self.assertEqual(self.offered("pje", office, {"TJPA_1G_USERNAME": "12345678909"}), ("tjpa-1g",))
+        with (
+            mock.patch.object(requests.Session, "request") as sent,
+            access.tenant_scope(office, {"TJPA_1G_USERNAME": "12345678909"}, {}),
+            self.assertRaises(Exception) as raised,
+        ):
+            pje.authenticate("tjpa-1g")
+        problem = errors.describe(raised.exception)
+        self.assertEqual(problem.code, "login_missing")
+        self.assertNotIn("not configured", str(raised.exception).lower())
+        sent.assert_not_called()
 
 
 class A3StaysLocalTest(OfficeFolders):
@@ -100,12 +136,14 @@ class A3StaysLocalTest(OfficeFolders):
     # What a server with a token of its own would have: an office's call must never reach it.
     SERVER = {"PJE_A3_MODULE": "modulo-do-servidor", "PJE_A3_PIN": "pin-do-servidor"}
 
-    def test_an_a3_portal_is_never_offered_to_an_office(self):
+    def test_an_a3_portal_is_listed_to_an_office_and_its_login_refused(self):
+        # Declared, so listed: the call answers why the server does not log in there (the next test).
         office = self.office("misto", self.MIXED)
-        self.assertEqual(self.offered("pje", office), ())
-        self.assertEqual(self.offered("eproc", office), ())
-        self.assertEqual(self.offered("pje", office, self.VALUES), ("trf1-2g",))
-        self.assertEqual(self.offered("eproc", office, self.VALUES), ())
+        self.assertEqual(self.offered("pje", office), ("trf1-1g", "trf1-2g"))
+        self.assertEqual(self.offered("eproc", office), ("trf4-1g-sc",))
+        with access.tenant_scope(office, self.VALUES, {}):
+            self.assertEqual(pje_server.configured_portals(), ("trf1-2g",))
+            self.assertEqual(eproc_server.configured_portals(), ())
         # The same profile on the office's own computer keeps its A3 portals.
         with mock.patch.dict(os.environ, {**self.VALUES, "JURISYNC_CUSTOMER": "misto"}):
             self.assertEqual(offered_portals("pje"), ("trf1-1g", "trf1-2g"))
@@ -166,10 +204,11 @@ class TjnetProvisionTest(OfficeFolders):
         self.assertEqual(plan.checks, ["trf1-1g"])  # what deploy/check-office.sh logs in to, stopping at a failure
         self.assertEqual(plan.notes, [f"{self.TJNET}: {provision.CODE_BY_EMAIL}"])
         self.assertEqual(provision.vault_content(plan, self.ENV), (self.ENV, {}))
-        # Without its password the portal is skipped like any other, with no note about a code.
+        # Without its password the portal stays listed like any other, with no check and the missing names.
         missing = provision.plan_office("sergipe", {"TJSE_PORTALADV_USERNAME": "123.456.789-09"})
-        self.assertEqual((missing.portals, missing.checks, missing.notes), ([], [], []))
-        self.assertIn("TJSE_PORTALADV_PASSWORD", missing.skipped[self.TJNET])
+        self.assertEqual((missing.portals, missing.checks, missing.skipped), ([self.TJNET, "trf1-1g"], [], {}))
+        self.assertIn("TJSE_PORTALADV_PASSWORD", missing.notes[0])
+        self.assertEqual(missing.connectors, ["pje", "tjnet", "djen"])
 
 
 TJNET_PAGES = Path(__file__).parents[1] / "connectors" / "tjnet" / "fixtures"

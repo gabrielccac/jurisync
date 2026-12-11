@@ -1,6 +1,7 @@
+# 09/12: logins por certificado A1 (certs/a1.pfx) nos PJe, Eproc (menos TJSP) e e-SAJ TJSP; o código do autenticador segue exigido.
 # Thaile Dantas: portais da lista de 02/11. Valores no .env (gitignored).
 
-# eSAJ: o portal aceita usuário+senha (+ código de 6 dígitos), mas o conector só implementa certificado A1. Login/senha guardados no .env para quando o login por senha existir.
+# e-SAJ TJSP: usuário e senha (o código de 6 dígitos, quando pedido, chega por e-mail). 09/12.
 [tjsp-esaj]
 method = "certificate_challenge"
 secrets = ["ESAJ_A1_P12|PJE_A1_P12", "ESAJ_A1_PIN|PJE_A1_PIN"]
@@ -10,40 +11,40 @@ method = "browser_totp"
 secrets = ["TJSP_1G_USERNAME", "TJSP_1G_PASSWORD", "TJSP_1G_2FA_DATA"]
 
 [tjba-1g]
-method = "password_totp"
-secrets = ["TJBA_1G_USERNAME", "TJBA_1G_PASSWORD", "TJBA_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJBA_1G_2FA_DATA"]
 
 [tjpb-1g]
-method = "password_totp"
-secrets = ["TJPB_1G_USERNAME", "TJPB_1G_PASSWORD", "TJPB_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJPB_1G_2FA_DATA"]
 
 [tjrj-1g]
-method = "password_totp"
-secrets = ["TJRJ_PJE_1G_USERNAME", "TJRJ_PJE_1G_PASSWORD", "TJRJ_PJE_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJRJ_PJE_1G_2FA_DATA"]
 
 [tjmt-1g]
-method = "password_totp"
-secrets = ["TJMT_1G_USERNAME", "TJMT_1G_PASSWORD", "TJMT_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJMT_1G_2FA_DATA"]
 
 [tjpe-1g]
-method = "password_totp"
-secrets = ["TJPE_1G_USERNAME", "TJPE_1G_PASSWORD", "TJPE_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJPE_1G_2FA_DATA"]
 
 [tjsc-1g]
-method = "browser_totp"
-secrets = ["TJSC_1G_USERNAME", "TJSC_1G_PASSWORD", "TJSC_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJSC_1G_2FA_DATA"]
 
 [tjsc-2g]
-method = "browser_totp"
-secrets = ["TJSC_2G_USERNAME", "TJSC_2G_PASSWORD", "TJSC_2G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJSC_2G_2FA_DATA"]
 
 [tjrs-1g]
-method = "browser_totp"
-secrets = ["TJRS_1G_USERNAME", "TJRS_1G_PASSWORD", "TJRS_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJRS_1G_2FA_DATA"]
 
 [trf3-1g]
-method = "password_totp"
-secrets = ["PJE_TRF3_1G_USERNAME", "PJE_TRF3_1G_PASSWORD", "PJE_TRF3_1G_2FA_DATA"]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "PJE_TRF3_1G_2FA_DATA"]
 
 # Projudi TJAM: CPF + senha, sem 2FA (validado em 16/11). O registro diz "password", que não é método de cliente: password_totp sem segredo de 2FA.
 [tjam-1g]
@@ -53,6 +54,37 @@ secrets = ["TJAM_1G_USERNAME|TJAM_PROJUDI_USERNAME", "TJAM_1G_PASSWORD|TJAM_PROJ
 [tjam-esaj]
 method = "password_totp"
 secrets = ["TJAM_ESAJ_USERNAME", "TJAM_ESAJ_PASSWORD"]
+
+# 09/12: portais da lista de 02/11 que faltavam no perfil (o sistema já os tem).
+[tjba-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJBA_2G_2FA_DATA"]
+
+[tjmg-pje-1g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJMG_PJE_1G_2FA_DATA"]
+
+# PJe TJMG 2º grau = Turmas Recursais (pjerecursal); valores de TJMG_PJE_2G_* copiados para TJMG_PJE_TR_*.
+[tjmg-pje-tr]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJMG_PJE_TR_2FA_DATA"]
+
+[trt2-1g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRT2_1G_2FA_DATA"]
+
+[trt2-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TRT2_2G_2FA_DATA"]
+
+[tjrs-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJRS_2G_2FA_DATA"]
+
+# Eproc TJBA: conta "Eproc/TJBA" no QR 2 de 2; usuário e senha do Eproc TJSP (a confirmar).
+[tjba-eproc-1g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJBA_EPROC_1G_2FA_DATA"]
 
 [env]
 secrets = ["JURIDIQ_EMAIL", "JURIDIQ_PASSWORD"]
