@@ -1,0 +1,581 @@
+{
+ "portal": "trf5-tru",
+ "source": "Leitura autenticada da autuação do Tribunal e da TRU do TRF5 e das seis abas na classe Produção Antecipada de Provas em 2026-12-10.",
+ "estado_da_escrita": "validada",
+ "somente_evidenciados": true,
+ "controls": [
+  {
+   "screen": "parte:ativo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "Tipo da parte",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "REQUERENTE",
+    "TERCEIRO INTERESSADO"
+   ]
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "isOrgaoPublico1SelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "preCadastroPessoaFisica_nomePJ",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "assuntoCompleto",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "codAssuntoTrf",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:form",
+   "control": "areaDireitoCombo",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 24,
+   "options": [
+    "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO",
+    "DIREITO À EDUCAÇÃO",
+    "DIREITO AMBIENTAL",
+    "DIREITO ASSISTENCIAL",
+    "DIREITO CIVIL > COISAS",
+    "DIREITO CIVIL > EMPRESAS",
+    "DIREITO CIVIL > FAMÍLIA",
+    "DIREITO CIVIL > FATOS JURÍDICOS",
+    "DIREITO CIVIL > OBRIGAÇÕES",
+    "DIREITO CIVIL > PESSOAS JURÍDICAS",
+    "DIREITO CIVIL > PESSOAS NATURAIS",
+    "DIREITO CIVIL > RESPONSABILIDADE CIVIL",
+    "DIREITO DA CRIANÇA E DO ADOLESCENTE",
+    "DIREITO DA SAÚDE",
+    "DIREITO DO CONSUMIDOR",
+    "DIREITO ELEITORAL",
+    "DIREITO INTERNACIONAL",
+    "DIREITO MARÍTIMO",
+    "DIREITO PENAL",
+    "DIREITO PREVIDENCIÁRIO",
+    "DIREITO PROCESSUAL CIVIL E DO TRABALHO",
+    "DIREITO PROCESSUAL PENAL",
+    "DIREITO TRIBUTÁRIO",
+    "QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO"
+   ]
+  },
+  {
+   "screen": "tab:form",
+   "control": "classeJudicialCombo",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 41
+  },
+  {
+   "screen": "tab:form",
+   "control": "jurisdicaoCombo",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 2,
+   "options": [
+    "TRF5",
+    "TRU"
+   ]
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "comboConflitoCompetencia",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 14,
+   "options": [
+    "TRF - RESIDUAL - CONSUMIDOR - Seção Especialização",
+    "TRF - RESIDUAL - SAÚDE - Seção Especialização",
+    "TRF - RESIDUAL - Seção Especialização",
+    "TRF - RESIDUAL - SEQUESTRO INTERNACIONAL DE CRIANÇAS - Seção Especialização",
+    "TRF - RESIDUAL - SISTEMA FINANCEIRO DE HABITAÇÃO - Seção Especialização",
+    "TRF - TRIBUTÁRIO - Seção Especialização",
+    "TRF - ADMINISTRATIVO - IMPROBIDADE - Seção Especialização",
+    "TRF - ADMINISTRATIVO - Seção Especialização",
+    "TRF - ADUANEIRO - Seção Especialização",
+    "TRF - ASSISTENCIAL - Seção Especialização",
+    "TRF - ADMINISTRATIVO/RESIDUAL - DESAPROPRIAÇÃO E AGRÁRIO - Seção Especialização",
+    "TRF - EXECUÇÃO FISCAL - Seção Especialização",
+    "TRF - PREVIDENCIÁRIO - Seção Especialização",
+    "TRF - RESIDUAL - AMBIENTAL - Seção Especialização"
+   ]
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescricaoMotivoDoc",
+   "kind": "textarea",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescrMotivoExclu",
+   "kind": "textarea",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "cbTD",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 141
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "file",
+   "kind": "file",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipDesc",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipNro",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "raTipoDocPrincipal",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "sigDPCB",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "justicaGratuitaSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "prioridadeProcesso",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 9,
+   "options": [
+    "Doença terminal",
+    "Juízo 100% Digital",
+    "Pessoa com deficiência",
+    "Pessoa com transtorno do espectro autista",
+    "Pessoa em situação de rua",
+    "Pessoa idosa (60+)",
+    "Pessoa idosa (80+)",
+    "Quilombola",
+    "Ré(éu) presa(o)"
+   ]
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "selectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "tutelaLiminarSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "valorCausa",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "nomeInput",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "pesquisarNomeParteSelect",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  }
+ ],
+ "exemplo_classificacao": [
+  "DIREITO DO CONSUMIDOR",
+  "TRF5"
+ ],
+ "opcoes": {
+  "capturadas_em": "2026-12-10",
+  "jurisdicoes_por_materia": {
+   "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO À EDUCAÇÃO": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO AMBIENTAL": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO ASSISTENCIAL": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO CIVIL > COISAS": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO CIVIL > EMPRESAS": {
+    "TRF5": null
+   },
+   "DIREITO CIVIL > FAMÍLIA": {
+    "TRF5": null
+   },
+   "DIREITO CIVIL > FATOS JURÍDICOS": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO CIVIL > OBRIGAÇÕES": {
+    "TRF5": 0,
+    "TRU": 1
+   },
+   "DIREITO CIVIL > PESSOAS JURÍDICAS": {
+    "TRF5": null
+   },
+   "DIREITO CIVIL > PESSOAS NATURAIS": {
+    "TRF5": null
+   },
+   "DIREITO CIVIL > RESPONSABILIDADE CIVIL": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO DA CRIANÇA E DO ADOLESCENTE": {
+    "TRF5": null
+   },
+   "DIREITO DA SAÚDE": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO DO CONSUMIDOR": {
+    "TRF5": 0,
+    "TRU": 1
+   },
+   "DIREITO ELEITORAL": {
+    "TRF5": null
+   },
+   "DIREITO INTERNACIONAL": {
+    "TRF5": null
+   },
+   "DIREITO MARÍTIMO": {
+    "TRF5": null
+   },
+   "DIREITO PENAL": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO PREVIDENCIÁRIO": {
+    "TRF5": 0,
+    "TRU": 1
+   },
+   "DIREITO PROCESSUAL CIVIL E DO TRABALHO": {
+    "TRF5": 0,
+    "TRU": 1
+   },
+   "DIREITO PROCESSUAL PENAL": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "DIREITO TRIBUTÁRIO": {
+    "TRF5": null,
+    "TRU": null
+   },
+   "QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO": {
+    "TRF5": null,
+    "TRU": null
+   }
+  },
+  "listas_de_classes": [
+   [
+    "AÇÃO PENAL - PROCEDIMENTO ORDINÁRIO (283)",
+    "AÇÃO POPULAR (66)",
+    "AÇÃO RESCISÓRIA (47)",
+    "ACORDO DE NÃO PERSECUÇÃO CÍVEL (15167)",
+    "AGRAVO DE INSTRUMENTO (202)",
+    "AUTO DE PRISÃO EM FLAGRANTE (280)",
+    "CAUTELAR INOMINADA CRIMINAL (11955)",
+    "COMUNICADO DE MANDADO DE PRISÃO (12121)",
+    "CRIMES AMBIENTAIS (293)",
+    "CUMPRIMENTO DE SENTENÇA DE AÇÕES COLETIVAS (15160)",
+    "CUMPRIMENTO PROVISÓRIO DE SENTENÇA DE AÇÕES COLETIVAS (15161)",
+    "EMBARGOS DE TERCEIRO CRIMINAL (327)",
+    "EXCEÇÃO DA VERDADE (324)",
+    "HABEAS CORPUS CRIMINAL (307)",
+    "HABEAS DATA CRIMINAL (14701)",
+    "INCIDENTE DE IMPEDIMENTO CÍVEL (12080)",
+    "INCIDENTE DE SUSPEIÇÃO CÍVEL (12081)",
+    "INCIDENTES (215)",
+    "INQUÉRITO POLICIAL (279)",
+    "INVESTIGAÇÃO CONTRA MAGISTRADO (1731)",
+    "LIBERDADE PROVISÓRIA COM OU SEM FIANÇA (305)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "MANDADO DE SEGURANÇA CRIMINAL (1710)",
+    "NOTIFICAÇÃO PARA EXPLICAÇÕES (275)",
+    "PEDIDO DE BUSCA E APREENSÃO CRIMINAL (309)",
+    "PEDIDO DE EFEITO SUSPENSIVO À APELAÇÃO (12357)",
+    "PEDIDO DE PRISÃO PREVENTIVA (313)",
+    "PEDIDO DE PRISÃO TEMPORÁRIA (314)",
+    "PEDIDO DE QUEBRA DE SIGILO DE DADOS E/OU TELEFÔNICO (310)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "PROCEDIMENTO INVESTIGATÓRIO CRIMINAL (PIC-MP) (1733)",
+    "PRODUÇÃO ANTECIPADA DE PROVAS (15620)",
+    "PRODUÇÃO ANTECIPADA DE PROVAS CRIMINAL (11793)",
+    "RECLAMAÇÃO (12375)",
+    "REPRESENTAÇÃO CRIMINAL/NOTÍCIA DE CRIME (272)",
+    "RESTITUIÇÃO DE COISAS APREENDIDAS (326)",
+    "REVISÃO CRIMINAL (12394)",
+    "SEQÜESTRO (329)",
+    "TERMO CIRCUNSTANCIADO (278)",
+    "TUTELA ANTECIPADA ANTECEDENTE (12135)",
+    "TUTELA CAUTELAR ANTECEDENTE (12134)"
+   ],
+   [
+    "AGRAVO DE INSTRUMENTO EM RECURSO EXTRAORDINÁRIO (204)",
+    "INCIDENTE DE IMPEDIMENTO CÍVEL (12080)",
+    "INCIDENTE DE SUSPEIÇÃO CÍVEL (12081)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "RECLAMAÇÃO (12375)",
+    "TUTELA ANTECIPADA ANTECEDENTE (12135)",
+    "TUTELA CAUTELAR ANTECEDENTE (12134)"
+   ]
+  ],
+  "tipos_de_documento": [
+   "Acórdão",
+   "Acordo de Não-Persecução Penal",
+   "Adesivo",
+   "Agravo de Instrumento",
+   "Agravo em Pedido de Uniformização de Interpretação de Lei Federal",
+   "Agravo em Recurso Especial",
+   "Agravo em Recurso Extraordinário",
+   "Agravo em Recurso Ordinário",
+   "Agravo Inominado ou Legal",
+   "Agravo Interno",
+   "Agravo Regimental",
+   "Agravo Retido",
+   "Alegações Finais",
+   "Alvará",
+   "Apelação",
+   "Apelação",
+   "Apostila",
+   "Auto de Arrematação",
+   "Auto de Avaliação",
+   "Auto de Depósito",
+   "Auto de Penhora",
+   "Autor/Recorrente",
+   "Carta Arbitral",
+   "Carta de Concessão",
+   "Carta de Indeferimento",
+   "Carta de Ordem",
+   "Carta de Preposto",
+   "Carta (Outras)",
+   "Carta Precatória",
+   "Certidão de Antecedentes Penais",
+   "Certidão de Dívida Ativa",
+   "Certidão de Objeto e Pé",
+   "Certidão de Protesto",
+   "Ciência",
+   "Contestação",
+   "Contestação",
+   "Contrarrazões",
+   "Contrarrazões ao Incidente de Uniformização Nacional",
+   "Contrarrazões ao Incidente de Uniformização Regional",
+   "Contrarrazões ao IUSTJ",
+   "Contrarrazões ao Recurso Especial",
+   "Contrarrazões ao Recurso Extraordinário",
+   "Contrarrazões ao Recurso Inominado",
+   "Contrarrazões da Apelação",
+   "Cota (Outras)",
+   "Custas",
+   "Custas Judiciais",
+   "Diligência",
+   "Dissidência Partidária",
+   "Documento Comprobatório",
+   "Documento de Comprovação",
+   "Documento de Identificação",
+   "Documentos Diversos",
+   "Edital",
+   "E-mail",
+   "Embargos à Ação Monitória",
+   "Embargos de Declaração",
+   "Embargos Infringentes",
+   "Emenda à Inicial",
+   "Exceção de Pré-Executividade",
+   "Exceção de Pré-Executividade",
+   "Execução / Cumprimento de Sentença",
+   "Execução/Cumprimento de Sentença",
+   "Guia de Depósito Judicial",
+   "Guia de Recolhimento Definitiva",
+   "Guia de Recolhimento Provisória",
+   "Impugnação",
+   "Impugnação ao Cumprimento de Sentença",
+   "Impugnação aos Embargos",
+   "Incidente de Uniformização de Jurisprudência",
+   "Informações Prestadas",
+   "Instrumento de Procuração",
+   "Laudo de Perícia - Não Sigiloso",
+   "Laudo de Perícia - Sigiloso",
+   "Laudo Médico",
+   "Laudo Pericial",
+   "Manifestação",
+   "Memorando",
+   "Memoriais",
+   "Nomeação de Bens à Penhora",
+   "Notificação",
+   "Outras peças",
+   "Outros Documentos",
+   "Parecer Técnico",
+   "Pedido de Arquivamento",
+   "Pedido de Citação por Edital",
+   "Pedido de Desarquivamento",
+   "Pedido de Desbloqueio Penhora Online/Sisbajud",
+   "Pedido de Desconsideração da Personalidade Jurídica",
+   "Pedido de Dilação de Prazo",
+   "Pedido de Expedição de Ofício",
+   "Pedido de Extinção do Processo",
+   "Pedido de Habilitação",
+   "Pedido de Inclusão de Responsável Tributário",
+   "Pedido de Penhora",
+   "Pedido de Sobrestamento de Recurso Repetitivo",
+   "Pedido de Sustentação Oral",
+   "Pedido de uniformização de interpretação de lei federal - Nacional",
+   "Pedido de uniformização de interpretação de lei federal - Regional",
+   "Pedido de Uniformização (TNU)",
+   "Pedido de Uniformização (TRU)",
+   "Petição de Habilitação",
+   "Petição inicial",
+   "Petição Inicial",
+   "Petição (Outras)",
+   "Planilha de Cálculo",
+   "Planilha (outros)",
+   "Prestação de Contas",
+   "Processo Administrativo",
+   "Procuração",
+   "Procuração/Habilitação",
+   "Queixa",
+   "Razões",
+   "Reconvenção",
+   "Recurso Adesivo",
+   "Recurso em Sentido Estrito",
+   "Recurso Especial",
+   "Recurso Extraordinário",
+   "Recurso Inominado",
+   "Recurso Ordinário",
+   "Recurso Ordinário",
+   "Relatório de Acompanhamento \u0096 LA",
+   "Relatório de Acompanhamento \u0096 LA \u0096 PSC",
+   "Relatório de Acompanhamento - PSC",
+   "Renúncia de Mandato",
+   "Réplica",
+   "Requerimento (Outros)",
+   "Resolução",
+   "Resposta à Acusação",
+   "Resposta a Recurso",
+   "Réu/Recorrido",
+   "Substabelecimento",
+   "Substabelecimento do Autor/Recorrente",
+   "Substabelecimento do Autor/Recorrente com Reserva",
+   "Substabelecimento do Autor/Recorrente sem Reserva",
+   "Substabelecimento do Réu/Recorrido",
+   "Substabelecimento do Réu/Recorrido com Reserva",
+   "Substabelecimento do Réu/Recorrido sem Reserva",
+   "Telegrama",
+   "Termo de Acordo",
+   "Título Judicial"
+  ],
+  "prioridades": [
+   "Doença terminal",
+   "Juízo 100% Digital",
+   "Pessoa com deficiência",
+   "Pessoa com transtorno do espectro autista",
+   "Pessoa em situação de rua",
+   "Pessoa idosa (60+)",
+   "Pessoa idosa (80+)",
+   "Quilombola",
+   "Ré(éu) presa(o)"
+  ]
+ },
+ "observacoes": [
+  "O portal do Tribunal em segundo grau e da TRU oferece as jurisdições TRF5 e TRU.",
+  "A captura cobre as jurisdições das 24 matérias e uma amostra de classes por matéria e jurisdição. Use a consulta ao vivo para as demais combinações.",
+  "Na classe Produção Antecipada de Provas (15620), a busca ofereceu Abatimento proporcional do preço (7769) como assunto principal. O polo ativo ofereceu REQUERENTE e TERCEIRO INTERESSADO.",
+  "A conferência independente confirmou a classificação, o assunto principal, a parte ativa, as características e os hashes dos dois PDFs. Após Remover, o rascunho deixou a lista de Não Protocolados e o link direto retornou a página de erro do PJe.",
+  "O seletor da petição principal oferece Petição inicial e Petição Inicial. Na classe testada, a grade registrou Petição inicial. Use essa grafia completa para reproduzir o preparo conferido."
+ ],
+ "notas_dos_campos": {
+  "documento.descricao": "Na validação, o anexo manteve como descrição o nome do arquivo sem `.pdf`."
+ }
+}

@@ -127,14 +127,18 @@ def _fold_label(label: str) -> str:
 
 
 def label_matches(options: Sequence[str], label: str) -> list[int]:
-    """Indexes of exact matches, or of delimited excerpts when no exact match exists."""
+    """Indexes of exact matches, or of delimited excerpts when no exact match exists.
+
+    If several labels normalize to the same text, use the spelling the caller copied from the portal.
+    """
     target = _fold_label(label)
     if not target:
         return []
     normalized = [_fold_label(option) for option in options]
     exact = [index for index, option in enumerate(normalized) if option == target]
     if exact:
-        return exact
+        literal = [index for index in exact if options[index] == label]
+        return literal if len(literal) == 1 else exact
     pattern = re.compile(rf"(?<!\w){re.escape(target)}(?!\w)")
     return [index for index, option in enumerate(normalized) if pattern.search(option)]
 

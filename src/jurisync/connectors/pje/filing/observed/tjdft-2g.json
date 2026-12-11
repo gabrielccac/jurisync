@@ -1,0 +1,670 @@
+{
+ "portal": "tjdft-2g",
+ "source": "Leitura autenticada da autuação e das seis abas na classe MANDADO DE SEGURANÇA CÍVEL (120) em 2026-12-10.",
+ "estado_da_escrita": "validada",
+ "somente_evidenciados": true,
+ "controls": [
+  {
+   "screen": "parte:ativo:open",
+   "control": "j_id",
+   "kind": "select",
+   "label": "Tipo da parte",
+   "required": false,
+   "optionCount": 1,
+   "options": [
+    "IMPETRANTE"
+   ]
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:tipoF",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoParte",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:ativo:tipoParte",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "",
+   "required": true
+  },
+  {
+   "screen": "parte:ativo:tipoParte",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoParte",
+   "control": "isBrasileiroSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoParte",
+   "control": "isPessoaNaoIndividualizada",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "parte:passivo:tipoParte",
+   "control": "preCadastroPessoaFisica_nrCPF",
+   "kind": "text",
+   "label": "",
+   "required": true
+  },
+  {
+   "screen": "parte:passivo:tipoParte",
+   "control": "tipoPessoa",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "assuntoCompleto",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:assunto",
+   "control": "codAssuntoTrf",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:form",
+   "control": "areaDireitoCombo",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 33,
+   "options": [
+    "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO",
+    "DIREITO AMBIENTAL",
+    "DIREITO ASSISTENCIAL",
+    "DIREITO CIVIL",
+    "DIREITO CIVIL > COISAS",
+    "DIREITO CIVIL > EMPRESAS",
+    "DIREITO CIVIL > FAMíLIA",
+    "DIREITO CIVIL > FATOS JURíDICOS",
+    "DIREITO CIVIL > OBRIGAçõES",
+    "DIREITO CIVIL > PESSOAS JURíDICAS",
+    "DIREITO CIVIL > PESSOAS NATURAIS",
+    "DIREITO CIVIL > RESPONSABILIDADE CIVIL",
+    "DIREITO CIVIL > SUCESSõES",
+    "DIREITO DA CRIANÇA E DO ADOLESCENTE",
+    "DIREITO DA SAÚDE",
+    "DIREITO DO CONSUMIDOR",
+    "DIREITO DO CONSUMIDOR > CONTRATOS DE CONSUMO",
+    "DIREITO DO CONSUMIDOR > CONTRATOS DE CONSUMO > BANCáRIOS",
+    "DIREITO DO TRABALHO",
+    "DIREITO ELEITORAL",
+    "DIREITO ELEITORAL E PROCESSO ELEITORAL DO STF",
+    "DIREITO INTERNACIONAL",
+    "DIREITO MARÍTIMO",
+    "DIREITO PENAL",
+    "DIREITO PENAL MILITAR",
+    "DIREITO PREVIDENCIÁRIO",
+    "DIREITO PROCESSUAL CIVIL E DO TRABALHO",
+    "DIREITO PROCESSUAL PENAL",
+    "DIREITO PROCESSUAL PENAL MILITAR",
+    "DIREITO TRIBUTÁRIO",
+    "DIREITO À EDUCAÇÃO",
+    "QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO",
+    "REGISTROS PÚBLICOS"
+   ]
+  },
+  {
+   "screen": "tab:form",
+   "control": "classeJudicialCombo",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 18,
+   "options": [
+    "AGRAVO DE INSTRUMENTO (202)",
+    "AÇÃO RESCISÓRIA (47)",
+    "CONFLITO DE COMPETÊNCIA CÍVEL (221)",
+    "CONFLITO DE JURISDIÇÃO (325)",
+    "EXCEÇÃO DE SUSPEIÇÃO (318)",
+    "HABEAS CORPUS CRIMINAL (307)",
+    "HABEAS CORPUS CÍVEL (1269)",
+    "INCIDENTE DE SUSPEIÇÃO CÍVEL (12081)",
+    "MANDADO DE SEGURANÇA CRIMINAL (1710)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "PEDIDO DE UNIFORMIZAÇÃO DE INTERPRETAÇÃO DE LEI CÍVEL (457)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "PETIÇÃO CÍVEL (241)",
+    "RECLAMAÇÃO (12375)",
+    "RECLAMAÇÃO CRIMINAL (12122)",
+    "RECURSO DE MEDIDA CAUTELAR CÍVEL (1271)",
+    "RESTAURAÇÃO DE AUTOS (46)",
+    "REVISÃO CRIMINAL (12394)"
+   ]
+  },
+  {
+   "screen": "tab:form",
+   "control": "jurisdicaoCombo",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 2,
+   "options": [
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal",
+    "TJDFT - 2° GRAU"
+   ]
+  },
+  {
+   "screen": "tab:form",
+   "control": "processoReferenciaInput",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "comboConflitoCompetencia",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 2,
+   "options": [
+    "Turma Recursal Civel",
+    "Turma Recursal Reunida"
+   ]
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescrMotivoExclu",
+   "kind": "textarea",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:informativo",
+   "control": "idDescricaoMotivoDoc",
+   "kind": "textarea",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "cbTD",
+   "kind": "select",
+   "label": "",
+   "required": true,
+   "optionCount": 88
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "file",
+   "kind": "file",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipDesc",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "ipNro",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "raTipoDocPrincipal",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:novoAnexo",
+   "control": "sigDPCB",
+   "kind": "checkbox",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "justicaGratuitaSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "prioridadeProcesso",
+   "kind": "select",
+   "label": "",
+   "required": false,
+   "optionCount": 36
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "selectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "tutelaLiminarSelectOneRadio",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:processoPrioridadeProcesso",
+   "control": "valorCausa",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "nomeInput",
+   "kind": "text",
+   "label": "",
+   "required": false
+  },
+  {
+   "screen": "tab:tabPartes",
+   "control": "pesquisarNomeParteSelect",
+   "kind": "radio",
+   "label": "",
+   "required": false
+  }
+ ],
+ "exemplo_classificacao": [
+  "DIREITO DO CONSUMIDOR",
+  "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal"
+ ],
+ "opcoes": {
+  "capturadas_em": "2026-12-10",
+  "jurisdicoes_por_materia": {
+   "DIREITO ADMINISTRATIVO E OUTRAS MATÉRIAS DE DIREITO PÚBLICO": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO AMBIENTAL": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO ASSISTENCIAL": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > COISAS": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > EMPRESAS": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > FAMíLIA": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > FATOS JURíDICOS": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > OBRIGAçõES": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > PESSOAS JURíDICAS": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > PESSOAS NATURAIS": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > RESPONSABILIDADE CIVIL": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO CIVIL > SUCESSõES": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO DA CRIANÇA E DO ADOLESCENTE": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO DA SAÚDE": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO DO CONSUMIDOR": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": 0,
+    "TJDFT - 2° GRAU": 1
+   },
+   "DIREITO DO CONSUMIDOR > CONTRATOS DE CONSUMO": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO DO CONSUMIDOR > CONTRATOS DE CONSUMO > BANCáRIOS": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO DO TRABALHO": {
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO ELEITORAL": {
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO ELEITORAL E PROCESSO ELEITORAL DO STF": {
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO INTERNACIONAL": {
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO MARÍTIMO": {
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO PENAL": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO PENAL MILITAR": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO PREVIDENCIÁRIO": {
+    "TJDFT - 2° GRAU": 1
+   },
+   "DIREITO PROCESSUAL CIVIL E DO TRABALHO": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": 0,
+    "TJDFT - 2° GRAU": 1
+   },
+   "DIREITO PROCESSUAL PENAL": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO PROCESSUAL PENAL MILITAR": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO TRIBUTÁRIO": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "DIREITO À EDUCAÇÃO": {
+    "TJDFT - 2° GRAU": null
+   },
+   "QUESTÕES DE ALTA COMPLEXIDADE, GRANDE IMPACTO E REPERCUSSÃO": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   },
+   "REGISTROS PÚBLICOS": {
+    "Brasília - Fórum Des. José Júlio Leal Fagundes - Turma Recursal": null,
+    "TJDFT - 2° GRAU": null
+   }
+  },
+  "listas_de_classes": [
+   [
+    "AGRAVO DE INSTRUMENTO (202)",
+    "AÇÃO RESCISÓRIA (47)",
+    "CONFLITO DE COMPETÊNCIA CÍVEL (221)",
+    "CONFLITO DE JURISDIÇÃO (325)",
+    "EXCEÇÃO DE SUSPEIÇÃO (318)",
+    "HABEAS CORPUS CRIMINAL (307)",
+    "HABEAS CORPUS CÍVEL (1269)",
+    "INCIDENTE DE SUSPEIÇÃO CÍVEL (12081)",
+    "MANDADO DE SEGURANÇA CRIMINAL (1710)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "PEDIDO DE UNIFORMIZAÇÃO DE INTERPRETAÇÃO DE LEI CÍVEL (457)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "PETIÇÃO CÍVEL (241)",
+    "RECLAMAÇÃO (12375)",
+    "RECLAMAÇÃO CRIMINAL (12122)",
+    "RECURSO DE MEDIDA CAUTELAR CÍVEL (1271)",
+    "RESTAURAÇÃO DE AUTOS (46)",
+    "REVISÃO CRIMINAL (12394)"
+   ],
+   [
+    "AGRAVO DE EXECUÇÃO PENAL (413)",
+    "AGRAVO DE INSTRUMENTO (202)",
+    "ARGUIÇÃO DE DESCUMPRIMENTO DE PRECEITO FUNDAMENTAL PREVISTO EM CONSTITUIÇÃO ESTADUAL (15543)",
+    "AÇÃO CIVIL PÚBLICA CÍVEL (65)",
+    "AÇÃO DECLARATÓRIA DE CONSTITUCIONALIDADE (1296)",
+    "AÇÃO DIRETA DE INCONSTITUCIONALIDADE (95)",
+    "AÇÃO PENAL - PROCEDIMENTO ORDINÁRIO (283)",
+    "AÇÃO POPULAR (66)",
+    "AÇÃO RESCISÓRIA (47)",
+    "CARTA TESTEMUNHÁVEL (418)",
+    "CAUTELAR INOMINADA CRIMINAL (11955)",
+    "CONFLITO DE COMPETÊNCIA CÍVEL (221)",
+    "CONFLITO DE JURISDIÇÃO (325)",
+    "CORREIÇÃO PARCIAL CÍVEL (10942)",
+    "CUMPRIMENTO DE SENTENÇA (156)",
+    "CUMPRIMENTO PROVISÓRIO DE DECISÃO (10980)",
+    "CUMPRIMENTO PROVISÓRIO DE SENTENÇA (157)",
+    "DESAFORAMENTO DE JULGAMENTO (432)",
+    "DISSÍDIO COLETIVO DE GREVE (988)",
+    "EMBARGOS DE TERCEIRO CÍVEL (37)",
+    "EXCEÇÃO DE SUSPEIÇÃO (318)",
+    "HABEAS CORPUS CRIMINAL (307)",
+    "HABEAS CORPUS CÍVEL (1269)",
+    "HABEAS DATA CÍVEL (110)",
+    "INCIDENTE DE ARGUIÇÃO DE INCONSTITUCIONALIDADE CÍVEL (216)",
+    "INCIDENTE DE ASSUNÇÃO DE COMPETÊNCIA (12087)",
+    "INCIDENTE DE IMPEDIMENTO CÍVEL (12080)",
+    "INCIDENTE DE RESOLUÇÃO DE DEMANDAS REPETITIVAS (12085)",
+    "INCIDENTE DE SUSPEIÇÃO CÍVEL (12081)",
+    "INQUÉRITO POLICIAL (279)",
+    "LIQUIDAÇÃO DE SENTENÇA PELO PROCEDIMENTO COMUM (152)",
+    "MANDADO DE INJUNÇÃO (118)",
+    "MANDADO DE SEGURANÇA COLETIVO (119)",
+    "MANDADO DE SEGURANÇA CRIMINAL (1710)",
+    "MANDADO DE SEGURANÇA CÍVEL (120)",
+    "MEDIDAS DE PROTEÇÃO - CRIANÇA E ADOLESCENTE (LEI 13.431) CRIMINAIS (14734)",
+    "MEDIDAS DE PROTEÇÃO À PESSOA IDOSA - CRIMINAL (10967)",
+    "MEDIDAS INVESTIGATÓRIAS SOBRE ORGANIZAÇÕES CRIMINOSAS (311)",
+    "MEDIDAS PROTETIVAS DE URGÊNCIA (LEI MARIA DA PENHA) - INFRACIONAL (12423)",
+    "PEDIDO DE BUSCA E APREENSÃO CRIMINAL (309)",
+    "PEDIDO DE EFEITO SUSPENSIVO À APELAÇÃO (12357)",
+    "PEDIDO DE PRISÃO PREVENTIVA (313)",
+    "PEDIDO DE PRISÃO TEMPORÁRIA (314)",
+    "PEDIDO DE QUEBRA DE SIGILO DE DADOS E/OU TELEFÔNICO (310)",
+    "PEDIDO DE UNIFORMIZAÇÃO DE INTERPRETAÇÃO DE LEI CÍVEL (457)",
+    "PETIÇÃO CRIMINAL (1727)",
+    "PETIÇÃO CÍVEL (241)",
+    "PROCEDIMENTO COMUM CÍVEL (7)",
+    "PROCEDIMENTO INVESTIGATÓRIO CRIMINAL (PIC-MP) (1733)",
+    "PROCESSO DE CONHECIMENTO (1106)",
+    "PRODUÇÃO ANTECIPADA DE PROVAS (15620)",
+    "RECLAMAÇÃO (12375)",
+    "RECLAMAÇÃO CRIMINAL (12122)",
+    "RECURSO DE MEDIDA CAUTELAR CÍVEL (1271)",
+    "REPRESENTAÇÃO P/ DECLARAÇÃO DE INDIGNIDADE/INCOMPATIBILIDADE (11035)",
+    "REPRESENTAÇÃO P/ PERDA DA GRADUAÇÃO (11036)",
+    "RESTAURAÇÃO DE AUTOS (46)",
+    "RESTITUIÇÃO DE COISAS APREENDIDAS (326)",
+    "REVISÃO CRIMINAL (12394)",
+    "SUSPENSÃO DE SEGURANÇA CÍVEL (11556)",
+    "TUTELA ANTECIPADA ANTECEDENTE (12135)",
+    "TUTELA CAUTELAR ANTECEDENTE (12134)"
+   ]
+  ],
+  "tipos_de_documento": [
+   "Acordo Extrajudicial",
+   "Acordo Resp. Parentais",
+   "Acordo de Divórcio",
+   "Acordo de Não-Persecução Penal",
+   "Agravo",
+   "Agravo Interno",
+   "Alegações Finais",
+   "Apelação",
+   "Certidão de Cumprimento de Mandado de Recaptura",
+   "Certidão de Cumprimento de Mandado de Recaptura - Internação",
+   "Certidão de Cumprimento de Mandado de Recaptura - Prisão",
+   "Certidão de Deportação/Expulsão/Extradição",
+   "Certidão de Traslado",
+   "Comprovante",
+   "Comprovante Cadastro de Advogado",
+   "Comprovante de Pagamento de Custas",
+   "Comunicação de Interposição de Agravo",
+   "Contestação",
+   "Contrarrazões",
+   "Contrato",
+   "Contrato - sigiloso",
+   "Cálculo",
+   "Declaração de Hipossuficiência",
+   "Defesa Prévia",
+   "Documento Inconsistência Advogado",
+   "Embargos de Declaração",
+   "Emenda à Inicial",
+   "Escritura Pública",
+   "Especificação de Provas",
+   "Exceção de Pré-Executividade",
+   "Execução / Cumprimento de Sentença",
+   "Guia de Internação",
+   "Guia de Internação Definitiva",
+   "Guia de Internação Provisória",
+   "Impugnação",
+   "Impugnação aos Embargos",
+   "Informação de Revogação",
+   "Informação de Revogação Parcial",
+   "Informação de Revogação Parcial de Acompanhamento das Medidas Diversas da Prisão",
+   "Informação de Revogação Parcial de Mandado de Monitoramento Eletrônico",
+   "Informação de Revogação Total",
+   "Informação de Revogação Total de Acompanhamento das Medidas Diversas da Prisão",
+   "Laudo - sigiloso",
+   "Laudo pericial - sigiloso",
+   "Mandado de Internação Definitiva",
+   "Mandado de Internação Provisória",
+   "Mandado de Prisão Cumprido",
+   "Manifestações",
+   "Memorando",
+   "Memoriais",
+   "Ofício Requisitório",
+   "Oitiva - sigilosa",
+   "Oitiva de Testemunha - sigilosa",
+   "PROCEDIMENTO Investigatório",
+   "Pedido de Medida Cautelar",
+   "Pedido de Sustentação Oral",
+   "Pedido de habilitação nos autos",
+   "Pedido de remição",
+   "Petição",
+   "Petição (3º Interessado)",
+   "Petição - sigilosa",
+   "Petição Inicial",
+   "Petição Interlocutória",
+   "Plano Individual de Atendimento - Infracional",
+   "Plano Individual de Atendimento - Proteção",
+   "Procedimento Criminal",
+   "Protocolo (Outros)",
+   "Qualificação da parte - sigilosa",
+   "RELATÓRIO",
+   "Razões Finais",
+   "Razões de Apelação Criminal",
+   "Razões do Recurso em Sentido Estrito",
+   "Reclamação",
+   "Reconvenção",
+   "Recurso Adesivo",
+   "Recurso Especial",
+   "Recurso Extraordinário",
+   "Recurso Inominado",
+   "Recurso Ordinário",
+   "Recurso em Sentido Estrito",
+   "Relatório de Acompanhamento Técnico - RAT",
+   "Renúncia de Mandato",
+   "Representação pela Prisão",
+   "Representação por Medida Diversa da Prisão",
+   "Réplica",
+   "Substabelecimento",
+   "Termo de declaração da vítima - sigiloso",
+   "Vídeo - sigiloso"
+  ],
+  "prioridades": [
+   "Acolhimento institucional",
+   "Adoção",
+   "Adoção - Criança ou adolescente com deficiência",
+   "Atos de violência político-partidária",
+   "Ação de destituição do poder familiar",
+   "Crime contra criança ou adolescente",
+   "Crime hediondo",
+   "Doença laboral",
+   "Estatuto da criança e do adolescente - ECA",
+   "Habilitação para adoção",
+   "Idoso",
+   "Idoso maior de 80 anos",
+   "Internação provisória",
+   "Medida cautelar",
+   "Meta 10 Promover os Direitos Criança e Adolescente",
+   "Meta 2 - Julgar processos mais antigos",
+   "Meta 2 - Julgar processos mais antigos >= 14 anos",
+   "Meta 4 - Julgar proc contra adm.Pub improbidade",
+   "Meta 4 - Julgar proc improbidade",
+   "Meta 6 - Julgar 50% ações ambientais Dist. Dez 24",
+   "Meta 8 - Julgar os processos rel. ao feminicídio",
+   "Meta 8 - Julgar processos Viol. D. e Feminicídio",
+   "Monitoramento eletrônico",
+   "Pessoa com Transtorno do Espectro Autista (TEA)",
+   "Pessoa com câncer",
+   "Pessoa com deficiência",
+   "Pessoa com transtorno mental",
+   "Pessoa em situação de rua",
+   "Portador de doença grave",
+   "Portador de necessidade especial",
+   "Programa de proteção",
+   "Prêmio Juízo Verde - Meio ambiente",
+   "Registro Civil Tardio",
+   "Réu Preso",
+   "Violência contra a mulher",
+   "Vítima de violência doméstica e familiar - CPC"
+  ]
+ },
+ "observacoes": [
+  "A captura cobre as jurisdições das 33 matérias e uma amostra de classes por matéria e jurisdição. Use a consulta ao vivo para as demais combinações.",
+  "Na autuação testada, o PJe ofereceu Abatimento proporcional do preço (7769) como assunto principal e IMPETRANTE no polo ativo.",
+  "A conferência independente encontrou a classificação, o assunto, a parte ativa, as características e os PDFs com os tipos Petição Inicial e Comprovante.",
+  "O Mandado de Segurança Cível mostrou o campo Processo referência como opcional. O teste foi feito com o campo vazio.",
+  "Após Remover, o rascunho saiu da lista de Não Protocolados e o link direto retornou a página de erro do PJe."
+ ],
+ "notas_dos_campos": {
+  "documento.descricao": "Na validação, a descrição do anexo coincidiu com o nome do arquivo sem `.pdf`."
+ }
+}

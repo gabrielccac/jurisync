@@ -105,6 +105,35 @@ TRF5_1G = PjeFilingProfile(
     reuse_draft_view=True,
 )
 
+TRF5_TRU = PjeFilingProfile(
+    portal="trf5-tru",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=TRF5_COMBOS,
+    reuse_draft_view=True,
+)
+
+TJDFT_1G = PjeFilingProfile(
+    portal="tjdft-1g",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=TRF5_COMBOS,
+    reuse_draft_view=True,
+)
+
+TJDFT_2G = PjeFilingProfile(
+    portal="tjdft-2g",
+    max_document_bytes=10_000_000,
+    page_capacity=20,
+    supporting_description_mode="filename_stem",
+    classification_combos=TRF5_COMBOS,
+    reuse_draft_view=True,
+    reference_control="processoReferenciaInput",
+    additional_active_roles=frozenset({"impetrante"}),
+)
+
 # TRF1 1G (read-only capture, 12/2026): the same classification combos as TRF5 (area, jurisdiction and class, each
 # refreshing the next list) and a Não Protocolados page of 20 rows. The document limit and how a supporting
 # document's description is stored are TRF5's until the first live draft confirms them.
@@ -159,7 +188,9 @@ TRF1_2G = PjeFilingProfile(
 )
 
 # Access still requires the catalog's evidence of live writing.
-PROFILES: dict[str, PjeFilingProfile] = {p.portal: p for p in (TRF5_1G, TRF1_1G, TJBA_1G, TJBA_2G, TRF1_2G)}
+PROFILES: dict[str, PjeFilingProfile] = {
+    p.portal: p for p in (TRF5_1G, TRF5_TRU, TJDFT_1G, TJDFT_2G, TRF1_1G, TJBA_1G, TJBA_2G, TRF1_2G)
+}
 
 NO_PROFILE = "O preparo de rascunhos ainda não atende este portal do PJe; nada foi enviado."
 
