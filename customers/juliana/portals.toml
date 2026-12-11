@@ -166,4 +166,28 @@ secrets = ["ESAJ_A1_P12|PJE_A1_P12", "ESAJ_A1_PIN|PJE_A1_PIN"]
 # Sem conector: Eproc TJAL e Projudi TJBA. (Eproc TJSE ganhou conector em 30/11/2026, JURI-32; não configurado aqui.)
 
 [env]
+secrets = ["JURIDIQ_EMAIL", "JURIDIQ_PASSWORD"]
 set = { TJSP_1G_USER_PROFILE = "MG144366", TJSP_2G_USER_PROFILE = "MG144366", TJGO_1G_USER_PROFILE = "MG144366" }
+
+# 08/12: Projudi TJPR, TJRR e TJAM com CPF + senha enviados pela equipe; PR e RR usam as contas "Projudi" e
+# "PROJUDI TJRR" do autenticador (QR_Juliana_1).
+[tjpr-projudi-1g]
+method = "password_totp"
+secrets = ["TJPR_PROJUDI_1G_USERNAME", "TJPR_PROJUDI_1G_PASSWORD", "TJPR_PROJUDI_1G_2FA_DATA"]
+
+[tjrr-1g]
+method = "password_totp"
+secrets = ["TJRR_1G_USERNAME", "TJRR_1G_PASSWORD", "TJRR_1G_2FA_DATA"]
+
+[tjam-1g]
+method = "password_totp"
+secrets = ["TJAM_1G_USERNAME", "TJAM_1G_PASSWORD"]
+
+# 08/12: Eproc TJTO pelo A1 + conta Eproc/TJTO do autenticador (QR_Juliana_2).
+[tjto-1g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJTO_1G_2FA_DATA"]
+
+[tjto-2g]
+method = "certificate_totp"
+secrets = ["PJE_A1_P12", "PJE_A1_PIN", "TJTO_2G_2FA_DATA"]
