@@ -239,8 +239,11 @@ or is removed. Permissions default to denied. The OAuth identity owns the drafts
    reads the portal's routing selectors when needed. Use `protocolo_search_assuntos_inicial` to look up subjects.
    PJe-JT requires a jurisdiction and class. PJe JSF searches the TPU/CNJ as a reference and verifies the
    selection in the portal during preparation.
-3. Send the PDFs to `POST /artifacts` or use the office's document upload link. Call
-   `protocolo_create_inicial` with `pedido`, one artifact ID per entry in `pedido.documentos` in the same order,
+3. Call `protocolo_create_link_upload` and give the lawyer the HTTPS URL. In the browser, select or drop up to
+   10 PDFs per link and arrange them in the order of `pedido.documentos`. After the lawyer sends the files,
+   call `protocolo_get_link_upload` with `link_id` set to the returned `linkId`. When the status is `recebido`,
+   the `artifacts` list gives the IDs in the order sent. API clients can also upload PDFs directly to `POST /artifacts`.
+   Call `protocolo_create_inicial` with `pedido`, one artifact ID per entry in `pedido.documentos` in the same order,
    and a random 32-character lowercase hex idempotency key. Mark the petition with `principal: true`.
    The server gets file names from the uploads. Reuse the key for the same request and IDs.
    PJe-JT uses existing party registrations. A registration that needs to change is handled by the lawyer.
@@ -256,6 +259,15 @@ When it expires before creation was reserved or after the remote draft ID was sa
 A creation reserved without a saved remote ID becomes `creation_ambiguous`. The lawyer checks **Não Protocolados**
 before starting anything new. If a draft already exists, the lawyer can finish it there. An uncertain deletion
 also requires checking the portal. Keep the same job ID to follow an interrupted preparation.
+
+The browser link expires after 30 minutes and accepts one successful batch. Use another link for additional PDFs.
+The browser confirms receipt and the issuing OAuth user retrieves the ordered metadata in MCP. The office must have
+`[hosted] protocolo = true` and the issuing user must have at least one filing grant. These permissions are checked
+again at upload time. The bearer secret in the URL authorizes the upload, so share the URL only with the lawyer.
+The uploads count toward the same office quota and pass the same strict PDF validation as `POST /artifacts`.
+If any PDF fails validation or the batch exceeds quota, the form can be retried while the link is valid. A status
+of `pendente` means the batch is awaiting upload or validation. Request a fresh link after `expirado`. The server
+keeps expired link statuses for 24 hours after their deadline. The received status follows the artifact expiry.
 
 ### Existing-process petitions
 

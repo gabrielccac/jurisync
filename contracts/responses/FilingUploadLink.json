@@ -1,0 +1,28 @@
+{
+  "properties": {
+    "expiresInSeconds": {
+      "title": "Expiresinseconds",
+      "type": "integer"
+    },
+    "linkId": {
+      "title": "Linkid",
+      "type": "string"
+    },
+    "maxFiles": {
+      "title": "Maxfiles",
+      "type": "integer"
+    },
+    "url": {
+      "title": "Url",
+      "type": "string"
+    }
+  },
+  "required": [
+    "url",
+    "expiresInSeconds",
+    "maxFiles",
+    "linkId"
+  ],
+  "title": "FilingUploadLink",
+  "type": "object"
+}

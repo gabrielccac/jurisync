@@ -3,8 +3,11 @@
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from pydantic import TypeAdapter
@@ -22,6 +25,7 @@ from jurisync.core.filing import (
 )
 from jurisync.hosted import initial_drafts, protocolo
 from jurisync.hosted.app import build_app
+from jurisync.hosted.store import digest
 from jurisync.hosted.vault import Vault
 
 from .test_artifacts import make_pdf
@@ -177,6 +181,151 @@ class InitialDraftsTest(OfficeCase):
                 return status
             time.sleep(0.02)
         self.fail(f"Estado esperado: {target}. Último status: {status}")
+
+    def test_browser_upload_in_order_starts_initial_preparation(self):
+        self.grant()
+        pdf = make_pdf()
+        with TestClient(self.app, base_url=BASE) as client:
+            _, send = self.connect(client)
+            link = self.ok(send, "create_link_upload", {}, contracts.FilingUploadLink)
+            url = link["url"]
+            args = {"link_id": link["linkId"]}
+            self.assertEqual(urlsplit(url).path, "/upload/protocolo")
+            self.assertEqual(link["expiresInSeconds"], 1800)
+            secret = parse_qs(urlsplit(url).query)["token"][0]
+            row = self.store._read("select token_digest from filing_upload_links")[0]
+            self.assertEqual(row["token_digest"], digest(secret))
+            self.assertNotEqual(secret, link["linkId"])
+            self.assertEqual(
+                self.ok(send, "get_link_upload", args, contracts.FilingUploadStatus),
+                {"status": "pendente", "artifacts": []},
+            )
+            page = client.get(url)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn('name="file" multiple', page.text)
+            self.assertIn("Ordem dos PDFs", page.text)
+            self.assertIn("script-src 'sha256-", page.headers["content-security-policy"])
+            self.assertEqual(page.headers["referrer-policy"], "no-referrer")
+            self.assertEqual(page.headers["cache-control"], "no-store")
+            self.assertNotIn(secret, page.text)
+            # Deliberately reverse alphabetical order.
+            uploaded = client.post(
+                url,
+                files=[("file", ("Z Peticao ficticia.pdf", pdf)), ("file", ("A Anexo ficticio.pdf", pdf))],
+                headers={"Accept": "text/html", "Origin": "null", "Sec-Fetch-Site": "same-origin"},
+            )
+            self.assertEqual(uploaded.status_code, 201, uploaded.text)
+            self.assertIn("PDFs recebidos", uploaded.text)
+            self.assertNotIn("Z Peticao", uploaded.text)
+            status = self.ok(send, "get_link_upload", args, contracts.FilingUploadStatus)
+            self.assertEqual(status["status"], "recebido")
+            self.assertEqual(
+                [item["name"] for item in status["artifacts"]], ["Z Peticao ficticia.pdf", "A Anexo ficticio.pdf"]
+            )
+            ids = []
+            for item in status["artifacts"]:
+                self.assertEqual((item["size"], item["pages"], item["sha256"]), (len(pdf), 1, sha256(pdf).hexdigest()))
+                self.assertNotIn(item["id"], uploaded.text)
+                ids.append(item["id"])
+            self.assertEqual(client.get(url).status_code, 404)
+            self.assertEqual(client.post(url, files={"file": ("Outro ficticio.pdf", pdf)}).status_code, 404)
+            job = self.ok(
+                send,
+                "create_inicial",
+                {"pedido": pedido(), "artifact_ids": ids, "idempotency_key": KEY},
+                contracts.InitialFilingJob,
+            )
+            self.wait_for_status(send, job["jobId"], "ready")
+            with LocalFilingStore(self.store.path, cipher=self.vault) as jobs:
+                saved = jobs.spec("office-a", job["jobId"])
+                self.assertEqual([ref.artifact_id for ref in saved.artifacts], ids)
+
+    def test_browser_upload_rejects_invalid_pdf_quota_and_oversize_without_partial_batch(self):
+        self.grant()
+        pdf = make_pdf()
+        self.app.state.artifacts.max_bytes = len(pdf)
+        self.app.state.artifacts.tenant_bytes = len(pdf) * 2 - 1
+        # The router captures max_bytes at startup, while storage checks it for every PDF.
+        with TestClient(self.app, base_url=BASE) as client:
+            _, send = self.connect(client)
+            link = self.ok(send, "create_link_upload", {}, contracts.FilingUploadLink)
+            url = link["url"]
+            valid = ("file", ("Minuta ficticia.pdf", pdf))
+            for files, status, error in (
+                ([valid, ("file", ("Invalido.pdf", b"%PDF-1.7\n%%EOF"))], 400, "invalid_pdf"),
+                ([valid, valid], 507, "storage_quota_exceeded"),
+                ([("file", ("Grande.pdf", pdf + b"x"))], 413, "file_too_large"),
+            ):
+                response = client.post(url, files=files)
+                self.assertEqual((response.status_code, response.json()), (status, {"error": error}))
+                read = self.ok(send, "get_link_upload", {"link_id": link["linkId"]}, contracts.FilingUploadStatus)
+                self.assertEqual(read, {"status": "pendente", "artifacts": []})
+            with mock.patch.object(self.store, "finish_filing_upload", return_value=False):
+                self.assertEqual(client.post(url, files=[valid]).status_code, 404)
+            # A refused completion must return the entire quota to the office.
+            self.assertEqual(client.post(url, files=[valid]).status_code, 201)
+            another = self.ok(send, "create_link_upload", {}, contracts.FilingUploadLink)
+            self.assertEqual(client.post(another["url"], files=[valid]).status_code, 507)
+
+    def test_browser_upload_expires_and_rejects_cross_origin_or_revoked_grants(self):
+        with TestClient(self.app, base_url=BASE) as client:
+            _, send = self.connect(client)
+            self.refuse(send, "create_link_upload", {}, "not_enabled")
+            self.grant()
+            expired = self.ok(send, "create_link_upload", {}, contracts.FilingUploadLink)
+            self.store._run("update filing_upload_links set expires = 0 where id = ?", expired["linkId"])
+            files = {"file": ("Documento ficticio.pdf", make_pdf())}
+            self.assertEqual(client.get(expired["url"]).status_code, 404)
+            self.assertEqual(client.post(expired["url"], files=files).status_code, 404)
+            read = self.ok(send, "get_link_upload", {"link_id": expired["linkId"]}, contracts.FilingUploadStatus)
+            self.assertEqual(read, {"status": "expirado", "artifacts": []})
+
+            link = self.ok(send, "create_link_upload", {}, contracts.FilingUploadLink)
+            response = client.post(link["url"], files=files, headers={"Origin": "https://indesejado.example.test"})
+            self.assertEqual(response.status_code, 403)
+            self.grant(allow=False)
+            self.assertEqual(client.get(link["url"]).status_code, 404)
+            self.assertEqual(client.post(link["url"], files=files).status_code, 404)
+            self.refuse(send, "get_link_upload", {"link_id": link["linkId"]}, "not_enabled")
+
+            self.grant()
+            (self.root / "office-a" / "settings.toml").write_text("[hosted]\nprotocolo = false\n", encoding="utf-8")
+            self.assertEqual(client.get(link["url"]).status_code, 404)
+            self.assertEqual(client.post(link["url"], files=files).status_code, 404)
+
+    def test_link_status_is_private_to_issuing_user_and_tenant_and_only_one_post_wins(self):
+        colleague = "other@office-a.test"
+        self.store.add_user(colleague, "office-a", PASSWORD)
+        self.grant()
+        self.grant(email=colleague)
+        self.grant(tenant="office-b")
+        with TestClient(self.app, base_url=BASE) as client:
+            _, issuer = self.connect(client)
+            _, same_office = self.connect(client, colleague)
+            other_token, other_office = self.connect(client, "user@office-b.test")
+            link = self.ok(issuer, "create_link_upload", {}, contracts.FilingUploadLink)
+            args = {"link_id": link["linkId"]}
+            for outsider in (same_office, other_office):
+                self.refuse(outsider, "get_link_upload", args, "not_found")
+
+            def post(name):
+                return client.post(
+                    link["url"] + "&tenant=office-b",
+                    files={"file": (name, make_pdf())},
+                    headers={"Authorization": f"Bearer {other_token}"},
+                ).status_code
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertEqual(sorted(pool.map(post, ("Primeiro.pdf", "Segundo.pdf"))), [201, 404])
+            read = self.ok(issuer, "get_link_upload", args, contracts.FilingUploadStatus)
+            self.assertEqual(read["status"], "recebido")
+            self.assertEqual(len(read["artifacts"]), 1)
+            item = read["artifacts"][0]
+            for outsider in (same_office, other_office):
+                self.refuse(outsider, "get_link_upload", args, "not_found")
+            with self.assertRaises(FileNotFoundError):
+                self.app.state.artifacts.stat("office-b", item["id"])
+            self.assertEqual(self.app.state.artifacts.stat("office-a", item["id"]).metadata(), item)
 
     def test_create_is_idempotent_and_background_then_delete(self):
         self.grant()

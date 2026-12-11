@@ -333,13 +333,15 @@ class InitialDrafts:
         def protocolo_create_inicial(
             pedido: FilingRequest,
             artifact_ids: Annotated[
-                list[OpaqueId], Field(min_length=1, max_length=100, description="IDs dos PDFs na ordem de documentos.")
+                list[OpaqueId],
+                Field(min_length=1, max_length=100, description="IDs dos PDFs na ordem de pedido.documentos."),
             ],
             idempotency_key: Annotated[
                 OpaqueId, Field(description="Chave aleatória em hex. Reuse para o mesmo pedido.")
             ],
         ) -> InitialFilingJob:
             """Inicie o preparo em segundo plano e receba um jobId. Inclua um PDF por documento e um principal.
+            Use protocolo_create_link_upload para receber os PDFs do advogado e protocolo_get_link_upload para ler os IDs.
             O rascunho fica em Não Protocolados. O advogado revisa e protocola no PJe."""
             with tool_errors(LABEL):
                 return self._create(pedido, artifact_ids, idempotency_key)
