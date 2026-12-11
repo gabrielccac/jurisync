@@ -187,7 +187,7 @@ class ProvisionCase(unittest.TestCase):
 
 
 class PlanTest(ProvisionCase):
-    def test_each_office_gets_only_the_portals_the_server_can_log_in_to(self):
+    def test_each_office_gets_every_declared_portal_and_checks_those_it_can_log_in_to(self):
         offices = {plan.tenant: plan for plan in self.export()}
         alfa, beta, gama = offices["alfa"], offices["beta"], offices["gama"]
         self.assertEqual(alfa.portals, ["trf5-1g", "trf1-1g", "advbox"])
@@ -197,9 +197,12 @@ class PlanTest(ProvisionCase):
         self.assertEqual(alfa.checks, ["trf5-1g", "trf1-1g"])
         self.assertIn(f"advbox: {provision.NO_DEVICE}", alfa.notes)
         self.assertTrue(any("OUTRO_SERVICO_API_KEY" in note for note in alfa.notes))
-        # Legacy names count once renamed; the portal without its password is left out with the reason.
-        self.assertEqual(beta.portals, ["trf4-1g-sc"])
-        self.assertIn("TRF4_1G_RS_USERNAME", beta.skipped["trf4-1g-rs"])
+        # Legacy names count once renamed; the portal without its password stays listed, unchecked, with the reason.
+        self.assertEqual(beta.portals, ["trf4-1g-sc", "trf4-1g-rs"])
+        self.assertNotIn("trf4-1g-rs", beta.checks)
+        self.assertTrue(
+            any(note.startswith("trf4-1g-rs: faltam") and "TRF4_1G_RS_USERNAME" in note for note in beta.notes)
+        )
         self.assertEqual(beta.renamed["TRF4_1G_SC_USUARIO"], "TRF4_1G_SC_USERNAME")
         self.assertEqual(beta.connectors, ["eproc", "djen"])
         self.assertEqual(beta.endpoints, ["/tribunais/mcp"])
