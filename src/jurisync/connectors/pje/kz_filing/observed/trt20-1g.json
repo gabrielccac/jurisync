@@ -7,7 +7,7 @@
   "anexos_da_minuta_observados": 95,
   "observacoes": [
     "Para Cumprimento de sentença (CumSen, 156), o comando options retorna requerProcessoReferenciaCodigo igual a OB. Informe processo.processo_referencia com a pontuação CNJ. O envio usa numeroProcessoReferencia nos dados iniciais.",
-    "No CumSen, os papéis são EXEQUENTE e EXECUTADO. A relação de tipos de anexo depende da minuta da classe. Consulte as opções do rascunho antes de escolher o tipo."
+    "No CumSen, os papéis são EXEQUENTE e EXECUTADO. Consulte tiposAnexo em options --run DIR, que lê /processos/id/{draft}/documentos/minuta/U/parametros. A minuta do CumSen aceitou Documento Diverso (115) no teste de inclusão e releitura de um PDF."
   ],
   "controls": [
     {
