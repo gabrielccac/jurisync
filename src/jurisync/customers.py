@@ -153,6 +153,17 @@ def profile_portals(keys):
     return tuple(key for key in keys if key in declared)
 
 
+def declared_portals(keys):
+    """``keys`` the current customer's ``portals.toml`` declares; empty when there is no profile. A declared portal is
+    offered even while its login is incomplete or refused: the call answers the real reason (``login_missing``, an
+    expired password...), never "not configured"."""
+    name = credentials.customer_name()
+    if not name or not (credentials.customer_dir(name) / "portals.toml").is_file():
+        return ()
+    declared = load_setup(name)
+    return tuple(key for key in keys if key in declared)
+
+
 def declared_method(portal):
     """The login method the current customer's ``portals.toml`` declares for ``portal`` (a ``Portal``); ``None`` when
     there is no customer, no profile, or no entry for it. A declared method decides the login; connectors fall back to
