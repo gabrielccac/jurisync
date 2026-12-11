@@ -37,8 +37,8 @@ CONNECTOR_CEILINGS = {
     "tjnet": 3263,
     "djen": 7183,
     "jte": 4379,
-    "advbox": 25948,
-    "juridiq": 49367,
+    "advbox": 66305,
+    "juridiq": 57479,
 }
 # /tribunais/mcp: (tools, characters of tools/list plus the initialize instructions).
 TRIBUNAIS_CEILINGS = {"pequeno": (13, 23632), "medio": (23, 41018), "grande": (43, 69494)}

@@ -2,15 +2,19 @@
 
 import re
 from typing import TYPE_CHECKING
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
+from jurisync.connectors.advbox.comments import parse_post_status
 from jurisync.connectors.advbox.parsers import (
     build_create_body,
     build_edit_body,
+    parse_activity_details,
     parse_task_form,
+    strict_date,
 )
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
+from jurisync.core.errors import PortalError
 
 DEDUPE_KEY = re.compile(r"[^\[\]\r\n]{1,80}")
 
@@ -55,6 +59,7 @@ class TasksMixin:
         account_id = WritesMixin.account_id
         _exclusive = WritesMixin._exclusive
         _send_task = WritesMixin._send_task
+        _post_once = WritesMixin._post_once
         _delete_s3_file = WritesMixin._delete_s3_file
 
     def _task_body(self, options):
@@ -170,8 +175,8 @@ class TasksMixin:
             created.update(duplicate=False, dedupeMarker=marker)
         return created
 
-    def is_pending(self, post_id, guests, *, max_pages=6):
-        """True when ``post_id`` is listed among the pending tasks of ``guests``.
+    def pending_record(self, post_id, guests, *, max_pages=6):
+        """The listing row of ``post_id`` when it is among the pending tasks of ``guests``, else None.
 
         An edit replaces a task, but the old post stays readable; this stops an edit of a stale, completed or
         deleted post from creating a second copy.
@@ -186,11 +191,43 @@ class TasksMixin:
                 dateFrom="",
                 dateTo="",
             )
-            if any(record["postId"] == str(post_id) for record in result["records"]):
-                return True
+            for record in result["records"]:
+                if record["postId"] == str(post_id):
+                    return record
             if len(result["records"]) < 100:
-                return False
-        return False
+                return None
+        return None
+
+    def is_pending(self, post_id, guests, *, max_pages=6):
+        """True when ``post_id`` is listed among the pending tasks of ``guests``."""
+        return self.pending_record(post_id, guests, max_pages=max_pages) is not None
+
+    def task_flags(self, post_id, guests, date, record=None):
+        """The task's ``important`` and ``urgent`` as ADVBOX keeps them for the logged-in user.
+
+        The edit form does not show them checked, so an edit that does not send them back clears both. The task's
+        listing row carries the user's own toggles; when the row has none (the user is not a guest of the task) the
+        agenda of the task's day tells, by the ``pivot`` of its users."""
+        if record and record.get("important") is not None and record.get("urgent") is not None:
+            return {"important": bool(record["important"]), "urgent": bool(record["urgent"])}
+        day = strict_date(date, "date")
+        if day is None:
+            return None
+        query = urlencode(
+            {"start": day.isoformat(), "end": day.isoformat(), "user": "", "column": "start", "completed": "0"}
+        )
+        events = self.session.using(lambda s: s.get_data(f"/fullcalendar?{query}"))
+        account = self.account_id()
+        for event in events if isinstance(events, list) else []:
+            if str(event.get("id")) != str(post_id):
+                continue
+            users = [user.get("pivot") or {} for user in event.get("users") or []]
+            own = [pivot for pivot in users if account and str(pivot.get("user_id")) == str(account)] or users
+            return {
+                "important": any(pivot.get("important") for pivot in own),
+                "urgent": any(pivot.get("urgent") for pivot in own),
+            }
+        return None
 
     def read_task_form(self, post_id):
         """The task's pre-filled edit form as plain values (read-only)."""
@@ -202,7 +239,8 @@ class TasksMixin:
         form = self.read_task_form(post_id)
         if form["editing"] != str(post_id):
             raise ValueError(f"ADVBOX returned the form of task {form['editing']}, not {post_id}")
-        if not self.is_pending(post_id, form["guests"]):
+        record = self.pending_record(post_id, form["guests"])
+        if record is None:
             raise ValueError(
                 f"ADVBOX task {post_id} is not among the pending tasks of its guests "
                 "(already replaced by an edit, completed or deleted); refusing to edit"
@@ -212,7 +250,13 @@ class TasksMixin:
         missing = [name for name in remove_files if name not in {item["name"] for item in form["files"]}]
         if missing:
             raise ValueError(f"The task has no attachment named {', '.join(missing)}")
-        body = build_edit_body(form, account_id=self.account_id(), **changes)
+        flags = self.task_flags(post_id, form["guests"], form["date"], record)
+        if flags is None:
+            raise ValueError(
+                f"ADVBOX task {post_id} was not found in the agenda of {form['date']}, so its important/urgent flags "
+                "cannot be read; refusing to edit (the edit would clear them)"
+            )
+        body = build_edit_body(form, account_id=self.account_id(), flags=flags, **changes)
         return form, body
 
     def preview_update(self, post_id, changes, attachments=(), expect_comments="", remove_files=()):
@@ -329,6 +373,49 @@ class TasksMixin:
                     f"confirmed. Check the task before retrying. Response: {_plain(response)[:200] or '(empty)'}"
                 )
         return {"postId": str(post_id), "completed": True, "confirmedBy": "no longer among the pending tasks"}
+
+    def _task_state(self, post_id):
+        """``(state, modal)`` of a task as its modal shows it: ``completed`` or ``pending`` (the modal opens a completed
+        task; its edit form does not)."""
+        modal = self.session.using(lambda s: s.get_html(f"/posts/{quote(str(post_id), safe='')}/edit?autoread=0"))
+        return parse_post_status(modal)[0], modal
+
+    def reopen_task(self, post_id, *, expect_comments="", dry_run=False):
+        """Reopen a completed task (the modal's own button) and confirm it from the modal; ``dry_run`` only shows it."""
+        if not dry_run:
+            require_writes()
+        with self._exclusive():
+            state, modal = self._task_state(post_id)
+            details = parse_activity_details(modal)
+            if state != "completed":
+                raise ValueError(f"ADVBOX task {post_id} is not completed (it is pending); nothing to reopen")
+            if expect_comments and expect_comments not in details["description"]:
+                raise ValueError("The task's current comment does not contain the expected text; refusing to reopen")
+            if dry_run:
+                return {
+                    "dryRun": True,
+                    "action": "reopen",
+                    "postId": str(post_id),
+                    "title": details["title"],
+                    "comments": details["description"],
+                }
+            try:
+                answer, cause = self._post_once(
+                    f"/posts/done/{quote(str(post_id), safe='')}", {"id": str(post_id), "done": "0"}, "the reopening"
+                )
+            except (RuntimeError, ValueError) as refused:
+                raise PortalError(
+                    f"O ADVBOX recusou reabrir a tarefa {post_id}: {_plain(refused)}",
+                    next_step="não repita; o ADVBOX não desfaz tarefa retroativa e só reabre para quem pode editá-la. "
+                    "Avise o usuário.",
+                ) from refused
+            if self._task_state(post_id)[0] == "pending":
+                return {"postId": str(post_id), "reopened": True, "confirmedBy": "the task modal shows it pending"}
+        raise UnconfirmedWriteError(
+            f"ADVBOX {'did not answer' if cause else 'answered'}, but task {post_id} still shows as completed: the "
+            f"reopening is not confirmed. Check the task before retrying. "
+            f"Response: {_plain(answer or cause)[:200] or '(empty)'}"
+        )
 
     def delete_task(self, post_id, *, scope="this", comments="", expect_comments="", dry_run=False):
         """Soft-delete a task and confirm it from ADVBOX's answer; ``dry_run`` only shows the task."""

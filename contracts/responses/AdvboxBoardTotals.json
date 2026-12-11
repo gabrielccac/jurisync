@@ -1,0 +1,57 @@
+{
+  "description": "The board's counters; ``recent`` is the third one on the screen (labelled \"Recebidos este mês\" in the office tested).",
+  "properties": {
+    "fees": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Fees"
+    },
+    "processes": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Processes"
+    },
+    "recent": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Recent"
+    },
+    "stagnant": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Stagnant"
+    }
+  },
+  "required": [
+    "processes",
+    "stagnant",
+    "recent",
+    "fees"
+  ],
+  "title": "AdvboxBoardTotals",
+  "type": "object"
+}

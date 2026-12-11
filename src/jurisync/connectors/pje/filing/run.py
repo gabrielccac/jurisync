@@ -120,8 +120,8 @@ def new_login(portal_key: str) -> Any:
     return authenticate(portal_key, retry_flow=False)[0]
 
 
-# A run without a caller's session logs in through a pool, so the login semaphore and the wait after a refused
-# login apply. Read stages keep the default Keycloak flow retry (``read_login``); dedicated draft logins
+# A run without a caller's session logs in through a pool, so the login semaphore and the budget of refused
+# logins apply. Read stages keep the default Keycloak flow retry (``read_login``); dedicated draft logins
 # (``fresh_opener``) use ``new_login`` so credentials are sent once. Each run closes its session itself.
 logins = SessionPool(
     login=lambda portal: read_login(portal),
@@ -175,7 +175,7 @@ def _pending_item(draft_id: str, url: str, summary: str) -> dict[str, Any]:
 def fresh_opener(pool: SessionPool) -> SessionOpener:
     """An opener of dedicated logins (no draft selected yet): each one a ``new_login`` made by ``pool.fresh_login``.
 
-    So the pool's rules apply (the portals it serves, the wait after a refused login, ``JURISYNC_MAX_LOGINS``), the
+    So the pool's rules apply (the portals it serves, the budget of refused logins, ``JURISYNC_MAX_LOGINS``), the
     cookie cache is neither read nor written, the pool keeps nothing and never takes its portal's session lock (the
     run may hold its pooled session). The session is closed however the block ends.
     """
@@ -406,7 +406,7 @@ MAX_ERROR = 600  # characters of a stopped run's error kept in its checkpoint
 
 def error_line(error: BaseException) -> str:
     """What a stopped run keeps for its status (``pje_get_draft_status``): a typed error's class, code, fixed text and
-    next step (a wait after a refused login says until when); any other error only its class, as its text may quote
+    next step (credentials suspended after wrong answers say so); any other error only its class, as its text may quote
     a label or a name. Sanitized (no URL, path or token) and bounded."""
     if not isinstance(error, JurisyncError):
         return type(error).__name__
@@ -854,7 +854,7 @@ def main() -> None:
             raise
         problem = errors.describe(error)
         assert problem is not None  # a typed error always describes itself
-        # The core's rendering: code, fixed text and the next step (a wait after a refused login says until when).
+        # The core's rendering: code, fixed text and the next step (credentials suspended after wrong answers say so).
         parser.exit(1, errors.render("PJe draft", problem, sanitize_diagnostics) + "\n")
     except ValueError as error:
         if args.mcp:

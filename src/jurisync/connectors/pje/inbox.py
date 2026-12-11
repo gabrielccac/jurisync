@@ -253,6 +253,9 @@ def _field_value(field):
     return field.get("value", "")
 
 
+MODAL_STATE = "OpenedState"
+
+
 def list_fields(html):
     """The inbox's filter and header fields, as the browser sends them back with the pager."""
     fields = []
@@ -266,6 +269,11 @@ def list_fields(html):
         ):
             continue
         if name in {"formExpedientes:j_idcl", "formExpedientes:_link_hidden_"}:
+            continue
+        if name.endswith(MODAL_STATE) and kind == "hidden":
+            # A RichFaces modal panel inside the form keeps whether it is shown in a hidden field named after it
+            # (TRF3: ``formExpedientes:modalErroAssinarDocumentoVazioOpenedState``). It is no filter, and its name
+            # may name an action, so it is left out rather than posted: a closed dialog is what the browser shows.
             continue
         fields.append((name, _field_value(field)))
     return fields

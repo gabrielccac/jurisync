@@ -51,8 +51,10 @@ keeps one authenticated session per (office, portal) for the life of the server 
   one fresh login;
 - at most `JURISYNC_MAX_LOGINS` logins run at once, and only the office's configured portals log in
   (`SessionPool.only`);
-- after a portal refuses a login, the next attempt with the same credentials waits a short, growing time set by the
-  reason and the portal (`core/login_refusals.py`); new credentials or a login that gets in end the wait at once.
+- a refused login makes no call wait: the next call tries again. Wrong passwords and authenticator codes spend a
+  budget below the portal's lock limit (`core/login_refusals.py`); once it is spent those credentials are not sent
+  again, with no time limit, until they change or a login gets in. Portals behind one SSO account (the PDPJ's, one
+  per CPF) share that account's budget.
 
 On top of this, PJe TRF1 persists cookies under `~/.cache/jurisync/pje/` (TRF5
 too when `PJE_TRF5_1G_SESSION_ACCOUNT` is set). Juridiq caches its bearer token

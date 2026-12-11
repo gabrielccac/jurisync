@@ -4,7 +4,13 @@ On the hosted server each office gets its own subfolder, so one office never att
 """
 
 import re
+from collections.abc import Iterable
+from contextlib import ExitStack
+from itertools import count
 from pathlib import Path
+from shutil import copyfileobj
+from tempfile import TemporaryDirectory
+from typing import BinaryIO
 
 from jurisync.core import credentials
 from jurisync.paths import user_data
@@ -39,6 +45,34 @@ def resolve_saved_document(name: str) -> Path:
     if not path.is_file():
         raise FileNotFoundError(f"No saved document named {name}")
     return path
+
+
+def save_uploaded_documents(files: Iterable[tuple[str, BinaryIO]]) -> list[str]:
+    """Publish complete files under unused names, rolling back this batch if any save fails."""
+    root = documents_directory()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    saved = []
+    with TemporaryDirectory(prefix=".upload-", dir=root) as temporary, ExitStack() as rollback:
+        staged = Path(temporary) / "file"
+        for name, content in files:
+            if not NAME_PATTERN.fullmatch(name):
+                raise ValueError("Unsupported name for a shared document")
+            with staged.open("wb") as output:
+                copyfileobj(content, output)
+            stem, suffix = Path(name).stem, Path(name).suffix
+            for number in count():
+                extra = f"_{number}" if number else ""
+                target = root / (stem[: 128 - len(suffix) - len(extra)] + extra + suffix)
+                try:
+                    target.hardlink_to(staged)
+                except FileExistsError:
+                    continue
+                rollback.callback(target.unlink, missing_ok=True)
+                saved.append(target.name)
+                break
+            staged.unlink()
+        rollback.pop_all()
+    return saved
 
 
 # Files inside a saved folder keep the name they have at the source (accents and spaces carry meaning, e.g.

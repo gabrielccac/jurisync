@@ -12,12 +12,14 @@ import os
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
-from jurisync.core import credentials
+from jurisync.connectors.juridiq.parsers import USER_FIELDS, project, select
+from jurisync.core import credentials, file_lock
 from jurisync.core.errors import WritesDisabled
 from jurisync.paths import user_cache
 from jurisync.registry import CONNECTORS
@@ -214,18 +216,19 @@ class JuridiqApi:
             {"accept": "application/json", "content-type": "application/json"},
             json.dumps({"email": settings["email"], "password": settings["password"]}),
         )
+        if response.status_code == 429:
+            raise JuridiqError("Juridiq login rate limit reached. Wait before retrying.", 429)
         try:
             payload = response.json()
         except ValueError:
             payload = {}
         token = payload.get("token") if isinstance(payload, dict) else None
         if not 200 <= response.status_code < 300 or not isinstance(token, str):
-            message = payload.get("message") if isinstance(payload, dict) else None
-            raise JuridiqError(message or f"Juridiq login failed ({response.status_code}).", response.status_code)
+            raise JuridiqError(f"Juridiq login failed ({response.status_code}).", response.status_code)
         path = settings["sessionFile"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
             output.write(
                 json.dumps(
                     {
@@ -239,28 +242,39 @@ class JuridiqApi:
                 )
                 + "\n"
             )
+        try:
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
         return token
 
-    def token(self, force_refresh=False):
-        """The account's bearer token: from memory, else the private file, else a login. The file is read once per
-        account, not on every request."""
+    def token(self, force_refresh: bool = False, *, rejected: str | None = None):
+        """Reuse a signed session, checking the disk for a newer token after a 401."""
         settings = config()
         key = (str(settings["sessionFile"]), settings["apiBaseUrl"])
         signature = credentials.signature()
-        if not force_refresh:
-            held = self._tokens.get(key)
-            # Deleting the file (a logout, or another process dropping a refused token) also drops the copy here.
-            if held and held["signature"] == signature and is_fresh(held) and settings["sessionFile"].exists():
-                return held["token"]
+        held = self._tokens.get(key)
+        if (
+            not force_refresh
+            and rejected is None
+            and held
+            and held["signature"] == signature
+            and is_fresh(held)
+            and settings["sessionFile"].exists()
+        ):
+            return held["token"]
+        with file_lock.locked(settings["sessionFile"], wait=65):
             try:
                 cached = json.loads(settings["sessionFile"].read_text(encoding="utf-8"))
             except (FileNotFoundError, ValueError):
                 cached = None
             if (
-                isinstance(cached, dict)
+                not force_refresh
+                and isinstance(cached, dict)
                 and cached.get("baseUrl") == settings["apiBaseUrl"]
                 and cached.get("signature", "") == signature
                 and is_fresh(cached)
+                and cached["token"] != rejected
             ):
                 self._tokens[key] = {
                     "token": cached["token"],
@@ -268,33 +282,65 @@ class JuridiqApi:
                     "signature": signature,
                 }
                 return cached["token"]
-        self._tokens.pop(key, None)
-        token = self._login(settings)
-        self._tokens[key] = {"token": token, "expiresAt": jwt_expiry(token), "signature": signature}
-        return token
+            self._tokens.pop(key, None)
+            if rejected is not None:
+                settings["sessionFile"].unlink(missing_ok=True)
+            token = self._login(settings)
+            self._tokens[key] = {"token": token, "expiresAt": jwt_expiry(token), "signature": signature}
+            return token
 
-    def request(self, path, method="GET", body=None):
+    @staticmethod
+    def require_writes() -> None:
+        if not CONNECTORS["juridiq"].writes_allowed():
+            raise WritesDisabled("Juridiq writes are disabled for this office.", setting="JURIDIQ_ALLOW_WRITES=true")
+
+    def request(self, path, method="GET", body=None, *, accept="application/json", multipart=None):
         settings = config()
         url = urljoin(settings["apiBaseUrl"], path)
         parts = urlsplit(url)
         if _origin(url) != _origin(settings["apiBaseUrl"]) or parts.username or parts.password:
             raise JuridiqError("Juridiq requests must use the configured API origin.")
         method = method.upper()
-        read_query = method == "POST" and parts.path == "/generic-tables"
-        if method not in ("GET", "HEAD") and not read_query and not CONNECTORS["juridiq"].writes_allowed():
-            raise WritesDisabled("Juridiq writes are disabled for this office.", setting="JURIDIQ_ALLOW_WRITES=true")
+        read_query = method == "POST" and parts.path in {
+            "/generic-tables",
+            "/task-board/list-column-with-tasks-by-board",
+            "/file/zip",
+            "/document-template/letterhead/convert",
+            "/juridiq-calc/legal-deadlines/calculate",
+            "/juridiq-calc/interest/compound",
+            "/juridiq-calc/interest/fixed-installment",
+            "/juridiq-calc/interest/loan",
+            "/juridiq-calc/interest/simple",
+            "/financial/transactions/import/preview",
+            "/reports/audiences",
+            "/reports/lawsuits",
+            "/reports/partners",
+            "/reports/partners-metrics",
+            "/reports/people",
+            "/reports/tasks",
+        }
+        if method not in ("GET", "HEAD") and not read_query:
+            self.require_writes()
+        if body is None and method in {"POST", "PATCH"}:
+            body = {}
+        if parts.path == "/time-sheet/report":
+            accept = "*/*"
         token = self.token()
         for attempt in range(2):
-            headers = {"accept": "application/json", "authorization": f"Bearer {token}"}
-            if body is not None:
+            headers = {"accept": accept, "authorization": f"Bearer {token}"}
+            if multipart is not None:
+                headers["content-type"], content = multipart
+            elif body is not None:
                 headers["content-type"] = "application/json"
-            response = self._send(method, url, headers, None if body is None else json.dumps(body))
+                content = json.dumps(body)
+            else:
+                content = None
+            response = self._send(method, url, headers, content)
             if 300 <= response.status_code < 400:
-                raise JuridiqError(f"Juridiq {method} {path} redirected unexpectedly", response.status_code)
+                raise JuridiqError(f"Juridiq {method} redirected unexpectedly.", response.status_code)
             if response.status_code != 401 or attempt == 1:
                 return response
-            settings["sessionFile"].unlink(missing_ok=True)
-            token = self.token(force_refresh=True)
+            token = self.token(rejected=token)
         raise AssertionError("unreachable: the second attempt always returns")
 
     def json(self, path, method="GET", body=None):
@@ -302,20 +348,49 @@ class JuridiqApi:
         text = response.text
         try:
             payload = json.loads(text) if text else None
-        except ValueError as error:
+        except ValueError:
             if 200 <= response.status_code < 300:
                 return text
-            raise JuridiqError(f"Juridiq returned non-JSON for {path}: {error}", response.status_code) from None
+            payload = None
         if not 200 <= response.status_code < 300:
-            details = (
-                ""
-                if payload is None
-                else f": {payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)}"
-            )
-            raise JuridiqError(
-                f"Juridiq {method} {path} failed ({response.status_code}){details}", response.status_code, payload
-            )
+            message = f"Juridiq {method} failed (HTTP {response.status_code})."
+            if (
+                response.status_code == 409
+                and isinstance(payload, dict)
+                and payload.get("code") == "WIKI_VERSION_CONFLICT"
+            ):
+                message += " Read the latest wiki note before editing it again."
+            raise JuridiqError(message, response.status_code, payload)
         return payload
+
+    def signed_file(self, method: str, url: str, *, content: bytes | None = None, mime: str = ""):
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if (
+            parts.scheme != "https"
+            or parts.port not in {None, 443}
+            or parts.username
+            or parts.password
+            or not any(
+                host == domain or host.endswith("." + domain)
+                for domain in (
+                    "juridiq.com.br",
+                    "r2.cloudflarestorage.com",
+                    "amazonaws.com",
+                    "storage.googleapis.com",
+                    "digitaloceanspaces.com",
+                )
+            )
+        ):
+            raise JuridiqError("Juridiq returned an unsupported file storage URL.")
+        headers = {"content-type": mime} if content is not None else {"accept": "*/*"}
+        try:
+            response = self._send(method, url, headers, content)
+        except RequestException:
+            raise JuridiqError("Juridiq file storage request failed.") from None
+        if not 200 <= response.status_code < 300:
+            raise JuridiqError(f"Juridiq file storage returned HTTP {response.status_code}.", response.status_code)
+        return response
 
     # -- publications --------------------------------------------------------
 
@@ -431,7 +506,7 @@ class JuridiqApi:
         )[0]
 
     def get_lawsuit(self, lawsuit_id):
-        return self.json(f"/lawSuit/{_segment(lawsuit_id, 'lawSuitId')}")
+        return self.json(f"/lawSuit/{_segment(lawsuit_id, 'lawSuitId')}?fullQuery=true")
 
     def lawsuit_movements(self, lawsuit_id, *, tagId=None, content=None, instance=None):
         query = _query([], tagId=tagId, content=content, instance=instance)
@@ -481,10 +556,17 @@ class JuridiqApi:
         return payload_data(self.json(f"/task/task-templates?page={page}&limit={limit}"))
 
     def users(self, *, page=1, limit=100):
-        return payload_data(self.json(f"/user/?page={page}&limit={limit}"))
+        return [
+            project(select(user, USER_FIELDS), user=True)
+            for user in payload_data(self.json(f"/user/?page={page}&limit={limit}"))
+        ]
 
     def tags(self, *, page=1, limit=100):
-        return payload_data(self.json(f"/tag/?page={page}&limit={limit}"))
+        return self.tag_page(page=page, limit=limit)
+
+    def tag_page(self, *, page=1, limit=100, name=None, module=None):
+        query = _query([("page", page), ("limit", limit)], name=name, module=module)
+        return payload_data(self.json(f"/tag/?{query}"))
 
     def task_columns(self, *, page=1, limit=100):
         payload = self.json(f"/tasks-columns/?page={page}&limit={limit}&isSettings=true")
@@ -561,6 +643,14 @@ class JuridiqApi:
         )
 
     def tasks(self, **options):
+        for name, alternative in (
+            ("parentTaskId", "juridiq_get_task (subtasks)"),
+            ("taskColumnId", "taskKanbanColumnIds"),
+        ):
+            if options.get(name) is not None:
+                raise ValueError(f"{name} is unavailable on the task list. Use {alternative}.")
+        if options.get("isUniqueResponsible") and options.get("responsible"):
+            raise ValueError("Use responsible on its own. Combining it with isUniqueResponsible stalls Juridiq.")
         return payload_data(self.json(f"/task/?{self._task_query(**options)}"))
 
     def kanban_tasks(self, **options):
@@ -626,4 +716,11 @@ class JuridiqApi:
         return self.json(f"/event/{_segment(event_id, 'eventId')}")
 
     def create_event(self, payload):
-        return self._create("/event/", _object(payload, "event payload"), "event")
+        body = _object(payload, "event payload") | {
+            "remindClient": False,
+            "syncJurichat": False,
+            "skipWorkflowTrigger": True,
+            "createMeet": False,
+            "sendUpdates": "none",
+        }
+        return self._create("/event/", body, "event")

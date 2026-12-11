@@ -1,0 +1,46 @@
+{
+  "properties": {
+    "date": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Date"
+    },
+    "movementId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Movementid"
+    },
+    "origin": {
+      "enum": [
+        "manual",
+        "court"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "movementId",
+    "date",
+    "text",
+    "origin"
+  ],
+  "title": "AdvboxMovement",
+  "type": "object"
+}

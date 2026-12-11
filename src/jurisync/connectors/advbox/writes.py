@@ -1,6 +1,7 @@
 """The plumbing every ADVBOX write shares: the office lock, file staging in ``/s3`` and the single task POST."""
 
 import contextlib
+import json
 import re
 from typing import cast
 
@@ -11,6 +12,7 @@ from jurisync.connectors.advbox.parsers import (
 )
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.core import credentials
+from jurisync.core.errors import InputError, PortalError
 
 
 class UnconfirmedWriteError(RuntimeError):
@@ -21,10 +23,45 @@ def _plain(error):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", str(error))).strip()[:300]
 
 
+def refusal(error, what):
+    """A form POST ADVBOX answered with an error, as the error the agent should see: the fields it rejected (422),
+    a missing permission (402) or the plain cause. ``what`` says what was not saved."""
+    text = str(error)
+    if "(402)" in text:
+        return PortalError(
+            f"ADVBOX refused {what}: this ADVBOX user has no permission for it (402). Nothing was saved.",
+            next_step="não repita; peça a um administrador do ADVBOX para liberar a permissão, ou faça pelo ADVBOX.",
+        )
+    if "(422)" in text:
+        body = text.partition("): ")[2]
+        try:
+            fields = json.loads(body).get("errors") or {}
+        except (ValueError, AttributeError):
+            fields = {}
+        detail = "; ".join(
+            f"{name}: {', '.join(str(item) for item in (messages if isinstance(messages, list) else [messages]))}"
+            for name, messages in fields.items()
+        )
+        return InputError(f"ADVBOX rejected {what}: {detail or _plain(body) or '422'}. Nothing was saved.")
+    return RuntimeError(f"{_plain(error)}. Nothing was saved ({what}).")
+
+
 class WritesMixin:
     """Shared write steps; the methods that use them require writes themselves."""
 
     session: AdvboxSession
+
+    def _post_once(self, path, body, what):
+        """POST a form once. Returns ``(answer, None)``, or ``(None, cause)`` when the outcome is unknown (no answer or
+        a 5xx: the caller reads the record again to settle it). A clear refusal (4xx) raises; it is never replayed."""
+        try:
+            return self.session.post(path, body), None
+        except RequestException as error:
+            return None, error
+        except RuntimeError as error:
+            if re.search(r"failed \(5\d\d\)", str(error)):
+                return None, error
+            raise refusal(error, what) from error
 
     def _exclusive(self) -> contextlib.AbstractContextManager[object]:
         """The office lock for a composite write (check, stage, post), so that two calls for one task cannot both

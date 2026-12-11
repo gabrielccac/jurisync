@@ -1,0 +1,58 @@
+{
+  "description": "The court a CNJ number identifies; only ``valid`` is given for a number ADVBOX does not accept.",
+  "properties": {
+    "courtId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Courtid"
+    },
+    "judiciary": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Judiciary"
+    },
+    "mode": {
+      "const": "cnj",
+      "title": "Mode",
+      "type": "string"
+    },
+    "success": {
+      "title": "Success",
+      "type": "boolean"
+    },
+    "valid": {
+      "title": "Valid",
+      "type": "boolean"
+    },
+    "year": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Year"
+    }
+  },
+  "required": [
+    "success",
+    "mode",
+    "valid"
+  ],
+  "title": "AdvboxCnjCheck",
+  "type": "object"
+}

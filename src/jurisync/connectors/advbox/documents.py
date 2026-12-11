@@ -1,7 +1,9 @@
 """ADVBOX customer files: listing, bounded downloads, and PDF text."""
 
+import json
 import os
 import re
+import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
 
@@ -13,13 +15,34 @@ from jurisync.connectors.advbox.session import SessionExpiredError, require_writ
 from jurisync.connectors.advbox.session import _origin as session_origin
 from jurisync.core import credentials
 from jurisync.core.documents_dir import FOLDER_FILE_PATTERN, save_folder_file
+from jurisync.core.errors import InputError, NotFound
 from jurisync.core.pdf import analyze_document, available_path, ocr_deadline
 from jurisync.paths import STATE_DIR
 
 MAX_FOLDERS = 100
-# The screen's rename box for a folder takes at most 40 characters.
+# The screen's rename box for a folder takes at most 40 characters, the one for a file 140 (without the extension).
 MAX_FOLDER_NAME = 40
+MAX_FILE_NAME = 140
 MAX_UPLOAD_FILES = 10
+# The folder that shares its files with the partner office: nothing is moved into it, renamed or deleted from here.
+PARTNER_FOLDER = "compartilhados"
+# What ADVBOX's upload takes (the screen's list without the certificate types pfx and pjc); it answers 422
+# ``validation.extension`` to anything else.
+UPLOAD_EXTENSIONS = frozenset(
+    {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ods", ".odt", ".odp"}
+    | {".mp3", ".mp4", ".wma", ".avi", ".csv", ".zip", ".txt", ".msg"}
+)
+
+
+def check_upload_names(names):
+    """Refuse, before any request, a file ADVBOX's upload does not take."""
+    for name in names:
+        suffix = PurePosixPath(str(name)).suffix.lower()
+        if suffix not in UPLOAD_EXTENSIONS:
+            raise InputError(
+                f"O ADVBOX não aceita arquivos {suffix or 'sem extensão'} ({name}). Aceitos: "
+                f"{', '.join(sorted(extension[1:] for extension in UPLOAD_EXTENSIONS))}. Nada foi enviado."
+            )
 
 
 def _unsure(error):
@@ -47,6 +70,30 @@ def folder_path(path):
 
 def _same_path(left, right):
     return left.casefold() == right.casefold()
+
+
+def file_name(name, current=""):
+    """The new name of a file as the screen's rename box takes it: no extension (ADVBOX keeps the current one, so a
+    typed one is dropped), 1 to 140 characters, one level (no slash, control character or '..')."""
+    name = re.sub(r"\s+", " ", str(name or "")).strip()
+    extension = PurePosixPath(current).suffix
+    if extension and name.casefold().endswith(extension.casefold()):
+        name = name[: -len(extension)].rstrip()
+    if not name or len(name) > MAX_FILE_NAME:
+        raise InputError(f"O nome do arquivo tem de 1 a {MAX_FILE_NAME} caracteres, sem a extensão.")
+    if re.search(r"[/\\\x00-\x1f]", name) or ".." in name or _traverses(name):
+        raise InputError("O nome do arquivo não pode ter barra, caractere de controle nem '..'.")
+    return name
+
+
+def _refused_in(answer, what):
+    """ADVBOX answers some refusals with a 200 and ``{"error": true}`` (a folder name already in use)."""
+    try:
+        body = json.loads(answer)
+    except (ValueError, TypeError):
+        return
+    if isinstance(body, dict) and body.get("error") is True:
+        raise RuntimeError(f"ADVBOX refused {what}: {_plain(body.get('message') or 'the name is already in use')}.")
 
 
 def _max_download_bytes():
@@ -124,16 +171,18 @@ class AdvboxDocuments:
         replaced, and the file tools must follow it instead of keeping the previous account's cookies."""
         return self._client.session
 
-    def list_customer_files(self, customer_id, folder=""):
-        def read(session):
-            html = session.with_csrf(
+    def list_customer_files(self, customer_id, folder="", search=""):
+        """Folders and files of a customer; ``search`` is the screen's "Buscar em todas as pastas" text."""
+
+        def search_once(session):
+            return session.with_csrf(
                 lambda token: session.post_form(
                     "/file/search",
                     urlencode(
                         {
                             "root": "customer",
                             "folder": str(customer_id),
-                            "search": "",
+                            "search": search,
                             "path_filter": folder,
                             "order": "name,asc",
                             "_token": token,
@@ -142,10 +191,22 @@ class AdvboxDocuments:
                     retry_429=True,
                 )
             )
-            tree = parse_file_tree(html)
+
+        def search_html(session):
+            for wait in (3, 6):  # a burst of searches gets 413 "wait a few seconds" (live 2026-12-09)
+                try:
+                    return search_once(session)
+                except RuntimeError as error:
+                    if "(413)" not in str(error):
+                        raise
+                    time.sleep(wait)
+            return search_once(session)
+
+        def read(session):
+            tree = parse_file_tree(search_html(session))
             for entry in tree["folders"]:
                 entry["zipUrl"] = folder_zip_url(customer_id, entry["path"])
-            return {"customerId": str(customer_id), "folder": folder, **tree}
+            return {"customerId": str(customer_id), "folder": folder, **({"search": search} if search else {}), **tree}
 
         return self.session.using(read)
 
@@ -222,6 +283,10 @@ class AdvboxDocuments:
         return result
 
     def _upload_target(self, customer_id, folder):
+        if folder_path(folder).casefold() == PARTNER_FOLDER:
+            raise ValueError(
+                "ADVBOX folder Compartilhados is visible to the partner office; files are not uploaded there"
+            )
         found = self.find_folder(customer_id, folder)
         if found is None:
             raise ValueError(
@@ -232,7 +297,8 @@ class AdvboxDocuments:
         return found
 
     def upload_files(self, customer_id, folder, files, *, dry_run=False):
-        """Upload ``files`` (dicts with filename, bytes, contentType) into an existing customer folder.
+        """Upload ``files`` (dicts with filename, bytes, contentType) into an existing customer folder, or into the
+        root of the cloud (``folder`` empty; what the mobile app does).
 
         ADVBOX stores each file in one request (``POST /s3`` with root=customer, folder=<customer id>,
         path_filter=<folder path>) and answers with the stored entry. All-or-nothing on a clear refusal: the files
@@ -241,10 +307,9 @@ class AdvboxDocuments:
         deleted, and the error says which file MAY have been uploaded.
         """
         folder = folder_path(folder)
-        if not folder:
-            raise ValueError("Choose the folder to upload into (a path listed by advbox_list_files)")
         if not files or len(files) > MAX_UPLOAD_FILES:
             raise ValueError(f"Upload 1 to {MAX_UPLOAD_FILES} files per call")
+        check_upload_names(file["filename"] for file in files)
         plan = [
             {"filename": file["filename"], "bytes": len(file["bytes"]), "contentType": file.get("contentType")}
             for file in files
@@ -294,7 +359,8 @@ class AdvboxDocuments:
                             self._unconfirmed(folder, file, uploaded, files[index + 1 :], cause)
                         ) from error
                     raise RuntimeError(
-                        f"ADVBOX upload of {file['filename']} into {folder} failed ({cause}).{self._rollback(uploaded)}"
+                        f"ADVBOX upload of {file['filename']} into {folder or 'the root'} failed ({cause})."
+                        f"{self._rollback(uploaded)}"
                     ) from error
                 entry = parse_uploaded_file(answer)
                 if entry is None:
@@ -319,7 +385,7 @@ class AdvboxDocuments:
                 item["listed"] = item["fileId"] in listed
             missing = [item["filename"] for item in uploaded if not item["listed"]]
             if missing:
-                warnings.append(f"Uploaded but not listed in {folder} yet: {', '.join(missing)}.")
+                warnings.append(f"Uploaded but not listed in {folder or 'the root'} yet: {', '.join(missing)}.")
         except (RuntimeError, ValueError, OSError, RequestException) as error:
             warnings.append(f"The upload succeeded but the folder could not be listed to confirm it ({_plain(error)}).")
         return {
@@ -348,10 +414,259 @@ class AdvboxDocuments:
         done = ", ".join(f"{item['filename']} (fileId {item['fileId']})" for item in uploaded) or "none"
         pending = ", ".join(item["filename"] for item in rest) or "none"
         return (
-            f"ADVBOX did not confirm the upload of {file['filename']}: it MAY have been uploaded to {folder}. List the "
-            "folder (advbox_list_files) before retrying and send only the files missing there; do not repeat the call "
-            f"without checking. Uploaded and confirmed: {done}. Not sent: {pending}. Cause: {cause}."
+            f"ADVBOX did not confirm the upload of {file['filename']}: it MAY have been uploaded to {folder or 'the root'}. "
+            "List the folder (advbox_list_files) before retrying and send only the files missing there; do not repeat "
+            f"the call without checking. Uploaded and confirmed: {done}. Not sent: {pending}. Cause: {cause}."
         )
+
+    # -- file and folder changes: rename, move, delete (under the office's write policy) -------------------------
+
+    def find_file(self, customer_id, file_id):
+        """The listed file ``file_id`` of the customer's cloud with its ``folder`` ('' = root), or None. Folders are
+        flat, so the root and each folder are read in turn (a file is only listed in its own folder). ``system`` marks
+        a file ADVBOX keeps itself (a task attachment): it is changed from its task, not here."""
+        root = self.list_customer_files(customer_id)
+        for entry in [{"path": "", "uploadable": True}, *root["folders"][:MAX_FOLDERS]]:
+            files = (
+                root["files"] if not entry["path"] else self.list_customer_files(customer_id, entry["path"])["files"]
+            )
+            for file in files:
+                if file["fileId"] == file_id:
+                    system = not entry["uploadable"] or file["sourcePostId"] is not None
+                    return {**file, "folder": entry["path"], "system": system}
+        return None
+
+    def _editable_file(self, customer_id, file_id):
+        if not re.fullmatch(r"\d+", str(file_id)):
+            raise InputError("O fileId é o número que advbox_list_files mostra em cada arquivo.")
+        found = self.find_file(customer_id, str(file_id))
+        if found is None:
+            raise NotFound(
+                f"Arquivo {file_id} não está na nuvem do cliente {customer_id}.",
+                next_step="liste os arquivos (advbox_list_files) e use o fileId de lá.",
+            )
+        if str(found.get("folder") or "").strip().casefold() == PARTNER_FOLDER:
+            raise InputError(
+                f"O arquivo {file_id} está na pasta Compartilhados, visível ao escritório parceiro: não é renomeado, "
+                "movido nem apagado por aqui."
+            )
+        if found["system"]:
+            raise InputError(
+                f"O arquivo {file_id} é um anexo de tarefa (pasta do sistema): não pode ser renomeado, movido nem "
+                "apagado por aqui. Altere o anexo pela tarefa (advbox_update_task)."
+            )
+        return found
+
+    def _editable_folder(self, customer_id, name):
+        path = folder_path(name)
+        if not path or path.casefold() == PARTNER_FOLDER:
+            raise InputError("Informe o nome de uma pasta da nuvem; a pasta Compartilhados não é alterada por aqui.")
+        found = self.find_folder(customer_id, path)
+        if found is None:
+            raise NotFound(
+                f"Pasta {path} não existe na nuvem do cliente {customer_id}.",
+                next_step="liste os arquivos (advbox_list_files) e use o nome de uma pasta de lá.",
+            )
+        if not found.get("uploadable", True):
+            raise InputError(f"A pasta {found['path']} é do sistema (anexos de tarefa): não é alterada por aqui.")
+        return found
+
+    def _destination(self, customer_id, move_to):
+        """The folder path files are moved into ('' = root). Never the partner's shared folder, nor a system one."""
+        path = folder_path(move_to)
+        if path.casefold() == PARTNER_FOLDER:
+            raise InputError(
+                "Mover para Compartilhados expõe o arquivo a outro escritório; isso não é feito por aqui. "
+                "Use uma pasta do próprio cliente ou a raiz ('')."
+            )
+        found = self.find_folder(customer_id, path)
+        if found is None:
+            raise NotFound(
+                f"Pasta {path} não existe na nuvem do cliente {customer_id}.",
+                next_step="crie a pasta (advbox_create_folder) ou use o nome de uma pasta listada.",
+            )
+        if not found.get("uploadable", True):
+            raise InputError(f"A pasta {found['path']} é do sistema (anexos de tarefa): não recebe arquivos.")
+        return found["path"]
+
+    def _file_in(self, customer_id, folder, file_id):
+        """The file ``file_id`` as the listing of ``folder`` shows it now, or None."""
+        files = self.list_customer_files(customer_id, folder)["files"]
+        return next((file for file in files if file["fileId"] == file_id), None)
+
+    @staticmethod
+    def _brief(file):
+        keys = ("fileId", "name", "folder", "linkedLawsuits")
+        return {key: file[key] for key in keys if key in file}
+
+    def _settle(self, path, form, what, verify):
+        """Send one write, never replayed, and settle it by reading the cloud again: ``verify()`` gives the result once
+        the listing shows the change, else the change is NOT confirmed (also when ADVBOX did not answer)."""
+        answer, cause = self._client._post_once(path, form, what)
+        if cause is None:
+            _refused_in(answer, what)
+        heard = "did not answer" if cause else "answered"
+        try:
+            result = verify()
+        except (RuntimeError, ValueError, OSError, RequestException) as error:
+            raise UnconfirmedWriteError(
+                f"ADVBOX {heard}, but the cloud could not be listed again ({_plain(error)}): {what} is NOT confirmed. "
+                "List the customer's files (advbox_list_files) before retrying."
+            ) from error
+        if result is None:
+            raise UnconfirmedWriteError(
+                f"ADVBOX {heard}, but the listing does not show the change: {what} is NOT confirmed. List the "
+                f"customer's files (advbox_list_files) before retrying.{f' Cause: {_plain(cause)}.' if cause else ''}"
+            )
+        return result
+
+    def rename_file(self, customer_id, file_id, new_name, *, dry_run=False):
+        """Rename a file: ``name`` without extension; ADVBOX keeps the extension and adds a new ``_nnnn`` suffix."""
+
+        def plan():
+            target = self._editable_file(customer_id, file_id)
+            name = file_name(new_name, target["name"])
+            return target, name, {"name": name, "id": target["fileId"], "type": "file", "customer": ""}
+
+        base = {"customerId": str(customer_id), "kind": "file"}
+        if dry_run:
+            target, name, form = plan()
+            request = {"method": "POST", "path": "/file/rename", "form": form}
+            return {**base, "dryRun": True, "file": self._brief(target), "newName": name, "request": request}
+        require_writes()
+        with self._client._exclusive():
+            target, name, form = plan()
+            folder = target["folder"]
+
+            def verify():
+                now = self._file_in(customer_id, folder, target["fileId"])
+                return now if now and now["name"] != target["name"] else None
+
+            now = self._settle("/file/rename", form, f"the rename of file {file_id}", verify)
+        return {**base, "renamed": True, "previousName": target["name"], "file": self._brief({**now, "folder": folder})}
+
+    def move_file(self, customer_id, file_id, move_to, *, dry_run=False):
+        """Move a file into another folder of the customer's cloud (``move_to`` '' = root)."""
+        destination = self._destination(customer_id, move_to)
+        base = {"customerId": str(customer_id), "kind": "file", "moveTo": destination}
+        form = {"id": str(file_id), "path": destination}
+        if dry_run:
+            target = self._editable_file(customer_id, file_id)
+            self._not_there(target, destination)
+            request = {"method": "POST", "path": "/file/move", "form": form}
+            return {**base, "dryRun": True, "file": self._brief(target), "request": request}
+        require_writes()
+        with self._client._exclusive():
+            target = self._editable_file(customer_id, file_id)
+            self._not_there(target, destination)
+            now = self._settle(
+                "/file/move",
+                form,
+                f"the move of file {file_id}",
+                lambda: self._file_in(customer_id, destination, target["fileId"]),
+            )
+        return {**base, "moved": True, "from": target["folder"], "file": self._brief({**now, "folder": destination})}
+
+    @staticmethod
+    def _not_there(target, destination):
+        if _same_path(target["folder"], destination):
+            raise InputError(f"O arquivo {target['fileId']} já está em {destination or 'a raiz da nuvem'}.")
+
+    def _deletable_file(self, customer_id, file_id):
+        """The file to delete: one that is not linked to a lawsuit (deleting it would take it out of the lawsuit too)."""
+        target = self._editable_file(customer_id, file_id)
+        if linked := target.get("linkedLawsuits") or 0:
+            raise InputError(
+                f"O arquivo {file_id} está vinculado a {linked} processo(s): apagá-lo o tiraria de lá também.",
+                next_step="desvincule o arquivo do processo no ADVBOX e apague depois; ou deixe o arquivo onde está.",
+            )
+        return target
+
+    def delete_file(self, customer_id, file_id, *, dry_run=False):
+        """Delete a file for good (ADVBOX has no trash). A file linked to lawsuits leaves them too."""
+        base = {"customerId": str(customer_id), "kind": "file"}
+        if dry_run:
+            target = self._deletable_file(customer_id, file_id)
+            result = {**base, "dryRun": True, "file": self._brief(target)}
+            return {**result, "request": {"method": "POST", "path": "/s3", "form": self._delete_form(file_id, "file")}}
+        require_writes()
+        with self._client._exclusive():
+            target = self._deletable_file(customer_id, file_id)
+            self._settle(
+                "/s3",
+                self._delete_form(target["fileId"], "file"),
+                f"the deletion of file {file_id}",
+                lambda: {} if self._file_in(customer_id, target["folder"], target["fileId"]) is None else None,
+            )
+        return {**base, "deleted": True, "file": self._brief(target)}
+
+    @staticmethod
+    def _delete_form(item, kind, customer_id=""):
+        return {"id": str(item), "type": kind, "customer": str(customer_id), "_method": "DELETE"}
+
+    def rename_folder(self, customer_id, name, new_name, *, dry_run=False):
+        """Rename a folder of the customer's cloud (its files go along). Refused when the name is already in use."""
+
+        def plan():
+            folder = self._editable_folder(customer_id, name)
+            new = folder_name(new_name)
+            clash = self.find_folder(customer_id, new)
+            if new.casefold() == PARTNER_FOLDER or (clash and not _same_path(clash["path"], folder["path"])):
+                raise InputError(f"Já existe uma pasta chamada {new}: escolha outro nome.")
+            if new == folder["path"]:
+                raise InputError(f"A pasta já se chama {new}.")
+            return folder, new, {"name": new, "id": folder["path"], "type": "folder", "customer": str(customer_id)}
+
+        base = {"customerId": str(customer_id), "kind": "folder"}
+        if dry_run:
+            folder, new, form = plan()
+            request = {"method": "POST", "path": "/file/rename", "form": form}
+            return {**base, "dryRun": True, "folder": folder, "newName": new, "request": request}
+        require_writes()
+        with self._client._exclusive():
+            folder, new, form = plan()
+            now = self._settle(
+                "/file/rename",
+                form,
+                f"the rename of folder {folder['path']}",
+                lambda: next((f for f in self.list_customer_files(customer_id)["folders"] if f["path"] == new), None),
+            )
+        return {**base, "renamed": True, "previousName": folder["path"], "folder": now}
+
+    def delete_folder(self, customer_id, name, *, dry_run=False):
+        """Delete an empty folder. ADVBOX answers 404 to a folder with files and deletes nothing, so it is refused here."""
+
+        def plan():
+            folder = self._editable_folder(customer_id, name)
+            # The listing's item counter can lag behind the files (live 2026-12-09): read the folder itself.
+            count = max(folder["itemCount"], len(self.list_customer_files(customer_id, folder["path"])["files"]))
+            if count:
+                raise InputError(
+                    f"A pasta {folder['path']} tem {count} item(ns): esvazie a pasta (apague ou mova os arquivos) "
+                    "antes de apagá-la."
+                )
+            return folder
+
+        base = {"customerId": str(customer_id), "kind": "folder"}
+        if dry_run:
+            folder = plan()
+            form = self._delete_form(folder["path"], "folder", customer_id)
+            return {
+                **base,
+                "dryRun": True,
+                "folder": folder,
+                "request": {"method": "POST", "path": "/s3", "form": form},
+            }
+        require_writes()
+        with self._client._exclusive():
+            folder = plan()
+            self._settle(
+                "/s3",
+                self._delete_form(folder["path"], "folder", customer_id),
+                f"the deletion of folder {folder['path']}",
+                lambda: {} if self.find_folder(customer_id, folder["path"]) is None else None,
+            )
+        return {**base, "deleted": True, "folder": folder}
 
     def _fetch_bytes(self, url, label, max_bytes):
         if not is_download_url(url):

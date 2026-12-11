@@ -1,0 +1,151 @@
+{
+  "$defs": {
+    "AdvboxBoardCard": {
+      "properties": {
+        "actionType": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Actiontype"
+        },
+        "fees": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fees"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Group"
+        },
+        "lawsuitId": {
+          "title": "Lawsuitid",
+          "type": "string"
+        },
+        "parties": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Parties"
+        },
+        "processNumber": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Processnumber"
+        },
+        "responsible": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Responsible"
+        },
+        "stagnantDays": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Stagnantdays"
+        }
+      },
+      "required": [
+        "lawsuitId",
+        "parties",
+        "group",
+        "actionType",
+        "processNumber",
+        "fees",
+        "stagnantDays",
+        "responsible"
+      ],
+      "title": "AdvboxBoardCard",
+      "type": "object"
+    }
+  },
+  "description": "One column of the CRM board; ``next`` reads the stage's other cards (``count`` is all of them).",
+  "properties": {
+    "cards": {
+      "items": {
+        "$ref": "#/$defs/AdvboxBoardCard"
+      },
+      "title": "Cards",
+      "type": "array"
+    },
+    "count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Count"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "next": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Next"
+    },
+    "stageId": {
+      "title": "Stageid",
+      "type": "string"
+    }
+  },
+  "required": [
+    "stageId",
+    "name",
+    "count",
+    "cards",
+    "next"
+  ],
+  "title": "AdvboxBoardStage",
+  "type": "object"
+}

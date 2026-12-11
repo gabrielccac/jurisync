@@ -59,6 +59,10 @@ class OfficeBusy(Exception):
         self.limit = limit
 
 
+class UploadBusy(Exception):
+    """No upload slot became available in time."""
+
+
 class OfficeCalls:
     """Counts the tool calls in progress per office, across every endpoint of the app, and bounds them."""
 

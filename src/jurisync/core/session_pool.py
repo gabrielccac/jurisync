@@ -10,18 +10,19 @@ Waiting is bounded: a call gives up after ``JURISYNC_SESSION_WAIT_SECONDS`` wait
 portal, and after ``JURISYNC_LOGIN_WAIT_SECONDS`` waiting for a login slot, with ``SessionBusy`` instead of hanging.
 
 Logins are the expensive, risky step: at most ``JURISYNC_MAX_LOGINS`` run at once in the process, and one at a time per
-office and portal (in every pool), the wait below checked again once that turn is had. After a portal
-refuses a login, the next attempt with the same credentials waits a short, growing time that depends on what was
-refused and on the portal (``core.login_refusals``): a few wrong passwords lock the account, so the pool never sends
-them one after the other, and it never stops trying for good either. Sessions unused for ``idle_ttl`` seconds are closed
-the next time the pool is used.
+office and portal (in every pool), the budget below checked again once that turn is had. A refused login
+makes no call wait: the next one tries the login again. Only wrong passwords and authenticator codes are counted
+(``core.login_refusals``): a few of them lock the account at the court, so once the portal's budget is spent the pool
+does not send those credentials again. Sessions unused for ``idle_ttl`` seconds are closed the next time the pool is
+used.
 
 A session belongs to the ``credentials.signature()`` it was made under: once the office's credentials change (the
 operator's ``jurisync-hosted`` runs in another process), the session is closed. A refusal belongs to the signature of the
-credentials that portal logs in with (``login_refusals.signature``): changing them ends the wait at once, changing
-another portal's does not. A login that gets in ends the wait too.
+credentials that portal logs in with (``login_refusals.signature``): changing them starts the count again at once,
+changing another portal's does not. A login that gets in starts it again too.
 """
 
+import dataclasses
 import logging
 import os
 import threading
@@ -72,10 +73,13 @@ class LoginFailed(RuntimeError):
 
     reason = "unexpected"
     flow_error = False  # a Keycloak flow broke before anything was refused: one fresh login may follow
-    # Set by the pool on a refusal it timed: the wall time from which the next attempt is allowed, and how many
-    # refusals in a row for this reason.
-    retry_at: float | None = None
+    # Set by the pool on a refusal it counted: whether these credentials spent the budget (the pool sends them no more
+    # until they change or a login gets in); how many refusals in a row for this reason, or, once suspended, how many
+    # wrong answers spent the budget (a refused authenticator login is two codes); and whether the budget is that of an account shared with other portals (the
+    # PDPJ's national SSO).
+    suspended = False
     refusals = 0
+    shared_account = False
 
     def __init__(self, message: str = "", *, reason: str | None = None) -> None:
         super().__init__(message)
@@ -92,20 +96,22 @@ class MissingLogin(LoginFailed):
 class LoginRejected(LoginFailed):
     """Raised by a connector's login when the portal refused the credentials (wrong password, OTP or certificate).
 
-    Network and page errors are not this. The pool never repeats it on its own: the next login of the same tenant
-    and portal with these credentials waits as ``core.login_refusals`` says for the ``reason``, which is one of
-    ``REFUSALS``, or ``unexpected`` when the portal stopped the login for something none of them names (a profile to
-    choose, an account action the connector never takes).
+    Network and page errors are not this. The pool never repeats it on its own within the call; the next call tries
+    again unless the refusal spent the portal's budget (``core.login_refusals``). ``reason`` is one of ``REFUSALS``,
+    or ``unexpected`` when the portal stopped the login for something none of them names (a profile to choose, an
+    account action the connector never takes).
 
-    The pool sets ``retry_at`` and ``refusals`` on the error it lets through, so the caller can say when and why.
+    The pool sets ``suspended`` and ``refusals`` on the error it lets through, so the caller can say why and what next.
     """
 
     reason = "credentials_refused"
 
 
 class LoginDeferred(LoginRejected):
-    """Nothing was sent: the portal refused these same credentials and the next attempt is not due yet. It carries
-    the ``reason`` of that refusal, ``retry_at`` and ``refusals``."""
+    """Nothing was sent: these same credentials spent the portal's budget of wrong answers. It carries the ``reason``
+    of the last refusal, ``suspended`` (always True) and ``refusals``."""
+
+    suspended = True
 
 
 # The operator's one line per reason (setup and hosted checks).
@@ -183,42 +189,132 @@ def _ledger(action, *args, failed=None):
         return failed
 
 
-def require_login_due(portal: str, now: float) -> login_refusals.Refusal | None:
-    """Return the current credentials' refusal, or defer the attempt until its wait ends."""
-    kept = _ledger("get", credentials.tenant(), portal, login_refusals.signature(portal))
-    if kept is None:
-        return None
-    remaining = kept.next_at - now
-    if remaining <= 0:
-        return kept
-    at = time.strftime("%H:%M", time.localtime(kept.refused_at))
-    again = "" if kept.count == 1 else f", {kept.count} times in a row"
+def _suspend(portal: str, reason: str, counted: tuple[float, ...], shared: bool) -> LoginDeferred:
+    # The account's last refusal may be another portal's that spent nothing (an expired password): what holds these
+    # credentials back is a wrong answer.
+    reason = reason if login_refusals.SPENDS.get(reason) else "credentials_refused"
+    where = " on the SSO account this portal shares with others" if shared else ""
     error = LoginDeferred(
-        f"{portal}: no new login was attempted: the portal refused this login at {at}{again} "
-        f"({kept.reason}) and the next attempt with the same credentials is due in "
-        f"{login_refusals.duration(remaining)}",
-        reason=kept.reason,
+        f"{portal}: no new login was attempted: {len(counted)} wrong answers of these credentials were counted{where} "
+        f"(last: {reason}) and attempts with them are suspended so the court does not lock the account; new "
+        "credentials end it at once",
+        reason=reason,
     )
-    error.retry_at, error.refusals = kept.next_at, kept.count
-    raise error
+    error.refusals, error.shared_account = len(counted), shared
+    return error
 
 
-def record_login_refusal(
-    portal: str, error: LoginRejected, now: float, *, treatment: login_refusals.Treatment | None = None
-) -> None:
-    """Keep what follows this refusal and tell the error when the next attempt is allowed."""
-    key = (credentials.tenant(), portal, login_refusals.signature(portal))
+def _legacy_rows(tenant: str, account: login_refusals.Account) -> list[tuple[str, login_refusals.Refusal, bool]]:
+    """``(portal, row, same secret)`` of the rows kept under a portal of this account before the account's budget
+    existed (the deploy): their wrong answers still count, while the portal's credentials are the same."""
+    rows = []
+    for owner, portal, refusal in _ledger("all") or ():
+        if owner != tenant or refusal.sso or (other := login_refusals.account(portal)) is None:
+            continue
+        if other.key == account.key and _ledger("get", tenant, portal, login_refusals.signature(portal)) is not None:
+            rows.append((portal, refusal, other.secret == account.secret))
+    return rows
+
+
+def _account_state(tenant: str, account: login_refusals.Account):
+    """``(the account's state, the legacy rows of its portals, every wrong answer counted)``."""
+    kept = _ledger("account", tenant, account.key)
+    legacy = _legacy_rows(tenant, account)
+    counted = (kept.counted if kept is not None else ()) + tuple(
+        moment for _portal, row, _same in legacy for moment in row.counted
+    )
+    return kept, legacy, counted
+
+
+_account_locks: dict[tuple[str, str], threading.Lock] = {}
+_account_locks_guard = threading.Lock()
+
+
+@contextmanager
+def account_turn(portal: str, timeout: float) -> Iterator[None]:
+    """One login at a time per SSO account of the office: two portals of one account checked at once would both find
+    budget left and both send the same wrong password. Nothing to wait for on a portal that counts on its own."""
+    account = login_refusals.account(portal)
+    if account is None:
+        yield
+        return
+    with _account_locks_guard:
+        lock = _account_locks.setdefault((credentials.tenant(), account.key), threading.Lock())
+    if not lock.acquire(timeout=timeout):
+        raise SessionBusy(f"{portal}: another login of the same SSO account is running; try again in a few minutes")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def require_login_due(portal: str) -> bool:
+    """Whether a refusal is kept for these credentials (the portal's own, or its SSO account's), or refuse the attempt
+    when they spent the budget."""
+    tenant, account = credentials.tenant(), login_refusals.account(portal)
+    if account is not None:
+        kept, legacy, counted = _account_state(tenant, account)
+        refused = any(same for _portal, _row, same in legacy) or (
+            kept is not None and _ledger("refused_secret", kept, account.secret, failed=False)
+        )
+        if refused and login_refusals.spent(counted, account.sso):
+            rows = [row for _portal, row, _same in legacy] + ([kept] if kept is not None else [])
+            raise _suspend(portal, max(rows, key=lambda row: row.refused_at).reason, counted, True)
+        return kept is not None or bool(legacy)
+    kept = _ledger("get", tenant, portal, login_refusals.signature(portal))
+    if kept is not None and login_refusals.spent(kept.counted, portal):
+        raise _suspend(portal, kept.reason, kept.counted, False)
+    return kept is not None
+
+
+def record_login_refusal(portal: str, error: LoginRejected, now: float, *, spends: int | None = None) -> None:
+    """Keep what follows this refusal and tell the error whether these credentials are now suspended."""
+    tenant, account = credentials.tenant(), login_refusals.account(portal)
     with _refusals_guard:
-        refusal = login_refusals.after(_ledger("get", *key), error.reason, portal, now, treatment=treatment)
-        if refusal is None or _ledger("put", *key, refusal, failed=False) is False:
-            return
-    error.retry_at = refusal.next_at if refusal.next_at > now else None
-    error.refusals = refusal.count
+        if account is None:
+            key = (tenant, portal, login_refusals.signature(portal))
+            refusal = login_refusals.after(_ledger("get", *key), error.reason, now, spends=spends)
+            if refusal is None or _ledger("put", *key, refusal, failed=False) is False:
+                return
+            error.suspended = login_refusals.spent(refusal.counted, portal)
+        else:
+            kept, legacy, counted = _account_state(tenant, account)
+            if legacy:  # folded into the account's state
+                last = max((row for _portal, row, _same in legacy), key=lambda row: row.refused_at)
+                base = kept or login_refusals.Refusal(last.reason, last.count, last.refused_at)
+                kept = dataclasses.replace(base, counted=counted)
+            refusal = login_refusals.after(kept, error.reason, now, spends=spends)
+            if refusal is None:
+                return
+            refusal = dataclasses.replace(refusal, sso=account.sso)
+            # Only a wrong answer marks the secret as refused: an expired password, say, was the right one.
+            wrong = login_refusals.login_spends(error.reason, spends) > 0
+            if (
+                _ledger("put_account", tenant, account.key, refusal, account.secret if wrong else None, failed=False)
+                is False
+            ):
+                return
+            for other, _row, _same in legacy:
+                _ledger("clear", tenant, other)
+            error.suspended = wrong and login_refusals.spent(refusal.counted, account.sso)
+            error.shared_account = True
+    error.refusals = len(refusal.counted) if error.suspended else refusal.count
 
 
-def waits(now: float | None = None) -> list[dict[str, str | int]]:
-    """Every refusal kept, for the operator: names, times and reasons only."""
-    now = time.time() if now is None else now
+def forget_refusals(portal: str) -> None:
+    """Drop the current office's refusals of this portal, or of the SSO account its login uses: a login got in, or the
+    operator decided to try now."""
+    tenant, account = credentials.tenant(), login_refusals.account(portal)
+    _ledger("clear", tenant, portal)
+    if account is not None:
+        for other, _row, _same in _legacy_rows(tenant, account):
+            _ledger("clear", tenant, other)
+        _ledger("clear_account", tenant, account.key)
+
+
+def refused_logins() -> list[dict[str, str | int | bool]]:
+    """Every refusal kept, for the operator: names, times, reasons and counts only. An SSO account shared by several
+    portals is one row, under its SSO (``conta_sso``)."""
     return [
         {
             "escritorio": tenant,
@@ -226,8 +322,10 @@ def waits(now: float | None = None) -> list[dict[str, str | int]]:
             "motivo": refusal.reason,
             "recusas": refusal.count,
             "recusado": int(refusal.refused_at),
-            "proxima_tentativa": int(refusal.next_at),
-            "libera_em_s": max(0, round(refusal.next_at - now)),
+            "respostas_erradas": len(refusal.counted),
+            "cota": login_refusals.budget(portal).answers,
+            "suspenso": login_refusals.spent(refusal.counted, portal),
+            "conta_sso": bool(refusal.sso),
         }
         for tenant, portal, refusal in _ledger("all") or ()
     ]
@@ -376,24 +474,25 @@ class SessionPool[S]:
 
     def _new_login(self, key: tuple[str, str], portal: str, login: Callable[[str], S] | None = None) -> S:
         self._require_login_allowed(key, portal)
-        require_login_due(portal, self._wall_clock())  # a wait not over yet never queues for a slot
+        require_login_due(portal)  # credentials that spent the budget never queue for a turn
         with self._login_turn(portal):
             # Checked again with the turn held: an attempt queued meanwhile may have been refused.
-            kept = require_login_due(portal, self._wall_clock())
+            kept = require_login_due(portal)
             with self._counted(portal):
                 try:
                     value = (login or self._login)(portal)
                 except LoginRejected as error:
                     record_login_refusal(portal, error, self._wall_clock())
                     raise
-            if kept is not None:
-                _ledger("clear", *key)
+            if kept:
+                forget_refusals(portal)
             return value
 
     @contextmanager
     def _login_turn(self, portal: str) -> Iterator[None]:
-        """This office's turn to log in to the portal (one at a time, in every pool), then a login slot of the
-        process; ``SessionBusy`` when either is not had within the login wait."""
+        """This office's turn to log in to the portal (one at a time, in every pool), then the turn of its SSO account
+        (``account_turn``), then a login slot of the process; ``SessionBusy`` when any is not had within the login
+        wait."""
         wait = self._wait(self._login_wait, "JURISYNC_LOGIN_WAIT_SECONDS", DEFAULT_LOGIN_WAIT)
         deadline = time.monotonic() + wait
         key = (credentials.tenant(), portal)
@@ -405,13 +504,16 @@ class SessionPool[S]:
         if not turn.lock.acquire(timeout=wait):
             raise SessionBusy(f"{portal}: another login of this office on the portal is still running; try again soon")
         try:
-            slots = login_slots()
-            if not slots.acquire(timeout=max(0, deadline - time.monotonic())):
-                raise SessionBusy(f"{portal}: every login slot of the server stayed busy; try again in a few minutes")
-            try:
-                yield
-            finally:
-                slots.release()
+            with account_turn(portal, max(0, deadline - time.monotonic())):
+                slots = login_slots()
+                if not slots.acquire(timeout=max(0, deadline - time.monotonic())):
+                    raise SessionBusy(
+                        f"{portal}: every login slot of the server stayed busy; try again in a few minutes"
+                    )
+                try:
+                    yield
+                finally:
+                    slots.release()
         finally:
             turn.lock.release()
 
@@ -440,14 +542,14 @@ class SessionPool[S]:
             self._require_login_allowed(key, portal)
             with self._login_attempt(portal):
                 value = finish()
-                _ledger("clear", *key)
+                forget_refusals(portal)  # before the turn is released: a queued attempt sees the login that got in
             self._discard(key)
             self._entries[key] = (value, self._clock(), signature)
             self._touch(key)
 
     def fresh_login(self, portal: str, login: Callable[[str], S] | None = None) -> S:
-        """A new login under the pool's rules (the wait after a refusal, login slots) that the pool does not keep; the
-        caller closes it."""
+        """A new login under the pool's rules (the budget of wrong answers, login slots) that the pool does not keep;
+        the caller closes it."""
         return self._new_login((credentials.tenant(), portal), portal, login)
 
     def check(self, portal: str) -> None:
@@ -553,13 +655,14 @@ class SessionPool[S]:
     def forget(self, portal: str) -> None:
         """Drop the current tenant's login for this portal, e.g. after its credentials changed.
 
-        This also ends the wait that follows a refused login.
+        This also drops the portal's own count of refused logins. The state of an SSO account several portals share
+        stays: new credentials are another secret, sent at once.
         """
         key = self._drop(portal)
         _ledger("clear", *key)
 
     def snapshot(self) -> list[dict[str, str | int]]:
-        """The open sessions of every tenant, for the operator: names, times and states only (``waits`` lists the
+        """The open sessions of every tenant, for the operator: names, times and states only (``refused_logins`` lists the
         refused logins of every pool)."""
         now = self._clock()
         with self._guard:

@@ -1,0 +1,28 @@
+{
+  "properties": {
+    "asaas": {
+      "title": "Asaas",
+      "type": "boolean"
+    },
+    "creditCard": {
+      "title": "Creditcard",
+      "type": "boolean"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "creditCard",
+    "asaas"
+  ],
+  "title": "AdvboxAccount",
+  "type": "object"
+}

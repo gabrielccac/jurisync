@@ -11,8 +11,8 @@ Two steps on two machines, so no secret is typed on the server and none is print
 offices' accounts) and decides, per portal, whether the server can log in there:
 
 * A3 portals (``*_A3_PIN``: a physical token) are skipped: the token has to be on the machine that logs in. An office
-  whose ``settings.toml`` says ``[hosted] a3 = "remoteid"`` keeps its Eproc A3 portals: the server signs its Certisign
-  cloud A3 through RemoteID-linux (``core.remoteid``), with ``PJE_A3_PIN`` and ``PJE_A3_CERT`` in its vault.
+  whose ``settings.toml`` says ``[hosted] a3 = "remoteid"`` keeps its A3 portals (Eproc and PJe): the server signs its
+  Certisign cloud A3 through RemoteID-linux (``core.remoteid``), with ``PJE_A3_PIN`` and ``PJE_A3_CERT`` in its vault.
 * Portals whose declared secrets are missing are skipped, so the server never tries a login that cannot work.
 * Legacy names (``*_USUARIO``/``*_SENHA``/``*_EXPORT_DATA``, older prefixes) become the canonical ones in the bundle;
   the customer's ``.env`` is not changed.
@@ -199,9 +199,6 @@ def plan_office(customer: str, values: Mapping[str, str], *, name: str | None = 
             continue
         if is_a3(setup) and not cloud_a3:
             plan.skipped[key] = "A3: o login precisa do token físico na máquina que entra (decidir A1, ponte ou local)"
-            continue
-        if is_a3(setup) and config.system == "pje" and not remoteid.SIGNS_MD5:
-            plan.skipped[key] = "A3 em nuvem no servidor: o RemoteID-linux não assina o desafio MD5 do SSO do PJe"
             continue
         groups = required_groups(setup)
         if is_a3(setup):

@@ -16,6 +16,12 @@ Certificate flow (from a TJMG HAR): POST externo_controlador.php?acao=login_cert
 -> priv/login_cert.php (mTLS) -> entrar_cert -> principal (form with txtAcessoCodigo) -> POST index.php
 {txtAcessoCodigo, hdnAcao=2fa_validar} -> ... -> controlador.php?acao=painel_adv_listar.
 
+Without a user and password (an A3 customer whose login is the certificate and the code, ``eproc.a3``), the form goes
+to the page's own certificate address (``destino_v2_cert``) as ``SubmitCert()`` posts it, its fields untouched and the
+user and password empty, as the A1 login does (``certificate._classic_login``); the rest of the flow is the same,
+and the "Seleção de perfil" page that follows the code for a user with several profiles is answered as the A1 login
+answers it (``certificate._choose_profile``, navigation only).
+
 Infra CAPTCHA: the password post may be answered with an image CAPTCHA (``txtInfraCaptcha``) before the password
 is checked; TJTO (``flavor="infra-captcha"``) always asks, other classic portals (TJMG) now and then. A wrong code
 only draws a new picture, a right one lets the portal check the password (``msg=Senha ou usuário Inválidos`` back on
@@ -33,6 +39,7 @@ from curl_cffi import requests
 from jurisync import portals
 from jurisync.connectors.eproc.a3 import _cookies_for, _store_cookies, eproc_message
 from jurisync.connectors.eproc.auth import is_panel, panel_link, password_change, password_expired
+from jurisync.connectors.eproc.certificate import _choose_profile, _classic_certificate_url, _form
 from jurisync.core import a3, image_captcha, mtls
 from jurisync.core.session_pool import LoginFailed, LoginRejected, require_up
 from jurisync.core.totp import answer_code
@@ -159,11 +166,15 @@ def login(username, password, account, *, portal, signer=None, certificate=False
     """Return ``(session, panel_html, panel_url)``. Raises NotClassicLogin before sending any credential.
 
     ``certificate``: take the "Certificado Digital" route (password, then the A3 token at ``login_cert.php``);
-    otherwise "Entrar" (the password alone).
+    otherwise "Entrar" (the password alone). With ``certificate`` and no ``username``/``password`` the form goes as
+    ``SubmitCert()`` sends it, without them (the token and the code are the login).
     """
     if account["type"] != "totp":
         raise ValueError("Selected authenticator account is not TOTP")
     config = portals.eproc(portal)
+    certificate_only = certificate and not (username and password)
+    if not certificate_only and not (username and password):
+        raise ValueError("The password login needs the user and the password")
     session = requests.Session()
     trail = []
 
@@ -186,23 +197,34 @@ def login(username, password, account, *, portal, signer=None, certificate=False
             raise NotClassicLogin(f"{config.key}: no classic eproc login form")
         if "captcha" in page.text.lower():
             raise NotClassicLogin(f"{config.key}: login page shows a CAPTCHA")
+        target, fields = None, {}
+        if certificate_only:
+            # The certificate address must stay on this portal: TJTO's leaves for a separate mutual-TLS host.
+            target = _classic_certificate_url(page, config)
+            if config.flavor == INFRA_CAPTCHA or target is None or urlsplit(target).hostname != config.host:
+                raise NotClassicLogin(f"{config.key}: no classic certificate login on the portal's own host")
+            _, fields = _form(page.text, page.url, config, "frmLogin")
+            fields.update({"txtUsuario": "", "pwdSenha": ""})
 
         expected = USERNAME_FORMATS.get(config.tribunal)
-        if expected and not expected[0].fullmatch(username.strip().upper()):
+        if expected and username and not expected[0].fullmatch(username.strip().upper()):
             raise RuntimeError(
                 f"{config.key}: the username must be {expected[1]}; "
                 f"fix {config.env_name('USERNAME')} (nothing was sent)"
             )
 
         # From here on the credentials are sent: never fall back to another login after this point.
-        trail.append("login")
+        trail.append("login(cert)" if certificate_only else "login")
         certificate_route = certificate and config.flavor != INFRA_CAPTCHA
-        response = _post(
-            session,
-            config.url("externo_controlador.php?acao=login_cert" if certificate_route else "index.php"),
-            {"txtUsuario": username, "pwdSenha": password, "hdnAcao": "login", "hdnDebug": ""},
-            page.url,
-        )
+        if certificate_only:
+            response = _post(session, target, fields, page.url)
+        else:
+            response = _post(
+                session,
+                config.url("externo_controlador.php?acao=login_cert" if certificate_route else "index.php"),
+                {"txtUsuario": username, "pwdSenha": password, "hdnAcao": "login", "hdnDebug": ""},
+                page.url,
+            )
         response = _follow(session, response, config.host, with_token, trail)
         response = _captcha_step(session, response, config, with_token, trail)
         _refuse_password_change(config, response)
@@ -229,6 +251,8 @@ def login(username, password, account, *, portal, signer=None, certificate=False
             response, account, lambda page: _has_field(page.text, "txtAcessoCodigo") or None, submit_code, label="eproc"
         )
 
+        _refuse_password_change(config, response)
+        response = _choose_profile(session, config, response)
         _refuse_password_change(config, response)
         link = None if is_panel(response.url) else panel_link(response.text, response.url)
         if link:

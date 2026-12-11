@@ -21,9 +21,9 @@ import datetime
 import getpass
 import io
 import json
+import logging
 import os
 import sys
-import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
@@ -449,10 +449,10 @@ def run_check(
     """Log in to one portal or service with these vault credentials, read as the server reads them; record and print
     the result. ``office`` is the store row; ``ask_code`` answers a code the login mails (``access.check``). With the
     ``vault`` (the credentials are the ones stored in it) the check shares the server's state of refused logins: it
-    waits as a call would, a refusal counts for the server too, and a login that gets in ends the server's wait.
-    ``no_wait`` is the operator's own decision to try now: the wait a refusal left for this portal is dropped first."""
+    is not sent when those credentials spent the portal's budget of wrong answers, a refusal counts for the server
+    too, and a login that gets in starts the server's count again. ``no_wait`` is the operator's own decision to try
+    now: the count of refused logins of this portal is dropped first."""
     from jurisync.core import session_pool
-    from jurisync.core.login_refusals import duration
     from jurisync.core.mcp import sanitize_diagnostics
     from jurisync.core.session_pool import EXPLANATIONS, login_reason
 
@@ -462,16 +462,16 @@ def run_check(
     try:
         with access.tenant_scope(office, values, files), shared:
             if no_wait:
-                session_pool.refusals.clear(tenant, portal)
+                session_pool.forget_refusals(portal)
             access.check(portal, **({"ask_code": ask_code} if ask_code else {}))
     except Exception as error:  # noqa: BLE001 - any portal failure is reported, never raised to the operator
         reason = login_reason(error)
         message = f"[{reason}] {sanitize_diagnostics(error) or type(error).__name__}"
-        retry_at = getattr(error, "retry_at", None)
         later = (
-            ""
-            if retry_at is None
-            else f"; próxima tentativa em {duration(retry_at - time.time())}; uma credencial nova libera na hora"
+            "; novas tentativas com esta credencial estão suspensas para o tribunal não travar a conta: uma credencial "
+            "nova libera na hora (ou --no-wait, por sua conta)"
+            if getattr(error, "suspended", False)
+            else ""
         )
         say(f"{portal}: o login falhou: {EXPLANATIONS[reason]} ({message}){later}")
         if store is not None:
@@ -699,6 +699,7 @@ def serve(args: argparse.Namespace) -> None:
 
     from jurisync.core.http import enable_request_logging
     from jurisync.hosted.app import build_app
+    from jurisync.hosted.document_uploads import redact_access_log
     from jurisync.hosted.throttle import behind_local_proxy
 
     with open_store() as store:
@@ -717,6 +718,8 @@ def serve(args: argparse.Namespace) -> None:
         app, closers = build_app(
             args.base_url, store, vault, args.connectors or tuple(registry.CONNECTORS), open_tenant=args.open_tenant
         )
+        access_logger = logging.getLogger("uvicorn.access")
+        access_logger.addFilter(redact_access_log)
         try:
             # The proxy headers are applied here (behind_local_proxy), keeping the connection's own peer for the
             # sign-in throttle; uvicorn's own copy of that middleware stays off.
@@ -728,6 +731,7 @@ def serve(args: argparse.Namespace) -> None:
                 timeout_graceful_shutdown=shutdown_seconds(),
             )
         finally:
+            access_logger.removeFilter(redact_access_log)
             for close in closers:
                 close()
 
@@ -800,7 +804,9 @@ def main(
     portal_check_parser.add_argument("tenant")
     portal_check_parser.add_argument("portal", choices=access.check_targets())
     portal_check_parser.add_argument(
-        "--no-wait", action="store_true", help="tenta agora, mesmo com a espera de uma recusa anterior ainda em curso"
+        "--no-wait",
+        action="store_true",
+        help="tenta agora, mesmo com a credencial suspensa por recusas anteriores (zera a contagem)",
     )
     portal_remove_parser = portal.add_parser("remove")
     portal_remove_parser.add_argument("tenant")

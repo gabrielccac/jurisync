@@ -56,6 +56,7 @@ class WriteCase(unittest.TestCase):
         self.client = AdvboxClient(session=self.session)
         self.client.read_task_form = mock.Mock(return_value=dict(FORM))
         self.client.is_pending = mock.Mock(return_value=True)
+        self.client.pending_record = mock.Mock(return_value={"postId": "100", "important": False, "urgent": False})
         self.client.search_tasks = mock.Mock(return_value={"tasks": [], "hasMore": False})
         self.enterContext(
             mock.patch("jurisync.connectors.advbox.tasks.build_edit_body", return_value={"editing": "100"})
@@ -113,7 +114,14 @@ class UpdateNeverLosesTheNewPostId(WriteCase):
 class CompositeWritesHoldTheOfficeLock(WriteCase):
     def test_check_staging_and_post_run_inside_one_exclusive_section(self):
         seen = {}
-        self.client.is_pending.side_effect = lambda *a, **k: seen.setdefault("check", self.held) or True
+        self.client.pending_record.side_effect = lambda *a, **k: (
+            seen.setdefault("check", self.held)
+            and {
+                "postId": "100",
+                "important": False,
+                "urgent": False,
+            }
+        )
         self.session.post_multipart.side_effect = lambda *a, **k: str(seen.setdefault("stage", self.held) and 555)
         self.session.post.side_effect = lambda *a, **k: seen.setdefault("post", self.held) and CREATED
         self.client.update_task("100", {}, [FILES[0]])

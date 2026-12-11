@@ -20,8 +20,9 @@ import logging
 import os
 import time
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, ExitStack, asynccontextmanager, suppress
+from functools import partial
 from typing import Any, BinaryIO, cast
 from urllib.parse import quote, unquote, urlsplit
 
@@ -55,11 +56,11 @@ from starlette.routing import BaseRoute, Mount, Route, request_response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from jurisync import customers, portals, registry
-from jurisync.core import artifacts, calls, errors, file_lock, guide, handoff, names, remoteid
+from jurisync.core import artifacts, calls, errors, file_lock, guide, handoff, names, remoteid, upload_links
 from jurisync.core.filing import FilingAdapter
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
-from jurisync.hosted import access, limits, protocolo
+from jurisync.hosted import access, document_uploads, limits, protocolo
 from jurisync.hosted import handoff as handoff_routes
 from jurisync.hosted.access import offered_portals
 from jurisync.hosted.monitor import Monitor
@@ -139,6 +140,8 @@ def hosted_load(name: str) -> tuple[MCPServer, Callable[[], None] | None]:
         options["keys"] = connector.portals()
     if connector.write_grant and "allow_writes" in parameters:
         options["allow_writes"] = True
+    if "hosted" in parameters:
+        options["hosted"] = True
     server, close = connector.load(**options)
     return server, cast(Callable[[], None] | None, close)
 
@@ -429,6 +432,7 @@ class TenantGate:
         open_tenant: str | None = None,
         require_resource: bool = False,
         offices: access.OfficeCache | None = None,
+        upload_issuer: upload_links.Issuer | None = None,
     ) -> None:
         self.app = app
         self.connectors = connectors
@@ -439,6 +443,7 @@ class TenantGate:
         self.resource = resource
         self.open_tenant = open_tenant
         self.require_resource = require_resource
+        self.upload_issuer = upload_issuer
         self._logged = set()
 
     def _note_missing_resource(self, token, tenant_id):
@@ -503,7 +508,7 @@ class TenantGate:
         marker = caller.set((tenant, user))
         user_marker = calls.user.set(user)
         try:
-            with office_scope:
+            with office_scope, upload_links.using(self.upload_issuer):
                 await self.app(scope, receive, send)
         finally:
             calls.user.reset(user_marker)
@@ -582,18 +587,13 @@ async def upload_artifact(request: Request, files: artifacts.ArtifactStore, tena
     return JSONResponse(artifact.metadata(), status_code=201, headers={"Cache-Control": "no-store"})
 
 
-def artifact_routes(
-    base_url: str,
-    store: Store,
-    files: artifacts.ArtifactStore,
-    audiences: Mapping[str, Collection[str] | None],
-    require_resource: bool,
-) -> list[Route]:
+def upload_slots() -> Callable[[str], AbstractAsyncContextManager[None]]:
     global_slots = anyio.CapacityLimiter(GLOBAL_UPLOAD_SLOTS)
     office_slots: dict[str, anyio.CapacityLimiter] = {}
     office_requests: Counter[str] = Counter()
 
-    async def upload(request, tenant_id):
+    @asynccontextmanager
+    async def slot(tenant_id: str) -> AsyncIterator[None]:
         if tenant_id not in office_slots:
             office_slots[tenant_id] = anyio.CapacityLimiter(OFFICE_UPLOAD_SLOTS)
         office_requests[tenant_id] += 1
@@ -603,13 +603,24 @@ def artifact_routes(
                     await slots.enter_async_context(office_slots[tenant_id])
                     await slots.enter_async_context(global_slots)
                 if deadline.cancel_called:
-                    return JSONResponse({"error": "upload_busy"}, status_code=429, headers={"Retry-After": "2"})
-                return await upload_artifact(request, files, tenant_id)
+                    raise limits.UploadBusy
+                yield
         finally:
             office_requests[tenant_id] -= 1
             if office_requests[tenant_id] == 0:
                 del office_requests[tenant_id], office_slots[tenant_id]
 
+    return slot
+
+
+def artifact_routes(
+    base_url: str,
+    store: Store,
+    files: artifacts.ArtifactStore,
+    audiences: Mapping[str, Collection[str] | None],
+    require_resource: bool,
+    slot: Callable[[str], AbstractAsyncContextManager[None]],
+) -> list[Route]:
     async def dispatch(request):
         user = request.user
         assert isinstance(user, AuthenticatedUser)
@@ -630,9 +641,12 @@ def artifact_routes(
             return JSONResponse({"error": "insufficient_scope"}, status_code=403)
         try:
             if request.method == "POST":
-                return await upload(request, tenant_id)
+                async with slot(tenant_id):
+                    return await upload_artifact(request, files, tenant_id)
             artifact, payload = await anyio.to_thread.run_sync(files.get, tenant_id, request.path_params["artifact_id"])
             return ArtifactDownload(artifact, payload)
+        except limits.UploadBusy:
+            return JSONResponse({"error": "upload_busy"}, status_code=429, headers={"Retry-After": "2"})
         except artifacts.PDFValidationFailed:
             return JSONResponse({"error": "pdf_validation_failed"}, status_code=422)
         except (artifacts.InvalidPDF, ClientDisconnect):
@@ -711,6 +725,7 @@ def build_app(
     if load is None:
         load = hosted_load
     base_url = base_url.rstrip("/")
+    upload_issuer = partial(document_uploads.issue, base_url, store)
     issuer = EXACT_URL.validate_python(base_url)
     provider = Provider(
         store, base_url, issuer=str(issuer), allowed_hosts=redirect_hosts(os.environ.get(REDIRECT_HOSTS_VAR))
@@ -850,12 +865,15 @@ def build_app(
             open_tenant=open_tenant,
             require_resource=require_resource or name == registry.PROTOCOLO,
             offices=kept,
+            upload_issuer=upload_issuer,
         )
         metadata = build_resource_metadata_url(AnyHttpUrl(resource))
         endpoint = gate if open_tenant else RequireAuthMiddleware(gate, [SCOPE], metadata)
         routes.append(Mount(f"/{name}", app=endpoint) if name else Route("/mcp", endpoint=endpoint))
 
-    routes += artifact_routes(base_url, store, files, audiences, require_resource)
+    slot = upload_slots()
+    routes += artifact_routes(base_url, store, files, audiences, require_resource, slot)
+    routes += document_uploads.routes(store, slot, UPLOAD_BODY_TIMEOUT)
     exchange = (
         handoff.Handoffs(base_url, audit=lambda *event: handoff_audit(store, *event))
         if base_url.startswith("https://")

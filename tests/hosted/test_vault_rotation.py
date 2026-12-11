@@ -245,15 +245,17 @@ def test_refused_portal_login_stays_blocked_after_the_old_key_is_retired(state, 
     office = store.tenant(TENANT)
     portal = Portal()
     with access.stored_refusals(store, previous), access.tenant_scope(office, VALUES, FILES):
-        with pytest.raises(LoginRejected) as refused:
-            portal.pool.check(PORTAL)
+        for _ in range(3):  # the budget of wrong answers is spent: the credentials are suspended
+            with pytest.raises(LoginRejected) as refused:
+                portal.pool.check(PORTAL)
+    assert refused.value.suspended
     original = store.refusal(TENANT, PORTAL)
     active = prepare(previous, monkeypatch)
     if called_during_rotation:
         with access.stored_refusals(store, active), access.tenant_scope(office, VALUES, FILES):
             with pytest.raises(LoginDeferred) as held:
                 portal.pool.check(PORTAL)
-            assert held.value.retry_at == refused.value.retry_at
+            assert held.value.refusals == refused.value.refusals
             assert store.refusal(TENANT, PORTAL)["signature"] != original["signature"]
     cli.main(["vault", "rotate"], say=lambda _: None)
     target = active.root.parent / "active.credential"
@@ -264,8 +266,36 @@ def test_refused_portal_login_stays_blocked_after_the_old_key_is_retired(state, 
     with access.stored_refusals(store, single), access.tenant_scope(office, VALUES, FILES):
         with pytest.raises(LoginDeferred) as held:
             portal.pool.check(PORTAL)
-    assert portal.sent == 1
-    assert held.value.retry_at == refused.value.retry_at
+    assert portal.sent == 3
+    assert held.value.refusals == refused.value.refusals
     resealed = store.refusal(TENANT, PORTAL)
     assert resealed.pop("signature") != original.pop("signature")
     assert resealed == original
+
+
+def test_a_spent_sso_account_stays_held_after_the_old_key_is_retired(state, monkeypatch):
+    """The PJe TRF5 logs in with the office's A1 behind the PDPJ's SSO: its state is the account's, sealed apart from
+    any portal row, and a rotation that no call touched in between must not lose it."""
+    store, previous, _ = state
+    office = store.tenant(TENANT)
+    portal = Portal()
+    with access.stored_refusals(store, previous), access.tenant_scope(office, VALUES, FILES):
+        assert access.login_refusals.account("trf5-1g") is not None
+        for _ in range(3):
+            with pytest.raises(LoginRejected):
+                portal.pool.check("trf5-1g")
+    (original,) = store.refusal_accounts(TENANT)
+    prepare(previous, monkeypatch)
+    cli.main(["vault", "rotate"], say=lambda _: None)
+    target = previous.root.parent / "active.credential"
+    cli.main(["vault", "retire", "--out", str(target)], say=lambda _: None)
+    monkeypatch.setenv("JURISYNC_VAULT_KEY", target.read_text(encoding="utf-8"))
+    single = cli.open_vault()
+    assert not single.has_old_keys
+    with access.stored_refusals(store, single), access.tenant_scope(office, VALUES, FILES):
+        with pytest.raises(LoginDeferred):
+            portal.pool.check("trf5-1g")
+    assert portal.sent == 3
+    (resealed,) = store.refusal_accounts(TENANT)
+    assert resealed["account"] != original["account"] and resealed["secrets"] != original["secrets"]
+    assert resealed["counted"] == original["counted"]

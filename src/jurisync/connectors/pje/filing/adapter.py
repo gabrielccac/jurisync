@@ -961,7 +961,7 @@ class PjeFilingAdapter:
 
 def _opened(stack: ExitStack, opener: SessionOpener, portal: Portal) -> Any:
     """The session ``opener`` gives, entered on ``stack``. A login the pool or the portal did not let through leaves
-    as the core's typed error with its own code and next step (the wait after a refusal, a busy login slot, a portal
+    as the core's typed error with its own code and next step (credentials suspended after wrong answers, a busy login slot, a portal
     the office has no login for); nothing of the draft was sent."""
     try:
         return stack.enter_context(opener(portal))
@@ -974,7 +974,9 @@ def _opened(stack: ExitStack, opener: SessionOpener, portal: Portal) -> Any:
         raise PortalError(
             "O login no portal não foi concluído.",
             code=reason,
-            next_step=login_step(reason, retryable, error.retry_at),  # with the wait after a refusal, if any
+            next_step=login_step(
+                reason, retryable, error.suspended, error.refusals, shared_account=error.shared_account
+            ),  # with the suspension after the budget of wrong answers, if any
             retryable=retryable,
             actor=actor,
         ) from None

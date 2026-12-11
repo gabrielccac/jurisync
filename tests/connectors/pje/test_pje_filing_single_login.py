@@ -2,7 +2,7 @@
 
 From the command line (``run_stage``) and from the MCP server (``_fill_job``, ``_draft_stage``) alike: the branch is
 chosen before any session is opened, so a creation never opens the run's (or the server's pooled) session first, and
-its one login goes through ``SessionPool.fresh_login`` (the portals served, the wait after a refusal, the login slots).
+its one login goes through ``SessionPool.fresh_login`` (the portals served, the budget of refused logins, the login slots).
 Every person, CPF and draft here is invented; no portal is contacted.
 """
 
@@ -244,12 +244,16 @@ def test_an_mcp_deletion_keeps_its_second_independent_proof(server, mcp, dedicat
 # -- the pool's rules stop the dedicated login before anything is sent ----------------------------------------------
 
 
-def refused_once(pool):
+def refused_until_suspended(pool):
+    """Wrong passwords until the portal's budget is spent: the pool then sends these credentials no more."""
+
     def refusing(portal):
         raise LoginRejected("refused", reason="credentials_refused")
 
-    with pytest.raises(LoginRejected):
-        pool.fresh_login("trf5-1g", refusing)
+    for _ in range(login_refusals.budget("trf5-1g").answers):
+        with pytest.raises(LoginRejected) as raised:
+            pool.fresh_login("trf5-1g", refusing)
+    assert raised.value.suspended
 
 
 def test_a_portal_the_office_has_no_login_for_stops_the_creation(server, mcp, dedicated):
@@ -261,16 +265,16 @@ def test_a_portal_the_office_has_no_login_for_stops_the_creation(server, mcp, de
 
 
 @pytest.mark.parametrize("entry", ["mcp", "cli"])
-def test_a_refusal_waiting_stops_the_creation_with_its_reason(server, run_dir, mcp, cli_pool, dedicated, entry):
+def test_suspended_credentials_stop_the_creation_with_their_reason(server, run_dir, mcp, cli_pool, dedicated, entry):
     pool = mcp[0] if entry == "mcp" else cli_pool
-    refused_once(pool)
+    refused_until_suspended(pool)
     if entry == "mcp":
-        with pytest.raises(Exception, match=r"\[credentials_refused\][\s\S]*aguarde"):
+        with pytest.raises(Exception, match=r"\[credentials_refused\][\s\S]*suspens"):
             pje_server._draft_stage("PJe draft", "create", "run1")
     else:
         with pytest.raises(JurisyncError) as raised:
             run_stage("create", **paths(run_dir))
-        assert raised.value.code == "credentials_refused" and "aguarde" in raised.value.next_step
+        assert raised.value.code == "credentials_refused" and "suspens" in raised.value.next_step
     assert dedicated == [] and server.requests == []
 
 
@@ -398,22 +402,22 @@ def test_a_run_of_another_office_is_not_created_again(server, run_dir, cli_pool,
     assert dedicated == [] and incluirs(server) == 0
 
 
-# -- the wait after a refused login reaches the status and the command line ----------------------------------------
+# -- suspended credentials reach the status and the command line ----------------------------------------
 
 
-def test_the_status_of_a_refused_creation_says_how_long_to_wait(server, mcp, dedicated):
+def test_the_status_of_a_refused_creation_says_the_login_is_suspended(server, mcp, dedicated):
     pool, _ = mcp
-    refused_once(pool)
+    refused_until_suspended(pool)
     pje_server._fill_job("run1", "create-fill")
     kept = pje_server.fill_errors[("", "run1")]
-    assert kept.startswith("[credentials_refused]") and "Próximo passo: aguarde" in kept
+    assert kept.startswith("[credentials_refused]") and "suspens" in kept
     status = pje_server._draft_stage("PJe draft status", "status", "run1")["result"]
-    assert "[credentials_refused]" in status["error"] and "aguarde" in status["error"]
+    assert "[credentials_refused]" in status["error"] and "suspens" in status["error"]
     assert dedicated == [] and server.requests == []
 
 
-def test_the_command_line_says_how_long_to_wait(server, run_dir, cli_pool, dedicated, monkeypatch, capsys):
-    refused_once(cli_pool)
+def test_the_command_line_says_the_login_is_suspended(server, run_dir, cli_pool, dedicated, monkeypatch, capsys):
+    refused_until_suspended(cli_pool)
     monkeypatch.setattr(
         sys, "argv", ["filing", "--stage", "create", "--request", paths(run_dir)["request_path"], "--checkpoint",
                       paths(run_dir)["checkpoint_path"]],
@@ -424,7 +428,7 @@ def test_the_command_line_says_how_long_to_wait(server, run_dir, cli_pool, dedic
         run_module.main()
     assert stopped.value.code == 1
     printed = capsys.readouterr().err
-    assert "[credentials_refused]" in printed and "Próximo passo: aguarde" in printed
+    assert "[credentials_refused]" in printed and "suspens" in printed
     assert dedicated == [] and server.requests == []
 
 

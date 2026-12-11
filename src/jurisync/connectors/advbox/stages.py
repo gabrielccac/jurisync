@@ -33,16 +33,15 @@ class StagesMixin:
     if TYPE_CHECKING:
         _exclusive = WritesMixin._exclusive
 
-    def lawsuit_form(self, lawsuit_id):
-        """The lawsuit's edit form (``GET /lawsuits/<id>/edit``) as the screen would save it (read-only).
+    def lawsuit_page(self, lawsuit_id):
+        """The lawsuit's edit page (``GET /lawsuits/<id>/edit``) as HTML (read-only).
 
         ADVBOX answers 413 when one lawsuit page is opened many times in a short burst (seen live after about eight
         opens in a few seconds); the read waits and tries again a few times, so the check after a save is not lost."""
         path = f"/lawsuits/{quote(str(lawsuit_id), safe='')}/edit"
         for attempt in range(LAWSUIT_READ_TRIES):
             try:
-                html = self.session.using(lambda s: s.get_html(path))
-                break
+                return self.session.using(lambda s: s.get_html(path))
             except RuntimeError as error:
                 if "(413)" not in str(error):
                     raise
@@ -52,7 +51,11 @@ class StagesMixin:
                         "wait a minute and try again"
                     ) from error
                 time.sleep(LAWSUIT_READ_WAIT)
-        form = parse_lawsuit_form(html)
+        raise AssertionError("unreachable")
+
+    def lawsuit_form(self, lawsuit_id):
+        """The lawsuit's edit form as the screen would save it (read-only)."""
+        form = parse_lawsuit_form(self.lawsuit_page(lawsuit_id))
         if form["lawsuitId"] != str(lawsuit_id):
             raise ValueError(f"ADVBOX returned the form of lawsuit {form['lawsuitId']}, not {lawsuit_id}")
         return form

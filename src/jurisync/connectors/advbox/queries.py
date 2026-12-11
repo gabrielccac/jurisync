@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from jurisync.core.errors import InputError
+
 DEFAULT_STEPS = (9, 1, 6, 2, 3, 4, 5, 7)
 
 
@@ -53,7 +55,91 @@ def positive_integer(value, name, maximum):
         raise ValueError(f"{name} must be between 1 and {maximum}")
 
 
-def table_path(kind, *, page=1, pageSize=50, search="", sortColumn=None, sortDir="asc", dateFrom="", dateUntil=""):
+# Filters of the customers screen (``form-filter filter-customers``). ``type`` narrows the people listed; the birthday
+# types only know today and the current month (there is no month parameter).
+CUSTOMER_KINDS = ("customers", "opposite", "active_processes", "inactive_processes", "birthdays", "birthdays_month")
+
+
+# "Movimentados..." presets of the lawsuits screen (``captured``); the court captures count, not manual movements.
+LAWSUIT_CAPTURED = (
+    "all", "actived", "month", "weekly", "today", "no_update", "no_update_30", "no_update_45", "no_update_90", "closures"
+)  # fmt: skip
+
+
+CONTINGENCIES = ("PROVÁVEL/CHANCE ALTA", "POSSÍVEL/TALVEZ", "REMOTA/DIFÍCIL")
+
+
+# Filter field -> how the screen sends it: "text" (one value), "id" (one number), "ids" (repeated ``name[]``) or "flag".
+TABLE_FILTERS = {
+    "customers": {
+        "type": "text",
+        "state": "text",
+        "city": "text",
+        "partner_id": "id",
+        "customer_origin_id": "ids",
+        "archive": "flag",
+    },
+    "lawsuits": {
+        "captured": "text",
+        "customer": "id",
+        "customer_type": "text",
+        "groups_id": "ids",
+        "type_lawsuits_id": "ids",
+        "steps_id": "ids",
+        "stages_id": "ids",
+        "courts_id": "ids",
+        "systems_id": "id",
+        "partner_id": "id",
+        "users_id": "ids",
+        "contingency": "text",
+        "customer_origin_id": "ids",
+        "archive": "flag",
+    },
+}
+FILTER_CHOICES = {
+    ("customers", "type"): CUSTOMER_KINDS,
+    ("lawsuits", "captured"): LAWSUIT_CAPTURED,
+    ("lawsuits", "customer_type"): ("PF", "PJ"),
+    ("lawsuits", "contingency"): CONTINGENCIES,
+}
+# The screen sends one responsible per query: two values make ADVBOX answer 413.
+SINGLE_FILTERS = {("lawsuits", "users_id")}
+
+
+def _filter_pairs(kind, filters):
+    """The screen's filter fields of one listing as (name, value) pairs; unknown or malformed filters are refused."""
+    known = TABLE_FILTERS[kind]
+    unknown = sorted(set(filters) - set(known))
+    if unknown:
+        raise ValueError(f"unknown {kind} filter(s): {', '.join(unknown)}; known: {', '.join(known)}")
+    scalars, lists = {}, []
+    for name, how in known.items():
+        value = filters.get(name)
+        if value in (None, "", [], ()):
+            continue
+        if how in ("text", "id"):
+            if how == "id" and (isinstance(value, bool) or not str(value).isdigit()):
+                raise ValueError(f"{name} must be a numeric id")
+            choices = FILTER_CHOICES.get((kind, name))
+            if choices and value not in choices:
+                raise ValueError(f"{name} must be one of {', '.join(choices)}")
+            scalars[name] = str(value)
+        elif how == "flag":
+            if value:
+                scalars[name] = "1"
+        else:
+            items = [value] if isinstance(value, int | str) else list(value)
+            if any(isinstance(item, bool) or not str(item).isdigit() for item in items):
+                raise ValueError(f"{name} must be numeric ids")
+            if (kind, name) in SINGLE_FILTERS and len(items) > 1:
+                raise ValueError(f"{name} takes one id per query (ADVBOX refuses several)")
+            lists += [(f"{name}[]", str(item)) for item in items]
+    return scalars, lists
+
+
+def table_path(
+    kind, *, page=1, pageSize=50, search="", sortColumn=None, sortDir="asc", dateFrom="", dateUntil="", filters=None
+):
     positive_integer(page, "page", 2**53 - 1)
     positive_integer(pageSize, "pageSize", 100)
     table = TABLES[kind]
@@ -79,20 +165,23 @@ def table_path(kind, *, page=1, pageSize=50, search="", sortColumn=None, sortDir
         "search": search,
         "report_url": f"report/{kind}",
     }
+    scalars, lists = _filter_pairs(kind, filters or {})
     pairs = list(query.items()) + _columns(table["sortable"])
     if kind == "customers":
         extra = dict.fromkeys(("type", "state", "city", "partner_id", "date_from", "date_until"), "")
     else:
-        pairs.append(("captured", "all"))
-        pairs += [("steps_id[]", str(step)) for step in DEFAULT_STEPS]
+        scalars.setdefault("captured", "all")
+        if not any(name == "steps_id[]" for name, _ in lists):
+            lists += [("steps_id[]", str(step)) for step in DEFAULT_STEPS]
         extra = dict.fromkeys(
             ("customer", "customer_type", "systems_id", "partner_id", "contingency", "date_from", "date_until"), ""
         )
+    extra.update(scalars)
     if dateFrom:
         extra["date_from"] = dateFrom
     if dateUntil:
         extra["date_until"] = dateUntil
-    pairs += list(extra.items())
+    pairs += lists + list(extra.items())
     return f"/content/{kind}?{urlencode(pairs)}"
 
 
@@ -102,6 +191,11 @@ COMPLETED_VALUES = {"pendentes": "pendentes", "concluidas": "finalizados"}
 
 # "Prioridade" checkboxes of the Tarefas filters.
 PRIORITIES = {"normal": 1, "urgente": 2, "importante": 3}
+
+
+# The date the Tarefas range filters on (``column``): the appointment, the fatal deadline, the creation or the
+# completion (only with completed tasks).
+ACTIVITY_DATE_COLUMNS = ("start", "date_deadline", "created_at", "completed")
 
 
 def build_activities_body(
@@ -119,16 +213,22 @@ def build_activities_body(
     stepId="",
     groupIds=(),
     lawsuitTypeIds=(),
+    column="start",
 ):
     """Form body of the Tarefas listing (``POST /content/posts``), as the screen sends it.
 
     ``taskTypeId`` is a task template id, or ``publications``/``schedule`` for the screen's two built-in types;
     ``stepId`` is a lawsuit stage (Etapa); ``groupIds`` are the lawsuit groups; ``lawsuitTypeIds`` the action types.
+    ``column`` is the date the range filters on (``ACTIVITY_DATE_COLUMNS``); ``completed`` filters completed tasks only.
     """
     positive_integer(page, "page", 2**53 - 1)
     positive_integer(pageSize, "pageSize", 100)
     if completed not in COMPLETED_VALUES:
         raise ValueError(f"completed must be one of {', '.join(COMPLETED_VALUES)}")
+    if column not in ACTIVITY_DATE_COLUMNS:
+        raise ValueError(f"column must be one of {', '.join(ACTIVITY_DATE_COLUMNS)}")
+    if column == "completed" and completed != "concluidas":
+        raise ValueError("column=completed only exists for completed tasks (completed=concluidas)")
     body = {
         "sEcho": "1",
         "iColumns": str(len(ACTIVITY_COLUMNS)),
@@ -146,7 +246,7 @@ def build_activities_body(
         "search": search,
         "completed": COMPLETED_VALUES[completed],
         "tasks_id": str(taskTypeId or ""),
-        "column": "start",
+        "column": column,
         "start_from": dateFrom,
         "start_until": dateTo,
         "page": "posts",
@@ -173,6 +273,10 @@ PUBLICATION_PERIODS = {"today": 0, "3d": 3, "7d": 7, "30d": 30}
 PUBLICATION_PAGE_SIZE_MAX = 200
 
 
+# ``date_from`` may not be older than today minus this many days: ADVBOX answers 422 (validation.after_or_equal).
+PUBLICATION_WINDOW_DAYS = 31
+
+
 PUBLICATION_COLUMNS = ["", "start", "", "", "users.name", "completed", ""]
 
 
@@ -182,20 +286,36 @@ PUBLICATION_SORTABLE = (1, 4, 5)
 BRAZIL = ZoneInfo("America/Sao_Paulo")
 
 
+def office_today():
+    """Today's date where the office works (the server's clock zone does not matter)."""
+    return datetime.now(BRAZIL).date()
+
+
 def publication_dates(period=None, dateFrom="", dateTo="", today=None):
-    """Resolve a preset or an explicit range into the ``dd/mm/yyyy`` pair the endpoint requires."""
+    """Resolve a preset or an explicit range into the ``dd/mm/yyyy`` pair the endpoint requires; a start older than
+    the 31-day window ADVBOX lists is refused here, before the request."""
     if period and (dateFrom or dateTo):
         raise ValueError("pass either period or dateFrom/dateTo, not both")
     if period:
         if period not in PUBLICATION_PERIODS:
             raise ValueError(f"period must be one of {', '.join(PUBLICATION_PERIODS)}")
-        end = today or datetime.now(BRAZIL).date()
+        end = today or office_today()
         return (end - timedelta(days=PUBLICATION_PERIODS[period])).strftime("%d/%m/%Y"), end.strftime("%d/%m/%Y")
     if not (dateFrom and dateTo):
         raise ValueError("pass period (today, 3d, 7d, 30d) or both dateFrom and dateTo")
     start, end = (datetime.strptime(value, "%d/%m/%Y") for value in (dateFrom, dateTo))
     if start > end:
         raise ValueError("dateFrom is after dateTo")
+    oldest = (today or office_today()) - timedelta(days=PUBLICATION_WINDOW_DAYS)
+    if start.date() < oldest:
+        raise InputError(
+            f"ADVBOX lists intimações only from {PUBLICATION_WINDOW_DAYS} days back ({oldest:%d/%m/%Y}); "
+            f"dateFrom {dateFrom} is older",
+            next_step=(
+                f"use dateFrom a partir de {oldest:%d/%m/%Y}; para intimações mais antigas de um processo, leia a "
+                "seção Intimações de advbox_get_lawsuit_report, que não tem essa janela."
+            ),
+        )
     return dateFrom, dateTo
 
 

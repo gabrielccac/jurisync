@@ -700,3 +700,51 @@ def test_the_counters_tool_gives_each_bucket_its_situation(monkeypatch):
         "sem_prazo",
         "respondido",
     ]
+
+
+# TRF3's inbox form holds a RichFaces modal ("documento vazio ao assinar") whose open state is a hidden field of the
+# form: posting it back tripped the action guard on every search and page turn (production, 2026-12-09).
+TRF3_SEARCH_FORM = """<form id="formExpedientes" name="formExpedientes">
+<input name="formExpedientes:numeroProcesso:numeroSequencial" value=""/>
+<input name="formExpedientes:numeroProcesso:numeroDigitoVerificador" value=""/>
+<input name="formExpedientes:numeroProcesso:Ano" value=""/>
+<input name="formExpedientes:numeroProcesso:ramoJustica" value=""/>
+<input name="formExpedientes:numeroProcesso:respectivoTribunal" value=""/>
+<input name="formExpedientes:numeroProcesso:NumeroOrgaoJustica" value=""/>
+<input name="formExpedientes:itNE" value=""/>
+<input name="formExpedientes:j_id550InputDate" value=""/><input name="formExpedientes:j_id550InputCurrentDate" value="12/2026"/>
+<input name="formExpedientes:j_id552InputDate" value=""/><input name="formExpedientes:j_id552InputCurrentDate" value="12/2026"/>
+<div id="formExpedientes:modalErroAssinarDocumentoVazio" style="display: none;"><input autocomplete="off"
+ id="formExpedientes:modalErroAssinarDocumentoVazioOpenedState" name="formExpedientes:modalErroAssinarDocumentoVazioOpenedState" type="hidden"/></div>
+<input type="submit" id="formExpedientes:btPesq" name="formExpedientes:btPesq" value="Pesquisar"
+ onclick="A4J.AJAX.Submit('formExpedientes',event,{'similarityGroupingId':'formExpedientes:btPesq','containerId':'conteudoAbaExpedientes','parameters':{'formExpedientes:btPesq':'formExpedientes:btPesq'} } );return false;"/>
+<input type="hidden" name="formExpedientes" value="formExpedientes"/>
+</form>"""
+
+
+def test_list_fields_leaves_out_the_open_state_of_a_modal_dialog():
+    names = [name for name, _ in inbox.list_fields(TRF3_SEARCH_FORM)]
+    assert "formExpedientes:j_id550InputDate" in names and "formExpedientes:itNE" in names
+    assert not [name for name in names if name.endswith("OpenedState")]
+
+
+def test_a_search_in_an_inbox_form_with_a_modal_dialog_is_posted(monkeypatch):
+    from types import SimpleNamespace
+
+    posted = []
+    answer = inbox_page([row("41")], 1) + TRF3_SEARCH_FORM
+
+    def post(session, url, data, *, label):
+        posted.append(dict(data))
+        return SimpleNamespace(text=answer, content=None)
+
+    monkeypatch.setattr(inbox.jsf, "post", post)
+    panel = inbox.Panel(object(), "trf3-1g")
+    panel.state = "j_id3"
+    panel._page(answer)
+    page = panel.search({"from": "2026-12-01", "to": "2026-12-09"})
+    page = panel.turn_page(2, "formExpedientes:tbExpedientes:scPendentes")
+    assert len(posted) == 2 and page["rows"][0]["expedienteId"] == "41"
+    assert posted[0]["formExpedientes:j_id550InputDate"] == "01/12/2026"
+    assert posted[0]["formExpedientes:j_id552InputDate"] == "09/12/2026"
+    assert not [name for body in posted for name in body if name.endswith("OpenedState")]

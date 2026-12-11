@@ -287,6 +287,18 @@ class ParserTest(unittest.TestCase):
             ],
         )
 
+    def test_file_tree_lists_a_document_written_in_the_editor(self):
+        html = (
+            '<li class="queue sync completed"> <a href="/document?url=files/10000001/Procuracao_2026-12-10%20101500.advbox'
+            '" class="item open-new-page" target="_blank"> <div class="info"> '
+            '<p class="name">Procuracao_2026-12-10 101500.advbox</p> <input data-type="file" data-item="60000009" '
+            'name="name" type="text"> <p class="datetime"> 10 Dez 26 &bull; 2.0 KB</p> </div> </a> </li>'
+        )
+        (item,) = parse_file_tree(html)["files"]
+        self.assertEqual(item["fileId"], "60000009")
+        self.assertTrue(item["url"].endswith("/files/10000001/Procuracao_2026-12-10%20101500.advbox?f=60000009"))
+        self.assertTrue(item["downloadUrl"].endswith("?f=60000009&download=true"))
+
     def test_file_tree(self):
         html = """<ul class="files">
   <li class="queue sync completed"> <a href="javascript: void(0);" class="item folder open-folder hide-upload" data-path="Anexado em tarefas"> <i class="thumb material-icons">folder</i> <div class="info"> <p class="name">Anexado em tarefas</p> <p class="datetime">14 itens &bull; 17.1 MB</p> </div> </a> </li>

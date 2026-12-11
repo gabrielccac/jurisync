@@ -23,6 +23,35 @@ WRITE_CALLS = {
     "advbox_complete_task": {"postId": "1"},
     "advbox_delete_task": {"postId": "1"},
     "advbox_update_lawsuit_stage": {"lawsuitId": "1", "stageId": "3"},
+    "advbox_create_customer": {"name": "Cliente Ficticio", "originId": "1"},
+    "advbox_update_customer": {"customerId": "1", "changes": {"notes": "x"}},
+    "advbox_create_lawsuit": {
+        "customerIds": [1],
+        "groupId": 1,
+        "actionTypeId": 1,
+        "stageId": 3,
+        "subStageId": 1,
+    },
+    "advbox_update_lawsuit": {"lawsuitId": "1", "changes": {"notes": "x"}},
+    "advbox_create_movement": {"lawsuitId": "1", "date": "2026-12-10", "text": "Andamento de teste fictício"},
+    "advbox_delete_movement": {"lawsuitId": "1", "movementId": "1"},
+    "advbox_update_file": {"customerId": "1", "kind": "file", "target": "1", "newName": "Novo"},
+    "advbox_delete_file": {"customerId": "1", "kind": "file", "target": "1"},
+    "advbox_create_template": {"name": "Teste", "body": "Texto", "areaId": "4"},
+    "advbox_update_template": {"templateId": "100", "name": "Novo"},
+    "advbox_create_document": {"templateId": "100", "customerId": "10000001", "outputs": ["advbox"]},
+    "advbox_update_archive": {"kind": "customer", "id": "1", "archived": True},
+    "advbox_create_comment": {"lawsuitId": "1", "comments": "x"},
+    "advbox_create_workflow": {"name": "x", "tasks": [{"taskTypeId": 1, "userId": 1, "days": 1}]},
+    "advbox_update_workflow": {"workflowId": "1", "name": "x"},
+    "advbox_create_transaction": {
+        "entryType": "expense",
+        "accountId": 1,
+        "costCenterId": 1,
+        "categoryId": 1,
+        "amount": "0.01",
+        "dueDate": "2027-12-31",
+    },
 }
 # Not ADVBOX writes: the device check changes the account's trusted devices only; the others save files locally.
 NOT_GATED = {"advbox_verify_device", "advbox_download_file", "advbox_download_folder", "advbox_save_folder"}
@@ -64,7 +93,7 @@ class WriteGateTest(unittest.TestCase):
             os.environ.pop("ADVBOX_ALLOW_WRITES", None)
             writes = {tool.name for tool in listed_tools().values() if not tool.annotations.read_only_hint} - NOT_GATED
         self.assertEqual(writes, set(WRITE_CALLS))
-        self.assertEqual(writes, registry.CONNECTORS["advbox"].write_tools)
+        self.assertEqual(writes | {"advbox_upload_link"}, registry.CONNECTORS["advbox"].write_tools)
 
     def test_opt_out_hides_and_refuses_every_write_before_any_request(self):
         for scope in (

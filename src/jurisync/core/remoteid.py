@@ -19,9 +19,11 @@ the office's Certisign account once by the operator (``remoteid entrar``). This 
   wrong, so a refusal blocks every further attempt for the office (a marker in the cache) until the operator checks the
   PIN and runs ``jurisync-hosted a3 liberar <office>`` (locally ``python -m jurisync.core.remoteid liberar``).
 
-RemoteID-linux signs SHA-256 only (``o digest tem de ser SHA-256``): the Eproc certificate logins (TLS 1.2 client
-authentication, ``core.mtls``) work; the national PJe SSO signs its challenge with MD5 (as PJeOffice) and gets
-``NotSupported`` before anything is sent.
+A login signs a ready DigestInfo in the ``cru`` format (``digest_info``): RemoteID-linux (since 0.2.0) sends that
+block to Certisign's ``requestHashSessionSignature`` with an empty ``algorithm``, which only applies the PKCS#1 v1.5
+padding. So the same session signs the Eproc certificate logins (TLS 1.2 client authentication, ``core.mtls``,
+SHA-256) and the national PJe SSO challenge (MD5withRSA, as PJeOffice signs it). Only the ``hash`` field of RemoteID
+is SHA-256 alone (``o digest tem de ser SHA-256``); it is used for the authorisation only.
 
 The RemoteID account of this machine is one office's. Hosted, the office names its certificate (``PJE_A3_CERT``, the
 serial) and a signature is made only with that certificate of the account, so another office never signs with it.
@@ -77,14 +79,21 @@ BINARY = "JURISYNC_REMOTEID_BIN"
 PIN = "PJE_A3_PIN"
 CHOSEN_CERTIFICATE = "PJE_A3_CERT"
 CODE = re.compile(r"\d{6}")
-# RemoteID-linux 0.5.3 refuses any digest but SHA-256 ("o digest tem de ser SHA-256"): no PJe SSO login.
-SIGNS_MD5 = False
 # Seconds before the RemoteID session ends from which a login asks a new code instead of starting.
 MARGIN = 60
 # Seconds one exchange with RemoteID may take: it calls Certisign's API.
 TIMEOUT = 60
 SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 MD5_DIGEST_INFO = bytes.fromhex("3020300c06082a864886f70d020505000410")
+# The DigestInfo prefixes (RFC 8017, 9.2) a login may ask signed: the block goes as it is, and the signature is checked
+# against the certificate with the same digest.
+DIGEST_INFOS: dict[bytes, hashes.HashAlgorithm] = {
+    MD5_DIGEST_INFO: hashes.MD5(),
+    bytes.fromhex("3021300906052b0e03021a05000414"): hashes.SHA1(),
+    SHA256_DIGEST_INFO: hashes.SHA256(),
+    bytes.fromhex("3041300d060960864801650304020205000430"): hashes.SHA384(),
+    bytes.fromhex("3051300d060960864801650304020305000440"): hashes.SHA512(),
+}
 # The fixed local text whose SHA-256 the authorisation signs to open the session; the signature is thrown away.
 AUTHORISATION_TEXT = b"jurisync-a3-authorisation"
 # RemoteID errors that come before anything reaches Certisign: no PIN or code was used.
@@ -492,13 +501,24 @@ def _signature(value: Any) -> bytes:
     return base64.b64decode(value)
 
 
+def digest_info_algorithm(digest_info: bytes) -> tuple[bytes, hashes.HashAlgorithm]:
+    """The DigestInfo prefix of ``digest_info`` and its digest; ``NotSupported`` (nothing sent) for any other block."""
+    for prefix, algorithm in DIGEST_INFOS.items():
+        if digest_info.startswith(prefix) and len(digest_info) == len(prefix) + algorithm.digest_size:
+            return prefix, algorithm
+    raise NotSupported(
+        "The cloud A3 through RemoteID-linux signs a DigestInfo of MD5, SHA-1 or SHA-2 only; this login asked another "
+        "block. Nothing was sent"
+    )
+
+
 class RemoteIDSigner:
     """The ``A3Signer`` surface (``chain``, ``sign``, ``sign_digest_info``, ``chain64``, ``pkipath64``) on a RemoteID
     session that is already open. Use as a context manager: it ends the ``remoteid servir`` child."""
 
     cloud = True
     abandoned = False
-    # What RemoteID-linux signs: the TLS client authentication offers only these (``core.mtls``).
+    # The digests the TLS client authentication offers (``core.mtls``): SHA-256, proven with the Eproc logins.
     digest_algorithms = ("sha256",)
 
     def __init__(self, conversation: Conversation, certificate: Mapping[str, Any]) -> None:
@@ -520,13 +540,10 @@ class RemoteIDSigner:
         return True
 
     def sign_digest_info(self, digest_info: bytes | bytearray) -> bytes:
-        """RSA PKCS#1 v1.5 over a SHA-256 DigestInfo, in the HSM; checked against the certificate before it is used."""
+        """RSA PKCS#1 v1.5 over a DigestInfo (MD5, SHA-1, SHA-256, SHA-384 or SHA-512), in the HSM; checked against
+        the certificate before it is used."""
         digest_info = bytes(digest_info)
-        if not digest_info.startswith(SHA256_DIGEST_INFO) or len(digest_info) != len(SHA256_DIGEST_INFO) + 32:
-            raise NotSupported(
-                "The cloud A3 through RemoteID-linux signs SHA-256 only; this login asks another digest (the PJe SSO "
-                "signs its challenge with MD5). Nothing was sent"
-            )
+        prefix, algorithm = digest_info_algorithm(digest_info)
         answer = self.conversation.ask(
             {
                 "op": "assinar",
@@ -541,9 +558,7 @@ class RemoteIDSigner:
         signature = _signature(ok(answer))
         public = cast(RSAPublicKey, self.chain[0].public_key())
         try:
-            public.verify(
-                signature, digest_info[len(SHA256_DIGEST_INFO) :], padding.PKCS1v15(), utils.Prehashed(hashes.SHA256())
-            )
+            public.verify(signature, digest_info[len(prefix) :], padding.PKCS1v15(), utils.Prehashed(algorithm))
         except InvalidSignature:
             raise RuntimeError("RemoteID-linux signed with a key that is not the chosen certificate's") from None
         self.signatures += 1
@@ -553,7 +568,7 @@ class RemoteIDSigner:
         """Nothing to ask here: ``held`` gives this signer only with a session open."""
 
     def sign(self, mensagem: str | bytes | bytearray) -> bytes:
-        """MD5withRSA, as the PJe SSO asks: refused by RemoteID-linux (``sign_digest_info``)."""
+        """MD5withRSA over the challenge, as PJeOffice signs the PJe SSO's (``sso.autenticador``)."""
         if isinstance(mensagem, str):
             mensagem = mensagem.encode("utf-8")
         return self.sign_digest_info(MD5_DIGEST_INFO + hashlib.md5(mensagem).digest())

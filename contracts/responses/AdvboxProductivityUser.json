@@ -1,0 +1,61 @@
+{
+  "description": "A user of the productivity ranking; ``involvementPct`` is a percentage.",
+  "properties": {
+    "id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Id"
+    },
+    "involvementPct": {
+      "title": "Involvementpct",
+      "type": "integer"
+    },
+    "late": {
+      "title": "Late",
+      "type": "integer"
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Name"
+    },
+    "occupation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Occupation"
+    },
+    "points": {
+      "title": "Points",
+      "type": "integer"
+    },
+    "resolved": {
+      "title": "Resolved",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "occupation"
+  ],
+  "title": "AdvboxProductivityUser",
+  "type": "object"
+}

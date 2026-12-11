@@ -48,22 +48,21 @@ def fresh_login_slots(monkeypatch):
     monkeypatch.delenv("JURISYNC_MAX_LOGINS", raising=False)
 
 
-def test_refused_credentials_are_not_sent_again_before_the_wait_is_over():
+def test_refused_credentials_are_sent_again_until_the_budget_is_spent():
     portal = Portal()
     portal.rejecting.add("trf1-1g")
-    with pytest.raises(LoginRejected, match="wrong password"):
-        portal.use("trf1-1g")
+    for _ in range(3):  # no wait: every call logs in for real
+        with pytest.raises(LoginRejected, match="wrong password") as refused:
+            portal.use("trf1-1g")
+        assert not isinstance(refused.value, LoginDeferred)
     portal.rejecting.clear()
-    portal.wall.now += 119
-    with pytest.raises(
-        LoginDeferred, match=r"no new login was attempted: the portal refused this login at 14:05 "
-    ) as held:
+    portal.wall.now += 30 * 24 * 3600  # no time window either
+    with pytest.raises(LoginDeferred, match=r"no new login was attempted: 3 wrong answers of these credentials"):
         portal.use("trf1-1g")
-    assert "due in 1 s" in str(held.value)
-    assert portal.logins == [("", "trf1-1g")]
-    assert portal.use("trf5-1g") == "/trf5-1g/2"  # another portal does not wait
-    portal.wall.now += 2
-    assert portal.use("trf1-1g") == "/trf1-1g/3"  # the wait is over: a real login, with nobody telling the pool
+    assert portal.logins == [("", "trf1-1g")] * 3
+    assert portal.use("trf5-1g") == "/trf5-1g/4"  # another portal is not held back
+    portal.pool.forget("trf1-1g")
+    assert portal.use("trf1-1g") == "/trf1-1g/5"
 
 
 def test_run_never_repeats_a_rejected_login():
@@ -74,7 +73,7 @@ def test_run_never_repeats_a_rejected_login():
     assert len(portal.logins) == 1
 
 
-def test_forget_ends_the_wait():
+def test_forget_ends_the_count():
     portal = Portal()
     portal.rejecting.add("trf1-1g")
     with pytest.raises(LoginRejected):
@@ -84,7 +83,7 @@ def test_forget_ends_the_wait():
     assert portal.use("trf1-1g") == "/trf1-1g/2"
 
 
-def test_other_login_errors_do_not_start_a_wait():
+def test_other_login_errors_are_not_counted():
     attempts = []
 
     def login(portal):
@@ -103,19 +102,20 @@ def test_other_login_errors_do_not_start_a_wait():
 def test_two_tenants_on_one_portal_are_independent():
     portal = Portal()
     portal.rejecting.add("trf1-1g")
-    with credentials.scope("office-a"), pytest.raises(LoginRejected):
-        portal.use("trf1-1g")
+    for _ in range(3):
+        with credentials.scope("office-a"), pytest.raises(LoginRejected):
+            portal.use("trf1-1g")
     portal.rejecting.clear()
     with credentials.scope("office-b"):
-        assert portal.use("trf1-1g") == "office-b/trf1-1g/2"
-        assert portal.use("trf1-1g") == "office-b/trf1-1g/2"
+        assert portal.use("trf1-1g") == "office-b/trf1-1g/4"
+        assert portal.use("trf1-1g") == "office-b/trf1-1g/4"
     with credentials.scope("office-a"), pytest.raises(LoginRejected, match="no new login"):
         portal.use("trf1-1g")
     with credentials.scope("office-b"):
         portal.pool.forget("trf1-1g")  # one office changing its credentials does not unblock the other
-    with credentials.scope("office-a"), pytest.raises(LoginRejected):
+    with credentials.scope("office-a"), pytest.raises(LoginDeferred):
         portal.use("trf1-1g")
-    assert portal.closed == ["office-b/trf1-1g/2"]
+    assert portal.closed == ["office-b/trf1-1g/4"]
 
 
 def test_logins_are_bounded_across_pools_but_calls_are_not(monkeypatch):
@@ -198,7 +198,7 @@ def test_an_input_error_keeps_the_session_but_other_errors_mark_it_stale():
     assert refreshed == ["session"]
 
 
-def test_changed_credentials_drop_the_session_and_the_wait():
+def test_changed_credentials_drop_the_session_and_the_suspension():
     portal = Portal()
     with credentials.scope("office", {"TRF1_1G_PASSWORD": "old"}):
         first = portal.use("trf1-1g")
@@ -208,17 +208,18 @@ def test_changed_credentials_drop_the_session_and_the_wait():
         assert portal.use("trf1-1g") != first
     assert portal.closed == [first]
     portal.rejecting.add("trf1-1g")
-    with (
-        credentials.scope("office", {"TRF1_1G_PASSWORD": "wrong"}),
-        pytest.raises(LoginRejected, match="wrong password"),
-    ):
-        portal.pool.check("trf1-1g")
+    for _ in range(3):
+        with (
+            credentials.scope("office", {"TRF1_1G_PASSWORD": "wrong"}),
+            pytest.raises(LoginRejected, match="wrong password"),
+        ):
+            portal.pool.check("trf1-1g")
     with credentials.scope("office", {"TRF1_1G_PASSWORD": "wrong"}), pytest.raises(LoginRejected, match="no new login"):
         portal.pool.check("trf1-1g")
     portal.rejecting.clear()
     with credentials.scope("office", {"TRF1_1G_PASSWORD": "fixed"}):
-        portal.pool.check("trf1-1g")  # the operator stored a new password: the wait is over at once
-    assert len(portal.logins) == 4
+        portal.pool.check("trf1-1g")  # the operator stored a new password: sent at once
+    assert len(portal.logins) == 6
 
 
 def test_a_call_waits_for_the_offices_session_only_so_long():
@@ -295,9 +296,11 @@ def test_a_failed_login_gives_back_its_slot_and_the_session_lock(monkeypatch):
 
 def test_a_login_queued_behind_a_refused_one_waits_instead_of_sending(monkeypatch):
     """Two jobs of one office and portal, one login slot: the second passed the first check while the first was
-    logging in; the first is refused, and the second, given its turn, sees that refusal and sends nothing."""
+    logging in; the first is refused and spends the budget, and the second, given its turn, sees that and sends
+    nothing."""
     from jurisync.core import login_refusals
 
+    monkeypatch.setitem(login_refusals.BUDGETS, "tjx", login_refusals.Budget(1))
     monkeypatch.setenv("JURISYNC_MAX_LOGINS", "1")
     monkeypatch.setattr(session_pool, "_login_slots", None)
     monkeypatch.setattr(session_pool, "refusals", login_refusals.Memory())

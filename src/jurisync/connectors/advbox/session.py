@@ -74,6 +74,18 @@ class CodeRefused(RuntimeError):
         super().__init__(f"ADVBOX refused the code; check it with the client ({left} attempt(s) left)")
 
 
+# Screen data routes that answer JSON outside ``/content/`` (agenda window, overdue count).
+DATA_ROUTES = ("/fullcalendar", "/schedules/")
+
+
+# The one thing the connector deletes for real: a manual movement. People, lawsuits, workflows and document templates
+# are only archived (ADVBOX's "excluir" is a move to the trash), and that route takes one of two fixed ``action``
+# values: ANY other value RESTORES the record. So the value is never the caller's: it is checked here, on the way out.
+DELETE_ROUTES = r"/movements/[0-9]+"
+ARCHIVE_ROUTES = r"/(customers|lawsuits|workflows|documents)/[0-9]+"
+ARCHIVE_ACTIONS = ("arquivar", "desarquivar")
+
+
 VERIFICATION_SECONDS = 15 * 60
 VERIFICATION_TRIES = 3
 
@@ -241,11 +253,12 @@ class AdvboxSession:
         # Waiting on this condition releases every level of the re-entrant lock, which a plain sleep would keep.
         self._cooldown = threading.Condition(self.lock)
         self._exclusive = 0
+        self._patience = 0.0
         self.http = requests.Session()
 
     @property
     def timeout(self):
-        return float(credentials.machine("ADVBOX_TIMEOUT_SECONDS") or 60)
+        return max(float(credentials.machine("ADVBOX_TIMEOUT_SECONDS") or 60), self._patience)
 
     def close(self):
         self.http.close()
@@ -456,6 +469,17 @@ class AdvboxSession:
             finally:
                 self._exclusive -= 1
 
+    @contextmanager
+    def patient(self, seconds):
+        """Allow requests up to ``seconds`` while the block runs: the heavy BI queries outlast the usual timeout. The
+        office lock is held, so no other call of this office sends a request under the longer limit."""
+        with self.lock:
+            before, self._patience = self._patience, seconds
+            try:
+                yield self
+            finally:
+                self._patience = before
+
     # -- requests ------------------------------------------------------------
 
     def _cool_down(self, seconds):
@@ -523,6 +547,20 @@ class AdvboxSession:
         self._check(response, label, json_expected=True)
         return response.json()
 
+    def get_data(self, request_path):
+        """JSON of a screen's own data route (the agenda, the overdue count): only the routes in ``DATA_ROUTES``."""
+        if not request_path.startswith(DATA_ROUTES):
+            raise ValueError(f"ADVBOX request path must start with one of {', '.join(DATA_ROUTES)}")
+        label = _label("GET", request_path)
+        response = self._read(
+            "GET",
+            f"{base_url()}{request_path}",
+            label,
+            headers={"Accept": "application/json, text/javascript, */*; q=0.01", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self._check(response, label, json_expected=True)
+        return response.json()
+
     def get_html(self, request_path):
         label = _label("GET", request_path)
         response = self._read(
@@ -575,8 +613,12 @@ class AdvboxSession:
             return build(self.csrf_token(force=True))
 
     def post(self, request_path, params=None):
-        """CSRF-protected form POST used for reads and writes alike."""
+        """CSRF-protected form POST used for reads and writes alike. ``_method`` may be ``PUT`` (an edit) or, on
+        ``/s3`` alone, ``DELETE`` (a file): the archive routes take ``delete``, which fixes their ``action``."""
         request_path = _path(request_path)
+        method = (params or {}).get("_method")
+        if method not in (None, "PUT") and not (method == "DELETE" and request_path == "/s3"):
+            raise ValueError("ADVBOX POST takes _method=PUT, or DELETE on /s3 only")
 
         def build(token):
             pairs = [("_token", token)]
@@ -588,6 +630,40 @@ class AdvboxSession:
             if request_path.startswith("/content/"):
                 return self.post_content(request_path, body)
             return self.post_form(request_path, body)
+
+        return self.using(lambda session: session.with_csrf(build))
+
+    def delete(self, request_path, params=None):
+        """CSRF-protected ``DELETE`` (what the screen's delete buttons send); never replayed. Allowed: a manual
+        movement (``DELETE_ROUTES``) and, with ``action`` = ``arquivar`` or ``desarquivar`` and nothing else, the
+        archive routes (``ARCHIVE_ROUTES``): the app's own "delete" of a record only archives, and any other
+        ``action`` restores it."""
+        require_writes()
+        request_path = _path(request_path)
+        if re.fullmatch(ARCHIVE_ROUTES, request_path):
+            if not params or set(params) != {"action"} or params["action"] not in ARCHIVE_ACTIONS:
+                raise ValueError("ADVBOX DELETE on a record takes action='arquivar' or action='desarquivar' only")
+        elif not re.fullmatch(DELETE_ROUTES, request_path) or params:
+            raise ValueError(
+                "ADVBOX DELETE is only allowed on a movement (/movements/<id>) or to archive a customer, lawsuit, "
+                "workflow or template"
+            )
+
+        def build(token):
+            label = _label("DELETE", request_path)
+            response = self._send(
+                "DELETE",
+                f"{base_url()}{request_path}",
+                headers={
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "X-CSRF-TOKEN": token,
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+                data=urlencode([(key, str(value)) for key, value in (params or {}).items()]),
+            )
+            self._check(response, label, csrf=True, detail_chars=500)
+            return response.text
 
         return self.using(lambda session: session.with_csrf(build))
 
@@ -619,6 +695,30 @@ class AdvboxSession:
                 form.close()
             self._check(response, _label("POST", request_path), csrf=True, detail_chars=500)
             return response.text
+
+        return self.using(lambda session: session.with_csrf(build))
+
+    def post_download(self, request_path, params):
+        """CSRF-protected form POST the way a browser form submits it (no ``X-Requested-With``: ADVBOX answers the
+        document renderer's PDF only to a page form, an XHR gets an empty body); returns ``(bytes, content type)``.
+        Never replayed. It creates nothing in ADVBOX."""
+        request_path = _path(request_path)
+        if request_path != "/document/pdf":
+            raise ValueError("ADVBOX post_download is only for /document/pdf")
+
+        def build(token):
+            label = _label("POST", request_path)
+            response = self._send(
+                "POST",
+                f"{base_url()}{request_path}",
+                headers={
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                data=urlencode([("_token", token), *((key, str(value)) for key, value in params.items())]),
+            )
+            self._check(response, label, csrf=True, detail_chars=200)
+            return response.content, response.headers.get("content-type", "")
 
         return self.using(lambda session: session.with_csrf(build))
 

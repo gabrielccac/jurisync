@@ -944,7 +944,7 @@ def test_expiration_uses_the_announced_deadline_without_posting_and_preserves_re
         cas.login("tjam-esaj", session=new)
     for _ in range(2):
         session_pool.record_login_refusal(
-            "tjam-esaj", cas.LoginRejected(reason="otp_refused"), cas.time.time(), treatment=login_refusals.EMAIL_CODE
+            "tjam-esaj", cas.LoginRejected(reason="otp_refused"), cas.time.time(), spends=login_refusals.EMAIL_CODE
         )
     with pytest.raises(session_pool.LoginDeferred):
         cas.submit_code("000000", "tjam-esaj")
@@ -1291,10 +1291,10 @@ def test_public_read_distinguishes_waiting_and_expired_and_masks_unicode(monkeyp
     assert "destinatarios" not in expired
 
 
-@pytest.mark.parametrize("retry_at", [None, 2_000_000_000.0])
-def test_esaj_otp_refusal_guides_the_user_to_email(monkeypatch, retry_at):
+@pytest.mark.parametrize("suspended", [False, True])
+def test_esaj_otp_refusal_guides_the_user_to_email(monkeypatch, suspended):
     refused = cas.LoginRejected(reason="otp_refused")
-    refused.retry_at = retry_at
+    refused.suspended, refused.refusals = suspended, 3
     monkeypatch.setattr(server.sessions, "run", Mock(side_effect=refused))
     monkeypatch.setattr(public, "run", lambda read: read(None))
     access = server.public_call("tjam-esaj", lambda s: {}, lambda s: {})["acesso"]

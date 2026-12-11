@@ -366,7 +366,7 @@ class ServerErrorTests(unittest.TestCase):
         self.assertIn("retryable=false", text)
         self.assertTrue(again.is_error)
         self.assertIn("[password_expired]", again.content[0].text)
-        login.assert_called_once()  # the pool never sends the expired password again on its own
+        self.assertEqual(login.call_count, 2)  # no wait: the next call tries the login again
 
 
 if __name__ == "__main__":

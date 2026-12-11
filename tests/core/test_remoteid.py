@@ -112,8 +112,11 @@ class FakeRemoteID:
             ],
         }
 
-    def _sign(self, digest):
-        return base64.b64encode(self.key.sign(digest, padding.PKCS1v15(), utils.Prehashed(hashes.SHA256()))).decode()
+    def _sign(self, block):
+        """What Certisign's API does with the block RemoteID sends (``algorithm`` empty): PKCS#1 v1.5 padding only."""
+        prefix, algorithm = remoteid.digest_info_algorithm(block)
+        signature = self.key.sign(block[len(prefix) :], padding.PKCS1v15(), utils.Prehashed(algorithm))
+        return base64.b64encode(signature).decode()
 
     def _answer(self, message):
         ident = message.get("id")
@@ -143,9 +146,9 @@ class FakeRemoteID:
             return {"id": ident, "ok": self.state()}
         if op == "assinar":
             if "digest_info" in message:
-                digest = base64.b64decode(message["digest_info"])[len(remoteid.SHA256_DIGEST_INFO) :]
+                digest = base64.b64decode(message["digest_info"])
             else:
-                digest = bytes.fromhex(message["hash"])
+                digest = remoteid.SHA256_DIGEST_INFO + bytes.fromhex(message["hash"])
             if self.until > time.time():
                 return {"id": ident, "ok": {"assinatura": self._sign(digest)}}
             self.pending = digest
@@ -190,7 +193,7 @@ def hosted(values):
 
 def test_only_certisign_on_linux_and_hosted_only_with_the_profiles_opt_in(linux, monkeypatch, pki):
     assert remoteid.enabled()
-    assert a3.available() and a3.available(md5=True)  # locally the login runs and says what it cannot do
+    assert a3.available()
     with hosted({}):
         assert not remoteid.enabled()
         assert not a3.available()
@@ -199,7 +202,6 @@ def test_only_certisign_on_linux_and_hosted_only_with_the_profiles_opt_in(linux,
     with hosted({remoteid.HOSTED_SWITCH: "remoteid"}):
         assert remoteid.enabled()
         assert a3.available()
-        assert not a3.available(md5=True)  # the PJe SSO challenge is MD5
         a3.require_local()
     monkeypatch.setenv("PJE_A3_MODULE", r"C:\x\aetpkss1.dll")
     assert not remoteid.enabled()
@@ -344,10 +346,34 @@ def test_with_a_session_the_login_signs_sha256_checked_against_the_certificate(l
         pki["holder"][0].public_key().verify(signature, digest, padding.PKCS1v15(), utils.Prehashed(hashes.SHA256()))
         assert mtls.tls_settings(token.digest_algorithms).rsaSigHashes == ["sha256"]
         before = len(fake.sent)
-        with pytest.raises(NotSupported, match="MD5"):
-            token.sign("desafio do SSO")
+        with pytest.raises(NotSupported, match="DigestInfo"):
+            token.sign_digest_info(remoteid.SHA256_DIGEST_INFO + digest[:20])  # a truncated block
+        with pytest.raises(NotSupported):
+            token.sign_digest_info(digest)  # a bare digest, no DigestInfo
         assert len(fake.sent) == before  # nothing asked of RemoteID
     assert fake.closed == 2  # require_ready, then the held block
+
+
+def test_the_pje_sso_challenge_is_signed_md5withrsa_as_pjeoffice_does(linux, pki):
+    """The SSO's challenge goes to RemoteID as a DigestInfo(MD5) in the ``cru`` format; the signature is the one
+    PJeOffice sends (MD5withRSA over the UTF-8 challenge), checked against the certificate."""
+    fake = linux(FakeRemoteID(pki, session=True))
+    with a3.held_token() as token:
+        signature = token.sign("desafio ficticio do SSO")
+    pki["holder"][0].public_key().verify(signature, b"desafio ficticio do SSO", padding.PKCS1v15(), hashes.MD5())
+    signing = [message for message in fake.sent if message.get("op") == "assinar"]
+    assert len(signing) == 1 and signing[0]["formato"] == "cru" and "hash" not in signing[0]
+    assert base64.b64decode(signing[0]["digest_info"]).startswith(remoteid.MD5_DIGEST_INFO)
+
+
+@pytest.mark.parametrize("algorithm", [hashes.SHA1(), hashes.SHA384(), hashes.SHA512()])
+def test_the_other_digest_infos_are_signed_and_checked(linux, pki, algorithm):
+    linux(FakeRemoteID(pki, session=True))
+    digest = hashlib.new(algorithm.name, b"ficticio").digest()
+    prefix = next(prefix for prefix, known in remoteid.DIGEST_INFOS.items() if known.name == algorithm.name)
+    with a3.held_token() as token:
+        signature = token.sign_digest_info(prefix + digest)
+    pki["holder"][0].public_key().verify(signature, digest, padding.PKCS1v15(), utils.Prehashed(algorithm))
 
 
 def test_a_signature_by_another_key_is_refused(linux, pki):

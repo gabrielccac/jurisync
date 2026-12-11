@@ -408,7 +408,7 @@ class PooledCheckTest(unittest.TestCase):
         "PJE_1G_2FA_DATA": "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
     }
 
-    def test_a_rejected_password_is_not_sent_again_before_the_wait_is_over(self):
+    def test_a_rejected_password_is_not_sent_again_once_the_budget_is_spent(self):
         from jurisync.connectors.pje.auth import sso
 
         tenant = f"cooldown-{time.monotonic_ns()}"
@@ -417,15 +417,20 @@ class PooledCheckTest(unittest.TestCase):
             mock.patch.object(sso, "login_session", side_effect=LoginRejected("senha incorreta")) as login,
         ):
             self.addCleanup(lambda: self.forget(tenant))
-            with self.assertRaises(LoginRejected):
-                access.check_login("trf1-1g")
+            for _ in range(3):
+                with self.assertRaises(LoginRejected):
+                    access.check_login("trf1-1g")
             with self.assertRaisesRegex(LoginRejected, "no new login was attempted"):
                 access.check_login("trf1-1g")
-            self.assertEqual(login.call_count, 1)
-            self.forget(tenant)  # credentials changed: the wait ends
-            with self.assertRaises(LoginRejected):
+            self.assertEqual(login.call_count, 3)
+        with (
+            credentials.scope(tenant, {**self.VALUES, "PJE_1G_PASSWORD": "outra"}),
+            mock.patch.object(sso, "login_session", side_effect=LoginRejected("senha incorreta")) as login,
+        ):
+            with self.assertRaises(LoginRejected) as fresh:  # a new password: sent at once
                 access.check_login("trf1-1g")
-            self.assertEqual(login.call_count, 2)
+            self.assertNotIn("no new login", str(fresh.exception))
+            self.assertEqual(login.call_count, 1)
 
     def test_the_password_login_names_its_portal(self):
         from jurisync.connectors.pje.auth import sso
@@ -434,6 +439,20 @@ class PooledCheckTest(unittest.TestCase):
         with credentials.scope("named-portal", values), mock.patch.object(sso, "login_session") as login:
             access.fresh_pje_login("trt19-1g")
         self.assertEqual(login.call_args.kwargs["portal"], "trt19-1g")
+
+    def test_an_a3_portal_logs_in_with_the_a3_never_asking_a_password(self):
+        from jurisync.connectors.pje import process
+        from jurisync.connectors.pje.auth import sso
+
+        session = mock.Mock()
+        with (
+            credentials.scope("a3-office", {"PJE_AUTH": "a3", "PJE_1G_2FA_DATA": self.VALUES["PJE_1G_2FA_DATA"]}),
+            mock.patch.object(process, "authenticate", return_value=(session, None)) as authenticate,
+            mock.patch.object(sso, "login_session") as password,
+        ):
+            self.assertIs(access.fresh_pje_login("trf1-1g"), session)
+        authenticate.assert_called_once_with("trf1-1g")
+        password.assert_not_called()
 
     def forget(self, tenant):
         from jurisync.connectors.pje.server import sessions

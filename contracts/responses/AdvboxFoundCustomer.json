@@ -1,0 +1,56 @@
+{
+  "description": "A person found by the global search (the CPF is masked; a CNPJ stays whole).",
+  "properties": {
+    "createdAt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Createdat"
+    },
+    "customerId": {
+      "title": "Customerid",
+      "type": "string"
+    },
+    "kind": {
+      "const": "customer",
+      "title": "Kind",
+      "type": "string"
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Name"
+    },
+    "taxId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Taxid"
+    }
+  },
+  "required": [
+    "kind",
+    "customerId",
+    "name",
+    "taxId",
+    "createdAt"
+  ],
+  "title": "AdvboxFoundCustomer",
+  "type": "object"
+}

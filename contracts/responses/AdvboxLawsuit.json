@@ -1,0 +1,429 @@
+{
+  "$defs": {
+    "AdvboxRef": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "AdvboxRef",
+      "type": "object"
+    }
+  },
+  "description": "A lawsuit as its edit form holds it (``feesExpec`` is the \"valor da causa\", ``feesMoney`` the fees).",
+  "properties": {
+    "actionType": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actiontype"
+    },
+    "actionTypeId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Actiontypeid"
+    },
+    "archivingDate": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Archivingdate"
+    },
+    "closureDate": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Closuredate"
+    },
+    "contingency": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Contingency"
+    },
+    "contraryParties": {
+      "items": {
+        "$ref": "#/$defs/AdvboxRef"
+      },
+      "title": "Contraryparties",
+      "type": "array"
+    },
+    "county": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "County"
+    },
+    "court": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Court"
+    },
+    "courtId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Courtid"
+    },
+    "customers": {
+      "items": {
+        "$ref": "#/$defs/AdvboxRef"
+      },
+      "title": "Customers",
+      "type": "array"
+    },
+    "date": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Date"
+    },
+    "feesExpec": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Feesexpec"
+    },
+    "feesMoney": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Feesmoney"
+    },
+    "feesPercentage": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Feespercentage"
+    },
+    "finalJudgmentDate": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Finaljudgmentdate"
+    },
+    "folder": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Folder"
+    },
+    "group": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Group"
+    },
+    "groupId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Groupid"
+    },
+    "lawsuitId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Lawsuitid"
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Notes"
+    },
+    "originatingProcess": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Originatingprocess"
+    },
+    "partners": {
+      "items": {
+        "$ref": "#/$defs/AdvboxRef"
+      },
+      "title": "Partners",
+      "type": "array"
+    },
+    "processNumber": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Processnumber"
+    },
+    "protocolNumber": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Protocolnumber"
+    },
+    "registeredOn": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Registeredon"
+    },
+    "responsible": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Responsible"
+    },
+    "responsibleId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Responsibleid"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "enum": [
+            "ganho",
+            "perdido"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Result"
+    },
+    "stage": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Stage"
+    },
+    "stageId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Stageid"
+    },
+    "subStage": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Substage"
+    },
+    "subStageId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Substageid"
+    },
+    "system": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "System"
+    },
+    "systemId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Systemid"
+    }
+  },
+  "required": [
+    "lawsuitId",
+    "processNumber",
+    "protocolNumber",
+    "originatingProcess",
+    "folder",
+    "date",
+    "feesExpec",
+    "feesMoney",
+    "feesPercentage",
+    "contingency",
+    "notes",
+    "groupId",
+    "group",
+    "actionTypeId",
+    "actionType",
+    "stageId",
+    "stage",
+    "subStageId",
+    "subStage",
+    "responsibleId",
+    "responsible",
+    "courtId",
+    "court",
+    "systemId",
+    "system",
+    "county",
+    "registeredOn",
+    "closureDate",
+    "finalJudgmentDate",
+    "archivingDate",
+    "result",
+    "customers",
+    "contraryParties",
+    "partners"
+  ],
+  "title": "AdvboxLawsuit",
+  "type": "object"
+}

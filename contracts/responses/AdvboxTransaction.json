@@ -1,0 +1,240 @@
+{
+  "description": "A financial entry; ``amount`` is positive, ``entryType`` says whether it is income or expense.",
+  "properties": {
+    "account": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Account"
+    },
+    "accountId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Accountid"
+    },
+    "amount": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Amount"
+    },
+    "category": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Category"
+    },
+    "categoryId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Categoryid"
+    },
+    "chargeEnabled": {
+      "title": "Chargeenabled",
+      "type": "boolean"
+    },
+    "competence": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Competence"
+    },
+    "costCenter": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Costcenter"
+    },
+    "costCenterId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Costcenterid"
+    },
+    "customerId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Customerid"
+    },
+    "dateDue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Datedue"
+    },
+    "datePayment": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Datepayment"
+    },
+    "department": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Department"
+    },
+    "departmentId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Departmentid"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Description"
+    },
+    "entryType": {
+      "anyOf": [
+        {
+          "enum": [
+            "expense",
+            "income",
+            "transfer"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Entrytype"
+    },
+    "internalOnly": {
+      "title": "Internalonly",
+      "type": "boolean"
+    },
+    "lawsuitId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Lawsuitid"
+    },
+    "registeredBy": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Registeredby"
+    },
+    "transactionId": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Transactionid"
+    }
+  },
+  "required": [
+    "transactionId",
+    "entryType",
+    "accountId",
+    "account",
+    "costCenterId",
+    "costCenter",
+    "departmentId",
+    "department",
+    "categoryId",
+    "category",
+    "customerId",
+    "lawsuitId",
+    "description",
+    "amount",
+    "dateDue",
+    "datePayment",
+    "competence",
+    "internalOnly",
+    "chargeEnabled",
+    "registeredBy"
+  ],
+  "title": "AdvboxTransaction",
+  "type": "object"
+}

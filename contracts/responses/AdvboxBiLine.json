@@ -1,0 +1,75 @@
+{
+  "description": "The bars of a lifetime or expense report: average time of each phase (``3 meses e 12 dias``), the whole cycle\nand the labelled figures (average fees, cost per process...).",
+  "properties": {
+    "cycle": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Cycle"
+    },
+    "execution": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Execution"
+    },
+    "figures": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          }
+        ]
+      },
+      "title": "Figures",
+      "type": "object"
+    },
+    "production": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Production"
+    },
+    "prospection": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Prospection"
+    }
+  },
+  "required": [
+    "prospection",
+    "production",
+    "execution",
+    "cycle",
+    "figures"
+  ],
+  "title": "AdvboxBiLine",
+  "type": "object"
+}
