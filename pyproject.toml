@@ -72,7 +72,7 @@ where = ["src"]
 "jurisync.connectors.djen" = ["calendars/*.json"]
 "jurisync.connectors.eproc.filing" = ["observed/*.json"]
 "jurisync.connectors.pje.filing" = ["observed/*.json"]
-"jurisync.connectors.pje.kz_filing" = ["observed/*.json"]
+"jurisync.connectors.pje.kz_filing" = ["observed/*.json", "observed/juntada/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
