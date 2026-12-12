@@ -7,11 +7,13 @@ import threading
 import time
 import weakref
 
+from jurisync.connectors.pje import kz
 from jurisync.connectors.pje.kz import (
     FIRST_PAGE_EVENTS,
     MAX_EXPEDIENTE_PAGES,
     MAX_TIMELINE,
     Api,
+    SessionStore,
     _br_date,
     _date,
     _text,
@@ -302,8 +304,9 @@ def parse_details(process):
 
 
 # As ``search._memo`` for the JSF portals: get_process, read_documents and read_expediente_ato on one process each
-# looked it up and read its record, parties and timeline again. Those are kept a few minutes per session; the
-# expedientes are read on every call, because opening a document or an act may register a ciência.
+# looked it up and read its record, parties and timeline again. Those are kept a few minutes per session. The
+# expedientes and audiências are kept only ``kz.NOTICE_SECONDS``, a complete read only, and dropped as soon as a
+# document of the process is opened (which may register a ciência) or a read fails.
 MEMO_SECONDS = 180
 
 
@@ -346,12 +349,31 @@ class SessionMemo:
 
 
 _memo = SessionMemo()  # session -> {process number: (time, process id, record, parties, timeline)}
+_ids = SessionStore()  # session -> {process number: internal process id}; a process never changes its id
+MAX_IDS = 500  # per session
 
 
 def _process_id(api, number):
+    kept = _ids.read(api.session, lambda ids: ids.get(number))
+    if kept is not None:
+        return kept
     response = api.get("/processos", {"numero": number}, label="PJe process lookup")
     found = response.text.strip().strip('"')
-    return found if re.fullmatch(r"\d+", found) else None
+    if not re.fullmatch(r"\d+", found):
+        return None
+
+    def keep(ids):
+        ids.pop(number, None)
+        ids[number] = found
+        while len(ids) > MAX_IDS:
+            del ids[next(iter(ids))]
+
+    _ids.change(api.session, keep)
+    return found
+
+
+def _forget_id(session, number):
+    _ids.change(session, lambda ids: ids.pop(number, None))
 
 
 def _lookup(api, session, canonical, diagnostics):
@@ -364,6 +386,7 @@ def _lookup(api, session, canonical, diagnostics):
         return {"success": False, "error": "Process not found or not visible to this user", "timeline": []}
     process = api.json(f"/processos/id/{process_id}", label="PJe process")
     if process.get("numero") != canonical:
+        _forget_id(session, canonical)
         return {
             "success": False,
             "error": "Process returned does not match the requested number",
@@ -396,8 +419,15 @@ def _first_page(timeline):
     return first
 
 
-def _expedientes(api, process_id, diagnostics):
-    """``(expedientes, complete)``; ``(None, False)`` when the list could not be read."""
+def _expedientes(api, process_id, diagnostics, wanted=None):
+    """``(expedientes, complete)``; ``(None, False)`` when the list could not be read.
+
+    A complete list read within ``kz.NOTICE_SECONDS`` on this session is reused (``kz.recall_notice``); with
+    ``wanted`` (an expediente id) only when it lists that expediente. Only a complete list is kept, and a failed or
+    incomplete read drops the one kept."""
+    kept = kz.recall_notice(api.session, process_id, "expedientes")
+    if kept is not None and (wanted is None or any(item["expedienteId"] == str(wanted) for item in kept)):
+        return kept, True
     try:
         expedientes, expedientes_complete = read_expedientes(api, process_id)
     except SessionExpired:
@@ -405,19 +435,30 @@ def _expedientes(api, process_id, diagnostics):
     except RuntimeError as error:
         expedientes, expedientes_complete = None, False
         diagnostics.append({"code": "expedientes_unavailable", "message": str(error)[:200]})
+    if expedientes is not None and expedientes_complete:
+        kz.keep_notice(api.session, process_id, "expedientes", expedientes)
+    else:
+        kz.forget_notices(api.session, process_id)
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the expedientes list was not read in full"})
     return expedientes, expedientes_complete
 
 
 def _hearings(api, process_id, diagnostics):
+    """The process' hearings (reused as ``_expedientes`` reuses its list), or None when they could not be read."""
+    kept = kz.recall_notice(api.session, process_id, "audiencias")
+    if kept is not None:
+        return kept
     try:
-        return read_process_hearings(api, process_id)
+        hearings = read_process_hearings(api, process_id)
     except SessionExpired:
         raise
     except RuntimeError as error:
+        kz.forget_notices(api.session, process_id)
         diagnostics.append({"code": "audiencias_unavailable", "message": str(error)[:200]})
         return None
+    kz.keep_notice(api.session, process_id, "audiencias", hearings)
+    return hearings
 
 
 def _read_ato(api, process_id, canonical, expedientes, ato_expediente, limit):
@@ -448,8 +489,11 @@ def search_process(
     portal,
     ato_expediente=None,
     ato_text_limit=20000,
+    with_hearings=True,
 ):
-    """The ``search.search_process`` result for a KZ portal. ``raw_html_path`` is ignored: there is no HTML."""
+    """The ``search.search_process`` result for a KZ portal. ``raw_html_path`` is ignored: there is no HTML.
+
+    ``with_hearings=False`` skips the process' audiências (a document read does not answer them)."""
     parts = parse_process_number(process_number)
     canonical = "{}-{}.{}.{}.{}.{}".format(*parts)
     api = Api(session, portal)
@@ -462,11 +506,15 @@ def search_process(
     raw = raw[:MAX_TIMELINE]
     timeline = parse_timeline(raw)
     first = _first_page(timeline)
-    expedientes, expedientes_complete = _expedientes(api, process_id, diagnostics)
-    hearings = None if ato_expediente else _hearings(api, process_id, diagnostics)
     ato = ciencia = None
-    if ato_expediente:
-        ato, ciencia = _read_ato(api, process_id, canonical, expedientes, ato_expediente, ato_text_limit)
+    try:
+        expedientes, expedientes_complete = _expedientes(api, process_id, diagnostics, ato_expediente)
+        hearings = _hearings(api, process_id, diagnostics) if with_hearings and not ato_expediente else None
+        if ato_expediente:
+            ato, ciencia = _read_ato(api, process_id, canonical, expedientes, ato_expediente, ato_text_limit)
+    except BaseException:
+        kz.forget_notices(session, process_id)
+        raise
     documents = sum(len(m["documents"]) for d in timeline for m in d["movements"])
     movements = sum(len(d["movements"]) for d in timeline)
     return {

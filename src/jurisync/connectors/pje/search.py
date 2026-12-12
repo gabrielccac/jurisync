@@ -147,7 +147,9 @@ def search_process(
     ato_expediente=None,
     ato_text_limit=20000,
     max_pages=MAX_TIMELINE_PAGES,
+    with_hearings=True,
 ):
+    """``with_hearings=False``: the caller does not answer the audiências, so a KZ portal does not read them."""
     config = portals.pje(portal)
     if config.kz:
         return kz_search.search_process(
@@ -157,6 +159,7 @@ def search_process(
             portal=portal,
             ato_expediente=ato_expediente,
             ato_text_limit=ato_text_limit,
+            with_hearings=with_hearings,
         )
     parts = parse_process_number(process_number)
     number = "{}-{}.{}.{}.{}.{}".format(*parts)
