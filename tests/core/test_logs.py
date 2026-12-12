@@ -66,6 +66,9 @@ class CallLinesTest(unittest.TestCase):
         self.assertEqual((last["event"], last["ok"], last["error_code"]), ("call", True, ""))
         self.assertEqual((last["tool"], last["portal"]), ("exemplo_get_process", "trf1-1g"))
         self.assertIsInstance(last["duration_ms"], int)
+        self.assertEqual((last["portal_requests"], last["session_retries"], last["logins"]), (0, 0, 0))
+        self.assertEqual((last["session_cache_hits"], last["session_cache_misses"]), (0, 0))
+        self.assertEqual((last["source"], last["cache_hit"]), ("live", False))
         self.assertNotIn("0000000-00", json.dumps(lines))
 
     def test_a_portal_value_without_the_shape_of_a_key_is_left_out(self):

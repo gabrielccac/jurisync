@@ -220,10 +220,11 @@ class JurisyncServer(MCPServer):
     errors), a crash reaches the agent as the generic ``[unexpected]`` error with that ref, never its text, and an
     old tool name (``names.ALIASES``) calls the tool under its current one."""
 
-    def __init__(self, name: str, **options: Any) -> None:
+    def __init__(self, name: str, *, fixed_portal: str = "", **options: Any) -> None:
         options.setdefault("version", "1.0.0")
         super().__init__(name, **options)
         self._read_namespace = object()
+        self._fixed_portal = fixed_portal
 
     def _tool_input_schema(self, name):
         return super()._tool_input_schema(names.canonical(name))
@@ -246,7 +247,7 @@ class JurisyncServer(MCPServer):
         self, name: str, arguments: dict[str, Any], context: Context | None = None
     ) -> CallToolResult | InputRequiredResult:
         name = names.canonical(name)
-        with calls.bound(tool=name, portal=portal_key(arguments)):
+        with calls.bound(tool=name, portal=self._fixed_portal or portal_key(arguments)):
             started, code = time.monotonic(), "unexpected"
             meter = service.Usage()
             token = service.usage.set(meter)
@@ -264,7 +265,7 @@ class JurisyncServer(MCPServer):
                         data = getattr(result, "structured_content", None)
                     finally:
                         if may_give_ciencia or service.gave_ciencia(data):
-                            portal = portal_key(data) or portal_key(arguments)
+                            portal = self._fixed_portal or portal_key(data) or portal_key(arguments)
                             if not portal and tool is not None:
                                 default = tool.parameters.get("properties", {}).get("portal", {}).get("default")
                                 portal = portal_key({"portal": default})
@@ -293,12 +294,17 @@ class JurisyncServer(MCPServer):
                 raise
             finally:
                 service.usage.reset(token)
+                metrics = meter.fields()
                 log.info(
                     "tool %s %s portal_requests=%d logins=%d cache_hit=%s source=%s",
                     name,
                     f"failed: {code}" if code else "done",
-                    *meter.fields(),
+                    metrics["portal_requests"],
+                    metrics["logins"],
+                    metrics["cache_hit"],
+                    metrics["source"],
                     extra={
+                        **metrics,
                         "event": "call",
                         "ok": not code,
                         "error_code": code,
@@ -317,6 +323,8 @@ class JurisyncServer(MCPServer):
         except (TypeError, ValueError, AttributeError):
             # The SDK still validates and renders its own errors on the live path.
             return None, None
+        if self._fixed_portal:
+            normalized = {**normalized, "portal": self._fixed_portal}
         calls.annotate(portal=portal_key(normalized))
         return service.read_key(self._read_namespace, name, normalized), ttl
 

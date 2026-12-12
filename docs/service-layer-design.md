@@ -69,13 +69,16 @@ rotinas e uma ferramenta `jurisync_whats_new(since)` — o agente pergunta "o qu
 ### 4.1 Implementado na onda 4
 
 `JurisyncServer` aplica a camada de serviço após as checagens de acesso do `Office` no hospedado.
-O mesmo código roda via stdio e HTTP local. A tabela mostra a allowlist inicial de `core/service.py`.
+O mesmo código roda via stdio e HTTP local. A tabela mostra a allowlist de `core/service.py`.
 
 | Sistema | Tools | TTL padrão |
 |---|---|---|
 | PJe | `pje_get_counters`, `pje_list_intimacoes` | 30 s |
 | Eproc | `eproc_get_counters`, `eproc_list_intimacoes` | 30 s |
-| e-SAJ | `esaj_list_messages` | 30 s |
+| e-SAJ | `esaj_list_messages`, `esaj_list_intimacoes` | 30 s |
+| JPe | `jpe_get_counters`, `jpe_list_intimacoes` | 30 s |
+| STJ | `stj_get_counters` | 30 s |
+| Tucujuris | `tucujuris_list_intimacoes` | 30 s |
 | Projudi | `projudi_list_intimacoes` | 30 s |
 
 A admissão exige a anotação `READ_ONLY` e uma revisão da implementação. Abertura de processo, ato,
@@ -146,12 +149,16 @@ uma leitura. Meta medida: `get_process` seguido de `read_documents` no mesmo pro
 
 ## 6. Medição (o que o escritório consome)
 
-Na onda 4, o evento `call` no log do MCP registra `duration_ms` e, no campo `message`,
-`portal_requests`, `logins`, `cache_hit` e `source=live|cache|single_flight`. As contagens ficam
-com a chamada que executou a leitura. Cada chamada que recebe o resultado compartilhado tem seu
-próprio tempo, que inclui a espera. `portal_requests` conta os eventos de `core.http.log_request`
-quando o log HTTP está habilitado. Tráfego sem esse evento, como alguns redirecionamentos e requisições
-de navegador, fica fora da contagem. `logins` conta as tentativas iniciadas pelo `SessionPool`.
+O evento JSON `call` registra `duration_ms`, `portal_requests`, `logins`, `cache_hit` e `source`
+(`live`, `cache` ou `single_flight`). Cada chamada mede o pr?prio tempo, incluindo a espera.
+A execu??o que consultou o portal recebe a contagem de requisi??es, inclusive as que falharam.
+Cada chamada s?ncrona do curl conta uma vez. Quando nenhuma ? observada, usamos os eventos de
+`core.http.log_request`, mesmo com o log HTTP desligado. Em opera??es mistas esse crit?rio pode
+subestimar o total. Redirecionamentos autom?ticos do curl e tr?fego do navegador ficam fora da medida.
+`logins` conta as tentativas do pool e `session_retries` conta repeti??es por expira??o de sess?o.
+`session_cache_hits` e `session_cache_misses` contam consultas ao cache interno de sess?o.
+O cache de sess?o do PJe e do e-SAJ separa escrit?rio, assinatura das credenciais e identidade da sess?o.
+A reutiliza??o conserva a validade original. Cada inst?ncia limita as sess?es e as entradas por sess?o.
 Os eventos seguem a regra de privacidade dos logs existentes. A tabela persistente abaixo fica para a
 etapa de relatórios.
 

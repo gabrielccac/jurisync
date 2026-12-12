@@ -71,7 +71,7 @@ def call(read, portal=True, untrusted=False):
 
 
 def create_server():
-    server = JurisyncServer("jpe")
+    server = JurisyncServer("jpe", fixed_portal=client.PORTAL)
     number_field = Field(
         min_length=1,
         description="CNJ number with punctuation or TJ number ('1.0000.14.000000-0/000'), of the account's Consulta "

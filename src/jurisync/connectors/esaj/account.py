@@ -17,6 +17,7 @@ from jurisync import portals
 from jurisync.connectors.esaj import common, search
 from jurisync.core.errors import InputError
 from jurisync.core.responses import BUDGET, MARGIN, compact, listing
+from jurisync.core.session_cache import SessionCache
 
 MAX_LIST_PAGES = 40
 PAGE_SIZE = 25  # rows of a consultation page
@@ -28,6 +29,7 @@ LIST_PAUSE = 1  # seconds between pages: TJSP refuses consultations asked less t
 # An OAB search that found nothing is not repeated for this long in the same login (most of a lawyer's OABs are of
 # other states and find nothing in this court: 22 of 24 on TJSP, every run). refresh=True searches them all again.
 EMPTY_TTL = 6 * 3600
+_empty_searches = SessionCache[tuple[str, str, str], bool](EMPTY_TTL, max_entries=200)
 
 
 def account_oabs(session, portal):
@@ -214,18 +216,6 @@ def incident_children(session, portal, application, oab, page_html):
     return children, failed
 
 
-def empty_cache(session):
-    """``{(portal, instancia, oab): time}`` of the searches that found nothing in this login."""
-    cache = getattr(session, "jurisync_empty_oabs", None)
-    if cache is None:
-        cache = {}
-        try:
-            session.jurisync_empty_oabs = cache
-        except AttributeError:
-            pass  # a session that takes no attributes keeps no cache
-    return cache
-
-
 def search_oab(session, portal, adapter, instancia, application, account, max_pages):
     """``(found, summary)`` of every page of one OAB in one consultation, plus the incidents of the first instance."""
     oab, page, total, found, children_failed = account["oab"], 1, None, [], 0
@@ -273,15 +263,16 @@ def list_processes(session, portal, max_pages=10, instancias=None, refresh=False
     wanted = list(instancias or available)
     if not set(wanted) <= set(available):
         raise ValueError(f"instancias must be among {', '.join(available)} on this portal")
-    cache = empty_cache(session)
     merged, searches = {}, []
     oabs = account_oabs(session, portal)
     for instancia in wanted:
         application = available[instancia]
         for account in oabs:
             key = (portal, instancia, account["oab"])
-            when = cache.get(key)
-            if when is not None and not refresh and time.monotonic() - when < EMPTY_TTL:
+            if refresh:
+                _empty_searches.discard(session, key)
+            cached = None if refresh else _empty_searches.get(session, key)
+            if cached is not None:
                 searches.append(
                     {
                         "oab": account["oab"],
@@ -291,16 +282,14 @@ def list_processes(session, portal, max_pages=10, instancias=None, refresh=False
                         "returned": 0,
                         "pages": 0,
                         "complete": True,
-                        "skipped": f"found nothing {int((time.monotonic() - when) // 60)} min ago in this login",
+                        "skipped": f"found nothing {int((time.monotonic() - cached.stored_at) // 60)} min ago in this login",
                     }
                 )
                 continue
             found, summary = search_oab(session, portal, adapter, instancia, application, account, max_pages)
             searches.append(summary)
             if summary["total"] == 0 and not found:
-                cache[key] = time.monotonic()
-            else:
-                cache.pop(key, None)
+                _empty_searches.put(session, key, True)
             for item in found:
                 merge = (instancia, item["codigo"] or item["processNumber"])
                 merged.setdefault(merge, {**item, "instancia": instancia, "oabs": []})["oabs"].append(account["oab"])

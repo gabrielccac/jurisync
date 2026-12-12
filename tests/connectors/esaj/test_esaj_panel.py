@@ -434,6 +434,7 @@ def test_the_list_survives_a_panel_that_does_not_resolve_the_codes(portal, monke
     monkeypatch.setattr(dashboard, "dashboard_lookup", refuse)
     result = intimacoes.list_intimacoes(None, "tjsp-esaj")
     assert result["items"][0]["processNumber"] is None and "note" in result
+    assert result["complete"] is False
 
 
 # --- Bug: TJSP returning only the first 5 movements ------------------------------------------------------------------

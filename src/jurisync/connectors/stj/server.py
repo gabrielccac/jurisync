@@ -392,7 +392,7 @@ def list_inbox(session, days, include_text, situacoes=None, offset=0):
 
 
 def create_server():
-    server = JurisyncServer("stj")
+    server = JurisyncServer("stj", fixed_portal="stj")
     process_field = Field(
         min_length=1,
         description="CNJ number with punctuation, STJ registration ('2026/0000001-0') or class and number "

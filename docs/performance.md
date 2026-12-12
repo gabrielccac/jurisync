@@ -14,13 +14,15 @@ the Eproc pending queues kept 120 s per session, and the draft tools removed fro
 - An offline test sends six simultaneous MCP calls from separate threads, through the SDK and `SessionPool`.
   For identical eligible reads, the test records one portal request and one login, even with response retention
   disabled. A repeated call within the TTL uses the same response and makes zero portal requests or logins.
-- The initial allowlist covers PJe and Eproc counters and inbox listings, e-SAJ mailbox listings, and Projudi
-  inbox listings. Each entry lasts 30 seconds by default. Process and document opens, writes and tools returning
-  a `ciencia` block run live. The cache is tenant- and credential-scoped, with a process-wide limit of 256
-  responses and 8 MiB of serialized payloads.
-- The MCP `call` log includes elapsed milliseconds, instrumented portal requests, pooled login attempts and
-  whether the response came from a live call, the TTL cache or an in-flight read. Counts cover the HTTP events
-  already emitted by connectors. Requests that bypass the shared HTTP logger are absent.
+- The allowlist covers PJe, Eproc and JPe counters and inboxes, e-SAJ messages and inboxes, STJ counters,
+  and Projudi and Tucujuris inboxes. Each entry lasts 30 seconds by default. Process and document opens,
+  writes and tools returning a `ciencia` block run live. Entries are scoped by tenant, user and credentials
+  with a process-wide limit of 256 responses and 8 MiB of serialized payloads.
+- The MCP `call` event includes `duration_ms`, `portal_requests`, `logins`, `session_retries`, `cache_hit`,
+  `source`, `session_cache_hits` and `session_cache_misses`. Sum hits and misses across calls for a session
+  cache hit rate. Group by tool and source to separate live requests from cached and shared results.
+  Count each synchronous curl dispatch once, even on failure. Where no curl dispatch is observed, count
+  explicit HTTP reports. Browser traffic and automatic redirects inside curl are outside this measure.
 - `JURISYNC_READ_CACHE=off` disables both mechanisms. See the
   [service-layer design](service-layer-design.md#41-implementado-na-onda-4) for per-tool TTLs and cache limits.
 

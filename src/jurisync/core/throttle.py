@@ -34,6 +34,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Protocol
 from urllib.parse import urljoin, urlsplit
 
+from jurisync.core import service
 from jurisync.core.errors import PortalUnavailable
 from jurisync.core.session_pool import LoginFailed, SessionBusy
 
@@ -344,12 +345,20 @@ def install() -> None:
 
         original = Session.request
 
+        def dispatch(self: Any, method: Any, url: Any, *args: Any, **kwargs: Any) -> Any:
+            response = None
+            try:
+                response = original(self, method, url, *args, **kwargs)
+                return response
+            finally:
+                service.count_request(getattr(response, "status_code", None), transport=True)
+
         def request(self: Any, method: Any, url: Any, *args: Any, **kwargs: Any) -> Any:
             host = _host_of(self, url)
             if not pacer.throttled(host):
-                return original(self, method, url, *args, **kwargs)
+                return dispatch(self, method, url, *args, **kwargs)
             with pacer.turn(host):
-                response = original(self, method, url, *args, **kwargs)
+                response = dispatch(self, method, url, *args, **kwargs)
                 status = getattr(response, "status_code", None)
                 landed = (urlsplit(str(getattr(response, "url", "") or "")).hostname or "").lower()
                 if landed and landed != host:

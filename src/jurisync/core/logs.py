@@ -14,7 +14,19 @@ import os
 from jurisync.core import calls
 
 # Fields a log call may pass with ``extra=``; anything else on the record stays out of the line.
-EXTRA = ("event", "ok", "error_code", "duration_ms")
+EXTRA = (
+    "event",
+    "ok",
+    "error_code",
+    "duration_ms",
+    "portal_requests",
+    "logins",
+    "source",
+    "cache_hit",
+    "session_retries",
+    "session_cache_hits",
+    "session_cache_misses",
+)
 
 
 class JsonFormatter(logging.Formatter):

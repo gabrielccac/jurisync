@@ -112,6 +112,7 @@ def list_intimacoes(session, portal, situacoes=None):
     chosen = [item for item in every if item["situacao"] in wanted]
     extra = {"situacoes": list(wanted), "cardsInPanel": len(every)}
     if note:
+        extra["complete"] = False
         extra["note"] = note
     return listing(chosen, key="items", total=len(chosen), more=None, **extra)
 

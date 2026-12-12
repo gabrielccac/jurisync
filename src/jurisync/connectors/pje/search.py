@@ -34,10 +34,12 @@ from jurisync.connectors.pje.parsers import (
     response_html,
     submit_function_search_action,
 )
+from jurisync.core.session_cache import SessionCache
 from jurisync.core.session_pool import SessionExpired
 
 MAX_TIMELINE_PAGES = 5
 MEMO_SECONDS = 180
+MEMO_PROCESSES = 20
 DETAIL_PATH = "Processo/ConsultaProcesso/Detalhe/listProcessoCompletoAdvogado.seam"
 DETAIL_SUFFIX = {"1g": "&aba=", "2g": ""}
 DOWNLOAD_PATTERN = re.compile(
@@ -130,12 +132,12 @@ def _safe_page_url(candidate, detail_url):
 # get_process, read_documents and read_expediente_ato on one process each searched it and read its detail page
 # again (6-8 requests). The lookup and the detail page are kept a few minutes per session; the Expedientes tab is
 # read on every call, because opening a document or an act may register a ciência.
-_memo = kz_search.SessionMemo()  # session -> {process number: (time, lookup, detail page)}
+_memo = SessionCache[tuple[str, str], tuple](MEMO_SECONDS, MEMO_PROCESSES)
 
 
-def _recall(session, number):
-    kept = _memo.recall(session, number, MEMO_SECONDS)
-    return (kept[1], copy.deepcopy(kept[2])) if kept else (None, None)
+def _recall(session, portal, number):
+    kept = _memo.get(session, (portal, number))
+    return copy.deepcopy(kept.value) if kept is not None else (None, None)
 
 
 def search_process(
@@ -163,7 +165,7 @@ def search_process(
         )
     parts = parse_process_number(process_number)
     number = "{}-{}.{}.{}.{}.{}".format(*parts)
-    lookup, page = (None, None) if raw_html_path else _recall(session, number)
+    lookup, page = (None, None) if raw_html_path else _recall(session, config.key, number)
     if (
         page is not None
         and (page["pagination"].get("limit") or max_pages) < max_pages
@@ -314,12 +316,14 @@ def _read_detail(
     process_id = lookup["process_id"]
     detail_url = config.url(f"{DETAIL_PATH}?id={process_id}&ca={lookup['ca']}{DETAIL_SUFFIX[config.instance]}")
     canonical_number = "{}-{}.{}.{}.{}.{}".format(*parts)
+    key = (config.key, canonical_number)
     for kept in (True, False) if page is not None else (False,):
         if not kept:
             page = _detail_page(
                 session, config, detail_url, canonical_number, lookup["referer"], raw_html_path, max_pages, document_ids
             )
             if page is None:
+                _memo.discard(session, key)
                 return {
                     "success": False,
                     "error": "Detail page process number did not match requested process",
@@ -332,14 +336,16 @@ def _read_detail(
         try:
             expedientes, expedientes_complete = fetch_expedientes(session, page["html"], detail_url)
         except SessionExpired:
+            _memo.clear(session)
             raise
         except RuntimeError as error:
             expedientes, expedientes_complete = None, False
             diagnostics.append({"code": "expedientes_unavailable", "message": str(error)[:200]})
-        if not kept:
-            _memo.remember(session, canonical_number, lookup, copy.deepcopy(page))
         if expedientes_complete:
-            break  # a kept page whose tab no longer answers in full may have lost its ViewState: read it again
+            if not kept and page["status"] == 200:
+                _memo.put(session, key, copy.deepcopy((lookup, page)))
+            break
+        _memo.discard(session, key)  # an incomplete tab may indicate a stale ViewState
     assert page is not None  # the loop always reads or reuses a detail page
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the Expedientes tab was not read in full"})

@@ -388,6 +388,15 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(result["processes"]["active"], {"activePole": 3, "passivePole": 1})
         self.assertEqual(result["processes"]["notFiled"], {"activePole": 0, "passivePole": None})
 
+    def test_incomplete_home_counters_are_flagged(self):
+        session, _ = logged_in()
+        partial = {"communications": {"pendingReading": 1}, "processes": {}}
+        with (
+            mock.patch.object(parsers, "counters", return_value=partial),
+            mock.patch.object(parsers, "toggle_panels", return_value={}),
+        ):
+            self.assertFalse(process.counters(session)["complete"])
+
     def test_communications_are_listed_never_opened(self):
         session, http = logged_in()
         result = process.communications(session, "pendentes_leitura")
