@@ -58,6 +58,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from jurisync import customers, portals, registry
 from jurisync.core import artifacts, calls, errors, file_lock, guide, handoff, names, remoteid, upload_links
 from jurisync.core.filing import FilingAdapter
+from jurisync.core.filing.juntada import JuntadaAdapter
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, document_uploads, limits, protocolo
@@ -65,6 +66,7 @@ from jurisync.hosted import handoff as handoff_routes
 from jurisync.hosted.access import offered_portals
 from jurisync.hosted.filing_uploads import FilingUploads
 from jurisync.hosted.initial_drafts import InitialDrafts
+from jurisync.hosted.juntada_drafts import JuntadaDrafts
 from jurisync.hosted.monitor import Monitor
 from jurisync.hosted.oauth import (
     MAX_REGISTRATIONS,
@@ -712,6 +714,7 @@ def build_app(
     load: Callable[[str], tuple[MCPServer, Callable[[], None] | None]] | None = None,
     open_tenant: str | None = None,
     filing_adapters: Mapping[str, FilingAdapter] | None = None,
+    juntada_adapters: Mapping[str, JuntadaAdapter] | None = None,
 ) -> tuple[Starlette, list[Callable[[], None]]]:
     """Return ``(app, close callbacks)``. ``load(name)`` returns ``(MCPServer, close)``; defaults to ``hosted_load``,
     which knows only the registry's connectors: each reads its accounts from the office's credential scope. Anything
@@ -827,8 +830,10 @@ def build_app(
     files = artifacts.ArtifactStore()
     slot = upload_slots()
     initial = None
+    juntada = None
     if open_tenant is None:
         initial = InitialDrafts(store, vault, files, caller, kept)
+        juntada = JuntadaDrafts(initial, juntada_adapters)
         uploads = FilingUploads(base_url, store, files)
         server, approval = protocolo.create_server(
             store,
@@ -840,6 +845,7 @@ def build_app(
             initial=initial,
             uploads=uploads,
             adapters=filing_adapters,
+            juntada=juntada,
         )
         routes.append(approval)
         routes.append(uploads.route(slot, UPLOAD_BODY_TIMEOUT))
@@ -903,8 +909,8 @@ def build_app(
             for sub in apps.values():
                 await stack.enter_async_context(sub.router.lifespan_context(sub))
             await stack.enter_async_context(monitor.running())
-            if initial is not None:
-                await limits.in_control(initial.start)
+            if initial is not None and juntada is not None:
+                await limits.in_control(initial.start, juntada.preparations)
             try:
                 async with anyio.create_task_group() as background:
                     background.start_soon(expire_artifacts, files)

@@ -39,6 +39,7 @@ from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE, WRITE_IDEMPOTENT, J
 from jurisync.hosted import access, limits, oauth
 from jurisync.hosted.filing_uploads import FilingUploads
 from jurisync.hosted.initial_drafts import InitialDrafts
+from jurisync.hosted.juntada_drafts import JuntadaDrafts
 from jurisync.hosted.store import Store, Tenant, digest
 from jurisync.hosted.vault import Vault
 
@@ -49,7 +50,10 @@ INSTRUCTIONS = (
     "protocolo_get_link_upload até receber os IDs e passe-os a protocolo_create_inicial na ordem de pedido.documentos. "
     "Acompanhe o job até o rascunho ficar em Não Protocolados no PJe ou nas iniciais pendentes de distribuição no Eproc. "
     "O advogado revisa e protocola a inicial no tribunal. "
-    "Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. "
+    "Para juntar PDFs a um processo da carteira, use protocolo_list_portais_juntada e "
+    "protocolo_list_opcoes_juntada. Passe os IDs de upload em pedido.documentos de protocolo_create_juntada. "
+    "O rascunho fica visível no processo até o advogado assinar ou excluir no portal. "
+    "Para o fluxo que usa protocolo_create_rascunho, prepare com os IDs dos PDFs enviados a /artifacts. "
     "Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. "
     "Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte "
     "o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal."
@@ -84,12 +88,14 @@ def create_server(
     initial: InitialDrafts,
     uploads: FilingUploads,
     adapters: Mapping[str, FilingAdapter] | None = None,
+    juntada: JuntadaDrafts | None = None,
 ) -> tuple[ProtocoloServer, Route]:
     available = dict(ADAPTERS if adapters is None else adapters)
     # The service passes this same Vault back to the Store for snapshot encryption.
     filing = FilingService(cast(_FilingStore, store), vault, available, can_file=store.can_file)
     server = ProtocoloServer(f"jurisync-{registry.PROTOCOLO}", instructions=INSTRUCTIONS)
     initial.register(server)
+    (juntada if juntada is not None else JuntadaDrafts(initial)).register(server)
 
     def identity():
         found = caller.get()
@@ -107,7 +113,8 @@ def create_server(
     @server.tool(title="Consultar upload de PDFs de protocolo", annotations=READ_ONLY)
     def protocolo_get_link_upload(link_id: OpaqueId) -> FilingUploadStatus:
         """Consulte pelo linkId. Se estiver pendente, aguarde o envio do advogado e consulte de novo.
-        Se estiver recebido, passe os IDs de artifacts a protocolo_create_inicial na ordem de pedido.documentos.
+        Se estiver recebido, passe os IDs de artifacts a protocolo_create_inicial na ordem de pedido.documentos
+        ou use cada ID em pedido.documentos[].arquivo de protocolo_create_juntada.
         Se estiver expirado, crie outro link."""
         with tool_errors(LABEL):
             return uploads.status(*identity(), link_id)

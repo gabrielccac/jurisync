@@ -89,7 +89,8 @@ TOOL_CODES = frozenset(
         "flow_required", "captcha_required", "password_required", "receipt_required", "access_limit",
         "portal_timeout", "rate_limited", "results_changed", "ciencia_unchecked",
         # The background filing core (``core.filing``): its issue codes.
-        "filing_needs_human", "filing_interrupted", "filing_lease_lost", "filing_creation_ambiguous",
+        "filing_needs_human", "filing_process_outside_portfolio", "filing_interrupted", "filing_lease_lost",
+        "filing_creation_ambiguous",
         "filing_ambiguous", "filing_incomplete", "filing_delete_uncertain", "filing_snapshot_mismatch",
         # The Certisign cloud A3 the server signs (``core.remoteid``): no session open, or a refused authorisation.
         "a3_code_required", "a3_refused",

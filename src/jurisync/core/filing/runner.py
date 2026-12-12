@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 from jurisync.core import calls
 from jurisync.core.errors import JurisyncError, NotSupported
+from jurisync.core.filing.juntada import JuntadaPreparation
 from jurisync.core.filing.models import (
     AsyncPreparationAdapter,
     EventStatus,
@@ -33,6 +34,7 @@ from jurisync.core.filing.models import (
     FilingRejected,
     FilingState,
     FilingStatusSnapshot,
+    JuntadaRequestSnapshot,
     NextAction,
     PreparationCancelled,
     RemoteDraftDeleter,
@@ -98,10 +100,15 @@ def next_action(
             reason="Não se sabe o que o portal registrou; confira no portal antes de qualquer nova tentativa.",
         )
     if state == "needs_human":
+        reason = (
+            found.next_step
+            if found is not None and found.code == "filing_process_outside_portfolio"
+            else "O rascunho no portal precisa de conferência manual antes de retomar."
+        )
         return NextAction(
             action="manual_portal_fix",
             owner="user",
-            reason="O rascunho no portal precisa de conferência manual antes de retomar.",
+            reason=reason,
         )
     if state == "preparing_failed":
         if found is not None and found.code == "invalid_input":
@@ -247,6 +254,7 @@ class FilingRunner:
         store: LocalFilingStore,
         adapters: Mapping[str, AsyncPreparationAdapter],
         *,
+        juntada_adapters: Mapping[str, JuntadaPreparation] | None = None,
         owner: str | None = None,
         lease_seconds: float = 120.0,
         heartbeat_seconds: float = 15.0,
@@ -257,6 +265,7 @@ class FilingRunner:
             raise ValueError("The heartbeat must be shorter than the lease")
         self._store = store
         self._adapters = dict(adapters)
+        self._juntada_adapters = dict(juntada_adapters or {})
         self.owner = owner or f"runner:{secrets.token_hex(6)}"
         self._lease_seconds = lease_seconds
         self._heartbeat_seconds = heartbeat_seconds
@@ -270,8 +279,13 @@ class FilingRunner:
     def _now(self) -> float:
         return (self._clock or time.time)()
 
-    def _adapter(self, portal: str) -> AsyncPreparationAdapter:
-        if (adapter := self._adapters.get(portal)) is None:
+    def _adapter(self, spec: StoredFilingInput) -> AsyncPreparationAdapter:
+        adapter = (
+            self._juntada_adapters.get(spec.portal)
+            if isinstance(spec, JuntadaRequestSnapshot)
+            else self._adapters.get(spec.portal)
+        )
+        if adapter is None:
             raise NotSupported("Preparação de protocolo indisponível neste portal.")
         return adapter
 
@@ -289,7 +303,7 @@ class FilingRunner:
 
     def enqueue(self, spec: FilingInput, *, idempotency_key: str, start: bool = True) -> FilingStatusSnapshot:
         """Queue the spec (idempotent per key) and, unless told otherwise, start preparing it."""
-        adapter = self._adapter(spec.portal)
+        adapter = self._adapter(spec)
         if spec.kind not in adapter.capabilities.kinds:
             raise NotSupported("Este tipo de protocolo ainda não é atendido neste portal.")
         job = self._store.create_or_get_job(spec, idempotency_key=idempotency_key, clock=self._clock)
@@ -306,9 +320,8 @@ class FilingRunner:
         return self._start(tenant, job_id, queued_only=False)
 
     def _start(self, tenant: str, job_id: str, *, queued_only: bool) -> FilingStatusSnapshot:
-        job = self._store.require_job(tenant, job_id)
-        adapter = self._adapter(job.portal)
         spec = self._store.spec(tenant, job_id)
+        adapter = self._adapter(spec)
         with self._lock:
             if self._stopping.is_set():
                 raise FilingBusy("O executor de protocolos está encerrando.")
@@ -412,11 +425,10 @@ class FilingRunner:
     def delete(self, tenant: str, job_id: str) -> FilingStatusSnapshot:
         """Delete the remote draft under an exclusive ``deleting`` state. Refused while a preparation, a submit or
         another deletion holds the job. A failure other than a definitive refusal leaves the job ``needs_human``."""
-        job = self._store.require_job(tenant, job_id)
-        adapter = self._adapter(job.portal)
+        spec = self._store.spec(tenant, job_id)
+        adapter = self._adapter(spec)
         if not adapter.capabilities.supports_draft_delete or not isinstance(adapter, RemoteDraftDeleter):
             raise NotSupported("Este portal não permite excluir o rascunho por aqui.")
-        spec = self._store.spec(tenant, job_id)
         done = threading.Event()
         with self._lock:
             if self._stopping.is_set():
@@ -466,6 +478,13 @@ class FilingRunner:
         events = self._store.events(tenant, job_id, since_seq=since_seq, limit=event_limit)
         adapter = self._adapters.get(job.portal)
         modes: Sequence[FilingMode] = adapter.capabilities.modes if adapter is not None else ("draft_only",)
+        if (
+            job.kind == "intermediaria"
+            and "submit" in modes
+            and job.portal in self._juntada_adapters
+            and isinstance(self._store.spec(tenant, job_id), JuntadaRequestSnapshot)
+        ):
+            modes = ("draft_only",)
         progress = job.progress
         started, finished = progress.get("started_at"), progress.get("finished_at")
         elapsed = max(0.0, (finished or now) - started) if started else 0.0

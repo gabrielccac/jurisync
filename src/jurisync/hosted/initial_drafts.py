@@ -1,6 +1,6 @@
 """Preparation of initial petitions exposed by the hosted Protocolo MCP."""
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from contextvars import ContextVar
 from functools import cache
@@ -61,6 +61,7 @@ from jurisync.core.filing import (
     actor_ref,
 )
 from jurisync.core.filing.catalog import CatalogField, PortalCatalog, render_guide
+from jurisync.core.filing.juntada import JuntadaPreparation
 from jurisync.core.filing.models import StoredFilingInput, thaw_json
 from jurisync.core.filing.request import FilingRequest, folded, tpu_subjects
 from jurisync.core.mcp import DESTRUCTIVE, READ_ONLY, WRITE_IDEMPOTENT, JurisyncServer, tool_errors
@@ -158,9 +159,9 @@ class InitialDrafts:
         self.adapters = adapters_for(self.catalogs, files, self._opened)
         self._runtime: tuple[LocalFilingStore, FilingRunner] | None = None
 
-    def start(self) -> None:
+    def start(self, juntadas: Mapping[str, JuntadaPreparation] | None = None) -> None:
         jobs = LocalFilingStore(self.store.path, cipher=self.vault)
-        runner = FilingRunner(jobs, self.adapters)
+        runner = FilingRunner(jobs, self.adapters, juntada_adapters=juntadas)
         try:
             runner.recover()
         except BaseException:
@@ -181,7 +182,7 @@ class InitialDrafts:
             raise PortalError("O executor de rascunhos ainda não está disponível.")
         return self._runtime
 
-    def _identity(self) -> tuple[Tenant, str]:
+    def identity(self) -> tuple[Tenant, str]:
         found = self.caller.get()
         if (
             found
@@ -191,9 +192,9 @@ class InitialDrafts:
             and customers.hosted_protocolo(office["customer"])
         ):
             return office, found[1]
-        raise NotEnabled("O preparo de iniciais exige uma conta com Protocolo habilitado no escritório.")
+        raise NotEnabled("O preparo de rascunhos exige uma conta com Protocolo habilitado no escritório.")
 
-    def _configured(self) -> tuple[str, ...]:
+    def configured_portals(self) -> tuple[str, ...]:
         return tuple(
             portal
             for family in ("pje", "eproc")
@@ -209,18 +210,18 @@ class InitialDrafts:
             raise NotSupported("O preparo de iniciais ainda não está disponível neste portal.")
         if not self._grant(office, subject, portal):
             raise NotEnabled("Usuário sem permissão de Protocolo para este escritório e portal.")
-        if portal not in self._configured():
+        if portal not in self.configured_portals():
             raise NotConfigured("O escritório não tem login configurado no servidor para este portal.")
         return catalog
 
     @contextmanager
     def _opened(self, portal: str) -> Iterator[Any]:
-        office, subject = self._identity()
+        office, subject = self.identity()
         with self.offices.scope(office):
             catalog = self._authorized(office, subject, portal)
 
             def check(key: str) -> None:
-                current, user = self._identity()
+                current, user = self.identity()
                 if not self._grant(current, user, key):
                     raise NotEnabled("A permissão de Protocolo para este portal foi revogada.")
                 if credentials.current_signature() != credentials.signature():
@@ -261,7 +262,7 @@ class InitialDrafts:
         return item
 
     def _job(self, job_id: str) -> tuple[str, PortalCatalog]:
-        office, subject = self._identity()
+        office, subject = self.identity()
         tenant = office["id"]
         jobs, _ = self.runtime
         job = jobs.require_job(tenant, job_id)
@@ -271,7 +272,7 @@ class InitialDrafts:
             return tenant, self._authorized(office, subject, job.portal)
 
     def _catalog(self, portal: str) -> PortalCatalog:
-        office, subject = self._identity()
+        office, subject = self.identity()
         with self.offices.scope(office):
             return self._authorized(office, subject, portal)
 
@@ -280,9 +281,9 @@ class InitialDrafts:
         def protocolo_list_portais_inicial() -> InitialFilingPortals:
             """Liste portais com preparo de rascunho autorizado para esta conta. O advogado protocola no tribunal."""
             with tool_errors(LABEL):
-                office, subject = self._identity()
+                office, subject = self.identity()
                 with self.offices.scope(office):
-                    configured = set(self._configured())
+                    configured = set(self.configured_portals())
                 return {
                     "portals": sorted(
                         key for key in self.adapters.keys() & configured if self._grant(office, subject, key)
@@ -420,7 +421,7 @@ class InitialDrafts:
                 return job_reply(current if current.state == "deleted" else runner.delete(tenant, job_id))
 
     def _create(self, request: FilingRequest, artifact_ids: list[str], key: str) -> InitialFilingJob:
-        office, subject = self._identity()
+        office, subject = self.identity()
         with self.offices.scope(office):
             self._authorized(office, subject, request.portal)
         if len(request.documentos) != len(artifact_ids) or len(set(artifact_ids)) != len(artifact_ids):
