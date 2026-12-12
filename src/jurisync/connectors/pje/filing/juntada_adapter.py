@@ -252,11 +252,17 @@ class JsfJuntadaAdapter:
     def __init__(self, portal: str, opener: OpenSession):
         self.portal = portal
         self.opener = opener
-        label = {"tjba-1g": "Petição", "trf1-1g": "Manifestação"}[portal]
+        if portal not in ui.SUPPORTED:
+            raise InputError("Portal sem perfil de juntada JSF.")
+        label = "Petição" if portal.startswith("tjba-") else "Manifestação"
         self.catalog = JuntadaCatalog(
             {"peticao": label},
             {"peticao": JuntadaDocumentType(label)},
-            {"anexo": JuntadaDocumentType("Outros documentos" if portal == "tjba-1g" else "Documentos Diversos")},
+            {
+                "anexo": JuntadaDocumentType(
+                    "Outros documentos" if portal.startswith("tjba-") else "Documentos Diversos"
+                )
+            },
         )
 
     @contextmanager

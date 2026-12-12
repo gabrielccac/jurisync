@@ -32,7 +32,7 @@ class File:
     content: bytes
 
 
-def ajax_url(page: Page, action: str) -> str:
+def ajax_url(page: Page, action: str, portal: str) -> str:
     check(action in (ATTACH, EVENT))
     matches = {
         urljoin(page.url, url)
@@ -42,10 +42,10 @@ def ajax_url(page: Page, action: str) -> str:
         )
     }
     check(len(matches) == 1)
-    return client.require_route(matches.pop(), {action}, ajax=True, portal=PORTAL)
+    return client.require_route(matches.pop(), {action}, ajax=True, portal=portal)
 
 
-def post(session: Any, url: str, action: str, fields: dict[str, str]) -> Any:
+def post(session: Any, url: str, action: str, fields: dict[str, str], *, portal: str = PORTAL) -> Any:
     ajax = action == ATTACH
     check(ajax or (action == ui.MOVEMENT and fields.get("acao") == ui.PREPARE))
     check(not any(re.search(r"(?i)^sbm|^chk|assinar|peticionar|^btn", key) for key in fields))
@@ -53,7 +53,7 @@ def post(session: Any, url: str, action: str, fields: dict[str, str]) -> Any:
         session,
         "POST",
         url,
-        portal=PORTAL,
+        portal=portal,
         actions={action},
         ajax=ajax,
         data=urlencode(fields, encoding="utf-8" if ajax else "latin-1"),
@@ -94,14 +94,17 @@ class Preparation:
     owner: str
     fields: dict[str, str]
     attach: str
+    portal: str
 
     @classmethod
-    def open(cls, session: Any, panel: str, url: str, number: str, *, staged: tuple[File, ...] = ()) -> "Preparation":
-        target, html = ui.open_editor(session, panel, url, PORTAL, number, staged=len(staged))
+    def open(
+        cls, session: Any, panel: str, url: str, number: str, *, portal: str = PORTAL, staged: tuple[File, ...] = ()
+    ) -> "Preparation":
+        target, html = ui.open_editor(session, panel, url, portal, number, staged=len(staged))
         if staged:
             document_ids(html, staged)
-        destination, owner = ui.preparation_target(session, PORTAL, target, html, number, staged=len(staged))
-        catalog = ui.petition_catalog(session, PORTAL, target, html)
+        destination, owner = ui.preparation_target(session, portal, target, html, number, staged=len(staged))
+        catalog = ui.petition_catalog(session, portal, target, html)
         check(
             all(
                 key in catalog.principal_types and catalog.principal_types[key].label == label
@@ -121,7 +124,13 @@ class Preparation:
         check(re.findall(r"""var numProcesso\s*=\s*['"]([^'"]+)""", html) == [cnj.digits(number)])
         check("acaoAnexar('frmProcessoLista','1','300','')" in html and "controlador_upload_documento_ajax.php" in html)
         response, body = client.request(
-            session, "POST", ajax_url(page, EVENT), actions={EVENT}, portal=PORTAL, ajax=True, data={"idEvento": "52"}
+            session,
+            "POST",
+            ajax_url(page, EVENT, portal),
+            actions={EVENT},
+            portal=portal,
+            ajax=True,
+            data={"idEvento": "52"},
         )
         check(
             response.status_code == 200
@@ -137,7 +146,7 @@ class Preparation:
             hdnGrupoEvento="X",
             hdnEventoPrazoObrigatorio="N",
         )
-        return cls(session, number, page, destination, owner, fields, ajax_url(page, ATTACH))
+        return cls(session, number, page, destination, owner, fields, ajax_url(page, ATTACH, portal), portal)
 
     def stage(self, files: tuple[File, ...]) -> None:
         check(self.fields.get("hdnNumDocumentos") == "0" and not self.page.soup.select("input[name=hdnDoc]"))
@@ -165,7 +174,7 @@ class Preparation:
         for i, file in enumerate(files, 1):
             name = upload_pdf(
                 self.session,
-                PORTAL,
+                self.portal,
                 "controlador_upload_documento_ajax.php",
                 self.page,
                 i,
@@ -184,7 +193,7 @@ class Preparation:
                 }
             )
         # The response is not proof of persistence. Reopen in a separate session before saving.
-        result = post(self.session, self.attach, ATTACH, fields).json()
+        result = post(self.session, self.attach, ATTACH, fields, portal=self.portal).json()
         if isinstance(result, dict):
             check(not result.get("erro") and not result.get("obrigaPdfPesquisavel"))
 
@@ -204,7 +213,7 @@ class Preparation:
             hdnArquivosEnviados="",
         )
         check(fields.get("hdnEvento") == "52" and fields.get("hdnEventoPrazoObrigatorio") == "N")
-        return post(self.session, self.destination, ui.MOVEMENT, fields)
+        return post(self.session, self.destination, ui.MOVEMENT, fields, portal=self.portal)
 
 
 LIST = "movimentacao_preparada_listar"
@@ -214,13 +223,14 @@ REMOVE = "movimentacao_preparada_desativar"
 
 @dataclass(frozen=True, repr=False)
 class Pending:
+    portal: str
     key: str
     link: str
     body: str
     url: str
 
     def verify(self, session: Any, number: str, process: str, files: tuple[File, ...]) -> tuple[str, ...]:
-        detail, error = client.fetch(session, "GET", self.link, actions={VIEW}, portal=PORTAL)
+        detail, error = client.fetch(session, "GET", self.link, actions={VIEW}, portal=self.portal)
         check(not error)
         page = BeautifulSoup(detail, "html.parser")
         forms = page.select("form#frmProcessoLista")
@@ -242,12 +252,12 @@ class Pending:
         return document_ids(detail, files)
 
     def remove(self, session: Any) -> None:
-        target, fields = removal(self.body, self.url, self.key)
+        target, fields = removal(self.body, self.url, self.key, portal=self.portal)
         response = client.send(
             session,
             "POST",
             target,
-            portal=PORTAL,
+            portal=self.portal,
             actions={REMOVE},
             data=urlencode(fields, encoding="latin-1"),
             headers={"Content-Type": "application/x-www-form-urlencoded"},
@@ -255,7 +265,7 @@ class Pending:
         check(response.status_code in (200, 302, 303))
 
 
-def removal(body: str, url: str, key: str) -> tuple[str, dict[str, str]]:
+def removal(body: str, url: str, key: str, *, portal: str = PORTAL) -> tuple[str, dict[str, str]]:
     page = BeautifulSoup(body, "html.parser")
     forms = page.select("form#frmMovimentacaoFutura")
     check(len(forms) == 1 and str(forms[0].get("method")).lower() == "post")
@@ -283,11 +293,11 @@ def removal(body: str, url: str, key: str) -> tuple[str, dict[str, str]]:
         scripts,
     )
     check(len(targets) == 1)
-    target = ui._route(url, targets[0], PORTAL, {"acao": REMOVE, "acao_origem": LIST})
+    target = ui._route(url, targets[0], portal, {"acao": REMOVE, "acao_origem": LIST})
     return target, dict(fields, hdnInfraItemId=key)
 
 
-def pending_row(body: str, url: str, number: str) -> Pending | None:
+def pending_row(body: str, url: str, number: str, *, portal: str = PORTAL) -> Pending | None:
     page = BeautifulSoup(body, "html.parser")
     form = page.select("form#frmMovimentacaoFutura")
     check(len(form) == 1)
@@ -318,7 +328,7 @@ def pending_row(body: str, url: str, number: str) -> Pending | None:
     link = ui._route(
         url,
         str(links[0]["href"]),
-        PORTAL,
+        portal,
         {
             "acao": VIEW,
             "acao_retorno": "principal",
@@ -327,10 +337,10 @@ def pending_row(body: str, url: str, number: str) -> Pending | None:
             "txtNumProcesso": cnj.digits(number),
         },
     )
-    return Pending(key, link, body, url)
+    return Pending(portal, key, link, body, url)
 
 
-def pending(session: Any, panel: str, url: str, number: str) -> Pending | None:
+def pending(session: Any, panel: str, url: str, number: str, *, portal: str = PORTAL) -> Pending | None:
     action, _, label = listas.PREPARED["movimentacoes"]
-    target = listas._link(action, panel_html=panel, panel_url=url, portal=PORTAL, label=label)
-    return pending_row(listas._read(session, "GET", target, action, portal=PORTAL), target, number)
+    target = listas._link(action, panel_html=panel, panel_url=url, portal=portal, label=label)
+    return pending_row(listas._read(session, "GET", target, action, portal=portal), target, number, portal=portal)

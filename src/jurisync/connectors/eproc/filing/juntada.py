@@ -43,7 +43,7 @@ def preparation_target(
     actions = form.select('[name="acao"]')
     scripts = "\n".join(el.get_text() for el in page.select("script:not([src])"))
     if (
-        portal != "tjsc-1g"
+        portal not in ("tjsc-1g", "tjsc-2g")
         or str(form.get("method")).lower() != "post"
         or len(actions) != 1
         or actions[0].get("type") != "hidden"

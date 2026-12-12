@@ -1,0 +1,53 @@
+# Controle de cobertura por instalação
+
+Posição de 12/12/2026 para o conjunto de 26 instalações revisadas. Esta tabela
+não contém vínculos de contas, números de processo ou dados das partes.
+
+- **Inicial disponível** significa que há catálogo com escrita validada e
+  adaptador de inicial no código. Não houve novo protocolo ou reteste de
+  escrita de iniciais nesta rodada.
+- **Ciclo** significa que o preparo, a releitura e a exclusão da minuta de
+  juntada passaram no portal. Os [registros de validação](intermediaria.md)
+  detalham as conferências. O envio pelo advogado fica fora do teste.
+- **Leitura** indica mapeamento de opções sem habilitar a escrita.
+  **Pendente** mantém o preparo desativado.
+- A disponibilidade efetiva depende da versão publicada, do login configurado
+  e da autorização de Protocolo para cada pessoa e portal.
+
+| Instalação | Inicial | Juntada | Evidência ou próximo requisito |
+| --- | --- | --- | --- |
+| tjba-1g | Disponível | Ciclo | JSF, PR 205 |
+| tjba-2g | Disponível | Ciclo | JSF, Petição |
+| tjdft-1g | Disponível | Pendente | Sem processo elegível no Acervo consultado |
+| tjdft-2g | Disponível | Pendente | Sem processo elegível no Acervo consultado |
+| tjmg-pje-1g | Leitura | Pendente | Seletores encadeados confirmados. Sem processo elegível no Acervo |
+| tjrj-eproc-1g | Pendente | Pendente | Autenticação com certificado recusada |
+| tjrj-eproc-2g | Pendente | Pendente | Autenticação com certificado recusada |
+| tjsc-1g | Leitura | Ciclo | Eproc, PR 205. [Seletores da inicial](guias/tjsc-1g.md) |
+| tjsc-2g | Leitura | Ciclo | Eproc, evento 52. [Seletores da inicial](guias/tjsc-2g.md) |
+| tjsp-esaj | Pendente | Pendente | Filas de assinatura, distribuição e juntada vazias. Falta validar preparo reversível |
+| trf1-1g | Disponível | Ciclo | JSF, PR 205 |
+| trf1-2g | Disponível | Ciclo | JSF, Manifestação. Uma interrupção com limpeza confirmada antes do ciclo completo |
+| trf5-1g | Disponível | Pendente | Acesso redirecionado para cadastro prévio |
+| trf5-2g | Pendente | Pendente | Acesso redirecionado para cadastro prévio |
+| trf5-tru | Disponível | Pendente | Sem processo elegível no Acervo consultado |
+| trf5-legacy | Pendente | Pendente | PJe 1.x fora do fluxo de inicial JSF. Acervo sem processo elegível |
+| trt1-1g | Disponível | Pendente | Limite na autenticação. Revalidar após liberação |
+| trt1-2g | Disponível | Pendente | Limite na autenticação. Revalidar após liberação |
+| trt5-1g | Disponível | Ciclo | KZ, catálogo próprio |
+| trt5-2g | Disponível | Ciclo | KZ, catálogo próprio |
+| trt10-1g | Disponível | Ciclo | KZ, PR 202 |
+| trt10-2g | Disponível | Ciclo | KZ, catálogo próprio |
+| trt20-1g | Disponível | Ciclo | KZ, PR 202 |
+| trt20-2g | Disponível | Pendente | Carteira consultada vazia |
+| tst | Disponível | Ciclo | KZ, catálogo próprio |
+| stj | Pendente | Pendente | Cliente de consulta bloqueia rotas de peticionamento. Requer fluxo próprio |
+
+## Controle de execução
+
+Antes de ampliar a lista, verificar a carteira e o formulário sem gravar.
+Reservar um único teste por vez, registrar o vínculo remoto em armazenamento
+privado e conferir a minuta em outra sessão. Diante de divergência, interromper
+a execução e reconciliar a referência antes de repetir qualquer escrita.
+Excluir apenas o teste identificado e verificar a ausência em outra sessão.
+Registrar aqui o resultado por instalação, sem copiar a referência privada.

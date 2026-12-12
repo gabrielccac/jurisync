@@ -16,7 +16,6 @@ OpenSession = Callable[[str], AbstractContextManager[tuple[Any, str, str]]]
 
 
 class EprocJuntadaAdapter:
-    portal = m.PORTAL
     capabilities = FilingCapabilities(
         filing_types=("52",), max_attachment_bytes=11_000_000, modes=("draft_only",), supports_draft_delete=True
     )
@@ -24,7 +23,9 @@ class EprocJuntadaAdapter:
         {"52": "PETIÇÃO"}, {"13": JuntadaDocumentType("PETIÇÃO")}, {"262": JuntadaDocumentType("Anexo")}
     )
 
-    def __init__(self, opener: OpenSession):
+    def __init__(self, opener: OpenSession, portal: str = m.PORTAL):
+        m.check(portal in ("tjsc-1g", "tjsc-2g"))
+        self.portal = portal
         self.opener = opener
 
     @contextmanager
@@ -69,7 +70,7 @@ class MovementSession:
             session=session,
             panel_html=panel,
             panel_url=url,
-            portal=m.PORTAL,
+            portal=self.spec.portal,
             latest_first=True,
             max_pages=report.MAX_REPORT_PAGES,
         )
@@ -85,7 +86,7 @@ class MovementSession:
         if not match:
             raise InputError("Referência de movimentação inválida.")
         process, key = match.groups()
-        row = m.pending(*login, self.number)
+        row = m.pending(*login, self.number, portal=self.spec.portal)
         if not row or row.key != key:
             raise FilingNeedsHuman("O Eproc não confirmou a movimentação vinculada.")
         ids = row.verify(login[0], self.number, process, self.files)
@@ -94,12 +95,12 @@ class MovementSession:
 
     def inspect_pending(self, remote_id: str | None) -> str | None:
         if remote_id is None:
-            m.check(m.pending(*self.login, self.number) is None)
+            m.check(m.pending(*self.login, self.number, portal=self.spec.portal) is None)
             return None
-        with self.opener(m.PORTAL) as login:
+        with self.opener(self.spec.portal) as login:
             if self.removed == remote_id:
-                m.check(m.pending(*login, self.number) is None)
-                _, html = m.ui.open_editor(*login, m.PORTAL, self.number)
+                m.check(m.pending(*login, self.number, portal=self.spec.portal) is None)
+                _, html = m.ui.open_editor(*login, self.spec.portal, self.number)
                 m.check(
                     not m.BeautifulSoup(html, "html.parser").select("input[name=hdnDoc]")
                     and all(f.name not in html for f in self.files)
@@ -109,7 +110,7 @@ class MovementSession:
             return remote_id
 
     def create_pending(self) -> str:
-        prep = m.Preparation.open(*self.login, self.number)
+        prep = m.Preparation.open(*self.login, self.number, portal=self.spec.portal)
         process = prep.fields["hdnIdProcesso"]
         m.check(re.fullmatch("[0-9]{30}", process))
         uploads = []
@@ -119,15 +120,15 @@ class MovementSession:
             m.check(len(content) == ref.size_bytes and hashlib.sha256(content).hexdigest() == ref.sha256)
             uploads.append(m.File(file.name, file.kind, file.description, content))
         prep.stage(tuple(uploads))
-        with self.opener(m.PORTAL) as login:
-            ready = m.Preparation.open(*login, self.number, staged=self.files)
+        with self.opener(self.spec.portal) as login:
+            ready = m.Preparation.open(*login, self.number, portal=self.spec.portal, staged=self.files)
             m.check(ready.fields["hdnIdProcesso"] == process and ready.owner == prep.owner)
             html = str(ready.page.soup)
             ids = m.document_ids(html, self.files)
             m.check(all(file.name in html for file in self.files))
             ready.save(html, self.files)
-        with self.opener(m.PORTAL) as login:
-            row = m.pending(*login, self.number)
+        with self.opener(self.spec.portal) as login:
+            row = m.pending(*login, self.number, portal=self.spec.portal)
             if not row or row.verify(login[0], self.number, process, self.files) != ids:
                 raise FilingNeedsHuman("Confira a lista de movimentações pendentes antes de repetir o preparo.")
             return self._ref(process, row.key, ids)
@@ -141,7 +142,7 @@ class MovementSession:
         context.emit_event("verify", "hash_unverifiable")
 
     def delete_pending(self, remote_id: str) -> None:
-        with self.opener(m.PORTAL) as login:
+        with self.opener(self.spec.portal) as login:
             row = self._verified(login, remote_id)
             row.remove(login[0])
             self.removed = remote_id

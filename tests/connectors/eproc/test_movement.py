@@ -16,19 +16,25 @@ from jurisync.core.filing.models import (
 )
 
 
-def test_lifecycle_binds_the_saved_documents_before_deactivation(monkeypatch):
+@pytest.mark.parametrize("key", ["tjsc-1g", "tjsc-2g"])
+def test_lifecycle_binds_the_saved_documents_before_deactivation(monkeypatch, key):
     content = b"%PDF-test"
     ref = ArtifactRef(
         artifact_id="a" * 32, sha256=hashlib.sha256(content).hexdigest(), size_bytes=len(content), pages=1
     )
     request = JuntadaRequest(
-        portal=m.PORTAL,
+        portal=key,
         processo="0000001-00.2026.8.24.0001",
         tipo="52",
         documentos=(JuntadaDocument(arquivo=ref.artifact_id, tipo="13", principal=True),),
     )
     spec = JuntadaRequestSnapshot(tenant="office", user="user", court="TJSC", request=request, artifacts=(ref,))
-    adapter = EprocJuntadaAdapter(lambda _: nullcontext((None, "panel", "url")))
+
+    def login(portal):
+        assert portal == key
+        return nullcontext((None, "panel", "url"))
+
+    adapter = EprocJuntadaAdapter(login, key)
     prep = Mock(fields={"hdnIdProcesso": "1" * 30}, owner="owner")
     row = Mock(key="2" * 30)
     row.verify.return_value = ("3" * 30,)
@@ -39,6 +45,7 @@ def test_lifecycle_binds_the_saved_documents_before_deactivation(monkeypatch):
     with adapter.open(spec, lambda _: nullcontext(("file.pdf", BytesIO(content)))) as session:
         prep.page.soup = session.files[0].name
         remote = session.create_pending()
+        assert pending.call_args.kwargs["portal"] == key
         prep.stage.assert_called_once()
         prep.save.assert_called_once()
         assert session.inspect_pending(remote) == remote

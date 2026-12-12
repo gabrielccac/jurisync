@@ -27,6 +27,19 @@ def test_exact_case_and_action(portal):
         j.petition_link(PAGE.replace(ROW, ROW + ROW.replace("17", "18")), portal, CNJ)
 
 
+def test_direct_listing_avoids_search_in_another_box(monkeypatch):
+    tab = SimpleNamespace(open=lambda: [{"count": 1}], node=lambda _: PAGE)
+    monkeypatch.setattr(j.acervo, "Tab", lambda *_: tab)
+    assert j.find_petition(None, "trf1-2g", CNJ).endswith(LINK)
+
+
+def test_checked_notice_blocks_before_postback():
+    html = FORM.replace("</form>", '<input type="checkbox" name="expTb:0:cbExp" checked></form>')
+    kind, label = next(iter(j.principal_types(html).items()))
+    with pytest.raises(FilingNeedsHuman, match="seleção adicional"):
+        j.pdf_controls(None, "tjba-1g", html, kind, label)
+
+
 def test_duplicate_labels_keep_distinct_codes():
     options = j.principal_types(FORM)
     assert len(options) == 56

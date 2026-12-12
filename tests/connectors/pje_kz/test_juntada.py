@@ -257,6 +257,16 @@ def test_resume_refuses_changed_draft(scenario, change):
     assert portal.writes == [("POST", MINUTE), ("POST", ATTACH)]
 
 
+def test_delete_preserves_edited_attachment(scenario):
+    portal, _, preparation, spec = scenario
+    checkpoint = Checkpoint()
+    preparation.prepare(spec, checkpoint)
+    portal.main["anexos"][0]["numeroOrdem"] = 99
+    with pytest.raises(FilingDeleteUncertain):
+        preparation.delete_remote_draft(spec, checkpoint.remote_draft_id)
+    assert not any(method == "DELETE" for method, _ in portal.writes)
+
+
 def test_delete_requires_confirmation(scenario):
     portal, _, preparation, spec = scenario
     checkpoint = Checkpoint()

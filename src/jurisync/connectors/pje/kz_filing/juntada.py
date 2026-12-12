@@ -35,7 +35,7 @@ from jurisync.core.filing.models import (
 )
 
 OBSERVED = Path(__file__).with_name("observed") / "juntada"
-VALIDATED_PORTALS = ("trt10-1g", "trt20-1g")
+VALIDATED_PORTALS = ("trt5-1g", "trt5-2g", "trt10-1g", "trt10-2g", "trt20-1g", "tst")
 CAPABILITIES = FilingCapabilities(
     filing_types=("juntada",),
     modes=("draft_only",),
@@ -385,9 +385,7 @@ class KzJuntadaSession:
         context.emit_event("verify", "hash_unverifiable")
 
     def delete_pending(self, remote_id: str) -> None:
-        main = self._owned(remote_id)
-        if main is None:
-            raise FilingNeedsHuman("O PJe não confirmou a minuta pendente para exclusão.")
+        main, _ = self._checked(remote_id)
         try:
             self.api.remove_main_document(str(self.process), main["id"])
             if self.inspect_pending(remote_id) is None:

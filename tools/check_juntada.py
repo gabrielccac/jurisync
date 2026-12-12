@@ -21,7 +21,7 @@ from jurisync.hosted.cli import open_store, open_vault, require_existing
 
 def check(request: JuntadaRequest) -> dict[str, object]:
     portal = request.portal
-    if portal == "tjsc-1g":
+    if portal in {"tjsc-1g", "tjsc-2g"}:
         if request.tipo != "52":
             raise InputError("Selecione o evento PETIÇÃO.")
         session, panel, url = eproc_sessions.fresh_login(portal, client.authenticate)
@@ -36,7 +36,7 @@ def check(request: JuntadaRequest) -> dict[str, object]:
                 "tipos_anexos_conferidos": True,
             }
 
-    if portal not in {"tjba-1g", "trf1-1g", "tjdft-1g"}:
+    if portal not in pje.SUPPORTED | {"tjdft-1g"}:
         raise InputError("Portal sem conferência de juntada.")
     principal = next(doc for doc in request.documentos if doc.principal)
     if request.tipo != principal.tipo or any(doc.sigilo is not None for doc in request.documentos):

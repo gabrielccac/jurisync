@@ -22,7 +22,7 @@ DOCUMENTS = "navbar:linkAbaDocumentos"
 TYPE = "cbTDDecoration:cbTD"
 DESCRIPTION = "ipDescDecoration:ipDesc"
 FORM = "formularioUpload"
-SUPPORTED = frozenset({"tjba-1g", "trf1-1g"})
+SUPPORTED = frozenset({"tjba-1g", "trf1-1g", "tjba-2g", "trf1-2g"})
 
 
 def _editor(html: str) -> Tag:
@@ -146,7 +146,10 @@ def petition_link(html: str, portal: str, number: str) -> str | None:
 def find_petition(session: Any, portal: str, number: str) -> str | None:
     tab = acervo.Tab(session, portal)
     for node in [n for n in tab.open() if n["count"] != 0][: acervo.MAX_NODES]:
-        result = tab.search(tab.node(node), number)
+        listing = tab.node(node)
+        if url := petition_link(listing, portal, number):
+            return url
+        result = tab.search(listing, number)
         if result and (url := petition_link(result, portal, number)):
             return url
     return None
@@ -383,7 +386,7 @@ def _remove_fields(html: str, expected: PendingDraft, portal: str = "tjba-1g") -
     source, container, action = jsf.a4j_submit(script)
     params = {control: control}
     callback = "removerArquivo(event, this)"
-    if portal == "trf1-1g":
+    if portal in ("trf1-1g", "trf1-2g"):
         params["ajaxSingle"] = control
         callback = "acaoSincronizarDropzoneAposRemocao();removeComplete();"
     if (
@@ -475,6 +478,7 @@ def pdf_controls(session: Any, portal: str, html: str, code: str, label: str) ->
     form = FORM
     if not editor_empty(html):
         raise FilingNeedsHuman("O editor do PJe já contém uma petição.")
+    _check_edits(_editor(html))
     fields = jsf.form_fields(html, form)
     fields[TYPE] = code
     state = jsf.view_state(html)
@@ -507,6 +511,7 @@ def pdf_controls(session: Any, portal: str, html: str, code: str, label: str) ->
             "AJAX:EVENTS_COUNT": "1",
         }
         html = response_html(jsf.post(session, endpoint, payload, label="PJe formato da juntada"))
+        _check_edits(BeautifulSoup(html, "html.parser"))
         state = jsf.latest_state(html, state)
     if len(BeautifulSoup(html, "html.parser").select('#dvUploadPDF input[type="file"]')) != 1:
         raise FilingNeedsHuman("O PJe não confirmou o campo de PDF principal.")

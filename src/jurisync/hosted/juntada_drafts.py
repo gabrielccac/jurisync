@@ -38,9 +38,11 @@ class JuntadaDrafts:
         if adapters is None:
             adapters = {
                 **{portal: KzJuntadaAdapter(portal, initial.open_juntada) for portal in VALIDATED_PORTALS},
-                "tjba-1g": JsfJuntadaAdapter("tjba-1g", initial.open_juntada),
-                "trf1-1g": JsfJuntadaAdapter("trf1-1g", initial.open_juntada),
-                "tjsc-1g": EprocJuntadaAdapter(initial.open_juntada),
+                **{
+                    portal: JsfJuntadaAdapter(portal, initial.open_juntada)
+                    for portal in ("tjba-1g", "tjba-2g", "trf1-1g", "trf1-2g")
+                },
+                **{portal: EprocJuntadaAdapter(initial.open_juntada, portal) for portal in ("tjsc-1g", "tjsc-2g")},
             }
         self.preparations = {
             portal: JuntadaPreparation(adapter, initial.files, self._authorize_snapshot)

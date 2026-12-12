@@ -26,7 +26,7 @@ Reconhecimento autenticado em 12/12/2026. O Acervo do PJe e a Relação de Proce
 
 **Adapter de preparo.** O adapter resolve `<CNJ>` no Acervo Geral do advogado autenticado e confere no detalhe se o ID corresponde ao número e se a fase é Conhecimento, Liquidação ou Execução. Também confirma que o processo tramita na própria instância, como faz a interface do PJe-JT antes de abrir Peticionar. Um GET 204 de metadados confirma a ausência de minuta `A` para a conta. Uma minuta sem vínculo com o job interrompe a criação. O POST dos metadados grava o PDF principal e o adapter espera um objeto com `id` do documento e `idProcesso`. A referência interna combina usuário, processo e documento, com prefixo próprio da juntada. Cada anexo usa `POST /processos/id/<ID>/documentos/`, com a referência do principal e a posição. O KZ omite `anexos` quando só há o principal. A releitura verifica os metadados da minuta e dos anexos e emite `hash_unverifiable`. Para excluir, o adapter confere a referência e o estado pendente, faz o DELETE por ID do documento e exige um novo GET 204.
 
-**Catálogo para Protocolo.** O hosted oferece o preparo de juntada no TRT10 1G e no TRT20 1G para contas com login configurado e permissão de Protocolo. Cada instalação tem seu catálogo de tipos PDF em `kz_filing/observed/juntada/`, que permite listar as opções sem login no portal. Antes de gravar, o adapter consulta os parâmetros do próprio processo e exige que os códigos e rótulos escolhidos continuem válidos. O tipo da petição coincide com o do PDF principal. A opção de sigilo segue indisponível enquanto a operação adicional de visibilidade da interface aguarda validação.
+**Catálogo para Protocolo.** O hosted oferece o preparo de juntada no TRT5 e TRT10 em ambos os graus, no TRT20 1G e no TST para contas com login configurado e permissão de Protocolo. Cada instalação tem seu catálogo de tipos PDF em `kz_filing/observed/juntada/`, que permite listar as opções sem login no portal. Antes de gravar, o adapter consulta os parâmetros do próprio processo e exige que os códigos e rótulos escolhidos continuem válidos. O tipo da petição coincide com o do PDF principal. A opção de sigilo segue indisponível enquanto a operação adicional de visibilidade da interface aguarda validação.
 
 **Diagnóstico da seleção.** No TRT10 1G, o Acervo Geral retornou duas linhas em uma página, com CNJ formatado e ID numérico. O filtro que descartava toda linha com `dataArquivamento` eliminou ambas. A busca por número confirmou os mesmos IDs. O detalhe e a consulta de tramitação confirmaram fase de Conhecimento na própria instância. A lista de partes também confirmou a representação pelo advogado autenticado. O adapter agora usa o estado atual do processo para decidir a elegibilidade.
 
@@ -47,7 +47,7 @@ Reconhecimento autenticado em 12/12/2026. O Acervo do PJe e a Relação de Proce
 
 **Rascunho.** A tela ofereceu **Preparar Movimentação** (valor **Salvar para Petição Futura**), com fluxo próprio de preparação e referência a `acao_ajax=preparar_movimentacao`. **Movimentações pendentes**, em `movimentacao_preparada_listar`, abriu sem linhas. Seu JavaScript vincula a desativação de uma linha a `hdnInfraItemId` e ao POST `movimentacao_preparada_desativar`, com confirmação. O formulário de juntada carrega a chave `idProcessoPendenteMovimentacao` na URL. A lista vazia impediu confirmar a relação dessas chaves com o ID retornado ao salvar e o link exato para reabrir a linha.
 
-**Envio e instalações.** **Peticionar** (`sbmMovimentar`) executa a validação e submete `frmProcessoLista`. A lista de pendentes também anuncia o POST `movimentacao_preparada_peticionar`. A interface contém código para assinatura digital. A sequência de assinatura, a eventual confirmação final e a visibilidade do rascunho para outros usuários ficaram por validar. A leitura ao vivo da juntada foi no TJSC 1G. A experiência anterior do TRF4-PR cobre a inicial.
+**Envio e instalações.** **Peticionar** (`sbmMovimentar`) executa a validação e submete `frmProcessoLista`. A lista de pendentes também anuncia o POST `movimentacao_preparada_peticionar`. A interface contém código para assinatura digital. A sequência de assinatura, a eventual confirmação final e a visibilidade do rascunho para outros usuários ficaram por validar. Os dois graus do TJSC passaram pelo ciclo de minuta. A experiência anterior do TRF4-PR cobre a inicial.
 
 ## Conferência antes da gravação
 
@@ -76,22 +76,45 @@ Nenhuma seleção foi enviada.
 
 ## Preparo hospedado de juntada
 
-O registro padrão desta branch inclui TJBA 1G, TRF1 1G e TJSC 1G. A conta precisa de
+O registro para JSF e Eproc inclui os dois graus do TJBA, TRF1 e TJSC. A conta precisa de
 login configurado e permissão de Protocolo para o portal. A opção de inicial é
 independente. TJDFT 1G permanece sem preparo de juntada por falta de processo no Acervo.
 
 | Portal | Pedido | Principal | Anexo |
 | --- | --- | --- | --- |
-| TJBA 1G | `peticao` | `peticao` (Petição) | `anexo` (Outros documentos) |
-| TRF1 1G | `peticao` | `peticao` (Manifestação) | `anexo` (Documentos Diversos) |
-| TJSC 1G | `52` (PETIÇÃO) | `13` (PETIÇÃO) | `262` (Anexo) |
+| TJBA 1G e 2G | `peticao` | `peticao` (Petição) | `anexo` (Outros documentos) |
+| TRF1 1G e 2G | `peticao` | `peticao` (Manifestação) | `anexo` (Documentos Diversos) |
+| TJSC 1G e 2G | `52` (PETIÇÃO) | `13` (PETIÇÃO) | `262` (Anexo) |
 
-Os três perfis aceitam PDFs sem seleção de sigilo. No PJe, use nomes distintos e
+Os seis perfis aceitam PDFs sem seleção de sigilo. No PJe, use nomes distintos e
 omita a descrição do anexo ou use o nome sem extensão. No TJSC, coloque o principal
 primeiro e use descrições de até 100 caracteres ASCII imprimíveis. O adaptador
 atribui nomes técnicos aos PDFs e usa as descrições para conferência. O perfil
 atual exige a lista de pendências vazia ao criar e uma única linha ao excluir.
 Se houver outras pendências, o preparo para e pede conferência.
+
+## Ampliação em 12/12/2026
+
+Cada teste usou dois PDFs fictícios, sem assinatura ou protocolo. A execução foi
+serial, com registro local da etapa e do vínculo antes de avançar. A conferência
+remota vale para os metadados disponíveis. Não comprova igualdade dos bytes nem
+a visibilidade por outras contas.
+
+| Instalação | Releitura independente | Confirmação da exclusão em nova sessão |
+| --- | --- | --- |
+| TRT5 1G e 2G, TRT10 2G, TST | Manifestação e Documento Diverso, vínculo, ordem e estado sem assinatura | GET 204 da minuta em cada instalação. Sem consulta separada do anexo por ID. |
+| TJBA 2G, TRF1 2G | Principal e um anexo vinculados ao pedido | Editor vazio e ID ausente na grade |
+| TJSC 2G | Evento 52 com os dois documentos vinculados à movimentação pendente | Pendência ausente e editor sem documentos do teste |
+
+No primeiro teste do TRF1 2G, a releitura exibiu um expediente selecionado. O
+preparo parou antes do anexo. A linha exclusiva do principal foi conferida pelo
+ID, marcador, tipo e estado não juntado e removida pelo formulário da grade.
+Outra sessão confirmou a ausência. A verificação de seleções agora também
+antecede o primeiro postback de formato e se repete nos fragmentos recebidos.
+O ciclo completo ocorreu em outro processo sem expediente no formulário.
+
+Consulte o [controle por instalação](cobertura-regionais.md) para distinguir as
+validações de juntada da disponibilidade de iniciais.
 
 ## Exclusão da minuta no TJBA 1G
 
