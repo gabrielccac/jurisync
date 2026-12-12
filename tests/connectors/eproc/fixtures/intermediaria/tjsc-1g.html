@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- Projeção do formulário inicial, antes de selecionar arquivo ou expediente. -->
+<form id="frmProcessoLista" method="post" action="/eproc/controlador.php?acao=processo_movimento_consultar">
+<input type="text" id="txtEvento" name="txtEvento" maxlength="100">
+<input type="hidden" id="hdnEvento" name="hdnEvento" value>
+<select id="selEventoComplementar" name="selEventoComplementar[]">
+  <option value="null">[Desmarcar Todos]</option>
+</select>
+<input type="text" id="txtTipo_Padrao" name="txtTipo_Padrao" maxlength="100">
+<input type="hidden" id="selTipoArquivo_Padrao" name="selTipoArquivo_Padrao">
+<select id="selIdSigilo_Padrao" name="selIdSigilo_Padrao">
+  <option value="0">Sem Sigilo (Nível 0)</option>
+  <option value="1">Segredo de Justiça (Nível 1)</option>
+</select>
+<input type="hidden" id="hdnIdProcesso" name="hdnIdProcesso" value="101">
+<input type="hidden" id="hdnTxtNumProcesso" name="hdnTxtNumProcesso" value="0000001-00.2026.8.24.0001">
+<input type="hidden" id="hdnNumDocumentos" name="hdnNumDocumentos" value>
+<input type="hidden" id="numIdMinuta" name="numIdMinuta">
+<button type="button" name="btnEnviarArquivos" id="btnEnviarArquivos">Confirmar seleção de documentos</button>
+<button type="button" name="btnPrepararMovimentacao" id="btnPrepararMovimentacao">Preparar Movimentação</button>
+<button type="button" name="sbmMovimentar" id="sbmMovimentar">Peticionar</button>
+</form>
