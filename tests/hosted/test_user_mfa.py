@@ -9,8 +9,7 @@ import pyotp
 import pytest
 from starlette.testclient import TestClient
 
-from jurisync.hosted import cli
-from jurisync.hosted import store as hosted_store
+from jurisync.hosted import cli, store_accounts, store_monitoring, store_oauth
 from jurisync.hosted.store import Store, digest, totp_step
 from jurisync.hosted.throttle import WINDOW
 from jurisync.hosted.vault import generate_key
@@ -28,7 +27,9 @@ class UserMfaTest(SignInCase):
         env.setenv("JURISYNC_HOSTED_DIR", str(self.store.path.parent))
         env.setenv("JURISYNC_VAULT_KEY", generate_key())
         self.now = time.time()
-        env.setattr(hosted_store, "time", type("Clock", (), {"time": lambda _: self.now})())
+        clock = type("Clock", (), {"time": lambda _: self.now})()
+        for module in (store_accounts, store_monitoring, store_oauth):
+            env.setattr(module, "time", clock)
         self.client = TestClient(self.app, base_url=BASE)
         self.client_id = self.register(self.client)
 
@@ -186,7 +187,7 @@ class UserMfaTest(SignInCase):
         self.store.add_user(colleague, "office-a", PASSWORD)
         recovery, *_ = self.enroll(email=colleague)
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(hosted_store, "TOTP_IP_MAX_FAILURES", 3, raising=False)
+            patch.setattr(store_accounts, "TOTP_IP_MAX_FAILURES", 3)
             for email in (USER, colleague, USER):
                 request_id, _ = self.start(email=email)
                 assert self.factor(request_id, "bad").status_code == 400
