@@ -35,6 +35,7 @@ TRF5_COMBOS: tuple[Combo, ...] = (
     ("judicial_class", "classeJudicialCombo", "judicialClass", "classOptions"),
 )
 READ_CLASSIFICATION = {
+    "tjmg-pje-1g": TRF5_COMBOS,
     "tjba-1g": TRF5_COMBOS,
     "tjba-2g": TRF5_COMBOS,
     "trf1-2g": TRF5_COMBOS,

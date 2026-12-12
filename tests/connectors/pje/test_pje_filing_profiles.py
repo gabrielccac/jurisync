@@ -1302,6 +1302,14 @@ def test_the_reread_of_one_control_for_two_attributes_is_inconclusive():
     assert remote_classification(AREA_ONLY_HTML, same) is None
 
 
+def test_tjmg_has_read_only_classification_without_creation():
+    transport = PjeTransport(portals.pje("tjmg-pje-1g"), None)
+    with transport.reading():
+        assert ClassificationStep(transport).combos == TRF5_COMBOS
+    with pytest.raises(NotSupported):
+        ClassificationStep(transport)
+
+
 def test_the_fill_refuses_one_control_for_two_attributes():
     register = (
         '<form id="processoTrfForm"><select name="processoTrfForm:areaDireitoCombo">'
