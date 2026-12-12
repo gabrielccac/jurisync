@@ -1,5 +1,5 @@
 {
-  "instructions": "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. Crie um link com protocolo_create_link_upload e entregue ao advogado para enviar os PDFs. Consulte protocolo_get_link_upload até receber os IDs e passe-os a protocolo_create_inicial na ordem de pedido.documentos. Acompanhe o job até o rascunho ficar em Não Protocolados no PJe ou nas iniciais pendentes de distribuição no Eproc. O advogado revisa e protocola a inicial no tribunal. Protocolos e juntadas em processos existentes. Prepare com os IDs dos PDFs enviados a /artifacts. Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal.",
+  "instructions": "Para petição inicial, liste os portais com protocolo_list_portais_inicial e consulte o guia. Crie um link com protocolo_create_link_upload e entregue ao advogado para enviar os PDFs. Consulte protocolo_get_link_upload até receber os IDs e passe-os a protocolo_create_inicial na ordem de pedido.documentos. Acompanhe o job até o rascunho ficar em Não Protocolados no PJe ou nas iniciais pendentes de distribuição no Eproc. O advogado revisa e protocola a inicial no tribunal. Para juntar PDFs a um processo da carteira, use protocolo_list_portais_juntada e protocolo_list_opcoes_juntada. Passe os IDs de upload em pedido.documentos de protocolo_create_juntada. O rascunho fica visível no processo até o advogado assinar ou excluir no portal. Para o fluxo que usa protocolo_create_rascunho, prepare com os IDs dos PDFs enviados a /artifacts. Envie ao advogado o link de revisão para que ele entre na conta do escritório e aprove o rascunho. Use o token que o advogado fornecer somente no envio do rascunho aprovado. Se houver incerteza, consulte o recibo e encaminhe o link de revisão para que o advogado confirme o resultado no portal.",
   "tools": [
     {
       "annotations": {
@@ -221,6 +221,153 @@
     {
       "annotations": {
         "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Inicie o preparo em segundo plano para um processo da carteira do advogado e receba um jobId. Informe um principal e os IDs dos PDFs recebidos de protocolo_get_link_upload em pedido.documentos. O rascunho fica visível no processo do cliente até o advogado assinar ou excluir. O Jurisync não assina nem envia a juntada.",
+      "inputSchema": {
+        "$defs": {
+          "JuntadaDocument": {
+            "additionalProperties": false,
+            "properties": {
+              "arquivo": {
+                "description": "ID do PDF recebido no upload de Protocolo.",
+                "pattern": "^[0-9a-f]{32}$",
+                "title": "Arquivo",
+                "type": "string"
+              },
+              "descricao": {
+                "anyOf": [
+                  {
+                    "maxLength": 255,
+                    "pattern": "\\S",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Descricao"
+              },
+              "principal": {
+                "default": false,
+                "title": "Principal",
+                "type": "boolean"
+              },
+              "sigilo": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Informe somente se o catálogo indicar aceitaSigilo.",
+                "title": "Sigilo"
+              },
+              "tipo": {
+                "description": "Código do tipo de documento no catálogo do portal.",
+                "maxLength": 128,
+                "pattern": "\\S",
+                "title": "Tipo",
+                "type": "string"
+              }
+            },
+            "required": [
+              "arquivo",
+              "tipo"
+            ],
+            "title": "JuntadaDocument",
+            "type": "object"
+          },
+          "JuntadaRequest": {
+            "additionalProperties": false,
+            "properties": {
+              "documentos": {
+                "items": {
+                  "$ref": "#/$defs/JuntadaDocument"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "title": "Documentos",
+                "type": "array"
+              },
+              "portal": {
+                "maxLength": 128,
+                "pattern": "\\S",
+                "title": "Portal",
+                "type": "string"
+              },
+              "processo": {
+                "description": "Número CNJ do processo, com ou sem pontuação.",
+                "title": "Processo",
+                "type": "string"
+              },
+              "tipo": {
+                "description": "Código do tipo de petição ou evento no catálogo do portal.",
+                "maxLength": 128,
+                "pattern": "\\S",
+                "title": "Tipo",
+                "type": "string"
+              }
+            },
+            "required": [
+              "portal",
+              "processo",
+              "tipo",
+              "documentos"
+            ],
+            "title": "JuntadaRequest",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "idempotency_key": {
+            "description": "Chave aleatória em hex. Reuse para o mesmo pedido.",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "pedido": {
+            "$ref": "#/$defs/JuntadaRequest"
+          }
+        },
+        "required": [
+          "pedido",
+          "idempotency_key"
+        ],
+        "title": "protocolo_create_juntadaArguments",
+        "type": "object"
+      },
+      "name": "protocolo_create_juntada",
+      "outputSchema": {
+        "description": "Reference for a draft-only preparation in an existing case.",
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status"
+        ],
+        "title": "JuntadaFilingJob",
+        "type": "object"
+      },
+      "title": "Preparar rascunho de juntada"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": true,
         "readOnlyHint": false
@@ -360,6 +507,50 @@
         "type": "object"
       },
       "title": "Excluir rascunho de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Exclua a minuta pendente vinculada ao jobId, após confirmar o processo e o vínculo. Se a exclusão ficar incerta, o advogado deve conferir no portal. O rascunho fica visível no processo do cliente até o advogado assinar ou excluir. O Jurisync não assina nem envia a juntada.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "protocolo_delete_juntadaArguments",
+        "type": "object"
+      },
+      "name": "protocolo_delete_juntada",
+      "outputSchema": {
+        "description": "Reference for a draft-only preparation in an existing case.",
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status"
+        ],
+        "title": "JuntadaFilingJob",
+        "type": "object"
+      },
+      "title": "Excluir rascunho de juntada"
     },
     {
       "annotations": {
@@ -802,7 +993,342 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Consulte pelo linkId. Se estiver pendente, aguarde o envio do advogado e consulte de novo.\n        Se estiver recebido, passe os IDs de artifacts a protocolo_create_inicial na ordem de pedido.documentos.\n        Se estiver expirado, crie outro link.",
+      "description": "Leia o status salvo, os eventos e o ID do rascunho. O rascunho fica visível no processo do cliente até o advogado assinar ou excluir. O Jurisync não assina nem envia a juntada.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "since_seq": {
+            "default": 0,
+            "description": "Use nextSinceSeq para ler eventos seguintes.",
+            "minimum": 0,
+            "title": "Since Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "protocolo_get_juntadaArguments",
+        "type": "object"
+      },
+      "name": "protocolo_get_juntada",
+      "outputSchema": {
+        "$defs": {
+          "InitialFilingAction": {
+            "properties": {
+              "action": {
+                "title": "Action",
+                "type": "string"
+              },
+              "owner": {
+                "title": "Owner",
+                "type": "string"
+              },
+              "poll_after_seconds": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Poll After Seconds"
+              },
+              "reason": {
+                "title": "Reason",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "poll_after_seconds",
+              "owner",
+              "reason"
+            ],
+            "title": "InitialFilingAction",
+            "type": "object"
+          },
+          "InitialFilingEvent": {
+            "properties": {
+              "at": {
+                "title": "At",
+                "type": "string"
+              },
+              "code": {
+                "title": "Code",
+                "type": "string"
+              },
+              "duration_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Duration Ms"
+              },
+              "error_code": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Error Code"
+              },
+              "item_ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Item Ref"
+              },
+              "phase": {
+                "title": "Phase",
+                "type": "string"
+              },
+              "seq": {
+                "title": "Seq",
+                "type": "integer"
+              },
+              "status": {
+                "title": "Status",
+                "type": "string"
+              }
+            },
+            "required": [
+              "seq",
+              "at",
+              "phase",
+              "code",
+              "item_ref",
+              "status",
+              "duration_ms",
+              "error_code"
+            ],
+            "title": "InitialFilingEvent",
+            "type": "object"
+          },
+          "InitialFilingIssue": {
+            "properties": {
+              "code": {
+                "title": "Code",
+                "type": "string"
+              },
+              "next_step": {
+                "title": "Next Step",
+                "type": "string"
+              },
+              "owner": {
+                "title": "Owner",
+                "type": "string"
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Ref"
+              },
+              "retryable": {
+                "title": "Retryable",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "retryable",
+              "owner",
+              "next_step",
+              "ref"
+            ],
+            "title": "InitialFilingIssue",
+            "type": "object"
+          },
+          "InitialFilingItemCount": {
+            "properties": {
+              "done": {
+                "title": "Done",
+                "type": "integer"
+              },
+              "failed": {
+                "title": "Failed",
+                "type": "integer"
+              },
+              "needs_review": {
+                "title": "Needs Review",
+                "type": "integer"
+              },
+              "total": {
+                "title": "Total",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "done",
+              "total",
+              "failed",
+              "needs_review"
+            ],
+            "title": "InitialFilingItemCount",
+            "type": "object"
+          },
+          "InitialFilingProgress": {
+            "properties": {
+              "completed_phases": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Completed Phases",
+                "type": "array"
+              },
+              "current_phase": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Current Phase"
+              },
+              "elapsed_seconds": {
+                "title": "Elapsed Seconds",
+                "type": "number"
+              },
+              "heartbeat_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Heartbeat At"
+              },
+              "items": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/InitialFilingItemCount"
+                },
+                "title": "Items",
+                "type": "object"
+              },
+              "remaining_phases": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Remaining Phases",
+                "type": "array"
+              }
+            },
+            "required": [
+              "current_phase",
+              "completed_phases",
+              "remaining_phases",
+              "items",
+              "elapsed_seconds",
+              "heartbeat_at"
+            ],
+            "title": "InitialFilingProgress",
+            "type": "object"
+          }
+        },
+        "description": "Checkpoints and events for a draft-only preparation in an existing case.",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/$defs/InitialFilingEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/InitialFilingIssue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "nextAction": {
+            "$ref": "#/$defs/InitialFilingAction"
+          },
+          "nextSinceSeq": {
+            "title": "Nextsinceseq",
+            "type": "integer"
+          },
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/$defs/InitialFilingProgress"
+          },
+          "remoteDraftId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remotedraftid"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status",
+          "portal",
+          "remoteDraftId",
+          "progress",
+          "events",
+          "nextSinceSeq",
+          "issue",
+          "nextAction"
+        ],
+        "title": "JuntadaFilingStatus",
+        "type": "object"
+      },
+      "title": "Consultar preparo de juntada"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Consulte pelo linkId. Se estiver pendente, aguarde o envio do advogado e consulte de novo.\n        Se estiver recebido, passe os IDs de artifacts a protocolo_create_inicial na ordem de pedido.documentos\n        ou use cada ID em pedido.documentos[].arquivo de protocolo_create_juntada.\n        Se estiver expirado, crie outro link.",
       "inputSchema": {
         "properties": {
           "link_id": {
@@ -1038,6 +1564,86 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
+      "description": "Use os códigos dos tipos de petição ou evento e de documento no pedido. Siga next.offset para a página seguinte. O rascunho fica visível no processo do cliente até o advogado assinar ou excluir. O Jurisync não assina nem envia a juntada.",
+      "inputSchema": {
+        "properties": {
+          "offset": {
+            "default": 0,
+            "description": "Use next.offset para ler a página seguinte.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal"
+        ],
+        "title": "protocolo_list_opcoes_juntadaArguments",
+        "type": "object"
+      },
+      "name": "protocolo_list_opcoes_juntada",
+      "outputSchema": {
+        "properties": {
+          "items": {
+            "items": {},
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "portal": {
+            "title": "Portal",
+            "type": "string"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "returned",
+          "total",
+          "next",
+          "items",
+          "portal"
+        ],
+        "title": "JuntadaFilingOptionsPage",
+        "type": "object"
+      },
+      "title": "Listar tipos de petição e documento para juntada"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
       "description": "Liste portais com preparo de rascunho autorizado para esta conta. O advogado protocola no tribunal.",
       "inputSchema": {
         "properties": {},
@@ -1062,6 +1668,39 @@
         "type": "object"
       },
       "title": "Listar portais para preparo de iniciais"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Liste os portais com preparo de juntada autorizado para esta conta. O rascunho fica visível no processo do cliente até o advogado assinar ou excluir. O Jurisync não assina nem envia a juntada.",
+      "inputSchema": {
+        "properties": {},
+        "title": "protocolo_list_portais_juntadaArguments",
+        "type": "object"
+      },
+      "name": "protocolo_list_portais_juntada",
+      "outputSchema": {
+        "description": "Enabled portals for this lawyer's account.",
+        "properties": {
+          "portals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Portals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "portals"
+        ],
+        "title": "JuntadaFilingPortals",
+        "type": "object"
+      },
+      "title": "Listar portais para preparo de juntada"
     },
     {
       "annotations": {
@@ -1105,6 +1744,50 @@
         "type": "object"
       },
       "title": "Retomar preparo de inicial"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Retome pelo jobId e pelo checkpoint. Confira o próximo passo no status. O rascunho fica visível no processo do cliente até o advogado assinar ou excluir. O Jurisync não assina nem envia a juntada.",
+      "inputSchema": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "protocolo_resume_juntadaArguments",
+        "type": "object"
+      },
+      "name": "protocolo_resume_juntada",
+      "outputSchema": {
+        "description": "Reference for a draft-only preparation in an existing case.",
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "status"
+        ],
+        "title": "JuntadaFilingJob",
+        "type": "object"
+      },
+      "title": "Retomar preparo de juntada"
     },
     {
       "annotations": {

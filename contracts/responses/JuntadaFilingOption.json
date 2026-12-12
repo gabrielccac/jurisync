@@ -1,0 +1,32 @@
+{
+  "properties": {
+    "aceitaSigilo": {
+      "title": "Aceitasigilo",
+      "type": "boolean"
+    },
+    "campo": {
+      "enum": [
+        "tipo",
+        "documentos.principal",
+        "documentos.anexo"
+      ],
+      "title": "Campo",
+      "type": "string"
+    },
+    "codigo": {
+      "title": "Codigo",
+      "type": "string"
+    },
+    "rotulo": {
+      "title": "Rotulo",
+      "type": "string"
+    }
+  },
+  "required": [
+    "campo",
+    "codigo",
+    "rotulo"
+  ],
+  "title": "JuntadaFilingOption",
+  "type": "object"
+}

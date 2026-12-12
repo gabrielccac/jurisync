@@ -22,9 +22,11 @@ from pydantic import (
     PlainSerializer,
     SecretStr,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
+from jurisync.core import cnj
 from jurisync.core.errors import PortalError
 from jurisync.core.session_pool import REASONS
 
@@ -82,7 +84,7 @@ EVENT_CODES = frozenset(
         "creating", "item_started", "item_done", "item_skipped", "item_failed", "field_set", "party_added",
         "document_attached", "already_attached", "document_signed", "verified", "mismatch", "retrying",
         # the portal lists what is attached but not its bytes: matched by name, type and order, not by hash
-        "hash_unverifiable",
+        "hash_unverifiable", "process_in_portfolio",
     }
 )  # fmt: skip
 
@@ -104,6 +106,8 @@ ISSUE_NEXT_STEPS: Mapping[str, str] = MappingProxyType(
         "busy": "aguarde a operação em curso neste rascunho terminar e consulte o status antes de repetir.",
         "unexpected": "não repita; acione o suporte do Jurisync com a referência.",
         "filing_needs_human": "peça ao advogado para corrigir o rascunho no portal e depois retome a preparação.",
+        "filing_process_outside_portfolio": "peça ao advogado para confirmar a habilitação no processo e "
+        "a conta usada no portal antes de retomar.",
         "filing_interrupted": "retome a preparação; as fases concluídas não são refeitas.",
         "filing_lease_lost": "consulte o status do protocolo; outra execução assumiu ou a preparação foi interrompida.",
         "filing_creation_ambiguous": "não retome; confira no portal se o rascunho foi criado e vincule-o ou descarte "
@@ -314,7 +318,75 @@ class LegacyFilingSnapshot(_FilingModel):
         return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
 
 
-FilingInput = FilingDraft | FilingRequestSnapshot
+JuntadaCode = Annotated[NonEmptyText, Field(max_length=128)]
+
+
+class JuntadaDocument(_FilingModel):
+    arquivo: Annotated[OpaqueId, Field(description="ID do PDF recebido no upload de Protocolo.")]
+    tipo: Annotated[JuntadaCode, Field(description="Código do tipo de documento no catálogo do portal.")]
+    principal: bool = False
+    descricao: Annotated[NonEmptyText, Field(max_length=255)] | None = None
+    sigilo: Annotated[bool | None, Field(description="Informe somente se o catálogo indicar aceitaSigilo.")] = None
+
+
+class JuntadaRequest(_FilingModel):
+    portal: Annotated[NonEmptyText, Field(max_length=128)]
+    processo: Annotated[str, Field(description="Número CNJ do processo, com ou sem pontuação.")]
+    tipo: Annotated[JuntadaCode, Field(description="Código do tipo de petição ou evento no catálogo do portal.")]
+    documentos: Annotated[tuple[JuntadaDocument, ...], Field(min_length=1, max_length=100)]
+
+    @field_validator("documentos", mode="before")
+    @classmethod
+    def _from_json(cls, value: object) -> object:
+        return tuple(value) if isinstance(value, list) else value
+
+    @field_validator("processo")
+    @classmethod
+    def _cnj(cls, value: str) -> str:
+        value = value.strip()
+        masked = cnj.mask(value)
+        if masked is None or not value.isascii() or value not in (masked, cnj.digits(masked)):
+            raise ValueError("Informe um número CNJ completo, com ou sem pontuação.")
+        return masked
+
+    @model_validator(mode="after")
+    def _check_documents(self) -> "JuntadaRequest":
+        if sum(doc.principal for doc in self.documentos) != 1:
+            raise ValueError("Marque exatamente um documento com principal=true.")
+        if len({doc.arquivo for doc in self.documentos}) != len(self.documentos):
+            raise ValueError("Informe um PDF distinto por documento.")
+        return self
+
+
+class JuntadaRequestSnapshot(_FilingModel):
+    """Pedido draft_only e PDFs fixados no tenant da conta autenticada."""
+
+    kind: ClassVar[FilingKind] = "intermediaria"
+
+    version: Literal[2] = 2
+    tenant: NonEmptyText
+    user: NonEmptyText
+    court: NonEmptyText
+    request: JuntadaRequest
+    artifacts: tuple[ArtifactRef, ...]
+
+    @model_validator(mode="after")
+    def _check_artifacts(self) -> "JuntadaRequestSnapshot":
+        if tuple(doc.arquivo for doc in self.request.documentos) != tuple(ref.artifact_id for ref in self.artifacts):
+            raise ValueError("O snapshot precisa fixar todos os PDFs na ordem do pedido.")
+        return self
+
+    @property
+    def portal(self) -> str:
+        return self.request.portal
+
+    @property
+    def draft_hash(self) -> str:
+        content = ["juntada", self.model_dump(mode="json")]
+        return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
+
+
+FilingInput = FilingDraft | FilingRequestSnapshot | JuntadaRequestSnapshot
 StoredFilingInput = FilingInput | LegacyFilingSnapshot
 
 
