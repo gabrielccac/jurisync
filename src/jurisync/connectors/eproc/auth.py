@@ -28,6 +28,31 @@ def is_panel(value):
     return any(marker in (value or "") for marker in PANEL_MARKERS)
 
 
+# Eproc's unavailability page: during an update the federal courts (TRF2: eproc.trf2, eproc.jfrj and eproc.jfes, seen
+# 12/12/2026) redirect every address to ``/indisp/<host>/index.html`` ("SISTEMA EM ATUALIZAÇÃO"). Not a refused
+# certificate or password and not a changed login page: the portal is down for a while.
+MAINTENANCE_PATH = "/indisp/"
+
+
+def under_maintenance(url):
+    """Whether ``url`` is eproc's unavailability (maintenance) page."""
+    return urllib.parse.urlsplit(url or "").path.startswith(MAINTENANCE_PATH)
+
+
+def maintenance(portal):
+    """``LoginFailed`` for a portal that answers its unavailability page."""
+    return LoginFailed(
+        f"{portal}: eproc is down for maintenance (it redirects to its unavailability page, {MAINTENANCE_PATH}); "
+        "try again later",
+        reason="portal_unavailable",
+    )
+
+
+def require_not_in_maintenance(portal, url):
+    if under_maintenance(url):
+        raise maintenance(portal)
+
+
 # The page eproc (or its Keycloak) holds a login on when the password expired or must be changed ("Alterar Senha").
 # Seen at TJRJ eproc 1G/2G. A page counts only by its own address, form, title or message, never by a menu link
 # ("Alterar Senha" sits in the menu of every logged-in page), and never on the panel.
@@ -202,6 +227,8 @@ def wait_for_step(driver, timeout=25):
                     "it cannot be filled automatically"
                 ) from None
             continue
+        if under_maintenance(url):
+            raise maintenance(urllib.parse.urlsplit(url).hostname or "eproc")
         # First: the change page may carry an "Enviar" button or the login fields, and is neither step.
         source = _page_source(driver)
         if password_change(url, source):
@@ -454,6 +481,8 @@ def _browser_login(username, password, portal, certificate):
     try:
         driver.get(config.login_url)
         classic = _first_element(driver, ("#txtUsuario", "#username"), timeout=20)
+        if classic is None:
+            require_not_in_maintenance(config.key, driver.get_current_url())
         if certificate and classic is not None and has(driver, "#txtUsuario", 0.5) and has(driver, "#pwdSenha", 0.5):
             # Classic eproc form (TRF6, TJMG), "Certificado Digital": password, then the A3 certificate, then the TOTP.
             # Without the certificate the form below is filled and "Entrar" sends the password alone.
