@@ -8,6 +8,7 @@ from pydantic import Field
 from jurisync import portals
 from jurisync.connectors.eproc.filing.juntada_adapter import EprocJuntadaAdapter
 from jurisync.connectors.pje.filing.juntada_adapter import JsfJuntadaAdapter
+from jurisync.connectors.pje.kz_filing.juntada import VALIDATED_PORTALS, KzJuntadaAdapter
 from jurisync.core import credentials
 from jurisync.core.contracts import (
     JuntadaFilingJob,
@@ -36,6 +37,7 @@ class JuntadaDrafts:
         # An installation registers its adapter only after validating the catalog and the draft lifecycle.
         if adapters is None:
             adapters = {
+                **{portal: KzJuntadaAdapter(portal, initial.open_juntada) for portal in VALIDATED_PORTALS},
                 "tjba-1g": JsfJuntadaAdapter("tjba-1g", initial.open_juntada),
                 "trf1-1g": JsfJuntadaAdapter("trf1-1g", initial.open_juntada),
                 "tjsc-1g": EprocJuntadaAdapter(initial.open_juntada),
