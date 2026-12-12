@@ -4,12 +4,12 @@
 touches the status, order, dependency, edit or delete routes, and ``temp`` (a new automation) is never sent.
 """
 
-from jurisync.connectors.advbox.parsers import settings_path
 from jurisync.connectors.advbox.reports_parsers import (
     parse_automation_editor,
     parse_automation_task_form,
     parse_automations,
 )
+from jurisync.connectors.advbox.settings_parsers import settings_path
 from jurisync.core.errors import NotFound
 
 PAGE_SIZE = 50

@@ -7,7 +7,7 @@ blocks and the labels the screen itself prints; nothing is kept as HTML.
 import json
 import re
 
-from jurisync.connectors.advbox.parsers import br_to_iso, decode_cell
+from jurisync.connectors.advbox.common_parsers import br_to_iso, decode_cell
 from jurisync.core.errors import PortalError
 
 # The four figures of a user's row in the productivity ranking, by the title the screen gives each icon.

@@ -54,6 +54,20 @@ Ids = Annotated[list[Annotated[int, Field(gt=0)]], Field(max_length=20)]
 Offset = Annotated[int, Field(ge=0, description="Items to skip; pass the offset of `next` to read more.")]
 Money = Annotated[str, Field(pattern=r"^\d{1,12}([.,]\d{1,2})?$", description="Plain number, e.g. '250.50'.")]
 MaxText = Annotated[int, Field(ge=1, le=20000, description="Max chars of each text.")]
+StageId = Annotated[
+    str,
+    Field(
+        pattern=r"^\d+$",
+        description="Stage id (Fase) from advbox_list_task_filters stages, e.g. '3'.",
+    ),
+]
+SubStageId = Annotated[
+    str,
+    Field(
+        pattern=r"^\d*$",
+        description="Sub-stage (Etapa) from a dryRun's subStageOptions. Empty: first of a new stage, else current.",
+    ),
+]
 
 
 def advbox_date(value):

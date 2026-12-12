@@ -10,14 +10,10 @@ from urllib.parse import quote, urlencode
 
 from curl_cffi.requests.exceptions import RequestException
 
+from jurisync.connectors.advbox.common_parsers import decode_cell, parse_json
 from jurisync.connectors.advbox.customers import SEARCH_CHARS
-from jurisync.connectors.advbox.parsers import (
-    CNJ_PATTERN,
-    decode_cell,
-    parse_form,
-    parse_json,
-    parse_lawsuit_detail,
-)
+from jurisync.connectors.advbox.form_parsers import parse_form
+from jurisync.connectors.advbox.lawsuit_parsers import CNJ_PATTERN, parse_lawsuit_detail
 from jurisync.connectors.advbox.queries import _columns
 from jurisync.connectors.advbox.session import require_writes
 from jurisync.connectors.advbox.toolkit import _sliced

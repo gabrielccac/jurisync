@@ -4,14 +4,14 @@ import re
 from typing import TYPE_CHECKING
 from urllib.parse import quote, urlencode
 
-from jurisync.connectors.advbox.comments import parse_post_status
-from jurisync.connectors.advbox.parsers import (
+from jurisync.connectors.advbox.activity_parsers import (
     build_create_body,
     build_edit_body,
     parse_activity_details,
     parse_task_form,
-    strict_date,
 )
+from jurisync.connectors.advbox.comments import parse_post_status
+from jurisync.connectors.advbox.common_parsers import strict_date
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 from jurisync.core.errors import PortalError

@@ -11,7 +11,7 @@ from unittest import mock
 
 from curl_cffi.requests.exceptions import Timeout
 
-from jurisync.connectors.advbox import parsers, server
+from jurisync.connectors.advbox import activity_parsers, server
 from jurisync.connectors.advbox.client import AdvboxClient, UnconfirmedWriteError, dedupe_marker
 from jurisync.connectors.advbox.documents import AdvboxDocuments, is_download_url, saved_folder_name
 from jurisync.connectors.advbox.session import AdvboxSession
@@ -472,19 +472,19 @@ class OverdueUsesTheOfficeDate(unittest.TestCase):
         return ["", "", "", "", '<a href="posts/1/edit" title="d">T</a>', "", "08/10/2026", deadline, ""]
 
     def test_a_task_due_today_is_not_overdue(self):
-        with mock.patch.object(parsers, "_today", return_value=date(2026, 11, 9)):
-            self.assertFalse(parsers.parse_activity_row(self.row("09/11/2026"))["overdue"])
-            self.assertTrue(parsers.parse_activity_row(self.row("08/11/2026"))["overdue"])
-            self.assertFalse(parsers.parse_activity_row(self.row("10/11/2026"))["overdue"])
-            self.assertFalse(parsers.parse_activity_row(self.row(""))["overdue"])
+        with mock.patch.object(activity_parsers, "_today", return_value=date(2026, 11, 9)):
+            self.assertFalse(activity_parsers.parse_activity_row(self.row("09/11/2026"))["overdue"])
+            self.assertTrue(activity_parsers.parse_activity_row(self.row("08/11/2026"))["overdue"])
+            self.assertFalse(activity_parsers.parse_activity_row(self.row("10/11/2026"))["overdue"])
+            self.assertFalse(activity_parsers.parse_activity_row(self.row(""))["overdue"])
 
     def test_today_is_taken_in_sao_paulo(self):
         from datetime import UTC, datetime
 
         late_evening_utc = datetime(2026, 11, 10, 1, 30, tzinfo=UTC)  # still 09/11, 22:30, in São Paulo
-        with mock.patch.object(parsers, "datetime") as clock:
+        with mock.patch.object(activity_parsers, "datetime") as clock:
             clock.now.side_effect = lambda zone=None: late_evening_utc.astimezone(zone)
-            self.assertEqual(parsers._today(), date(2026, 11, 9))
+            self.assertEqual(activity_parsers._today(), date(2026, 11, 9))
 
 
 class Response:

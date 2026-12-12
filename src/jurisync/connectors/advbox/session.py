@@ -25,8 +25,8 @@ from urllib.parse import urlencode, urljoin, urlsplit
 
 from curl_cffi import CurlMime, requests
 
-from jurisync.connectors.advbox.parsers import (
-    base_url,
+from jurisync.connectors.advbox.common_parsers import base_url
+from jurisync.connectors.advbox.session_parsers import (
     parse_csrf_token,
     parse_hidden_inputs,
     parse_verification_form,

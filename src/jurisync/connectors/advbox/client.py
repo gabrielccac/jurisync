@@ -7,10 +7,10 @@
 name patches the module that uses it.
 """
 
+from jurisync.connectors.advbox.common_parsers import base_url
 from jurisync.connectors.advbox.customers import CustomersMixin
 from jurisync.connectors.advbox.finance import FinanceMixin
 from jurisync.connectors.advbox.lawsuits import LawsuitsMixin
-from jurisync.connectors.advbox.parsers import base_url
 from jurisync.connectors.advbox.queries import (
     ACTIVITY_COLUMNS,
     ACTIVITY_SORTABLE,

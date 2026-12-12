@@ -8,13 +8,13 @@ import re
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from jurisync.connectors.advbox.parsers import (
+from jurisync.connectors.advbox.common_parsers import parse_created_url
+from jurisync.connectors.advbox.finance_parsers import (
     build_transaction_body,
-    parse_created_url,
     parse_financial_options,
-    parse_form,
     parse_transaction_form,
 )
+from jurisync.connectors.advbox.form_parsers import parse_form
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 from jurisync.core.errors import NotFound

@@ -4,13 +4,13 @@ import re
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from jurisync.connectors.advbox.parsers import (
+from jurisync.connectors.advbox.common_parsers import unapplied_fields
+from jurisync.connectors.advbox.customer_parsers import (
     CUSTOMER_FIELDS,
     build_customer_body,
     customer_overrides,
     parse_customer_form,
     parse_customer_lawsuits,
-    unapplied_fields,
 )
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
