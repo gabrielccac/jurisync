@@ -60,6 +60,7 @@ from jurisync.core import artifacts, calls, errors, file_lock, guide, handoff, n
 from jurisync.core.filing import FilingAdapter
 from jurisync.core.filing.juntada import JuntadaAdapter
 from jurisync.core.mcp import PORTAL_KEY, sanitize_diagnostics
+from jurisync.core.redaction import mask_identifiers
 from jurisync.core.session_pool import REASONS
 from jurisync.hosted import access, document_uploads, limits, protocolo
 from jurisync.hosted import handoff as handoff_routes
@@ -122,6 +123,12 @@ class Busy(ToolError):
     def __init__(self, message: str, next_step: str) -> None:
         problem = errors.Problem("busy", message, next_step, True, errors.AGENT)
         super().__init__(errors.render("Jurisync", problem, sanitize_diagnostics))
+
+
+def stored_message(text: str) -> str:
+    """The error text an agent got, as the calls table keeps it: already free of URLs and credentials
+    (``sanitize_diagnostics``), now also of process numbers, CPFs and e-mails, and short."""
+    return mask_identifiers(sanitize_diagnostics(text))[:500]
 
 
 def granted(connector: str, tool: str) -> bool:
@@ -321,7 +328,7 @@ class Office(MCPServer):
         tenant, user = caller.get() or ({"id": "", "connectors": []}, "")
         portal = self._portal(connector, name, arguments)
         calls.annotate(tenant=tenant["id"], tool=name, portal=portal)
-        started, error, reason, code = time.monotonic(), "", "", ""
+        started, error, reason, code, message = time.monotonic(), "", "", "", ""
         try:
             if tenant.get("mode") == "local":
                 raise NotEnabled(
@@ -344,14 +351,17 @@ class Office(MCPServer):
             if getattr(result, "is_error", False):
                 error = "ToolResult"
                 content = getattr(result, "content", None) or []
-                code = errors.code_of(getattr(content[0], "text", "") if content else "") or "tool_error"
+                message = getattr(content[0], "text", "") if content else ""
+                code = errors.code_of(message) or "tool_error"
             return result
         except BaseException as exc:
             cause = exc.__cause__ or exc
             error = type(cause).__name__
             reason = getattr(cause, "reason", None)
             reason = reason if reason in REASONS else ""
-            code = errors.code_of(str(exc)) if isinstance(exc, ToolError) else ""
+            if isinstance(exc, ToolError):
+                message = str(exc)
+                code = errors.code_of(message)
             raise
         finally:
             duration = round((time.monotonic() - started) * 1000)
@@ -359,7 +369,18 @@ class Office(MCPServer):
                 user = self.audit_user(tenant["id"], user)
             with anyio.CancelScope(shield=True):
                 await limits.in_control(
-                    self.store.log_call, tenant["id"], user, connector, name, error, duration, portal, reason, code
+                    self.store.log_call,
+                    tenant["id"],
+                    user,
+                    connector,
+                    name,
+                    error,
+                    duration,
+                    portal,
+                    reason,
+                    code,
+                    calls.current(),
+                    stored_message(message),
                 )
 
     @asynccontextmanager

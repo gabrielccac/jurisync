@@ -240,7 +240,13 @@ as escritas do escritório. No Juridiq, `JURIDIQ_ALLOW_WRITES=false` faz o mesmo
   mesmo `call` do `ref`. CLIs continuam em texto. `JURISYNC_LOG_FORMAT=text|json` força um dos dois.
 - Para ler: `jq 'select(.call == "c-1a2b3c4d")'` junta tudo de uma chamada; `select(.event == "call" and .ok == false)`
   lista as falhas com o código.
-- No hospedado, a tabela `calls` guarda também `error_code` (e `jurisync-hosted calls` mostra o código).
+- Num servidor, todo logger sai pela raiz numa só linha JSON (`core.http.enable_request_logging`): as linhas do SDK do
+  MCP, que trazem o texto de erro que o agente recebeu, entram com o mesmo `call`, e o handler Rich do SDK sai. O
+  formatter mascara número de processo, CPF, CNPJ e e-mail na mensagem e no trace (`redaction.mask_identifiers`).
+- No hospedado, a tabela `calls` guarda também `error_code`, `call_id` (o `call` dos logs, que é o `ref` dos erros) e
+  `message` (o texto do erro que o agente recebeu, mascarado, até 500 caracteres); fica 90 dias, mais que o journal.
+  `jurisync-hosted calls <escritório>` lista com o `call_id`; `jurisync-hosted call <call_id>` dá a um agente, em
+  linhas JSON, a linha da tabela e todo o log daquela chamada.
 
 ## 8. Esqueleto de conector
 

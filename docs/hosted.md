@@ -510,6 +510,11 @@ usually a WAF) or `fora do ar`. A portal that answers may still refuse a login, 
 also keeps the portal key and the login failure reason, and each login a pool tries is one row (`logins`); both are
 purged after 90 days. These monitoring tables store no arguments, results or process numbers.
 
+To investigate one call, take its `call_id` (from `/monitor/calls`, `jurisync-hosted calls <office>`, or the `ref` an
+agent got) and run `jurisync-hosted call <call_id>`: one JSON line with the call's row (with `message`, the masked
+error text the agent got), then every service log line of that call from the journal (`--unit` names the systemd
+unit; the user journal is tried first when not root).
+
 ## Validation per office
 
 Run for every office before it uses the server for real. Each step names what proves it. The office's web area is

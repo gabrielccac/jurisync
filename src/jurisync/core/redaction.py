@@ -47,3 +47,16 @@ def drop_keys[T](value: T, keys: Container[str]) -> T | list[object] | dict[str,
     if isinstance(value, dict):
         return {key: drop_keys(item, keys) for key, item in value.items() if key.lower() not in keys}
     return value
+
+
+# A CNJ process number, formatted or bare, and any other run of 11 or more digits (CPF, CNPJ, phone, a bare number).
+PROCESS_NUMBER = re.compile(r"(?<![\d.])\d{7}-?\d{2}\.?\d{4}\.?\d\.?\d{2}\.?\d{4}(?![\d.])")
+LONG_NUMBER = re.compile(r"(?<!\d)\d(?:[.\-/]?\d){10,}(?!\d)")
+
+
+def mask_identifiers(text: str) -> str:
+    """Free text (an error message, a log line) without process numbers, CPFs, CNPJs or e-mail addresses: what the
+    server may keep about a call (docs/padroes.md, section 7). Dates, HTTP statuses and portal keys are kept."""
+    text = PROCESS_NUMBER.sub("[processo]", text)
+    text = LONG_NUMBER.sub("[número]", mask_cpf(text))
+    return str(mask_email(text))
