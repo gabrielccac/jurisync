@@ -11,7 +11,8 @@ from datetime import datetime, timedelta
 from html import unescape
 from urllib.parse import quote
 
-from jurisync.connectors.advbox.parsers import OFFICE_TIMEZONE, parse_activity_details, parse_create_response
+from jurisync.connectors.advbox.activity_parsers import parse_activity_details
+from jurisync.connectors.advbox.common_parsers import OFFICE_TIMEZONE, parse_create_response
 from jurisync.connectors.advbox.session import require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 from jurisync.core.errors import InputError

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
-from jurisync.connectors.advbox.parsers import parse_form
+from jurisync.connectors.advbox.form_parsers import parse_form
 
 BRASILIA = ZoneInfo("America/Sao_Paulo")
 FIELD = re.compile(r"\[\[([^\[\]\n]{1,80})\]\]")

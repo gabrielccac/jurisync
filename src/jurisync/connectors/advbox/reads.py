@@ -3,23 +3,20 @@
 from datetime import date, timedelta
 from urllib.parse import quote, urlencode
 
-from jurisync.connectors.advbox.parsers import (
+from jurisync.connectors.advbox.activity_parsers import (
     normalize_activities,
     normalize_publications,
-    normalize_table,
     parse_activity_details,
     parse_agenda,
-    parse_financial_options,
-    parse_lawsuit_form_options,
-    parse_lawsuit_report,
     parse_members,
     parse_publication_courts,
-    parse_settings_table,
     parse_task_filters,
     parse_workflow_steps,
     parse_workflows,
-    settings_path,
 )
+from jurisync.connectors.advbox.common_parsers import normalize_table
+from jurisync.connectors.advbox.finance_parsers import parse_financial_options
+from jurisync.connectors.advbox.lawsuit_parsers import parse_lawsuit_form_options, parse_lawsuit_report
 from jurisync.connectors.advbox.queries import (
     PRIORITIES,
     TABLES,
@@ -30,6 +27,7 @@ from jurisync.connectors.advbox.queries import (
     table_path,
 )
 from jurisync.connectors.advbox.session import AdvboxSession
+from jurisync.connectors.advbox.settings_parsers import parse_settings_table, settings_path
 from jurisync.core.errors import InputError
 
 # The agenda window: ADVBOX answers a whole office's events for the dates, with no paging.

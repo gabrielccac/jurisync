@@ -7,11 +7,7 @@ from urllib.parse import quote
 
 from curl_cffi.requests.exceptions import RequestException
 
-from jurisync.connectors.advbox.parsers import (
-    build_lawsuit_stage_body,
-    parse_lawsuit_form,
-    parse_sub_stages,
-)
+from jurisync.connectors.advbox.lawsuit_parsers import build_lawsuit_stage_body, parse_lawsuit_form, parse_sub_stages
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 

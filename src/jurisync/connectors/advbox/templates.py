@@ -9,7 +9,8 @@ import re
 from urllib.parse import quote, urlencode
 
 from jurisync.connectors.advbox.client import UnconfirmedWriteError, _plain
-from jurisync.connectors.advbox.parsers import build_form_body, parse_created_url
+from jurisync.connectors.advbox.common_parsers import parse_created_url
+from jurisync.connectors.advbox.form_parsers import build_form_body
 from jurisync.connectors.advbox.session import require_writes
 from jurisync.connectors.advbox.templates_fields import GROUPS, KNOWN, closest
 from jurisync.connectors.advbox.templates_parsers import (

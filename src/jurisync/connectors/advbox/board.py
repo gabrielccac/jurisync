@@ -7,7 +7,7 @@ cards as HTML; ``POST /crm-performance`` answers the board's counters. Moving a 
 import html
 import re
 
-from jurisync.connectors.advbox.parsers import decode_cell, money_value, parse_json
+from jurisync.connectors.advbox.common_parsers import decode_cell, money_value, parse_json
 from jurisync.core import responses
 from jurisync.core.errors import InputError, PortalError
 

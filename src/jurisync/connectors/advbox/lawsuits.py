@@ -7,19 +7,17 @@ from urllib.parse import quote
 
 from curl_cffi.requests.exceptions import RequestException
 
-from jurisync.connectors.advbox.parsers import (
+from jurisync.connectors.advbox.common_parsers import iso_to_br, parse_created_url, unapplied_fields
+from jurisync.connectors.advbox.customer_parsers import parse_customer_lawsuits
+from jurisync.connectors.advbox.form_parsers import parse_form
+from jurisync.connectors.advbox.lawsuit_parsers import (
     build_lawsuit_body,
-    iso_to_br,
     lawsuit_overrides,
-    parse_created_url,
-    parse_customer_lawsuits,
-    parse_form,
     parse_last_movement_rows,
     parse_lawsuit_detail,
     parse_lawsuit_form,
     parse_lawsuit_history,
     parse_movements,
-    unapplied_fields,
 )
 from jurisync.connectors.advbox.records import customer_state
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes

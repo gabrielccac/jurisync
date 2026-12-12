@@ -8,8 +8,9 @@ import re
 from html import unescape
 from urllib.parse import quote
 
-from jurisync.connectors.advbox.parsers import br_to_iso, decode_cell, settings_path
+from jurisync.connectors.advbox.common_parsers import br_to_iso, decode_cell
 from jurisync.connectors.advbox.session import require_writes
+from jurisync.connectors.advbox.settings_parsers import settings_path
 from jurisync.connectors.advbox.writes import UnconfirmedWriteError, _plain
 from jurisync.core.errors import InputError, NotFound
 

@@ -7,9 +7,7 @@ from typing import cast
 
 from curl_cffi.requests.exceptions import RequestException
 
-from jurisync.connectors.advbox.parsers import (
-    parse_create_response,
-)
+from jurisync.connectors.advbox.common_parsers import parse_create_response
 from jurisync.connectors.advbox.session import AdvboxSession, require_writes
 from jurisync.core import credentials
 from jurisync.core.errors import InputError, PortalError

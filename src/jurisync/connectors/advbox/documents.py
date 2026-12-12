@@ -10,7 +10,8 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
 from curl_cffi.requests.exceptions import RequestException
 
 from jurisync.connectors.advbox.client import UnconfirmedWriteError, _plain, positive_integer
-from jurisync.connectors.advbox.parsers import base_url, parse_file_tree, parse_uploaded_file
+from jurisync.connectors.advbox.common_parsers import base_url
+from jurisync.connectors.advbox.file_parsers import parse_file_tree, parse_uploaded_file
 from jurisync.connectors.advbox.session import SessionExpiredError, require_writes
 from jurisync.connectors.advbox.session import _origin as session_origin
 from jurisync.core import credentials

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from jurisync.connectors.advbox import server
+from jurisync.connectors.advbox import attachments, server
 from jurisync.connectors.advbox.client import AdvboxClient
 from jurisync.connectors.advbox.parsers import (
     build_edit_body,
@@ -152,18 +152,18 @@ class CreateTaskToolTest(unittest.TestCase):
 
     def test_saved_files_are_read_by_name_with_their_type(self):
         save_document("a_1.pdf", b"%PDF-1.7 body")
-        files = server._saved_files(["a_1.pdf"])
+        files = attachments._saved_files(["a_1.pdf"])
         self.assertEqual(files, [{"filename": "a_1.pdf", "bytes": b"%PDF-1.7 body", "contentType": "application/pdf"}])
 
     def test_unsupported_oversized_and_missing_files_are_refused(self):
         save_document("page_1.html", b"<html>")
         save_document("big_1.pdf", b"x" * 20)
         with self.assertRaises(ValueError):
-            server._saved_files(["page_1.html"])
-        with mock.patch.object(server, "MAX_ATTACHMENT_BYTES", 10), self.assertRaises(ValueError):
-            server._saved_files(["big_1.pdf"])
+            attachments._saved_files(["page_1.html"])
+        with mock.patch.object(attachments, "MAX_ATTACHMENT_BYTES", 10), self.assertRaises(ValueError):
+            attachments._saved_files(["big_1.pdf"])
         with self.assertRaises(FileNotFoundError):
-            server._saved_files(["nope_1.pdf"])
+            attachments._saved_files(["nope_1.pdf"])
 
     def test_dry_run_previews_without_the_write_gate_or_any_request(self):
         save_document("a_1.pdf", b"%PDF-1.7 body")
