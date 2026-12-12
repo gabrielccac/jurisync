@@ -219,18 +219,10 @@ class InitialDrafts:
         office, subject = self.identity()
         with self.offices.scope(office):
             catalog = self._authorized(office, subject, portal)
-
-            def check(key: str) -> None:
-                current, user = self.identity()
-                if not self._grant(current, user, key):
-                    raise NotEnabled("A permissão de Protocolo para este portal foi revogada.")
-                if credentials.current_signature() != credentials.signature():
-                    raise NotConfigured("As credenciais do escritório mudaram. Consulte o status antes de retomar.")
-
             if catalog.family == "eproc":
 
                 def open_eproc(key: str) -> Any:
-                    check(key)
+                    self._check_login(key)
                     return eproc_login(key)
 
                 value = eproc_sessions.fresh_login(portal, open_eproc)
@@ -238,17 +230,34 @@ class InitialDrafts:
                     yield value
                 finally:
                     value[0].close()
-                return
+            else:
+                with self._fresh_pje(portal) as session:
+                    yield session
 
-            def login(key: str) -> Any:
-                check(key)
-                return new_login(key)
+    def _check_login(self, portal: str) -> None:
+        office, subject = self.identity()
+        if not self._grant(office, subject, portal):
+            raise NotEnabled("A permissão de Protocolo para este portal foi revogada.")
+        if credentials.current_signature() != credentials.signature():
+            raise NotConfigured("As credenciais do escritório mudaram. Consulte o status antes de retomar.")
 
-            session = sessions.fresh_login(portal, login)
-            try:
-                yield session
-            finally:
-                session.close()
+    @contextmanager
+    def open_pje(self, portal: str) -> Iterator[Any]:
+        office, _ = self.identity()
+        with self.offices.scope(office), self._fresh_pje(portal) as session:
+            yield session
+
+    @contextmanager
+    def _fresh_pje(self, portal: str) -> Iterator[Any]:
+        def login(key: str) -> Any:
+            self._check_login(key)
+            return new_login(key)
+
+        session = sessions.fresh_login(portal, login)
+        try:
+            yield session
+        finally:
+            session.close()
 
     def _pdf(self, tenant: str, artifact_id: str, limit: int | None) -> Artifact:
         try:

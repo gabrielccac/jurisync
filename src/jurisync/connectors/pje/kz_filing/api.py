@@ -133,8 +133,14 @@ class KzFilingApi:
             allow_redirects=False,
             timeout=timeout,
         )
-        log_request(method, re.sub(r"(/passaporte/)[^/]+", r"\1<documento>", url), response.status_code)
+        log_request(method, self._log_url(url), response.status_code)
         return response
+
+    def _log_url(self, url: str) -> str:
+        return re.sub(r"(/passaporte/)[^/]+", r"\1<documento>", url)
+
+    def _error_message(self, path: str, response: Any) -> str:
+        return "" if path.startswith(("/pessoas/", "/enderecos")) else portal_message(response)
 
     def refresh(self) -> dict[str, Any]:
         """Renew the token cookies; the claims of the new token (``id`` is the logged-in user's person)."""
@@ -175,8 +181,7 @@ class KzFilingApi:
             raise SessionExpired(f"{label}: HTTP 401; a sessão expirou")
         if 300 <= status < 400 or status == 403:
             raise SessionExpired(f"{label}: HTTP {status}; a sessão foi recusada")
-        private = path.startswith(("/pessoas/", "/enderecos"))
-        message = "" if private else portal_message(response)
+        message = self._error_message(path, response)
         if status == 404:
             raise NotFound(f"{label}: HTTP 404 {message}".strip())
         if status >= 500:

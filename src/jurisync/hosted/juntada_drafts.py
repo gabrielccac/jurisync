@@ -6,6 +6,7 @@ from typing import Annotated
 from pydantic import Field
 
 from jurisync import portals
+from jurisync.connectors.pje.kz_filing.juntada import VALIDATED_PORTALS, KzJuntadaAdapter
 from jurisync.core import credentials
 from jurisync.core.contracts import (
     JuntadaFilingJob,
@@ -31,10 +32,11 @@ DRAFT_NOTICE = (
 class JuntadaDrafts:
     def __init__(self, initial: InitialDrafts, adapters: Mapping[str, JuntadaAdapter] | None = None) -> None:
         self.initial = initial
-        # An installation registers its adapter only after validating the catalog and the draft lifecycle.
+        if adapters is None:
+            adapters = {portal: KzJuntadaAdapter(portal, initial.open_pje) for portal in VALIDATED_PORTALS}
         self.preparations = {
             portal: JuntadaPreparation(adapter, initial.files, self._authorize_snapshot)
-            for portal, adapter in (adapters or {}).items()
+            for portal, adapter in adapters.items()
             if adapter.catalog.petition_types and adapter.catalog.principal_types
         }
 
