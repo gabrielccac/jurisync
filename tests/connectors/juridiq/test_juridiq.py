@@ -367,7 +367,16 @@ class GuardTest(JuridiqTestCase):
         short = JuridiqApi(send=FakeJuridiq(routes={"/publication": {"data": [{"id": "a"}]}})).unread_publications()
         self.assertEqual((short["truncated"], len(short["result"])), (False, 1))
         capped = api.unread_publications(limit=2, maxResults=1, maxPages=3)
-        self.assertEqual((len(capped["result"]), capped["truncated"]), (1, False))
+        self.assertEqual((len(capped["result"]), capped["truncated"], capped["pagesRead"]), (1, True, 1))
+        self.assertEqual(len(fake.requests), 4)
+
+    def test_result_cap_counts_only_fetched_pages_and_checks_remaining_matches(self):
+        for tail, truncated in [([], False), ([{"id": "b", "isHandled": True}], False), ([{"id": "b"}], True)]:
+            with self.subTest(tail=tail):
+                fake = FakeJuridiq(routes={"/publication": {"data": [{"id": "a"}, *tail]}})
+                result = JuridiqApi(send=fake).unread_publications(maxResults=1)
+                self.assertEqual(result, {"result": [{"id": "a"}], "pagesRead": 1, "truncated": truncated})
+                self.assertEqual(len(fake.requests), 1)
 
     def test_delete_guards_and_dry_run(self):
         routes = {

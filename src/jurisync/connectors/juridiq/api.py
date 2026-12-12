@@ -422,18 +422,18 @@ class JuridiqApi:
         return self.json(f"/publication?{query}")
 
     def _walk_pages(self, fetch_page, *, limit=100, maxResults=None, maxPages=None, resource, select=lambda item: True):
-        """Walk a listing page by page. Returns (results, truncated, pages read); ``truncated`` means ``maxPages``
-        stopped the walk while the listing still had pages."""
+        """Return matches, whether a cap may hide more matches, and actual pages fetched."""
         size = min(100, int(limit)) if limit and limit >= 1 else None
         if size is None:
             raise ValueError("limit must be a positive number")
         maximum = float("inf") if maxResults is None else int(maxResults)
-        results, ids, page = [], set(), 1
+        results, ids, page = [], set(), 0
         while len(results) < maximum:
-            if maxPages is not None and page > maxPages:
-                return results, True, page - 1
-            if page > MAX_PAGINATION_PAGES:
+            if maxPages is not None and page >= maxPages:
+                return results, True, page
+            if page >= MAX_PAGINATION_PAGES:
                 raise JuridiqError(f"Juridiq {resource} pagination exceeded {MAX_PAGINATION_PAGES} pages.")
+            page += 1
             batch = fetch_page(page, size)
             for item in batch:
                 if not isinstance(item, dict) or not item.get("id") or item["id"] in ids:
@@ -441,13 +441,12 @@ class JuridiqApi:
                 ids.add(item["id"])
                 if not select(item):
                     continue
-                results.append(item)
                 if len(results) == maximum:
-                    break
+                    return results, True, page
+                results.append(item)
             if len(batch) < size:
-                break
-            page += 1
-        return results, False, page
+                return results, False, page
+        return results, True, page
 
     @staticmethod
     def _unread(item):
@@ -486,16 +485,6 @@ class JuridiqApi:
                 f"/lawSuit?{_query([('page', page), ('limit', limit), ('processNumber', process_number.strip())])}"
             )
         )
-
-    def find_exact_lawsuit(self, process_number, **options):
-        exact = [
-            item
-            for item in self.find_lawsuits(process_number, **options)
-            if isinstance(item, dict) and item.get("processNumber") == process_number
-        ]
-        if len(exact) > 1:
-            raise JuridiqError(f"Juridiq returned multiple exact lawSuit matches for {process_number}.")
-        return exact[0] if exact else None
 
     def all_lawsuits(self, *, limit=100, maxResults=None):
         return self._walk_pages(

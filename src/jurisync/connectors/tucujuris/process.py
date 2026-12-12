@@ -277,28 +277,43 @@ def my_processes(session, archived=False):
         page="processos-envolvido/processos-envolvido.html",
     )
     result = []
+    active = {}
     for item in items or []:
         if not isinstance(item, dict):
             continue
-        is_archived = bool((item.get("cabecalho") or {}).get("arquivado"))
+        header_data = item.get("cabecalho") or {}
+        is_archived = bool(header_data.get("arquivado"))
         if is_archived == archived:
             result.append(item)
+            # Keep only stable IDs from the active list. Active cases take precedence over archived ones.
+            if not archived:
+                number = _digits(header_data.get("numero_cnj") or "")
+                autos_id = _id(item.get("id")) or _id(header_data.get("id"))
+                if len(number) == 20 and autos_id:
+                    active.setdefault(number, autos_id)
+    if not archived:
+        session.active_ids = active
     return result
 
 
 def find_process(session, number):
     """``(autos_id, chave_consumo)`` for a CNJ number: the account's own processes first, then the public search."""
     wanted = _digits(number)
+    if wanted in session.active_ids:
+        return session.active_ids[wanted], None
     cached = session.cache.get(wanted)
     if cached:
         return cached
-    for archived in (False, True):
-        for item in my_processes(session, archived):
-            if _digits((item.get("cabecalho") or {}).get("numero_cnj")) == wanted:
-                found = (_id(item.get("id")) or _id((item.get("cabecalho") or {}).get("id")), None)
-                if found[0]:
-                    session.cache[wanted] = found
-                    return found
+    my_processes(session)
+    if wanted in session.active_ids:
+        return session.active_ids[wanted], None
+    for item in my_processes(session, archived=True):
+        cabecalho = item.get("cabecalho") or {}
+        if _digits(cabecalho.get("numero_cnj")) == wanted:
+            found = (_id(item.get("id")) or _id(cabecalho.get("id")), None)
+            if found[0]:
+                session.cache[wanted] = found
+                return found
     if session.passe is None:
         session.passe = client.get(session, "publico/buscar-passe-captcha") or ""
     if not session.passe:
@@ -350,17 +365,40 @@ def pending_comunicacoes(session, number):
     return [item for item in items if not item.get("dt_intimacao") and _digits(item.get("numero_cnj")) in ("", wanted)]
 
 
+def _document_index(session, autos_id, key):
+    data = _consulta(session, "publico/buscar-anexos-processo-consulta-publica", autos_id, key)
+    return index_files(data.get("anexos")), data.get("total_anexos_suprimidos") or None
+
+
+def _context(session, process_number):
+    number = cnj(process_number)
+    unread = pending_comunicacoes(session, number)
+    notices = [comunicacao(item) for item in unread or []]
+    return {
+        "processNumber": number,
+        "_unread": notices,
+        "pendingCienciaMovements": sorted({item["movementId"] for item in notices if item.get("movementId")}),
+        "_unchecked": UNEXPECTED_LAYOUT if unread is None else None,
+        "_autos": find_process(session, number),
+    }
+
+
+def document_context(session, process_number):
+    """Read current communications and a fresh file index without loading the cover or movement history."""
+    process = _context(session, process_number)
+    files, _ = _document_index(session, *process["_autos"])
+    return process, files
+
+
 def load_process(session, process_number, documents=True):
     """``(process, files, pending_movement_ids)`` for one process.
 
     The unread comunicações are read first, before the process is looked up, so the ``ciencia`` block reports what
     was pending when it was opened (``_unread``; ``_unchecked`` says why that list could not be read, else ``None``).
     """
-    number = cnj(process_number)
-    unread = pending_comunicacoes(session, number)
-    unchecked = UNEXPECTED_LAYOUT if unread is None else None
-    unread = unread or []
-    autos_id, key = find_process(session, number)
+    context = _context(session, process_number)
+    number = context["processNumber"]
+    autos_id, key = context["_autos"]
     detail = _consulta(session, "publico/buscar-detalhes-autos-consulta-publica", autos_id, key)
     movements = detail.get("movimentos")
     if movements is None:
@@ -375,22 +413,16 @@ def load_process(session, process_number, documents=True):
     if cover_rows:
         process["parties"] = cover_rows
     process["movements"] = [movement(item) for item in movements or [] if isinstance(item, dict)]
-    origins = (_id(item.get("id_movimento_origem")) for item in unread)
-    pending = {movement for movement in origins if movement is not None}
+    pending = set(context["pendingCienciaMovements"])
     files, suppressed = {}, None
     if documents:
-        data = _consulta(session, "publico/buscar-anexos-processo-consulta-publica", autos_id, key)
-        files = index_files(data.get("anexos"))
-        suppressed = data.get("total_anexos_suprimidos") or None
+        files, suppressed = _document_index(session, autos_id, key)
     for item in process["movements"]:
         if item.get("movementId") in pending:
             item["pendingCiencia"] = True
-    process["pendingCienciaMovements"] = sorted(pending)
     if suppressed:
         process["suppressedFiles"] = suppressed
-    process["_autos"] = (autos_id, key)
-    process["_unread"] = [comunicacao(item) for item in unread]
-    process["_unchecked"] = unchecked
+    process = {**context, **process}
     return process, files, pending
 
 
@@ -427,7 +459,7 @@ def _selected(files, document_ids):
 
 
 def read_documents(session, process_number, document_ids):
-    process, files, _ = load_process(session, process_number)
+    process, files = document_context(session, process_number)
     results = []
     selected = _selected(files, document_ids)
     for file in selected:
@@ -453,7 +485,7 @@ def read_documents(session, process_number, document_ids):
 
 
 def download_document(session, process_number, document_id):
-    process, files, _ = load_process(session, process_number)
+    process, files = document_context(session, process_number)
     (file,) = _selected(files, [document_id])
     content, content_type = client.download(session, file)
     result = {

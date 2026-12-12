@@ -34,9 +34,6 @@ from jurisync.core.errors import InputError
 
 # The agenda window: ADVBOX answers a whole office's events for the dates, with no paging.
 AGENDA_MAX_DAYS = 62
-# Configuration lists that come from a form, not from a table; and the table that has no id (task types: the Tarefas
-# filter has the ids, the table the points).
-FORM_SETTINGS = ("financial", "courts", "systems")
 # The settings tables that keep a list of archived rows (``report=inactive``); the others ignore the filter or have none.
 ARCHIVED_SETTINGS = ("origins", "stages", "lawsuit_types", "groups", "workflows", "squads")
 TASK_TYPE_PAGES = 5

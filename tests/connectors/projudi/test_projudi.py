@@ -528,8 +528,11 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(foreign.is_error)
 
     def test_list_documents_by_movement_checks_the_movement_belongs_to_the_process(self):
-        with mock.patch.object(
-            self.adapter, "movement_files", create=True, return_value=parsers.parse_movement_files(FILES)
+        with (
+            mock.patch.object(
+                self.adapter, "movement_files", create=True, return_value=parsers.parse_movement_files(FILES)
+            ) as files,
+            mock.patch.object(self.adapter, "fetch_index") as index,
         ):
             result = call_tool(
                 "projudi_list_documents", {"process_number": NUMBER, "movement_id": "111"}
@@ -539,6 +542,8 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(
                 call_tool("projudi_list_documents", {"process_number": NUMBER, "movement_id": "999"}).is_error
             )
+            files.assert_called_once()
+            index.assert_not_called()
         listed = call_tool("projudi_list_documents", {"process_number": NUMBER}).structured_content
         self.assertEqual([len(m["files"]) for m in listed["movements"]], [2])
 

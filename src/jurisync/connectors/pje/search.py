@@ -135,7 +135,7 @@ _memo = kz_search.SessionMemo()  # session -> {process number: (time, lookup, de
 
 def _recall(session, number):
     kept = _memo.recall(session, number, MEMO_SECONDS)
-    return (kept[0], copy.deepcopy(kept[1])) if kept else (None, None)
+    return (kept[1], copy.deepcopy(kept[2])) if kept else (None, None)
 
 
 def search_process(
@@ -147,9 +147,9 @@ def search_process(
     ato_expediente=None,
     ato_text_limit=20000,
     max_pages=MAX_TIMELINE_PAGES,
-    with_hearings=True,
+    document_ids=None,
 ):
-    """``with_hearings=False``: the caller does not answer the audiências, so a KZ portal does not read them."""
+    """Document reads skip hearings and exams but still check expedientes."""
     config = portals.pje(portal)
     if config.kz:
         return kz_search.search_process(
@@ -159,12 +159,16 @@ def search_process(
             portal=portal,
             ato_expediente=ato_expediente,
             ato_text_limit=ato_text_limit,
-            with_hearings=with_hearings,
+            document_ids=document_ids,
         )
     parts = parse_process_number(process_number)
     number = "{}-{}.{}.{}.{}.{}".format(*parts)
     lookup, page = (None, None) if raw_html_path else _recall(session, number)
-    if page is not None and (page["pagination"].get("limit") or max_pages) < max_pages:
+    if (
+        page is not None
+        and (page["pagination"].get("limit") or max_pages) < max_pages
+        and not (document_ids and _has_documents(page["timeline"], document_ids))
+    ):
         page = None  # kept with fewer timeline pages than now asked for
     if lookup is None:
         if config.pje1x:
@@ -185,6 +189,7 @@ def search_process(
         ato_expediente=ato_expediente,
         ato_text_limit=ato_text_limit,
         max_pages=max_pages,
+        document_ids=document_ids,
     )
 
 
@@ -297,6 +302,7 @@ def _read_detail(
     raw_html_path,
     *,
     page: dict[str, Any] | None = None,
+    document_ids=None,
     ato_expediente=None,
     ato_text_limit=20000,
     max_pages=MAX_TIMELINE_PAGES,
@@ -311,7 +317,7 @@ def _read_detail(
     for kept in (True, False) if page is not None else (False,):
         if not kept:
             page = _detail_page(
-                session, config, detail_url, canonical_number, lookup["referer"], raw_html_path, max_pages
+                session, config, detail_url, canonical_number, lookup["referer"], raw_html_path, max_pages, document_ids
             )
             if page is None:
                 return {
@@ -330,14 +336,15 @@ def _read_detail(
         except RuntimeError as error:
             expedientes, expedientes_complete = None, False
             diagnostics.append({"code": "expedientes_unavailable", "message": str(error)[:200]})
+        if not kept:
+            _memo.remember(session, canonical_number, lookup, copy.deepcopy(page))
         if expedientes_complete:
             break  # a kept page whose tab no longer answers in full may have lost its ViewState: read it again
     assert page is not None  # the loop always reads or reuses a detail page
     if expedientes is not None and not expedientes_complete:
         diagnostics.append({"code": "expedientes_incomplete", "message": "the Expedientes tab was not read in full"})
-    _memo.remember(session, canonical_number, lookup, copy.deepcopy(page))
     pericia_items = None
-    if not ato_expediente and pericias.has_tab(page["html"]):
+    if not document_ids and not ato_expediente and pericias.has_tab(page["html"]):
         try:
             pericia_items, pericias_complete = pericias.fetch_pericias(session, page["html"], detail_url)
             if not pericias_complete:
@@ -347,7 +354,7 @@ def _read_detail(
         except RuntimeError as error:
             diagnostics.append({"code": "pericias_unavailable", "message": str(error)[:200]})
     audiencia_items = None
-    if not ato_expediente and audiencias.has_tab(page["html"]):
+    if not document_ids and not ato_expediente and audiencias.has_tab(page["html"]):
         try:
             audiencia_items, audiencias_complete = audiencias.fetch_tab(session, page["html"], detail_url)
             if not audiencias_complete:
@@ -406,7 +413,16 @@ def _read_detail(
     }
 
 
-def _detail_page(session, config, detail_url, canonical_number, referer, raw_html_path, max_pages=MAX_TIMELINE_PAGES):
+def _detail_page(
+    session,
+    config,
+    detail_url,
+    canonical_number,
+    referer,
+    raw_html_path,
+    max_pages=MAX_TIMELINE_PAGES,
+    document_ids=None,
+):
     """The detail page and the timeline pages it links, or None when it shows another process."""
     search_url = config.search_url
     response = jsf.get(session, detail_url, label=f"{config.key} detail page", referer=referer)
@@ -422,7 +438,7 @@ def _detail_page(session, config, detail_url, canonical_number, referer, raw_htm
     pattern_match = DOWNLOAD_PATTERN.search(detail_html)
     download_pattern = next((g for g in pattern_match.groups() if g), None) if pattern_match else None
     timeline, pagination = fetch_timeline_pages(
-        session, detail_html, detail_url, download_pattern, search_url, max_pages
+        session, detail_html, detail_url, download_pattern, search_url, max_pages, document_ids
     )
     return {
         "html": detail_html,
@@ -489,7 +505,16 @@ def _merge_timelines(existing, incoming):
     return list(days.values())
 
 
-def fetch_timeline_pages(session, first_html, detail_url, download_pattern, base_url, max_pages=MAX_TIMELINE_PAGES):
+def _has_documents(timeline, document_ids):
+    """Keep whole movements, including siblings used for the ciência check."""
+    return set(document_ids).issubset(
+        str(doc.get("id")) for day in timeline for movement in day["movements"] for doc in movement["documents"]
+    )
+
+
+def fetch_timeline_pages(
+    session, first_html, detail_url, download_pattern, base_url, max_pages=MAX_TIMELINE_PAGES, document_ids=None
+):
     timeline = parse_timeline(first_html, download_pattern, base_url)
     marker_present = "novaPagina" in first_html
     contract = parse_timeline_contract(first_html, detail_url)
@@ -502,6 +527,8 @@ def fetch_timeline_pages(session, first_html, detail_url, download_pattern, base
     if marker_present and not contract:
         diagnostics.append({"code": "pagination_contract_missing"})
     while contract and page < max_pages:
+        if document_ids and _has_documents(timeline, document_ids):
+            break
         ajax_page = isinstance(contract, dict)
         if isinstance(contract, str) and contract in visited_urls:
             diagnostics.append({"code": "pagination_repeated_contract", "page": page + 1})
@@ -563,7 +590,7 @@ def fetch_timeline_pages(session, first_html, detail_url, download_pattern, base
             "complete": complete,
             "morePagesPossible": more_pages,
             "more_pages_possible": more_pages,
-            "limit": max_pages if capped else None,
+            "limit": page if more_pages else None,
             "diagnostics": diagnostics,
         }
     )

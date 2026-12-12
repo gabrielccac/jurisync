@@ -138,7 +138,8 @@ def get_process(adapter, session, portal, process_number, include_documents, inc
 
 
 def list_documents(adapter, session, portal, process_number, movement_id, *, ciencia):
-    process, index = base.load_process(adapter, session, portal, process_number)
+    # A specific movement only needs the process page to validate ownership.
+    process, index = base.load_process(adapter, session, portal, process_number, documents=not movement_id)
     answer = {"success": True, "processNumber": process["number"]}
     ciencia = base.opened_block(process, ciencia)
     if movement_id:

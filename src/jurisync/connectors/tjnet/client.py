@@ -90,15 +90,9 @@ API_PATHS = {
     "documento-api.tjse.jus.br": re.compile(r"/v1/documentos/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"),
 }
 JWT_VALUE = re.compile(r"^[\w-]+\.[\w-]+\.[\w-]+$")
-OAUTH_TOKEN = re.compile(
-    r"""sessionStorage\.setItem\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
-)
 JS_OAUTH_SCAN = re.compile(
     r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*"|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`|"""
     r"""\bsessionStorage\s*\.\s*setItem\s*\(\s*["']OAuth Token["']\s*,\s*["']([\w-]+\.[\w-]+\.[\w-]+)["']\s*\)"""
-)
-TOKEN_LINK = re.compile(
-    r"https://materializacao-api\.tjse\.jus\.br/app/materializacao/[\d.-]+/([\w-]+\.[\w-]+\.[\w-]+)"
 )
 MATERIALIZACAO_PATH = re.compile(r"^/app/materializacao/[\d.-]+/([^/]*)$")
 TOKEN_MARGIN = 300  # seconds before the token's expiry when a new search is made instead

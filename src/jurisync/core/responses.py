@@ -159,6 +159,19 @@ def _shares(wanted, budget):
     return shares
 
 
+def document_response(
+    number: str, documents: list[dict[str, Any]], ciencia: Mapping[str, Any], *, notice: str
+) -> dict[str, Any]:
+    return {
+        "success": True,
+        "number": number,
+        "documents": documents,
+        **fitted(documents),
+        "ciencia": ciencia,
+        "notice": notice,
+    }
+
+
 def fitted(documents: Sequence[dict[str, Any]]) -> dict[str, str]:
     """fit_texts for a tool without an offset. A document read by itself keeps the connector's own cap, so the note's
     advice (fewer documents per call) reaches the whole text; several share TEXT_BUDGET."""

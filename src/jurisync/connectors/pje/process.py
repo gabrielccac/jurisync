@@ -218,7 +218,9 @@ def read_documents(process_number, document_ids, *, portal, session=None, save=F
     require_own_number(portal, process_number)
     validate_document_ids(document_ids)
     with portal_session(portal, session) as session:
-        result = dict(search.search_process(session, process_number, None, portal=portal, with_hearings=False) or {})
+        result = dict(
+            search.search_process(session, process_number, None, portal=portal, document_ids=document_ids) or {}
+        )
         if not result.get("success"):
             return {
                 "success": False,

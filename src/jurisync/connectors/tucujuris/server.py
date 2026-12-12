@@ -22,7 +22,7 @@ from jurisync.core.mcp import (
     serve,
     tool_errors,
 )
-from jurisync.core.responses import BUDGET, DATES, ENVELOPE, fitted, listing, slice_budget
+from jurisync.core.responses import BUDGET, DATES, ENVELOPE, document_response, listing, slice_budget
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 
@@ -79,12 +79,14 @@ def list_processes(session, archived, query, offset=0):
 
 
 def list_documents(session, process_number, movement_id):
-    data, files, _ = process.load_process(session, process_number)
     if movement_id:
+        data, _, _ = process.load_process(session, process_number, documents=False)
         known = {item.get("movementId") for item in data["movements"]}
         if movement_id not in known:
             raise ValueError("movement_id is not a movement of this process")
         files = process.movement_files(session, data, movement_id)
+    else:
+        data, files = process.document_context(session, process_number)
     return {
         "success": True,
         "processNumber": data["processNumber"],
@@ -178,15 +180,7 @@ def create_server():
         ],
     ) -> dict[str, Any]:
         def read(session):
-            number, documents, block = process.read_documents(session, process_number, document_ids)
-            return {
-                "success": True,
-                "number": number,
-                "documents": documents,
-                **fitted(documents),
-                "ciencia": block,
-                "notice": UNTRUSTED,
-            }
+            return document_response(*process.read_documents(session, process_number, document_ids), notice=UNTRUSTED)
 
         return call(read)
 

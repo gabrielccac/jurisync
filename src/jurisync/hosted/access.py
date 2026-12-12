@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jurisync import customers, portals, registry
-from jurisync.core import credentials, login_refusals, remoteid, session_pool, throttle
+from jurisync.core import certificate, credentials, login_refusals, remoteid, session_pool, throttle
 from jurisync.core.login_refusals import Refusal
 from jurisync.hosted.store import Store, Tenant
 from jurisync.hosted.vault import Vault
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 PASSWORD = "password"
 CERTIFICATE = "certificate"
+A3 = "a3"
 A1_FILE = "PJE_A1_P12"
 A1_PIN = "PJE_A1_PIN"
 PORTAL_FIELDS = (
@@ -135,20 +136,35 @@ def portal_label(config: portals.Portal) -> str:
 
 
 def portal_state(config: portals.Portal, values: Mapping[str, str], files: Mapping[str, bytes]) -> PortalState:
-    def read(field):
-        for prefix in (config.env_prefix, *config.legacy_env_prefixes):
-            value = values.get(f"{prefix}_{field}", "").strip()
-            if value:
-                return value
-        return ""
+    with credentials.scope("portal-state", values, files):
+        return scoped_portal_state(config)
 
-    # certificate_totp (PJe), certificate_challenge (e-SAJ), certificate_mtls: the A1 is the portal's only login.
-    certificate = A1_FILE in files and (config.auth.startswith("certificate") or read("CERT").lower() == "true")
-    username = read("USERNAME") if read("PASSWORD") else read("LOGIN") if read("LOGIN_PASSWORD") else ""
-    method = CERTIFICATE if certificate else PASSWORD if username else None
-    return PortalState(
-        config.key, portal_label(config), method, username if method == PASSWORD else "", bool(read("2FA_DATA"))
-    )
+
+def scoped_portal_state(config: portals.Portal) -> PortalState:
+    """Describe the login selected in the current office scope without authenticating."""
+    selected = registry.portal_auth_method(config)
+    declared = customers.declared_method(config)
+    authenticator = bool(config.env("2FA_DATA") or config.env("2FA_QR"))
+    method, username = None, ""
+    if selected == "a3_totp":
+        method = A3
+    elif selected == customers.PUBLIC:
+        method = customers.PUBLIC
+    elif selected and selected.startswith("certificate"):
+        prefix = {"esaj": "ESAJ", "projudi": "PROJUDI", "stj": config.env_prefix}.get(config.system, "")
+        file_name, _ = certificate.credential_names(prefix)
+        if declared or credentials.has(file_name):
+            method = CERTIFICATE
+    elif selected:
+        user, password = (
+            ("LOGIN", "LOGIN_PASSWORD")
+            if config.system == "jpe" and selected == "password"
+            else ("USERNAME", "PASSWORD")
+        )
+        username = config.env(user) if config.env(password) else ""
+        if declared or username:
+            method = PASSWORD
+    return PortalState(config.key, portal_label(config), method, username, authenticator)
 
 
 def without_portal(values: Mapping[str, str], config: portals.Portal) -> dict[str, str]:

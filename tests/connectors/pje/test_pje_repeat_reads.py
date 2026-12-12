@@ -11,7 +11,7 @@ from jurisync.connectors.pje import process as client
 from jurisync.connectors.pje.expedientes import TABLE_ID
 from jurisync.core.session_pool import SessionExpired, SessionPool
 
-NUMBER = "1020340-18.2025.4.01.3100"
+NUMBER = "1020340-00.2025.4.01.3100"
 CA = "ab" * 20
 CONFIG = portals.pje("trf1-1g")
 SEARCH_PAGE = """<form id="fPP"><input name="javax.faces.ViewState" value="s0"><input id="fPP:search" value="Pesquisar" onclick="A4J.AJAX.Submit('fPP',event,{'similarityGroupingId':'fPP:search'})"></form>"""
@@ -60,6 +60,8 @@ def test_process_then_documents_then_act_search_the_process_once(monkeypatch):
     assert process["success"] and process["expedientes"]["total"] == 1
     assert len(session.requests) == 5  # search page, search, select, detail page, Expedientes tab
 
+    for tab in (search.pericias, search.audiencias):
+        monkeypatch.setattr(tab, "has_tab", lambda html: True)
     del session.requests[:]
     read = client.read_documents(NUMBER, ["900"], portal="trf1-1g", session=session)
     assert read["ciencia"] == {"estado": "nenhuma"}
@@ -70,6 +72,7 @@ def test_process_then_documents_then_act_search_the_process_once(monkeypatch):
     assert act["ato"]["texto"] == "Ato" and act["ciencia"] == {"estado": "nenhuma"}
     assert [method for method, _ in session.requests] == ["POST", "GET"]  # the tab, then the act
 
+    monkeypatch.undo()
     other = Portal()  # another login keeps nothing of this one
     client.fetch_process(NUMBER, "page", portal="trf1-1g", session=other)
     assert len(other.requests) == 5
@@ -88,6 +91,23 @@ def test_a_kept_page_whose_tab_no_longer_answers_is_read_again(monkeypatch):
     del session.requests[:]
     client.fetch_process(NUMBER, "page", portal="trf1-1g", session=session)
     assert len(session.requests) == 5  # a lookup older than MEMO_SECONDS is searched again
+
+
+def test_a_kept_page_expires_from_its_detail_read_even_after_reuse(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(search.kz_search.time, "monotonic", lambda: clock[0])
+    session = Portal()
+    client.fetch_process(NUMBER, "page", portal="trf1-1g", session=session)
+    session.requests.clear()
+
+    clock[0] += search.MEMO_SECONDS - 1
+    client.fetch_process(NUMBER, "page", portal="trf1-1g", session=session)
+    assert [method for method, _ in session.requests] == ["POST"]
+    session.requests.clear()
+
+    clock[0] += 2
+    client.fetch_process(NUMBER, "page", portal="trf1-1g", session=session)
+    assert [method for method, _ in session.requests] == ["GET", "POST", "POST", "GET", "POST"]
 
 
 def test_the_login_page_is_an_expired_session():
@@ -154,7 +174,16 @@ def test_an_expiry_while_documents_are_opened_is_not_repeated(monkeypatch):
 def test_the_timeline_reads_as_many_pages_as_asked_and_rereads_a_shorter_kept_page(monkeypatch):
     asked = []
 
-    def detail(session, config, detail_url, number, referer, raw_html_path, max_pages=search.MAX_TIMELINE_PAGES):
+    def detail(
+        session,
+        config,
+        detail_url,
+        number,
+        referer,
+        raw_html_path,
+        max_pages=search.MAX_TIMELINE_PAGES,
+        document_ids=None,
+    ):
         asked.append(max_pages)
         return None
 
@@ -166,3 +195,24 @@ def test_the_timeline_reads_as_many_pages_as_asked_and_rereads_a_shorter_kept_pa
     assert asked == [12]
     server_tool = server.create_server()._tool_manager.get_tool("pje_get_process")
     assert server_tool.parameters["properties"]["maxPages"]["maximum"] == 20
+
+
+def test_only_document_reads_stop_when_all_requested_movements_are_present(monkeypatch):
+    def timeline(html, *_):
+        ids = {"first": ["101"], "second": ["102", "103"], "last": ["104"]}[html]
+        return [{"date": html, "movements": [{"documents": [{"id": i} for i in ids]}]}]
+
+    monkeypatch.setattr(search, "parse_timeline", timeline)
+    monkeypatch.setattr(
+        search, "parse_timeline_contract", lambda html, _: {"first": "second", "second": "last"}.get(html)
+    )
+    get = Mock(side_effect=lambda session, url, **kw: answer(url, url))
+    monkeypatch.setattr(jsf, "get", get)
+    for ids, pages in [(["101"], 1), (["101", "102"], 2), (["999"], 3), (None, 3)]:
+        get.reset_mock()
+        days, pagination = search.fetch_timeline_pages(Portal(), "first", "detail", None, "base", document_ids=ids)
+        assert get.call_count == pages - 1
+        assert pagination["complete"] == (pages == 3)
+        if pages == 2:
+            assert search._has_documents(days, ["103"])
+            assert pagination["limit"] == 2

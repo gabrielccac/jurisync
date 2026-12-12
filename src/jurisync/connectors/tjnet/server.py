@@ -17,7 +17,7 @@ from jurisync import customers
 from jurisync.connectors.tjnet import client, process, reads
 from jurisync.core import ciencia
 from jurisync.core.mcp import MAY_GIVE_CIENCIA, READ_ONLY, JurisyncServer, serve, tool_errors
-from jurisync.core.responses import fitted
+from jurisync.core.responses import document_response
 from jurisync.core.session_pool import SessionPool
 from jurisync.customers import load_env_file
 
@@ -40,15 +40,14 @@ def call(read):
 
 def create_server():
     server = JurisyncServer("tjnet")
-    number_field = Field(description="TJSE CNJ number, with or without punctuation.", min_length=20, max_length=25)
+    number_field = Field(description="TJSE CNJ, punctuation optional.", min_length=20, max_length=25)
     document_field = Field(pattern=r"^[0-9a-f-]{36}$")
 
     @server.tool(
         name="tjnet_verify_login_code",
         title="Send the tjnet login code",
         description=(
-            "Hand over the code the TJSE Portal do Advogado e-mailed for the login a tjnet read started (that read "
-            "answered code_required). Ask the user for it; never guess. Then repeat the read."
+            "After code_required, ask the user for the TJSE email code. Never guess. Submit it and retry the read."
         ),
         annotations=READ_ONLY,
     )
@@ -63,7 +62,7 @@ def create_server():
     @server.tool(
         name="tjnet_get_panel",
         title="Get the tjnet panel",
-        description="The TJSE Portal do Advogado panel after login: page title and menu entries. Read-only.",
+        description="TJSE panel title and menu after login.",
         annotations=READ_ONLY,
     )
     def tjnet_get_panel() -> dict[str, Any]:
@@ -73,21 +72,31 @@ def create_server():
         name="tjnet_get_process",
         title="Get TJSE process",
         description=(
-            "One TJSE process: class, subjects, court, dates, flags, parties (pole, role, lawyers), newest movements "
-            "and, with include_documents, the documentId of each movement's files. Intimações are in the DJEN. "
-            "Read-only."
+            "TJSE case, parties and latest movements. include_documents lists documentIds for the newest "
+            "movements with files (one request each). Intimações are in the DJEN."
         ),
         annotations=READ_ONLY,
     )
     def tjnet_get_process(
         process_number: Annotated[str, number_field],
         include_documents: Annotated[bool, Field()] = False,
+        include_parties: bool = True,
+        max_document_movements: Annotated[
+            int,
+            Field(ge=1, le=process.MAX_MOVEMENTS_WITH_DOCUMENTS),
+        ] = process.MAX_MOVEMENTS_WITH_DOCUMENTS,
     ) -> dict[str, Any]:
         return call(
             lambda session: {
                 "success": True,
                 "portal": client.PORTAL,
-                **process.get_process(session, process_number, include_documents),
+                **process.get_process(
+                    session,
+                    process_number,
+                    include_documents,
+                    include_parties=include_parties,
+                    max_document_movements=max_document_movements,
+                ),
                 "notice": UNTRUSTED,
             }
         )
@@ -105,15 +114,7 @@ def create_server():
         ],
     ) -> dict[str, Any]:
         def read(session):
-            number, documents, block = process.read_documents(session, process_number, document_ids)
-            return {
-                "success": True,
-                "number": number,
-                "documents": documents,
-                **fitted(documents),
-                "ciencia": block,
-                "notice": UNTRUSTED,
-            }
+            return document_response(*process.read_documents(session, process_number, document_ids), notice=UNTRUSTED)
 
         return call(read)
 

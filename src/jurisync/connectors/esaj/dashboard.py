@@ -253,7 +253,7 @@ def dashboard_entry(items, digits):
 PROCESS_CODE = re.compile(r"[A-Za-z0-9]{1,40}")
 
 
-def dashboard_process(session, portal, number, code=None, *, petitions=True):
+def dashboard_process(session, portal, number, code=None, *, petitions=True, by_number=True):
     """The account panel's entry for a process (``urlCpo``, ``urlPasta``), or None.
 
     By number the panel resolves only the cases loaded into this session's task panels (enough on TJMS); by process
@@ -261,7 +261,9 @@ def dashboard_process(session, portal, number, code=None, *, petitions=True):
     comes from the caller (the consultation's ``processo.codigo``) or from a petition the panel lists.
     """
     digits = re.sub(r"\D", "", number)
-    item = dashboard_entry(dashboard_lookup(session, portal, {"numerosProcesso": digits}), digits)
+    item = (
+        dashboard_entry(dashboard_lookup(session, portal, {"numerosProcesso": digits}), digits) if by_number else None
+    )
     if not item and isinstance(code, str) and PROCESS_CODE.fullmatch(code):
         item = dashboard_entry(dashboard_lookup(session, portal, {"cdsProcesso": code}), digits)
     if item or not petitions:

@@ -32,9 +32,39 @@ class AccessRulesTest(unittest.TestCase):
     def test_the_certificate_is_the_method_when_the_portal_opts_in_or_only_takes_it(self):
         trf1, trf5 = portals.pje("trf1-1g"), portals.pje("trf5-1g")
         files = {access.A1_FILE: b"x"}
-        self.assertEqual(access.portal_state(trf1, {"TRF1_1G_CERT": "true"}, files).method, access.CERTIFICATE)
+        values = {access.A1_PIN: "pin", "TRF1_1G_CERT": "yes"}
+        self.assertEqual(access.portal_state(trf1, values, files).method, access.CERTIFICATE)
         self.assertEqual(access.portal_state(trf5, {}, files).method, access.CERTIFICATE)
         self.assertIsNone(access.portal_state(trf1, {}, {}).method)
+
+    def test_undeclared_portals_use_connector_defaults_and_legacy_credentials(self):
+        tjse = portals.eproc("tjse-1g")
+        trf5 = portals.pje("trf5-1g")
+        certificate = {access.A1_FILE: b"fake"}
+        eproc_password = {"TJSE_1G_USUARIO": "advogada-teste", "TJSE_1G_SENHA": "senha-teste", "TJSE_1G_2FA_QR": "qr"}
+        state = access.portal_state(tjse, {**eproc_password, access.A1_PIN: "pin"}, certificate)
+        self.assertEqual(state.method, access.PASSWORD)
+        self.assertEqual(state.username, "advogada-teste")
+        self.assertTrue(state.has_authenticator)
+        state = access.portal_state(
+            trf5, {"PJE_TRF5_USUARIO": "advogada-teste", "PJE_TRF5_SENHA": "senha-teste"}, certificate
+        )
+        self.assertEqual(state.method, access.PASSWORD)
+
+    def test_other_connectors_use_their_own_certificate_and_password_routes(self):
+        esaj = portals.esaj("tjsp-esaj")
+        values = {"TJSP_ESAJ_USERNAME": "advogada-teste", "TJSP_ESAJ_PASSWORD": "senha-teste", "ESAJ_A1_PIN": "pin"}
+        self.assertEqual(access.portal_state(esaj, values, {"ESAJ_A1_P12": b"fake"}).method, access.CERTIFICATE)
+        jpe = portals.jpe("tjmg-jpe-2g")
+        values = {
+            "TJMG_JPE_2G_LOGIN": "login-teste",
+            "TJMG_JPE_2G_LOGIN_PASSWORD": "senha-teste",
+            "TJMG_JPE_2G_USERNAME": "00000000000",
+            "TJMG_JPE_2G_PASSWORD": "senha-teste",
+        }
+        state = access.portal_state(jpe, values, {})
+        self.assertEqual(state.method, access.PASSWORD)
+        self.assertEqual(state.username, "login-teste")
 
     def test_certificate_is_described_without_exposing_it(self):
         data, pin = make_p12_bytes("Advogada Teste", "pin-1")
@@ -144,6 +174,48 @@ class OperatorCommandsTest(unittest.TestCase):
             self.cli(["certificate", "remove", "office-a"])
         forgotten = {call.args[0] for call in forget.call_args_list}
         self.assertLessEqual({"trf1-1g", "tjmg-1g", "tjsp-esaj", "tjgo-1g", "stj"}, forgotten)  # the A1 logs in to all
+
+    def test_portal_list_resolves_each_offices_profile_and_auth_overrides(self):
+        root = Path(self.directory.name, "customers")
+        profile = root / "escritorio-ficticio"
+        profile.mkdir(parents=True)
+        (profile / "portals.toml").write_text(
+            '[tjmg-1g]\nmethod = "certificate_totp"\n'
+            '[trf5-1g]\nmethod = "password_totp"\n'
+            '[tjsc-1g]\nmethod = "a3_totp"\n'
+            '[trf1-1g]\nmethod = "certificate_totp"\n'
+            '[env]\nset = { TRF1_1G_AUTH = "a3" }\n',
+            encoding="utf-8",
+        )
+        data, pin = make_p12_bytes("Advogada Teste", "pin-9")
+        values = {
+            access.A1_PIN: pin,
+            "TJMG_1G_USERNAME": "advogada-teste",
+            "TJMG_1G_PASSWORD": "senha-teste",
+            "TJMG_1G_2FA_QR": "qr",
+            "TRF5_1G_USERNAME": "advogada-teste",
+            "TRF5_1G_PASSWORD": "senha-teste",
+        }
+        with mock.patch.dict(os.environ, {"JURISYNC_CUSTOMERS_DIR": str(root), "EPROC_AUTH": "a3", "PJE_AUTH": "a3"}):
+            self.cli(["tenant", "add", "office-b", "--name", "B", "--customer", profile.name])
+            vault = cli.open_vault()
+            for tenant in ("office-a", "office-b"):
+                vault.put(tenant, values, {access.A1_FILE: data})
+
+            def listed(tenant):
+                self.said.clear()
+                self.cli(["portal", "list", tenant])
+                return {line.split()[0]: line for line in self.said[1:]}
+
+            profile_rows = listed("office-b")
+            self.assertIn("certificado A1", profile_rows["tjmg-1g"])
+            self.assertIn("2FA=sim", profile_rows["tjmg-1g"])
+            self.assertIn("login com senha", profile_rows["trf5-1g"])
+            self.assertIn("certificado A3", profile_rows["tjsc-1g"])
+            self.assertIn("certificado A3", profile_rows["trf1-1g"])
+            plain_rows = listed("office-a")
+            self.assertIn("login com senha", plain_rows["tjmg-1g"])
+            self.assertIn("certificado A1", plain_rows["trf5-1g"])
 
     def test_bundle_import_can_require_a_login_check(self):
         from jurisync.install import credentials_bundle

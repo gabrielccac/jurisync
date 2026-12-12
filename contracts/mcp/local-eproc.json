@@ -71,7 +71,7 @@
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Read one Eproc process: parties, events, document inventory and, with documentIds, the texts of those documents. Ciência: opening this may register a pending ciência and start the deadline (the read always happens; the ciencia block says what it did): here, documentIds of a process with a citação/intimação awaiting ciência (cienciaPendente in eproc_list_intimacoes); without documentIds nothing is opened and the block says whether one is pending.\nCost: when the timeline (5 event pages) is not all of it, or with inventory='tree', the Árvore lists every document, 150 per answer (inventory.next); save=true stores the read documents.\nAnswer: timeline, documentInventory, prazos (each intimação's deadline), metadata.additionalInformation, audiencias, pericias, ciencia. Dates are ISO.",
+      "description": "Read one Eproc process: parties, events, document inventory and, with documentIds, the texts of those documents. Ciência: opening this may register a pending ciência and start the deadline (the read always happens; the ciencia block says what it did): here, documentIds of a process with a citação/intimação awaiting ciência (cienciaPendente in eproc_list_intimacoes); without documentIds nothing is opened and the block says whether one is pending.\nCost: when the timeline is incomplete, or with inventory='tree', the Árvore lists every document, 150 per answer (inventory.next); save=true stores the read documents.\nAnswer: timeline, documentInventory, prazos (each intimação's deadline), metadata.additionalInformation, audiencias, pericias, ciencia. Dates are ISO.",
       "inputSchema": {
         "properties": {
           "documentIds": {
@@ -84,6 +84,12 @@
             "maxItems": 5,
             "title": "Documentids",
             "type": "array"
+          },
+          "includeExtras": {
+            "default": true,
+            "description": "false skips additional information, hearings and exams, saving up to three requests.",
+            "title": "Includeextras",
+            "type": "boolean"
           },
           "inventory": {
             "default": "auto",
@@ -101,6 +107,14 @@
             "description": "First documentInventory entry to show when the Árvore was listed (inventory.next).",
             "minimum": 0,
             "title": "Inventoryoffset",
+            "type": "integer"
+          },
+          "maxEventPages": {
+            "default": 5,
+            "description": "Event pages to read. Deadlines cover loaded events only. Check pagination.complete.",
+            "maximum": 5,
+            "minimum": 1,
+            "title": "Maxeventpages",
             "type": "integer"
           },
           "portal": {
@@ -155,7 +169,7 @@
           },
           "scope": {
             "default": "page",
-            "description": "'page': the timeline, up to 5 event pages (see pagination). 'latest': newest date only.",
+            "description": "'page': loaded events. 'latest': newest date only.",
             "enum": [
               "latest",
               "page"

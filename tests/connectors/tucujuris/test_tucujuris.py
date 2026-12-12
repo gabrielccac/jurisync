@@ -298,6 +298,22 @@ class ReadTest(Base):
         self.assertEqual(server.list_processes(self.session, False, "00002022220248030002")["returned"], 1)
         self.assert_read_only()
 
+    def test_active_ids_are_reused_only_in_the_session_that_listed_them(self):
+        path = api("autos/buscar-autos-pesssoa-esta-envolvida")
+        server.list_processes(self.session, False, None)
+        first = process.find_process(self.session, N1)
+        self.assertNotEqual(first, process.find_process(self.session, N2))
+        self.assertEqual(len(self.http.calls(path)), 1)
+        other = self.login()
+        self.assertEqual(process.find_process(other, N1), first)
+        self.assertEqual(len(self.http.calls(path)), 1)
+
+    def test_document_index_challenge_stops_before_download(self):
+        self.http.routes[("GET", api("publico/buscar-anexos-processo-consulta-publica"))] = "detalhes_captcha"
+        with self.assertRaisesRegex(client.TucujurisError, "CAPTCHA"):
+            process.read_documents(self.session, N1, ["9003"])
+        self.assertFalse(self.http.calls(api("publico/download-anexo-movimento-consulta-publica")))
+
     def test_list_processes_uses_the_common_envelope_and_iso_dates(self):
         active = server.list_processes(self.session, False, None)
         self.assertEqual((active["returned"], active["total"], active["next"]), (2, 2, None))
@@ -415,6 +431,8 @@ class ReadTest(Base):
             process.read_documents(self.session, N1, ["9003"])
         sent = [item["path"] for item in self.http.requests[before:]]
         self.assertEqual(sent[0], api("comunicacoes-processuais/buscar-comunicacoes"))
+        self.assertEqual(len(sent), 4)
+        self.assertNotIn(api("publico/buscar-detalhes-autos-consulta-publica"), sent)
         self.http.routes[("GET", api("comunicacoes-processuais/buscar-comunicacoes"))] = "comunicacoes_lidas"
         with mock.patch.object(process, "extract_document_text", return_value=("extracted", "Decisão sintética")):
             _, documents, block = process.read_documents(self.session, N1, ["9003"])
@@ -475,6 +493,7 @@ class ReadTest(Base):
 
     def test_movement_files(self):
         result = server.list_documents(self.session, N1, "7002")
+        self.assertFalse(self.http.calls(api("publico/buscar-anexos-processo-consulta-publica")))
         self.assertEqual(result["ciencia"]["estado"], "pendente")
         self.assertEqual([item["documentId"] for item in result["documents"]], ["9003"])
         with self.assertRaisesRegex(ValueError, "not a movement"):

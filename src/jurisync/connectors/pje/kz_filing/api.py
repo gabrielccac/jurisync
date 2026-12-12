@@ -384,15 +384,6 @@ class KzFilingApi:
         body = {"idProcesso": int(draft), "idPessoa": person, "prioridadeProcessual": {"id": priority}}
         self.call("POST", f"/processos/id/{draft}/prioridades/", body=body, label="PJe incluir prioridade")
 
-    def save_process(self, process: dict) -> None:
-        self.call(
-            "PUT",
-            f"/processos/{process['id']}",
-            params={"alteracaoParcial": "true"},
-            body=process,
-            label="PJe alterar rascunho",
-        )
-
     def save_main_document(self, draft: str, document: dict) -> dict:
         response = self.call(
             "POST",
