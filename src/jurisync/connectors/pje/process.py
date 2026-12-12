@@ -143,7 +143,7 @@ def fetch_process(
     if fetch_documents or download_dir:
         raise ValueError("Bulk document fetching is retired; use read_documents")
     with portal_session(portal, session) as session:
-        ato_args = (
+        ato_args: dict[str, Any] = (
             {"ato_expediente": ato_expediente, "ato_text_limit": ato_text_limit}
             if ato_expediente
             else {"max_pages": max_pages}
@@ -218,7 +218,7 @@ def read_documents(process_number, document_ids, *, portal, session=None, save=F
     require_own_number(portal, process_number)
     validate_document_ids(document_ids)
     with portal_session(portal, session) as session:
-        result = dict(search.search_process(session, process_number, None, portal=portal) or {})
+        result = dict(search.search_process(session, process_number, None, portal=portal, with_hearings=False) or {})
         if not result.get("success"):
             return {
                 "success": False,

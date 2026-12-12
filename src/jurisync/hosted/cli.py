@@ -7,6 +7,9 @@
     jurisync-hosted user add pessoa@escritorio.com.br --tenant escritorio-teste
     jurisync-hosted serve --base-url https://mcp.exemplo.com.br --port 8080
     jurisync-hosted calls escritorio-teste --limit 50           # tool calls: who, which tool, result; no arguments
+    jurisync-hosted portal throttle status                       # paced courts: cooldown, requests in the last hour
+    jurisync-hosted portal throttle set trt1-1g --until 2026-12-15T14:00:00-03:00   # nothing goes there until then
+    jurisync-hosted portal throttle clear trt1-1g
     jurisync-hosted provision export --out ~/rollout --passphrase-file ~/.config/jurisync/rollout.passphrase
     jurisync-hosted provision apply ~/rollout --passphrase-file /root/rollout.passphrase   # on the server
 
@@ -459,8 +462,10 @@ def run_check(
     tenant = office["id"]
     say(f"Testando o login em {portal}...")
     shared = access.stored_refusals(store, vault) if store is not None and vault is not None else nullcontext()
+    # The test goes out by the server's address: it spends the paced courts' budget and respects their cooldown.
+    paced = access.stored_throttle(store) if store is not None else nullcontext()
     try:
-        with access.tenant_scope(office, values, files), shared:
+        with access.tenant_scope(office, values, files), shared, paced:
             if no_wait:
                 session_pool.forget_refusals(portal)
             access.check(portal, **({"ask_code": ask_code} if ask_code else {}))
@@ -645,6 +650,63 @@ def portal_remove(args: argparse.Namespace, say: Callable[[str], None]) -> None:
         say(f"{config.key}: acesso removido do cofre de {tenant}.")
 
 
+def throttled_host(target: str) -> str:
+    """The paced host a portal key (``trt1-1g``) or a host (``pje.trt1.jus.br``) names."""
+    from jurisync.core import throttle
+
+    hosts = throttle.pacer.hosts()
+    target = target.strip().lower()
+    if target in hosts:
+        return target
+    try:
+        host = portals.get(target).host
+    except ValueError:
+        host = ""
+    if host in hosts:
+        return host
+    raise SystemExit(f"{target}: não é um tribunal com acesso dosado; dosados: {', '.join(sorted(hosts)) or 'nenhum'}")
+
+
+def portal_throttle(args: argparse.Namespace, say: Callable[[str], None]) -> None:
+    """The paced court hosts (``portals.THROTTLES``): the state the server sees, a cooldown set by hand or cleared."""
+    from jurisync.core import throttle
+
+    with open_store() as store, access.stored_throttle(store):
+        pacer = throttle.pacer
+        if args.throttle_action == "set":
+            host = throttled_host(args.target)
+            try:
+                until = throttle.parse_when(args.until)
+            except ValueError:
+                raise SystemExit(f"--until inválido: {args.until} (use ISO, ex. 2026-12-15T14:00:00-03:00)") from None
+            if until <= pacer.clock():
+                raise SystemExit(f"--until já passou: {throttle.when(until)}")
+            pacer.set_cooldown(host, throttle.Cooldown(until, pacer.clock(), 0))
+            say(f"{host}: nenhuma requisição sai deste servidor até {throttle.when(until)}.")
+            return
+        if args.throttle_action == "clear":
+            host = throttled_host(args.target)
+            pacer.set_cooldown(host, None)
+            say(f"{host}: pausa removida; o acesso volta a seguir só o ritmo e o limite por hora.")
+            return
+        hosts = [throttled_host(args.target)] if args.target else sorted(pacer.hosts())
+        for host in hosts:
+            state = pacer.status(host)
+            settings = state["settings"]
+            say(
+                f"{host} ({state['label']}): uma requisição por vez, {settings.min_interval:g}s entre elas, "
+                f"{state['last_hour']}/{settings.hourly_budget} na última hora; pausa de {settings.cooldown_hours:g}h "
+                f"após HTTP {'/'.join(map(str, settings.block_statuses))}"
+            )
+            cooldown = state["cooldown"]
+            if cooldown is None:
+                say("  sem pausa")
+                continue
+            cause = f"bloqueio HTTP {cooldown.status}" if cooldown.status else "definida pelo suporte"
+            verb = "pausado até" if state["active"] else "pausa encerrada em"
+            say(f"  {verb} {throttle.when(cooldown.until)} ({cause} em {throttle.when(cooldown.since)})")
+
+
 def history(args: argparse.Namespace, say: Callable[[str], None]) -> None:
     with open_store() as store:
         tenant = require_existing(store, args.tenant)["id"]
@@ -811,6 +873,18 @@ def main(
     portal_remove_parser = portal.add_parser("remove")
     portal_remove_parser.add_argument("tenant")
     portal_remove_parser.add_argument("portal", choices=access.served_portals())
+    paced = portal.add_parser(
+        "throttle", help="tribunais com acesso dosado para todo o servidor: estado, pausa manual e liberação"
+    ).add_subparsers(dest="throttle_action", required=True)
+    paced.add_parser("status", help="pausa e requisições da última hora").add_argument(
+        "target", nargs="?", help="portal (trt1-1g) ou host (pje.trt1.jus.br); padrão: todos os dosados"
+    )
+    paced_set = paced.add_parser("set", help="nenhuma requisição ao tribunal até --until")
+    paced_set.add_argument("target", help="portal (trt1-1g) ou host (pje.trt1.jus.br)")
+    paced_set.add_argument("--until", required=True, help="ISO, ex. 2026-12-15T14:00:00-03:00 (sem fuso: Brasília)")
+    paced.add_parser("clear", help="remove a pausa do tribunal").add_argument(
+        "target", help="portal (trt1-1g) ou host (pje.trt1.jus.br)"
+    )
 
     cloud = commands.add_parser("a3", help="A3 em nuvem da Certisign assinado no servidor (RemoteID-linux)")
     cloud.add_argument("action", choices=("estado", "autorizar", "liberar"))
@@ -974,6 +1048,8 @@ def main(
         portal_check(args, say, ask or (input if sys.stdin.isatty() else None))
     elif args.command == "portal" and args.action == "remove":
         portal_remove(args, say)
+    elif args.command == "portal" and args.action == "throttle":
+        portal_throttle(args, say)
     elif args.command == "a3":
         cloud_a3(args, say, ask_secret)
     elif args.command == "history":

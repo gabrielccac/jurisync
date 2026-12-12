@@ -583,9 +583,10 @@ def test_trt_portals_use_the_national_pattern():
         assert portals.pje(key).auth == "certificate_totp"
 
 
-def test_reading_documents_after_the_process_reuses_its_lookup_but_rereads_the_expedientes(monkeypatch):
+def test_reading_documents_after_the_process_reuses_its_lookup_and_its_expedientes(monkeypatch):
     """get_process then read_documents on one session: the lookup, record, parties and timeline are not asked
-    again within MEMO_SECONDS; the expedientes (ciência state) always are."""
+    again within MEMO_SECONDS, nor the complete expedientes within kz.NOTICE_SECONDS; once a document was opened,
+    the next read asks the expedientes (ciência state) again."""
     monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     clock = [1000.0]
     monkeypatch.setattr(kz_search.time, "monotonic", lambda: clock[0])
@@ -597,8 +598,12 @@ def test_reading_documents_after_the_process_reuses_its_lookup_but_rereads_the_e
     assert result["documents"][0]["extractionStatus"] == "extracted"
     paths = [path for path, _ in session.calls]
     assert not any(path.endswith(("/api/processos", "/processos/id/1000001", "/partes", "/timeline")) for path in paths)
-    assert any(path.endswith("/expedientes") for path in paths)
+    assert not any(path.endswith(("/expedientes", "/audiencias")) for path in paths)
     assert len(paths) < first
+
+    session.calls.clear()
+    process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
+    assert any(path.endswith("/expedientes") for path, _ in session.calls)  # a document was opened since
 
     clock[0] += kz_search.MEMO_SECONDS + 1
     session.calls.clear()

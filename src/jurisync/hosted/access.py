@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jurisync import customers, portals, registry
-from jurisync.core import credentials, login_refusals, remoteid, session_pool
+from jurisync.core import credentials, login_refusals, remoteid, session_pool, throttle
 from jurisync.core.login_refusals import Refusal
 from jurisync.hosted.store import Store, Tenant
 from jurisync.hosted.vault import Vault
@@ -483,6 +483,41 @@ def stored_refusals(store: Store, vault: Vault) -> Iterator[None]:
         yield
     finally:
         session_pool.refusals = previous
+
+
+class StoredThrottle:
+    """``throttle.pacer.state`` kept in the store: a court's block survives a restart, and the server and the operator's
+    CLI (``jurisync-hosted portal throttle``) see and change the same cooldown and count the same requests."""
+
+    def __init__(self, store: Store) -> None:
+        self.store = store
+
+    def cooldown(self, host: str) -> throttle.Cooldown | None:
+        row = self.store.portal_cooldown(host)
+        return None if row is None else throttle.Cooldown(row["until"], row["since"], row["status"])
+
+    def set_cooldown(self, host: str, cooldown: throttle.Cooldown | None) -> None:
+        if cooldown is None:
+            self.store.clear_portal_cooldown(host)
+        else:
+            self.store.save_portal_cooldown(host, cooldown.until, cooldown.since, cooldown.status)
+
+    def record(self, host: str, at: float) -> None:
+        self.store.record_portal_request(host, at)
+
+    def sent(self, host: str, since: float) -> list[float]:
+        return self.store.portal_requests(host, since)
+
+
+@contextmanager
+def stored_throttle(store: Store) -> Iterator[None]:
+    """Inside the block the paced court hosts keep their requests and cooldowns in the store."""
+    previous = throttle.pacer.state
+    throttle.pacer.state = StoredThrottle(store)
+    try:
+        yield
+    finally:
+        throttle.pacer.state = previous
 
 
 def profile_stamp(customer: str) -> tuple[tuple[str, str | None], ...]:
