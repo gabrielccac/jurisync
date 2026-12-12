@@ -653,6 +653,7 @@ class SessionPool[S]:
                 self._drop(portal)
                 if attempt == 2:
                     raise
+                service.count_session_retry()
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _drop(self, portal):

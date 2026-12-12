@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import logging
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
@@ -26,6 +25,11 @@ READ_TTLS = {
     "eproc_get_counters": 30,
     "eproc_list_intimacoes": 30,
     "esaj_list_messages": 30,
+    "esaj_list_intimacoes": 30,
+    "jpe_get_counters": 30,
+    "jpe_list_intimacoes": 30,
+    "tucujuris_list_intimacoes": 30,
+    "stj_get_counters": 30,
     "projudi_list_intimacoes": 30,
 }
 
@@ -43,37 +47,58 @@ def read_ttl(name: str) -> int | None:
 
 @dataclass
 class Usage:
-    portal_requests: int = 0
+    transport_requests: int = 0
+    reported_requests: int = 0
+    session_retries: int = 0
+    cache_hits: int = 0
+    cache_misses: int = 0
     logins: int = 0
     source: str = "live"
     report_failed: bool = False
     lock: Lock = field(default_factory=Lock)
 
-    def fields(self) -> tuple[int, int, bool, str]:
+    def fields(self) -> dict[str, str | int | bool]:
         with self.lock:
-            return self.portal_requests, self.logins, self.source == "cache", self.source
+            return {
+                # A connector may also log a curl call. Never add those two counts.
+                "portal_requests": self.transport_requests or self.reported_requests,
+                "logins": self.logins,
+                "cache_hit": self.source == "cache",
+                "source": self.source,
+                "session_retries": self.session_retries,
+                "session_cache_hits": self.cache_hits,
+                "session_cache_misses": self.cache_misses,
+            }
 
 
 usage: ContextVar[Usage | None] = ContextVar("jurisync_usage", default=None)
 
 
-class _RequestMeter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        meter = usage.get()
-        if meter is not None and record.funcName == "log_request":
-            with meter.lock:
-                meter.portal_requests += 1
-                if (
-                    isinstance(record.args, tuple)
-                    and len(record.args) == 3
-                    and isinstance(record.args[2], int)
-                    and record.args[2] >= 400
-                ):
-                    meter.report_failed = True
-        return True
+def count_request(status: int | None, *, transport: bool = False) -> None:
+    """Count curl dispatches including failures, falling back to explicit reports for other clients."""
+    if (meter := usage.get()) is not None:
+        with meter.lock:
+            if transport:
+                meter.transport_requests += 1
+            else:
+                meter.reported_requests += 1
+            if status is None or (isinstance(status, int) and status >= 400):
+                meter.report_failed = True
 
 
-logging.getLogger("jurisync.http").addFilter(_RequestMeter())
+def count_cache(hit: bool) -> None:
+    if (meter := usage.get()) is not None:
+        with meter.lock:
+            if hit:
+                meter.cache_hits += 1
+            else:
+                meter.cache_misses += 1
+
+
+def count_session_retry() -> None:
+    if (meter := usage.get()) is not None:
+        with meter.lock:
+            meter.session_retries += 1
 
 
 def count_login() -> None:
@@ -133,6 +158,8 @@ def _partial(value):
                 "detalhesIndisponiveis",
                 "changedWhileReading",
                 "bucketShortfall",
+                "processesOfInterestMayBePartial",
+                "processesWithOpenVistaMayBePartial",
                 "truncated",
                 "movementsTruncated",
                 "warning",

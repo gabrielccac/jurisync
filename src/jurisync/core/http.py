@@ -135,4 +135,7 @@ def enable_request_logging(structured: bool = False) -> None:
 
 
 def log_request(method: str, url: str, status: int | None) -> None:
+    from jurisync.core import service
+
+    service.count_request(status)
     log.info("%-4s %s -> %s", method, url_shape(url), status)

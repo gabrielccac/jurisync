@@ -96,6 +96,8 @@ def counters(session):
                 result[group].update(found.get(group) or {})
     if not result or not (result["communications"] or result["processes"]):
         raise NotRecognized("JPe home page has no counters the connector recognizes")
+    if len(result["communications"]) < 2 or len(result["processes"]) < 3:
+        return {**result, "complete": False}
     return result
 
 

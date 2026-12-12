@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from jurisync import portals
+from jurisync.connectors.pje import kz_search
 from jurisync.connectors.pje.kz import API, TOKEN, forget_notices
 from jurisync.core.errors import NotFound, PortalError, PortalUnavailable
 from jurisync.core.filing import FilingNeedsHuman
@@ -124,7 +125,8 @@ class KzFilingApi:
             raise ValueError("A leitura de Não Protocolados no KZ aceita apenas GET sem corpo.")
         call: Callable[..., Any] = getattr(self.session, method.lower())
         if method != "GET":
-            forget_notices(self.session)  # a write may change the expedientes the reads keep for a while
+            forget_notices(self.session)
+            kz_search.forget_processes(self.session)
         self.requests += 1
         response = call(
             url,

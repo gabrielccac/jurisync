@@ -9,6 +9,7 @@ from jurisync import portals
 from jurisync.connectors.pje import jsf, search, server
 from jurisync.connectors.pje import process as client
 from jurisync.connectors.pje.expedientes import TABLE_ID
+from jurisync.core import session_cache
 from jurisync.core.session_pool import SessionExpired, SessionPool
 
 NUMBER = "1020340-00.2025.4.01.3100"
@@ -78,7 +79,7 @@ def test_process_then_documents_then_act_search_the_process_once(monkeypatch):
     assert len(other.requests) == 5
 
 
-def test_a_kept_page_whose_tab_no_longer_answers_is_read_again(monkeypatch):
+def test_a_kept_page_whose_tab_no_longer_answers_is_read_again():
     session = Portal()
     client.fetch_process(NUMBER, "page", portal="trf1-1g", session=session)
     del session.requests[:]
@@ -87,15 +88,10 @@ def test_a_kept_page_whose_tab_no_longer_answers_is_read_again(monkeypatch):
     assert result["expedientes"]["complete"] is True
     assert [method for method, _ in session.requests] == ["POST", "GET", "POST"]
 
-    monkeypatch.setattr(search, "MEMO_SECONDS", -1)
-    del session.requests[:]
-    client.fetch_process(NUMBER, "page", portal="trf1-1g", session=session)
-    assert len(session.requests) == 5  # a lookup older than MEMO_SECONDS is searched again
-
 
 def test_a_kept_page_expires_from_its_detail_read_even_after_reuse(monkeypatch):
     clock = [1000.0]
-    monkeypatch.setattr(search.kz_search.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(session_cache.time, "monotonic", lambda: clock[0])
     session = Portal()
     client.fetch_process(NUMBER, "page", portal="trf1-1g", session=session)
     session.requests.clear()
@@ -190,7 +186,7 @@ def test_the_timeline_reads_as_many_pages_as_asked_and_rereads_a_shorter_kept_pa
     monkeypatch.setattr(search, "_detail_page", detail)
     lookup = {"process_id": "1", "ca": CA, "referer": None, "search_results": {}}
     kept = {"pagination": {"limit": 5}}
-    monkeypatch.setattr(search, "_recall", lambda session, number: (lookup, kept))
+    monkeypatch.setattr(search, "_recall", lambda session, portal, number: (lookup, kept))
     search.search_process(object(), NUMBER, portal="trf1-1g", max_pages=12)
     assert asked == [12]
     server_tool = server.create_server()._tool_manager.get_tool("pje_get_process")

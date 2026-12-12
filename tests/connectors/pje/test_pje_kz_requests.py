@@ -187,7 +187,7 @@ def test_a_failed_read_drops_the_kept_expedientes(clock):
     assert count(session, "/expedientes") == 2
 
 
-def test_a_write_drops_every_kept_expediente(clock):
+def test_a_write_drops_the_kept_expedientes_and_process_timeline(clock):
     from jurisync.connectors.pje.kz_filing.api import KzFilingApi
 
     session = TokenSession(clock)
@@ -195,6 +195,8 @@ def test_a_write_drops_every_kept_expediente(clock):
     session.put = lambda url, **kwargs: Response(200, {})
     KzFilingApi(session, "trt7-1g").call("PUT", "/processos/id/2000001", label="PJe teste", body={})
     assert kz.recall_notice(session, "1000001", "expedientes") is None
+    process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
+    assert count(session, "/timeline") == 2
 
 
 def test_the_process_id_is_looked_up_once_per_session(clock):

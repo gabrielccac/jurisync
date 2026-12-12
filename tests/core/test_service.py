@@ -221,6 +221,9 @@ def test_uncacheable_calls_keep_their_live_behavior(cache, caplog, name, annotat
         ("projudi_list_intimacoes", {"awaitingCiencia": {"complete": False}}),
         ("projudi_list_intimacoes", {"portalPendingComplete": False}),
         ("projudi_list_intimacoes", {"complete": False}),
+        ("esaj_list_intimacoes", {"complete": False, "note": "Panel unavailable"}),
+        ("jpe_get_counters", {"complete": False}),
+        ("stj_get_counters", {"processesOfInterestMayBePartial": True}),
         ("esaj_list_messages", {"movementsTruncated": True}),
         ("esaj_list_messages", {"truncated": {"shown": 1, "total": 2}}),
         ("esaj_list_messages", {"warning": "Leitura incompleta."}),
@@ -467,3 +470,76 @@ def test_global_entry_byte_and_response_limits(cache):
 
     cache.max_bytes = 1024 * 1024
     assert call(server, filters=["60001"]) != call(server, filters=["60001"])
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["jpe_get_counters", "jpe_list_intimacoes", "tucujuris_list_intimacoes", "stj_get_counters"],
+)
+def test_fixed_portal_reuses_only_complete_panels_until_a_sensitive_read(cache, name):
+    server = JurisyncServer("fixture", fixed_portal=PORTAL)
+    reads = 0
+
+    @server.tool(name=name, annotations=READ_ONLY)
+    def panel() -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        return {"success": True, "processesWithOpenVistaMayBePartial": reads == 1, "value": reads}
+
+    @server.tool(name="fixture_read_documents", annotations=MAY_GIVE_CIENCIA)
+    def documents() -> dict[str, Any]:
+        return {"success": True}
+
+    def value():
+        return call(server, name=name).structured_content["value"]
+
+    assert [value(), value(), value()] == [1, 2, 2]
+    call(server, name="fixture_read_documents")
+    assert value() == 3
+
+
+def test_metrics_follow_real_dispatches_and_session_retry_without_double_counting(cache, monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from curl_cffi import requests
+
+    from jurisync.core import throttle
+    from jurisync.core.session_pool import SessionExpired
+
+    caplog.set_level(logging.INFO, logger="jurisync.core.mcp")
+    monkeypatch.setattr(logging.getLogger("jurisync.http"), "disabled", True)
+    throttle.install()
+    attempts = 0
+
+    def send(session, **options):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise SessionExpired()
+        return SimpleNamespace(status_code=200, url=URL, headers={})
+
+    monkeypatch.setattr(requests.Session, "_request_once", send)
+    pool = SessionPool(lambda _: requests.Session(), lambda *_: True, lambda s: s.close())
+
+    def fetch(portal, regions, filters):
+        def read(session):
+            service.count_cache(False)
+            session.get(URL)
+            log_request("GET", URL, 200)
+            service.count_cache(True)
+            session.get(URL)
+            return {"success": True}
+
+        return pool.run(portal, read)
+
+    server = server_for(fetch, name="esaj_list_intimacoes")
+    for _ in range(3):
+        call(server, name="esaj_list_intimacoes")
+    records = [vars(r) for r in caplog.records if getattr(r, "event", None) == "call"]
+    assert [r["portal_requests"] for r in records] == [3, 2, 0]
+    assert [r["source"] for r in records] == ["live", "live", "cache"]
+    assert [r["session_retries"] for r in records] == [1, 0, 0]
+    assert [r["logins"] for r in records] == [2, 0, 0]
+    assert [r["session_cache_hits"] for r in records] == [1, 1, 0]
+    assert [r["session_cache_misses"] for r in records] == [2, 1, 0]
+    assert service.usage.get() is None

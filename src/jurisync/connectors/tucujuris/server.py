@@ -99,7 +99,7 @@ def list_documents(session, process_number, movement_id):
 
 
 def create_server():
-    server = JurisyncServer("tucujuris")
+    server = JurisyncServer("tucujuris", fixed_portal=client.PORTAL)
     number_field = Field(min_length=1, description="CNJ number with punctuation.")
 
     @server.tool(

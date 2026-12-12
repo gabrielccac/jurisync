@@ -12,7 +12,7 @@ from jurisync import portals
 from jurisync.connectors.pje import acervo, inbox, kz, kz_documents, kz_inbox, kz_search, process
 from jurisync.connectors.pje import server as mcp_server
 from jurisync.connectors.pje.auth import certificate, sessions
-from jurisync.core import service
+from jurisync.core import service, session_cache
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kz"
 NUMBER = "0000001-00.2026.5.07.0001"
@@ -589,7 +589,7 @@ def test_reading_documents_after_the_process_reuses_its_lookup_and_its_expedient
     the next read asks the expedientes (ciência state) again."""
     monkeypatch.setattr(kz_documents, "extract_document_text", lambda *a, **k: ("extracted", "texto"))
     clock = [1000.0]
-    monkeypatch.setattr(kz_search.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(session_cache.time, "monotonic", lambda: clock[0])
     session = Session()
     process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
     first = len(session.calls)

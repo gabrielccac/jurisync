@@ -3,9 +3,6 @@ timeline and expedientes, and ``search_process`` with its per-session memo."""
 
 import copy
 import re
-import threading
-import time
-import weakref
 
 from jurisync.connectors.pje import kz
 from jurisync.connectors.pje.kz import (
@@ -21,6 +18,7 @@ from jurisync.connectors.pje.kz import (
 )
 from jurisync.connectors.pje.kz_documents import _ato
 from jurisync.connectors.pje.parsers import parse_process_number
+from jurisync.core.session_cache import SessionCache
 from jurisync.core.session_pool import SessionExpired
 
 # -- hearings ------------------------------------------------------------------
@@ -313,49 +311,14 @@ MEMO_SECONDS = 180
 MEMO_PROCESSES = 20  # per session: a batch walking hundreds of processes keeps only the last ones
 
 
-def memo_store(entries, number, entry):
-    """Put ``entry`` (whose first item is its time) in one session's process memo (here and in ``search``),
-    dropping the expired entries and, past ``MEMO_PROCESSES``, the oldest."""
-    now = entry[0]
-    for key in [key for key, value in entries.items() if now - value[0] > MEMO_SECONDS]:
-        del entries[key]
-    entries.pop(number, None)
-    entries[number] = entry
-    while len(entries) > MEMO_PROCESSES:
-        del entries[next(iter(entries))]
+_memo = SessionCache[tuple[str, str], tuple](MEMO_SECONDS, MEMO_PROCESSES)
 
 
-class SessionMemo:
-    """Processes kept per session for ``MEMO_SECONDS``, each as ``(time, *values)`` (see ``memo_store``)."""
-
-    def __init__(self):
-        self.entries = weakref.WeakKeyDictionary()
-        self.guard = threading.Lock()
-
-    def recall(self, session, number, seconds=MEMO_SECONDS):
-        """The entry with its original timestamp, or None when absent or older than ``seconds``."""
-        with self.guard:
-            entry = self.entries.get(session, {}).get(number)
-        if entry is None or time.monotonic() - entry[0] > seconds:
-            return None
-        return entry
-
-    def update(self, session, number, entry, *values):
-        """Enrich the entry in place, retaining its age and leaving any newer read intact."""
-        with self.guard:
-            entries = self.entries.get(session, {})
-            if entries.get(number) is entry:
-                entries[number] = (entry[0], *values)
-
-    def remember(self, session, number, *values):
-        try:
-            with self.guard:
-                memo_store(self.entries.setdefault(session, {}), number, (time.monotonic(), *values))
-        except TypeError:
-            pass  # a session that cannot be weakly referenced is not remembered
+def forget_processes(session):
+    """Drop process reads after a write changes the portal's records."""
+    _memo.clear(session)
 
 
-_memo = SessionMemo()  # session -> {process number: (time, process id, record, parties, timeline)}
 _ids = SessionStore()  # session -> {process number: internal process id}; a process never changes its id
 MAX_IDS = 500  # per session
 
@@ -393,13 +356,14 @@ def _parties(api, process_id, diagnostics):
 
 def _lookup(api, session, canonical, diagnostics, *, need_parties):
     """``(process_id, process, parties, raw timeline)`` from the memo or the API, or the failure answer (a dict)."""
-    kept = _memo.recall(session, canonical)
+    key = (api.config.key, canonical)
+    kept = _memo.get(session, key)
     if kept is not None:
-        process_id, process, parties, raw = copy.deepcopy(kept[1:])
+        process_id, process, parties, raw = copy.deepcopy(kept.value)
         if parties is None and need_parties:
             parties = _parties(api, process_id, diagnostics)
             if parties is not None:
-                _memo.update(session, canonical, kept, process_id, *copy.deepcopy((process, parties, raw)))
+                _memo.replace(session, key, kept, copy.deepcopy((process_id, process, parties, raw)))
         return process_id, process, parties or {}, raw
     process_id = _process_id(api, canonical)
     if not process_id:
@@ -420,7 +384,7 @@ def _lookup(api, session, canonical, diagnostics, *, need_parties):
         label="PJe timeline",
     )
     if not need_parties or parties is not None:  # a failed parties request is not kept
-        _memo.remember(session, canonical, process_id, *copy.deepcopy((process, parties, raw)))
+        _memo.put(session, key, copy.deepcopy((process_id, process, parties, raw)))
     return process_id, process, parties or {}, raw
 
 
