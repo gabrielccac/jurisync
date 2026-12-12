@@ -289,11 +289,78 @@ class DraftSession:
             raise PortalUnavailable("O Eproc não abriu a etapa esperada do assistente.")
         return self.page
 
+    def _dependent_classes(self, page: Page, values: dict[str, str], area: str) -> tuple[str, Tag]:
+        """Resolve the two dependent selectors without advancing the wizard."""
+
+        def lookup(control: str, action: str, fields: dict[str, str]) -> Response:
+            url = urljoin(page.url, _value(page.soup, "#" + control))
+            query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+            if query.get("acao_ajax") != [action] or any(len(v) != 1 for v in query.values()):
+                raise PortalUnavailable("O Eproc não confirmou a consulta de opções de autuação.")
+            response = client.send(
+                self.session, "POST", url, portal=self.profile.portal, actions={action}, ajax=True, data=fields
+            )
+            if response.status_code != 200:
+                raise PortalUnavailable("O Eproc não retornou as opções de autuação.")
+            return response
+
+        location = values["selLocalidadeJudicial"]
+        rite = values["selRitoProcesso"]
+        response = lookup(
+            "hdnLinkAjaxBuscarGruposCompetenciaPorRito",
+            "buscar_grupos_competencia_por_rito",
+            {"codigo_rito": rite, "codigo_localidade": location},
+        )
+        groups = self._json(response)
+        if not isinstance(groups, list):
+            raise PortalUnavailable("O Eproc não apresentou as áreas do rito.")
+        matches = [
+            str(row.get("id", ""))
+            for row in groups
+            if isinstance(row, dict) and folded(str(row.get("descricao", ""))) == folded(area)
+        ]
+        if len(matches) != 1 or not matches[0].isdigit():
+            raise InputError("Escolha uma área disponível para a localidade e o rito.")
+        result = lookup(
+            "hdnLinkAjaxClasseJudicial",
+            "montar_select_classe_judicial",
+            {
+                "strSinClasseInternaExterna": _value(page.soup, "#hdnSinClasseInternaExterna") or "null",
+                "strSinPf": "false",
+                "numIdLocalidadeJudicial": location,
+                "codRito": rite,
+                "numIdGrupoCompetencia": matches[0],
+            },
+        )
+        selectors = BeautifulSoup(client._decode(result), "html.parser").select("select")
+        if len(selectors) != 1:
+            raise PortalUnavailable("O Eproc não apresentou uma única lista de classes.")
+        return matches[0], selectors[0]
+
+    def classification_values(self, page: Page, labels: dict[str, str]) -> dict[str, str]:
+        form = _node(page.soup, self.profile.process_form)
+        if not self.profile.dependent_classes:
+            return {field: _choice(form, field, labels[key]) for key, field in self.profile.classification}
+        values = {
+            field: _choice(form, field, labels[key])
+            for key, field in self.profile.classification
+            if key not in ("competencia", "classe")
+        }
+        group, selector = self._dependent_classes(page, values, labels["competencia"])
+        ids = [
+            str(option["value"])
+            for option in selector.select("option[value]:not([disabled])")
+            if folded(option.get_text(" ", strip=True)) == folded(labels["classe"])
+        ]
+        if len(ids) != 1 or not ids[0].isdigit():
+            raise InputError("A classe não está disponível para a localidade, o rito e a área escolhidos.")
+        return {**values, "selIdGrupoCompetencia": group, "selIdClasseJudicial": ids[0]}
+
     def classification(self, plan: DraftPlan) -> None:
         p = self.profile
         page = self._get(self._menu(p.entry), p.entry)
         form = _node(page.soup, p.process_form)
-        values = {field: _choice(form, field, plan.classification[key]) for key, field in p.classification}
+        values = self.classification_values(page, plan.classification)
         values["txtValorCausa"] = plan.amount
         values[p.submit_classification] = _value(form, f'[name="{p.submit_classification}"]')
         self.page = self._post(page, form, p.entry, values, following=p.subjects)

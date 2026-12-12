@@ -1,0 +1,361 @@
+{
+  "portal": "trf4-2g",
+  "family": "eproc",
+  "source": "Leitura autenticada dos seletores de autuação do Eproc em 12/12/2026",
+  "write_status": "não validada",
+  "observations": [
+    "A lista inicial de classes muda com a escolha dos filtros. A seleção deve ser confirmada no formulário da instalação.",
+    "O tribunal não apresenta o seletor de rito. Classes com processo originário exigem conferência específica."
+  ],
+  "fields": [
+    {
+      "id": "processo.jurisdicao",
+      "scope": "processo",
+      "label": "Localidade judicial",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Tribunal Regional Federal 4ª Região"
+      ],
+      "status": "preenche"
+    },
+    {
+      "id": "processo.competencia",
+      "scope": "processo",
+      "label": "Área",
+      "kind": "choice",
+      "depends_on": [
+        "processo.jurisdicao"
+      ],
+      "options": [
+        "Administrativo",
+        "Coordenador JEF",
+        "Coordenador SISTCON",
+        "Corte Especial",
+        "Penal",
+        "Presidência",
+        "Previdenciário",
+        "Req. Pagamento",
+        "Tributário",
+        "Vice-Presidência"
+      ],
+      "status": "preenche",
+      "required": true
+    },
+    {
+      "id": "processo.classe",
+      "scope": "processo",
+      "label": "Classe processual",
+      "kind": "choice",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.competencia"
+      ],
+      "options": [
+        "AÇÃO CIVIL COLETIVA",
+        "AÇÃO PENAL",
+        "AÇÃO RESCISÓRIA (CORTE ESPECIAL)",
+        "AÇÃO RESCISÓRIA (SEÇÃO)",
+        "AGRAVO DE INSTRUMENTO",
+        "AVOCATÓRIA",
+        "CAUTELAR INOMINADA CRIMINAL (CORTE ESPECIAL)",
+        "CAUTELAR INOMINADA CRIMINAL (SEÇÃO)",
+        "CAUTELAR INOMINADA CRIMINAL (TURMA)",
+        "CAUTELAR INOMINADA CRIMINAL (VICE)",
+        "CONFLITO DE COMPETÊNCIA (CORTE ESPECIAL)",
+        "CONFLITO DE COMPETÊNCIA (SEÇÃO)",
+        "CORREIÇÃO PARCIAL (TURMA)",
+        "EMBARGOS À EXECUÇÃO (SEÇÃO)",
+        "EMBARGOS DE TERCEIRO CRIMINAL (SEÇÃO)",
+        "EMBARGOS DO ACUSADO (SEÇÃO)",
+        "EXCEÇÃO DE INCOMPETÊNCIA DE JUÍZO (SEÇÃO)",
+        "EXCEÇÃO DE SUSPEIÇÃO CRIMINAL (SEÇÃO)",
+        "EXECUÇÃO DE ACORDO DE NÃO PERSECUÇÃO PENAL (SEÇÃO)",
+        "HABEAS CORPUS",
+        "INCIDENTE DE IMPEDIMENTO (CORTE ESPECIAL)",
+        "INCIDENTE DE IMPEDIMENTO (SEÇÃO)",
+        "INCIDENTE DE RESOLUÇÃO DE DEMANDAS REPETITIVAS (PRESIDÊNCIA)",
+        "INCIDENTE DE SUSPEIÇÃO (CORTE ESPECIAL)",
+        "INCIDENTE DE SUSPEIÇÃO (SEÇÃO)",
+        "INCIDENTE DE SUSPEIÇÃO (TURMA)",
+        "LIQUIDAÇÃO PROVISÓRIA DE SENTENÇA PELO PROCEDIMENTO COMUM",
+        "LIQUIDAÇÃO PROVISÓRIA POR ARBITRAMENTO",
+        "MANDADO DE SEGURANÇA (CORTE ESPECIAL)",
+        "MANDADO DE SEGURANÇA (SEÇÃO)",
+        "MANDADO DE SEGURANÇA (TRU)",
+        "MANDADO DE SEGURANÇA (TURMA)",
+        "NOTIFICAÇÃO PARA EXPLICAÇÕES (LEI DE IMPRENSA) (SEÇÃO)",
+        "NOTIFICAÇÃO PARA EXPLICAÇÕES (SEÇÃO)",
+        "PEDIDO DE EFEITO SUSPENSIVO À APELAÇÃO (TURMA)",
+        "PEDIDO DE LIBERDADE PROVISÓRIA COM OU SEM FIANÇA",
+        "PETIÇÃO (SEÇÃO)",
+        "PETIÇÃO (TRU)",
+        "PETIÇÃO (TURMA)",
+        "PETIÇÃO (VICE-PRESIDÊNCIA)",
+        "PETIÇÃO CÍVEL - CONFLITOS FUNDIÁRIOS",
+        "PROCEDIMENTO DE JUSTIÇA RESTAURATIVA ADMINISTRATIVO",
+        "PROCEDIMENTO DE JUSTIÇA RESTAURATIVA EM EXECUÇÃO PENAL",
+        "PROCEDIMENTO DE JUSTIÇA RESTAURATIVA PRÉ-PROCESSUAL",
+        "PRODUÇÃO ANTECIPADA DE PROVAS CRIMINAL (SEÇÃO)",
+        "PRODUÇÃO ANTECIPADA DE PROVAS CRIMINAL (TURMA)",
+        "RECLAMAÇÃO (CORTE ESPECIAL)",
+        "RECLAMAÇÃO (SEÇÃO)",
+        "RECLAMAÇÃO (TRU)",
+        "RECLAMAÇÃO (TURMA)",
+        "REPRESENTAÇÃO CRIMINAL/NOTÍCIA DE CRIME (SEÇÃO)",
+        "RESTITUIÇÃO DE COISAS APREENDIDAS (SEÇÃO)",
+        "REVISÃO CRIMINAL (SEÇÃO)",
+        "SUSPENSÃO DE LIMINAR E DE SENTENÇA",
+        "TUTELA ANTECIPADA ANTECEDENTE (CORTE ESPECIAL)",
+        "TUTELA ANTECIPADA ANTECEDENTE (SEÇÃO)",
+        "TUTELA ANTECIPADA ANTECEDENTE (TURMA)",
+        "TUTELA ANTECIPADA ANTECEDENTE (VICE)",
+        "TUTELA CAUTELAR ANTECEDENTE (CORTE ESPECIAL)",
+        "TUTELA CAUTELAR ANTECEDENTE (SEÇÃO)",
+        "TUTELA CAUTELAR ANTECEDENTE (TURMA)",
+        "TUTELA CAUTELAR ANTECEDENTE (VICE)"
+      ],
+      "option_count": 62,
+      "options_from": "a etapa Informações do processo no Eproc",
+      "status": "preenche",
+      "notes": "Opções iniciais da tela. O tribunal filtra a classe conforme localidade e área."
+    },
+    {
+      "id": "processo.sigilo",
+      "scope": "processo",
+      "label": "Nível de sigilo do processo",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Sem Sigilo (Nível 0)",
+        "Segredo de Justiça (Nível 1)"
+      ],
+      "status": "preenche"
+    },
+    {
+      "id": "processo.valor_causa",
+      "scope": "processo",
+      "label": "Valor da causa",
+      "kind": "money",
+      "status": "preenche",
+      "required": true
+    },
+    {
+      "id": "processo.valor_nao_aplicavel",
+      "scope": "processo",
+      "label": "Não se aplica valor da causa",
+      "kind": "boolean",
+      "status": "pendente"
+    },
+    {
+      "id": "processo.assuntos",
+      "scope": "processo",
+      "label": "Assunto principal",
+      "kind": "lookup",
+      "required": true,
+      "depends_on": [
+        "processo.jurisdicao",
+        "processo.competencia",
+        "processo.classe"
+      ],
+      "status": "parcial",
+      "notes": "Uma linha selecionável como principal, no formato codigo, nome e busca. A competência precisa ser unívoca para o pedido.",
+      "repeated": true
+    },
+    {
+      "scope": "parte",
+      "id": "parte.polo",
+      "label": "Polo da parte",
+      "kind": "choice",
+      "options": [
+        "ativo",
+        "passivo"
+      ],
+      "required": true,
+      "notes": "O formulário abre a etapa de autores primeiro. O avanço para réus depende do preenchimento do polo ativo.",
+      "status": "preenche"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.tipo_pessoa",
+      "label": "Tipo de pessoa",
+      "kind": "choice",
+      "options": [
+        "Pessoa Física",
+        "Entidade"
+      ],
+      "required": true,
+      "notes": "Pessoa Física no polo ativo e Entidade no polo passivo. O Eproc deve localizar os cadastros existentes.",
+      "status": "parcial"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.nome",
+      "label": "Nome registrado no Eproc",
+      "kind": "lookup",
+      "notes": "Nome exato do autor encontrado por CPF e da entidade ré escolhida da lista do portal.",
+      "status": "preenche",
+      "required": true
+    },
+    {
+      "scope": "parte.pessoa_fisica",
+      "id": "parte.cpf",
+      "label": "CPF",
+      "kind": "cpf",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "status": "preenche",
+      "notes": "Identifica o autor pessoa física já cadastrado no Eproc."
+    },
+    {
+      "scope": "parte.pessoa_fisica",
+      "id": "parte.sem_cpf",
+      "label": "Motivo para consulta sem CPF",
+      "kind": "choice",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "options": [
+        "ESTRANGEIRO SEM CPF",
+        "MENOR DE IDADE"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.pessoa_juridica",
+      "id": "parte.cnpj",
+      "label": "CNPJ",
+      "kind": "cnpj",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.pessoa_juridica",
+      "id": "parte.sem_cnpj",
+      "label": "Motivo para consulta sem CNPJ",
+      "kind": "choice",
+      "depends_on": [
+        "parte.tipo_pessoa"
+      ],
+      "options": [
+        "SEM DOCUMENTOS"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.documento_identificacao",
+      "id": "parte.documento_identificacao.tipo",
+      "label": "Tipo de outro documento para consulta",
+      "kind": "choice",
+      "options": [
+        "Certidão de Nascimento",
+        "Carteira Nacional de Habilitação",
+        "Conselho Regional de Administração",
+        "Carteira de Trabalho e Previdência Social",
+        "Inscrição Estadual",
+        "Inscrição Municipal",
+        "Ordem dos Advogados do Brasil",
+        "Passaporte",
+        "PIS/PASEP",
+        "Registro Geral",
+        "Registro Nacional de Estrangeiro",
+        "Identificação dos Procuradores",
+        "Título de Eleitor"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte.documento_identificacao",
+      "id": "parte.documento_identificacao.numero",
+      "label": "Número do outro documento para consulta",
+      "kind": "text",
+      "depends_on": [
+        "parte.documento_identificacao.tipo"
+      ],
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.papel_polo_ativo",
+      "label": "Tipo de parte no polo ativo",
+      "kind": "choice",
+      "options_from": "a grade de autores após incluir uma parte",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.principal",
+      "label": "Parte principal",
+      "kind": "boolean",
+      "status": "parcial",
+      "required": true,
+      "notes": "Informe true para as duas partes."
+    },
+    {
+      "scope": "parte",
+      "id": "parte.tipo_representacao",
+      "label": "Tipo de representação",
+      "kind": "choice",
+      "options_from": "a grade de autores após incluir uma parte",
+      "status": "pendente"
+    },
+    {
+      "scope": "parte",
+      "id": "parte.justica_gratuita",
+      "label": "Justiça gratuita",
+      "kind": "choice",
+      "options_from": "a grade de autores após incluir uma parte",
+      "notes": "Campo por autor observado no cabeçalho da grade. As opções dependem da inclusão de uma parte.",
+      "status": "pendente"
+    },
+    {
+      "id": "documento.arquivo",
+      "scope": "documento",
+      "label": "PDF",
+      "kind": "file",
+      "required": true,
+      "status": "preenche"
+    },
+    {
+      "id": "documento.tipo",
+      "scope": "documento",
+      "label": "Tipo de documento",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "PETIÇÃO INICIAL",
+        "OUTROS"
+      ],
+      "status": "parcial",
+      "notes": "Marque principal=true apenas na PETIÇÃO INICIAL."
+    },
+    {
+      "id": "documento.sigilo",
+      "scope": "documento",
+      "label": "Nível de sigilo do PDF",
+      "kind": "choice",
+      "required": true,
+      "options": [
+        "Sem Sigilo (Nível 0)",
+        "Segredo de Justiça (Nível 1)"
+      ],
+      "status": "preenche"
+    },
+    {
+      "id": "documento.descricao",
+      "scope": "documento",
+      "label": "Observação do PDF",
+      "kind": "text",
+      "depends_on": [
+        "documento.tipo"
+      ],
+      "status": "parcial",
+      "notes": "Obrigatória para OUTROS."
+    }
+  ],
+  "subject_help": []
+}
