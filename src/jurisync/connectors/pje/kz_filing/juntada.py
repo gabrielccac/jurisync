@@ -14,6 +14,7 @@ from jurisync import portals
 from jurisync.connectors.pje.kz import API, PAGE_SIZE, TOKEN, parse_buckets
 from jurisync.connectors.pje.kz_filing.adapter import MAX_DOCUMENT_BYTES
 from jurisync.connectors.pje.kz_filing.api import WRITE_TIMEOUT, KzFilingApi
+from jurisync.connectors.pje.kz_search import parse_details
 from jurisync.core import cnj
 from jurisync.core.errors import InputError, JurisyncError, PortalError
 from jurisync.core.filing.juntada import (
@@ -34,7 +35,7 @@ from jurisync.core.filing.models import (
 )
 
 OBSERVED = Path(__file__).with_name("observed") / "juntada"
-VALIDATED_PORTALS: tuple[str, ...] = ()
+VALIDATED_PORTALS = ("trt10-1g", "trt20-1g")
 CAPABILITIES = FilingCapabilities(
     filing_types=("juntada",),
     modes=("draft_only",),
@@ -43,9 +44,10 @@ CAPABILITIES = FilingCapabilities(
 )
 MINUTA = "/processos/id/{process}/documentos/minuta/A"
 NUMBER = r"[1-9][0-9]*"
+ACTIVE_PHASES = {"conhecimento", "liquidação", "execução"}
 READ_ROUTES = re.compile(
     rf"{API}/(?:paineladvogado/{NUMBER}/(?:totalizadores|processos)|"
-    rf"processos/id/{NUMBER}/documentos/minuta/A/(?:parametros|metadados))"
+    rf"processos/id/{NUMBER}(?:/tramitacao|/documentos/minuta/A/(?:parametros|metadados))?)"
 )
 _CREATE_LOCK = Lock()
 WRITE_ROUTES = {
@@ -146,8 +148,19 @@ class KzJuntadaApi(KzFilingApi):
                 or not all(isinstance(row, dict) for row in rows)
             ):
                 raise PortalError("O PJe não confirmou os processos do Acervo Geral.")
-            yield from (row for row in rows if not row.get("dataArquivamento"))
+            yield from rows
             page += 1
+
+    def process_is_active(self, process: int, number: str) -> bool:
+        # O Acervo Geral pode trazer dataArquivamento inclusive para processos em Conhecimento.
+        details = self.json(f"/processos/id/{process}", label="PJe detalhe do processo")
+        if not isinstance(details, dict) or details.get("numero") != number:
+            return False
+        phase = parse_details(details)["phase"]
+        if not isinstance(phase, str) or phase.strip().casefold() not in ACTIVE_PHASES:
+            return False
+        routing = self.json(f"/processos/id/{process}/tramitacao", label="PJe tramitação do processo")
+        return isinstance(routing, dict) and routing.get("tramitandoNestaInstancia") is True
 
     def minute(self, process: int) -> dict | None:
         response = self.call("GET", MINUTA.format(process=process) + "/metadados", label="PJe minuta de juntada")
@@ -216,7 +229,11 @@ class KzJuntadaSession:
             return True
         wanted = self.spec.request.processo
         for row in self.api.portfolio():
-            if cnj.mask(str(row.get("numeroProcesso", ""))) == wanted and _id(row.get("id")):
+            if (
+                cnj.mask(str(row.get("numeroProcesso", ""))) == wanted
+                and _id(row.get("id"))
+                and self.api.process_is_active(row["id"], wanted)
+            ):
                 self._process = row["id"]
                 return True
         return False
@@ -325,7 +342,8 @@ class KzJuntadaSession:
         main = self._owned(remote_id)
         if main is None or not self._matches(main, *self.principal):
             raise FilingNeedsHuman("A minuta principal diverge do pedido de juntada.")
-        attachments = main.get("anexos")
+        # O PJe omite a chave quando a minuta ainda só tem o documento principal.
+        attachments = main.get("anexos", [])
         if not isinstance(attachments, list) or len(attachments) > len(self.attachments):
             raise FilingNeedsHuman("O PJe não confirmou a lista de anexos da minuta.")
         seen = {main["id"]}
@@ -350,7 +368,7 @@ class KzJuntadaSession:
             context.heartbeat()
             body = self._pdf(doc, ref, catalog.attachment_types[doc.tipo])
             current = self._owned(remote_id)
-            if current is None or not isinstance(rows := current.get("anexos"), list) or len(rows) != order - 1:
+            if current is None or not isinstance(rows := current.get("anexos", []), list) or len(rows) != order - 1:
                 raise FilingNeedsHuman("A minuta mudou durante a inclusão dos anexos.")
             self.api.save_attachment(
                 str(self.process),

@@ -35,6 +35,9 @@ class Portal:
         self.main = None
         self.requests = []
         self.in_portfolio = True
+        self.portfolio_row = {"id": PROCESS, "numeroProcesso": CNJ}
+        self.process_details = {"numero": CNJ, "labelFaseProcessual": "Conhecimento"}
+        self.tramitando = True
         self.interrupt_upload = False
         self.delete_persists = True
         self.uncertain_read = False
@@ -62,13 +65,22 @@ class Portal:
                 assert params["tipoPainelAdvogado"] == 1
                 if not self.in_portfolio:
                     return Response(200, {"qtdPaginas": 0, "totalRegistros": 0})
-                return Response(200, {"qtdPaginas": 1, "resultado": [{"id": PROCESS, "numeroProcesso": CNJ}]})
+                return Response(200, {"qtdPaginas": 1, "resultado": [self.portfolio_row]})
+            case "GET", p if p == f"/processos/id/{PROCESS}":
+                return Response(200, self.process_details)
+            case "GET", p if p == f"/processos/id/{PROCESS}/tramitacao":
+                return Response(200, {"tramitandoNestaInstancia": self.tramitando})
             case "GET", p if p == PARAMETERS:
                 return Response(200, self.parameters)
             case "GET", p if p == MINUTE:
                 if self.uncertain_read:
                     return Response(200, [])
-                return Response(200, deepcopy(self.main)) if self.main is not None else Response(204)
+                if self.main is None:
+                    return Response(204)
+                metadata = deepcopy(self.main)
+                if metadata.get("anexos") == []:
+                    del metadata["anexos"]
+                return Response(200, metadata)
             case "POST", p if p == MINUTE:
                 assert self.main is None
                 assert body["responder"] is False
@@ -197,6 +209,27 @@ def test_foreign_draft_is_preserved(scenario):
 def test_outside_portfolio_never_reads_or_writes_draft(scenario):
     portal, _, preparation, spec = scenario
     portal.in_portfolio = False
+    with pytest.raises(FilingOutsidePortfolio):
+        preparation.prepare(spec, Checkpoint())
+    assert all("/documentos" not in path for _, path in portal.requests)
+
+
+def test_acervo_date_does_not_override_current_active_phase(scenario):
+    portal, adapter, _, spec = scenario
+    portal.portfolio_row["dataArquivamento"] = "2026-01-02T03:04:05"
+    with adapter.open(spec, lambda _: nullcontext()) as session:
+        assert session.in_portfolio()
+        assert session.process == PROCESS
+    assert not portal.writes
+
+
+@pytest.mark.parametrize(
+    ("phase", "same_instance"), [("Arquivado", True), ("Finalizado", True), (None, True), ("Conhecimento", False)]
+)
+def test_refuses_process_without_active_phase_here(scenario, phase, same_instance):
+    portal, _, preparation, spec = scenario
+    portal.process_details["labelFaseProcessual"] = phase
+    portal.tramitando = same_instance
     with pytest.raises(FilingOutsidePortfolio):
         preparation.prepare(spec, Checkpoint())
     assert all("/documentos" not in path for _, path in portal.requests)

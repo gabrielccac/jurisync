@@ -176,9 +176,9 @@ class JuntadaDraftsTest(OfficeCase):
         app.state.artifacts.root = self.root / "artifacts"
         return app
 
-    def grant(self, email=EMAIL):
+    def grant(self, email=EMAIL, *, portal=PORTAL):
         self.store.set_filing_permission(
-            "office-a", email, PORTAL, allow=True, user_ref=protocolo.user_ref(self.vault, "office-a", email)
+            "office-a", email, portal, allow=True, user_ref=protocolo.user_ref(self.vault, "office-a", email)
         )
 
     def connect(self, client, email=EMAIL):
@@ -220,15 +220,25 @@ class JuntadaDraftsTest(OfficeCase):
                 self.fail(f"Estado esperado: {target}. Último status: {status}")
             time.sleep(0.02)
 
-    def test_tools_exist_but_no_portal_is_enabled_by_default(self):
-        self.grant()
+    def test_default_tools_offer_only_validated_installations_with_own_catalog(self):
+        self.configured = ("trt10-1g", "trt20-1g", "trt10-2g")
+        for portal in self.configured:
+            self.grant(portal=portal)
         with TestClient(self.app_for(), base_url=BASE) as client:
             _, send = self.connect(client)
             assert {name for name in self.names(send) if name.endswith("_juntada")} == {
                 f"protocolo_{tool}_juntada" for tool in TOOLS
             }
-            assert self.ok(send, "list_portais", contracts.JuntadaFilingPortals) == {"portals": []}
-            self.refuse(send, "list_opcoes", "not_supported", portal=PORTAL)
+            listed = self.ok(send, "list_portais", contracts.JuntadaFilingPortals)
+            assert listed == {"portals": ["trt10-1g", "trt20-1g"]}
+            for portal, code in (("trt10-1g", "1012"), ("trt20-1g", "485")):
+                options = self.ok(send, "list_opcoes", contracts.JuntadaFilingOptionsPage, portal=portal)
+                assert {
+                    "campo": "tipo",
+                    "codigo": code,
+                    "rotulo": "Acordo",
+                } in options["items"]
+            self.refuse(send, "list_opcoes", "not_supported", portal="trt10-2g")
 
     def test_catalog_respects_portal_configuration_and_user_grant(self):
         with TestClient(self.app_for({PORTAL: self.adapter}), base_url=BASE) as client:
