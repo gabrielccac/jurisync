@@ -58,15 +58,42 @@ preparo da tela executam a mesma ação. O contador de documentos começa em zer
 A tela pediu a escolha do usuário da movimentação futura. O formulário auxiliar
 apresentou uma única opção já selecionada. Nenhuma seleção foi enviada.
 
-Esses quatro portais continuam fora da lista hospedada de juntadas até a validação de
-criação, reabertura e exclusão da minuta e dos anexos. A disponibilidade de iniciais
-é controlada separadamente.
+Esses quatro portais continuam fora da lista hospedada de juntadas. A disponibilidade
+de iniciais é controlada separadamente.
+
+## Exclusão da minuta no TJBA 1G
+
+Depois do levantamento em leitura, a validação usou uma única minuta com dois PDFs
+fictícios. A reabertura em outra sessão confirmou o principal e o anexo. A ação
+**Excluir PDF** deixou a minuta no processo como **não juntado**. O fragmento
+de troca de formato veio vazio, mas o formulário completo manteve a descrição,
+o ID do documento e a linha do anexo.
+
+1. Abra **Juntar documentos** pelo Acervo. Confira o CNJ e os IDs do processo e do
+   documento principal com o registro da criação. Confira a coleção completa de anexos.
+   O TJBA usou o nome sem a extensão como descrição do anexo. Entre sessões, o valor
+   da opção do tipo mudou. Só aceite a troca quando o valor anterior sumir do seletor
+   e o mesmo rótulo identificar uma única opção.
+2. Use **Excluir** na linha do anexo. A próxima sessão deve mostrar a mesma minuta
+   sem aquela linha. O botão **Limpar** atua sobre a coleção inteira e fica fora do fluxo.
+3. Sem anexos, abra **Documentos** e encontre o ID na coluna própria. Confira o estado
+   **não juntado**, a descrição, o tipo e a referência pendente do mesmo documento.
+   Use o formulário de exclusão exclusivo da linha, com o estado atual da página.
+4. Em nova sessão, exija o editor vazio e a ausência do ID na grade completa. Se a grade
+   estiver paginada, incompleta ou ambígua, interrompa e preserve o registro de criação.
+   Não repita uma escrita sem confirmar o efeito da tentativa anterior.
+
+O teste ao vivo confirmou os passos individuais e a ausência final em duas sessões.
+O encadeamento automático foi testado offline. O teste não assinou ou protocolou
+documentos e não criou uma segunda minuta. A validação cobre a remoção do resíduo
+após a retirada do PDF. Ainda falta validar o ciclo direto com o PDF intacto antes
+de habilitar o preparo hospedado.
 
 ## Comparação
 
 | Motor | Entrada observada | Peça e classificação | Guarda sem assinatura | Ação final a bloquear no preparo |
 | --- | --- | --- | --- | --- |
-| PJe JSF | Acervo → Peticionar nos autos → Juntar documentos no TJBA | PDF principal 10 MB ou editor HTML. 56 tipos do principal | Salvar visível no editor. TJDFT tem Documentos não assinados. ID, reabertura e remoção na juntada ainda sem prova | Assinar documento(s), segundo o manual do TJDFT |
+| PJe JSF | Acervo → Peticionar nos autos → Juntar documentos no TJBA | PDF principal 10 MB ou editor HTML. 56 tipos do principal | TJBA 1G confirmou persistência, ID e exclusão pela grade Documentos. TJDFT e TRF1 aguardam validação | Assinar documento(s), segundo o manual do TJDFT |
 | PJe-JT KZ | Processo → Peticionar, minuta de funcionalidade `A` | PDF 10 MB ou HTML. Catálogo distingue principal de anexo | GET da minuta no mesmo editor e ação de exclusão por ID do documento no código da tela. Os dois GETs de metadados voltaram vazios | Assinar documento e juntar ao processo |
 | Eproc | Detalhe → Movimentar/Peticionar ou Petição/Movimentação Individual | Evento e tipo/sigilo por arquivo. PDF 11 MB | Preparar Movimentação e lista Movimentações pendentes. Desativação por ID da linha exposta no código | Peticionar no formulário ou na lista de pendentes |
 
