@@ -296,11 +296,13 @@ def open_process(session, process_number):
     )
 
 
-def _tab_contents(session, window):
+def _tab_contents(session, window, *, documents_only=False):
     """``{tab label: fragment html}`` of the process window, opening (display-only) the tabs not yet rendered."""
     contents = {}
     found = parsers.tabs(window.html)
     for label, (header, content) in found.items():
+        if documents_only and label != parsers.DOCUMENT_TAB:
+            continue
         if content is not None and parsers.text_of(content):
             contents[label] = str(content)
         elif header.get("onclick") and "A4J.AJAX.Submit" in header.get("onclick"):
@@ -349,10 +351,10 @@ def _documents(fragment):
     return result
 
 
-def load_process(session, process_number):
+def load_process(session, process_number, *, documents_only=False):
     """``(data, documents with their controls, window page)`` of one of the account's processes."""
     item, window = open_process(session, process_number)
-    contents = _tab_contents(session, window)
+    contents = _tab_contents(session, window, documents_only=documents_only)
     details, parties, movements, documents = {}, [], [], []
     for label, fragment in contents.items():
         details.update(parsers.labelled_values(fragment))
@@ -416,7 +418,7 @@ def read_documents(session, process_number, document_ids):
     """``(number, documents, ciencia block)``: text of 1-5 documents of one of the account's processes."""
     validate_document_ids(document_ids)
     read = check_ciencia(session, process_number)
-    data, documents, window = load_process(session, process_number)
+    data, documents, window = load_process(session, process_number, documents_only=True)
     results = []
     for entry, control in _selected(documents, document_ids):
         result = {"documentId": entry["documentId"], "name": entry.get("name")}
@@ -443,7 +445,7 @@ def read_documents(session, process_number, document_ids):
 def download_document(session, process_number, document_id):
     validate_document_ids([document_id])
     read = check_ciencia(session, process_number)
-    data, documents, window = load_process(session, process_number)
+    data, documents, window = load_process(session, process_number, documents_only=True)
     ((entry, control),) = _selected(documents, [document_id])
     result = {"documentId": entry["documentId"], "name": entry.get("name"), "ciencia": read}
     content, content_type = client.fetch_file(session, window, control)

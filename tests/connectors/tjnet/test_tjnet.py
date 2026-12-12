@@ -564,6 +564,20 @@ class ProcessTests(Base):
         http = FakeHttp(answers or api_routes())
         return self.login(http), http
 
+    def test_limited_read_only_fetches_the_newest_attachment_list(self):
+        answers = api_routes()
+        answers[("GET", f"{API}/movimentos")] = Response(
+            text=json.dumps([MOVEMENTS[0], {**MOVEMENTS[1], "anexos": True}])
+        )
+        answers[("GET", f"{API}/movimentos/11/anexos")] = Response(text=json.dumps(ATTACHMENTS))
+        session, http = self.session(answers)
+        result = process.get_process(session, NUMBER, True, include_parties=False, max_document_movements=1)
+        self.assertNotIn("parties", result)
+        self.assertIn("documentsTruncated", result)
+        self.assertEqual([item["movementId"] for item in result["documents"]], [11])
+        self.assertEqual(sum("/anexos" in item["url"] for item in http.requests), 1)
+        self.assertFalse(any("/partes/" in item["url"] for item in http.requests))
+
     def test_process_parties_and_movements(self):
         session, http = self.session()
         result = process.get_process(session, NUMBER.replace("-", "").replace(".", ""))

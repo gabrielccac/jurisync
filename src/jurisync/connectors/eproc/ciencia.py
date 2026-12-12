@@ -8,8 +8,7 @@ tells it what the read did or would do:
 
 - not in any pending queue, every queue read to its end: ``nenhuma``;
 - in a pending queue: ``dada`` when documents were opened, ``pendente`` when none were (``intimacoes``, ``aviso``);
-- the queues could not be read to their end: ``desconhecida`` when documents were opened (``motivo``), else ``nenhuma``
-  with an ``aviso``.
+- the queues could not be read to their end: ``desconhecida`` with ``motivo`` and an ``aviso``.
 
 The timeline describes each intimação with its deadline (TJMG and JFRS, 27/11/2026): "Expedida/certificada a intimação
 eletrônica Refer. ao Evento 40 ( AUTOR - name) Prazo: 10 dias Status:ABERTO Data inicial da contagem do prazo:
@@ -205,7 +204,7 @@ def notice(process_number, document_ids, *, notices, problem, events, events_com
     if not notices and problem:
         if not opened:
             block = report(
-                NONE,
+                UNKNOWN,
                 f"Não foi possível verificar se o processo {process_number} tem intimação aguardando ciência; nenhum "
                 "documento foi aberto. Abrir documentos dele pode registrar a ciência e iniciar o prazo.",
             )

@@ -426,3 +426,15 @@ class TreeInventoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_inventory_continuation_reuses_the_tree_but_document_opening_reads_it_again():
+    tree = "".join(f"<li>{tree_link(1000 + index, 1, f'DOC{index}')}</li>" for index in range(160))
+    fake = portal(timeline_complete=True, tree=tree)
+    read(fake, inventory="tree")
+    rest = read(fake, inventory="tree", inventory_offset=150)
+    assert rest["documentInventory"][-1]["id"] == "1159"
+    assert fake.actions.count("arvore_documento_listar") == 1
+    read(fake, ["1159"], inventory="tree")
+    assert fake.actions.count("arvore_documento_listar") == 2
+    assert fake.opened == READ

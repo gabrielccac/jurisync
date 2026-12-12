@@ -333,12 +333,19 @@ class SessionMemo:
         self.guard = threading.Lock()
 
     def recall(self, session, number, seconds=MEMO_SECONDS):
-        """The values kept for ``number`` on ``session``, or None when there are none or older than ``seconds``."""
+        """The entry with its original timestamp, or None when absent or older than ``seconds``."""
         with self.guard:
             entry = self.entries.get(session, {}).get(number)
         if entry is None or time.monotonic() - entry[0] > seconds:
             return None
-        return entry[1:]
+        return entry
+
+    def update(self, session, number, entry, *values):
+        """Enrich the entry in place, retaining its age and leaving any newer read intact."""
+        with self.guard:
+            entries = self.entries.get(session, {})
+            if entries.get(number) is entry:
+                entries[number] = (entry[0], *values)
 
     def remember(self, session, number, *values):
         try:
@@ -376,11 +383,24 @@ def _forget_id(session, number):
     _ids.change(session, lambda ids: ids.pop(number, None))
 
 
-def _lookup(api, session, canonical, diagnostics):
+def _parties(api, process_id, diagnostics):
+    try:
+        return parse_parties(api.json(f"/processos/id/{process_id}/partes", label="PJe parties"))
+    except RuntimeError as error:
+        diagnostics.append({"code": "parties_unavailable", "message": str(error)[:200]})
+        return None
+
+
+def _lookup(api, session, canonical, diagnostics, *, need_parties):
     """``(process_id, process, parties, raw timeline)`` from the memo or the API, or the failure answer (a dict)."""
-    kept = copy.deepcopy(_memo.recall(session, canonical))
+    kept = _memo.recall(session, canonical)
     if kept is not None:
-        return kept
+        process_id, process, parties, raw = copy.deepcopy(kept[1:])
+        if parties is None and need_parties:
+            parties = _parties(api, process_id, diagnostics)
+            if parties is not None:
+                _memo.update(session, canonical, kept, process_id, *copy.deepcopy((process, parties, raw)))
+        return process_id, process, parties or {}, raw
     process_id = _process_id(api, canonical)
     if not process_id:
         return {"success": False, "error": "Process not found or not visible to this user", "timeline": []}
@@ -393,17 +413,13 @@ def _lookup(api, session, canonical, diagnostics):
             "processo_id": process_id,
             "timeline": [],
         }
-    try:
-        parties = parse_parties(api.json(f"/processos/id/{process_id}/partes", label="PJe parties"))
-    except RuntimeError as error:
-        parties = None
-        diagnostics.append({"code": "parties_unavailable", "message": str(error)[:200]})
+    parties = _parties(api, process_id, diagnostics) if need_parties else None
     raw = api.json(
         f"/processos/id/{process_id}/timeline",
         {"somenteDocumentosAssinados": "false", "buscarMovimentos": "true", "buscarDocumentos": "true"},
         label="PJe timeline",
     )
-    if parties is not None:  # an incomplete read is not kept
+    if not need_parties or parties is not None:  # a failed parties request is not kept
         _memo.remember(session, canonical, process_id, *copy.deepcopy((process, parties, raw)))
     return process_id, process, parties or {}, raw
 
@@ -489,16 +505,16 @@ def search_process(
     portal,
     ato_expediente=None,
     ato_text_limit=20000,
-    with_hearings=True,
+    document_ids=None,
 ):
     """The ``search.search_process`` result for a KZ portal. ``raw_html_path`` is ignored: there is no HTML.
 
-    ``with_hearings=False`` skips the process' audiências (a document read does not answer them)."""
+    Document reads skip parties and hearings."""
     parts = parse_process_number(process_number)
     canonical = "{}-{}.{}.{}.{}.{}".format(*parts)
     api = Api(session, portal)
     diagnostics = []
-    found = _lookup(api, session, canonical, diagnostics)
+    found = _lookup(api, session, canonical, diagnostics, need_parties=not document_ids)
     if isinstance(found, dict):
         return found
     process_id, process, parties, raw = found
@@ -509,7 +525,7 @@ def search_process(
     ato = ciencia = None
     try:
         expedientes, expedientes_complete = _expedientes(api, process_id, diagnostics, ato_expediente)
-        hearings = _hearings(api, process_id, diagnostics) if with_hearings and not ato_expediente else None
+        hearings = _hearings(api, process_id, diagnostics) if not document_ids and not ato_expediente else None
         if ato_expediente:
             ato, ciencia = _read_ato(api, process_id, canonical, expedientes, ato_expediente, ato_text_limit)
     except BaseException:

@@ -30,7 +30,7 @@ from jurisync.connectors.eproc.listas import (
 )
 from jurisync.connectors.eproc.notices import list_notices
 from jurisync.connectors.eproc.parsers import PRAZO_FILTER
-from jurisync.connectors.eproc.process import fetch_process
+from jurisync.connectors.eproc.process import MAX_EVENT_PAGES, fetch_process
 from jurisync.connectors.eproc.report import BUDGET_NOTE, MAX_REPORT_PAGES, list_processes
 from jurisync.core import a3, certificate, ciencia, intimacao, remoteid
 from jurisync.core.mcp import (
@@ -454,7 +454,7 @@ def create_server(keys=None):
             + ": here, documentIds of a process with a citação/intimação awaiting ciência (cienciaPendente in "
             "eproc_list_intimacoes); without documentIds nothing is opened and the block says whether one is "
             "pending.\n"
-            "Cost: when the timeline (5 event pages) is not all of it, or with inventory='tree', the Árvore lists"
+            "Cost: when the timeline is incomplete, or with inventory='tree', the Árvore lists"
             " every document, 150 per answer (inventory.next); save=true stores the read documents.\n"
             "Answer: timeline, documentInventory, prazos (each intimação's deadline), "
             "metadata.additionalInformation, audiencias, pericias, ciencia. " + DATES
@@ -469,9 +469,7 @@ def create_server(keys=None):
         ],
         scope: Annotated[
             Literal["latest", "page"],
-            Field(
-                description="'page': the timeline, up to 5 event pages (see pagination). 'latest': newest date only."
-            ),
+            Field(description="'page': loaded events. 'latest': newest date only."),
         ] = "page",
         documentIds: Annotated[
             list[Annotated[str, Field(min_length=1)]],
@@ -494,6 +492,18 @@ def create_server(keys=None):
                 ge=0, description="First documentInventory entry to show when the Árvore was listed (inventory.next)."
             ),
         ] = 0,
+        maxEventPages: Annotated[
+            int,
+            Field(
+                ge=1,
+                le=MAX_EVENT_PAGES,
+                description="Event pages to read. Deadlines cover loaded events only. Check pagination.complete.",
+            ),
+        ] = MAX_EVENT_PAGES,
+        includeExtras: Annotated[
+            bool,
+            Field(description="false skips additional information, hearings and exams, saving up to three requests."),
+        ] = True,
     ) -> dict[str, Any]:
         result = call(
             portal,
@@ -504,6 +514,8 @@ def create_server(keys=None):
                 save=save,
                 inventory=inventory,
                 inventory_offset=inventoryOffset,
+                include_extras=includeExtras,
+                max_event_pages=maxEventPages,
                 **context,
             ),
         )

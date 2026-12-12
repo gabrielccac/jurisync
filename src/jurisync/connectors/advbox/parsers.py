@@ -10,9 +10,19 @@ from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from jurisync.core import credentials
+from jurisync.core.errors import PortalError
 from jurisync.core.responses import iso
 
 DEFAULT_BASE_URL = "https://app.advbox.com.br"
+
+
+def parse_json(raw, what):
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        raise PortalError(
+            f"ADVBOX answered {what} with something other than JSON (the session may have expired)"
+        ) from None
 
 
 def base_url():

@@ -135,9 +135,19 @@ def document(data, movement_id):
     return {key: value for key, value in found.items() if value not in (None, "")}
 
 
-def get_process(session, process_number, include_documents=False, max_movements=MAX_MOVEMENTS):
+def get_process(
+    session,
+    process_number,
+    include_documents=False,
+    max_movements=MAX_MOVEMENTS,
+    *,
+    include_parties=True,
+    max_document_movements=MAX_MOVEMENTS_WITH_DOCUMENTS,
+):
     """The process, its parties and its newest ``max_movements`` movements; with ``include_documents``, the
     attachments of the newest movements that have any (``MAX_MOVEMENTS_WITH_DOCUMENTS``)."""
+    if not 1 <= max_document_movements <= MAX_MOVEMENTS_WITH_DOCUMENTS:
+        raise ValueError("Invalid number of movements with documents")
     number = number_of(process_number)
     base = f"{client.LEGACY_API}/processos/{number}"
     data = _json(session, base, number)
@@ -159,10 +169,11 @@ def get_process(session, process_number, include_documents=False, max_movements=
         "judgedAt": data.get("dataJulgamento"),
         "value": data.get("valorCausa"),
         "flags": [name for key, name in FLAGS.items() if data.get(key)],
-        "parties": [
-            party(_json(session, f"{base}/partes/{item}", number)) for item in data.get("processoPartes") or []
-        ],
     }
+    if include_parties:
+        result["parties"] = [
+            party(_json(session, f"{base}/partes/{item}", number)) for item in data.get("processoPartes") or []
+        ]
     movements = sorted(
         (movement(item) for item in _json(session, f"{base}/movimentos", number) or []),
         key=lambda item: (item.get("date") or "", item.get("movementId") or 0),
@@ -175,14 +186,14 @@ def get_process(session, process_number, include_documents=False, max_movements=
     if include_documents:
         with_files = [item["movementId"] for item in movements if item.get("hasDocuments")]
         documents = []
-        for movement_id in with_files[:MAX_MOVEMENTS_WITH_DOCUMENTS]:
+        for movement_id in with_files[:max_document_movements]:
             for item in _json(session, f"{base}/movimentos/{movement_id}/anexos", number) or []:
                 documents.append(document(item, movement_id))
         result["documentCount"] = len(documents)
         result["documents"] = documents
-        if len(with_files) > MAX_MOVEMENTS_WITH_DOCUMENTS:
+        if len(with_files) > max_document_movements:
             result["documentsTruncated"] = (
-                f"attachments of the newest {MAX_MOVEMENTS_WITH_DOCUMENTS} of {len(with_files)} movements with files"
+                f"attachments of the newest {max_document_movements} of {len(with_files)} movements with files"
             )
     return {key: value for key, value in result.items() if value not in (None, "", [])}
 

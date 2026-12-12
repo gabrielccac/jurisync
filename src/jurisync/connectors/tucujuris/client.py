@@ -106,6 +106,7 @@ class Session:
     portal: object
     passe: str | None = None
     cache: dict = field(default_factory=dict)
+    active_ids: dict[str, str] = field(default_factory=dict)
 
     def close(self):
         self.http.close()

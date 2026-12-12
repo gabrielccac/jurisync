@@ -440,6 +440,22 @@ class ReadTests(unittest.TestCase):
             process.get_process(session, N_FREE)
         self.assertEqual(len(http.posted()), 1)
 
+    def test_document_read_skips_unrelated_ajax_tabs(self):
+        session, _ = logged_in()
+        tabs = parsers.tabs
+
+        def with_extra_tab(html):
+            found = tabs(html)
+            found[parsers.MOVEMENT_TAB] = ({"onclick": "A4J.AJAX.Submit()"}, None)
+            return found
+
+        with (
+            mock.patch.object(parsers, "tabs", with_extra_tab),
+            mock.patch.object(client, "click", wraps=client.click) as click,
+        ):
+            process.read_documents(session, N_FREE, ["123401"])
+        self.assertFalse(any(call.kwargs.get("kind") == "tab" for call in click.call_args_list))
+
     def test_read_document_of_a_free_process(self):
         session, http = logged_in()
         number, documents, ciencia = process.read_documents(session, N_FREE, ["123401"])

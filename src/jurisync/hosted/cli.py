@@ -533,7 +533,13 @@ def portal_list(args: argparse.Namespace, say: Callable[[str], None]) -> None:
         if not found:
             say("Certificado A1: não cadastrado")
         checks = store.checks(tenant)
-        methods = {access.PASSWORD: "login com senha", access.CERTIFICATE: "certificado A1", None: "-"}
+        methods = {
+            access.PASSWORD: "login com senha",
+            access.CERTIFICATE: "certificado A1",
+            access.A3: "certificado A3",
+            customers.PUBLIC: "consulta pública",
+            None: "-",
+        }
 
         def result(key):
             check = checks.get(key)
@@ -541,19 +547,20 @@ def portal_list(args: argparse.Namespace, say: Callable[[str], None]) -> None:
 
         listed = office_portals(office, values, checks)
         offered = served_now(office, stored, files, listed)
-        for key in listed:
-            config = portals.get(key)
-            state = access.portal_state(config, values, files)
-            authenticator = "sim" if state.has_authenticator else "não"
-            status = result(key)
-            if key not in offered:
-                status = "não oferecido: falta login no cofre" + (
-                    "" if key not in checks else f" (último teste: {status})"
+        with access.tenant_scope(office, stored, files):
+            for key in listed:
+                config = portals.get(key)
+                state = access.scoped_portal_state(config)
+                authenticator = "sim" if state.has_authenticator else "não"
+                status = result(key)
+                if key not in offered:
+                    status = "não oferecido: falta login no cofre" + (
+                        "" if key not in checks else f" (último teste: {status})"
+                    )
+                say(
+                    f"{key:<16} {registry.label(config.system):<9} {methods[state.method]:<16} 2FA={authenticator:<4} "
+                    + status
                 )
-            say(
-                f"{key:<16} {registry.label(config.system):<9} {methods[state.method]:<16} 2FA={authenticator:<4} "
-                + status
-            )
         for service in registry.SERVICES:
             if all(values.get(name) for name in registry.get(service).login):
                 device = registry.get(service).device

@@ -5,25 +5,15 @@ cards as HTML; ``POST /crm-performance`` answers the board's counters. Moving a 
 """
 
 import html
-import json
 import re
 
-from jurisync.connectors.advbox.parsers import decode_cell, money_value
+from jurisync.connectors.advbox.parsers import decode_cell, money_value, parse_json
 from jurisync.core import responses
 from jurisync.core.errors import InputError, PortalError
 
 STAGNANT = {"all": "1", "only": "2", "none": "0"}
 COLUMN_PAGE = 20  # cards ADVBOX sends per column and call
 TOTALS = {"processes": "processes", "stagnant": "stagnant", "recent": "recently", "fees": "fees"}
-
-
-def _json(raw, what):
-    try:
-        return json.loads(raw)
-    except (TypeError, ValueError):
-        raise PortalError(
-            f"ADVBOX answered {what} with something other than JSON (the session may have expired)"
-        ) from None
 
 
 def _part(markup, pattern):
@@ -112,7 +102,7 @@ class AdvboxBoard:
         """One stage's cards from ``offset`` (the "Carregar mais" call): up to 20 and the stage's own count."""
         form = self._form(step_id, stagnant, search, customer_id, archived)
         columns = parse_columns(
-            _json(self.session.post("/board-crm", {**form, "stages_id": stage_id, "items": offset}), "the board")
+            parse_json(self.session.post("/board-crm", {**form, "stages_id": stage_id, "items": offset}), "the board")
         )
         stage = next((column for column in columns if column["stageId"] == str(stage_id)), None)
         if stage is None and not offset:  # past the last card ADVBOX answers no column at all
@@ -136,8 +126,8 @@ class AdvboxBoard:
         """Every stage of a phase with its first ``per_stage`` cards (fewer if the answer would not fit), and the
         board's counters."""
         form = self._form(step_id, stagnant, search, customer_id, archived)
-        stages = parse_columns(_json(self.session.post("/board-crm", form), "the board"))
-        totals = parse_totals(_json(self.session.post("/crm-performance", form), "the board totals"))
+        stages = parse_columns(parse_json(self.session.post("/board-crm", form), "the board"))
+        totals = parse_totals(parse_json(self.session.post("/crm-performance", form), "the board totals"))
         shown, kept = self._fit(stages, per_stage)
         answer = {"success": True, "stepId": step_id, "stages": shown, "totals": totals}
         if kept < per_stage:

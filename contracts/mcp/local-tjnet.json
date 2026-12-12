@@ -17,7 +17,7 @@
             "type": "string"
           },
           "process_number": {
-            "description": "TJSE CNJ number, with or without punctuation.",
+            "description": "TJSE CNJ, punctuation optional.",
             "maxLength": 25,
             "minLength": 20,
             "title": "Process Number",
@@ -46,7 +46,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "The TJSE Portal do Advogado panel after login: page title and menu entries. Read-only.",
+      "description": "TJSE panel title and menu after login.",
       "inputSchema": {
         "properties": {},
         "title": "tjnet_get_panelArguments",
@@ -67,7 +67,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "One TJSE process: class, subjects, court, dates, flags, parties (pole, role, lawyers), newest movements and, with include_documents, the documentId of each movement's files. Intimações are in the DJEN. Read-only.",
+      "description": "TJSE case, parties and latest movements. include_documents lists documentIds for the newest movements with files (one request each). Intimações are in the DJEN.",
       "inputSchema": {
         "properties": {
           "include_documents": {
@@ -75,8 +75,20 @@
             "title": "Include Documents",
             "type": "boolean"
           },
+          "include_parties": {
+            "default": true,
+            "title": "Include Parties",
+            "type": "boolean"
+          },
+          "max_document_movements": {
+            "default": 40,
+            "maximum": 40,
+            "minimum": 1,
+            "title": "Max Document Movements",
+            "type": "integer"
+          },
           "process_number": {
-            "description": "TJSE CNJ number, with or without punctuation.",
+            "description": "TJSE CNJ, punctuation optional.",
             "maxLength": 25,
             "minLength": 20,
             "title": "Process Number",
@@ -118,7 +130,7 @@
             "type": "array"
           },
           "process_number": {
-            "description": "TJSE CNJ number, with or without punctuation.",
+            "description": "TJSE CNJ, punctuation optional.",
             "maxLength": 25,
             "minLength": 20,
             "title": "Process Number",
@@ -147,7 +159,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Hand over the code the TJSE Portal do Advogado e-mailed for the login a tjnet read started (that read answered code_required). Ask the user for it; never guess. Then repeat the read.",
+      "description": "After code_required, ask the user for the TJSE email code. Never guess. Submit it and retry the read.",
       "inputSchema": {
         "properties": {
           "code": {

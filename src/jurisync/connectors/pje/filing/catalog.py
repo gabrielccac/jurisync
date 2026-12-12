@@ -222,7 +222,6 @@ PARTY_LISTS: dict[str, tuple[PartyForm, PartyForm | None, dict[str, tuple[str, .
 PF = ("parte:*:informacoesPessoais", "parte:editar:ativo")
 PJ = ("parte:*:informacoesPessoaisPJ", "parte:editar:passivo", "parte:editar:outros")
 ADDRESS = "parte:*:enderecoUsuario"
-FROM_RECEITA = "vem do cadastro da Receita pelo CPF; o Jurisync confere, não altera"
 
 
 def _on(screens: tuple[str, ...], *controls: str) -> tuple[str, ...]:

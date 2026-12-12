@@ -20,6 +20,7 @@ from mcp.client.client import Client
 
 from jurisync import portals
 from jurisync.connectors.stj import client, parsers, server
+from jurisync.core.responses import BUDGET, compact
 from jurisync.core.session_pool import SessionPool
 
 REGISTRO = "202600000017"
@@ -638,6 +639,20 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual(data["oab"], "BA000002")
 
+    def test_counters_flag_first_page_counts(self):
+        self.session.http.routes[("GET", "/api/advogados/BA000002/processosInteresse")] = FakeResponse(
+            payload=[{}] * server.INTEREST_PAGE
+        )
+        with (
+            mock.patch.object(server, "_active_rows", return_value=[{}] * server.MAX_ACTIVE),
+            mock.patch.object(server, "_vistas_of", return_value=[]),
+        ):
+            data, error = self.call("stj_get_counters", {})
+        self.assertFalse(error)
+        self.assertEqual(data["primaryOab"], "BA000002")
+        self.assertTrue(data["processesOfInterestMayBePartial"])
+        self.assertTrue(data["processesWithOpenVistaMayBePartial"])
+
     def test_inbox_lists_vistas_and_djen_notices(self):
         self.vista_routes([VISTA])
         with mock.patch.object(server.djen, "fetch_page", return_value={"count": 1, "items": [DJEN_ITEM]}) as fetch:
@@ -680,9 +695,49 @@ class ServerTest(unittest.TestCase):
             self.assertEqual([item["id"] for item in data["intimacoes"]], [400000001])
             self.assertIsNone(data["total"])
             self.assertIn("3 notices and 2 were read", data["note"])
-            data, error = self.call("stj_list_intimacoes", {"situacao": ["sem_prazo"]})
+            with mock.patch.object(server, "_active_rows") as active:
+                data, error = self.call("stj_list_intimacoes", {"situacao": ["sem_prazo"]})
+                active.assert_not_called()
         self.assertFalse(error)
         self.assertEqual([(item["id"], item["situacao"]) for item in data["intimacoes"]], [(400000002, "sem_prazo")])
+
+    def test_inbox_paginates_filtered_notices_by_serialized_size(self):
+        notices = [
+            {
+                **DJEN_ITEM,
+                "id": index,
+                "numero_processo": "00000010020268050000",
+                "numeroprocessocommascara": "0000001-00.2026.8.05.0000",
+                "texto": "x" * 3000,
+            }
+            for index in range(1, 21)
+        ]
+        ata = {**notices[0], "id": 21, "tipoDocumento": "ATA DE DISTRIBUIÇÃO"}
+        params = {"include_text": True, "situacao": ["prazo_correndo"]}
+        with mock.patch.object(server.djen, "fetch_page", return_value={"count": 21, "items": [ata, *notices]}):
+            first, error = self.call("stj_list_intimacoes", params)
+            self.assertFalse(error)
+            self.assertEqual(first["next"], {"offset": first["returned"]})
+            last, error = self.call("stj_list_intimacoes", {**params, **first["next"]})
+        self.assertFalse(error)
+        for answer in (first, last):
+            self.assertLessEqual(len(compact(answer)), BUDGET)
+            self.assertEqual(answer["total"], 20)
+        self.assertIsNone(last["next"])
+        combined = first["intimacoes"] + last["intimacoes"]
+        self.assertEqual([item["id"] for item in combined], list(range(1, 21)))
+        self.assertTrue(all(len(item["texto"]) == 3000 for item in combined))
+
+    def test_inbox_keeps_an_oversized_vista_and_the_following_notice(self):
+        self.vista_routes([{**VISTA, "descricao": "x" * BUDGET}])
+        with mock.patch.object(server.djen, "fetch_page", return_value={"count": 1, "items": [DJEN_ITEM]}):
+            data, error = self.call("stj_list_intimacoes", {})
+        self.assertFalse(error)
+        self.assertLessEqual(len(compact(data)), BUDGET)
+        vista, notice = data["intimacoes"]
+        self.assertEqual((vista["registro"], vista["omittedFields"]), ("2026/0000001-7", ["fields"]))
+        self.assertEqual(notice["id"], DJEN_ITEM["id"])
+        self.assertIsNone(data["next"])
 
     def test_get_process_answers_the_common_format(self):
         data, error = self.call("stj_get_process", {"process": REGISTRO})

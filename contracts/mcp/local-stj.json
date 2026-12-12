@@ -46,7 +46,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "The lawyer's STJ counters: processes per OAB (active, closed), followed, with an open vista, and whether the CPE has an unread message. Read-only.",
+      "description": "STJ counters: active and closed processes per OAB and unread CPE message status. Followed processes and open vistas cover the primary OAB and may be partial (first 20 followed and first 100 active processes). Read-only.",
       "inputSchema": {
         "properties": {},
         "title": "stj_get_countersArguments",
@@ -103,7 +103,7 @@
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "What waits for the lawyer in the STJ: open vistas (origem cpe_vista) and the STJ notices of the DJEN (origem djen). Read-only: never gives ciência.\nCost: days of DJEN back from today; include_text adds each notice's text; situacao filters.\nAnswer: Items carry situacao and prazoFinal; without a filter, only what needs attention. The default here also returns desconhecida: an open vista (check it in the portal before acting). A DJEN notice gives the ciência on its publication (dataPublicacao): aguardando_publicacao before it, then prazo_correndo with prazoFinal null (deadline not computed: the period is in the act; djen_calculate_deadline counts it), or sem_prazo for an ata de distribuição. Paged: returned, total, next (the arguments that read more; null at the end). Dates are ISO.",
+      "description": "STJ inbox for the primary OAB: open CPE vistas and DJEN notices. Read-only: never gives ciência. Items carry situacao and prazoFinal; without a filter, only what needs attention. Open vistas are desconhecida by default. DJEN gives ciência on dataPublicacao. Use the act and djen_calculate_deadline to calculate prazoFinal. For omittedFields, consult the linked notice or CPE. Paged: returned, total, next (the arguments that read more; null at the end). Dates are ISO.",
       "inputSchema": {
         "properties": {
           "days": {
@@ -119,6 +119,13 @@
             "description": "Include each notice's text (first 3000 chars).",
             "title": "Include Text",
             "type": "boolean"
+          },
+          "offset": {
+            "default": 0,
+            "description": "Offset in filtered results. Use the value from next.",
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
           },
           "situacao": {
             "anyOf": [

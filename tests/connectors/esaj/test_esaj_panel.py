@@ -165,6 +165,10 @@ def test_documents_open_through_the_code_the_consultation_shows(portal, monkeypa
     monkeypatch.setattr(documents, "consultation_code", lambda *a: ("AB0000000001", None))
     items = base.list_documents(None, "tjsp-esaj", NUMBER)["items"]
     assert items[0]["documentId"] == "7" and "parameters" not in items[0]
+    assert [options["params"] for _, path, options in fake.seen if path == "tarefas-adv/api/processos"] == [
+        {"numerosProcesso": DIGITS},
+        {"cdsProcesso": "AB0000000001"},
+    ]
     assert fake.paths()[-1].startswith("/cpopg/abrirPastaDigitalIntegracao.do")
 
 

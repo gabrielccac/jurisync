@@ -11,8 +11,8 @@ from jurisync.core import credentials, service
 from jurisync.core.session_pool import SessionExpired
 from tests.connectors.eproc.fakes import Response, Session
 
-NUMBER = "5000001-23.2026.4.04.7207"
-OTHER = "5000002-08.2026.4.04.7207"
+NUMBER = "5000001-00.2026.4.04.7207"
+OTHER = "5000002-00.2026.4.04.7207"
 BASE = "https://eproc.jfsc.jus.br/eprocV2/"
 PANEL_URL = BASE + "controlador.php?acao=painel_adv_listar&hash=p"
 SEARCH = '<form id="formPesquisaRapida" action="controlador.php?acao=processo_pesquisa_rapida&amp;hash=s" method="post"><input name="txtNumProcessoPesquisaRapida"><input name="btnPesquisaRapidaSubmit"><input name="acao_retorno_pesquisa_rapida" value="painel_adv_listar"></form>'
@@ -175,8 +175,11 @@ class CienciaNoticeTest(unittest.TestCase):
         self.assertNotIn("documentosDaIntimacao", notice)
         result = read(Portal(citacao_intimacao_pendente_listar=queue(OTHER)), None)
         self.assertEqual(result["ciencia"], {"estado": "nenhuma"})
-        result = read(Portal(citacao_intimacao_pendente_listar=Response("erro", status=500)), None)
-        self.assertEqual(result["ciencia"]["estado"], "nenhuma")
+        portal = Portal(citacao_intimacao_pendente_listar=Response("erro", status=500))
+        result = read(portal, None)
+        self.assertTrue(result["success"])
+        self.assertEqual(portal.opened, [])
+        self.assertEqual(result["ciencia"]["estado"], "desconhecida")
         self.assertIn("Não foi possível verificar", result["ciencia"]["aviso"])
         self.assertTrue(result["ciencia"]["motivo"])
 
@@ -409,6 +412,15 @@ class ProcessExtrasTest(unittest.TestCase):
         self.assertEqual(portal.opened, [])
         self.assertEqual(result["diagnostics"], [])
 
+    def test_optional_extras_skip_three_requests_and_keep_the_pending_check(self):
+        portal = Portal(detail=detail() + EXTRAS, citacao_intimacao_pendente_listar=queue(OTHER))
+        result = read(portal, None, include_extras=False)
+        self.assertEqual(result["diagnostics"], ["extras_not_requested"])
+        self.assertIn("citacao_intimacao_pendente_listar", portal.actions)
+        self.assertTrue(
+            {"processo_montar_informacoes_adicionais", "audiencia_listar", "exame_listar"}.isdisjoint(portal.actions)
+        )
+
     def test_a_process_without_the_buttons_asks_nothing_more(self):
         portal = Portal(citacao_intimacao_pendente_listar=queue(OTHER))
         result = read(portal, None)
@@ -576,3 +588,95 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_followup_revalidates_the_process_and_pending_queues_but_skips_unchanged_history():
+    portal = Portal(
+        detail=detail() + EXTRAS,
+        events=f"±{timeline()}±±{EVENTS_URL}±5",
+        citacao_intimacao_pendente_listar=queue(OTHER),
+        processo_montar_informacoes_adicionais=INFORMATION,
+        audiencia_listar=HEARINGS,
+        exame_listar=EXAMS,
+    )
+    first = read(portal, None)
+    assert first["pagination"]["loadedPages"] == 5
+    portal.actions.clear()
+    portal.pages["citacao_intimacao_pendente_listar"] = queue(NUMBER)
+    second = read(portal, ["20"])
+    assert second["ciencia"]["estado"] == "dada"
+    assert second["timeline"] == first["timeline"]
+    assert second["audiencias"] == first["audiencias"]
+    assert portal.actions == [
+        "processo_selecionar",
+        "montar_tabela_eventos_filtrados",
+        "citacao_intimacao_pendente_listar",
+        *READ,
+    ]
+    read(portal, None)
+    assert portal.actions.count("processo_pesquisa_rapida") == 1
+
+
+def test_history_refreshes_on_change_or_expiry_and_is_private_to_the_session():
+    def fresh():
+        return Portal(events=f"±{timeline()}±±{EVENTS_URL}±3", citacao_intimacao_pendente_listar=queue(OTHER))
+
+    portal = fresh()
+    with mock.patch.object(process.time, "monotonic", return_value=100) as clock:
+        read(portal, None)
+        portal.pages["events"] += " "
+        read(portal, None)
+        assert portal.actions.count("montar_tabela_eventos_filtrados") == 6
+        assert portal.actions.count("processo_pesquisa_rapida") == 1
+        other = fresh()
+        read(other, None)
+        assert other.actions.count("processo_pesquisa_rapida") == 1
+        clock.return_value += process.REUSE_SECONDS + 1
+        read(portal, None)
+        assert portal.actions.count("processo_pesquisa_rapida") == 2
+        assert portal.actions.count("montar_tabela_eventos_filtrados") == 9
+
+
+def test_an_older_document_is_resolved_from_a_fresh_page_before_opening():
+    class Older(Portal):
+        def route(self, method, url, data):
+            result = super().route(method, url, data)
+            if "montar_tabela_eventos_filtrados" in url and data.get("pagina") == "1":
+                row = event(4, "Documento", documents=document(40, 4))
+                return f'<table id="tblEventos">{row}</table>'
+            return result
+
+    portal = Older(events=f"±{timeline()}±±{EVENTS_URL}±2", citacao_intimacao_pendente_listar=queue(OTHER))
+    first = read(portal, None)
+    assert first["metadata"]["eventCount"] == 4
+    second = read(portal, None)
+    assert first["timeline"] == second["timeline"]
+    assert portal.actions.count("montar_tabela_eventos_filtrados") == 3
+    read(portal, ["40"])
+    assert portal.actions.count("montar_tabela_eventos_filtrados") == 5
+    assert portal.opened == READ
+
+
+def test_an_expired_link_is_resolved_once_and_a_denial_is_never_retried():
+    for status in (410, 403):
+        portal = Portal(citacao_intimacao_pendente_listar=queue(OTHER))
+        read(portal, None)
+        portal.pages["detail"] = Response(status=status)
+        portal.actions.clear()
+        result = read(portal, ["20"])
+        assert not result["success"]
+        assert portal.actions.count("processo_pesquisa_rapida") == int(status == 410)
+        assert not portal.opened
+
+
+def test_one_page_request_reports_partial_coverage_and_never_truncates_a_later_full_read():
+    portal = Portal(events=f"±{timeline()}±±{EVENTS_URL}±5", citacao_intimacao_pendente_listar=queue(OTHER))
+    full = read(portal, None)
+    assert full["pagination"]["complete"]
+    portal.actions.clear()
+    brief = read(portal, None, max_event_pages=1, include_extras=False, inventory="timeline")
+    assert portal.actions.count("montar_tabela_eventos_filtrados") == 1
+    assert not brief["pagination"]["complete"]
+    assert "event_pagination_limit" in brief["diagnostics"]
+    assert read(portal, None)["pagination"]["loadedPages"] == 5
+    assert portal.actions.count("montar_tabela_eventos_filtrados") == 6

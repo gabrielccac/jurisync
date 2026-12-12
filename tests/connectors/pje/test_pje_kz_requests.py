@@ -209,3 +209,20 @@ def test_a_document_read_does_not_ask_the_audiencias(clock):
     session = TokenSession(clock)
     process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
     assert count(session, "/audiencias") == 0
+    assert count(session, "/partes") == 0
+    process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
+    process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
+    assert count(session, "/partes") == 1
+    assert count(session, "/timeline") == 1
+
+
+def test_loading_parties_does_not_extend_the_cached_timeline(clock):
+    session = TokenSession(clock)
+    process.read_documents(NUMBER, ["9000005"], portal="trt7-1g", session=session)
+    advance(clock, kz_search.MEMO_SECONDS - 1)
+    process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
+    assert count(session, "/partes") == 1 and count(session, "/timeline") == 1
+
+    advance(clock, 2)
+    process.fetch_process(NUMBER, "page", portal="trt7-1g", session=session)
+    assert count(session, "/partes") == 2 and count(session, "/timeline") == 2

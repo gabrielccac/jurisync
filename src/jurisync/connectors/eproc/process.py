@@ -1,7 +1,11 @@
 """One process (eproc_get_process): the quick search, the detail page, its event pages, the lists it links to, the
 document inventory and, after the ciência check, the documents asked for."""
 
+import hashlib
 import re
+import time
+import weakref
+from dataclasses import dataclass
 from urllib.parse import urljoin
 
 from curl_cffi.requests.exceptions import RequestException
@@ -39,6 +43,27 @@ from jurisync.core.http import REDIRECTS
 MAX_EVENT_PAGES = 5  # event pages read per process; a longer timeline reports event_pagination_limit
 
 
+# One verified process per session. Consume the entry before any I/O, so an error or a
+# document opening cannot leave it behind. A cache hit never extends its lifetime.
+REUSE_SECONDS = 30
+
+
+@dataclass
+class _Recent:
+    portal: str
+    number: str
+    url: str
+    started: float
+    detail_hash: bytes
+    first_hash: bytes = b""
+    history: tuple | None = None
+    extras: tuple | None = None
+    tree: list | None = None
+
+
+_recent = weakref.WeakKeyDictionary()
+
+
 def _latest(events):
     if not events:
         return []
@@ -66,7 +91,7 @@ def _merge_events(existing, incoming):
     return merged
 
 
-def _event_pages(session, detail_url, detail, initial_events, *, portal):
+def _event_pages(session, detail_url, detail, initial_events, *, portal, current, previous, document_ids, max_pages):
     request_info = detail.get("eventRequest")
     if not isinstance(request_info, dict):
         return initial_events, {"complete": False, "loadedPages": 0}, ["event_refresh_unavailable"]
@@ -88,12 +113,23 @@ def _event_pages(session, detail_url, detail, initial_events, *, portal):
         if not isinstance(parsed, dict):
             raise RuntimeError("event_refresh_failed")
         events = _merge_events(events, parsed.get("events", []))
+        current.first_hash = hashlib.sha256(body.encode()).digest()
         pagination = dict(parsed.get("pagination") or {})
         pagination["loadedPages"] = 1
         next_url = pagination.get("url")
         total = pagination.get("totalPages")
         if next_url and isinstance(total, int) and total > 1:
-            for page in range(1, min(total, MAX_EVENT_PAGES)):
+            # Only reuse a complete tail behind an unchanged first page. Links used to
+            # open documents must come from this call, even when the history is cached.
+            if total <= max_pages and previous and previous.first_hash == current.first_hash and previous.history:
+                fresh = {doc.get("id") for event in events for doc in event.get("documents", [])}
+                tail, saved_pagination = previous.history
+                older = {doc.get("id") for event in tail for doc in event.get("documents", [])}
+                if not document_ids or (fresh.issuperset(document_ids) and older.isdisjoint(document_ids)):
+                    current.history = previous.history
+                    return _merge_events(events, tail), saved_pagination, []
+            first_count = len(events)
+            for page in range(1, min(total, max_pages)):
                 page_url = urljoin(event_url, next_url)
                 page_ajax = "acao_ajax=" in page_url
                 page_data = dict(data)
@@ -110,14 +146,17 @@ def _event_pages(session, detail_url, detail, initial_events, *, portal):
                 pagination = dict(page_result.get("pagination") or pagination)
                 pagination["loadedPages"] = page + 1
                 next_url = pagination.get("url", next_url)
+            if total <= max_pages:
+                current.history = (events[first_count:], pagination)
         loaded = pagination.get("loadedPages", 1)
         pagination["complete"] = bool(total is not None and loaded >= total) if total else not next_url
-        if total and total > MAX_EVENT_PAGES:
+        if total and total > max_pages:
             pagination["complete"] = False
             diagnostics.append("event_pagination_limit")
     except (RuntimeError, RequestException):
         diagnostics.append("event_refresh_failed")
         pagination["complete"] = False
+
     return events, pagination, diagnostics
 
 
@@ -207,6 +246,8 @@ def _inventory(
     timeline_complete,
     document_ids,
     portal,
+    current,
+    previous,
 ):
     """``(documents, source, diagnostics)``: the documents of the page and the timeline, plus the Árvore's when
     ``arvore.wanted`` says so."""
@@ -217,9 +258,13 @@ def _inventory(
                 documents[document["id"]] = document
     if not arvore.wanted(inventory, timeline_complete=timeline_complete, known=documents, document_ids=document_ids):
         return list(documents.values()), "timeline", []
-    tree, tree_problem = arvore.read_tree(session, detail_body, detail_url, process_number, portal=portal)
-    if tree_problem:
-        return list(documents.values()), "timeline", [tree_problem]
+    if previous and previous.tree is not None and not document_ids:
+        tree = previous.tree
+    else:
+        tree, tree_problem = arvore.read_tree(session, detail_body, detail_url, process_number, portal=portal)
+        if tree_problem:
+            return list(documents.values()), "timeline", [tree_problem]
+    current.tree = tree
     for document in tree:
         documents.setdefault(document["id"], document)
     return list(documents.values()), "tree", []
@@ -237,6 +282,8 @@ def fetch_process(
     save=False,
     inventory="auto",
     inventory_offset=0,
+    include_extras=True,
+    max_event_pages=MAX_EVENT_PAGES,
 ):
     """Read one process; with ``document_ids`` also the text of those documents.
 
@@ -252,28 +299,67 @@ def fetch_process(
         raise ValueError("process_number must be a formatted CNJ number")
     if scope not in ("latest", "page"):
         raise ValueError("scope must be latest or page")
+    if not 1 <= max_event_pages <= MAX_EVENT_PAGES:
+        raise ValueError("Invalid number of event pages")
     arvore.check(inventory, inventory_offset)
 
     with session_context(session, panel_html, panel_url, portal=portal) as (session, panel_html, panel_url):
         base_url = portals.eproc(portal).base_url
         panel = parse_panel(panel_html, base_url)
-        detail_url, error = _detail_url(session, panel_html, panel, process_number, panel_url=panel_url, portal=portal)
-        if error:
-            return _failure(portal, process_number, error)
-        detail_response, detail_body = request(session, "GET", detail_url, portal=portal)
-        error = _response_error(detail_response, detail_body)
-        if error:
-            return _failure(portal, process_number, error)
+        started = time.monotonic()
+        previous = _recent.pop(session, None)
+        if previous and (
+            previous.portal != portal
+            or previous.number != process_number
+            or started - previous.started >= REUSE_SECONDS
+        ):
+            previous = None
+        detail_url = previous.url if previous else None
+        while True:
+            if not detail_url:
+                detail_url, error = _detail_url(
+                    session, panel_html, panel, process_number, panel_url=panel_url, portal=portal
+                )
+                if error or not detail_url:
+                    return _failure(portal, process_number, error or "process_search_failed")
+            detail_response, detail_body = request(session, "GET", detail_url, portal=portal)
+            error = _response_error(detail_response, detail_body)
+            if previous and error in ("http_404", "http_410"):
+                # Resolve an expired link once. Never repeat a denial or a document opening.
+                previous = detail_url = None
+                continue
+            if error:
+                return _failure(portal, process_number, error)
+            break
         detail = parse_process_detail(detail_body, base_url)
         if detail.get("number") != process_number:
             return _failure(portal, process_number, "process_not_found")
+        current = _Recent(portal, process_number, detail_url, started, hashlib.sha256(detail_body.encode()).digest())
+        if previous and previous.detail_hash != current.detail_hash:
+            previous = None
         events, pagination, event_diagnostics = _event_pages(
-            session, detail_url, detail, detail.get("events", []), portal=portal
+            session,
+            detail_url,
+            detail,
+            detail.get("events", []),
+            portal=portal,
+            current=current,
+            previous=previous,
+            document_ids=document_ids,
+            max_pages=max_event_pages,
         )
+        if previous and (not current.first_hash or previous.first_hash != current.first_hash or event_diagnostics):
+            previous = None
+        if previous:
+            current.started = previous.started
         selected_events = _latest(events) if scope == "latest" else events
-        information, hearings, exams, extra_diagnostics = _process_extras(
-            session, detail_body, detail_url, portal=portal
-        )
+        if include_extras:
+            current.extras = (previous.extras if previous else None) or _process_extras(
+                session, detail_body, detail_url, portal=portal
+            )
+            information, hearings, exams, extra_diagnostics = current.extras
+        else:
+            information, hearings, exams, extra_diagnostics = {}, None, None, ["extras_not_requested"]
         timeline_complete = bool(pagination.get("complete")) and not event_diagnostics
         document_inventory, inventory_source, tree_diagnostics = _inventory(
             session,
@@ -285,6 +371,8 @@ def fetch_process(
             inventory=inventory,
             timeline_complete=timeline_complete,
             document_ids=document_ids,
+            current=current,
+            previous=previous if inventory_offset else None,
             portal=portal,
         )
         diagnostics = list(event_diagnostics) + tree_diagnostics
@@ -341,4 +429,7 @@ def fetch_process(
             "pericias": exams,
             "ciencia": block,
         }
-        return _redact(result)
+        answer = _redact(result)
+        if document_ids is None and not diagnostics and not problem and (not include_extras or not extra_diagnostics):
+            _recent[session] = current
+        return answer

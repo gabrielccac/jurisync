@@ -15,6 +15,7 @@ from jurisync.connectors.advbox.parsers import (
     CNJ_PATTERN,
     decode_cell,
     parse_form,
+    parse_json,
     parse_lawsuit_detail,
 )
 from jurisync.connectors.advbox.queries import _columns
@@ -39,15 +40,6 @@ NOTES = {
     "workflow": "Um workflow arquivado deixa de ser oferecido ao criar tarefas.",
     "template": "Um modelo arquivado sai da biblioteca ativa.",
 }
-
-
-def _json(raw, what):
-    try:
-        return json.loads(raw)
-    except (TypeError, ValueError):
-        raise PortalError(
-            f"ADVBOX answered {what} with something other than JSON (the session may have expired)"
-        ) from None
 
 
 def _text(value):
@@ -158,7 +150,7 @@ class AdvboxRecords:
                 f"the search term needs at least {MIN_TERM_CHARS} characters",
                 next_step="use um nome, CPF/CNPJ, número do processo ou pasta com 3 ou mais caracteres.",
             )
-        answer = _json(self.session.post("/search", {"search": term[:100]}), "the search")
+        answer = parse_json(self.session.post("/search", {"search": term[:100]}), "the search")
         if not isinstance(answer, dict):
             raise PortalError("ADVBOX answered the search in a shape this connector does not read")
         rows = [row for row in map(_customer_row, answer.get("customers") or []) if row["customerId"]]
@@ -197,7 +189,7 @@ class AdvboxRecords:
         answer = str(self.session.post("/autocomplete-process", {"cnj": number}) or "").strip()
         if answer == "invalid":
             return {"success": True, "mode": "cnj", "valid": False}
-        found = _json(answer, "the CNJ check")
+        found = parse_json(answer, "the CNJ check")
         if not isinstance(found, dict):
             raise PortalError("ADVBOX answered the CNJ check in a shape this connector does not read")
         court = found.get("courts_id")

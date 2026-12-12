@@ -149,7 +149,7 @@ def document_inventory(session, portal, number):
             if error.reason == "rate_limited":
                 raise
             code, detail = None, None
-        item = dashboard.dashboard_process(session, portal, number, code=code, petitions=code is None)
+        item = dashboard.dashboard_process(session, portal, number, code=code, petitions=code is None, by_number=False)
         if (not item or not item.get("urlPasta")) and code:
             return parsers.viewer_documents(detail_viewer(session, portal, number, code, detail).text, number)
     if not item or not item.get("urlPasta"):

@@ -9,7 +9,7 @@ import importlib
 from dataclasses import dataclass
 from functools import reduce
 
-from jurisync import portals
+from jurisync import customers, portals
 from jurisync.core import credentials
 
 
@@ -199,6 +199,34 @@ def get(name):
 def of_portal(key):
     """The connector that serves a portal key."""
     return get(portals.get(key).system)
+
+
+def portal_auth_method(config: portals.Portal) -> str | None:
+    """The connector's login route under the current credential scope."""
+    match config.system:
+        case "eproc":
+            from jurisync.connectors.eproc.client import auth_method
+
+            return auth_method(config.key)
+        case "pje":
+            from jurisync.connectors.pje.auth.sessions import auth_method
+
+            return auth_method(config.key)
+        case "esaj":
+            from jurisync.connectors.esaj.cas import uses_password
+
+            if customers.declared_method(config) == customers.PUBLIC:
+                return customers.PUBLIC
+            return "password" if uses_password(config) else config.auth
+        case "jpe":
+            from jurisync.connectors.jpe import client
+
+            try:
+                return client.auth_method(config.key)
+            except client.MissingCredentials:
+                return None
+        case _:
+            return config.auth
 
 
 def label(name):
