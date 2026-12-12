@@ -36,6 +36,32 @@ Reconhecimento autenticado em 12/12/2026. O Acervo do PJe e a Relação de Proce
 
 **Envio e instalações.** **Peticionar** (`sbmMovimentar`) executa a validação e submete `frmProcessoLista`. A lista de pendentes também anuncia o POST `movimentacao_preparada_peticionar`. A interface contém código para assinatura digital. A sequência de assinatura, a eventual confirmação final e a visibilidade do rascunho para outros usuários ficaram por validar. A leitura ao vivo da juntada foi no TJSC 1G. A experiência anterior do TRF4-PR cobre a inicial.
 
+## Conferência antes da gravação
+
+O operador pode executar `uv run python -m tools.check_juntada <tenant>` no ambiente do
+cofre, com um JSON de `JuntadaRequest` na entrada padrão. A saída contém apenas o resultado
+da conferência, a quantidade de opções e a indicação de conferência dos tipos de anexo,
+ou um código de erro. O comando abre uma sessão dedicada e a fecha ao terminar.
+Ele não acessa os bytes dos PDFs, não salva minuta e não chama a assinatura.
+
+Na conferência autenticada de 12/12/2026, o Acervo do TJBA 1G levou ao seletor de PDF
+com 56 tipos de principal. No TRF1 1G, três processos ofereciam o atalho Peticionar
+sem a aba Juntar documentos. Outro processo abriu a aba, com 81 tipos, e permitiu
+selecionar PDF para Manifestação. O TJDFT 1G não apresentou processos na carteira
+consultada. A conferência exige a aba no processo solicitado e não usa a petição avulsa
+como alternativa. A escolha dos tipos depende do catálogo da sessão, inclusive quando
+dois códigos têm o mesmo rótulo. A classificação de anexos ainda depende do primeiro salvamento.
+
+No TJSC 1G a conferência consultou a carteira e as movimentações pendentes, verificou
+o número no formulário e obteve os 327 tipos do evento PETIÇÃO. Os dois botões de
+preparo da tela executam a mesma ação. O contador de documentos começa em zero.
+A tela pediu a escolha do usuário da movimentação futura. O formulário auxiliar
+apresentou uma única opção já selecionada. Nenhuma seleção foi enviada.
+
+Esses quatro portais continuam fora da lista hospedada de juntadas até a validação de
+criação, reabertura e exclusão da minuta e dos anexos. A disponibilidade de iniciais
+é controlada separadamente.
+
 ## Comparação
 
 | Motor | Entrada observada | Peça e classificação | Guarda sem assinatura | Ação final a bloquear no preparo |
